@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { KEY } from "../../test-support/cant-do-world.ts";
 import { type CloudWorld, cloudWorld } from "../../test-support/cloud-world.ts";
+import { withNote } from "../src/conductor/claude-adapter.ts";
 import { PROVE } from "../src/conductor/evidence.ts";
 import { evidenceIn } from "../src/conductor/evidence-kept.ts";
 import { triesOf } from "../src/conductor/last-try.ts";
@@ -93,12 +94,20 @@ describe.each(PLACES)("what an agent showed %s", (_, where) => {
       });
       const text = brief();
       const base = /git diff ([0-9a-f]{40})/.exec(text)?.[1];
-      expect(text).toContain(`node ${PROVE} bug-before --at ${base} <steps file>`);
+      expect(text).toContain(`node ${PROVE} bug-before --at ${base} "<steps file>"`);
       expect(text).toContain("It costs no try.");
-      expect(world.attempts()).toMatchObject([{ outcome: "pr", reason: null }]);
-      expect((await evidence().of(KEY))[0]?.notes).toEqual([
-        "It didn't show the bug on the old version and then the same steps working.",
-      ]);
+      const said = "It didn't show the bug on the old version and then the same steps working.";
+      expect((await evidence().of(KEY))[0]?.notes).toEqual([said]);
+      // Where the user reads it: in the PR's text, and as the ticket's reason.
+      expect(world.attempts()).toMatchObject([{ outcome: "pr", reason: said }]);
+      expect(
+        world.read((store) => store.routedTicket(KEY.repo, KEY.number))?.route?.reason,
+      ).toMatch(new RegExp(`; ${said}$`));
+      const sent = readFileSync(
+        world.attempts()[0]?.log.replace(/\.log$/, ".pr-body.md") ?? "",
+        "utf8",
+      );
+      expect(sent).toContain(`Its body\n\n## A note from iStack\n${said}\n`);
     },
     SLOW,
   );
@@ -119,6 +128,12 @@ describe("a bug's ticket", () => {
       );
       const [kept] = await evidence().of(KEY);
       expect(kept?.notes).toEqual([]);
+      expect(world.attempts()).toMatchObject([{ outcome: "pr", reason: null }]);
+      const sent = readFileSync(
+        world.attempts()[0]?.log.replace(/\.log$/, ".pr-body.md") ?? "",
+        "utf8",
+      );
+      expect(sent).not.toContain("A note from iStack");
       expect(kept?.shown.map(({ name, ok }) => [name, ok])).toEqual([
         ["bug-after", true],
         ["bug-before", false],
@@ -147,6 +162,22 @@ describe("a bug's ticket", () => {
     },
     SLOW,
   );
+});
+
+describe("the engine's note in a PR's text", () => {
+  const body = "## Goal\nA page.\n\n## Test changes\nNone.\n\nCloses #7\n";
+  it("comes last, once, and goes from the text a fix began with when it no longer holds", () => {
+    const noted = withNote(body, "It is so.");
+    expect(noted).toBe(`${body}\n## A note from iStack\nIt is so.\n`);
+    expect(withNote(noted, "It is so.")).toBe(noted);
+    expect(withNote(noted.replaceAll("\n", "\r\n")).trimEnd()).toBe(
+      body.replaceAll("\n", "\r\n").trimEnd(),
+    );
+    expect(withNote("## A note from iStack\nIt is so.\n\n## Goal\nA page.\n")).toBe(
+      "## Goal\nA page.\n",
+    );
+    expect(withNote(body)).toBe(body);
+  });
 });
 
 describe("what an agent on GitHub's machines showed", () => {

@@ -90,11 +90,16 @@ export interface LockPlaces {
   /** More files it may only read. */
   read?: string[];
   /**
+   * Folders it may only read too, by their real paths, worked out before anything untrusted could change
+   * them: one that is a link by now opens nothing of where it leads.
+   */
+  fixed?: string[];
+  /**
    * An empty file of iStack's outside `own`, by which what runs behind this lock is told from every
    * other program (left.ts): this lock lets it write in that file and not in the folder it is in.
    */
   mark?: string;
-  /** It reaches only this Mac's own ports, not the network. */
+  /** It reaches only this Mac's own ports: not the network, nor what looks up addresses there. */
   local?: boolean;
 }
 
@@ -118,34 +123,37 @@ const pnpmLocks = () => {
   ];
 };
 
+/** How a Mac looks up addresses: a socket and a service. What is asked goes out to the network. */
+const LOOKUP = '(literal "/private/var/run/mDNSResponder")';
 const LOCAL_ONLY = [
+  '(deny mach-lookup (global-name "com.apple.dnssd.service"))',
   '(deny network-outbound (remote ip "*:*"))',
   '(allow network-outbound (remote ip "localhost:*"))',
 ];
 
 /**
  * The sandbox-exec profile; later rules win over earlier ones. The one socket allowed outside its own
- * folders is how a Mac looks up addresses.
+ * folders is how a Mac looks up addresses, and `local` shuts it: a name can carry data out.
  */
 export function lockProfile(places: LockPlaces): string {
-  const { env, own, read = [], mark, local } = places;
+  const { env, own, read = [], fixed = [], mark, local } = places;
   const port = enginePort(env);
   const kept = [...SHARED, ...homes(env), ...engineFiles(env)];
   const readable = [...programs(places), ...read];
-  const parents = [...new Set([...own, ...readable].map(real).flatMap(above))];
+  const parents = [...new Set([...[...own, ...readable].map(real), ...fixed].flatMap(above))];
   return [
     "(version 1)",
     "(allow default)",
     "(deny file-write*)",
     `(deny file-read* ${under(kept)})`,
     `(allow file-read-metadata ${each("literal", [...parents, ...homes(env)])})`,
-    `(allow file-read* ${under(readable)})`,
+    `(allow file-read* ${under(readable)}${fixed.map((path) => ` (subpath ${quote(path)})`).join("")})`,
     `(allow file-read* file-write* ${under(own)})`,
     `(allow file-write* ${each("literal", ["/dev/null", "/dev/zero", "/dev/dtracehelper"])})`,
     ...pnpmLocks(),
     mark ? `(allow file-write-data (literal ${quote(real(mark))}))` : "",
     "(deny network-outbound (remote unix-socket))",
-    `(allow network-outbound (literal "/private/var/run/mDNSResponder") ${under(own)})`,
+    `(allow network-outbound ${local ? "" : `${LOOKUP} `}${under(own)})`,
     ...(local ? LOCAL_ONLY : []),
     // Any address: this Mac answers to more than "localhost", as ::ffff:127.0.0.1.
     port > 0 ? `(deny network-outbound (remote ip "*:${port}"))` : "",

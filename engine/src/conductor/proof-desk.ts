@@ -8,15 +8,15 @@
 // where the worker could have put a link: what came of it stays in a folder the worker can only read,
 // and prove.ts takes it to $EVIDENCE from there. See docs/architecture.md, "Proof on the real app".
 import { spawn } from "node:child_process";
-import { lstat, mkdir, readdir, rename, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, mkdir, readdir, realpath, rename, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { LOOKS } from "../api.ts";
 import { endLeft } from "../try/left.ts";
 import { locked } from "../try/lock.ts";
 import { preinstallEnv } from "./claude-adapter.ts";
 import { outbox, RUN_TEMP_DIRS, runEnv } from "./claude-worker.ts";
-import { dropTree } from "./drop-tree.ts";
+import { dropTree, isFolder, moveAway } from "./drop-tree.ts";
 import { PROVE } from "./evidence.ts";
 import { readOutboxFile } from "./isolation.ts";
 import { writePrivate } from "./private-file.ts";
@@ -29,6 +29,8 @@ const asksDir = (log: string) => join(outbox(log), "asks");
 /** What the lock tells its programs by (`mark` in try/lock.ts), and the room they may change. */
 const markOf = (log: string) => join(deskDir(log), "in", "mark");
 const roomOf = (log: string) => join(deskDir(log), "in", "room");
+/** Where the room goes once its programs are ended, which none of them may change. */
+const endedOf = (log: string) => join(deskDir(log), "ended");
 
 /** How often it looks for an ask, how long one may take, and how many a run may have. */
 const TIMING = { lookMs: 300, mostMs: 5 * 60_000 };
@@ -45,14 +47,26 @@ interface Ask {
   look: string | null;
 }
 
+/** Why an ask isn't done, in words its worker is told too. */
+class Refused extends Error {}
+
+/** The JSON in `text`; {} when it isn't any, whose own words may be the user's. */
+function parsed(text: string | null): Record<string, unknown> {
+  try {
+    return JSON.parse(text ?? "") ?? {};
+  } catch {
+    return {};
+  }
+}
+
 function readAsk(text: string | null): Ask {
-  const { name, at, steps, look } = JSON.parse(text ?? "null") as Record<string, unknown>;
+  const { name, at, steps, look } = parsed(text);
   const fine =
     /^[a-z0-9][a-z0-9-]{0,39}$/.test(String(name)) &&
     (at === null || /^[0-9a-f]{40}$/.test(String(at))) &&
     (look === null || LOOKS.includes(look as never)) &&
     typeof steps === "string";
-  if (!fine) throw new Error("not an ask");
+  if (!fine) throw new Refused("that is not an ask");
   return { name, at, steps, look } as Ask;
 }
 
@@ -69,18 +83,25 @@ export interface DeskPlaces {
 export class Desk {
   readonly #places: DeskPlaces;
   readonly #timing: typeof TIMING;
+  readonly #lock: typeof locked;
   readonly #seen = new Set<string>();
   readonly #end = new AbortController();
   #timer?: NodeJS.Timeout;
   #going: Promise<void> = Promise.resolve();
+  /** The clone's real path, from before its worker started. */
+  #clone = "";
+  /** Set once something it opened couldn't be ended: what the room is then can't be trusted again. */
+  #shut = "";
 
-  constructor(places: DeskPlaces, timing: Partial<typeof TIMING> = {}) {
+  constructor(places: DeskPlaces, timing: Partial<typeof TIMING> = {}, lock = locked) {
     this.#places = places;
     this.#timing = { ...TIMING, ...timing };
+    this.#lock = lock;
   }
 
   async open(): Promise<void> {
-    const { log } = this.#places;
+    const { log, clone } = this.#places;
+    this.#clone = await realpath(clone);
     await dropDesk(log); // what a crashed engine left there
     await mkdir(answersDir(log), { recursive: true, mode: 0o700 });
     await mkdir(join(deskDir(log), "in"), { mode: 0o700 });
@@ -104,15 +125,17 @@ export class Desk {
 
   async #look(): Promise<void> {
     const { log } = this.#places;
+    for (const dir of [outbox(log), asksDir(log)]) if (!(await isFolder(dir))) return;
     const names = await readdir(asksDir(log)).catch(() => []);
     for (const file of names.sort()) {
       const id = /^([a-z0-9-]{1,80})\.json$/.exec(file)?.[1];
-      if (!id || this.#seen.has(id) || this.#seen.size >= MOST_ASKS) continue;
+      if (!id || this.#seen.has(id)) continue;
       if (this.#end.signal.aborted) return;
       this.#seen.add(id);
       const answer = await this.#answer(id).catch((error) => {
+        const why = error instanceof Refused ? `: ${error.message}` : "";
         this.#places.say(`couldn't open the app for it: ${(error as Error).message}`);
-        return { status: 1, said: "iStack couldn't open the app here." };
+        return { status: 1, said: `iStack couldn't open the app here${why}.` };
       });
       await writePrivate(
         answersDir(log),
@@ -123,7 +146,13 @@ export class Desk {
   }
 
   async #answer(id: string): Promise<{ status: number; said: string }> {
-    const { log, clone, session, env, say } = this.#places;
+    const { log, session, env, say } = this.#places;
+    const clone = this.#clone;
+    if (this.#seen.size > MOST_ASKS)
+      throw new Refused(`a run may ask for it ${MOST_ASKS} times, and this one has`);
+    if (this.#shut) throw new Refused(this.#shut);
+    if ((await realpath(this.#places.clone).catch(() => "")) !== clone)
+      throw new Refused("the clone isn't where it was");
     const text = await readOutboxFile(join(asksDir(log), `${id}.json`), ASK_BYTES);
     const ask = readAsk(text);
     const room = roomOf(log);
@@ -139,18 +168,36 @@ export class Desk {
       SANDBOX_RUNTIME: "1", // Chromium's own sandbox can't start inside another (video.ts)
     };
     const how = [...(ask.at ? ["--at", ask.at] : []), steps, ...(ask.look ? [ask.look] : [])];
-    const command = locked(["node", join(clone, PROVE), ask.name, ...how], {
-      ...{ env: { ...env, PATH: vars.PATH }, own: [room], read: [clone, steps] },
+    const command = this.#lock(["node", join(clone, PROVE), ask.name, ...how], {
+      ...{ env: { ...env, PATH: vars.PATH }, own: [room], read: [steps], fixed: [clone] },
       ...{ mark: markOf(log), local: true },
     });
     say(`opens the app for it: ${ask.name}`);
     const ran = await this.#run(command, vars);
     const left = await endLeft(markOf(log));
-    if (left) say(left);
-    const made = join(room, "evidence", ask.name);
-    if ((await lstat(made).catch(() => null))?.isDirectory())
-      await rename(made, join(answersDir(log), id));
+    if (left) {
+      say(left);
+      this.#shut = "something it opened before couldn't be closed";
+      return ran;
+    }
+    await this.#take(ask.name, id);
     return ran;
+  }
+
+  /**
+   * Puts the proof it made with its answer. The app may put a link in place of its room and of anything
+   * in it, so the room is moved where nothing of the app's can change it, and only then looked at.
+   */
+  async #take(name: string, id: string): Promise<void> {
+    const { log } = this.#places;
+    const ended = endedOf(log);
+    await dropTree(ended);
+    await moveAway(roomOf(log), ended);
+    const made = join(ended, "evidence", name);
+    let real = true;
+    for (const dir of [ended, dirname(made), made]) real &&= await isFolder(dir);
+    if (real) await rename(made, join(answersDir(log), id));
+    await dropTree(ended);
   }
 
   /** Runs it to its end, its time limit, or the desk's; answers what it printed. */
@@ -159,7 +206,7 @@ export class Desk {
     const signal = AbortSignal.any([this.#end.signal, AbortSignal.timeout(this.#timing.mostMs)]);
     return new Promise((resolve, reject) => {
       const stdio: ["ignore", "pipe", "pipe"] = ["ignore", "pipe", "pipe"];
-      const child = spawn(file, args, { cwd: this.#places.clone, env, stdio, detached: true });
+      const child = spawn(file, args, { cwd: this.#clone, env, stdio, detached: true });
       let said = "";
       for (const stream of [child.stdout, child.stderr])
         stream.on("data", (chunk) => {

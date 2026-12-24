@@ -1,12 +1,12 @@
 // Where what runs showed (evidence.ts) is kept: `evidence/<owner>/<name>/<ticket>/<attempt>/`, beside the
-// ticket store, with a folder for each proof and `shown.json` (RunShown), which is written last, so a
-// run's evidence is there whole or not at all. For the user alone: no worker may read it, and nothing
+// ticket store, with a folder for each proof and `shown.json` (RunShown). It is written beside that, as
+// `<attempt>.new`, and gets its name once all of it is there, so a run's evidence is there whole or not at all. For the user alone: no worker may read it, and nothing
 // here puts any of it on GitHub. It outlives the ticket, and goes when it is old, or when all of it
 // takes too much room, the oldest first.
-import { readdir, readFile, rmdir, stat } from "node:fs/promises";
+import { readdir, readFile, rename, rmdir, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { RunShown, TicketKey } from "../api.ts";
-import { dropTree, goneName } from "./drop-tree.ts";
+import { dropRest, dropTree, goneName } from "./drop-tree.ts";
 import { SHOWN_LIMITS, type Taken } from "./evidence.ts";
 import { readUntrusted } from "./isolation.ts";
 import { writePrivate } from "./private-file.ts";
@@ -34,10 +34,13 @@ export const evidenceBeside = (storeFile: string) => join(dirname(storeFile), "e
 
 const listed = (dir: string): Promise<string[]> => readdir(dir).catch(() => []);
 const INDEX = "shown.json";
+/** What a run's folder is called while it is written, and how long that may take: older, its engine stopped. */
+const newName = (dir: string) => `${dir}.new`;
+const NEW_MS = 60 * 60_000;
 
-/** What a folder's files take up. */
+/** What a folder's files take up; nothing once it is gone. */
 async function sizeOf(dir: string): Promise<number> {
-  const names = await readdir(dir, { recursive: true });
+  const names = await readdir(dir, { recursive: true }).catch(() => []);
   const sizes = names.map((name) =>
     stat(join(dir, name)).then(
       (info) => (info.isFile() ? info.size : 0),
@@ -47,6 +50,18 @@ async function sizeOf(dir: string): Promise<number> {
   return (await Promise.all(sizes)).reduce((sum, one) => sum + one, 0);
 }
 
+/** Those of `all` that `is` holds for, and the others. */
+const split = <T>(all: T[], is: (one: T) => boolean) => [
+  all.filter(is),
+  all.filter((one) => !is(one)),
+];
+
+/** Whether what is half there was left so, and not by a save that is at work on it. */
+async function isLeft(dir: string, now: Date): Promise<boolean> {
+  const info = await stat(dir).catch(() => null);
+  return info !== null && info.mtimeMs < now.getTime() - NEW_MS;
+}
+
 export function evidenceIn(folder: string, most = KEPT): Evidence {
   const ticketDir = ({ repo, number }: TicketKey) => join(folder, repo, String(number));
   const runDir = (run: RunKey) => join(ticketDir(run), String(run.attempt));
@@ -54,28 +69,41 @@ export function evidenceIn(folder: string, most = KEPT): Evidence {
     try {
       return JSON.parse(await readFile(join(dir, INDEX), "utf8")) as RunShown;
     } catch {
-      return null; // half of one: its engine stopped as it wrote it
+      return null; // none, or it is just being put there
     }
   };
-  /** The folders of every run, by their paths; one half deleted by the name it had. */
+  /** The folders of every run, by their paths, with those being written or deleted. */
   const all = async () => {
     let dirs = [folder];
     for (let depth = 0; depth < 4; depth += 1) {
       const under = dirs.map(async (dir) => (await listed(dir)).map((name) => join(dir, name)));
       dirs = (await Promise.all(under)).flat();
     }
-    const end = goneName("");
-    return [...new Set(dirs.map((dir) => (dir.endsWith(end) ? dir.slice(0, -end.length) : dir)))];
+    return dirs;
   };
   /** The folder, and those above it that this leaves empty. */
-  const drop = async (dir: string) => {
-    await dropTree(dir);
+  const drop = async (dir: string, how: (dir: string) => Promise<unknown> = dropTree) => {
+    await how(dir);
     for (let up = dirname(dir); up !== folder; up = dirname(up)) await rmdir(up).catch(() => {});
+  };
+  /** A run's folder with when it was kept; 0 for one not whole. */
+  const dated = async (dir: string) => {
+    const index = dir.endsWith(newName("")) ? null : await read(dir);
+    return { dir, at: Date.parse(index?.at ?? "") || 0 };
+  };
+  /** Every run there is, whole, and when it was kept. Deletes what an engine that stopped left half of. */
+  const whole = async (now: Date) => {
+    const gone = goneName("");
+    const [halves, dirs] = split(await all(), (dir) => dir.endsWith(gone));
+    for (const dir of halves) await drop(dir.slice(0, -gone.length), dropRest);
+    const [unfinished, runs] = split(await Promise.all(dirs.map(dated)), ({ at }) => !at);
+    for (const { dir } of unfinished) if (await isLeft(dir, now)) await drop(dir);
+    return runs;
   };
   return {
     folder,
     async save(run, taken, notes, now) {
-      const dir = runDir(run);
+      const dir = newName(runDir(run));
       await dropTree(dir);
       for (const { shown, bytes } of taken) {
         for (const [file, content] of bytes)
@@ -89,6 +117,8 @@ export function evidenceIn(folder: string, most = KEPT): Evidence {
         shown,
       };
       await writePrivate(folder, join(dir, INDEX), JSON.stringify(index));
+      await dropTree(runDir(run));
+      await rename(dir, runDir(run));
     },
     async of(ticket) {
       const dir = ticketDir(ticket);
@@ -103,14 +133,11 @@ export function evidenceIn(folder: string, most = KEPT): Evidence {
     },
     async tidy(now) {
       const oldest = now.getTime() - most.days * 86_400_000;
-      const runs = await Promise.all(
-        (await all()).map(async (dir) => ({ dir, at: Date.parse((await read(dir))?.at ?? "") })),
-      );
       let room = most.bytes;
-      // The newest first. One with no index is half of one, and goes.
-      for (const { dir, at } of runs.sort((a, b) => (b.at || 0) - (a.at || 0))) {
+      // The newest first.
+      for (const { dir, at } of (await whole(now)).sort((a, b) => b.at - a.at)) {
         if (at > oldest) room -= await sizeOf(dir);
-        if (!(at > oldest) || room < 0) await drop(dir);
+        if (at <= oldest || room < 0) await drop(dir);
       }
     },
   };

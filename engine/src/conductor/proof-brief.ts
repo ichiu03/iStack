@@ -28,12 +28,13 @@ on your finished code, ${tool ? "as `bug-after`" : "and say what came out"}.
     : `
 ### This ticket is a bug: show it first
 Do step 1 of the playbook before you change anything:
-1. ${tool ? `Write the steps that reach the bug, ending with one that fails because of it, such as \`see <target> "<what it should say>"\`, and run them on the old version: \`node ${PROVE} bug-before --at ${base} <steps file>\`. For a bug with nothing on screen: \`node ${PROVE} bug-before --at ${base} --run node <script>\`, with a script in \`${outbox(log)}\` that exits 1 on the bug; it runs in the old version's folder.` : "Run something that fails because of the bug, and keep the exact command and what it printed."}
+1. ${tool ? `Write the steps that reach the bug, ending with one that fails because of it, such as \`see <target> "<what it should say>"\`, and run them on the old version: \`node ${PROVE} bug-before --at ${base} "<steps file>"\`. For a bug with nothing on screen: \`node ${PROVE} bug-before --at ${base} --run node "<script>"\`, with a script in \`"${outbox(log)}"\` that exits 1 on the bug; it runs in the old version's folder.` : "Run something that fails because of the bug, and keep the exact command and what it printed."}
 2. It must fail at the step that is the bug, and for that reason. Look at the ${tool ? "last picture or the output" : "output"} to be sure.
+   A program that couldn't be started or found shows nothing.
 3. If it doesn't show, force it: make up what sets it off, tighten the conditions, or slow or repeat what
    races. If it still won't show, stop. Don't fix a guess: say in \`${saidFiles(log).problem}\` what you ran,
    how you tried to force it and what you saw, and ask for no PR. It costs no try.
-4. After your fix, do exactly the same steps on it: ${tool ? `\`node ${PROVE} bug-after <the same steps file>\`` : "the same command"}. All must work.
+4. After your fix, do exactly the same steps on it: ${tool ? `\`node ${PROVE} bug-after "<the same steps file>"\`` : "the same command"}. All must work.
    The PR names both, the failing one first.
 `;
 
@@ -45,10 +46,11 @@ ${
   input.tool
     ? `Once your checks pass and your work is committed, use your change the way the user will, on sample data:
 - Something on screen changed: read \`.claude/skills/verify-istack/SKILL.md\`, "Proof in one command". Write the steps
-  with the Write tool to a file in \`${outbox(input.log)}\`, then \`node ${PROVE} <name> <steps file>\`. It opens the real
+  with the Write tool to a file in \`"${outbox(input.log)}"\`, then \`node ${PROVE} <name> "<steps file>"\`. It opens the real
   app, does them, films them and closes it. No window shows. End with a check of what came of it (\`see\`,
   \`board\`, \`github\`), and take a picture (\`shot <name>\`) of each thing the ticket promises.
-- Nothing on screen changed: run the changed thing itself: \`node ${PROVE} <name> --run <program> [words]\`.
+- Nothing on screen changed: run the changed thing itself: \`node ${PROVE} <name> --run "<program>" ["<word>" …]\`.
+- Quote every path in a command, as here: it may hold a space.
 - Look at each picture yourself with the Read tool. If it isn't right, fix it and prove it again, under
   another name.
 - In the PR, beside each criterion a proof shows, name its file and kind: \`<name>/video.webm\` (video),
@@ -66,5 +68,5 @@ ${input.bug ? showBug(input) : ""}`;
 export const proofAgain = ({ log, bug, tool }: ProofInput): string =>
   tool
     ? `- Show that it works again before you hand in, on your finished code. What you showed before is kept, but
-  $EVIDENCE is a new, empty folder, and steps files go in \`${outbox(log)}\`.${bug ? "\n  For the bug: exactly the steps that showed it before, as `bug-after`." : ""}`
+  $EVIDENCE is a new, empty folder, and steps files go in \`"${outbox(log)}"\`; quote the path in a command.${bug ? "\n  For the bug: exactly the steps that showed it before, as `bug-after`." : ""}`
     : "- Show that it works again before you hand in, on your finished code.";

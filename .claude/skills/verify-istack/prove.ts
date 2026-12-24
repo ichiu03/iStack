@@ -120,9 +120,21 @@ const proof: Shown = {
 const add = (file: string, kind: ShownFile["kind"], says: string) =>
   void proof.files.push({ file, kind, says });
 
+/** Words as one line, each with a space in it quoted: so two that did other things never read the same. */
+const asLine = (all: string[]) =>
+  all.map((one) => (/^$|[\s"]/.test(one) ? JSON.stringify(one) : one)).join(" ");
+
+/** Whether a program never ran, or never found the script it was to run: its failing then shows nothing. */
+const neverRan = (status: number | null, all: string, args: string[]) =>
+  status === 126 ||
+  status === 127 ||
+  [...all.matchAll(/(?:Cannot find module|can't open file) '([^']*)'/g)].some(([, path]) =>
+    args.some((one) => path === one || path === resolve(ROOT, one)),
+  );
+
 /** One command of the project's, and what it printed. */
 async function command([program = "", ...args]: string[]): Promise<void> {
-  const line = [program, ...args].join(" ");
+  const line = asLine([program, ...args]);
   const { status, signal, error, stdout, stderr } = spawnSync(program, args, {
     ...{ cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
   });
@@ -131,9 +143,11 @@ async function command([program = "", ...args]: string[]): Promise<void> {
   const end = error ? error.message : `exit ${status ?? signal}`;
   await writeFile(join(folder, "output.txt"), `$ ${line}\n${kept}\n(${end})\n`);
   add("output.txt", "output", line);
-  proof.steps.push({ line, ok: status === 0, answer: end });
+  const unstarted = error !== undefined || (status !== 0 && neverRan(status, all, args));
+  proof.steps.push({ line, ok: status === 0, answer: end, ...(unstarted && { unstarted: true }) });
   proof.ok = status === 0;
   console.log(`${kept}\n(${end})`);
+  if (unstarted) console.log("It never ran, so this shows nothing. Is every path right, and quoted?");
 }
 
 /** The steps, in the real window; stops at the first that fails. */
@@ -178,7 +192,7 @@ async function steps(file: string, look = "midnight"): Promise<void> {
 const REOPENS = ["restart", "open", "quit"];
 
 async function step(shown: PracticeWindow, film: Film, [verb = "", ...words]: string[], n: string) {
-  const line = [verb, ...words].join(" ");
+  const line = asLine([verb, ...words]);
   const does = shown.verbs[verb];
   const mouse = ["click", "dblclick", "type"].includes(verb);
   film.say(`${n}${line}`, mouse ? await shown.spot(words[0] ?? "").catch(() => null) : null);

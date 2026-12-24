@@ -1174,7 +1174,7 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
     await approve(7);
     const attempt = await runToEnd(7);
     expect(attempt).toMatchObject({ outcome: "pr", pr: 107 });
-    const outboxDir = join(file("runs"), "owner", "repo", "issue-7-1.out");
+    const outboxDir = join(file("runs"), "owner", "repo", "issue-7-1.out.taken");
     expect(await readFile(join(outboxDir, "victim.txt"), "utf8")).toBe("the victim's own text\n");
     const sent = await readFile(attempt.log.replace(/\.log$/, ".pr-body.md"), "utf8");
     expect(sent).toMatch(/The fake's change for issue 7\.\n\nCloses #7\n$/);

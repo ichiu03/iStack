@@ -17,7 +17,7 @@ import { readCloud, readCloudKey } from "../settings.ts";
 import { afterLastLook, nextTry } from "./again.ts";
 import { agentLine, readPlan } from "./agent-words.ts";
 import { isOver } from "./clashes.ts";
-import { claudeCode, command } from "./claude-adapter.ts";
+import { claudeCode, command, startedAt } from "./claude-adapter.ts";
 import { cloudBeside, forgetOthers } from "./cloud-kept.ts";
 import { endStray } from "./cloud-strays.ts";
 import { type Conversations, conversationsBeside, conversationsIn } from "./conversations.ts";
@@ -25,7 +25,7 @@ import { takeDecisions } from "./decision-log.ts";
 import type { KeptLog } from "./decision-rows.ts";
 import type { CloudRoom, Owner } from "./dispatch.ts";
 import { dropTree } from "./drop-tree.ts";
-import { showsFix, takenDir, takeShown } from "./evidence.ts";
+import { NOT_SHOWN, showsFix, takenDir, takeShown } from "./evidence.ts";
 import { type Evidence, evidenceBeside, evidenceIn } from "./evidence-kept.ts";
 import { type Draft, handedText, MOST_DRAFTS, problemText, readDrafts } from "./handed-in.ts";
 import { type IsolationPlaces, mirrorOf, savedRef } from "./isolation.ts";
@@ -145,6 +145,8 @@ interface Live {
   outside?: boolean;
   /** Why its ticket can't be done as written, in the worker's words. */
   problem?: string;
+  /** That it fixed a bug it never showed (NOT_SHOWN). */
+  unshown?: string;
   /** Other problems it spotted. */
   drafts: Draft[];
   /** Questions of taste it answered itself. */
@@ -807,7 +809,8 @@ export class Runner {
   }
 
   /**
-   * Keeps what it showed, however it ended, and says when a bug's fix came without the bug shown first.
+   * Keeps what it showed, however it ended, and notes when a bug's fix came without the bug shown first,
+   * for its PR and the ticket's reason.
    * Never throws: evidence is no part of whether a run went well.
    */
   async #keepShown(live: Live): Promise<void> {
@@ -817,8 +820,9 @@ export class Runner {
       const bug = live.problem === undefined && (await live.work?.showsBug?.()) === true;
       const before = bug ? await this.evidence.of(keyOf(attempt)) : [];
       const all = [...before.flatMap((one) => one.shown), ...taken.map((one) => one.shown)];
-      if (bug && !showsFix(all)) {
-        notes.push("It didn't show the bug on the old version and then the same steps working.");
+      if (bug && !showsFix(all, await this.#oldVersions(attempt))) {
+        live.unshown = NOT_SHOWN;
+        notes.push(NOT_SHOWN);
       }
       if (taken.length || notes.length) {
         await this.evidence.save(keyOf(attempt), taken, notes, this.now());
@@ -828,7 +832,18 @@ export class Runner {
     } catch (error) {
       this.#write(live, `couldn't keep what it showed: ${message(error)}`);
     }
-    await dropTree(takenDir(attempt.log)).catch(() => {});
+    await takenDir(attempt.log)
+      .then(dropTree)
+      .catch(() => {});
+  }
+
+  /** The commits the ticket's runs started at, but for those that went on with a PR of its work. */
+  async #oldVersions({ repo, number }: TicketKey): Promise<string[]> {
+    const runs = this.#withStore((store) => store.attempts(repo, number));
+    const starts = await Promise.all(
+      runs.filter((run) => !run.fix_pr).map(({ log }) => startedAt(log)),
+    );
+    return starts.filter((one) => one !== undefined);
   }
 
   /** Deletes evidence that is old (evidence-kept.ts). Never throws. */
@@ -868,7 +883,7 @@ export class Runner {
     live.handingIn = true;
     try {
       const well = !live.stopped && !outcome.failure && live.problem === undefined;
-      pr = await live.work.pr(well);
+      pr = await live.work.pr(well, live.unshown);
     } catch (error) {
       return this.#noPr(live, error);
     }
@@ -1286,7 +1301,8 @@ function planEnd(
 function judge(live: Live, exit: Exit, outcome: WorkerOutcome, pr: number | null): Verdict {
   const { denied: actions } = outcome;
   const denied = actions.length ? `denied: ${actions.join("; ")}` : "";
-  const why = (main: string) => [main, denied].filter(Boolean).join("; ") || null;
+  const unshown = pr !== null && live.unshown;
+  const why = (main: string) => [main, denied, unshown].filter(Boolean).join("; ") || null;
   if (live.stopped?.outcome === "stopped") return { ...live.stopped, reason: live.stopped.why };
   if (exit.unstarted) return { outcome: "unstarted", reason: why(exit.unstarted) };
   if (live.look) return lookEnd(live, outcome, why);
@@ -1359,6 +1375,13 @@ function tasteSettles(
   return true;
 }
 
+/** Has the ticket's reason say that its bug was never shown, or, once it was, no longer. */
+function noteUnshown(store: TicketStore, { repo, number, route }: RoutedTicket, unshown: boolean) {
+  if (!route || (!unshown && !route.reason.includes(NOT_SHOWN))) return;
+  const own = route.reason.replaceAll(`; ${NOT_SHOWN}`, "");
+  store.setRoute(repo, number, { ...route, reason: unshown ? `${own}; ${NOT_SHOWN}` : own });
+}
+
 /** Moves a ticket whose run just ended; answers whether the issue needs the needs-user label. */
 function nextState(
   store: TicketStore,
@@ -1376,6 +1399,7 @@ function nextState(
   }
   if (end.outcome === "pr" || end.pr !== null) {
     // A PR is there to review, however the run ended.
+    noteUnshown(store, ticket, end.reason?.includes(NOT_SHOWN) === true);
     store.setState(repo, number, "in_review", now);
     return false;
   }

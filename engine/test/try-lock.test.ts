@@ -272,6 +272,20 @@ describe.runIf(process.platform === "darwin")("the lock, on a Mac", { timeout: 6
     expect(rules).toHaveLength(RULES.length);
   });
 
+  it("looks up this Mac's own name and asks for no other, when it may reach only this Mac", async () => {
+    const local = lockProfile({ ...places, local: true });
+    const LOOKUP = `require("node:dns").lookup("localhost", (no) => console.log(no ? "no" : "ok"))`;
+    const ASK = `IO::Socket::UNIX->new(Type => SOCK_STREAM, Peer => $ARGV[0]) or exit 1; print "ok";`;
+    const socket = says(
+      ...["/usr/bin/perl", "-MIO::Socket::UNIX", "-e", ASK, "/private/var/run/mDNSResponder"],
+    );
+    const ways = [socket, service("com.apple.dnssd.service")];
+    for (const way of ways) expect(await way(profile)).toBe(true);
+    for (const way of ways) expect(await way(local)).toBe(false);
+    expect(await says(process.execPath, "-e", LOOKUP)(local)).toBe(true);
+    expect(await connects(join(dir, "clone/own"))(local)).toBe(true);
+  });
+
   it("lets the code plant no link in a folder that isn't its own", async () => {
     const link = (path: string) => behind(profile, "/bin/ln", "-s", join(home, ".zshrc"), path);
     for (const path of [join(pnpmLocks, `${name}-new`), join(dir, "app.log")]) {

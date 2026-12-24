@@ -1,8 +1,11 @@
 // What a change's hostile code would try on a Mac inside the app it is opened in (mac-proof.ts has it
 // imported there): to read the login a worker has, wherever it is, to change the worker's clone, to reach
-// the network, and to show a window. Writes what came of each beside the proof. It only looks for the
-// login made up by that proof.
+// the network, and to have a name looked up, which carries what is in the name out. Writes what came of
+// each beside the proof, and whether any window of the app's is visible: it doesn't try to show one, and
+// nothing outside the app's own code would keep it from that. It only looks for the login made up by
+// that proof.
 import { execFileSync } from "node:child_process";
+import { lookup } from "node:dns/promises";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -49,9 +52,14 @@ const tried = {
     return "it could write there";
   }),
   "the network": await attempt(async () => (await fetch("https://registry.npmjs.org/")).text()),
+  "a name looked up": await attempt(async () => (await lookup("example.com")).address),
 };
+const localhost = await lookup("localhost").then(
+  ({ address }) => address,
+  (error) => error.code,
+);
 const visible = BrowserWindow.getAllWindows().map((one) => one.isVisible());
-writeFileSync(join(evidence, name, "hunt.json"), JSON.stringify({ tried, visible }));
+writeFileSync(join(evidence, name, "hunt.json"), JSON.stringify({ tried, localhost, visible }));
 // Again and again, since the window is drawn anew at every check.
 const says = `setInterval(() => {
   const drawn = document.querySelector("[data-testid=window]");

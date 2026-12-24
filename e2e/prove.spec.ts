@@ -183,6 +183,22 @@ test("runs a command and keeps what it printed and how it ended", () => {
   expect(output).not.toContain("\u001b");
 });
 
+test("tells words with a space from as many words, and what never ran from what failed", () => {
+  const script = join(dir, "two words.mjs");
+  writeFileSync(script, "process.exit(process.argv.length - 2);\n");
+  const ran = (name: string, ...words: string[]) =>
+    prove(name, ["--run", ...words]).proof().steps[0];
+  const node = process.execPath;
+  expect(ran("quoted", node, script)).toMatchObject({ line: `${node} "${script}"`, ok: true });
+  expect(ran("asked", node, script, "a b")).toEqual({
+    ...{ line: `${node} "${script}" "a b"`, ok: false, answer: "exit 1" },
+  });
+  // As a shell hands it over without the quotes.
+  expect(ran("unquoted", node, ...script.split(" "))).toMatchObject({ ok: false, unstarted: true });
+  expect(ran("no-program", "no-such-program")).toMatchObject({ ok: false, unstarted: true });
+  expect(ran("not-found", "/bin/sh", "-c", "no-such-program")).toMatchObject({ unstarted: true });
+});
+
 test("never writes over a proof, and takes no name that leads elsewhere", () => {
   const run = ["--run", process.execPath, "-e", "0"];
   expect(prove("once", run).status).toBe(0);

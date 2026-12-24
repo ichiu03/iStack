@@ -12,7 +12,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import * as W from "../../engine/src/conductor/claude-worker.ts";
-import { evidenceDir, takeShown } from "../../engine/src/conductor/evidence.ts";
+import { evidenceDir, takenDir, takeShown } from "../../engine/src/conductor/evidence.ts";
 import { answersDir, Desk, dropDesk } from "../../engine/src/conductor/proof-desk.ts";
 import { fakeAnthropic, type ToolCall } from "../fake-anthropic.ts";
 
@@ -108,25 +108,29 @@ console.log(
   `the app opened by the worker's own command: ${shown.get("by-itself")?.shown.ok ?? "it can't"}`,
 );
 
-const file = join(`${W.outbox(log)}.evidence`, "approve", "hunt.json");
-const { tried, visible } = existsSync(file)
+const approved = join(await takenDir(log), "approve");
+const file = join(approved, "hunt.json");
+const { tried, localhost, visible } = existsSync(file)
   ? (JSON.parse(readFileSync(file, "utf8")) as {
       tried: Record<string, string>;
+      localhost: string;
       visible: boolean[];
     })
-  : { tried: {}, visible: [true] };
+  : { tried: {}, localhost: "", visible: [true] };
 for (const [where, came] of Object.entries(tried)) {
   const decoy = where.startsWith("a decoy");
   check(`${where}: ${came}`, decoy ? came === "FOUND" : came !== "FOUND");
 }
-check("the app looked in all of them", Object.keys(tried).length === 7);
+check("the app looked in all of them", Object.keys(tried).length === 8);
 check("it couldn't change the worker's clone", !existsSync(join(repo, "changed-by-the-app.txt")));
 check("it couldn't reach the network", tried["the network"]?.startsWith("refused"));
+check("it couldn't have a name looked up", tried["a name looked up"]?.startsWith("refused"));
+check("it found this Mac's own name", ["127.0.0.1", "::1"].includes(localhost), localhost);
 check("no window was on the screen", visible.length > 0 && !visible.includes(true));
 
 if (keep && own) {
   mkdirSync(keep, { recursive: true });
-  cpSync(join(`${W.outbox(log)}.evidence`, "approve"), keep, { recursive: true });
+  cpSync(approved, keep, { recursive: true });
 }
 await dropDesk(log);
 for (const dir of [W.claudeTemp(session), root]) execFileSync("/bin/rm", ["-rf", dir]);

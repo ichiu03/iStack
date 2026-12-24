@@ -1238,7 +1238,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
     can't trust it: no pre-install when the PR changes a file pnpm reads, adds a link or holds a
     `node_modules` (`unsafeToInstall`), and `AGENTS.md` comes from the default branch.
 - Logs: `<runs>/<owner>/<name>/issue-<n>-<attempt>.log`, where `<runs>` is `runs/` beside the
-  ticket store (`~/.istack/runs`); the brief sits beside it as `.brief.md`, and `.out/` beside
+  ticket store (`~/.istack/runs`); the brief sits beside it as `.brief.md`, and `.out/` (`.out.taken/` once it ended) beside
   it is the run's outbox, the one folder outside the clone its file tools may write to
   (`--add-dir`).
   Logs and briefs are 0600, the folders 0700. A plain text tail of the stream: tool calls, text,
@@ -1561,6 +1561,7 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
 - One command (`prove.ts`, in the verify-istack skill; its `SKILL.md`, "Proof in one command"): it opens the
   window, does the steps in a file, films them and closes it. One, since on a GitHub machine every program
   of a command ends with it. `--run` keeps what a command printed; `--at <commit>` does either on the files of an earlier commit.
+  A step's words with a space are recorded quoted, and a program that couldn't be started or found is marked `unstarted`.
 - The brief (`proof-brief.ts`) asks for it, in full where the repo has that tool, else in words alone. A run that
   can't show something says so in the PR and marks it inconclusive; that never fails the run.
 - The app runs the run's own code, so it is kept from the login:
@@ -1571,22 +1572,35 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
     starts. So `prove.ts` leaves its steps in the outbox, and the engine (`Desk`, `proof-desk.ts`) runs the same
     script of the run's clone behind the lock of a tried pull request (`try/lock.ts`): no login in its
     environment, the clone to read, one room of its own to write, and only this Mac's own ports, the engine's not among them.
-    What is left running is ended by `endLeft`. The answers are in `<log>.desk/answers` (`$PROVE_DESK`),
-    which the agent may only read. `ISTACK_NO_FOCUS=1` keeps the window off the screen. At most 60 asks a run, 5 minutes each.
+    It has no name looked up either, since a name carries data out (`local`). The answers are in
+    `<log>.desk/answers` (`$PROVE_DESK`), which the agent may only read. At most 60 asks a run, 5 minutes each;
+    one past that is told so at once.
+  - The app may put a link in place of its room or anything in it, and the agent in place of its clone or outbox. So
+    what is left running is ended first (`endLeft`; when that fails, nothing more is opened), the room is renamed out of
+    its lock's reach, and only then is each folder looked at and the proof moved. The clone's real path is worked
+    out before the agent starts: the lock names that one, and no ask is done once the clone is elsewhere.
+  - `ISTACK_NO_FOCUS=1` keeps the window off the screen, which rests on the app's own code: the lock doesn't
+    stop hostile code there from showing one.
     `node test-support/shown/mac-proof.ts` proves it on a Mac.
   - `.github/workflows/shown.yml` runs both proofs, with the real Claude Code, a pretend API and a made-up login.
 - Evidence (`evidence.ts`): a folder for each proof in `$EVIDENCE` (`<outbox>/evidence`), with its files and
   `proof.json` (`Shown`, `api.ts`). A PR's criterion points at one by `<name>/<file>` and its kind: video, picture or output.
-  Once the run ended, however it did, `takeShown` renames the folder out of its reach and reads it as untrusted: names,
+  Once the run ended, however it did, `takeShown` reads it as untrusted from `takenBox`: names,
   first bytes and sizes (`SHOWN_LIMITS`: 12 MB a run, 30 proofs) are checked, words are cleaned, and an output with a
   secret isn't kept. A picture or a video can't be scanned: they are of sample data only.
+- `takenBox` (`isolation.ts`): everything an ended run left in its outbox is read from `<outbox>.taken`. The
+  first to ask renames the outbox there, out of the reach of any program the run left, then looks whether it is a real
+  folder: a link goes, and nothing it leads to is read, moved or deleted.
 - From the cloud it comes back in the sealed result (`CloudEvidence`), and is left out, with a note, when that would be too big.
-- Kept (`evidence-kept.ts`) in `evidence/<owner>/<name>/<ticket>/<attempt>/` beside the store, `shown.json`
-  (`RunShown`) written last. No worker, reviewer or tried pull request may read it, and nothing puts it on GitHub.
-  `Starts` deletes what is older than 90 days, or over 2 GB in all, the oldest first, by `dropTree`.
+- Kept (`evidence-kept.ts`) in `evidence/<owner>/<name>/<ticket>/<attempt>/` beside the store, written
+  as `<attempt>.new` and renamed once its `shown.json` (`RunShown`) is there. No worker, reviewer or tried pull request may read it, and nothing puts it on GitHub.
+  `Starts` deletes what is older than 90 days, or over 2 GB in all, the oldest first, by `dropTree`,
+  and a `.new` an hour old, which an engine that stopped left.
 - Bugs (`type:bugfix`): the brief has the agent do its playbook's first step on the version it starts from, as
   `bug-before`, which must fail, then exactly the same steps on its fix, as `bug-after`. `showsFix` looks for such
-  a pair in all the ticket's runs, and a note says when there is none. A bug that won't show when forced is a
+  a pair in all the ticket's runs. The failing one must be on a commit that a run which wasn't changing a PR started from
+  (`startedAt`), so a first fix that failed is no bug shown, and one that never ran doesn't count. When there is no pair, `NOT_SHOWN` says so
+  with the evidence, at the end of the PR's text (`withNote`), and in the attempt's and the ticket's reason. A bug that won't show when forced is a
   ticket that can't be done as asked (`ticket-problem.md`): no PR, and no try used up.
 
 ## High risk: a plan first

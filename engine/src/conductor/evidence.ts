@@ -4,13 +4,14 @@
 // store, never on GitHub. Untrusted: a run's agent could write any of it. Nothing wrong with it ever
 // fails a run: then it isn't kept, and the note says why. See docs/architecture.md, "Proof on the real
 // app".
-import { lstat, readdir, rename } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { Attempt, Shown, ShownFile, ShownKind } from "../api.ts";
 import { plain } from "../review/plain.ts";
 import { outbox } from "./claude-worker.ts";
+import { isFolder } from "./drop-tree.ts";
 import { handedText } from "./handed-in.ts";
-import { readUntrusted } from "./isolation.ts";
+import { readUntrusted, takenBox } from "./isolation.ts";
 
 /** Where a run's proofs go, a folder each; its commands have it as $EVIDENCE. */
 export const evidenceDir = (log: string) => `${outbox(log)}/evidence`;
@@ -67,8 +68,9 @@ function readShown(text: string, name: string, clone: string): Shown {
     const known = kind as ShownKind;
     return KINDS[known].name.test(file) ? [{ file, kind: known, says: words(says) }] : [];
   });
-  const steps = listOf(said.steps).map(({ line, ok, answer }) => ({
+  const steps = listOf(said.steps).map(({ line, ok, answer, unstarted }) => ({
     ...{ line: words(line), ok: ok === true, answer: words(answer) },
+    ...(unstarted === true && { unstarted: true as const }),
   }));
   return {
     ...{ v: 1, name, at: new Date(at).toISOString() },
@@ -89,9 +91,6 @@ async function readFileOf(path: string, kind: ShownKind, clone: string): Promise
   if (kind !== "output") return bytes;
   return Buffer.from(handedText(bytes.toString(), clone, SHOWN_LIMITS.output));
 }
-
-const isFolder = async (path: string) =>
-  (await lstat(path).catch(() => null))?.isDirectory() === true;
 
 /** What was taken of a run so far, and what may still be: its room in bytes. */
 interface Taking {
@@ -126,21 +125,16 @@ async function takeProof(to: Taking, dir: string, name: string, clone: string): 
   to.taken.push({ shown, bytes });
 }
 
-/** Where a run's evidence is read: beside its outbox, where no sandbox lets what still runs there write. */
-export const takenDir = (log: string) => `${outbox(log)}.evidence`;
+/** Where the evidence of a run that has ended is, out of its reach (takenBox), for the caller to delete. */
+export const takenDir = async (log: string) => join(await takenBox(log), "evidence");
 
-/**
- * What a run that has ended showed, checked and cleaned, and what of it isn't kept. Moves it out of the
- * run's reach first (takenDir), for the caller to delete.
- */
+/** What a run that has ended showed, checked and cleaned, and what of it isn't kept. */
 export async function takeShown({
   log,
   worktree,
 }: Pick<Attempt, "log" | "worktree">): Promise<Omit<Taking, "room">> {
-  const dir = takenDir(log);
+  const dir = await takenDir(log);
   const to: Taking = { taken: [], notes: [], room: SHOWN_LIMITS.bytes };
-  // One that is there already is from an engine that stopped as it kept it.
-  if (!(await isFolder(dir))) await rename(evidenceDir(log), dir).catch(() => {});
   if (!(await isFolder(dir))) return to;
   const names = (await readdir(dir)).filter((name) => NAME.test(name)).sort();
   if (names.length > SHOWN_LIMITS.proofs)
@@ -150,11 +144,17 @@ export async function takeShown({
   return to;
 }
 
+/** What is said of a bug's fix that came without both: with the evidence, in its PR and as the ticket's reason. */
+export const NOT_SHOWN =
+  "It didn't show the bug on the old version and then the same steps working.";
+
 /**
- * Whether these show a bug and then its fix: some steps failed on a commit with nothing changed on it,
- * and the same ones, to their end, all worked on later code.
+ * Whether these show a bug and then its fix: some steps failed on an old version, a commit of `starts`
+ * with nothing changed on it, and the same ones, to their end, all worked on later code. `starts` are
+ * those a run of the ticket began at that weren't work on it already: a first fix that failed is no bug
+ * shown. Nor is a program that never ran.
  */
-export function showsFix(all: readonly Shown[]): boolean {
+export function showsFix(all: readonly Shown[], starts: readonly string[]): boolean {
   const same = (old: Shown, now: Shown) =>
     now.steps.length >= old.steps.length &&
     old.steps.every(({ line }, i) => line === now.steps[i]?.line);
@@ -162,6 +162,8 @@ export function showsFix(all: readonly Shown[]): boolean {
     (old) =>
       !old.ok &&
       !old.changed &&
+      starts.includes(old.commit) &&
+      !old.steps.some((one) => one.unstarted) &&
       old.steps.length > 0 &&
       all.some((now) => now.ok && (now.changed || now.commit !== old.commit) && same(old, now)),
   );

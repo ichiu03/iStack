@@ -62,7 +62,7 @@ import {
   PR_LIMITS,
   packageJson,
   pushIncoming,
-  readOutboxFile,
+  readHanded,
   saveWork,
   serial,
   unsafeToInstall,
@@ -426,6 +426,9 @@ const readNote = (log: string): Promise<StartNote> =>
     (text) => JSON.parse(text) as StartNote,
     () => ({}),
   );
+
+/** The commit a run's clone started at; undefined when it never got one. */
+export const startedAt = async (log: string) => (await readNote(log)).base;
 
 /** One run of headless Claude Code in its private clone. */
 export class ClaudeRun implements WorkerRun {
@@ -864,8 +867,8 @@ export class ClaudeRun implements WorkerRun {
 
   /**
    * Kills what the run left running before anything of it is read: anything in claude's group,
-   * its tree's SIGKILL now, and (sweep) any process with a file or folder open in its clone or
-   * temp folder.
+   * its tree's SIGKILL now, and (sweep) any process with a file or folder open in its clone,
+   * outbox or temp folder.
    */
   async settle(): Promise<void> {
     await this.#desk?.close();
@@ -873,7 +876,8 @@ export class ClaudeRun implements WorkerRun {
     if (pid) signal([], "SIGTERM", [pid]); // anything it left running in its group
     this.kill();
     const { attempt } = this.context;
-    const dirs = [attempt.worktree, runTemp(attempt.log), claudeTemp(attempt.session)];
+    const own = [attempt.worktree, outbox(attempt.log), runTemp(attempt.log)];
+    const dirs = [...own, claudeTemp(attempt.session)];
     const found = await sweep(dirs);
     if (found) this.context.log(`killed ${found} process(es) it left running`);
   }
@@ -910,23 +914,27 @@ export class ClaudeRun implements WorkerRun {
   async said(): Promise<Said> {
     const files = saidFiles(this.context.attempt.log);
     const read = (path: string, what: string) =>
-      readOutboxFile(path, PR_LIMITS.body).then(
+      readHanded(this.context.attempt.log, path, PR_LIMITS.body).then(
         (text) => text?.trim() || null, // an emptied file takes it back
         (error) => `${what} iStack couldn't read: ${message(error)}`,
       );
     const problem = await read(files.problem, "It gave a reason");
-    const taste = await readOutboxFile(files.taste, PR_LIMITS.body).catch(() => null);
+    const taste = await readHanded(this.context.attempt.log, files.taste, PR_LIMITS.body).catch(
+      () => null,
+    );
     return { problem, drafts: await read(files.drafts, "It listed problems"), taste };
   }
 
   async looked(): Promise<string | null> {
-    const read = readOutboxFile(lookFile(this.context.attempt.log), PR_LIMITS.body);
+    const { log } = this.context.attempt;
+    const read = readHanded(log, lookFile(log), PR_LIMITS.body);
     return read.catch(() => null);
   }
 
   /** Its plan, and whether its branch has moved on from where it began, though it was to change nothing. */
   async planned(): Promise<Planned> {
-    const read = readOutboxFile(planFile(this.context.attempt.log), PR_LIMITS.body);
+    const { log } = this.context.attempt;
+    const read = readHanded(log, planFile(log), PR_LIMITS.body);
     return { text: await read.catch(() => null), committed: await this.committed() };
   }
 
@@ -965,14 +973,14 @@ export class ClaudeRun implements WorkerRun {
     return serial(clone.mirror, () => saveWork(clone, attempt, toolEnv(deps.env), deps.fetchMs));
   }
 
-  async pr(opened: boolean): Promise<number | null> {
+  async pr(opened: boolean, note?: string): Promise<number | null> {
     const { fix_pr } = this.context.attempt;
     if (this.onlyLooks) return null; // whatever its outbox holds
     // Its PR is already there, so only a push makes it this run's.
-    if (fix_pr) return opened ? this.#pushFix(fix_pr) : null;
+    if (fix_pr) return opened ? this.#pushFix(fix_pr, note) : null;
     const found = await this.#findPr();
     if (found !== null || !opened) return found;
-    return this.#openPr();
+    return this.#openPr(note);
   }
 
   /**
@@ -999,10 +1007,10 @@ export class ClaudeRun implements WorkerRun {
    * into the mirror (harvest); everything after reads the mirror, so nothing the worker still
    * changes counts. Then its outbox, read untrusted; the snapshot checked (checkIncoming: commits,
    * ancestry, size, secrets); `ready`, for a last check; and the push from the mirror. Answers the
-   * title it wrote and the file holding the PR body to send (prBody), recorded beside the log, out
-   * of the worker's reach; null when it asked for nothing.
+   * title it wrote and the file holding the PR body to send (withNote, prBody), recorded beside the
+   * log, out of the worker's reach; null when it asked for nothing.
    */
-  async #pushAsked(ready: (clone: Clone) => Promise<void> = async () => {}) {
+  async #pushAsked(note?: string, ready: (clone: Clone) => Promise<void> = async () => {}) {
     const clone = this.clone;
     const { attempt, deps, log } = this.context;
     if (!clone) throw new Error("it has no clone");
@@ -1011,9 +1019,9 @@ export class ClaudeRun implements WorkerRun {
     const asked = await serial(mirrorOf(deps.isolation, attempt.repo), async () => {
       const made = await harvest(clone, attempt, env, deps.fetchMs);
       log(`snapshot: ${made}`);
-      const body = await readOutboxFile(files.body, PR_LIMITS.body);
+      const body = await readHanded(attempt.log, files.body, PR_LIMITS.body);
       if (body === null) return null;
-      const title = (await readOutboxFile(files.title, PR_LIMITS.title)) ?? "";
+      const title = (await readHanded(attempt.log, files.title, PR_LIMITS.title)) ?? "";
       const secret = findSecret(`${title}\n${body}`);
       if (secret)
         throw new Error(`its PR's title or body holds what looks like a secret: ${secret}`);
@@ -1027,13 +1035,14 @@ export class ClaudeRun implements WorkerRun {
     });
     if (!asked) return null;
     const sent = attempt.log.replace(/\.log$/, ".pr-body.md");
-    await writeFile(sent, prBody(asked.body, attempt.repo, attempt.number), { mode: 0o600 });
+    const body = withNote(asked.body, note);
+    await writeFile(sent, prBody(body, attempt.repo, attempt.number), { mode: 0o600 });
     return { title: asked.title, sent };
   }
 
   /** Opens the PR the run asked for: `gh pr create` with its title and body. No labels, ever. */
-  async #openPr(): Promise<number | null> {
-    const asked = await this.#pushAsked();
+  async #openPr(note?: string): Promise<number | null> {
+    const asked = await this.#pushAsked(note);
     if (!asked) return null;
     const { attempt, deps, log } = this.context;
     const title = (asked.title.split("\n")[0]?.trim() || this.context.title).slice(0, 256);
@@ -1049,7 +1058,7 @@ export class ClaudeRun implements WorkerRun {
    * with nothing pushed, when the PR is no longer open at the commit the run started from: asked
    * of GitHub just before the push, and again if the push is refused (pushIncoming's lease).
    */
-  async #pushFix(pr: number): Promise<number | null> {
+  async #pushFix(pr: number, note?: string): Promise<number | null> {
     const { attempt, deps, log } = this.context;
     const gh = forRepo(deps.gh, attempt.repo);
     const still = async (clone: Clone) => {
@@ -1061,7 +1070,7 @@ export class ClaudeRun implements WorkerRun {
           : now.headRefOid !== clone.base && `got other commits (now ${now.headRefOid})`;
       if (moved) throw new Superseded(`PR #${pr} ${moved} while it ran, so nothing was pushed`);
     };
-    const asked = await this.#pushAsked(still).catch(async (error) => {
+    const asked = await this.#pushAsked(note, still).catch(async (error) => {
       const moved = this.clone && (await still(this.clone).catch((one) => one));
       throw moved instanceof Superseded ? moved : error;
     });
@@ -1117,6 +1126,14 @@ export function prBody(body: string, repo: string, number: number): string {
     },
   );
   return `${kept.trimEnd()}${closesOwn ? "" : `\n\nCloses #${number}`}\n`;
+}
+
+const NOTE = "## A note from iStack";
+
+/** The body with the engine's own note at its end, in place of one it had: a fix run starts from the body before. */
+export function withNote(body: string, note?: string): string {
+  const own = body.replace(new RegExp(`^${NOTE}\\r?\\n.*(\\r?\\n)*`, "gm"), "");
+  return note ? `${own.trimEnd()}\n\n${NOTE}\n${note}\n` : own;
 }
 
 export const claudeCode: WorkerAdapter = {

@@ -27,8 +27,8 @@ of a command with it, so a window can't stay open there between two.) It builds 
 newer than the build. No window ever shows.
 
 ```sh
-node V/prove.ts <name> <steps file> [arcade|kitchen|midnight]
-node V/prove.ts <name> --run <program> [words]
+node V/prove.ts <name> "<steps file>" [arcade|kitchen|midnight]
+node V/prove.ts <name> --run "<program>" ["<word>" …]
 ```
 
 The steps are the verbs under Drive, one a line, stopping at the first that fails:
@@ -44,6 +44,8 @@ shot approved
 - `--at <commit>`, right after the name, does the same on the files of an earlier commit: how a bug is shown
   on the old version, and then, by the same steps without it, gone from the new one. A script for `--run`
   runs in that version's folder, so give its whole path.
+- Quote every path: it may hold a space. A program that couldn't be started or found shows no bug, and
+  the proof says so.
 - Each proof is a folder of its name in `$EVIDENCE` (`.verify/evidence` without it): `video.webm`, a picture
   for each `shot` and of a step that failed (`failed.png`), or `output.txt`, and `proof.json` with every step and what came of it. A name is
   used once. It exits 0 only when every step worked.

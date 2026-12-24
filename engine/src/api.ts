@@ -329,8 +329,11 @@ export interface Shown {
   /** The commit of the code it ran; `changed` when there were changes on top not committed yet. */
   commit: string;
   changed: boolean;
-  /** What was done, in order, and what each answered. A failed one is the last. */
-  steps: { line: string; ok: boolean; answer: string }[];
+  /**
+   * What was done, in order, and what each answered; a word with a space is quoted. A failed one is the
+   * last; `unstarted`: its program couldn't be started or found, so its failing shows nothing.
+   */
+  steps: { line: string; ok: boolean; answer: string; unstarted?: true }[];
   /** Every step worked. */
   ok: boolean;
   files: ShownFile[];
