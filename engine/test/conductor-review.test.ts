@@ -91,11 +91,12 @@ describe("a ticket entering review", FLOW, () => {
   });
 
   it.each([
-    ["shipped", answer("ship")],
-    ["about to be fixed", answer("fix", ["blocker"])],
-  ])("moves to merged when the user merges its PR, %s", async (_name, says) => {
+    ["shipped", answer("ship"), "in_review"],
+    ["about to be fixed", answer("fix", ["blocker"]), "approved"], // by itself
+  ])("moves to merged when the user merges its PR, %s", async (_name, says, before) => {
     await inReview([says]);
     await w.review();
+    expect(w.ticket().state).toBe(before);
     w.github.merge();
     await w.review();
     expect(w.ticket().state).toBe("merged");
