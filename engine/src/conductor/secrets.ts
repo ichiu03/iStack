@@ -5,29 +5,40 @@
 import type { Gh } from "../gh.ts";
 
 /**
+ * Where a token can start, for a shape too plain to look for in the middle of a word (`sk-` is in
+ * `task-`): at a word's start, or after what captured output puts before one, a colour code
+ * (`ESC[32m`) or an escaped newline or tab (`\n`), whose last letter would otherwise make it one word.
+ */
+const START = String.raw`(?:\b|(?<=\[[\d;]{0,16}m)|(?<=\\[nrt]))`;
+
+/**
  * What each pattern finds, in the words a run's reason uses. Every run is bounded and starts at a
  * literal prefix, so a scan stays linear in its input: a worker's file of millions of `a`s mustn't
  * freeze the engine (the scan runs on its main thread). A pattern only needs to see enough of a
- * token to know it, so the shapes end at the shortest length that counts.
+ * token to know it, so the shapes end at the shortest length that counts. A prefix no word has
+ * counts wherever it is, whatever comes right before it.
  */
 const PATTERNS: [string, RegExp][] = [
-  ["a GitHub token", /\b(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22})/],
-  ["a GitLab token", /\bglpat-[A-Za-z0-9_-]{20}/],
-  ["an npm token", /\bnpm_[A-Za-z0-9]{36}\b/],
+  ["a GitHub token", /(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22})/],
+  ["a GitLab token", /glpat-[A-Za-z0-9_-]{20}/],
+  ["an npm token", /npm_[A-Za-z0-9]{36}\b/],
   ["an npm auth token", /_authToken[ \t]{0,8}=[ \t]{0,8}[^\s$]/],
-  ["an AWS access key", /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/],
+  ["an AWS access key", /(?:AKIA|ASIA)[0-9A-Z]{16}\b/],
   [
     "an AWS secret key",
     /aws_?secret[\w-]{0,32}["']?[ \t]{0,8}[:=][ \t]{0,8}["']?[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+])/i,
   ],
   ["a private key", /-----BEGIN (?:[A-Z0-9]{1,16} ){0,4}PRIVATE KEY-----/],
-  ["a Slack token", /\bxox[abposr]-[A-Za-z0-9-]{10}/],
-  ["a Stripe key", /\b[sr]k_live_[A-Za-z0-9]{20}/],
-  ["a Hugging Face token", /\bhf_[A-Za-z0-9]{30}/],
-  ["an Anthropic API key", /\bsk-ant-[A-Za-z0-9_-]{20}/],
-  ["an OpenAI API key", /\bsk-(?:proj-)?[A-Za-z0-9_-]{32}/],
-  ["a Google API key", /\bAIza[0-9A-Za-z_-]{35}\b/],
-  ["a password in a URL", /\b[a-z][a-z0-9+.-]{0,31}:\/\/[^\s/:@]{1,256}:[^\s/@]{1,256}@/i],
+  ["a Slack token", /xox[abposr]-[A-Za-z0-9-]{10}/],
+  ["a Stripe key", /[sr]k_live_[A-Za-z0-9]{20}/],
+  ["a Hugging Face token", /hf_[A-Za-z0-9]{30}/],
+  ["an Anthropic API key", /sk-ant-[A-Za-z0-9_-]{20}/],
+  ["an OpenAI API key", new RegExp(`${START}sk-(?:proj-)?[A-Za-z0-9_-]{32}`)],
+  ["a Google API key", /AIza[0-9A-Za-z_-]{35}\b/],
+  [
+    "a password in a URL",
+    new RegExp(`${START}[a-z][a-z0-9+.-]{0,31}://[^\\s/:@]{1,256}:[^\\s/@]{1,256}@`, "i"),
+  ],
 ];
 
 /**

@@ -3,12 +3,17 @@
 // work. What only GitHub's machine has (the agent's own user, the upload) is proven by a real run.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { outputMark } from "../../test-support/pretend-cloud-claude.ts";
-import { type CloudRequest, readResult, requestComment } from "../src/conductor/cloud-result.ts";
+import {
+  type CloudRequest,
+  RESULT_BYTES,
+  readResult,
+  requestComment,
+} from "../src/conductor/cloud-result.ts";
 import { newKeys, open } from "../src/conductor/cloud-seal.ts";
 
 const root = join(import.meta.dirname, "..", "..");
@@ -49,11 +54,14 @@ const requestFor = (brief: string): CloudRequest => ({
   public_key: keys.publicKey,
   base,
   branch: "istack/0/pretend/1",
+  model: "pretend",
+  effort: "low",
+  usd: "1",
   brief,
 });
 
 /** The job on the event `event`: its process, and a promise of its exit code and all it printed. */
-async function job(event: object) {
+async function job(event: object, vars: Record<string, string> = {}) {
   const eventFile = join(dir, "event.json");
   await writeFile(eventFile, JSON.stringify(event));
   const agent = join(root, "test-support", "pretend-cloud-claude.ts");
@@ -70,6 +78,7 @@ async function job(event: object) {
         CLOUD_JOB_REPO: join(dir, "seed"),
         CLOUD_JOB_OUT: join(dir, "out"),
         CLOUD_JOB_SAVE_MS: "200",
+        ...vars,
       },
     },
   );
@@ -143,4 +152,161 @@ it("says only that it couldn't start when the request isn't valid", async () => 
   const { code, printed } = await (await job({ inputs: request })).ended;
   expect(code).toBe(1);
   expect(printed).toBe("The job couldn't start: its request or its settings aren't valid.\n");
+});
+
+/** Runs the job to its end on a brief with these `pretend:` lines; answers what it sealed. */
+async function done(extras: string[], vars: Record<string, string> = {}) {
+  const request = requestFor(["The brief.", ...extras.map((one) => `pretend: ${one}`)].join("\n"));
+  const { code } = await (await job({ inputs: request }, vars)).ended;
+  expect(code).toBe(0);
+  return opened(request);
+}
+
+/** The files a result's commits add, from its pack alone. */
+function filesIn({ tip, pack }: { tip: string; pack: string }): string[] {
+  const seed = join(dir, "seed");
+  execFileSync("git", ["unpack-objects", "-q"], { cwd: seed, input: Buffer.from(pack, "base64") });
+  return git(seed, "diff", "--name-only", base, tip).split("\n");
+}
+
+describe("what the agent could turn against the job", () => {
+  it(
+    "is given nothing of the job's environment, and a placeholder for the login",
+    async () => {
+      const login = `made-up-${randomUUID()}`;
+      const { conversation } = await done(["env"], {
+        CLAUDE_CODE_OAUTH_TOKEN: login,
+        JOB_SECRET: "job-secret-1234",
+      });
+      expect(conversation).toContain("my environment: ");
+      expect(conversation).toContain("istack-cloud-placeholder");
+      expect(conversation).toMatch(/ANTHROPIC_BASE_URL[\\":]+http:\/\/127\.0\.0\.1:\d+/);
+      for (const hidden of [login, "job-secret-1234", "GITHUB_", "CLOUD_JOB_"])
+        expect(conversation).not.toContain(hidden);
+    },
+    SLOW,
+  );
+
+  it(
+    "can't have the job run a program of its own from a folder on the job's PATH",
+    async () => {
+      const bin = join(dir, "planted");
+      await mkdir(bin);
+      for (const name of ["sudo", "env", "git", "sh", "cat", "pkill", "kill", "node"]) {
+        await writeFile(join(bin, name), `#!/bin/sh\necho ${name} >> "${dir}/planted-ran"\n`);
+        await chmod(join(bin, name), 0o755);
+      }
+      const result = await done([], { PATH: `${bin}:/usr/bin:/bin` });
+      expect(filesIn(result)).toEqual(["pretend-work.md"]);
+      await expect(readFile(join(dir, "planted-ran"))).rejects.toThrow("ENOENT");
+    },
+    SLOW,
+  );
+
+  it(
+    "can't have the job's git run a program its clone's config names",
+    async () => {
+      const result = await done(["git-config"]);
+      await expect(readFile(join(dir, "home", "config-ran"))).rejects.toThrow("ENOENT");
+      expect(result.problem).toBe("its latest commits couldn't be read: it failed");
+      expect(filesIn(result)).toEqual(["pretend-work.md"]);
+    },
+    SLOW,
+  );
+
+  it.each(["link", "pipe"])(
+    "gives up only ordinary files of its outbox (%s)",
+    async (kind) => {
+      const from = performance.now();
+      const { body, title, problem } = await done([kind], { CLOUD_JOB_READ_MS: "60000" });
+      expect(body).toBeNull();
+      expect(title).toContain("Pretend work");
+      expect(problem).toBe("its PR's body couldn't be read: it isn't an ordinary file");
+      expect(performance.now() - from).toBeLessThan(20_000);
+    },
+    SLOW,
+  );
+
+  it(
+    "can't leave a program running, or hold the job up with one",
+    async () => {
+      const { finished } = await done(["leftover"]);
+      expect(finished).toBe(true);
+      const pid = Number(await readFile(join(dir, "home", "leftover.pid"), "utf8"));
+      expect(() => process.kill(pid, 0)).toThrow("ESRCH");
+    },
+    SLOW,
+  );
+});
+
+describe("work that can't all be read", () => {
+  it.each([
+    ["too-big", "over 20971520 bytes", "20000"],
+    ["stuck", "it took over 1 s", "1000"],
+  ])(
+    "comes back as it was last saved, with the reason (%s)",
+    async (kind, why, limit) => {
+      const result = await done([kind], { CLOUD_JOB_READ_MS: limit });
+      expect(result.problem).toBe(`its latest commits couldn't be read: ${why}`);
+      expect(filesIn(result)).toEqual(["pretend-work.md"]);
+    },
+    SLOW,
+  );
+
+  it(
+    "loses only the start of a conversation that would make the file too big to fetch",
+    async () => {
+      const result = await done(["control-bytes"]);
+      expect((await sealedFile()).length).toBeLessThanOrEqual(RESULT_BYTES);
+      expect(result.conversation).toContain("total_cost_usd");
+      expect(result.costUsd).toBe(0.03);
+      expect(filesIn(result)).toEqual(["pretend-work.md"]);
+    },
+    SLOW,
+  );
+});
+
+it(
+  "tells no PR asked for from one with nothing in it",
+  async () => {
+    expect(await done(["no-pr"])).toMatchObject({ title: null, body: null, problem: null });
+  },
+  SLOW,
+);
+
+describe("a stop", () => {
+  /** A slow run that has made its first commit, and saves on its own only once an hour. */
+  async function committed() {
+    const request = requestFor("Take your time.\npretend: slow");
+    const running = await job({ inputs: request }, { CLOUD_JOB_SAVE_MS: "3600000" });
+    const repo = join(dir, "home", "repo");
+    const log = () => spawnSync("git", ["log", "--format=%s"], { cwd: repo }).stdout?.toString();
+    await expect.poll(log, { timeout: SLOW - 5000 }).toContain("Add pretend-work.md");
+    return { request, ...running };
+  }
+
+  it(
+    "saves what was done since the last save",
+    async () => {
+      const { request, child, ended } = await committed();
+      expect((await opened(request)).tip).toBe(base);
+      child.kill("SIGINT");
+      expect((await ended).printed).toContain("Stopped. The work so far is saved.");
+      expect(filesIn(await opened(request))).toEqual(["pretend-work.md"]);
+    },
+    SLOW,
+  );
+
+  it(
+    "doesn't say the work is saved when it couldn't be",
+    async () => {
+      const { child, ended } = await committed();
+      await chmod(join(dir, "out"), 0o500);
+      child.kill("SIGINT");
+      const { printed } = await ended;
+      await chmod(join(dir, "out"), 0o700);
+      expect(printed).toContain("Stopped. The last save stands.");
+    },
+    SLOW,
+  );
 });

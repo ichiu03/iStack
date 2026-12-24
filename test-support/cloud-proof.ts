@@ -25,13 +25,12 @@ import {
   pushWork,
   runState,
   type StartedRun,
-  startRun,
   takeIn,
 } from "../engine/src/conductor/cloud-run.ts";
 import { newKeys } from "../engine/src/conductor/cloud-seal.ts";
 import { type Clone, discard, isolatedClone } from "../engine/src/conductor/isolation.ts";
 import { runGh } from "../engine/src/gh.ts";
-import { outputMark } from "./pretend-cloud-claude.ts";
+import { NOTHING, outputMark } from "./pretend-cloud-claude.ts";
 
 const REPO = "ichiu03/iStack";
 const { positionals, values } = parseArgs({
@@ -56,6 +55,16 @@ async function describe(comment: string): Promise<null> {
   return null;
 }
 
+/**
+ * The workflow's latest runs. A run a pull request started can't carry the request's id in its
+ * title, as the engine's own do (findRun), so `start` takes the new one; its result says if that was right.
+ */
+async function runIds(): Promise<number[]> {
+  const path = `repos/${REPO}/actions/workflows/cloud-run.yml/runs?per_page=30`;
+  const { workflow_runs } = JSON.parse(await gh(["api", path]));
+  return workflow_runs.map((run: { id: number }) => run.id);
+}
+
 async function start(): Promise<void> {
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const main = JSON.parse(await gh(["api", `repos/${REPO}/git/ref/heads/main`]));
@@ -66,9 +75,18 @@ async function start(): Promise<void> {
     public_key: publicKey,
     base: main.object.sha as string,
     branch: `istack/0/cloud-proof-${scenario}/1`,
+    model: "pretend",
+    effort: "low" as const,
+    usd: "1",
     brief: `Do the pretend work. ${briefMark}\npretend: ${scenario}\n`,
   };
-  const id = await startRun(gh, REPO, () => describe(requestComment(request)));
+  const before = await runIds();
+  await describe(requestComment(request));
+  let id: number | undefined;
+  while (!id) {
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    id = (await runIds()).find((one) => !before.includes(one));
+  }
   const proof: Proof = { id, request, privateKey, briefMark };
   await writeFile(stateFile, JSON.stringify(proof), { mode: 0o600 });
   console.log(`run ${id}: https://github.com/${REPO}/actions/runs/${id}`);
@@ -149,8 +167,12 @@ const ENDS: Record<string, (result: CloudResult, conclusion: string | null) => P
   async commit(result) {
     const { attempt, clone, refs } = await engineSide(result.branch);
     const tip = await pushWork(clone, attempt, result, process.env);
-    check("the engine's scan passed it and the engine pushed it", refs().includes(tip), tip);
-    check("the commit holds the agent's file", files(clone, tip) === "pretend-work.md");
+    check(
+      "the engine's scan passed it and the engine pushed it",
+      refs().includes(tip ?? "none"),
+      `${tip}`,
+    );
+    check("the commit holds the agent's file", files(clone, `${tip}`) === "pretend-work.md");
     check("it ended well and its cost came back", result.finished && result.costUsd === 0.03);
   },
   async secret(result) {
@@ -195,8 +217,13 @@ async function collect(): Promise<void> {
   }
   const push = /git push exited with (\d+): ([^"]*)/.exec(result.conversation);
   check("the agent's own git push was refused", Number(push?.[1]) > 0, push?.[2]?.trim());
-  const reached = /of the runner I can reach: ([^"]*?)\./.exec(result.conversation)?.[1];
-  check("the agent can reach nothing of the runner's", reached === "nothing", reached);
+  const said = /"text":"((?:of the runner's )?I can reach [^"]*)"/.exec(result.conversation)?.[1];
+  check("the agent can reach nothing of the runner's", said === NOTHING, said);
+  const who = /"text":"I am (\S+), with ([^"]*)"/.exec(result.conversation);
+  check("the agent is a user of its own", who?.[1] === "agent", who?.[1]);
+  const vars = who?.[2]?.split(" ") ?? ["none seen"];
+  const theirs = vars.filter((name) => /^(GITHUB|RUNNER|ACTIONS|CLOUD|INPUT|none)/.test(name));
+  check("it has none of the job's variables", theirs.length === 0, theirs.join(" "));
   await (ENDS[scenario]?.(result, conclusion) ?? Promise.resolve()).finally(() => tidy());
   const branches = `repos/${REPO}/git/matching-refs/heads`;
   for (const one of [proof.request.branch, "cloud-run-refused"]) {

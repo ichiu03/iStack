@@ -3,6 +3,7 @@
 // strictly: the job is given its request by whoever starts it, and the engine trusts nothing an
 // agent on another machine wrote.
 
+import type { Attempt } from "../api.ts";
 import { readPublicKey } from "./cloud-seal.ts";
 import { PR_LIMITS, PUSH_LIMITS } from "./isolation.ts";
 
@@ -15,6 +16,10 @@ export interface CloudRequest {
   /** The commit the work starts from, and the branch it is done on. */
   base: string;
   branch: string;
+  /** The model and effort the agent runs with, and its spending limit in dollars. */
+  model: string;
+  effort: Attempt["effort"];
+  usd: string;
   /** The agent's brief. Never printed by the job. */
   brief: string;
 }
@@ -33,17 +38,19 @@ export interface CloudResult {
   tip: string;
   /** A git pack of what `tip` adds to `base`, in base64; empty when nothing. */
   pack: string;
-  /** The PR it asked for; empty when none. */
-  title: string;
-  body: string;
+  /** The PR it asked for, as it wrote them; `body` is null when it asked for none. */
+  title: string | null;
+  body: string | null;
   /** Everything the agent printed. */
   conversation: string;
-  /** What the agent says it cost. */
+  /** What the agent says it cost, at most the limit it was given. Its word: nothing checks it. */
   costUsd: number | null;
 }
 
 /** The most of the agent's output a result carries: its last bytes. */
 export const CONVERSATION_BYTES = 8 * 1024 * 1024;
+/** The most a sealed file may weigh. The job cuts the conversation until its file fits. */
+export const RESULT_BYTES = 60 * 1024 * 1024;
 /** GitHub's limit on a dispatch's inputs, in characters (docs.github.com, workflow_dispatch). */
 export const INPUT_CHARS = 65_535;
 
@@ -85,6 +92,9 @@ const REQUEST: Record<keyof CloudRequest, Check> = {
   public_key: isKey,
   base: matches(COMMIT),
   branch: matches(BRANCH),
+  model: matches(/^[a-z0-9][\w.[\]-]{0,63}$/),
+  effort: matches(/^(?:low|medium|high)$/),
+  usd: matches(/^\d{1,3}(?:\.\d{1,2})?$/),
   brief: text(INPUT_CHARS * 4),
 };
 
@@ -96,8 +106,8 @@ const RESULT: Record<keyof CloudResult, Check> = {
   branch: matches(BRANCH),
   tip: matches(COMMIT),
   pack: base64(PUSH_LIMITS.bytes),
-  title: text(PR_LIMITS.title),
-  body: text(PR_LIMITS.body),
+  title: orNull(text(PR_LIMITS.title)),
+  body: orNull(text(PR_LIMITS.body)),
   conversation: text(CONVERSATION_BYTES),
   costUsd: orNull((value) => Number.isFinite(value) && (value as number) >= 0),
 };
@@ -115,7 +125,10 @@ export const checkRequest = (value: unknown) =>
   checked<CloudRequest>("cloud run's request", value, REQUEST);
 
 /** The result in a decrypted file, for the work asked for; throws why it is refused. */
-export function readResult(json: string, asked: { base: string; branch: string }): CloudResult {
+export function readResult(
+  json: string,
+  asked: Pick<CloudRequest, "base" | "branch" | "usd">,
+): CloudResult {
   let value: unknown;
   try {
     value = JSON.parse(json);
@@ -128,7 +141,8 @@ export function readResult(json: string, asked: { base: string; branch: string }
       throw new Error(`the result is for other work: its ${name} is ${result[name]}`);
     }
   }
-  return result;
+  const { costUsd } = result;
+  return { ...result, costUsd: costUsd === null ? null : Math.min(costUsd, Number(asked.usd)) };
 }
 
 // Until the workflow is on the default branch only a pull request can start it, so there the

@@ -2,24 +2,23 @@
 // API calls from here, and real git: what is refused of what a run hands back and why, and that
 // its commits go through the same scan and push as a local run's.
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { rm, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { deflateSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { type RunWorld, runWorld } from "../../test-support/worker-fake.ts";
-import type { Attempt } from "../src/api.ts";
-import { claudeTemp } from "../src/conductor/claude-worker.ts";
+import { commitFiles, gitIn, type RunClone, runClone } from "../../test-support/run-clone.ts";
 import type { CloudRequest, CloudResult } from "../src/conductor/cloud-result.ts";
 import {
   cancelRun,
-  dispatch,
   fetchResult,
   pushWork,
   runState,
+  runTitle,
   startRun,
 } from "../src/conductor/cloud-run.ts";
 import { newKeys, seal } from "../src/conductor/cloud-seal.ts";
-import { type Clone, isolatedClone } from "../src/conductor/isolation.ts";
+import { serial } from "../src/conductor/isolation.ts";
 import type { Gh } from "../src/gh.ts";
 
 const REPO = "owner/repo";
@@ -34,6 +33,9 @@ const request: CloudRequest = {
   public_key: keys.publicKey,
   base: BASE,
   branch: BRANCH,
+  model: "claude-sonnet-4-5",
+  effort: "low",
+  usd: "1.5",
   brief: "Fix the typo.",
 };
 const started = { id: RUN, request, privateKey: keys.privateKey };
@@ -127,6 +129,16 @@ describe("what a run hands back", () => {
     );
   });
 
+  it("is never another attempt's", async () => {
+    const again = { run: { run_attempt: 2 } };
+    await expect(fetched(github(sealed(), again))).rejects.toThrow("left no result");
+  });
+
+  it("can't say it cost more than the run was allowed", async () => {
+    expect((await fetched(github(sealed({ costUsd: 1e300 })))).costUsd).toBe(1.5);
+    expect((await fetched(github(sealed({ costUsd: null })))).costUsd).toBeNull();
+  });
+
   it("isn't downloaded when it is too big, or while the run still goes", async () => {
     await expect(fetched(github("", { artifact: { size_in_bytes: 1e9 } }))).rejects.toThrow(
       "run 501's result is 1000000000 bytes, over",
@@ -151,37 +163,51 @@ describe("what a run hands back", () => {
 });
 
 describe("a run on GitHub", () => {
-  const runs = (...ids: number[]) => JSON.stringify({ workflow_runs: ids.map((id) => ({ id })) });
-  const listing = (...answers: string[]): Gh => {
-    let n = 0;
-    return async () => answers[Math.min(n++, answers.length - 1)] as string;
-  };
-  const quick = { tries: 3, everyMs: 1 };
-  const asked = async () => null;
+  const quick = { tries: 4, everyMs: 1 };
+  const ours = (id: number) => ({ id, display_title: runTitle(request.request_id) });
+  const theirs = (id: number) => ({ id, display_title: runTitle(randomUUID()) });
+  /** A GitHub that answers the start with `start`, then each look at its runs with one of `looks`. */
+  function starting(start: string | Error, ...looks: (object[] | Error)[]) {
+    const calls: string[][] = [];
+    const gh: Gh = async (args) => {
+      calls.push(args);
+      const n = calls.length - 2;
+      const answer = n < 0 ? start : looks[Math.min(n, looks.length - 1)];
+      if (answer instanceof Error) throw answer;
+      return typeof answer === "string" ? answer : JSON.stringify({ workflow_runs: answer });
+    };
+    return { calls, start: (asked = request) => startRun(gh, REPO, "main", asked, quick) };
+  }
 
   it("is asked for with the request as inputs, and known by the id GitHub gives", async () => {
-    let call: string[] = [];
-    const gh: Gh = async (args) => {
-      call = args;
-      return JSON.stringify({ workflow_run_id: RUN });
-    };
-    expect(await dispatch(gh, REPO, "main", request)).toBe(RUN);
+    const { calls, start } = starting(JSON.stringify({ workflow_run_id: RUN }));
+    expect(await start()).toBe(RUN);
+    expect(calls).toHaveLength(1);
+    const [call] = calls;
     expect(call).toContain(`repos/${REPO}/actions/workflows/cloud-run.yml/dispatches`);
     expect(call).toContain("ref=main");
     expect(call).toContain("inputs[brief]=Fix the typo.");
+    expect(call).toContain("inputs[usd]=1.5");
     expect(call).toContain(`inputs[public_key]=${keys.publicKey}`);
     const long = { ...request, brief: "x".repeat(66_000) };
-    await expect(dispatch(gh, REPO, "main", long)).rejects.toThrow("the brief is too long");
+    await expect(start(long)).rejects.toThrow("the brief is too long");
   });
 
-  it("is found as the one new run, and never guessed between two", async () => {
-    expect(await startRun(listing(runs(1), runs(1), runs(2, 1)), REPO, asked, quick)).toBe(2);
-    await expect(startRun(listing(runs(1), runs(3, 2, 1)), REPO, asked, quick)).rejects.toThrow(
-      "can't tell which run is ours: 3, 2",
+  it("is told from others by its request's id, whichever is listed first", async () => {
+    const { start } = starting("", [theirs(2)], [theirs(4), ours(3), theirs(2)]);
+    expect(await start()).toBe(3);
+  });
+
+  it("is found though GitHub answers the start, or a look for it, with an error", async () => {
+    const bad = new Error("HTTP 502");
+    expect(await starting(bad, bad, [theirs(2)], [ours(3)]).start()).toBe(3);
+  });
+
+  it("is said not to have started only once it isn't found, with why", async () => {
+    await expect(starting(new Error("HTTP 403"), [theirs(2)]).start()).rejects.toThrow(
+      "GitHub started no run: HTTP 403",
     );
-    await expect(startRun(listing(runs(1)), REPO, asked, quick)).rejects.toThrow(
-      "GitHub started no run",
-    );
+    await expect(starting("", []).start()).rejects.toThrow("it lists none for this request");
   });
 
   it("is read only when it is of the cloud workflow", async () => {
@@ -197,49 +223,70 @@ describe("a run on GitHub", () => {
     const running = github(null, { run: { status: "in_progress" } });
     await expect(cancelRun(running, REPO, RUN)).rejects.toThrow("unexpected call");
   });
+
+  it("is stopped by the cancel that still lets it upload its work", async () => {
+    const calls: string[][] = [];
+    const running = github(null, { run: { status: "in_progress" } });
+    await cancelRun(
+      async (args) => {
+        calls.push(args);
+        return args.includes("POST") ? "" : running(args);
+      },
+      REPO,
+      RUN,
+    );
+    const post = calls.find((args) => args.includes("POST"));
+    expect(post).toContain(`repos/${REPO}/actions/runs/${RUN}/cancel`);
+  });
 });
 
+/** A pack of one small file and a delta on it that repeats it until it comes to `size` bytes. */
+function bomb(size: number): Buffer {
+  const base = Buffer.alloc(0xffffff, 0);
+  const number = (value: number): number[] =>
+    value < 128 ? [value] : [(value & 127) | 128, ...number(Math.floor(value / 128))];
+  /** An object's header: its type and size. */
+  const head = (type: number, length: number) =>
+    Buffer.from(
+      length < 16
+        ? [(type << 4) | length]
+        : [(type << 4) | (length & 15) | 128, ...number(Math.floor(length / 16))],
+    );
+  const copy = [0b11110000, 0xff, 0xff, 0xff]; // the whole of it, from its start
+  const times = Math.floor(size / base.length);
+  const delta = Buffer.from([
+    ...number(base.length),
+    ...number(times * base.length),
+    ...Array.from({ length: times }, () => copy).flat(),
+  ]);
+  const name = createHash("sha1").update(`blob ${base.length}\0`).update(base).digest();
+  const start = Buffer.from("PACK\0\0\0\u0002\0\0\0\u0002", "latin1");
+  const body = Buffer.concat([
+    ...[start, head(3, base.length), deflateSync(base)],
+    ...[head(7, delta.length), name, deflateSync(delta)],
+  ]);
+  return Buffer.concat([body, createHash("sha1").update(body).digest()]);
+}
+
 describe("a run's commits", () => {
-  let world: RunWorld;
-  let attempt: Attempt;
-  let clone: Clone;
-  const git = (cwd: string, ...args: string[]) =>
-    execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
-  const refs = () => git(world.origin, "for-each-ref", "--format=%(refname)").split("\n");
-
+  let run: RunClone;
   beforeEach(async () => {
-    world = await runWorld();
-    const { dir } = world;
-    const [worktree, log] = [join(dir, "work", "run"), join(dir, "runs", "issue-7-1.log")];
-    const ours = { repo: REPO, number: 7, attempt: 1, branch: BRANCH };
-    attempt = { ...ours, worktree, log, session: randomUUID() } as Attempt;
-    const places = { mirrorsDir: join(dir, "mirrors"), workDir: join(dir, "work") };
-    const remote = () => world.origin;
-    clone = await isolatedClone({ ...places, remote }, attempt, process.env);
+    run = await runClone(REPO, BRANCH);
   }, GIT_HEAVY);
+  afterEach(() => run.close());
 
-  afterEach(async () => {
-    for (const path of [world.dir, claudeTemp(attempt.session)]) {
-      await rm(path, { recursive: true, force: true });
-    }
-  });
-
-  const me = ["-c", "user.name=test", "-c", "user.email=test@example.com"];
   /** What a run hands back after committing `files` on the machine, one commit each. */
   async function made(files: Record<string, string>): Promise<CloudResult> {
-    const machine = world.checkout; // stands in for GitHub's machine
-    for (const [name, text] of Object.entries(files)) {
-      await writeFile(join(machine, name), text);
-      git(machine, "add", name);
-      git(machine, ...me, "commit", "-qm", `Add ${name}`);
-    }
-    const tip = git(machine, "rev-parse", "HEAD");
-    const input = `${tip}\n^${clone.base}\n`;
-    const revs = ["pack-objects", "--revs", "--stdout", "-q"];
-    const pack = execFileSync("git", revs, { cwd: machine, input }).toString("base64");
-    return { ...work, base: clone.base, tip, pack };
+    const { machine, clone } = run;
+    const tip = await commitFiles(machine, Object.entries(files));
+    return { ...work, base: clone.base, tip, pack: packed(`${tip}\n^${clone.base}\n`, "--revs") };
   }
-  const push = (result: CloudResult) => pushWork(clone, attempt, result, process.env);
+  /** The pack of what `names` name on the machine, in base64. */
+  const packed = (names: string, ...options: string[]) => {
+    const args = ["pack-objects", ...options, "--stdout", "-q"];
+    return execFileSync("git", args, { cwd: run.machine, input: names }).toString("base64");
+  };
+  const push = (result: CloudResult) => pushWork(run.clone, run.attempt, result, process.env);
   /** Built here, never written whole in the repo. */
   const token = `gh${"p"}_${"a1B2c3D4e5".repeat(4)}`;
 
@@ -248,9 +295,9 @@ describe("a run's commits", () => {
     async () => {
       const result = await made({ "a.md": "one\n", "b.md": "two\n" });
       expect(await push(result)).toBe(result.tip);
-      expect(refs()).toEqual([`refs/heads/${BRANCH}`, "refs/heads/main"]);
-      expect(git(world.origin, "rev-parse", BRANCH)).toBe(result.tip);
-      expect(git(world.origin, "show", `${BRANCH}:b.md`)).toBe("two");
+      expect(run.refs()).toEqual([`refs/heads/${BRANCH}`, "refs/heads/main"]);
+      expect(gitIn(run.origin, "rev-parse", BRANCH)).toBe(result.tip);
+      expect(gitIn(run.origin, "show", `${BRANCH}:b.md`)).toBe("two");
     },
     GIT_HEAVY,
   );
@@ -263,7 +310,77 @@ describe("a run's commits", () => {
       await expect(push(result)).rejects.toThrow(why);
       const words = { ...(await made({ "c.md": "three\n" })), body: token };
       await expect(push(words)).rejects.toThrow("its PR's title or body holds");
-      expect(refs()).toEqual(["refs/heads/main"]);
+      expect(run.refs()).toEqual(["refs/heads/main"]);
+    },
+    GIT_HEAVY,
+  );
+
+  it(
+    "aren't pushed when the agent asked for no PR, or some of its work is missing",
+    async () => {
+      const result = await made({ "a.md": "one\n" });
+      expect(await push({ ...result, title: null, body: null })).toBeNull();
+      const problem = "its PR's body couldn't be read: over 65537 bytes";
+      await expect(push({ ...result, body: null, problem })).rejects.toThrow(problem);
+      await expect(push({ ...result, problem })).rejects.toThrow("so nothing was pushed");
+      expect(run.refs()).toEqual(["refs/heads/main"]);
+    },
+    GIT_HEAVY,
+  );
+
+  it(
+    "are refused when they are another ticket's",
+    async () => {
+      const result = await made({ "a.md": "one\n" });
+      const branch = "istack/99/other/1";
+      await expect(push({ ...result, branch })).rejects.toThrow(
+        `the work is for ${branch}, not ${BRANCH}`,
+      );
+      expect(run.refs()).toEqual(["refs/heads/main"]);
+    },
+    GIT_HEAVY,
+  );
+
+  it(
+    "are refused before git unpacks them when a few bytes of them come to a huge file",
+    async () => {
+      const result = await made({ "a.md": "one\n" });
+      const pack = bomb(320 * 1024 * 1024);
+      expect(pack.length).toBeLessThan(20_000);
+      await expect(push({ ...result, pack: pack.toString("base64") })).rejects.toThrow(
+        "the run's commits unpack to over 64 MB",
+      );
+      const left = await readdir(join(run.clone.gitDir, "objects", "pack"));
+      expect(left.filter((name) => name.startsWith("pack-cloud"))).toEqual([]);
+    },
+    GIT_HEAVY,
+  );
+
+  it(
+    "are refused by git itself when one names a file the pack doesn't hold",
+    async () => {
+      const result = await made({ "a.md": "one\n" });
+      const pack = packed(`${result.tip}\n`);
+      await expect(push({ ...result, pack })).rejects.toThrow("git index-pack failed");
+    },
+    GIT_HEAVY,
+  );
+
+  it(
+    "wait their turn while the engine uses its copy of the repo",
+    async () => {
+      const result = await made({ "a.md": "one\n" });
+      let free = () => {};
+      const busy = new Promise<void>((resolve) => {
+        free = resolve;
+      });
+      const other = serial(run.clone.mirror, () => busy);
+      const pushed = push(result);
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      expect(run.refs()).toEqual(["refs/heads/main"]);
+      free();
+      await other;
+      expect(await pushed).toBe(result.tip);
     },
     GIT_HEAVY,
   );
@@ -275,7 +392,7 @@ describe("a run's commits", () => {
       for (const end of [{ finished: false, exit: null }, { exit: 1 }]) {
         await expect(push({ ...result, ...end })).rejects.toThrow("the run didn't end well");
       }
-      expect(refs()).toEqual(["refs/heads/main"]);
+      expect(run.refs()).toEqual(["refs/heads/main"]);
     },
     GIT_HEAVY,
   );
@@ -285,13 +402,15 @@ describe("a run's commits", () => {
     async () => {
       const result = await made({ "a.md": "one\n" });
       const half = Buffer.from(result.pack, "base64").subarray(0, -30).toString("base64");
-      await expect(push({ ...result, pack: half })).rejects.toThrow("git index-pack failed");
+      await expect(push({ ...result, pack: half })).rejects.toThrow(
+        "aren't in a pack git can read",
+      );
       await expect(push({ ...result, pack: "" })).rejects.toThrow("commits it doesn't hold");
       await expect(push({ ...result, base: BASE })).rejects.toThrow("not the clone's");
       await expect(push({ ...result, tip: BASE })).rejects.toThrow(
         /^git (update-ref|fetch) failed/,
       );
-      expect(refs()).toEqual(["refs/heads/main"]);
+      expect(run.refs()).toEqual(["refs/heads/main"]);
     },
     GIT_HEAVY,
   );
