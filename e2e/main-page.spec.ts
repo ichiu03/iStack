@@ -241,6 +241,11 @@ for (const look of LOOKS) {
         for (const one of await inSight(s)) seen.add(one);
       }
       expect(CONTROLS.filter((one) => !seen.has(one))).toEqual([]);
+      const all = s.by(IDS.card);
+      for (let i = 0; i < (await all.count()); i++) {
+        await all.nth(i).scrollIntoViewIfNeeded();
+        await expect(all.nth(i)).toBeInViewport({ ratio: 0.9 }); // no list is cut down to a strip
+      }
       await s.action("approve").click();
       await expect(s.action("undo")).toBeEnabled();
       await s.page.evaluate(() => scrollTo(0, 0));
