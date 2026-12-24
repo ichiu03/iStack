@@ -14,6 +14,7 @@ import {
   type Finished,
   type Known,
   labelPick,
+  pressFor,
   resumePick,
   ticketPick,
   todoFor,
@@ -168,12 +169,18 @@ describe("one that stopped", () => {
 
   it.each([
     ["PR #7 was closed without merging", /closed by hand/],
-    ["its issue was filed by somebody", /Somebody else wrote it/],
     ["something new", /no rule for why/],
   ])("has no recommendation when that says nothing of what helps: %s", (reason, why) => {
     expect(ticketPick("stopped", ticket(), known({ reason }), null)).toEqual({
       ...{ pick: null, why: expect.stringMatching(why) },
     });
+  });
+
+  it("is to be filed again when somebody else wrote its issue, as no try can work", () => {
+    const reason = "its issue was filed by somebody, not you, so no run starts from it";
+    const recommended = ticketPick("stopped", ticket(), known({ reason }), null);
+    expect(recommended.pick).toBe("File it again yourself.");
+    expect(pressFor({ recommended } as CatchUpWaiting)).toBe("none");
   });
 
   it("because the user sent it back is theirs to say", () => {
@@ -275,22 +282,18 @@ describe("a ticket that is no longer open work on GitHub", () => {
     todo: todoFor(what, github),
   });
 
-  it("is put away by itself only while it waits for a yes", () => {
-    expect(gone("yes", "closed").why).toMatch(/iStack puts it away at its next look/);
-    const stopped = gone("stopped", "closed");
-    expect(stopped.pick).toBe("Leave it.");
-    expect(stopped.why).not.toMatch(/puts it away/);
-    expect(stopped.why).toMatch(
-      /stays in this list\. To go on with it, reopen its issue on GitHub/,
-    );
+  it("is put away by itself, whether it waits for a yes or stopped", () => {
+    for (const what of ["yes", "stopped"] as const) {
+      const { pick, why } = gone(what, "closed");
+      expect(pick).toBe("Leave it.");
+      expect(why).toBe("Its ticket was closed. iStack puts it away at its next look at GitHub.");
+    }
   });
 
   it("says what the user can do, which isn't to try it again as it is", () => {
     expect(gone("stopped", "closed").todo).toMatch(/^Leave it, or reopen its issue on GitHub/);
     expect(gone("stopped", "unlabelled").todo).toMatch(/put its status:triage label back/);
-    expect(gone("stopped", "gone")).toMatchObject({
-      ...{ todo: "Leave it.", why: expect.stringMatching(/stays in this list\.$/) },
-    });
+    expect(gone("stopped", "gone").todo).toBe("Leave it.");
   });
 });
 

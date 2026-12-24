@@ -12,13 +12,14 @@ import type {
   StartView,
   TicketState,
 } from "../../../engine/src/api.ts";
-import { modelLine, plainText } from "./core-names.ts";
+import { modelLine, plainText, quoted } from "./core-names.ts";
+import { placeOf } from "./core-order.ts";
 import { tryActions } from "./core-see.ts";
 import { idOf, proofOf, type State } from "./core-state.ts";
 import type { ActionButton, Card, TicketAction, TicketView } from "./view.ts";
 
 type Said = Pick<Card, "line" | "tag" | "tone"> &
-  Pick<TicketView, "because" | "calm" | "latest" | "note" | "spent" | "hasLog"> & {
+  Pick<TicketView, "because" | "calm" | "latest" | "note" | "still" | "spent" | "hasLog"> & {
     actions: TicketAction[];
     /** What the first button says instead of its own label. */
     mainLabel?: string;
@@ -41,6 +42,7 @@ const BUTTONS: Record<TicketAction, Pick<ActionButton, "label" | "key">> = {
   tryIt: { label: "Try it", key: null },
   closeTry: { label: "Close the sample app", key: null },
   resume: { label: "Resume reviews", key: null },
+  settings: { label: "Open settings", key: null },
 };
 
 /** The buttons for `actions`: the first is the main one, unless `main` says which is. */
@@ -103,9 +105,11 @@ function goesOn({ again }: BoardTicket): Partial<Said> {
   return { tag, because: `${tag}. ${who}. ${why}`, calm: true };
 }
 
-/** Why a ticket whose next try would have started by itself waits for a new yes. */
-const newYes = ({ yes_again: why }: BoardTicket) =>
-  why ? `It didn't go on by itself: ${why}.` : null;
+/** Why a ticket waits for a new yes: it would have started by itself, or the last yes came to nothing. */
+function newYes({ yes_again, not_started }: BoardTicket): string | null {
+  if (yes_again) return `It didn't go on by itself: ${yes_again}.`;
+  return not_started ? `It didn't start after your yes: ${not_started}.` : null;
+}
 
 /** How its last run ended, as the mark and the words of a ticket that waits for a yes. */
 function lastEnded(last: LastTry): Pick<Said, "tag" | "tone" | "because" | "calm"> {
@@ -163,7 +167,7 @@ function wayOn(ticket: BoardTicket): TicketAction[] {
 function usedUp({ tries, found }: LastLookView): string {
   const each = tries.map((how, i) => `Try ${i + 1}: ${how}`);
   const looked = found
-    ? `What they took for granted, in its agent's words: ${found}`
+    ? `What they took for granted, in its agent's words: ${quoted(found)}`
     : "Its agent couldn't say what they took for granted.";
   return [...each, looked].join(" ");
 }
@@ -226,7 +230,8 @@ function approved(ticket: BoardTicket, _state: State, now: number): Said {
   const left = Math.ceil((Date.parse(start.at) - now) / 1000);
   if (start.state === "undo" && left > 0) {
     const note = `Approved. Work starts in ${seconds(left)}.`;
-    return said("Starts in a moment", { note, actions: ["undo"] });
+    const still = "Approved. Work starts in a few seconds.";
+    return said("Starts in a moment", { note, still, actions: ["undo"] });
   }
   if (start.state === "undo" || start.state === "starting")
     return said("Starting", { note: "Starting work…" });
@@ -297,7 +302,10 @@ const REVIEWS: Record<ReviewsState["state"], string> = {
 /** Why a ticket in review isn't ready yet. */
 function reviewWait({ run }: BoardTicket, { board }: State): string {
   const { review, review_wait } = run ?? {};
-  if (review_wait) return `Its review is waiting: ${review_wait}`;
+  if (review_wait) {
+    const what = board?.reviews.state === "off" ? "It" : "Its review";
+    return `${what} is waiting: ${review_wait}`;
+  }
   if (review?.verdict === "ship") {
     const left = review.notes.join("; ") || "the last checks are still running";
     return `The review passed. Not ready yet: ${left}`;
@@ -307,16 +315,26 @@ function reviewWait({ run }: BoardTicket, { board }: State): string {
 }
 
 /** Why iStack hasn't merged a ready ticket by itself, while it may; null when it has nothing to say. */
-function notMerged({ run }: BoardTicket, { autoMerge }: State): string | null {
-  const on = autoMerge?.auto_merge === "on" && !autoMerge.held;
-  return on && run?.merge_wait ? `Not merged: ${run.merge_wait}.` : null;
+function notMerged(ticket: BoardTicket, state: State): string | null {
+  const { autoMerge } = state;
+  if (autoMerge?.auto_merge !== "on" || autoMerge.held) return null;
+  const waits = waitsFor(ticket, state);
+  if (waits) return waits.not_merged; // by what GitHub shows now, not at the last look at merging it
+  return ticket.run?.merge_wait ? `Not merged: ${ticket.run.merge_wait}.` : null;
 }
 
-/** What to look at on a ready ticket: its review's notes, or what its proof is short of. */
+/** What the done check flags: as the engine sends it with its lists, which know what GitHub shows now. */
+function notesOf(ticket: BoardTicket, state: State): string[] {
+  const ready = state.board?.ready.find((one) => one.number === ticket.number);
+  return (waitsFor(ticket, state) ?? ready)?.notes ?? ticket.run?.review?.notes ?? [];
+}
+
+/** What to look at on a ready ticket: what the done check flags, or what its proof is short of. */
 function flags(ticket: BoardTicket, state: State): string | null {
   const { review = null, ci = null } = ticket.run ?? {};
   if (review) {
-    const notes = review.notes.length ? `Look at: ${review.notes.join("; ")}` : null;
+    const all = notesOf(ticket, state);
+    const notes = all.length ? `Look at: ${all.join("; ")}` : null;
     return [notes, notMerged(ticket, state)].filter(Boolean).join(". ") || null;
   }
   const checks = ci?.passed === false ? "Its checks failed" : "Its checks passed";
@@ -325,15 +343,32 @@ function flags(ticket: BoardTicket, state: State): string | null {
   return [`${checks}, and nobody has reviewed it.`, ...left].join(" ");
 }
 
+const GONE = "Its pull request isn't open any more. iStack is about to note it.";
+
+/** Whether its pull request is finished, and the user's or iStack's to merge: as the engine lists it. */
+function isDone(ticket: BoardTicket, state: State): boolean {
+  if (ticket.category === "ready")
+    return !state.board || placeOf(ticket, state.board) !== "working";
+  return ["check", "label"].includes(waitsFor(ticket, state)?.for ?? "");
+}
+
+/** What a finished ticket is called: ready, unless what iStack recommends is to leave it for now. */
+function readiness(ticket: BoardTicket, state: State): string {
+  const { press, recommended } = waitsFor(ticket, state) ?? {};
+  const left = press === "none" && recommended?.pick?.replace(/\.$/, "");
+  return left || "Ready to try";
+}
+
 function inReview(ticket: BoardTicket, state: State): Said {
   const actions = openPr(ticket);
-  if (ticket.category !== "ready") {
-    return said("In review", { because: plainText(state, reviewWait(ticket, state)), actions });
+  if (!isDone(ticket, state)) {
+    const wait = ticket.category === "ready" ? GONE : reviewWait(ticket, state);
+    return said("In review", { because: plainText(state, wait), actions });
   }
   actions.push(...tryActions(ticket, state)); // last, so no button moves when its proof comes
   const failed = ticket.run?.ci?.passed === false;
   const because = flags(ticket, state);
-  return said(failed ? "Its checks failed" : "Ready to try", {
+  return said(failed ? "Its checks failed" : readiness(ticket, state), {
     ...{ tag: ticket.run?.review ? null : "Not reviewed", tone: failed ? "problem" : "normal" },
     ...{ because: because && plainText(state, because), actions },
   });
@@ -357,13 +392,14 @@ export const waitsFor = ({ number }: BoardTicket, { board }: State): BoardWaitin
 /** The buttons that do what is recommended, the first a ticket has being the one. */
 const PRESSED: Record<Exclude<Press, "none">, TicketAction[]> = {
   ...{ change: ["change", "sendBack"], review_again: ["reviewAgain"], open_pr: ["openPr"] },
-  ...{ try: ["tryIt"], resume: ["resume"] },
+  ...{ try: ["tryIt"], resume: ["resume"], settings: ["settings"] },
 };
 
 /** Whether a ticket that doesn't have the button for what is recommended gets it. */
 function gains(action: TicketAction, ticket: BoardTicket, waits: BoardWaiting): boolean {
   const { state, github } = ticket;
   if (action === "openPr") return waits.pr !== null;
+  if (action === "settings") return true;
   if (action === "resume") return state === "in_review";
   return action === "change" && state === "needs_user" && github === "open";
 }
@@ -375,8 +411,9 @@ function gains(action: TicketAction, ticket: BoardTicket, waits: BoardWaiting): 
 function pressed(said: Said, ticket: BoardTicket, state: State): Said {
   const waits = waitsFor(ticket, state);
   const { actions } = said;
-  if (!waits?.press || actions.includes("undo")) return said;
-  const { press } = waits;
+  const { press } = waits ?? {};
+  // Right after a press there is only its Undo; a yes that waits for the daily limit isn't that.
+  if (!waits || !press || (actions.includes("undo") && press !== "settings")) return said;
   if (press === "none") return { ...said, main: null };
   const has = PRESSED[press].find((one) => actions.includes(one));
   if (has) return { ...said, main: has };

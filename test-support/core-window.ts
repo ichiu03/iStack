@@ -107,6 +107,8 @@ export async function openWith(unsent: string, ...numbers: number[]) {
 export async function windowOn(engine: SmallEngine) {
   vi.useFakeTimers();
   const heard: Record<string, (event: object) => void> = {};
+  /** What the page itself listens for: a pointer that moves, a wheel, a key. */
+  const onRoot: Record<string, () => void> = {};
   const listen = (name: string, listener: (event: object) => void) => {
     heard[name] = listener;
   };
@@ -129,7 +131,12 @@ export async function windowOn(engine: SmallEngine) {
     },
   });
   const bridge = Object.assign(engine, engine.settings) as unknown as IstackBridge;
-  startCore({ addEventListener: () => {} } as unknown as Element, bridge);
+  const root = {
+    addEventListener(name: string, on: () => void) {
+      onRoot[name] = on;
+    },
+  };
+  startCore(root as unknown as Element, bridge);
   await wait(2_000);
   const press = async (...intents: Intent[]) => {
     for (const intent of intents) page.act(intent);
@@ -150,6 +157,8 @@ export async function windowOn(engine: SmallEngine) {
       heard.keydown?.({ key, target: null });
       await wait();
     },
+    /** The user moves the pointer over the page, scrolls it or types in it. */
+    uses: (how: "pointermove" | "wheel" | "keydown") => onRoot[how]?.(),
     has: (id: string) => on.focused.includes(id),
   };
 }

@@ -44,6 +44,16 @@ button {
   user-select: none;
 }
 
+/* What only a screen reader is to have. */
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* Finished work is one part of the page: its two groups lie where each look puts them. */
 .finished {
   display: contents;

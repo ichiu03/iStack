@@ -85,6 +85,13 @@ const group = (one: Group, view: View, act: Act): VNode =>
       h("span", { class: "count", "data-testid": IDS.groupCount }, one.count),
       h("span", null, one.label),
     ),
+    !one.cards.length &&
+      one.elsewhere &&
+      h(
+        "p",
+        { key: "elsewhere", class: "elsewhere" },
+        `${one.elsewhere} finished, waiting for you under Needs you`,
+      ),
     h(
       "ul",
       null,

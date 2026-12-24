@@ -25,7 +25,7 @@ import { BLOCK, plain } from "../review/plain.ts";
 import { isAgain } from "./again.ts";
 import { agentChoices, isSentBack, prOf, waitingOn } from "./approval.ts";
 import { ticketDecisions } from "./decision-log.ts";
-import { againView, lastLookView, lastTry, plainReason } from "./last-try.ts";
+import { againView, lastLookView, lastTry, notStarted, reasonWords } from "./last-try.ts";
 import type { AgentWork } from "./name-rows.ts";
 import { shownTests } from "./named-tests.ts";
 import { reviewWords } from "./review-words.ts";
@@ -155,10 +155,13 @@ function agentsOf(store: TicketStore, { repo, number }: TicketKey) {
   return { builder: tag(built, building), reviewer: tag(open ?? stands, open !== undefined) };
 }
 
-/** Why a ticket waits for a new yes though the last one covered its next tries. */
-function yesAgain(store: TicketStore, { repo, number, state }: RoutedTicket) {
+/** Why a ticket waits for a new yes: though the last one covered its next tries, or as that started nothing. */
+function againWhy(store: TicketStore, ticket: RoutedTicket, named: (text: string) => string) {
+  const { repo, number, state } = ticket;
   const why = state === "awaiting_approval" && store.yes(repo, number)?.waits;
-  return why ? { yes_again: why } : {};
+  if (why) return { yes_again: why };
+  const back = notStarted(ticket);
+  return back ? { not_started: named(back) } : {};
 }
 
 /** What every ticket on the board is read with. */
@@ -189,14 +192,14 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
     brief: ticketBrief(body),
     ...shownTests(body),
     model: route?.model ? modelName(route.model) : null,
-    reason: route && named(plainReason(route)),
+    reason: route && named(reasonWords(store, { ...ticket, route })),
     waiting: waiting && { ...waiting, why: named(waiting.why) },
     start: startView(store, ticket, now),
     run,
     pr: prOf(store, ticket),
     ...lastTry(store, ticket),
     ...againView(store, ticket, most),
-    ...yesAgain(store, ticket),
+    ...againWhy(store, ticket, named),
     ...lastLookView(store, ticket),
     ...ticketDecisions(store, ticket),
     ...(isSentBack(ticket) && { sent_back: true as const }),

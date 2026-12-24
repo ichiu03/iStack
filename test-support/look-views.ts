@@ -28,7 +28,7 @@ const LINES = "People wait seconds for each letter.\n\n- One asked for it.\n- Tw
 
 const waiting: TicketView = {
   ...{ id: "octo/demo#12", number: "#12", title: "Let people undo a deleted list" },
-  ...{ category: "needs_yes", where: "Needs your yes" },
+  ...{ category: "needs_yes", where: "Needs you" },
   goal: "Deleting a list shows an Undo button for ten seconds.",
   reasoning: "Three people wrote in this month after deleting the wrong list by mistake.",
   done: [

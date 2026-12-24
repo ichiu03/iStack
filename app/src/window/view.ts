@@ -90,7 +90,9 @@ export type TicketAction =
   | "tryIt"
   | "closeTry"
   /** Resumes the automatic reviews it waits for. */
-  | "resume";
+  | "resume"
+  /** Opens the settings, where the daily limit it can never fit is. */
+  | "settings";
 
 export interface View {
   look: Look;
@@ -163,6 +165,8 @@ export interface Group {
   /** For shipped: all that ever shipped, which can be more than `cards`. */
   count: number;
   cards: Card[];
+  /** For ready: the finished ones that aren't here but under "Needs you"; left out for none. */
+  elsewhere?: number;
 }
 
 export interface Card {
@@ -223,6 +227,8 @@ export interface TicketView {
   actions: ActionButton[];
   /** What just happened ("Approved. Starts in 6 seconds."), shown beside its Undo action. */
   note: string | null;
+  /** The same for a screen reader, when `note` counts down: it would be read out every second. */
+  still?: string | null;
   /** A write is on its way: buttons are disabled. */
   busy: boolean;
 }

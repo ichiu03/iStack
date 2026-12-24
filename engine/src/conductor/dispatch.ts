@@ -166,8 +166,11 @@ export function limitReached(
   return moneyLimit(store, (route.usd as number) * limits.hard_multiplier, limits, now);
 }
 
+/** What is said of a run or a review whose most dollars are more than the daily limit. */
+export const NEVER_FITS = "can't start while the limit is on";
+
 const RUN_AGAIN = {
-  never: "it can't start while the limit is on",
+  never: `it ${NEVER_FITS}`,
   tomorrow: "try again tomorrow",
   sooner: "try again once some of it ends, or tomorrow",
 };

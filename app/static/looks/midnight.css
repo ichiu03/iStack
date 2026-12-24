@@ -242,6 +242,13 @@
   font-variant-numeric: tabular-nums;
   color: var(--hue);
 }
+[data-look="midnight"] .elsewhere {
+  width: calc(var(--rim) - 60px);
+  margin: 6px 0 0 44px;
+  padding-left: 52px;
+  color: var(--body);
+  font-size: var(--small);
+}
 [data-look="midnight"] .row {
   position: relative;
   height: var(--row);
@@ -1420,9 +1427,10 @@
 }
 
 /* --- motion ---
-   A row's place in the list's scroller is its angle on the rim: 0% is the list's bottom edge (calc(85 * var(--vh))),
-   100% its top (calc(11.5 * var(--vh))), and the dial's centre is calc(95 * var(--vh)) right of the rim, at calc(47.5 * var(--vh)). So the notches
-   and the light stay beside their rows as the list scrolls, without a script. */
+   A row's place in the list's scroller is its angle on the rim: 0% is the list's bottom edge, 85% of the
+   window's height down, and 100% its top, 11.5% down. The dial's centre is 47.5% down, and as far
+   right of the rim as 95% of that height. So the notches and the light stay beside their rows as
+   the list scrolls, without a script. */
 @keyframes midnight-aim {
   0% {
     transform: rotate(-23.25deg);

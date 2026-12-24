@@ -34,10 +34,12 @@ import { type BoardTickets, clockTime, plainNames, readBoard } from "./board.ts"
 import {
   byUrgency,
   checkPick,
+  isForeign,
   isUnproven,
   type Known,
   labelPick,
   MERGE,
+  pickOf,
   resumePick,
   ticketPick,
   todoFor,
@@ -45,10 +47,18 @@ import {
   waitsBehind,
 } from "./catch-up-picks.ts";
 import type { Basis, Made, Move, Payer, Whose } from "./catch-up-rows.ts";
-import { settlesItself } from "./clashes.ts";
-import { type StartLimits, startLimits, today } from "./dispatch.ts";
+import { NO_CHECKS, settlesItself } from "./clashes.ts";
+import { NEVER_FITS, type StartLimits, startLimits, today } from "./dispatch.ts";
 import { ghProblem } from "./gh-problem.ts";
-import { CANT_DO, causeOf, plainWhy, secretPr, workWords } from "./last-try.ts";
+import {
+  blockedWords,
+  CANT_DO,
+  causeOf,
+  plainWhy,
+  secretPr,
+  UNSAID,
+  workWords,
+} from "./last-try.ts";
 import { firstSentences, lastWords } from "./last-words.ts";
 import { type LiveReads, liveReads } from "./live-reads.ts";
 import type { MergeRow } from "./merge-rows.ts";
@@ -199,26 +209,12 @@ function shipped({ store, board, tickets, since, until }: Reading) {
   return { merged, shipped: byUser };
 }
 
-/** What a review that blocked a PR said of it, after the engine's own words (verdict.ts). */
-const BLOCKED = /^(the review of PR #\d+ was blocked): (.+)$/s;
-
-/** What iStack says of a PR held only because not all of it is proven, whatever that is. */
-const HELD = "It waits for you, as not all of it is proven.";
-
-/**
- * The reason a ticket came to the user in iStack's own words, and apart, what the reviewer said: as the
- * engine wrote it, since what is shown of it has its paths replaced.
- */
-function apart(store: TicketStore, { repo, number, route, reason }: BoardTicket) {
-  const [, blocked, found] = BLOCKED.exec(route?.reason ?? "") ?? [];
-  if (!found) return { own: reason ?? "it was sent to you, with no reason kept", found: null };
-  if (!isUnproven(route?.reason ?? null)) return { own: blocked, found };
-  // What isn't proven is iStack's own line, with the reviewer's under it (review/port.ts, `judge`).
-  const summary = store.latestReview(repo, number)?.result?.summary ?? "";
-  if (plain(summary) !== found) return { own: `${blocked}: ${HELD}`, found: null };
-  const [line, ...rest] = summary.split("\n");
-  return { own: `${blocked}: ${line}`, found: rest.join("\n") || null };
-}
+/** The reason a ticket came to the user in iStack's own words, and apart, what the reviewer said. */
+const apart = (store: TicketStore, ticket: BoardTicket) =>
+  blockedWords(store, ticket) ?? {
+    own: ticket.reason ?? "it was sent to you, with no reason kept",
+    found: null,
+  };
 
 /**
  * Why a ticket was sent to the user, which dropped its route: its last run still names its agent. What
@@ -233,9 +229,6 @@ function whyStopped({ store, input }: Reading, ticket: BoardTicket, run: Attempt
   const of = { agent, model, reason: ticket.route?.reason ?? "" };
   return { why: told(why, input, of), reviewer_said: found ? quoted(found, input, of) : null };
 }
-
-/** What iStack writes in place of what an agent said of its ticket, when it has none of it. */
-const UNSAID = /^(?:It gave a reason iStack couldn't read: |It didn't say what is wrong\.$)/;
 
 /** Why a ticket's last try ended, in iStack's words alone: what its agent said of the ticket is apart. */
 function triedWhy(store: TicketStore, { last_try }: BoardTicket, run: Attempt | undefined) {
@@ -286,13 +279,14 @@ function whyFailed(run: Attempt, { route }: RoutedTicket, input: RoutingInput): 
   return told(why, input, { agent, model, reason: route?.reason ?? "" });
 }
 
-/** Whether a ticket's PR is finished and the user's to look at: by what GitHub shows, if it was read. */
+/**
+ * Whether a ticket's PR is finished and the user's to look at: once the store says so, for as long as it
+ * is open, since nothing else is done about what GitHub shows of it later, such as CI failing.
+ */
 function finished(ticket: BoardTicket, live: Readiness | undefined): boolean {
-  if (ticket.state !== "in_review") return false;
-  const ready = ticket.category === "ready";
-  if (live && live.state !== "OPEN") return false;
+  if (ticket.state !== "in_review" || (live && live.state !== "OPEN")) return false;
   // With reviews off no review makes it done: CI's result does (ticketCategory).
-  return live && !ticket.run?.ci ? live.page.done : ready;
+  return ticket.category === "ready" || (!ticket.run?.ci && live?.page.done === true);
 }
 
 const NEXT = "It passed everything: iStack merges it next.";
@@ -392,7 +386,11 @@ function checked({ run, brief }: BoardTicket, live: Readiness | undefined): stri
 }
 
 /** Why a finished PR is the user's to look at. */
-function whyCheck({ store }: Reading, ticket: BoardTicket, live: Readiness | undefined): string {
+function whyCheck(
+  { store, board }: Reading,
+  ticket: BoardTicket,
+  live: Readiness | undefined,
+): string {
   const { repo, number, run } = ticket;
   // While reviews are on, CI's result isn't kept, and only the done check finishes a PR.
   if (live ? live.page.done : run?.review?.done || !run?.ci) {
@@ -401,9 +399,11 @@ function whyCheck({ store }: Reading, ticket: BoardTicket, live: Readiness | und
   const review = store.latestReview(repo, number);
   const head = live?.page.pr.head ?? run?.ci?.head;
   const ci = ciWord(ticket, live);
-  return review?.head === head && !review?.stale
-    ? `${ci}. Its review passed, but the done check didn't.`
-    : `${ci}. Nobody reviewed it: automatic reviews are off.`;
+  if (review?.head === head && !review?.stale)
+    return `${ci}. Its review passed, but the done check didn't.`;
+  return board.reviews.state === "off"
+    ? `${ci}. Nobody reviewed it: automatic reviews are off.`
+    : `${ci}. New commits came in after its review.`;
 }
 
 /** The done check's flag on a PR that waits for the label, as a review's notes keep it. */
@@ -468,7 +468,7 @@ function toCheck(reading: Reading, ticket: BoardTicket): CatchUpWaiting | CatchU
   const one_way = now?.one_way ?? keptOneWay(reading, ticket);
   if (onIt(reading, not_merged)) {
     const next = `${not_merged}${afterThat(not_merged, label, risk, one_way)}`;
-    return { ...about(reading.store, ticket), risk, why: passed, next };
+    return { ...about(reading.store, ticket), risk, why: passed, next, notes };
   }
   const kind = label ? ("label" as const) : ("check" as const);
   const entry = {
@@ -533,16 +533,20 @@ function fixOf({ store }: Reading, { repo, number, last_try }: BoardTicket): str
   return fix && sentence(fixesAsked(fix.review));
 }
 
-/** Why a ticket that waits for a yes does: how its last try ended, and why no next one started by itself. */
+/**
+ * Why a ticket that waits for a yes does: how its last try ended, and why no next one started by itself,
+ * or after the user's last yes.
+ */
 function whyYes(
   store: TicketStore,
   ticket: BoardTicket,
   run: Attempt | undefined,
   fix: string | null,
 ) {
-  const { yes_again } = ticket;
+  const { yes_again, not_started } = ticket;
   const alone = yes_again && `It didn't go on by itself: ${yes_again}.`;
-  return [triedWhy(store, ticket, run) ?? fix, alone].filter(Boolean).join(" ") || null;
+  const back = not_started && `It didn't start after your yes: ${not_started}.`;
+  return [triedWhy(store, ticket, run) ?? fix, alone, back].filter(Boolean).join(" ") || null;
 }
 
 /** A ticket that waits for a yes, to start or to go on. */
@@ -560,9 +564,10 @@ function toStart(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
   };
 }
 
-/** What a ticket that stopped waits for, more closely: an answer, a look at what isn't proven, or null. */
-function stoppedFor({ sent_back, route, last_try }: BoardTicket): "problem" | "unproven" | null {
+/** What a ticket that stopped waits for, more closely: an answer, a look, an issue of the user's; or null. */
+function stoppedFor({ sent_back, route, last_try }: BoardTicket) {
   if (sent_back) return null;
+  if (isForeign(route?.reason ?? null)) return "foreign";
   if (last_try?.outcome === "ticket_problem") return last_try.changed ? null : "problem";
   return isUnproven(route?.reason ?? null) ? "unproven" : null;
 }
@@ -598,9 +603,44 @@ function toResume(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
   };
 }
 
+/** Why work that isn't over goes no further until the user does something: a clash, or the daily limit. */
+function heldUp({ state, start, run }: BoardTicket): "clash" | "limit" | null {
+  if (state === "approved") return start?.why?.endsWith(NEVER_FITS) ? "limit" : null;
+  if (state !== "in_review" || run?.review) return null;
+  if (run?.review_wait === NO_CHECKS) return "clash";
+  return run?.review_wait?.endsWith(NEVER_FITS) ? "limit" : null;
+}
+
+/** A PR whose checks can't run while it clashes: iStack can't settle that, as GitHub can't by itself. */
+const toUpdate = (reading: Reading, ticket: BoardTicket): CatchUpWaiting => ({
+  ...{
+    ...entryOf(reading, ticket),
+    for: "clash",
+    what: WHAT.clash,
+    todo: todoFor("clash", "open"),
+  },
+  recommended: pickOf("clash"),
+  why: null,
+});
+
+/** Work whose most dollars are more than the daily limit: `todo` says how to take back a yes. */
+function toFit(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
+  const { state, start, again, run } = ticket;
+  const review = state === "in_review";
+  const why = told((review ? run?.review_wait : start?.why) ?? "", reading.input);
+  const todo = review ? "limit" : again ? "limit_again" : "limit_undo";
+  return {
+    ...{ ...entryOf(reading, ticket), for: "limit", what: WHAT[review ? "limit_review" : "limit"] },
+    ...{ todo: todoFor(todo, "open"), recommended: pickOf("limit"), why: sentence(why) },
+  };
+}
+
 /** What the ticket waits on the user for, if it does; or a PR that passed, for them to try. */
 function yours(reading: Reading, ticket: BoardTicket): CatchUpWaiting | CatchUpReady | null {
-  if (finished(ticket, reading.live.get(ticket.number))) return toCheck(reading, ticket);
+  const live = reading.live.get(ticket.number);
+  if (finished(ticket, live)) return toCheck(reading, ticket);
+  const by = (live?.state ?? "OPEN") === "OPEN" ? heldUp(ticket) : null;
+  if (by) return (by === "clash" ? toUpdate : toFit)(reading, ticket);
   if (held(reading, ticket)) return toResume(reading, ticket);
   if (ticket.category !== "needs_yes") return null;
   return ticket.state === "needs_user" ? withUser(reading, ticket) : toStart(reading, ticket);
@@ -787,7 +827,7 @@ function waitsWords(all: CatchUpWaiting[]): string[] {
   const of = (...kinds: CatchUpWaiting["for"][]) =>
     all.filter((one) => kinds.includes(one.for)).length;
   const kinds = [
-    ...count(of("resume"), "held up", "held up"),
+    ...count(of("resume", "clash", "limit"), "held up", "held up"),
     ...count(of("check", "label"), "finished", "finished"),
     ...count(of("stopped"), "stopped", "stopped"),
     ...count(of("yes"), "for your yes", "for your yes"),
@@ -883,14 +923,17 @@ function spentSince(
 }
 
 /**
- * Where the board has each ticket that hasn't shipped, and why the engine hasn't merged it: what may
- * change with no ticket moving, such as a PR that becomes finished or gains conflicts.
+ * Where the board has each ticket that hasn't shipped, why the engine hasn't merged it, and whether it is
+ * held up: what may change with no ticket moving, such as a PR that becomes finished or gains conflicts.
  */
 const stands = ({ tickets }: BoardTickets): string =>
   JSON.stringify(
     tickets
       .filter(({ state }) => state !== "merged")
-      .map(({ number, category, run }) => [number, category, run?.merge_wait ?? null]),
+      .map((ticket) => {
+        const { number, category, run } = ticket;
+        return [number, category, run?.merge_wait ?? null, ...(heldUp(ticket) ? ["held up"] : [])];
+      }),
   );
 
 /** What a report has the user do, and iStack merge, to compare two by. */

@@ -20,7 +20,7 @@ import { alfredFace, box, icon, type Mark, mark, robot } from "./arcade-art.ts";
 import { bar, howChecked, options, panel, press, section } from "./arcade-panels.ts";
 import { callCard } from "./call-parts.ts";
 import { decisionLine } from "./decision-parts.ts";
-import { adviceLine, groupBox, groupHeading, parts } from "./group-parts.ts";
+import { adviceLine, groupBox, groupHeading, noteLine, parts } from "./group-parts.ts";
 import { repoName } from "./repo-name.ts";
 import { doneResults, SEE, seeBody } from "./see-parts.ts";
 import { TESTS, testsPart } from "./tests-part.ts";
@@ -138,9 +138,11 @@ function building(group: Group, lit: boolean, view: View, act: Act): VNode {
   );
 }
 
-function crowd({ category, cards }: Group, view: View, act: Act): VNode | null {
+function crowd({ category, cards, elsewhere }: Group, view: View, act: Act): VNode | null {
   if (!cards.length) {
-    return unknown(view) ? null : h("p", { class: "arc-nobody" }, NOBODY[category]);
+    const away = elsewhere && `${elsewhere} finished, waiting for you under Needs you`;
+    const name = away ? "arc-nobody arc-away" : "arc-nobody";
+    return unknown(view) ? null : h("p", { class: name }, away || NOBODY[category]);
   }
   return h(
     "ul",
@@ -368,13 +370,12 @@ function controls(ticket: TicketView, act: Act): VNode {
         ),
         fullLog(act),
       ),
-    ticket.note &&
-      h("p", { class: "arc-note", role: "status", "data-testid": IDS.note }, ticket.note),
+    noteLine(ticket, "arc-note"),
     ticket.actions.length > 0 &&
       h(
         "div",
         { class: "arc-actions" },
-        // The main one stands last, on the right.
+        // The ticket's first button stands last, on the right. The one that stands out keeps its place.
         [...ticket.actions].reverse().map((button) => action(button, ticket.busy, act)),
       ),
   );

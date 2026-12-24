@@ -457,6 +457,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     },
     closeTry: (ticket) => write(ticket, "close the sample app of", () => bridge.tryStop()),
     resume: (ticket) => write(ticket, "resume the review of", () => bridge.resumeReviews()),
+    settings: () => showPanel("settings"),
     openPr(ticket) {
       const pr = waitsFor(ticket, state)?.pr ?? ticket.pr; // of one with a secret, only the first has it
       window.open(`https://github.com/${ticket.repo}/pull/${pr}`);

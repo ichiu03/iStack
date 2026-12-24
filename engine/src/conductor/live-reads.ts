@@ -7,6 +7,10 @@ import type { Readiness } from "./merges.ts";
 const FRESH_MS = 10 * 60_000;
 /** The same for one that failed. */
 const RETRY_MS = 60_000;
+/** The same for one that waits for the user's label, for each that does: two are asked about a minute. */
+const LABEL_MS = 30_000;
+/** How many reads a check of GitHub makes old, the oldest first: it runs every two minutes. */
+const MOST_CHECKED = 5;
 
 interface Read {
   /** Null when GitHub couldn't be read. */
@@ -14,6 +18,8 @@ interface Read {
   at: number;
   /** How the ticket stood then, by the store. */
   stood: string;
+  /** GitHub has been checked since. */
+  old?: true;
 }
 
 /** What a read stops counting for once it changes: where the ticket is, and what was checked of it. */
@@ -62,11 +68,23 @@ export class LiveReads {
     return new Set(tickets.filter((one) => !this.#of(one)).map(({ number }) => number));
   }
 
-  /** The tickets to ask GitHub about now. */
+  /** Whoever checked GitHub's tickets wants its PRs as they are now too. What they showed counts until then. */
+  checked(): void {
+    const all = [...this.#reads.values()].sort((a, b) => a.at - b.at);
+    for (const read of all.slice(0, MOST_CHECKED)) read.old = true;
+  }
+
+  /** Of `tickets`, all there are to ask GitHub about, those to ask about now. */
   due(tickets: BoardTicket[], now: Date): BoardTicket[] {
+    const there = new Set(tickets.map(({ number }) => number));
+    for (const number of this.#reads.keys()) if (!there.has(number)) this.#reads.delete(number);
+    const waiting = [...this.#reads.values()].filter((read) => read.now?.label).length;
+    const label = Math.min(FRESH_MS, LABEL_MS * Math.max(2, waiting));
     return tickets.filter((ticket) => {
       const read = this.#of(ticket);
-      return !read || now.getTime() - read.at > (read.now ? FRESH_MS : RETRY_MS);
+      if (!read || read.old) return true;
+      const fresh = read.now?.label ? label : FRESH_MS;
+      return now.getTime() - read.at > (read.now ? fresh : RETRY_MS);
     });
   }
 }

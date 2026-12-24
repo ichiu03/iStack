@@ -741,6 +741,8 @@ export interface BoardTicket extends RoutedTicket {
   again?: AgainView;
   /** Why it didn't go on by itself after its last run, while it waits for a new yes; else left out. */
   yes_again?: string;
+  /** Why the user's last yes started nothing, while it waits for another; else left out. */
+  not_started?: string;
   /** While it is with the user because its tries are used up; else left out. */
   last_look?: LastLookView;
   /** Whether a run of it that ended left a decision log (conductorDecisions); left out before one has. */
@@ -789,7 +791,7 @@ export const SHIPPED_SHOWN = 50;
  * What to press for a pick, when that isn't the ticket's first button; `none` when it is to leave it as
  * it is.
  */
-export type Press = "change" | "review_again" | "open_pr" | "try" | "resume" | "none";
+export type Press = "change" | "review_again" | "open_pr" | "try" | "resume" | "settings" | "none";
 
 export interface BoardWaiting extends CatchUpWaiting {
   /** Null for the ticket's first button. */
@@ -852,11 +854,12 @@ export interface CatchUpPick {
 /**
  * What waits for the user now: their `yes` to start, a look at why it `stopped`, a finished PR to
  * `check`, the `tests-approved` `label`, which only they may add, a press of Resume reviews
- * (`resume`): automatic reviews are paused, so its PR isn't reviewed; or what to change in a ticket
- * they `sent_back`. A PR iStack is about to merge isn't here but in `ready`.
+ * (`resume`): automatic reviews are paused, so its PR isn't reviewed; a PR with a `clash`, which nothing
+ * checks until its branch is brought up to date; work that can never fit the daily `limit`; or what to
+ * change in a ticket they `sent_back`. A PR iStack is about to merge isn't here but in `ready`.
  */
 export interface CatchUpWaiting extends CatchUpTicket {
-  for: "yes" | "stopped" | "check" | "label" | "resume" | "sent_back";
+  for: "yes" | "stopped" | "check" | "label" | "resume" | "clash" | "limit" | "sent_back";
   /** What it is, in one sentence. */
   what: string;
   /** The first sentence of the ticket's goal; null when it has none. */
@@ -889,6 +892,8 @@ export interface CatchUpReady extends CatchUpTicket {
   why: string;
   /** Where its merge is. */
   next: string;
+  /** What the done check flagged; left out in reports from before it was kept. */
+  notes?: string[];
 }
 
 /** What went wrong with a ticket since, though nothing of it waits for the user now. */

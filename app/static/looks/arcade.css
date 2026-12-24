@@ -385,6 +385,15 @@
   white-space: nowrap;
 }
 
+/* Longer words, for a castle whose robots are all at the gate. */
+[data-look="arcade"] .arc-away {
+  width: max-content;
+  max-width: calc(100% - 8px);
+  padding: 7px 6px;
+  white-space: normal;
+  text-align: center;
+}
+
 /* The vault: each shelf holds one shipped ticket. */
 [data-look="arcade"] .arc-shelves {
   position: absolute;

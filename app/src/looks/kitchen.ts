@@ -80,7 +80,11 @@ function drawStations(view: View, act: Act): Child[] {
   return [rail, art("k-shelf k-steel"), h("div", { key: "line", class: "k-line" }, line)];
 }
 
-/** What an empty station says. */
+/** What an empty station says. The pass says where the finished ones are, when it isn't there. */
+const emptyWords = ({ category, elsewhere }: Group): string =>
+  elsewhere
+    ? `${elsewhere} finished, waiting for you on the rail under Needs you.`
+    : EMPTY[category];
 const EMPTY: Record<Category, string> = {
   needs_yes: "Nothing on the rail needs you.",
   working: "Nothing on the stove.",
@@ -117,7 +121,7 @@ function drawGroup(group: Group, view: View, act: Act): VNode {
       category === "shipped" && drawResultsSlip(view, act),
       cards.length === 0 &&
         (view.ticket || !view.status) && // else nobody can say yet that it is empty
-        h("p", { key: "empty", class: "k-empty" }, EMPTY[category]),
+        h("p", { key: "empty", class: "k-empty" }, emptyWords(group)),
       cards.length > 0 &&
         h(
           "ul",

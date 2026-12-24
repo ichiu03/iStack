@@ -887,8 +887,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
   - Withdrawal: in the same pass, an `awaiting_approval` ticket whose `github` is no longer
     `open` (closed, unlabelled or gone) goes back to `new` and loses its route, leaving the
     approval queue; relabelled, it is routed again. An `approved` ticket whose issue closed is
-    withdrawn the same way. `running` and `in_review` tickets keep their state.
-  - Requeue (`requeue`, `POST /conductor/requeue`): the only way from `needs_user` back to `new`,
+    withdrawn the same way, and a `needs_user` one, whose failures no longer count (below, `github`). `running` and `in_review` tickets keep their state.
+  - Requeue (`requeue`, `POST /conductor/requeue`): the user's way from `needs_user` back to `new`,
     dropping the route and setting the ticket's attempts uncounted. The app's Requeue button calls it, then syncs and routes. Sync never
     changes `state`, so relabelling alone doesn't requeue. With `undo: true` it undoes a Send back
     instead (`undoSendBack`): straight back to `awaiting_approval` with the route kept in `sent_back`,
@@ -940,14 +940,17 @@ even a line nothing reads now, like the `effort=` an older version saved.
   | `in_review` | `merged` | the review watch saw its PR merged, or the engine merged it itself |
   | `needs_user` | `awaiting_approval` | the user's Send back is undone, its route as it was |
   | `needs_user` | `new` | requeued through `POST /conductor/requeue` once the user fixed the ticket (route in 2, called by the app in 3) |
+  | `needs_user` | `new` | put away with no failures counted: its issue isn't open work any more, and no PR of it merged |
 
   - `merged` is final. On engine restart, an orphaned `running` ticket goes on by itself; only a failed try counts toward `max_failed_attempts` ("End", in Runs).
   - `approved` → `needs_user` (through `awaiting_approval`, in one transaction): Run on an issue
     filed by someone other than the repo's owner or gh's login (4), and a start of a ticket that waits
     for others and never could start (see "Runs", Waiting for other tickets).
   - `github` is separate from `state`, and sync never changes `state`. Routing acts on it: a `new`
-    ticket that isn't `open` is not routed, and an `awaiting_approval` or `approved` one is
-    withdrawn to `new`. A run checks it again as it starts. `running` and `in_review` ignore it.
+    ticket that isn't `open` is not routed, and an `awaiting_approval`, `approved` or `needs_user` one is
+    withdrawn to `new` (`withdraw`). A `needs_user` one with a PR is left to the review watch
+    (`#putAway`), which first sees whether that PR merged and so closed the issue. A run checks it again
+    as it starts. `running` and `in_review` ignore it.
 
 ## Runs
 - The worker port (`worker.ts`): every agent runs through a `WorkerAdapter`, whose `run` gives a
@@ -1697,9 +1700,20 @@ Tickets forming on your call. A look only places and draws them (`looks/group-pa
   `readPage`). While merging by itself is off, a finished ticket waits for the user, so it is in Needs
   you and Ready to try holds only what iStack merges next. `core-order.ts` puts each ticket in its part
   and ranks nothing.
+- **What else needs the user.** A finished PR stays theirs while it is open, whatever GitHub shows of it
+  later (`finished`). So is work held up until they act (`heldUp`): a PR that clashes before its checks
+  ran (`clash`: GitHub can't settle a real conflict and no agent is told to, so it is "Update its branch
+  on GitHub"), and a run or review whose most dollars are over the whole daily limit (`limit`, with a
+  button to the settings). One that only waits for room or for tomorrow is Working. When Ready to try is
+  empty but finished work waits under Needs you, it says so (`Group.elsewhere`).
 - **GitHub.** The page is read every second, so it never waits for GitHub: `live-reads.ts` keeps what
-  GitHub last showed of each finished PR, for 10 minutes or until the ticket changes, and a report's own
-  read counts too. One that hasn't been read yet has no pick: "iStack is checking on GitHub".
+  GitHub last showed of each finished PR, and a report's own read counts too. It counts until the ticket
+  changes, and is asked for again after 10 minutes, after a check of GitHub's tickets (the five oldest,
+  since each takes about ten calls), and after one minute for a PR that waits for the label (longer when
+  more than two do). One that hasn't been read yet has no pick: "iStack is checking on GitHub".
+- **Whose words.** What an agent or a reviewer said is named and quoted wherever it stands (`ownWords`
+  in `last-try.ts`, `quoted` in `core-names.ts`), and its own curly quotes are made plain, so only iStack
+  closes them.
 - **One button.** The open ticket says the pick and why, and the button for it stands out (`pressFor`
   in `catch-up-picks.ts`, `pressed` in `core-stand.ts`): in its place, or first when the ticket had
   none. None does for "Leave it" and "Don't merge it yet". A run whose PR holds something like a secret
@@ -1713,7 +1727,7 @@ Tickets forming on your call. A look only places and draws them (`looks/group-pa
 
 ## Catch-up report
 - It opens with what waits on the user, most urgent first (`byUrgency`): paused reviews, which hold up
-  the rest; finished PRs; what stopped; another try or a fix; a first yes; what they sent back. Of two
+  the rest; finished PRs; what stopped or is held up; another try or a fix; a first yes; what they sent back. Of two
   alike the riskier, then the longest waiting. Each says what it is, one recommended pick and why
   (`CatchUpPick`), its risk, all the user can do, and its links. Then what changed: merged by iStack,
   by the user, ready to try, stuck, sent back, being worked on, and the cost. This order, and the rule
@@ -1727,7 +1741,7 @@ Tickets forming on your call. A look only places and draws them (`looks/group-pa
   first names that one as the one to merge only when its own pick is to merge it. One held only because
   not all of it is proven came back to the user as a `block`: it is to be looked at first, with its real
   risk and whether it can be undone, and its reason is iStack's own line, with the reviewer's summary
-  apart (`apart`, by the stored review; a fixed sentence when the two can't be told apart). An approved ticket held by another is
+  apart (`blockedWords`, by the stored review; a fixed sentence when the two can't be told apart). An approved ticket held by another is
   being worked on, with what it waits for; one that can never start as written is with the user, to have its
   issue corrected. `STOPPED` matches reasons as `route.ts`, `verdict.ts`
   and the rest write them: a new reason there needs a rule here, or it gets no pick.

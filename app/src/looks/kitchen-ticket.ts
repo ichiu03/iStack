@@ -11,7 +11,7 @@ import {
   type WhyView,
 } from "../window/view.ts";
 import { decisionLine } from "./decision-parts.ts";
-import { adviceLine } from "./group-parts.ts";
+import { adviceLine, noFoot, noteLine } from "./group-parts.ts";
 import { button, choices, icon, part } from "./kitchen-parts.ts";
 import { doneResults, SEE, seeBody } from "./see-parts.ts";
 import { TESTS, testsPart } from "./tests-part.ts";
@@ -197,11 +197,11 @@ function drawWhy({ text, choices: models, efforts }: WhyView, busy: boolean, act
 
 function drawFoot(ticket: TicketView, act: Act): Child {
   const { note, actions, busy, category } = ticket;
-  if (note === null && actions.length === 0) return null;
+  if (noFoot({ ...ticket, latest: null })) return null; // what it is at now is in its text
   return h(
     "footer",
     { class: "k-ticket-foot", "data-category": category },
-    note !== null && h("p", { "data-testid": IDS.note, class: "k-note", role: "status" }, note),
+    noteLine(ticket, "k-note"),
     adviceLine(ticket, "k-advice"),
     actions.map((action) => drawAction(action, busy, note !== null, act)),
   );

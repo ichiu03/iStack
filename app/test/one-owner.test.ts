@@ -96,11 +96,11 @@ describe.each(LOOKS)("a ticket its agent goes on with, in %s", (look) => {
   });
 
   it("says what was tried, what the tries took for granted, and what was found", () => {
-    const last_look = { tries: ["It ended with an error.", WHY], found: "The page isn't made." };
+    const last_look = { tries: ["It ended with an error.", WHY], found: "The page isn't “made”." };
     const reason = "It failed twice, so it came back to you.";
     const { because } = drawn(look, "needs_user", { category: "needs_yes", reason, last_look });
     expect(because).toBe(
-      `${reason} Try 1: It ended with an error. Try 2: ${WHY} What they took for granted, in its agent's words: The page isn't made.`,
+      `${reason} Try 1: It ended with an error. Try 2: ${WHY} What they took for granted, in its agent's words: “The page isn't "made".”`,
     );
   });
 });

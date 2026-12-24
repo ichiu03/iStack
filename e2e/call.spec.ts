@@ -1,11 +1,11 @@
 // A call with Alfred on screen, in every look: what it saves shows by itself, and an answer typed here
 // reaches it. The call is the skill's own files and script in a temp copy of the repo.
-import { readFile, writeFile } from "node:fs/promises";
+import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { callIn, draftText } from "../test-support/call-fake.ts";
 import { HEAD } from "../test-support/pr-fake.ts";
-import { seedReady, seedShipped } from "../test-support/window-seed.ts";
+import { seedPassed, seedReady, seedShipped } from "../test-support/window-seed.ts";
 import { FITS, legible, misfits } from "./checks.ts";
 import { expect, IDS, LOOKS, REPO, type Setup, type Shown, TICKETS, test } from "./window.ts";
 
@@ -16,14 +16,16 @@ const OPEN = `## Dark theme\n- ${FOLLOW}\n- Which screens first?\n\n## Faster se
 const TITLE =
   "Let the weekly summary email leave out projects nobody has touched since the last one";
 const twelve = (from: number) => Array.from({ length: 12 }, (_, i) => from + i);
-/** Twelve tickets that need a yes, twelve to check and twelve shipped. */
-const CROWD: Pick<Setup, "issues" | "seed"> = {
-  issues: [100, 300]
+/** Twelve tickets that need a yes, twelve to check, twelve that passed and twelve shipped. */
+const CROWD: Pick<Setup, "issues" | "seed" | "before"> = {
+  before: (s) => appendFile(s.file("settings"), "auto_merge=on\n"),
+  issues: [100, 300, 500]
     .flatMap(twelve)
     .flatMap((number) => TICKETS.slice(0, 1).map((one) => ({ ...one, number, title: TITLE }))),
   seed(store, dir) {
     for (const n of twelve(300)) seedReady(REPO, n, HEAD, TITLE)(store, dir);
     for (const n of twelve(400)) seedShipped(REPO, n, TITLE)(store, dir);
+    for (const n of twelve(500)) seedPassed(REPO, n, TITLE)(store, dir);
   },
 };
 
@@ -169,7 +171,7 @@ for (const look of LOOKS) {
       expect(await misfits(s.page)).toEqual(FITS);
       await legible(s.page, "a full board");
       await s.shoot("call-full-board");
-      for (const n of [111, 311, 411]) await s.card(n).click({ timeout: 5_000 });
+      for (const n of [111, 311, 511, 411]) await s.card(n).click({ timeout: 5_000 });
       await s.page.keyboard.press("k");
       await expect(s.card(411)).not.toHaveAttribute("aria-current", "true");
       const inSight = await s.by(IDS.card, '[aria-current="true"]').evaluate((card) => {

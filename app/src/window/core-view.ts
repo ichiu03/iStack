@@ -36,9 +36,14 @@ function groups(state: State, now: number): Group[] {
       return { ...names, selected: one === on, line, tag, tone, agent: atWork(one) };
     });
     const count = category === "shipped" ? (state.board?.shipped ?? 0) : cards.length;
-    return { category, label: LABELS[category], count, cards };
+    const elsewhere = category === "ready" ? finishedWaits(state) : 0;
+    return { category, label: LABELS[category], count, cards, ...(elsewhere && { elsewhere }) };
   });
 }
+
+/** How many finished tickets wait for the user. */
+const finishedWaits = ({ board }: State): number =>
+  board?.waiting.filter((one) => one.for === "check" || one.for === "label").length ?? 0;
 
 /** What the PR's proof says of one criterion; anything not proven says so. */
 function verdict(found: CriterionEvidence | undefined): NonNullable<DoneRow["proof"]> {
@@ -101,7 +106,7 @@ function advice(ticket: BoardTicket, state: State): TicketView["advice"] {
 function ticketView(ticket: BoardTicket, board: Board, state: State, now: number): TicketView {
   const said = stand(ticket, state, now);
   const category = placeOf(ticket, board);
-  const { because, calm = false, latest, note, spent = null, hasLog = false } = said;
+  const { because, calm = false, latest, note, still, spent = null, hasLog = false } = said;
   const { goal, reasoning, text } = ticket.brief; // the engine gives `text` when a section is missing
   return {
     ...{ id: idOf(ticket), number: `#${ticket.number}`, title: ticket.title },
@@ -111,7 +116,7 @@ function ticketView(ticket: BoardTicket, board: Board, state: State, now: number
     see: seeView(ticket, state),
     ...{ because, calm, latest, note, model: modelLine(ticket), why: why(ticket, state) },
     decisions: decisionsOf(ticket),
-    ...{ spent, hasLog, actions: buttons(said), busy: state.busy.has(idOf(ticket)) },
+    ...{ still, spent, hasLog, actions: buttons(said), busy: state.busy.has(idOf(ticket)) },
   };
 }
 

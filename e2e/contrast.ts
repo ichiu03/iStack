@@ -142,11 +142,13 @@ export async function contrasts(page: Page): Promise<{ what: string; ratio: numb
       const ratio = Number(measure(input, box, color).toFixed(2));
       return [{ what: `${input.tagName} ${what}`, ratio }];
     };
+    // A note that counts down is seen though it is kept from a screen reader.
+    const NOT_READ = `[aria-hidden='true']:not(:has([data-testid='note']), [data-testid='note'])`;
     const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     const all: { what: string; ratio: number }[] = [];
     while (texts.nextNode()) {
       const { textContent, parentElement: element } = texts.currentNode;
-      const exempt = !textContent?.trim() || element?.closest(":disabled, [aria-hidden='true']");
+      const exempt = !textContent?.trim() || element?.closest(`:disabled, ${NOT_READ}`);
       const box = element && !exempt && shown(texts.currentNode, element);
       if (!box) continue;
       const what = `${element.tagName}.${element.getAttribute("class")} "${textContent?.slice(0, 40)}"`;

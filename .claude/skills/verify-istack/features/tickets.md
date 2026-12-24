@@ -42,6 +42,8 @@ Preconditions:
 
 ## Gotchas
 - Undo lasts only until the work starts. After that there is no Undo button.
+- The seconds in that note are only on screen: a screen reader has "Work starts in a few seconds".
+- With merging by itself off, Ready to try is empty and says how many finished ones wait in Needs you.
 - A `see` in the old group right after approving can catch the card before it moves. Wait for the
   group it goes to.
 - A new pull request stays in Working with "Its review is waiting": the pretend GitHub doesn't answer

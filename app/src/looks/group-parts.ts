@@ -49,6 +49,25 @@ export function groupHeading(group: Group, name: string, act: Act, ...inside: Ch
   return h("h2", { class: name }, h("button", jump, inside));
 }
 
+/**
+ * What just happened to the open ticket. Read out once: what counts down is only seen, and the words
+ * that are heard stay as they are.
+ */
+export const noteLine = ({ note, still }: TicketView, name: string, ...before: Child[]): Child =>
+  note !== null && [
+    h("p", { key: "heard", class: "unseen", role: "status" }, still ?? note),
+    h(
+      "p",
+      { key: "note", class: name, "aria-hidden": "true" },
+      before,
+      h("span", { "data-testid": IDS.note }, note),
+    ),
+  ];
+
+/** Whether a ticket has nothing under its text: nothing to say, to advise or to press. */
+export const noFoot = ({ note, latest, advice, actions }: TicketView): boolean =>
+  note === null && latest === null && !advice && actions.length === 0;
+
 /** What iStack would do about the open ticket, and why, beside its buttons. */
 export const adviceLine = ({ advice }: TicketView, name: string): Child =>
   advice &&

@@ -310,6 +310,26 @@ function unapproveChanged(store: TicketStore, ticket: Ticket, now: Date): Ticket
 }
 
 /**
+ * Puts a ticket away whose issue isn't open work any more: back to `new`, off the board, to be routed
+ * afresh if it is ever opened again. One that came back to the user then starts with no failures.
+ */
+export function withdraw(store: TicketStore, { repo, number, state }: Ticket, now: Date): void {
+  store.clearRoute(repo, number);
+  if (state === "needs_user") store.forgetFailures(repo, number);
+  store.setState(repo, number, "new", now);
+}
+
+/**
+ * Whether a ticket is put away here. One with the user whose runs opened a PR is left to the review
+ * watch, which knows whether that PR is what closed the issue (reviews.ts).
+ */
+function isOver(store: TicketStore, { repo, number, github }: Ticket, state: TicketState): boolean {
+  if (github === "open") return false;
+  if (state === "awaiting_approval") return true;
+  return state === "needs_user" && !store.attempts(repo, number).some((run) => run.pr !== null);
+}
+
+/**
  * Withdraws or routes one ticket, if it is due, noting what it did in `result`. A waiting ticket
  * whose labels changed since it was routed is routed again, dropping the user's changes to it.
  * An approved ticket that hasn't started is treated as waiting once its issue isn't open or its
@@ -325,9 +345,8 @@ function settle(
   const { repo, number, github } = ticket;
   const state = unapproveChanged(store, ticket, now);
   const waiting = state === "awaiting_approval";
-  if (waiting && github !== "open") {
-    store.clearRoute(repo, number);
-    store.setState(repo, number, "new", now);
+  if (isOver(store, ticket, state)) {
+    withdraw(store, ticket, now);
     result.withdrawn.push(number);
   } else if (
     (state === "new" && github === "open") ||
@@ -343,8 +362,8 @@ function settle(
 /**
  * Routes the repo's `new` tickets whose issue is open, and its `awaiting_approval` (or not yet
  * started `approved`) tickets whose labels changed since they were routed; withdraws its
- * `awaiting_approval` and `approved` tickets whose issue isn't open (closed, unlabelled or gone)
- * back to `new`, dropping their route. One transaction; routing again changes nothing.
+ * `awaiting_approval`, `approved` and `needs_user` tickets whose issue isn't open (closed, unlabelled or
+ * gone) back to `new`, dropping their route (`isOver`). One transaction; routing again changes nothing.
  */
 export function routeTickets(
   store: TicketStore,
