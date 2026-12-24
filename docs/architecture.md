@@ -1410,7 +1410,7 @@ ticket runs on the Mac.
 - Going on with it: `claude --resume <file> --fork-session --session-id <the attempt's>`, so the kept copy
   isn't changed and the run's transcript is its own. All other flags are given again: Claude Code keeps
   only the system prompt, so the resumed brief says that the clone and paths have changed. It tells what is
-  new: how the runs since ended, the review or CI's error, what came into the default branch since that run
+  new: where its new decision log is, how the runs since ended, the review or CI's error, what came into the default branch since that run
   started, and what others put on the PR's branch since it pushed (`<log>.start.json` beside each log keeps
   the commits, a hash of the ticket and the ids of the messages it went on from).
 - The window is told whether a run remembers (`AgainView.same`) only once that is known: null in set-up.

@@ -712,9 +712,9 @@ export class Runner {
     if (said) live.found = handedText(said, live.attempt.worktree) || undefined;
   }
 
-  /** The decision log it left, however it ended, or why there is none; null when it never started. */
+  /** The decision log it left, however it ended, or why there is none; null when it never started, or for a last look, which isn't asked for one. */
   async #decisions(live: Live, exit: Exit): Promise<KeptLog | null> {
-    if (exit.unstarted || !live.work) return null;
+    if (exit.unstarted || !live.work || live.look) return null;
     const kept = await takeDecisions(live.attempt);
     if (kept.log === null) this.#write(live, `no decision log: ${kept.note}`);
     return kept;

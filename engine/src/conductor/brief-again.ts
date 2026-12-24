@@ -21,6 +21,8 @@ export interface News {
   /** The run's clone, and its copy of the playbooks. */
   dir: string;
   playbooks: string;
+  /** What is new of the pstack skills every run follows (pstack-steps.ts, `stepsAgain`). */
+  steps: string;
   /** What came into the default branch since (changedSince): "" for nothing, null for not known. */
   changed: string | null;
   /**
@@ -102,12 +104,13 @@ ${since(news)}
 
 ## This run
 ${newPlace(news, branch)}
+${news.steps}
 - Effort: ${effort}. Budget, new for this run: ${minutes} min and $${usd}. It is stopped at
   ${minutes * hard} min or $${(usd * hard).toFixed(2)}.
 ${packages ? `- Packages: ${packages}\n` : ""}${fix ? askForPush(fix.pr, pr.body) : askForPr(pr, number)}
 - A problem with the ticket goes in \`${said.problem}\`, and other problems you spot in \`${said.drafts}\`.
 ${saved ? useSaved(saved) : ""}
-${input.steps ? `${input.steps}\n` : ""}${fix ? fixSection(fix) : ""}${news.rewritten ? `## The ticket, which has changed\n${theTicket(input)}\n` : ""}`;
+${fix ? fixSection(fix) : ""}${news.rewritten ? `## The ticket, which has changed\n${theTicket(input)}\n` : ""}`;
 }
 
 /**

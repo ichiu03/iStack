@@ -64,7 +64,7 @@ import {
 } from "./isolation.ts";
 import { isOutside } from "./outside.ts";
 import { placePlaybooks, playbookSection } from "./playbooks.ts";
-import { pstackSteps } from "./pstack-steps.ts";
+import { pstackSteps, stepsAgain } from "./pstack-steps.ts";
 import { publicText } from "./public-text.ts";
 import { findSecret } from "./secrets.ts";
 import {
@@ -445,7 +445,7 @@ export class ClaudeRun implements WorkerRun {
       playbook: await playbookSection(await this.#ticketType(), playbooks),
       steps: pstackSteps({ dir: playbooks, log: seen.log, base: clone.base }),
     };
-    const news = await this.#news(clone, seen.dir, playbooks);
+    const news = await this.#news(clone, seen, playbooks);
     const brief = async (told?: News) => {
       const whole = () => (told ? resumedBrief(input, told) : buildBrief(input));
       const text = look ? lookBrief(input, look.tries, told) : whole();
@@ -478,7 +478,11 @@ export class ClaudeRun implements WorkerRun {
    * it isn't one, which the log says in the engine's words. Notes beside the log what this run starts
    * from, for the next one.
    */
-  async #news(clone: Clone, dir: string, playbooks: string): Promise<News | undefined> {
+  async #news(
+    clone: Clone,
+    seen: { dir: string; log: string },
+    playbooks: string,
+  ): Promise<News | undefined> {
     const { attempt, deps, title, body, resume, log } = this.context;
     const env = toolEnv(deps.env);
     const ticket = createHash("sha256").update(`${title}\n${body}`).digest("hex");
@@ -495,7 +499,8 @@ export class ClaudeRun implements WorkerRun {
     log(`goes on with the conversation of attempt ${resume.attempt}`);
     const mine = then.pushed ?? then.base ?? "";
     return {
-      ...{ resume, dir, playbooks },
+      ...{ resume, dir: seen.dir, playbooks },
+      steps: stepsAgain({ dir: playbooks, log: seen.log, base: clone.base }),
       changed: await changedSince(clone, then.main ?? "", env),
       ...(attempt.fix_pr && { onPr: await changedSince(clone, mine, env, clone.base) }),
       rewritten: then.ticket !== ticket,
