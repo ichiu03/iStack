@@ -17,6 +17,9 @@ on:
       - engine/src/try/lock.ts
       - test-support/cloud-*.ts
       - test-support/shown/**
+  # Until this branch has a pull request.
+  push:
+    branches: [claude/keen-keller-fu7hs1]
 
 permissions:
   contents: read
@@ -47,6 +50,27 @@ jobs:
           name: shown-on-github
           path: ${{ runner.temp }}/shown
           if-no-files-found: ignore
+
+  # Playwright's headless browser behind the same lock (test-support/shown/browser-mac.ts).
+  browser:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    # Actions are pinned to commit SHAs (tag in the comment), as in ci.yml.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node test-support/shown/browser-mac.ts
 
   # A worker on a Mac, whose window the engine opens for it (test-support/shown/mac-proof.ts).
   mac:

@@ -101,6 +101,11 @@ export interface LockPlaces {
   mark?: string;
   /** It reaches only this Mac's own ports: not the network, nor what looks up addresses there. */
   local?: boolean;
+  /**
+   * Of this Mac's own ports it reaches and opens only this one, so no other program's server, such as
+   * another run's app. Goes with `local`.
+   */
+  only?: number;
 }
 
 /**
@@ -140,10 +145,16 @@ const pnpmLocks = () => {
 
 /** How a Mac looks up addresses: a socket and a service. What is asked goes out to the network. */
 const LOOKUP = '(literal "/private/var/run/mDNSResponder")';
-const LOCAL_ONLY = [
+const localOnly = (only: number | "*" = "*") => [
   '(deny mach-lookup (global-name "com.apple.dnssd.service"))',
   '(deny network-outbound (remote ip "*:*"))',
-  '(allow network-outbound (remote ip "localhost:*"))',
+  `(allow network-outbound (remote ip "localhost:${only}"))`,
+  ...(only === "*"
+    ? []
+    : [
+        '(deny network-bind (local ip "*:*"))',
+        `(allow network-bind (local ip "localhost:${only}"))`,
+      ]),
 ];
 
 /**
@@ -151,7 +162,7 @@ const LOCAL_ONLY = [
  * folders is how a Mac looks up addresses, and `local` shuts it: a name can carry data out.
  */
 export function lockProfile(places: LockPlaces): string {
-  const { env, own, read = [], fixed = [], mark, local } = places;
+  const { env, own, read = [], fixed = [], mark, local, only } = places;
   const port = enginePort(env);
   const kept = [...SHARED, ...homes(env), ...engineFiles(env)];
   const readable = [...programs(places), ...read];
@@ -169,7 +180,7 @@ export function lockProfile(places: LockPlaces): string {
     mark ? `(allow file-write-data (literal ${quote(real(mark))}))` : "",
     "(deny network-outbound (remote unix-socket))",
     `(allow network-outbound ${local ? "" : `${LOOKUP} `}${under(own)})`,
-    ...(local ? LOCAL_ONLY : []),
+    ...(local ? localOnly(only) : []),
     // Any address: this Mac answers to more than "localhost", as ::ffff:127.0.0.1.
     port > 0 ? `(deny network-outbound (remote ip "*:${port}"))` : "",
     port > 0 ? `(deny network-bind (local ip "*:${port}"))` : "",
