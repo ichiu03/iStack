@@ -194,6 +194,7 @@ const FLAGS = [
   expect.any(String), // SETTINGS
   "--add-dir",
   expect.stringMatching(/\/runs\/owner\/repo\/issue-7-1\.out$/),
+  expect.stringMatching(/\/runs\/owner\/repo\/issue-7-1\.playbooks$/),
   "--model",
   "claude-opus-5-5",
   "--effort",
@@ -243,6 +244,8 @@ const FLAGS = [
   "Edit(/.claude/**)",
   "Edit(/.git)",
   "Edit(/.git/**)",
+  expect.stringMatching(/^Edit\(\/\/.*\/runs\/owner\/repo\/issue-7-1\.playbooks\/\*\*\)$/),
+  expect.stringMatching(/^Write\(\/\/.*\/runs\/owner\/repo\/issue-7-1\.playbooks\/\*\*\)$/),
 ];
 
 describe(`POST ${ROUTES.conductorDispatch}`, RUNS, () => {
@@ -267,7 +270,9 @@ describe(`POST ${ROUTES.conductorDispatch}`, RUNS, () => {
     const engine = [file("mirrors"), db, `${db}-wal`, `${db}-shm`, file("ledger.jsonl")];
     engine.push(file("settings"));
     const tmp = join(file("runs"), "owner", "repo", "issue-7-1.tmp");
-    expect(settings).toEqual(JSON.parse(workerSettings(sandboxFor(CLONE(), tmp, engine))));
+    const readOnly = [join(file("runs"), "owner", "repo", "issue-7-1.playbooks")];
+    const sandbox = sandboxFor(CLONE(), tmp, engine, readOnly);
+    expect(settings).toEqual(JSON.parse(workerSettings(sandbox)));
     // The engine's Claude Code session variables and API key stay out; the plan's login stays in,
     // with the run's own temp folder for Claude Code.
     expect(call?.claudeEnv.sort()).toEqual(["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_TMPDIR"]);

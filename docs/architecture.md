@@ -34,7 +34,8 @@ process calls the engine.
   `isolation.ts` (the engine's mirror of a repo, a run's private clone, and the snapshot,
   checks and push of its branch), `secrets.ts` (the secret scan of what a run pushes),
   `claude-worker.ts` (Claude Code's flags, allowed list, sandbox, environment and stream-json),
-  `brief.ts` (the worker's brief), `reviews.ts` (`Reviews`: the watch that has each in-review PR
+  `brief.ts` (the worker's brief), `playbooks.ts` (pstack's playbooks: a run's copy, and the brief's
+  part with the ticket's own), `reviews.ts` (`Reviews`: the watch that has each in-review PR
   reviewed), `review-judge.ts` (one claimed review, input to comment), `verdict.ts` (claiming a
   review, and what a verdict or the user's Review again does to its ticket), `review-rows.ts` (the
   `reviews`, `review_pauses`, `review_waits` and `ci_results` tables), `launch.ts` (a run from
@@ -42,10 +43,16 @@ process calls the engine.
   the watch of those approvals), `start-rows.ts` (their `starts` table), `watch.ts` (the watches'
   loop), `board.ts` (the one-page window's data), `merges.ts` (`Merges`: the watch that merges by
   itself, and `readiness`, whether a PR may be), `merge-rows.ts` (its `merges` table),
+  `risk.ts` (a finished change's risk by its files, and whether it can be undone), `one-way-rows.ts`
+  (its `one_ways` table), `clashes.ts` (open PRs that changed the same file),
   `gh-problem.ts` (a gh failure in plain words), `catch-up.ts` (the catch-up report),
   `catch-up-rows.ts` (its `moves` and `catch_ups` tables), `cli.ts` (`pnpm conductor sync|route|check`).
 - `engine/src/work-skills.ts`: the published skills' rules (with credits and licence) that the worker's
   brief and the reviewer's system prompt carry, as both run with skills off.
+- `vendor/pstack/`: an unedited copy of Lauren Tan's pstack (MIT, its `LICENSE` beside it): the 22
+  playbooks, the principle skills, the skills those name and its two agents. Left out:
+  `poteto-mode/scripts/` (PR and worktree tools a worker can't run). `vendored.json` has the source,
+  version, commit and each file's git blob id there.
 - `engine/src/review/`: Layer 6, the AI reviewer (run by the conductor, or by hand with
   `pnpm review`) and the done check (`pnpm done-check`). Reviewer: `result.ts` (`ReviewResult`, its JSON
   Schema and validator; no dependencies), `port.ts` (`ReviewInput`, `Reviewer`, `runReview`, the
@@ -908,6 +915,17 @@ process calls the engine.
   After every run (and for each run a restarted engine takes over) the engine deletes the
   incoming ref, the clone and both temp folders by path, the clone only under `work/`.
   Branches are left for the user to remove.
+- Playbooks (`playbooks.ts`): each run gets its own copy of `vendor/pstack/` in `.playbooks/` beside its
+  log (files 0400), as in the packaged app the original is inside `app.asar`, where Claude Code can't
+  read; it is deleted with the clone. The brief holds the playbook for the ticket's `type:` label,
+  read from GitHub at the start, word for word, and one line naming the others: feature `feature`,
+  bugfix `bug-fix`, refactor and migration `refactoring`, research `investigation`. Any other type, or
+  one GitHub couldn't say, gets the rules alone and a pointer to `figure-it-out` for a large job.
+  `BUILDER_RULES`, before it, says what wins over a playbook's steps here.
+  - Read-only: `--add-dir` opens the folder to Claude Code's file tools, and to its shell for writing
+    too, whatever the files' modes. So the folder is in the sandbox's `denyWrite` (without it a
+    script run with `node` rewrote the copy, on Linux and on a Mac; an `Edit` denial alone doesn't
+    stop that), and `Edit` and `Write` rules deny it to the file tools.
 - PR bodies: the brief (`BUILDER_RULES`) asks for the template's sections plus `## Evidence`, a before
   and after. It has its own heading so the output it quotes never lands in the proof rows the done
   check reads.
@@ -933,7 +951,7 @@ process calls the engine.
 - The worker (`claude-worker.ts`): `claude -p` in the clone with the brief on stdin and these
   flags, in order: `--output-format stream-json --verbose --restricted --tools
   Read,Edit,Write,Glob,Grep,Bash,WebSearch,WebFetch,Agent --permission-mode dontAsk
-  --permission-prompts none --strict-mcp-config --settings <workerSettings> --add-dir <outbox>
+  --permission-prompts none --strict-mcp-config --settings <workerSettings> --add-dir <outbox> <playbooks>
   --model --effort --session-id --max-budget-usd <usd × hard_multiplier> --allowedTools …
   --disallowedTools …`. `dontAsk` denies anything not on the allowed list: edits inside the
   clone and outbox, web search and fetch, `pnpm install` and the clone's `package.json`
@@ -943,7 +961,7 @@ process calls the engine.
   `//<outbox>/**`), never `Edit(*)`: Claude Code adds `Edit` allow rules to the sandbox's
   writable paths. No gh at all: the brief carries the issue. Denied outright: curl, wget,
   `git push`, `git … --output`, `gh *`, `node -e|-p`, `pnpm exec|dlx|publish`, and edits under
-  `.claude/` and `.git`. Never
+  `.claude/`, `.git` and the run's `.playbooks/`. Never
   a skip-permissions or bypass flag; `--settings` also disables bypass and auto mode and sets
   empty commit and PR attribution. Its environment is an allowlist (`workerEnv`):
   `WORKER_VARIABLES` (PATH, HOME, USER, LOGNAME, SHELL, LANG, TERM, `CLAUDE_CONFIG_DIR`,
@@ -1248,8 +1266,37 @@ process calls the engine.
   protected changes merges only while `tests-approved` is on it and a person put it there last. Which
   commit they approved is still only the guard's to say. A PR of 3000 files or more, GitHub's limit
   for that list, waits.
-- A ticket with `risk:high`, or no `risk:` label it knows, waits for the user (`docs/vision.md`), and so
-  does one whose issue was closed or lost `status:triage`, by the store or by GitHub now.
+- A change that is high risk, or whose ticket has no `risk:` label it knows, waits for the user
+  (`docs/vision.md`), and so does one whose issue was closed or lost `status:triage`, by the store or
+  by GitHub now.
+- Its risk (`changeRisk`, `conductor/risk.ts`) is the higher of the ticket's label and what
+  `.istack/risk.yaml`'s `paths:` make of the files GitHub lists for the PR, a rename by both its names.
+  The files only raise it, and `why` names the one that did. It is high when the rules can't be read
+  (anything in `levels:` the reader doesn't know counts: a glob it can't read, a missing level), when
+  the list is empty or has 3000 files, and when GitHub doesn't show what changed in a file that could
+  do something: a diff too big to show, or an added or changed binary (not a picture, a font or an empty
+  file). The rules are read from the package the engine runs from, not from GitHub: a PR can't bring its
+  own, and a change to them counts once the engine runs a version that has it. `*` in a path
+  also matches `/`, as in `file-drafts.sh`. The rules' `areas:` are words, so no code judges them.
+- A change that can't be undone waits for the user whatever its risk. `cantBeUndone` (`risk.ts`) is the
+  one function that says so, for every way of merging by itself. It goes by the `**Door:**` line
+  of the ticket (as approved, or as it is now) or of the PR's description, and by new lines in the
+  changed files that delete data, deploy or publish, force-push, or message other people. Those are
+  patterns for the plain cases, not a proof; prose and tests are left out. Reading Door errs to one-way:
+  a line with the word that says one-way or irreversible anywhere, or an answer to `Door:` that isn't
+  plainly two-way. "Two-way, not one-way" and `BUILDER_RULES`' unmade choice don't count. The first
+  reason found is kept per PR (`one_ways`, made when missing) and nothing takes it back: the user merges
+  it. The review watch reads the description at each poll too, before a fix run can rewrite it.
+- Clashes (`conductor/clashes.ts`) are between the PRs iStack's runs opened, by the files each changed.
+  While an open PR with a lower number shares a file with it, whatever that PR's ticket waits for, a PR
+  waits. With none in its way, GitHub is always asked what the base has gained that its head lacks, as
+  the user merges by hand too. If that touches one of its files, iStack asks GitHub to update its branch
+  (`update-branch`, only at the head it looked at, under the settings lock like a merge). The new head
+  drops the review, so CI, the review and the done check all pass again on both changes before it merges.
+- The ticket in the window says why it wasn't merged (`BoardRun.merge_wait`, from the `merges` row for
+  the reviewed head) while merging by itself is on; the report says what was raised with it off too.
+  A clash is nothing for the user to do only while it is on and not held; else the report asks for the
+  label the PR needs.
 - So nothing is merged while automatic reviews are off or paused. The setting's answer says so
   (`held`).
 - The command is `gh pr merge <n> --merge --match-head-commit <head> -R <repo>`: never `--admin` or
@@ -1512,5 +1559,10 @@ process calls the engine.
   They never start a real `claude`: run tests put `test-support/fake-claude.ts` first on PATH,
   with `CLAUDE_CONFIG_DIR` in a temp folder and `ISTACK_REMOTE_URL` naming a temp bare repo as
   the repo's origin.
-- The engine reads `.istack/prices.yaml` at run time to price runs, so it is in
-  electron-builder's `files` list too.
+- The engine reads `.istack/prices.yaml` at run time to price runs, `.istack/risk.yaml` to rate
+  changes, and `vendor/pstack/` to brief runs, so all three are in electron-builder's `files` list too.
+- `vendor/pstack/` is never edited: `playbooks.test.ts` checks every file against its git id and
+  `vendored.json` against a hash written in the test. To take a newer pstack, copy the same folders at
+  the new commit, write their `git ls-tree -r` ids to `vendored.json` and update that hash. Leave out
+  the names electron-builder never packs (lockfiles, `.gitignore`), or a packaged run can't start.
+  Lint and the duplicate check name their folders, so they skip `vendor/` without an ignore.
