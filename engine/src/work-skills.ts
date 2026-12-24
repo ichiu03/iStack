@@ -10,6 +10,9 @@
 // - `pr`'s menu of visuals is Dex Horthy's `show-me`, HumanLayer
 //   https://github.com/humanlayer/skills/tree/main/plugins/show-me/skills/show-me
 
+/** The skill that proves a change by using the real app, in a repo that has it: this one, for now. */
+export const PROVING_SKILL = ".claude/skills/verify-istack";
+
 /**
  * The worker's rules, in its brief: the user's own, what wins over a pstack playbook's steps here
  * (the playbooks are copied word for word: playbooks.ts), and the PR body.

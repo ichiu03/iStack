@@ -616,7 +616,16 @@ export interface ReportView {
 }
 
 export interface ReportGroup {
-  id: "waiting" | "merged" | "shipped" | "ready" | "stuck" | "sent_back" | "working" | "rough";
+  id:
+    | "waiting"
+    | "planted"
+    | "merged"
+    | "shipped"
+    | "ready"
+    | "stuck"
+    | "sent_back"
+    | "working"
+    | "rough";
   label: string;
   entries: ReportEntry[];
 }

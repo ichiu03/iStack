@@ -11,6 +11,7 @@ import type {
   VoiceSetting,
 } from "../../../engine/src/api.ts";
 import { checksOffWords } from "./core-checks.ts";
+import { plantedToggle } from "./core-planted.ts";
 import type { State } from "./core-state.ts";
 import { namesView } from "./core-tags.ts";
 import type { Figure, Option, ResultsView, SettingsView } from "./view.ts";
@@ -140,6 +141,7 @@ function toggles(state: State): SettingsView["toggles"] {
       ...{ id: "daily_limit", label: "Daily money limit", hint: limit ? limitHint(limit) : null },
       ...{ on: limit?.daily_limit !== "off", disabled: saving || !limit },
     },
+    ...plantedToggle(state),
     ...(cloud
       ? [
           {
