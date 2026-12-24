@@ -195,20 +195,16 @@ describe("an older pull request nobody works on any more", FLOW, () => {
     },
   );
 
-  it("holds nothing up once it is closed", async () => {
+  it.each([
+    ["it is closed", { state: "CLOSED" }],
+    ["it changes other files", { files: ["other.md"] }],
+  ])("holds it up no more once %s", async (_, now) => {
     const { m, older } = await behind();
     await m.set("on");
     await m.merges.poll();
-    older.state = "CLOSED";
+    expect((await settled(m)).waiting).toMatchObject([{ for: "clash", first: { pr: 105 } }]);
+    Object.assign(older, now);
     m.pass(6 * MINUTE);
-    await m.merges.poll();
-    expect(m.state()).toBe("merged");
-  });
-
-  it("holds nothing up while it changes other files", async () => {
-    const { m, older } = await behind();
-    older.files = ["other.md"];
-    await m.set("on");
     await m.merges.poll();
     expect(m.state()).toBe("merged");
   });
@@ -216,7 +212,7 @@ describe("an older pull request nobody works on any more", FLOW, () => {
 
 describe("a pull request whose review passed but whose done check didn't", FLOW, () => {
   const UNPROVEN = "- C1: `engine/test/nowhere.test.ts` shows it.";
-  const unproven = async (ci: "green" | "red" | "pending" = "green", merges = "off") => {
+  const unproven = async (ci: "green" | "pending" = "green", merges = "off") => {
     const m = await merging();
     const { pr } = m.w.github;
     pr.body = pr.body.replace(/^- C1.*$/m, UNPROVEN);
@@ -249,16 +245,11 @@ describe("a pull request whose review passed but whose done check didn't", FLOW,
     },
   );
 
-  it("doesn't while its checks still run", async () => {
+  it("goes on while its checks still run, and an unread report is made anew once they don't", async () => {
     const m = await unproven("pending");
-    const { waiting, report } = await settled(m);
-    expect(waiting).toEqual([]);
-    expect(report.working).toMatchObject([{ number: TICKET }]);
-  });
-
-  it("has an unread report made anew", async () => {
-    const m = await unproven("pending");
-    expect((await m.catchUp()).waiting).toEqual([]);
+    const before = await settled(m);
+    expect(before.waiting).toEqual([]);
+    expect(before.report.working).toMatchObject([{ number: TICKET }]);
     m.w.github.ci = "green";
     m.pass(11 * MINUTE);
     await m.w.review();

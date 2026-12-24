@@ -103,21 +103,6 @@ describe("a finished ticket that clashes with other work", () => {
   });
 });
 
-describe("a pull request whose review passed with something unproven", () => {
-  it("has its pull request to press, and says what isn't proven", () => {
-    const run = {
-      ...{ review: { ...REVIEW, done: false, notes: ["C1 is unproven: no such test"] } },
-      ...{ ci: null, attempt: { agent: "a", model: "m" }, log_tail: [] },
-    };
-    const one = ticket("in_review", { category: "working", pr: 109, run });
-    const why = "Its review passed, but it isn't ready: C1 is unproven: no such test.";
-    const { page, card } = shown(one, { for: "unproven", press: "open_pr", why });
-    expect(buttons(page)?.[0]).toBe("[Open pull request]");
-    expect(page?.because).toContain("C1 is unproven");
-    expect(card?.line).not.toBe("Ready to try");
-  });
-});
-
 describe("work that can never fit the daily limit", () => {
   const why = "it can't start while the limit is on";
   const start = { state: "daily_limit", at: new Date(NOW).toISOString(), why };

@@ -152,6 +152,7 @@
   width: calc(160 * var(--vh));
   height: calc(100 * var(--vh));
   transform-origin: calc(148.75 * var(--vh)) calc(47.5 * var(--vh));
+  --y: calc(47.5 * var(--vh)); /* level, with nothing to follow */
   --down: calc(min(var(--y), var(--kept-at, 100 * var(--vh))) - 47.5 * var(--vh));
   transform: rotate(calc(-1 * asin(var(--down) / (95 * var(--vh)))));
   animation: midnight-aim linear both;
@@ -1589,6 +1590,9 @@
   }
   [data-look="midnight"] :is(.notch, .reach) {
     display: none;
+  }
+  [data-look="midnight"] :not(#midnight-nothing).light {
+    transform: none;
   }
   [data-look="midnight"] .lit .card {
     background: #1d2a3a;

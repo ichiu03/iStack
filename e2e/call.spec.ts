@@ -265,6 +265,9 @@ test("midnight's notches and light stay beside their tickets during a call, howe
     await s.page.locator(".list").evaluate((list, to) => list.scrollTo(0, to), top);
     await expect.poll(() => astray(s.page), `scrolled to ${top}`).toBeLessThan(3);
   }
+  // Where nothing may move, the light rests level.
+  await s.page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(s.page.locator(".light")).toHaveCSS("transform", "none");
 });
 
 test("an answer that can't be saved stays in its field, with why", async ({ open }) => {
