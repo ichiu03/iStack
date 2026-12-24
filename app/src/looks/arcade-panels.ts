@@ -17,7 +17,7 @@ import {
   type SettingsView,
   type View,
 } from "../window/view.ts";
-import { changing, field, filedNews, withTickets } from "./alfred-parts.ts";
+import { changing, checklist, field, filedNews, withTickets } from "./alfred-parts.ts";
 import { alfredFace, box, icon } from "./arcade-art.ts";
 import { decisionBody } from "./decision-parts.ts";
 import { nameForm } from "./name-form.ts";
@@ -353,6 +353,7 @@ function talk(view: AlfredView, act: Act): VNode {
             ),
           ),
         ),
+      checklist(view, act),
     ),
     drafts.map(draftCard),
   );

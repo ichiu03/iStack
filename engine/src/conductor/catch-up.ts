@@ -23,13 +23,12 @@ import {
   type TicketKey,
 } from "../api.ts";
 import type { Gh } from "../gh.ts";
-import { readRunLimits } from "../registry.ts";
 import { BLOCK, plain } from "../review/plain.ts";
 import { prOf } from "./approval.ts";
 import { plainNames, readBoard } from "./board.ts";
 import type { Made } from "./catch-up-rows.ts";
 import { settlesItself } from "./clashes.ts";
-import { dayStart } from "./dispatch.ts";
+import { startLimits, today } from "./dispatch.ts";
 import { ghProblem } from "./gh-problem.ts";
 import { plainWhy } from "./last-try.ts";
 import type { MergeRow } from "./merge-rows.ts";
@@ -510,7 +509,7 @@ export async function makeCatchUp(
   const now = deps.now();
   const board = await readBoard(store, repo, input, registryFile, now);
   const auto = await autoMergeSetting(store, repo, deps);
-  const limits = await readRunLimits(registryFile).catch(() => null);
+  const limits = await startLimits(deps).catch(() => null);
   const last = store.caughtUp(repo);
   const since = last?.made_at ?? null;
   const until = now.toISOString();
@@ -539,7 +538,7 @@ export async function makeCatchUp(
     ...parts,
     spent: {
       usd,
-      today_usd: store.spentSince(dayStart(now)),
+      today_usd: today(store, 1, now).spent,
       daily_limit_usd: limits?.daily_cap_usd ?? null,
     },
     ...{

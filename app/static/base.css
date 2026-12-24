@@ -87,6 +87,44 @@ button {
   margin: 14px 0;
 }
 
+/* --- Alfred's checklist --- the layout every look shares; its colours and type are the look's. */
+.tick-all {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.tick-all legend {
+  margin-bottom: 8px;
+  padding: 0;
+}
+.tick-all .tick-one {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 46px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+.tick-all input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  cursor: inherit;
+}
+.tick-all span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tick-all small {
+  display: block;
+}
+
 /* --- What you missed --- and a decision log: the layout every look shares; its colours and type are the look's. */
 .report-list {
   flex: 1;

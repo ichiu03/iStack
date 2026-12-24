@@ -1541,6 +1541,36 @@
   color: #8d1d0c;
   font-weight: 700;
 }
+[data-look="kitchen"] .tick-all {
+  flex: 1 0 100%;
+}
+[data-look="kitchen"] .tick-all legend {
+  color: #4b3e35;
+  font-weight: 600;
+}
+[data-look="kitchen"] .tick-one {
+  border: 2px solid #cf3520;
+  border-radius: 14px;
+  background: #fffefa;
+  color: #221a15;
+  font-weight: 700;
+  line-height: 20px;
+}
+[data-look="kitchen"] .tick-one:has(:checked) {
+  background: #fbe3d3;
+}
+[data-look="kitchen"] .tick-all .tick-one input {
+  accent-color: #a5230f;
+}
+[data-look="kitchen"] .tick-one input:focus-visible {
+  outline: 3px solid #1c1512;
+  outline-offset: 2px;
+}
+[data-look="kitchen"] .tick-one small {
+  color: #8d1d0c;
+  font-size: 15px;
+  font-weight: 600;
+}
 [data-look="kitchen"] .k-public {
   flex: 1 0 100%;
   color: #4b3e35;

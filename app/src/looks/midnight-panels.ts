@@ -13,7 +13,7 @@ import {
   type SettingsView,
   type View,
 } from "../window/view.ts";
-import { withTickets } from "./alfred-parts.ts";
+import { checklist, withTickets } from "./alfred-parts.ts";
 import { decisionBody } from "./decision-parts.ts";
 import { icon } from "./midnight-art.ts";
 import { button, closer, dialog, part, segments } from "./midnight-parts.ts";
@@ -311,6 +311,7 @@ const alfred = (view: AlfredView, act: Act): VNode => {
               ),
             ),
           ),
+        checklist(view, act),
       ),
     ),
     // Long drafts would push it out of sight, so it stays under them.

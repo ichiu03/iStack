@@ -15,7 +15,7 @@ import {
   type SettingsView,
   type View,
 } from "../window/view.ts";
-import { changing, field, filedNews, withTickets } from "./alfred-parts.ts";
+import { changing, checklist, field, filedNews, withTickets } from "./alfred-parts.ts";
 import { decisionBody } from "./decision-parts.ts";
 import { art, button, choices, icon, part } from "./kitchen-parts.ts";
 import { nameForm } from "./name-form.ts";
@@ -177,6 +177,7 @@ function drawAnswers(alfred: AlfredView, act: Act): VNode {
         ...{ key: `answer ${choice}`, class: "k-answer" },
       }),
     ),
+    checklist(alfred, act),
     canFile &&
       button(IDS.file, fileLabel, () => act({ do: "file" }), { key: "file", class: "k-go" }),
     alfred.canCancel &&

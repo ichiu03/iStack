@@ -32,6 +32,9 @@ import {
   replaced,
   type Sent,
   type Stopped,
+  sameTicks,
+  saysSomething,
+  ticked,
   troubleWith,
   typedFor,
   undone,
@@ -77,7 +80,7 @@ export interface AlfredHost {
 
 export interface AlfredPart {
   view(): { bar: BarView; alfred: AlfredView };
-  /** Handles type, send, dictate, answer, file, cancelAlfred and leaveChange; false for any other. */
+  /** Handles type, send, dictate, answer, tick, file, cancelAlfred and leaveChange; false for any other. */
   handle(intent: Intent): boolean;
   /**
    * The user pressed Send back on a ticket: the bar asks what to change in it, once he is free.
@@ -295,14 +298,33 @@ export function alfredPart(window: AlfredHost): AlfredPart {
     return troubleWith(kind, why, refused.status === null);
   }
 
-  /** Sends the bar's text. */
+  /** What the user was last shown: their ticks are for the question in it. */
+  const onScreen = (): Now => ({ ...now, state: seen });
+
+  /** Ticks a choice of the question on screen, or takes its tick away. */
+  function tick(choice: string): void {
+    const on = ticked(onScreen());
+    if (on && !now.pending && seen?.question) {
+      const others = on.filter((one) => one !== choice);
+      const next = others.length < on.length ? others : [...on, choice];
+      now.ticks = { question: seen.question.id, on: next };
+    }
+    host.changed(); // the box shows what is kept, whatever the press did to it
+  }
+
+  /** Sends the bar's text, and what is ticked. */
   async function send(): Promise<void> {
+    if (!saysSomething(onScreen())) return;
     dropHint();
     const { text: typed, revising, state } = now;
+    const ticks = ticked(onScreen());
     const before = { request: state?.request ?? null, said: fromUser(state).length };
     const ticket = revising?.ticket ?? null;
-    const message = { typed, pieces: words.sending(), ticket: ticket?.number ?? null, before };
-    const again = lost.some((one) => one.typed === typed);
+    const message = {
+      ...{ typed, pieces: words.sending(), ticked: ticks },
+      ...{ ticket: ticket?.number ?? null, before },
+    };
+    const again = lost.some((one) => one.typed === typed && sameTicks(one.ticked, ticks));
     lost.push(message);
     const sent = await deliver(() => post(message, ticket));
     if (again && !lost.length) now.trouble = null; // refused, as it had arrived the first time
@@ -310,12 +332,12 @@ export function alfredPart(window: AlfredHost): AlfredPart {
   }
 
   async function post(message: Sent, ticket: TicketKey | null): Promise<AlfredState> {
-    const { typed } = message;
+    const { typed, ticked } = message;
     const text = typed.trim();
     try {
       const next = await (ticket
         ? bridge.alfredRevise({ ...ticket, text })
-        : bridge.alfredSend({ text, ...about(seen) }));
+        : bridge.alfredSend({ text, ...about(seen), ...(ticked && { ticked }) }));
       took(message);
       return next;
     } catch (error) {
@@ -444,7 +466,7 @@ export function alfredPart(window: AlfredHost): AlfredPart {
   function giveBack(was: Stopped): void {
     if (!now.state || (now.state.phase === "cancelled" && now.state.filed.length)) return;
     const typed = cutFrom(was, now.state)
-      .filter((one) => one.from === "user" && !chosen.has(one.text))
+      .filter((one) => one.from === "user" && one.text && !chosen.has(one.text))
       .map((one) => one.text);
     if (typed.length) putInBar(typed.join("\n"), was.revises?.number ?? null);
   }
@@ -617,6 +639,8 @@ export function alfredPart(window: AlfredHost): AlfredPart {
         return () => canSend(now) && send();
       case "answer":
         return () => answer(intent.choice);
+      case "tick":
+        return () => tick(intent.choice);
       case "file":
         return file;
       case "cancelAlfred":
