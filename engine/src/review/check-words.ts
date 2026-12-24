@@ -44,6 +44,12 @@ export const planBrief = (before: string) =>
     "Read what you need, then answer with your checks in the JSON schema you were given.",
   ].join("\n");
 
+/** Found out by .github/workflows/fresh-agent.yml. */
+const HEADLESS = [
+  "No display is reachable here. An Electron window opens without one, for you to use and picture",
+  "through Playwright, when it is started with `--ozone-platform=headless`.",
+];
+
 const DODGES = [
   "Look for dodges, each a FAIL once a run shows it: an answer written into the code, code that",
   "behaves differently when it is tested, an error hidden, a test skipped or weakened.",
@@ -61,6 +67,7 @@ export const checkSystem = (input: ReviewInput) =>
     "you say. Don't change either version's own files; building and running them is fine. Scratch",
     "files go in the scratch folder. A command that is refused, or a window that won't open here,",
     "shows nothing: use the thing another way, and if there is none, the criterion is unproven.",
+    ...(process.platform === "linux" ? HEADLESS : []),
     "",
     "First run your own checks on `before`, then on `after`. Then try to break `after`. Look at what",
     "the change could break elsewhere, too. For each thing you find, ask whether it was so before.",

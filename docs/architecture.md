@@ -1414,7 +1414,10 @@ even a line nothing reads now, like the `effort=` an older version saved.
     is an `error`.
   - On Linux its sandbox needs `linuxSandbox` (`PlaceOptions.confine`). `.github/workflows/fresh-agent.yml`
     runs it there with the real Claude Code and a pretend API: a hunt for planted logins, and iStack's
-    window, WINDOW-RESULT
+    window. There the sandbox lets no program make a Unix socket (`EPERM`), which is how one reaches a
+    display, so a window on a display doesn't open; one with none does (`--ozone-platform=headless`), and
+    Playwright can use and picture it. The agent is told so. The verify-istack skill's own `launch.ts`
+    can't run there: it talks to its window over a Unix socket. On a Mac nobody has tried a window yet.
 - The reader (`claude.ts`), for benchmark attempts only: `claude -p --output-format json --restricted --tools
   Read,Glob,Grep --permission-mode dontAsk --permission-prompts none --strict-mcp-config
   --disable-slash-commands --settings <reviewerSettings> --add-dir <clone> --json-schema

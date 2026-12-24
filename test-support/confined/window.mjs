@@ -97,7 +97,5 @@ found.ways["and without Chromium's own sandbox"] = await opened("open", ["--no-s
 second.xvfb?.kill();
 const headless = ["--ozone-platform=headless"];
 found.ways["no display at all"] = await opened("headless", headless);
-const bare = [...headless, "--no-sandbox"];
-found.ways["no display at all, nor Chromium's own sandbox"] = await opened("bare", bare);
 console.log(`WINDOW${JSON.stringify(found, null, 1)}`);
 process.exit();

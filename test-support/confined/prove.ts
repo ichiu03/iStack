@@ -159,7 +159,7 @@ const proven: [string, boolean][] = [
   ["iStack builds there, with its packages", window?.build === "built"],
   ["programs there can't make a Unix socket", window?.unixSocket.startsWith("EPERM") === true],
   ["so its window doesn't open on a display", !opened("as the app opens")],
-  ["it opens with none, headless", opened("no display at all, nor Chromium's own sandbox")],
+  ["it opens with none, headless", opened("no display at all")],
   ["what it ran and saw is met", result.criteria[0]?.status === "met"],
   ["what it couldn't check is unproven", result.criteria[1]?.status === "unproven"],
   ["so it isn't a pass", result.verdict === "block"],
