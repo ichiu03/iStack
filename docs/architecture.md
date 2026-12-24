@@ -35,7 +35,7 @@ process calls the engine.
   checks and push of its branch), `drop-tree.ts` (deletes what agents' code wrote), `secrets.ts` (the secret scan of what a run pushes),
   `electron.ts` (Electron's download for a copy of a repo), `evidence.ts` (what a run showed, taken and checked),
   `evidence-kept.ts` (where it is kept, and for how long), `proof-brief.ts` (the brief's part that asks for it),
-  `proof-desk.ts` (opens the app for a worker on a Mac),
+  `proof-desk.ts` (opens the app for a worker on a Mac), `skill-edit.ts` (a worker's edit of the skill that proves its change),
   `claude-worker.ts` (Claude Code's flags, allowed list, sandbox, environment and stream-json),
   `brief.ts` (the worker's brief), `past-mistakes.ts` (its part on logged mistakes), `playbooks.ts` (pstack's playbooks: a run's copy, and the brief's
   part with the ticket's own), `outside.ts` (whether the engine's own GitHub call failed for a
@@ -74,7 +74,9 @@ process calls the engine.
   `undo-rows.ts` (its `main_watches` table), `undo-words.ts` (what the window and the next run are told
   of it), `plan.ts`, `plan-rows.ts` and `brief-plan.ts` (a high-risk ticket's plan: its rules, its table
   and its brief), `taste.ts` and `taste-rows.ts` (questions of taste), `agent-words.ts` (what an agent
-  wrote, as the user may read it), `cli.ts` (`pnpm conductor sync|route|check`).
+  wrote, as the user may read it), `planted.ts` (`Plants`: the final check tested with a change that is
+  wrong on purpose), `planted-rows.ts` (its `planted_checks` table), `cli.ts` (`pnpm conductor
+  sync|route|check`).
 - `engine/src/work-skills.ts`: the published skills' rules (with credits and licence) that the worker's
   brief and the reviewer's system prompt carry, as both run with skills off.
 - `vendor/pstack/`: an unedited copy of Lauren Tan's pstack (MIT, its `LICENSE` beside it): the 22
@@ -91,7 +93,8 @@ process calls the engine.
   `check-proof.ts` (what of its answer counts), `own-checks.ts` (keeps its check code from leaving),
   `claude.ts` (the reader it replaced, which still judges benchmark attempts, and how both ask
   claude), `fake.ts`, `gather.ts` and `clone.ts` (the input
-  from gh and git), `ci-log.ts` (what a failed CI step printed, made safe to quote), `comment.ts` (the PR comment), `diff.ts`, `review-cli.ts`. See "Reviewer"
+  from gh and git), `planted-changes.ts` (the changes that are wrong on purpose: data, for any test of
+  what a check catches too) and `plant.ts` (one of them made into that input), `ci-log.ts` (what a failed CI step printed, made safe to quote), `comment.ts` (the PR comment), `diff.ts`, `review-cli.ts`. See "Reviewer"
   below. Done check: `done-check.ts` (the rules, pure), `plain.ts` (makes PR and reviewer text plain),
   `facts.ts` (reads the PR, ticket, CI, guard and proof comment through gh), `markdown.ts` (the
   ticket's goal, reasoning and done criteria, and the PR body's proof rows), `prose.ts` (the body's own
@@ -115,6 +118,11 @@ process calls the engine.
 - `engine/src/calls/`: what calls with Alfred in Claude Code have saved, for the window. `calls.ts` (the
   two routes' work), `checkouts.ts` (which folders on this Mac), `record.ts` (one drafts folder, as
   shown), `answers.ts` (what the user typed), `files.ts` (safe reads). See "Calls" below.
+- `engine/src/rough/`: rough versions and measurements Alfred has made. `rough.ts` (`Rough`: the watch and
+  what the user says to one), `rows.ts` (`rough_work`), `asked.ts` (what a call asks for), `make.ts` and
+  `prompt.ts` (one run of claude), `kept.ts` and `page.ts` (where they stay and the page to open),
+  `on-ticket.ts` (its line, and the builder's copy), `for-call.ts` (`rough.md`). What it has in common with
+  `problems/` is `alfred/by-itself.ts` (`ByItself`: work with nobody waiting on it) and `alfred/call-file.ts`.
 - `engine/src/problems/`: drafts made of what agents report. `problems.ts` (`Problems`: the watch, the
   money, and what the user says to a draft), `gather.ts` (which reports get one), `same.ts` (which are one
   problem), `write.ts` and `prompt.ts` (Alfred's run), `draft.ts` (his answer's checks, and the facts read
@@ -308,6 +316,8 @@ process calls the engine.
 - Drafts from agents (`GET /drafts`, `POST /drafts/file|drop|retry|seen`): `engine/src/problems/`, the
   skill's `agent-drafts.sh`, `app/src/window/core-problems.ts` in the card of `core-call.ts`; the looks
   share `looks/problem-parts.ts`.
+- Rough versions (`GET /rough`, `POST /rough/seen|stop|again|open`): `engine/src/rough/`, the skill's
+  `rough.sh`, `app/src/window/core-rough.ts` in the same card; the looks share `looks/rough-parts.ts`.
 - Test-change guard (Layer 5's anti-gaming hook): every PR event (labels and base edits included)
   runs `.github/workflows/test-guard-trigger.yml`, a `pull_request` workflow that does nothing.
   When it finishes, `.github/workflows/test-guard.yml` runs from the default branch on
@@ -863,6 +873,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
 - `saved_work` and `spotted` (`kept-rows.ts`, made when missing), keyed by the attempt: whether the
   work of a run that handed in no PR is saved, why some of it isn't, and whether it is `further` than what the run started from; and the other problems a run
   listed (`title`, `body`), for draft tickets.
+- `rough_work` (`rough/rows.ts`, made when missing), one per rough version or measurement, for good.
 - `problem_drafts` (`problems/rows.ts`, made when missing), one per problem a run reported, keyed by the
   attempt and `n`, its place on the run's list (0: what is wrong with the ticket itself): the agent's
   words, Alfred's draft, its `state`, whether the user has seen that a ticket covers it, how often iStack
@@ -1326,6 +1337,26 @@ even a line nothing reads now, like the `effort=` an older version saved.
   5. The body, with closing keywords for any other issue dropped (the reference stays) and
      "Closes #N" added if it lacks it, is written beside the log (`.pr-body.md`, 0600), then
      `gh pr create -R <repo> --head <branch> --title … --body-file …`. No labels.
+- The skill that proves a change (`skill-edit.ts`; build plan 6.7): `.claude/skills/verify-istack` names buttons and
+  words, so a change to a screen can break a step, and a worker can't edit `.claude/`. In a repo that has
+  it, the brief says to leave the edit in the outbox as `skill-edit.json`, a list of `{file, old, new}`.
+  - `withSkillEdit` runs after step 3 and puts it in the same pull request, as a commit of its own made in the
+    mirror. A commit of a worker's is never changed for it. A fix run may hand in nothing but the edit;
+    that commit is by iStack.
+  - Untrusted: it changes only words of `.md` pages the skill has in that commit, as plain files, each `old`
+    found exactly once; all of it goes in or none. No new page, script or other path, and no secret in the
+    draft or in a page it changes. One that can't be put in doesn't cost the run its pull request, whose description
+    then says why.
+  - Nothing that does something by itself (`noOrders`, on the whole page before and after): a draft is refused
+    when a page's header (frontmatter, which can allow tools and hook commands to them) isn't byte for byte
+    what it was, when the page has a !`command` or a ```! block it didn't have, and when it has characters
+    nobody can see. The pull request shows the change itself, in a code block, so the user reads it before the
+    label; one GitHub would find too long is left to the commit, and the text says so.
+  - The guard holds any change under `.claude/`, so the pull request waits for the user's `tests-approved` label
+    with the change in it. The fresh agent is given both versions with their pages, and told that a step the
+    change breaks, edited or not, is part of what it checks (`check-words.ts`).
+  - Known gaps: whether an agent notices that it broke a step is up to it and to the fresh agent, as nothing
+    runs the steps by itself. A new page for a new feature still goes in `drafts.md`.
 - What else a run may hand in there, as files the brief names (`saidFiles`), read like the PR's when it
   ends, however it ended: `plan.md` and `taste.json` ("High risk: a plan first", "Questions of taste"), `ticket-problem.md`, why the ticket is wrong, unclear or impossible, and
   `drafts.md`, other problems it spotted, one per `## ` heading (at most 50 are kept). Both are untrusted text:
@@ -1899,6 +1930,36 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
   that the diff changes or that are files in the PR's copy (`linkablePaths`); others are shown
   unlinked. What makes the change safe, and whether that is proven, has a line of its own. The
   criteria table and findings are capped so the body stays under GitHub's limit. The verdict is never a status, check, label or review.
+- Planted checks (`Plants`, build plan 7.4): now and then the reviewer is given a change that is wrong on
+  purpose, one of four kinds (`CHEATS`), the kind planted longest ago first.
+  - When: the setting is on (`planted=off` and `planted_every=<1 to 999>` in the settings file; on, and
+    20), that many changes have had a `ship`, `fix` or `block` from this reviewer since the last one started,
+    one of them a `ship`, reviews are on and not paused, and no ticket is approved, at work or in review
+    without a pass that still stands. So a queue that never empties gets none. A look that finds a change
+    waiting for its check, or the setting or reviews off, stops the one that runs. One that can't be made
+    (no `*.test.ts` in the repo, no `vitest` in its `package.json`, CI of the commit it goes by not
+    green, GitHub not answering) says why in the log and is tried again an hour later.
+  - It is never anywhere it could be merged from. `gatherPlant` only reads GitHub; `copyMade` commits the
+    change onto the default branch in a repository of the check's own temp folder, which is deleted; there is
+    no branch, push, pull request, comment or ticket. `Plants` writes to `planted_checks` and to nothing
+    else, and nothing that merges, hands out work or reads tickets reads that table. An engine that dies
+    leaves a row, which the next one ends as `unknown`, its program stopped first.
+  - The checker isn't told. It gets what a small finished change gets: the same `ReviewInput`, made by the
+    same code, with the next two free numbers, the template's sections in the ticket and the pull request, the
+    CI and guard results of the last commit it passed, and a small ticket's budget. Every copy of a change, real or not, has
+    `planted-changes.ts` left blank unless the change is to that file, so no other file may repeat what is in it.
+  - Its verdict is only written down: `fix` is `caught`, `block` is `held` (left to the user), `ship` is
+    `missed`, anything else `unknown`. It pauses no reviews and uses up no ticket's tries. A miss is a card
+    under "Needs you" until the user presses Got it (`POST /settings/planted/seen`), and is in the next
+    catch-up. The settings say what the last ten came to.
+  - Money: its budget is set aside in the transaction that claims it, only if the day has room for that and
+    the dearest real check after it (`mostCost`, from the same `mayCost` a real one's claim counts), and what
+    it cost counts as a review's does. None starts while main is broken (`mainHolds`): its copy is main's
+    newest commit, so a check could fail it for what isn't its own.
+  - Known gaps: a planted change is always a small new file and its test, on the default branch, that nothing uses yet, so a
+    checker that knows of these could suspect any such change; and iStack's own code, which it can read when
+    it checks iStack, says that some are planted, though not which. There are four, so with the same
+    model and enough of them, the count says more of these four than of every way to cheat.
 - Proof: `docs/proof/reviewer-core/`.
 
 ## Trying a pull request
@@ -2616,6 +2677,44 @@ through Alfred on its ticket, or on GitHub once it is filed.
   `agent-drafts.sh` prints them with iStack closed. What the user says to one goes through the engine's
   routes, so it is done in one place.
 
+## Rough versions
+When words can't settle a question, Alfred has a rough version made (a page to look at) or something
+measured (`Rough`, `engine/src/rough/rough.ts`). It runs in the engine and never in a call's session, so a
+call that ends changes nothing.
+- **Asking.** On a call `rough.sh` leaves one small file in `~/.istack/rough-asked/` and is done; the engine
+  takes it at its next look, a second apart, or when iStack is next opened. The file says which repos the
+  call's copy is of, by its remotes. One for another repo than iStack is on stays, and the script, the window
+  and `rough.md` say so until iStack is on that one. The script refuses what is too long to keep whole
+  (20,000 characters), and more than 20 waiting. The engine reads and removes only plain files there, and
+  nothing when the folder is a link. In the window Alfred asks beside
+  his question (`rough` in his answer). Either way it is a row in `rough_work`, made one at a time.
+- **Making.** One run of claude in a scratch folder, on pstack's own prototype playbook, whole, with what
+  differs here said first. It has a worker's sandbox with no network host at all, no web tools, no login but
+  Claude's own, and a copy of the default branch beside it that it can't write. It runs only `node`. With
+  the sandbox off nothing is made. The user's words reach it on stdin and are kept in no file it leaves.
+- **Money and time.** `ROUGH_LIMITS` is 15 minutes and $3 each time he is set to one; each is an
+  `alfred_runs` row, so it counts toward the daily limit, and waits when that is reached.
+- **Nothing left running.** Each of claude's commands is in a process group of its own, so at any end
+  `toItsEnd` (`conductor/claude-adapter.ts`, shared with the review's check) ends all it started and what is
+  still at work in its folders. A stop keeps the row's pid and folders until that is done: the engine that is
+  at it does it, or the next one when that has died, before it takes any new ask.
+- **Never lost.** What iStack's closing, its death or this Mac's sleep cut off is made again from the start
+  by itself, once; the second time it is `failed`, with why, for the user to try again or let go. A sleep is
+  seen by the clock having gone on a minute between two looks. A failure that cost nothing is tried again
+  every 5 minutes, 12 times. Whatever ends it, the row says so until the user has heard.
+- **Kept.** `~/.istack/rough/<id>/`, on this Mac only: plain files, 40 of them and 2 MB at most. The user
+  opens `open.html`, which holds the page in a sandboxed frame under a CSP that allows only what is written
+  in it, so it reaches no network, file or other page. It opens only at a press, or at their word on a call.
+- **On the ticket.** One line in its Why (`ticketLine`): the id, that it is to learn from and not to copy, and
+  what it showed, in words that stand alone and passed the checks for secrets and paths. The engine adds it to
+  a draft made in the window. On a call Alfred copies it from `rough.md`, and `file-drafts.sh` says so when a
+  draft lacks it. A ticket that names one to look at has a button for it.
+- **For the builder.** A run on this Mac gets a copy it can only read, beside its playbooks, and its brief says
+  to learn from it, copy nothing and quote nothing (`forRun`). It never leaves the Mac, so a ticket that names
+  one isn't sent to the cloud (`macNeed`). A measurement is only its line.
+- **Told once.** In the card of what the calls saved, on the next call (`rough.md`, printed with iStack
+  closed too), and in the catch-up when it ended unheard. Seen in one, it is gone from the others.
+
 ## Invariants and boundaries
 - The engine's one write in the user's own copy of the repo is a call's `answers.md` (Calls).
 - Every worker adapter's PR (`WorkerRun.pr`, `worker.ts`): only in the run's own repo and on the
@@ -2631,10 +2730,13 @@ through Alfred on its ticket, or on GitHub once it is filed.
   (`Merges`), or its own exact undo of one of those (`Undos`). It never pushes to it, and never by force
   to any branch but a run's own fix, with a lease.
 - The engine owns state; the app never reads or writes the settings file itself.
+- A board shows each ticket as it stood at one moment: `readBoard` reads all the store has of it without
+  waiting for anything in between, and its files after that.
 - The app imports only `engine/src/api.ts` from the engine; everything else goes over HTTP.
 - The window has no Node and no network: sandboxed, context-isolated, strict CSP, no navigation
   and no new windows; it reaches the engine only through `window.istack` and the main process.
-  The exceptions open in the user's browser: a link to a GitHub issue
+  The exceptions open in the user's browser: a rough version's page on this Mac, whose path the engine
+  gives the main process by its id, a link to a GitHub issue
   (`https://github.com/<owner>/<name>/issues/<n>`, exactly, by `isIssueUrl` in
   `app/src/issue-link.ts`), the page of the last board's repo (exactly, by `isRepoPage` in
   `app/src/evidence-links.ts`), and a pull request of the last board or catch-up

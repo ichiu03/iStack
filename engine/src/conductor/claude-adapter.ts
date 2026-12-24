@@ -76,6 +76,7 @@ import { answersDir, Desk, dropDesk } from "./proof-desk.ts";
 import { pstackSteps, stepsAgain } from "./pstack-steps.ts";
 import { publicText } from "./public-text.ts";
 import { findSecret } from "./secrets.ts";
+import { hasSkill, type SkillEdit, skillRule, withSkillEdit, withSkillNote } from "./skill-edit.ts";
 import {
   type Fix,
   Outside,
@@ -215,6 +216,48 @@ export async function descendants(pid: number): Promise<number[]> {
     found.push(...next);
   }
   return found;
+}
+
+/** One run of claude that is to leave nothing behind: what stops it, and the folders that are its alone. */
+export interface WholeRun {
+  signal: AbortSignal;
+  started?: ((pid: number) => void) | undefined;
+  dirs: string[];
+}
+
+/**
+ * Has `work` run claude so that nothing it started outlives it, however it ends. Its commands are in
+ * process groups of their own, which nothing can find once it is dead, so at a stop they are listed before
+ * it is killed; then, and at any other end, what is still at work in `dirs` goes (sweep).
+ */
+export async function toItsEnd<T>(
+  { signal: stopped, started, dirs }: WholeRun,
+  work: (run: { signal: AbortSignal; started(pid: number): void }) => Promise<T>,
+): Promise<T> {
+  stopped.throwIfAborted();
+  const abort = new AbortController();
+  let pid = 0;
+  let ending: Promise<void> | undefined;
+  const end = async () => {
+    const tree = pid ? await descendants(pid) : [];
+    abort.abort();
+    signal(tree, "SIGKILL", tree);
+  };
+  const stop = () => {
+    ending = end();
+  };
+  stopped.addEventListener("abort", stop, { once: true });
+  const noted = (its: number) => {
+    pid = its;
+    started?.(its);
+  };
+  try {
+    return await work({ signal: abort.signal, started: noted });
+  } finally {
+    stopped.removeEventListener("abort", stop);
+    await ending;
+    await sweep(dirs);
+  }
 }
 
 /**
@@ -439,9 +482,11 @@ export class ClaudeRun implements WorkerRun {
     this.context.log(`pre-install: ${packages}${app}`);
     const playbooks = playbooksDir(attempt.log);
     await placePlaybooks(playbooks);
+    // Beside them, in the one folder it may read and never write, which goes with the run.
+    const rough = await this.context.rough?.(join(playbooks, "rough"));
     const seen = { dir: clone.dir, log: attempt.log };
     const { news, brief } = await this.briefs(clone, seen, {
-      ...{ scripts, packages: `${packages}${app}`, fix, saved },
+      ...{ scripts, packages: `${packages}${app}`, fix, saved, rough },
     });
     await mkdir(outbox(attempt.log), { recursive: true, mode: 0o700 });
     const { resume } = this.context;
@@ -486,12 +531,18 @@ export class ClaudeRun implements WorkerRun {
   /**
    * What the run's agent is told, given what it is `told` is new or else as a whole, and that news.
    * `seen` is where the agent has its clone and the log its other files are named after (outbox,
-   * playbooksDir), which on another machine aren't this one's. Each brief is kept beside the log.
+   * playbooksDir), which on another machine aren't this one's; `rough` says which rough versions this run
+   * has. Each brief is kept beside the log.
    */
   protected async briefs(
     clone: Clone,
     seen: { dir: string; log: string },
-    found: Pick<BriefInput, "scripts" | "packages" | "fix" | "saved">,
+    {
+      rough,
+      ...found
+    }: Pick<BriefInput, "scripts" | "packages" | "fix" | "saved"> & {
+      rough?: string | undefined;
+    },
   ): Promise<{ news?: News; brief: (told?: News) => Promise<string> }> {
     const { attempt, deps, hard, title, body, undone, okayed, left } = this.context;
     const playbooks = playbooksDir(seen.log);
@@ -518,10 +569,11 @@ export class ClaudeRun implements WorkerRun {
       ),
       playbook: await playbookSection(type, playbooks),
       steps: `${pstackSteps({ dir: playbooks, log: seen.log, base: clone.base })}\n${proofSection(proof)}`,
+      ...((await hasSkill(clone, tools)) && { skill: skillRule(seen.log) }),
     };
     const news = await this.#news(clone, seen, playbooks, proof);
     const brief = async (told?: News) => {
-      const text = this.#brief(input, told);
+      const text = [this.#brief(input, told), ...(rough ? [rough] : [])].join("\n");
       await writeFile(attempt.log.replace(/\.log$/, ".brief.md"), text, { mode: 0o600 });
       return text;
     };
@@ -953,13 +1005,27 @@ export class ClaudeRun implements WorkerRun {
     return login ? (ours?.number ?? null) : null;
   }
 
+  /** The commits to push of a snapshot, checked, with the run's edit of the skill on top if it left one. */
+  async #toPush(clone: Clone, made: string): Promise<SkillEdit> {
+    const { attempt, deps, log } = this.context;
+    const env = toolEnv(deps.env);
+    const check = () => checkIncoming(clone, made, env);
+    if (made !== clone.base) await check();
+    const own = await withoutMentions(clone, made, env);
+    const skill = await withSkillEdit(clone, own, attempt.log, env);
+    if (skill.problem) log(`its edit of the skill was left out: ${skill.problem}`);
+    if (skill.tip === clone.base) await check(); // which refuses a run that made nothing at all
+    return skill;
+  }
+
   /**
    * Pushes what the run asked for in its outbox (see prFiles). First one snapshot of its branch
    * into the mirror (harvest); everything after reads the mirror, so nothing the worker still
    * changes counts. Then its outbox, read untrusted; the snapshot checked (checkIncoming: commits,
-   * ancestry, size, secrets); `ready`, for a last check; and the push from the mirror. Answers the
-   * title it wrote and the file holding the PR body to send (withNote, prBody), recorded beside the
-   * log, out of the worker's reach; null when it asked for nothing.
+   * ancestry, size, secrets); its edit of the skill that proves a change, put on top (skill-edit.ts);
+   * `ready`, for a last check; and the push from the mirror. Answers the title it wrote and the file
+   * holding the PR body to send (withNote, prBody), recorded beside the log, out of the worker's reach;
+   * null when it asked for nothing.
    */
   async #pushAsked(note?: string, ready: (clone: Clone) => Promise<void> = async () => {}) {
     const clone = this.clone;
@@ -976,18 +1042,20 @@ export class ClaudeRun implements WorkerRun {
       const secret = findSecret(`${title}\n${body}`);
       if (secret)
         throw new Error(`its PR's title or body holds what looks like a secret: ${secret}`);
-      await checkIncoming(clone, made, env);
-      const tip = await withoutMentions(clone, made, env);
+      const skill = await this.#toPush(clone, made);
+      const { tip } = skill;
       await ready(clone);
       await this.#noteStart({ pushed: tip });
       this.context.pushing?.(tip);
       await github(pushIncoming(clone, attempt, tip, env));
-      return { title: publicText(title, clone.dir), body: publicText(body, clone.dir) };
+      const words = publicText(body, clone.dir);
+      const { repo, number } = attempt;
+      const sent = withSkillNote(words, skill, (own) => prBody(withNote(own, note), repo, number));
+      return { title: publicText(title, clone.dir), body: sent };
     });
     if (!asked) return null;
     const sent = attempt.log.replace(/\.log$/, ".pr-body.md");
-    const body = withNote(asked.body, note);
-    await writeFile(sent, prBody(body, attempt.repo, attempt.number), { mode: 0o600 });
+    await writeFile(sent, asked.body, { mode: 0o600 });
     return { title: asked.title, sent };
   }
 

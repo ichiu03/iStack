@@ -109,6 +109,8 @@ handle("cloud:get", async () => engine.getCloud(await url()));
 handle("cloud:set", async (on: Voice) => engine.putCloud(await url(), on));
 
 handle("daily-limit:set", async (on: Voice) => engine.putDailyLimit(await url(), on));
+handle("planted:set", async (on: Voice) => engine.putPlanted(await url(), on));
+handle("planted:seen", async (id: number) => engine.seePlanted(await url(), id));
 
 /** The last report of what the user missed that the window was given: its pull requests may open. */
 let report: CatchUp | null = null;
@@ -129,6 +131,16 @@ handle("drafts:get", async () => engine.getDrafts(await url()));
 handle("drafts:write", async (write: engine.DraftWrite, body: object) =>
   engine.writeDraft(await url(), write, body),
 );
+handle("rough:get", async () => engine.getRough(await url()));
+handle("rough:say", async (says: engine.RoughSays, id: string) =>
+  engine.sayRough(await url(), says, id),
+);
+handle("rough:open", async (id: string) => {
+  const { path } = await engine.roughPage(await url(), id);
+  // The page holds what Alfred made in a frame that reaches nothing (engine/src/rough/page.ts).
+  const problem = await shell.openPath(path);
+  if (problem) throw new Error(problem);
+});
 handle("ledger:results", async (window: ReportWindow) => engine.getResults(await url(), window));
 
 // What the last board the engine gave lets the window reach: its pages on GitHub and its runs' logs,

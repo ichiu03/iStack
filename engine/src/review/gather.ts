@@ -156,6 +156,15 @@ export async function readTestGuard(gh: Gh, repo: string, head: string): Promise
   return guard?.state ?? null;
 }
 
+/** What a PR's body claims, by its sections. */
+export function proofClaims(body: string): ReviewInput["proof"]["claims"] {
+  const claims = sections(body, "##");
+  return {
+    criteria: claims.get("Done criteria and proof") ?? null,
+    testChanges: claims.get("Test changes") ?? null,
+  };
+}
+
 export interface GatherRequest {
   gh: Gh;
   repo: string;
@@ -196,7 +205,6 @@ export async function gatherInput(request: GatherRequest): Promise<ReviewInput> 
     env: request.env,
     both: true,
   });
-  const claims = sections(pr.body, "##");
   return {
     pr: {
       ...{ repo, number, title: pr.title, body: pr.body, baseRef: pr.baseRefName },
@@ -207,10 +215,7 @@ export async function gatherInput(request: GatherRequest): Promise<ReviewInput> 
     proof: {
       ci,
       testGuard,
-      claims: {
-        criteria: claims.get("Done criteria and proof") ?? null,
-        testChanges: claims.get("Test changes") ?? null,
-      },
+      claims: proofClaims(pr.body),
     },
     transcript: request.transcript,
     rules: copy.rules,

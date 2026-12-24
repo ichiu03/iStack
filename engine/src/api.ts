@@ -45,6 +45,34 @@ export interface CloudSetting {
   at_once: number;
 }
 
+/** A change that was wrong on purpose, which the final check passed (conductor/planted.ts). */
+export interface PlantedMiss {
+  id: number;
+  /** What the change was called. */
+  title: string;
+  /** The way it was wrong ("it hides an error"), and what was wrong, in a sentence. */
+  how: string;
+  wrong: string;
+  /** What the check said of it. */
+  said: string;
+  /** When (ISO). */
+  at: string;
+}
+
+/**
+ * Whether the final check is now and then given a change that is wrong on purpose, to see if it is
+ * caught. On unless a valid `off` is saved. It is never on GitHub, and nothing can merge it.
+ */
+export interface PlantedSetting {
+  planted: Voice;
+  /** One for about this many changes checked: `planted_every` in the settings file. */
+  every: number;
+  /** What the last ones came to: `held` was passed to the user, and `unknown` never got that far. */
+  last: { caught: number; held: number; missed: number; unknown: number };
+  /** Those that passed, until the user has seen them. */
+  missed: PlantedMiss[];
+}
+
 /** Whether the engine merges by itself a PR that passed everything. Off when nothing valid is saved. */
 export interface AutoMergeSetting {
   auto_merge: Voice;
@@ -933,6 +961,8 @@ export interface BoardTicket extends RoutedTicket {
   decisions?: TicketDecisions;
   /** The user sent it back, and it waits for what to change, or to be put back; else left out. */
   sent_back?: true;
+  /** The rough versions it names, the user's to open; left out for none. */
+  rough?: RoughOnTicket[];
   /** The PR its runs opened, if any. */
   pr: number | null;
   /**
@@ -975,6 +1005,8 @@ export interface Board {
   trying?: TryState;
   /** As GET dailyLimit; left out while it can't be read. */
   daily_limit?: DailyLimitSetting;
+  /** As GET planted; left out while it can't be read. */
+  planted?: PlantedSetting;
   /** The tickets with a saved conversation that iStack should have deleted and couldn't; else left out. */
   left_conversations?: number[];
 }
@@ -1152,6 +1184,14 @@ export interface CatchUpSpent {
   daily_limit_usd: number | null;
 }
 
+/** A rough version or measurement that ended, by itself or not, when nobody was told. */
+export interface CatchUpRough extends Pick<RoughWork, "id" | "kind" | "title" | "page"> {
+  state: "done" | "failed";
+  /** What it showed, or why it can't go on. */
+  says: string;
+  at: string;
+}
+
 export interface CatchUp {
   id: string;
   reason: CatchUpReason;
@@ -1173,6 +1213,10 @@ export interface CatchUp {
   /** Its review or CI sent its PR back for fixes. */
   sent_back: CatchUpSetback[];
   working: CatchUpWorking[];
+  /** What the final check passed in that period though it was wrong on purpose; left out for none. */
+  planted_missed?: PlantedMiss[];
+  /** The rough versions and measurements that ended in the period, unheard of; left out for none. */
+  rough?: CatchUpRough[];
   spent: CatchUpSpent;
   auto_merge: AutoMergeSetting;
   /**
@@ -1420,6 +1464,42 @@ export interface AgentDraftPick {
   version: string;
 }
 
+/** `sketch`: a rough version to look at. `measure`: a number or a finding, from running something. */
+export const ROUGH_KINDS = ["sketch", "measure"] as const;
+export type RoughKind = (typeof ROUGH_KINDS)[number];
+export type RoughState = "waiting" | "building" | "done" | "failed";
+
+/** A rough version or measurement Alfred makes to settle a question (engine/src/rough). */
+export interface RoughWork {
+  /** `rough-1a2b3c4d`, as its ticket names it. */
+  id: string;
+  kind: RoughKind;
+  title: string;
+  state: RoughState;
+  /** What it showed or gave, once it is done. */
+  says: string | null;
+  /** What it waits for or why it failed, in a sentence. */
+  note: string | null;
+  /** It has a page to open (roughOpen). */
+  page: boolean;
+  /** Asked for on a call, and not in the window. */
+  on_call: boolean;
+  /** When it was asked for (ISO). */
+  at: string;
+}
+
+/** One a ticket names, whose page the user can open. */
+export type RoughOnTicket = Pick<RoughWork, "id" | "title">;
+
+export interface RoughView {
+  /** The repo iStack is on, which they are for. */
+  repo: string;
+  /** Why what a call asked for isn't among them, a sentence: it was for another repo. Else null. */
+  left: string | null;
+  /** The first asked for first; one that is over stays until the user has seen it. */
+  rough: RoughWork[];
+}
+
 /**
  * The engine's routes. Answers are JSON; a write needs `content-type: application/json` and
  * answers 400 for a value it won't store, leaving the file unchanged.
@@ -1435,6 +1515,9 @@ export interface AgentDraftPick {
  * - GET dailyLimit: DailyLimitSetting. PUT dailyLimit {daily_limit: "on" | "off"}: DailyLimitSetting.
  *   Off, what today has cost holds nothing up; each ticket's own budget still does. What waits at the
  *   limit starts by itself once it is off
+ * - GET planted: PlantedSetting. PUT planted {planted: "on" | "off"}: PlantedSetting. Off, one that is
+ *   running is stopped at the engine's next look. POST plantedSeen {id}: PlantedSetting. The user has seen
+ *   that miss; 404 for an unknown one
  * - GET catchUp: CatchUpAnswer, the last report made, also after a restart, and whether it is
  *   `behind`. POST catchUp {reason?}: CatchUpAnswer. Makes one, `requested` unless `session_end`, which waits less long for GitHub.
  *   As a session ends, one the user hasn't seen stays, and is answered, if nothing happened since.
@@ -1540,6 +1623,12 @@ export interface AgentDraftPick {
  *     start; a changed one gets its new text, which this yes approves, and starts. Twice files once
  *   - POST draftDrop {id}: never comes back. POST draftRetry {id}: Alfred tries a `raw` one again.
  *     POST draftSeen {id}: the user has seen a `known` one
+ * - Rough versions and measurements Alfred makes, which go on whatever becomes of a call
+ *   (engine/src/rough). Each write takes {id} and answers 404 for none of that id:
+ *   - GET rough: RoughView
+ *   - POST roughSeen: the user has heard how it ended. POST roughStop: ends it, or lets it go, for good.
+ *     POST roughAgain: tries a `failed` one again. Each answers RoughView
+ *   - POST roughOpen: {path}, the page on this Mac, for the app to show; 409 when it has none
  * Every write answers 400 for a body that isn't a JSON object.
  */
 export const ROUTES = {
@@ -1550,6 +1639,8 @@ export const ROUTES = {
   autoMerge: "/settings/auto-merge",
   cloud: "/settings/cloud",
   dailyLimit: "/settings/daily-limit",
+  planted: "/settings/planted",
+  plantedSeen: "/settings/planted/seen",
   catchUp: "/catch-up",
   catchUpSeen: "/catch-up/seen",
   names: "/settings/names",
@@ -1588,6 +1679,11 @@ export const ROUTES = {
   draftDrop: "/drafts/drop",
   draftRetry: "/drafts/retry",
   draftSeen: "/drafts/seen",
+  rough: "/rough",
+  roughSeen: "/rough/seen",
+  roughStop: "/rough/stop",
+  roughAgain: "/rough/again",
+  roughOpen: "/rough/open",
 } as const;
 
 /** The engine's port: ISTACK_ENGINE_PORT if set, else DEFAULT_PORT. */

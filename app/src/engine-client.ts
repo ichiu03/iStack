@@ -18,10 +18,12 @@ import {
   type Look,
   type LookSetting,
   type NamesSetting,
+  type PlantedSetting,
   type ReportWindow,
   type Results,
   type ReviewsState,
   ROUTES,
+  type RoughView,
   type RoutedTicket,
   type RunDecisions,
   type Settings,
@@ -203,6 +205,13 @@ export const putCloud = (url: string, cloud: Voice) =>
 export const putDailyLimit = (url: string, daily_limit: Voice) =>
   call<DailyLimitSetting>(url, ROUTES.dailyLimit, { daily_limit });
 
+export const putPlanted = (url: string, planted: Voice) =>
+  call<PlantedSetting>(url, ROUTES.planted, { planted });
+
+/** The user has seen a mistake the final check passed. */
+export const seePlanted = (url: string, id: number) =>
+  call<PlantedSetting>(url, ROUTES.plantedSeen, { id }, "POST");
+
 /** The last catch-up report made. */
 export const getCatchUp = (url: string) => call<CatchUpAnswer>(url, ROUTES.catchUp);
 
@@ -231,6 +240,21 @@ export function writeDraft(url: string, write: DraftWrite, body: object) {
   if (!DRAFT_WRITES.includes(write)) throw new Error(`a draft has no "${write}"`);
   return call<AgentDrafts>(url, ROUTES[write], body, "POST");
 }
+
+export const getRough = (url: string) => call<RoughView>(url, ROUTES.rough);
+
+const ROUGH_SAYS = { seen: "roughSeen", stop: "roughStop", again: "roughAgain" } as const;
+export type RoughSays = keyof typeof ROUGH_SAYS;
+
+/** What the user says to a rough version. */
+export function sayRough(url: string, says: RoughSays, id: string) {
+  if (!Object.hasOwn(ROUGH_SAYS, says)) throw new Error(`a rough version has no "${says}"`);
+  return call<RoughView>(url, ROUTES[ROUGH_SAYS[says]], { id }, "POST");
+}
+
+/** Where its page is on this Mac. */
+export const roughPage = (url: string, id: string) =>
+  call<{ path: string }>(url, ROUTES.roughOpen, { id }, "POST");
 
 export const getBoard = (url: string) => call<Board>(url, ROUTES.conductorBoard);
 

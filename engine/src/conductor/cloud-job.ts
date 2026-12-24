@@ -45,6 +45,7 @@ import {
   saidFiles,
   sandboxFor,
   scriptsOf,
+  skillEditFile,
 } from "./claude-worker.ts";
 import { OtherKey, PARCEL_BYTES, type Parcel, unpack } from "./cloud-parcel.ts";
 import { type LoginProxy, loginProxy, PLACEHOLDER } from "./cloud-proxy.ts";
@@ -449,6 +450,7 @@ class Work {
     const ticketProblem = await words("why its ticket can't be done", saidFiles(log).problem);
     const drafts = await words("the other problems it listed", saidFiles(log).drafts);
     const taste = await words("the questions it left", saidFiles(log).taste);
+    const skill = await words("its edit of the skill", skillEditFile(log));
     const looked = await words("what it found", lookFile(log));
     const plan = await words("its plan", planFile(log));
     // Nothing wrong with this one makes the run a failure: the engine says why none is kept.
@@ -457,7 +459,7 @@ class Work {
     const problem = problems.join("; ") || null;
     const { base, branch } = this.#request;
     const rest = { finished: false, exit: null, ...end, problem, base, branch, title, body };
-    const said = { ticketProblem, drafts, taste, looked, plan, decisions };
+    const said = { ticketProblem, drafts, taste, skill, looked, plan, decisions };
     const more = { restProblem, ...said, resumed: this.resumed };
     const state = JSON.stringify([rest, more, this.#commits.tip, this.#commits.rest, printed]);
     if (state === this.#saved) return;

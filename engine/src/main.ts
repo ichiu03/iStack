@@ -9,6 +9,7 @@ import { cloudBeside } from "./conductor/cloud-kept.ts";
 import { conversationsBeside } from "./conductor/conversations.ts";
 import { evidenceBeside } from "./conductor/evidence-kept.ts";
 import { Merges } from "./conductor/merges.ts";
+import { Plants } from "./conductor/planted.ts";
 import { Reviews } from "./conductor/reviews.ts";
 import { Runner } from "./conductor/run.ts";
 import { Starts } from "./conductor/starts.ts";
@@ -21,6 +22,7 @@ import { Problems } from "./problems/problems.ts";
 import { readRepo, registryPath } from "./registry.ts";
 import { dropLeft } from "./review/check-place.ts";
 import { reviewers } from "./review/reviewers.ts";
+import { Rough } from "./rough/rough.ts";
 import { type EngineOptions, startEngine } from "./server.ts";
 import { Tries } from "./try/runner.ts";
 
@@ -98,7 +100,8 @@ try {
     agents: runs.runner.agents,
     ...(process.env.ISTACK_REMOTE_URL && { url: process.env.ISTACK_REMOTE_URL }),
   };
-  const alfred = new Alfred(asAlfred);
+  const rough = new Rough({ ...asAlfred, sandbox: runs.runner.deps.sandbox === true });
+  const alfred = new Alfred({ ...asAlfred, rough });
   const problems = new Problems({ ...asAlfred, starts: runs.runner.deps.sandbox === true });
   const tries = new Tries({ env: process.env });
   const server = await startEngine({
@@ -111,20 +114,20 @@ try {
     repo,
     build: await buildId(import.meta.dirname),
     dispatch: runs,
-    ...{ alfred, problems },
+    ...{ alfred, problems, rough },
     tries,
   });
   console.log(`istack engine listening on http://127.0.0.1:${port} (settings: ${settingsFile})`);
   // Only once it holds the port, as for runs: reviews what comes into review from here on.
-  const reviews = new Reviews({
-    runner: runs.runner,
-    repo,
-    reviewers: reviewers({
-      engineFiles: [...engineFiles, ...["mirrors", "work", "runs"].map((name) => join(home, name))],
-      checksDir,
-    }),
+  const checkers = reviewers({
+    engineFiles: [...engineFiles, ...["mirrors", "work", "runs"].map((name) => join(home, name))],
+    checksDir,
   });
+  const reviews = new Reviews({ runner: runs.runner, repo, reviewers: checkers });
   reviews.start();
+  // Likewise: now and then, a change that is wrong on purpose, to see whether they catch it.
+  const plants = new Plants({ runner: runs.runner, repo, reviewers: checkers });
+  plants.start();
   // Likewise, whether it reviews or not: what the fresh agent of an engine that died left behind.
   void dropLeft(checksDir).catch((error: Error) =>
     console.error(`istack engine: the checks' folder: ${error.message}`),
@@ -142,6 +145,8 @@ try {
   void alfred.start();
   // Likewise: makes drafts of what agents report.
   problems.start();
+  // Likewise: makes the rough versions that were asked for.
+  rough.start();
   if (left.length) {
     // The engine is up by now: a failure here is reported, never a reason to exit.
     await runs.runner
@@ -175,8 +180,10 @@ try {
         undos.stop(),
         runs.runner.shutdown(20_000),
         reviews.stop(),
+        plants.stop(),
         alfred.stop(),
         problems.stop(),
+        rough.stop(),
         tries.close(),
       ]);
       const late = new Promise((done) => setTimeout(done, 20_000));

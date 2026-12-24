@@ -192,6 +192,8 @@ export const saidFiles = (log: string) => ({
   drafts: `${outbox(log)}/drafts.md`,
   taste: `${outbox(log)}/taste.json`,
 });
+/** Where it leaves its edit of the skill that proves a change (skill-edit.ts). */
+export const skillEditFile = (log: string) => `${outbox(log)}/skill-edit.json`;
 /** Where a last look says what it found. */
 export const lookFile = (log: string) => `${outbox(log)}/last-look.md`;
 /** Where a run that only plans writes its plan. */

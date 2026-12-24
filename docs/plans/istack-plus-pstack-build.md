@@ -566,3 +566,22 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
 - 2026-12-24: Built, being joined with the main page: the check against the latest code (8.2) and rough versions (4.7).
 - 2026-12-24: The test workers that died in CI without a word (SIGABRT): the likely cause is `lsof` on Linux, which the
   engine ran after each run and which can abort other Node programs. A lookup without it is being proven.
+- 2026-12-24: In: rough versions and measurements during a call (#154: 4.7) and the fix for the crashing test workers
+  (#155). It was `lsof`: a busy Node program aborted in 30 of 30 runs while it was looked at that way, and in none with the
+  new look-up. 44 of 63 pieces are in.
+- 2026-12-24: Built and attacked: autopilot and overnight (#156: 8.6, 9.3). A double click on "Turn autopilot off" turned it on
+  again, and "good night" at the end of a call counted as a yes. Being fixed. Any merge by itself now waits when the
+  newest commit is yours, and all of `.github/` waits.
+- 2026-12-24: The check against the latest code (#153: 8.2) called too much harmless. The rule is being turned round: harmless
+  only when that is shown, else checked again.
+- 2026-12-24: The app an agent opens could read other programs' environments on a Mac, logins in them included (#152). One rule
+  in the lock closes it, for tried pull requests as well. Being fixed.
+- 2026-12-24: In: planted changes that test the final check, and the verification skill kept up to date (#151: 7.4, 6.7).
+  46 of 63 pieces are in.
+- 2026-12-24: The clean-up (5.6, 9.5) needs another round: work in a run's copy could go without a question when an engine had
+  died and the copy's git settings were changed. The group (#150) too: high risk held everywhere, but a disputed
+  ticket could still get one checker.
+- 2026-12-24: Loosened and switched-off checks (#143: 8.4) and hidden checks (#149: 7.2, 7.3, 6.5) came back with every point
+  done, and are being joined and attacked again. The files that decide what a merge waits for now count as high risk.
+- To do before #130 leaves draft: make four new tests stricter that would pass without their change (two in
+  `app/test/planted.test.ts`, one each in `report-taste` and `alfred-checklist`).

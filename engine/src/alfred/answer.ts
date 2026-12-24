@@ -3,13 +3,14 @@
 // as plain, length-capped text with none of this machine's paths, or as what is wrong with it.
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
-import { ALFRED_KINDS, type AlfredQuestion } from "../api.ts";
+import { ALFRED_KINDS, type AlfredQuestion, ROUGH_KINDS } from "../api.ts";
 import { shownTests } from "../conductor/named-tests.ts";
 import { findSecret } from "../conductor/secrets.ts";
 import { readRows } from "../mistakes.ts";
 import { section, ticketBrief } from "../review/markdown.ts";
 import { BLOCK, plain } from "../review/plain.ts";
 import { type Schema, schemaErrors } from "../review/result.ts";
+import type { RoughAsk } from "../rough/rows.ts";
 import { inert, MOST_ROWS, namesPath, type Past, type SaidMistake } from "./mistakes.ts";
 import type { AlfredRequest, Draft } from "./rows.ts";
 
@@ -50,6 +51,17 @@ const LOG: Record<string, Schema> = {
   drop: { type: "array", maxItems: 60, items: { type: "integer", minimum: 1 } },
 };
 
+/** What he may have made to settle his question; see RoughAsk. */
+const ROUGH: Record<string, Schema> = {
+  rough: {
+    ...object({
+      kind: { type: "string", enum: [...ROUGH_KINDS] },
+      ...{ title: text(120), ask: text(4_000) },
+    }),
+    type: ["object", "null"],
+  },
+};
+
 /** With drafts he may leave the question out: were it required, he would write them all again. */
 const answerWith = (question: Schema, more: Record<string, Schema> = {}): Schema =>
   object(
@@ -72,12 +84,12 @@ const answerWith = (question: Schema, more: Record<string, Schema> = {}): Schema
 
 /**
  * What he is held to: when the user types, his question says of what kind it is. `logs`: the repo
- * keeps a log of mistakes.
+ * keeps a log of mistakes. `makes`: rough versions can be made for him.
  */
-export const answerSchema = (voice: boolean, logs: boolean) =>
-  answerWith(object(voice ? ASKED : TYPED), logs ? LOG : {});
+export const answerSchema = (voice: boolean, logs: boolean, makes = false) =>
+  answerWith(object(voice ? ASKED : TYPED), { ...(logs && LOG), ...(makes && ROUGH) });
 /** What is read of it: a question that doesn't say its kind takes one choice. */
-const READ = answerWith(object(TYPED, ["text", "choices"]), LOG);
+const READ = answerWith(object(TYPED, ["text", "choices"]), { ...LOG, ...ROUGH });
 
 type Asked = Omit<AlfredQuestion, "id">;
 
@@ -88,6 +100,7 @@ interface RawAnswer {
   mistakes?: SaidMistake[];
   log?: boolean;
   drop?: number[];
+  rough?: RoughAsk | null;
 }
 
 /** Drafts and what he says of mistakes; with no drafts, only that. */
@@ -103,7 +116,7 @@ export interface Drafted {
 }
 
 /** An answer that can be used, or what Alfred must put right in it. */
-export type Answer = { question: Asked } | Drafted | { problem: string };
+export type Answer = { question: Asked; rough?: RoughAsk | null } | Drafted | { problem: string };
 
 export interface AnswerTerms {
   /** Voice mode: questions carry no choices. */
@@ -283,7 +296,8 @@ export function readAnswer(answer: unknown, terms: AnswerTerms): Answer {
   const raw = answer as RawAnswer;
   const problem = partsProblem(raw, terms);
   if (problem) return { problem };
-  return raw.question ? asked(raw.question, terms) : drafted(raw, terms);
+  if (!raw.question) return drafted(raw, terms);
+  return { ...asked(raw.question, terms), ...(raw.rough && { rough: raw.rough }) };
 }
 
 /** The user's words as kept: control characters gone, line breaks kept. */
