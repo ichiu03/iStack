@@ -987,7 +987,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
     ends, at what it cost. A run may still end past its budget by the message it was stopped in.
   - A cost that can't be learned makes no room: a run that ends with no transcript, or that used a
     model `prices.yaml` leaves out, counts at the total its agent reports, else at all it set aside. One
-    whose agent never started counts at nothing.
+    whose agent never started counts at nothing. A run taken over counts as known only what was seen above $0.
   - Today is what started since local midnight. The amounts set aside are never stored: `spentSince`
     and `heldSince` (`store.ts`) work them out from the rows, so a crash leaves none behind.
   - Switched off, no start waits for it. A ticket's own budgets of time and money hold either way. The
@@ -1399,14 +1399,17 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   another ticket and restart rule holds for it, and a claim happens once.
 - The yes (`yeses`): kept as the user approves, with the ticket's title and labels then and its last run.
   Gone once they undo it or press Stop (at the press), and whenever the ticket goes to `needs_user`, `new`
-  or `merged`. A next try needs a new one, which `yes_again` explains, when:
+  or `merged`. An approval that is undone before its run brings back what `yes_again` said (`waited`). A
+  next try needs a new one, which `yes_again` explains, when:
   - the ticket's title, text or labels changed since, its issue isn't open for work, or its agent or
     model is no longer there. Looked at as it is queued and again, on GitHub's newest facts, at the claim;
   - its PR waits for the user (`prWaits`, by merging by itself's own rules: their label, high or unknown
     risk, or what can't be undone). Looked at with the verdict, so the window says it at once, and again
     by `launch` before the claim, which never goes on without GitHub's answer;
   - the fix would go on top of commits iStack didn't put on the PR (`onOthers`, below);
-  - the PR holds what looks like a secret: at once, and with no last look, for someone must replace it;
+  - the PR holds what looks like a secret: at once, and with no last look, for someone must replace it.
+    However the run ended: the finding comes first in the reason its end is kept with (`withSecret`), so a
+    quit in the middle of the scan, or an engine that takes the run over, doesn't lose it;
   - it was cut short more than `MOST_CUT_SHORT` (3) times since that yes.
 - High risk and what can't be undone, with no PR yet: the one yes covers the next try too. It was given
   knowing the risk, and nothing leaves the clone without a PR. Once there is one, they wait as above.
