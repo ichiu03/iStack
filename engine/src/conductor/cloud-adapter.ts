@@ -190,7 +190,7 @@ class CloudRun extends ClaudeRun {
     let packed = pack(parcel);
     if (packed.file.length > PARCEL_BYTES && conversation) {
       log("starts over, with the whole brief: its earlier conversation is too big to send");
-      this.goOnWith(undefined);
+      await this.goOnWith(undefined);
       packed = pack({ brief: whole, afresh: null, conversation: null, saved });
       parcel.brief = whole;
     }
@@ -328,7 +328,7 @@ class CloudRun extends ClaudeRun {
       if (typeof text === "string") await writePrivate(box, file, text);
     }
     const old = result.resumed && resume ? await messageIds(resume.file).catch(() => null) : null;
-    this.goOnWith(old ?? undefined);
+    await this.goOnWith(old ?? undefined);
     resumed?.(result.resumed === true);
     if (resume && !result.resumed) log("started over there, with the whole brief");
     this.#read(result.conversation);
@@ -468,11 +468,9 @@ class CloudRun extends ClaudeRun {
     return save(got.tip, all.lost);
   }
 
-  override async conversation(): Promise<string | null> {
-    const { folder } = this.#places;
-    const file = transcriptFile(folder, this.context.attempt);
-    const now = await messageIds(file).catch(() => new Set<string>());
-    return [...now].some((one) => !this.old?.has(one)) ? file : null;
+  /** The copy that came back (#keepTranscript). */
+  protected override async transcript(): Promise<string | null> {
+    return transcriptFile(this.#places.folder, this.context.attempt);
   }
 
   /**

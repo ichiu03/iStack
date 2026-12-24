@@ -148,10 +148,12 @@ export function triesOf(store: TicketStore, { repo, number }: TicketKey): string
     attempt: run.attempt,
     how: ended(run) as string,
   }));
-  const sentBack = store.fixesAskedOf(repo, number).map(({ attempt, result }) => ({
-    attempt,
-    how: askedFor(result, prOf(attempt)),
-  }));
+  const isNew = ({ attempt }: { attempt: number }) =>
+    !failed.some((one) => one.attempt === attempt);
+  const sentBack = store
+    .fixesAskedOf(repo, number)
+    .filter(isNew)
+    .map(({ attempt, result }) => ({ attempt, how: askedFor(result, prOf(attempt)) }));
   const all = [...failed, ...sentBack].sort((a, b) => a.attempt - b.attempt);
   return all.map(({ how }) => how);
 }
@@ -191,7 +193,7 @@ export function againView(
   const last = earlier.at(-1);
   if (!last) return {};
   const look = store.lastLook(repo, number) !== undefined;
-  const same = running ? store.resumed(now) : null;
+  const same = running ? store.resumed(now) : null; // null too while it is being set up
   const tries = store.failedTries(repo, number);
   const why = whyAgain(store, ticket, earlier);
   return {

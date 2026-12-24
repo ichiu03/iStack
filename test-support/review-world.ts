@@ -110,6 +110,31 @@ export class ReviewGithub {
     return this.#head;
   }
 
+  /** Brings the PR's branch up to date as GitHub does when asked: a merge of `main`, once it has `files`. */
+  update(files: Record<string, string> = {}): string {
+    const env = { ...process.env, GIT_INDEX_FILE: join(this.origin, "updating") };
+    const who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+    const git = (args: string[], input?: string) =>
+      execFileSync("git", ["-C", this.origin, ...who, ...args], {
+        ...{ encoding: "utf8", env, input },
+      }).trim();
+    const commit = (branch: string, title: string, ...parents: string[]) => {
+      git(["read-tree", parents[0] as string]);
+      for (const [name, text] of Object.entries(files)) {
+        const blob = git(["hash-object", "-w", "--stdin"], text);
+        git(["update-index", "--add", "--cacheinfo", `100644,${blob},${name}`]);
+      }
+      const from = parents.flatMap((one) => ["-p", one]);
+      const made = git(["commit-tree", git(["write-tree"]), "-m", title, ...from]);
+      git(["update-ref", `refs/heads/${branch}`, made]);
+      return made;
+    };
+    const [main, before] = [this.git("rev-parse", "refs/heads/main"), this.head];
+    const theirs = Object.keys(files).length ? commit("main", "What someone merged", main) : main;
+    commit(BRANCH, "Merge branch 'main'", before, theirs);
+    return this.head;
+  }
+
   /** Merges the PR as the user does on GitHub: into main, its branch deleted. */
   merge(): void {
     this.git("update-ref", "refs/heads/main", this.head);
@@ -207,6 +232,10 @@ export class ReviewGithub {
     const sha = /[0-9a-f]{40}/.exec(path)?.[0] ?? "";
     if (path.startsWith("actions/runs?")) return { workflow_runs: [this.#run(sha)] };
     if (path.startsWith("actions/runs/900/jobs")) return { jobs: this.#jobs(this.head) };
+    if (path === `commits/${sha}`) {
+      const parents = this.git("rev-list", "--parents", "-n1", sha).split(" ").slice(1);
+      return { parents: parents.map((one) => ({ sha: one })) };
+    }
     if (path === `commits/${sha}/status`) {
       const description = "No existing tests or checks changed.";
       return {
@@ -325,6 +354,8 @@ export interface WorldOptions {
   registry?: (text: string) => string;
   /** Fix runs go through the real Claude Code adapter, with the `claude` fixClaude puts on PATH. */
   realFixes?: boolean;
+  /** What each run's PR changes besides its page. */
+  files?: Record<string, string>;
   /** The watch's clock, with the waits the engine really has; without it, none between checks. */
   now?: () => Date;
 }
@@ -365,7 +396,7 @@ export async function reviewWorld(options: WorldOptions = {}) {
   /** What each run was started with, and the failures to give, by attempt. */
   const runs: WorkerContext[] = [];
   const failing = new Set<number>();
-  const files: Record<string, string> = {};
+  const files: Record<string, string> = { ...options.files };
   const worker = (context: WorkerContext): WorkerRun => {
     const { attempt } = context;
     return {

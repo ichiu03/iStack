@@ -5,7 +5,7 @@ import type { ReviewsState, ReviewView, RoutedTicket, TicketKey } from "../api.t
 import { readReviewSettings } from "../registry.ts";
 import { plain } from "../review/plain.ts";
 import type { ReviewResult } from "../review/result.ts";
-import { lastClashed, nextTry } from "./again.ts";
+import { lastClashed, nextTry, onOthers } from "./again.ts";
 import { moneyLimit } from "./dispatch.ts";
 import type { NewReview, Review } from "./review-rows.ts";
 import { type RoutingInput, toUser } from "./route.ts";
@@ -46,13 +46,14 @@ export interface VerdictContext {
 /**
  * Moves an `in_review` ticket on its review's verdict. `ship` leaves it in review, for the done
  * check and then the user. `fix` has the same agent fix the same PR, at the retry effort (nextTry):
- * the try that made the PR failed, and counts as one, but for a clash (lastClashed). A fix past `max_review_rounds`, `block` and
- * `error` go to the user.
+ * the try that made the PR failed, and counts as one, but for a clash (lastClashed), or for commits
+ * iStack didn't make, whose fix waits for a yes. A fix past `max_review_rounds`, `block` and `error` go to
+ * the user.
  */
 export function applyVerdict(
   store: TicketStore,
   ticket: RoutedTicket,
-  { pr, result }: { pr: number; result: ReviewResult },
+  { pr, head, result }: { pr: number; head: string; result: ReviewResult },
   { input, most, tries, held, now }: VerdictContext,
 ): void {
   const { repo, number } = ticket;
@@ -63,6 +64,12 @@ export function applyVerdict(
     return;
   }
   const asked = fixesAsked(result);
+  const others = onOthers(store, ticket, head);
+  if (others) {
+    const what = `${asked}, on commits iStack didn't make (PR #${pr})`;
+    nextTry(store, ticket, { what, most: tries, input, held: others, now });
+    return;
+  }
   if (lastClashed(store, ticket)) {
     const what = `${asked}, once other changes had come into its branch (PR #${pr})`;
     nextTry(store, ticket, { what, most: tries, input, held, now });

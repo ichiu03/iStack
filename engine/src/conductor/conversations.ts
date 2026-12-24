@@ -4,7 +4,7 @@
 // or on GitHub: what is thrown here is always the engine's own words. A runner that works elsewhere, such
 // as the cloud job, keeps it behind the same interface. See docs/architecture.md, "One agent per ticket".
 import { open, readdir, rm, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { TicketKey } from "../api.ts";
 import { writePrivate } from "./private-file.ts";
 
@@ -26,6 +26,9 @@ export interface Conversations {
   /** The tickets that have one. */
   tickets(): Promise<TicketKey[]>;
 }
+
+/** Where conversations are kept on this Mac: beside the ticket store. */
+export const conversationsBeside = (storeFile: string) => join(dirname(storeFile), "conversations");
 
 /** Past this one isn't kept or gone on from: it is too long for a model to read again. */
 export const MOST_BYTES = 32 * 1024 * 1024;

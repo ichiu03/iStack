@@ -199,6 +199,7 @@ describe("what counts as a failed try", () => {
     expect(x.attempts()[0]?.outcome).toBe("stopped");
     expect(x.failures()).toBe(0);
     expect(x.saved()).toContain("uncommitted.txt");
+    expect((await x.shown()).last_try).toMatchObject({ outcome: "stopped", saved: true });
   });
 });
 

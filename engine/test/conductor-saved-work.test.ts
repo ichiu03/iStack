@@ -58,15 +58,15 @@ describe("a run out of time or money", () => {
 });
 
 describe("a run whose agent crashed", () => {
-  it("isn't a failed try while it leaves new work, and is one when it doesn't", async () => {
+  it("isn't a failed try, whether or not it leaves new work", async () => {
     const attempt = await x.run(`${WORK}${CRASHES}`);
     expect(attempt).toMatchObject({ outcome: "killed", reason: "claude crashed (SIGKILL)" });
     expect(x.failures()).toBe(0);
     expect((await again())?.why).toBe(
       "Claude Code crashed while it was working. What it had done is saved for the next try.",
     );
-    await x.run(CRASHES);
-    expect(x.failures()).toBe(1);
+    expect((await x.run(CRASHES)).outcome).toBe("killed");
+    expect(x.failures()).toBe(0);
   });
 
   it("isn't one that said how it ended, or that ended by itself", async () => {

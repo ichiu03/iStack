@@ -202,9 +202,13 @@ describe("a ticket whose last run failed", () => {
   ])("says why in a sentence, not in the run's own words: %s", async (reason, why) => {
     await start(7);
     await w.end(7, reason);
-    const { again, state } = await w.shown(7);
-    expect(state).toBe("approved");
-    expect(again).toEqual({ try: 2, most: 2, why, same: null });
+    const { again, last_try, state } = await w.shown(7);
+    if (/^its PR #107 holds/.test(reason)) {
+      expect([state, last_try?.why]).toEqual(["awaiting_approval", why]); // the user's to put right
+    } else {
+      expect(state).toBe("approved");
+      expect(again).toEqual({ try: 2, most: 2, why, same: null });
+    }
     const { body } = await w.post(ROUTES.catchUp);
     expect(body.report.failed).toMatchObject([{ number: 7, why: `Opus 5.5: ${why}` }]);
   });

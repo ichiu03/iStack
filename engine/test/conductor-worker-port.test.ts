@@ -252,7 +252,7 @@ describe("a second agent through the worker port", () => {
       pr: null,
       reason: "its PR #4242 holds what looks like a secret: a GitHub token",
     });
-    expect(state).toBe("approved"); // the next try, by itself
+    expect(state).toBe("awaiting_approval");
   });
 
   it.each(["diff", "body"])(
