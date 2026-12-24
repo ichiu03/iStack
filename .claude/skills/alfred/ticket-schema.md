@@ -21,6 +21,7 @@ type: <feature | bugfix | refactor | chore | test | docs | research | migration>
 ### Why
 <What it is for, with links the agent needs, a rough version you built included.>
 <Only when there are any, a line or list each:>
+Words: <each word of the project's, or that the user uses in their own way, and what they mean by it>
 Out of scope: <what to leave alone>
 Decided: <each choice the user made, and why when it is a big one>
 Guesses: <what you settled yourself, for the user to correct>

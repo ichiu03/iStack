@@ -206,8 +206,15 @@ const act = (kind: string, ...patterns: string[]): [string, RegExp] => [
 ];
 /** The home folder or a whole path of the machine, but what is only temporary or kept to be quick. */
 const MACHINE_PATH =
-  "(?:(?:~|\\$\\{?HOME\\}?)(?!\\/\\.cache\\b)|\\/(?!(?:private\\/)?(?:tmp|var\\/(?:tmp|cache|lib\\/apt))\\b))";
+  "(?:(?:~|\\$\\{?HOME\\}?)(?=[\\/\\s\"'`]|$)(?!\\/\\.cache\\b)|\\/(?=[\\w.*$]|\\s?(?:$|[\\n;&\"'`]))(?!(?:private\\/)?(?:tmp|var\\/(?:tmp|cache|lib\\/apt))\\b))";
+/** The home folder as code has it, but what is kept there only to be quick. */
+const NOT_CACHE = "(?![}\"'`,\\s/]{0,5}\\.cache\\b)";
+const HOME =
+  "(?:\\w{1,20}\\.)?(?:homedir\\(\\)|(?:process\\.)?env(?:\\.HOME\\b|\\[[\"']HOME[\"']\\]))";
+/** `rm` as a shell has it: no other program's (`git rm`), and not an option (`--rm`). */
+const RM = "(?<![-\\w.]|\\b(?:git|docker|npm|pnpm|yarn)\\s)rm";
 const DELETES = "deletes data";
+const MESSAGES = "messages other people";
 
 /**
  * What a change's lines do that can't be undone, by the four kinds that always ask the user
@@ -221,14 +228,17 @@ const FINAL: [string, RegExp][] = [
     command("kubectl", "delete"),
     command("aws", "s3\\s{1,9}r[bm]"),
     command("gsutil", "r[bm]"),
-    command("gh", "repo\\s{1,9}delete"),
+    command("gh", "(?:repo|release)\\s{1,9}delete"),
+    "\\bgh\\s{1,9}api\\s.{0,200}(?:-X|--method)[\\s=]?DELETE\\b(?!.{0,200}\\/(?:labels|assignees|reactions)\\b)",
     command("prisma", "migrate\\s{1,9}reset"),
     "\\bdropDatabase\\b|\\bdropdb\\b|\\b(?:flushall|flushdb|FLUSHALL|FLUSHDB)\\b",
-    "\\bdrop_?(?:[Tt]able|[Cc]olumn|[Cc]ollection|[Ss]chema)[\"'`]?\\s?\\(",
+    "\\bdrop_?(?:[Tt]able|[Cc]olumn|[Cc]ollection|[Ss]chema)s?(?:IfExists)?[\"'`]?\\s?\\(|\\bdrop_table\\s:",
     "\\bdeleteMany\\(\\s{0,9}(?:\\{\\s{0,9}\\}\\s{0,9})?\\)",
     "--force-reset\\b|--accept-data-loss\\b",
-    `\\brm\\s{1,9}-\\w{0,9}[rR]\\w{0,9}\\s{1,9}(?:-{1,2}\\w{0,20}\\s{1,9})?["']?${MACHINE_PATH}`,
-    `\\brm(?:Sync)?\\(\\s{0,9}["'\`]${MACHINE_PATH}.{0,200}\\brecursive\\b`,
+    `(?:${RM}(?:[ \\t]-[^\\s;|&<>#()]{1,40}){1,5}(?:[ \\t][^\\s;|&<>#()]{1,200}){0,9}?|(?<!\\/)${RM})[ \\t]["']?${MACHINE_PATH}`,
+    `${RM}\\s-[^;\\n]{0,100}?[\\s({]${HOME}${NOT_CACHE}`,
+    `\\bfind\\s["']?${MACHINE_PATH}[^;|\\n]{0,200}\\s-delete\\b`,
+    `\\b(?:(?:rm|rmdir|unlink)(?:Sync)?|rimraf|rmtree|os\\.remove)\\(\\s{0,3}(?:(?:\\w{1,20}\\.){0,2}(?:join|resolve|expanduser)\\(\\s{0,3})?(?:["'\`]${MACHINE_PATH}|(?:\`\\$\\{)?(?:${HOME}|home(?:Dir)?\\b)${NOT_CACHE})`,
     "\\bgit\\b.{0,60}\\bpush\\b.{0,200}(?:[\"'\\s](?:--delete|-d)\\b|[\"'\\s]:[\\w$])",
   ),
   act(
@@ -246,6 +256,7 @@ const FINAL: [string, RegExp][] = [
     command("twine", "upload"),
     command("gem", "push"),
     command("gh", "(?:release\\s{1,9}create|workflow\\s{1,9}run)"),
+    "\\bgh\\s{1,9}api\\s.{0,200}\\/(?:releases|dispatches)\\b.{0,100}\\s(?:-[fFX]|--(?:input|method|field|raw-field))\\b",
     "\\buses:\\s{0,9}[\\w./-]{0,80}(?:deploy|publish|gh-release)",
   ),
   act(
@@ -254,21 +265,40 @@ const FINAL: [string, RegExp][] = [
     "\\bgit\\b.{0,60}\\bpush\\b.{0,200}[\"'\\s](?:-[a-z]{0,3}f[a-z]{0,3}(?=[\"'\\s]|$)|\\+[\\w$])",
   ),
   act(
-    "messages other people",
+    MESSAGES,
     "\\b(?:hooks\\.slack\\.com|chat\\.postMessage|discord(?:app)?\\.com\\/api\\/webhooks|api\\.telegram\\.org)\\b",
     "\\bapi\\.(?:sendgrid|mailgun|twilio|postmarkapp|resend)\\.com\\b",
     "\\b(?:sendMail|SendEmailCommand|smtplib|issues\\.createComment)\\b|\\b(?:emails|sgMail|mailer)\\.send\\(",
     command("gh", "(?:issue|pr)\\s{1,9}(?:comment|review)|issue\\s{1,9}create"),
     "\\bgh\\s{1,9}api\\s.{0,200}\\/comments\\b.{0,100}\\s(?:-[fFX]|--(?:input|method|field|raw-field))\\b",
+    "\\bgh\\s{1,9}api\\s.{0,200}(?:-X|--method)[\\s=]?POST\\b.{0,200}(?:\\/(?:comments|issues|reviews)\\b|\\bbody=)",
   ),
 ];
-/** The same for SQL, in any case; `ROWS` is every row: a condition, on the next line too, is ordinary work. */
-const ROWS =
-  '\\bdelete\\s{1,9}from\\s{1,9}["`[]?[\\w.$]{1,100}["`\\]]?(?:\\s{0,9}(?:[;\')]|--|$)|["`]\\s{0,9}[;,)]|\\s?\\n(?!\\s{0,9}(?:\\+\\s{0,9}["\'`]\\s{0,9})?(?:where|using)\\b))';
+/** A table's name in SQL, or several: of up to three parts, each in quotes of any kind or none. */
+const PART =
+  '(?:\\\\?["`[][^"`\\]\\\\\\n]{1,100}\\\\?["`\\]]|[\\w$]{1,100}|\\$\\{[^}\\n]{1,80}\\})';
+const TABLE = `(?:only\\s{1,9})?${PART}(?:\\.${PART}){0,2}`;
+const TABLES = `${TABLE}(?:\\s?,\\s?${TABLE}){0,9}`;
+/**
+ * The same for SQL, in any case; `ROWS` is every row: a condition, on the next line too, is ordinary
+ * work. "Truncate" is a common word, so in small letters it counts by what stands around it.
+ */
+const ROWS = `\\bdelete\\s{1,9}from\\s{1,9}${TABLE}["\`]?(?:\\s{0,9}(?:[;')]|--|$|returning\\b)|["\`]\\s{0,9}[;,)]|\\s?\\n(?!\\s{0,9}(?:\\+\\s{0,9}["'\`]\\s{0,9})?(?:where|using)\\b))`;
+const KEPT_DATA = "constraint|index|key|primary|foreign|check|default|not|identity|expression";
 const FINAL_SQL = [
   new RegExp(ROWS, "gi"),
   /\bdrop\s{1,9}(?:table|database|schema|column)\b|\btruncate\s{1,9}table\b/gi,
-  /\bTRUNCATE\s{1,9}["`]?[\w.]{1,100}["`]?\s{0,9}(?:;|$)/gm,
+  new RegExp(`\\bTRUNCATE\\s{1,9}${TABLES}\\s{0,9}(?:;|$)`, "gm"),
+  new RegExp(
+    `\\btruncate\\s${TABLES}\\s(?:cascade|restrict|(?:restart|continue)\\sidentity)\\b`,
+    "gi",
+  ),
+  new RegExp(`(?:\\(\\s?|\\bsql\\s?)["'\`]\\s?truncate\\s${TABLES}\\s?;?\\s?["'\`]`, "gi"),
+  new RegExp(`^\\s?truncate\\s${TABLES}\\s?;`, "gim"),
+  new RegExp(
+    `\\balter\\stable\\s(?:if\\sexists\\s)?${TABLE}\\s[^;]{0,200}?\\bdrop\\s(?!(?:${KEPT_DATA})\\b)["\`[\\w]`,
+    "gi",
+  ),
 ];
 
 /** Lines as one text, a shell's wrapped line in one piece. */
@@ -277,8 +307,11 @@ const joined = (lines: string[]) =>
     .map((line) => line.slice(1).replace(/\s+/g, " "))
     .join("\n")
     .replace(/ ?\\\n ?/g, " ");
+/** A list of words that only `gh` is given, whatever the function here is called that runs it. */
+const GH_LIST = /\[\s{0,3}["'`](?=(?:api|issue|pr|release|repo|workflow)\s)/g;
 /** The same with a command's words in a list (`"git", ["push"`) as they would be typed. */
-const typed = (text: string) => text.replace(/["'`] ?, ?\n? ?(?:\[ ?\n? ?)?["'`]/g, " ");
+const typed = (text: string) =>
+  text.replace(/["'`] ?, ?\n? ?(?:\[ ?\n? ?)?["'`]/g, " ").replace(GH_LIST, "gh ");
 
 /** Each such act in the lines: its kind, and with it what is around it on its line. */
 function finalActs(lines: string[]): [kind: string, words: string][] {
