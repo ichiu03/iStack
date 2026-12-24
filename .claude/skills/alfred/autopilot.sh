@@ -9,10 +9,10 @@ set -euo pipefail
 
 usage() { sed -n '/^# Usage: /,/^set /s/^# \(Usage: \|       \)//p' "$0" >&2; exit 2; }
 . "$(dirname "$0")/engine.sh"
-# What iStack's answer says, for the call.
-tell() { perl -MJSON::PP -0777 -e 'binmode STDOUT, ":utf8"; my $now = decode_json(<STDIN>); my ($on, $offer) = @$now{"on", "offer"};
+# What iStack's answer says, for the call; what to say back before it is on only when asked for that.
+tell() { ASKED="$1" perl -MJSON::PP -0777 -e 'binmode STDOUT, ":utf8"; my $now = decode_json(<STDIN>); my ($on, $offer) = @$now{"on", "offer"};
   my @said = $on ? ("Autopilot is on. $on->{says}", $on->{mac})
-    : ("Autopilot is off.", $offer ? ("Say this back, and wait for their yes: $offer->{says}",
+    : ("Autopilot is off.", !$ENV{ASKED} ? () : $offer ? ("Say this back, and wait for their yes: $offer->{says}",
         "If they are going to bed, also: This Mac stays awake until the work ends, but closing its lid still puts it to sleep.",
         "Version: $offer->{version}") : "No ticket is approved, so there is nothing for it to cover.");
   print map { "$_\n" } grep { defined } @said, $now->{held}'; }
@@ -25,4 +25,4 @@ case "${1:-}" in
     said="$(echo '{}' | ask /autopilot/off)" ;;
   *) usage ;;
 esac
-tell <<< "$said"
+tell "$([ $# -gt 0 ] || echo 1)" <<< "$said"

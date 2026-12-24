@@ -95,18 +95,20 @@ export function offerNow(store: TicketStore, repo: string): AutopilotOffer | nul
   return { version, tickets, says: sentence(tickets, "covers") };
 }
 
-/** Going to bed, in the user's words. */
+/** Going to bed, in the user's words and of themselves: "I'm off to bed", never "the kids are". */
 const BED =
-  /\b(?:go(?:ing|nna go)?|head(?:ing|ed)?|off|time)\s+(?:(?:off|up|back|straight)\s+)?(?:to|for)\s+(?:bed|sleep)\b|\bgood\s?night\b|\bbed\s?time\b|\b(?:turning in|calling it a night|hitting the (?:hay|sack))\b/i;
+  /(?:^|[.,;:!]\s*|\b(?:i['\u2019]?m|i am|i['\u2019]ll|i will|we['\u2019]re|it['\u2019]?s|ok|okay|alright|right|well|so|now|just|and|then|yes|yeah)\s+)(?:(?:just|now|finally|about|gonna|going|to|be)\s+){0,3}?(?:(?:go(?:ing)?|head(?:ing|ed)?|off|time)\s+(?:(?:off|up|back|straight)\s+)?(?:to|for)\s+(?:bed|sleep)\b|bed\s?time\b|(?:turning in|calling it a night|hitting the (?:hay|sack))\b)|\bgood\s?night\b/i;
 const NAMED = /\bauto[-\s]?pilot\b/i;
-/** A no to it: right before it, with no comma or full stop between. */
-const NOT =
-  /(?:\b(?:never|not|no|without|stop|cancel|end)|n['\u2019]?t)(?:\s+[^\s,.;:!?]+){0,5}?\s+(?:auto[-\s]?pilot|bed|sleep)\b|\boff\s+(?:the\s+)?auto[-\s]?pilot\b|\bauto[-\s]?pilot\s+off\b/i;
+/** Any no, any later and any question: those words are asked about again, which costs one answer. */
+const MAY_BE_NO =
+  /\b(?:no|nope|nah|not|never|none|cannot|without|stop|cancel|end|disabled?|kill|pause|refuse|leave|except|unless|until|if|when|before|after|later|tomorrow|off(?!\s+to\s+(?:bed|sleep)))\b|n['\u2019]t\b|\b(?:dont|cant|wont)\b|^\W*(?:what|should|is|does|do|did|how|why|are)\b/i;
+/** A request put as a question is still one. */
+const ASKS = /^\W*(?:(?:and|so|ok|okay|now|then|alfred)\W+)*(?:can|could|would|will) you\b/i;
 const MOST_WORDS = 300;
 
 /** What the user said on a call, if that asks for autopilot; else why it can't count as their yes. */
 export function readWords(said: string): { words: string; bed: boolean } {
-  const words = plain(said, MOST_WORDS).trim();
+  const words = plain(said, said.length).trim();
   const bed = BED.test(words);
   if (!bed && !NAMED.test(words)) {
     throw new Refusal(
@@ -114,23 +116,27 @@ export function readWords(said: string): { words: string; bed: boolean } {
       "autopilot turns on only when the user names it or says they're going to bed, and those words do neither",
     );
   }
-  if (NOT.test(words)) {
-    throw new Refusal(400, "those words may say no: ask the user, and give the words of their yes");
+  if (MAY_BE_NO.test(words) || (words.includes("?") && !ASKS.test(words))) {
+    throw new Refusal(
+      400,
+      "those words may ask, say no or say later: ask the user, and give the words of their plain yes",
+    );
   }
-  return { words, bed };
+  return { words: plain(words, MOST_WORDS), bed };
 }
 
 /**
  * Turns autopilot on for the tickets of the offer the user said yes to, in place of any that is on. A
- * ticket approved with no start of its own gets one, and each PR is looked at anew.
+ * ticket approved with no start of its own gets one, and each PR is looked at anew. Answers whether they
+ * are in bed: they still are when they had said so and only ask it to cover more.
  */
 export function turnOn(
   store: TicketStore,
   repo: string,
   { version, bed, words = null }: { version: string; bed: boolean; words?: string | null },
   now: Date,
-): void {
-  store.transaction(() => {
+): boolean {
+  return store.transaction(() => {
     const offer = offerNow(store, repo);
     if (!offer) throw new Refusal(409, "there is no approved ticket for autopilot to cover");
     if (offer.version !== version) {
@@ -138,8 +144,10 @@ export function turnOn(
     }
     const at = now.toISOString();
     const numbers = offer.tickets.map((one) => one.number);
-    store.startAutopilot({ id: randomUUID(), repo, on_at: at, bed, words }, numbers);
+    const inBed = bed || store.autopilot(repo)?.bed === true;
+    store.startAutopilot({ id: randomUUID(), repo, on_at: at, bed: inBed, words }, numbers);
     for (const number of numbers) getGoing(store, { repo, number }, at);
+    return inBed;
   });
 }
 

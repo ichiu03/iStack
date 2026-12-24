@@ -13,5 +13,5 @@ ask() {
   fi
   printf '%s' "${out%$'\n'*}"
 }
-# The names and values given, as JSON.
-json() { perl -MJSON::PP -e 'print encode_json({ @ARGV })' "$@"; }
+# The names and values given, as JSON: read as UTF-8, or an apostrophe as phones write it arrives as others.
+json() { perl -MJSON::PP -MEncode -e 'print encode_json({ map { decode("UTF-8", $_) } @ARGV })' "$@"; }

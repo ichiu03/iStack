@@ -2,12 +2,13 @@
 // starting within the daily limit and the two tries; from "going to bed" the Mac is kept awake until the
 // work ends, never longer; then autopilot is off and the catch-up report is made. The Mac's `caffeinate`
 // is a pretend one, and the clock is the test's.
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ApprovalsWorld, PrWorld } from "../../test-support/autopilot-world.ts";
 import { approvalsWorld, prWorld, SAFE } from "../../test-support/autopilot-world.ts";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { MINUTE } from "../../test-support/merge-world.ts";
+import { seedInReview } from "../../test-support/review-seed.ts";
 import { answer, hanging, TICKET } from "../../test-support/review-world.ts";
 import { type CatchUpAnswer, ROUTES, UNDO_MS } from "../src/api.ts";
 import { MOST_HANGING_MS } from "../src/conductor/autopilot-watch.ts";
@@ -183,6 +184,28 @@ describe("a night of approved tickets", { timeout: 60_000 }, () => {
     await over();
   });
 
+  it("is over for a ticket whose start is gone, as nothing would start it", async () => {
+    await w.approve(7);
+    await turnOn();
+    w.inStore((store) => store.dropStart({ repo: FAKE_REPO, number: 7 }));
+    await over();
+  });
+
+  it("goes on once what a ticket waited for has merged, before its start has noticed", async () => {
+    await w.close();
+    w = await approvalsWorld({ body: "### Goal\nDo it.\n\n### Waits for\n#7" });
+    w.clock.now = new Date(2100, 0, 1, 12);
+    await w.start(7);
+    await w.due(8);
+    await turnOn();
+    await w.end(7);
+    w.inStore((store) => store.setState(FAKE_REPO, 7, "merged", w.clock.now));
+    await w.night.poll();
+    expect(await w.isOn()).toBe(true);
+    await w.poll();
+    expect(w.started()).toEqual([7, 8]);
+  });
+
   it("says so when the Mac can't be kept awake", async () => {
     await w.start(7);
     await writeFile(w.caffeinate.command, "#!/bin/sh\nexit 1\n");
@@ -261,9 +284,99 @@ describe("a night of pull requests", { timeout: 60_000 }, () => {
     await m.w.reviews.poll();
     await review.reviewing;
     await goToBed();
-    await lookFor(2 * MOST_HANGING_MS);
+    // It ends as it began, though no other would start now.
+    m.w.inStore((store) => store.pauseReviews(FAKE_REPO, "it broke", "2026-12-22"));
+    await lookFor(2 * HOUR);
     expect(await m.isOn()).toBe(true);
     await m.w.reviews.stop();
+  });
+
+  it("goes on to the second of two that changed one file, once the first has merged", async () => {
+    await reviewed();
+    const first = { state: "OPEN" };
+    m.github.answer = async (args) => {
+      if (args.join(" ").startsWith("pr view 105 ")) return first;
+      const same = [{ filename: "page-1.md", status: "modified" }];
+      return args.at(-1)?.includes("/pulls/105/files") ? [same] : undefined;
+    };
+    m.w.inStore((store) => {
+      seedInReview(store, FAKE_REPO, m.w.dir, 5, "The first");
+      store.setBody(FAKE_REPO, 5, "It was first.");
+      store.approveBody(FAKE_REPO, 5);
+      store.keepYes({ repo: FAKE_REPO, number: 5 });
+    });
+    await goToBed();
+    await m.merges.poll();
+    expect(m.row()?.why).toMatch(/^PR #105 \(ticket #5\) was opened first/);
+    await m.night.poll();
+    expect(await m.isOn()).toBe(true);
+    first.state = "MERGED";
+    m.w.inStore((store) => store.setState(FAKE_REPO, 5, "merged", m.now()));
+    await m.night.poll(); // minutes before the second is looked at again
+    expect(await m.isOn()).toBe(true);
+    await look();
+    expect(m.state()).toBe("merged");
+    expect(await m.isOn()).toBe(false);
+  });
+
+  it("ends when the one that goes first waits for the user", async () => {
+    await reviewed();
+    m.w.inStore((store) => seedInReview(store, FAKE_REPO, m.w.dir, 5, "The first")); // not covered
+    const same = [{ filename: "page-1.md", status: "modified" }];
+    m.github.answer = async (args) => {
+      if (args.join(" ").startsWith("pr view 105 ")) return { state: "OPEN" };
+      return args.at(-1)?.includes("/pulls/105/files") ? [same] : undefined;
+    };
+    await nightOver();
+    expect(m.state()).toBe("in_review");
+  });
+
+  it("waits for the next day's money for a review too, however long that is", async () => {
+    m = await prWorld([answer("ship")]);
+    m.w.inStore((store) =>
+      store.setAttemptUsd({ repo: FAKE_REPO, number: TICKET, attempt: 1 }, 199.9),
+    );
+    await goToBed();
+    await m.w.review();
+    await lookFor(MOST_HANGING_MS + HOUR);
+    expect(await m.isOn()).toBe(true);
+    expect(m.state()).toBe("in_review");
+  });
+
+  it("doesn't stay awake for ever for a review that fails before it begins, again and again", async () => {
+    m = await prWorld([answer("ship")]);
+    await goToBed();
+    const { pid } = await m.caffeinate.running();
+    m.w.inStore((store) =>
+      store.startReview(
+        {
+          ...{ repo: FAKE_REPO, number: TICKET, head: m.w.github.head, attempt: 1, pr: 107 },
+          ...{ adapter: "claude", owner_pid: process.pid, owner_started: "" },
+          started_at: m.now().toISOString(),
+        },
+        0,
+      ),
+    ); // every look finds one begun
+    await lookFor(MOST_HANGING_MS + MINUTE);
+    expect(await m.isOn()).toBe(false);
+    await m.caffeinate.gone(pid);
+  });
+
+  it("lets the Mac sleep once its looks have gone wrong for hours, and wakes it when they don't", async () => {
+    m = await prWorld([answer("ship")]);
+    m.w.github.ci = "pending";
+    await goToBed();
+    const { pid } = await m.caffeinate.running();
+    const file = m.w.file("agents.yaml");
+    const was = await readFile(file, "utf8");
+    await writeFile(file, "limits: [broken\n");
+    await lookFor(HOUR);
+    expect((await m.caffeinate.running()).pid).toBe(pid);
+    await lookFor(MOST_HANGING_MS);
+    await m.caffeinate.gone(pid);
+    await writeFile(file, was);
+    await m.night.poll();
+    expect((await m.caffeinate.running()).pid).not.toBe(pid);
   });
 
   it("doesn't stay awake for ever for checks that never finish", async () => {
@@ -279,6 +392,14 @@ describe("a night of pull requests", { timeout: 60_000 }, () => {
     await lookFor(MOST_HANGING_MS);
     expect(await m.isOn()).toBe(false);
     await m.caffeinate.gone(pid);
+  });
+
+  it("ends once the user switched merging by itself off, as it merges nothing then", async () => {
+    await reviewed();
+    await goToBed();
+    await m.set("off");
+    await m.night.poll();
+    expect(await m.isOn()).toBe(false);
   });
 
   it("ends when reviews are paused, as nothing goes on without them", async () => {

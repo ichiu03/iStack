@@ -1,7 +1,8 @@
 // Overnight: while autopilot is on, looks at how far its tickets are, keeps the Mac awake for the user
 // who went to bed, and once nothing is left turns it off and has the catch-up report made. What is on is
 // in the store, so an engine that starts again carries on. See docs/architecture.md, "Autopilot".
-import type { TicketKey } from "../api.ts";
+import type { RoutedTicket } from "../api.ts";
+import { readReviewSettings, reviewBudget } from "../registry.ts";
 import { turnOff } from "./autopilot.ts";
 import type { Autopilot } from "./autopilot-rows.ts";
 import { type Standing, standing } from "./autopilot-work.ts";
@@ -25,7 +26,10 @@ export interface AutopilotDeps {
 
 const POLL_MS = 2_000;
 const HOUR = 60 * 60_000;
-/** How long GitHub or CI may leave a ticket hanging before it counts as the user's. */
+/**
+ * How long a ticket may hang on GitHub, CI or a review that never comes before it counts as the user's,
+ * and how long looks may go wrong before the Mac may sleep.
+ */
 export const MOST_HANGING_MS = 3 * HOUR;
 /** The most of that one look adds, so that hours the Mac slept through don't count. */
 const MOST_STEP_MS = 60_000;
@@ -42,12 +46,19 @@ function toMidnight(now: Date): number {
   return Date.parse(dayStart(noon)) - now.getTime();
 }
 
+/** What the time between two looks counts for. */
+const stepOf = (ms: number) => Math.min(Math.max(ms, 0), MOST_STEP_MS);
+
 export class AutopilotWatch {
   readonly #deps: AutopilotDeps;
   readonly #awake: Awake;
   readonly #stop = new AbortController();
-  /** How long each ticket has hung on something outside iStack, by its number. */
-  readonly #hanging = new Map<number, number>();
+  /** How long each ticket has hung since it last got further, by its number. */
+  readonly #hanging = new Map<number, { got: string; ms: number }>();
+  /** Since when looks have gone wrong, one after the other, and for how long. */
+  #failing: { at: number; ms: number } | null = null;
+  /** The last look let the Mac sleep though there is work left. */
+  #sleeps = false;
   /** The autopilot that is about, and when it was last looked at. */
   #last: { id: string; at: number } | null = null;
   #retryAt = 0;
@@ -73,8 +84,9 @@ export class AutopilotWatch {
   }
 
   /** The user has just turned it on, or off: the Mac is told at once, not at the next look. */
-  turned(on: { bed: boolean } | null): void {
-    if (on?.bed) this.#awake.keep();
+  turned(bed: boolean): void {
+    this.#sleeps = false;
+    if (bed) this.#awake.keep();
     else this.#awake.release();
   }
 
@@ -82,24 +94,37 @@ export class AutopilotWatch {
   mac(bed: boolean): string | null {
     if (!bed) return null;
     if (this.#awake.failed) return "iStack couldn't keep this Mac awake, so it may fall asleep.";
-    return this.#awake.pid === null
-      ? "Your Mac may sleep now: there is nothing to do before midnight."
+    return this.#sleeps
+      ? "Your Mac may sleep now: there is nothing iStack can do for some hours."
       : `Your Mac stays awake until the work ends. ${LID}`;
   }
 
   /** One look. Never throws. */
   async poll(): Promise<void> {
-    const store = openStore(this.#deps.runner.deps.storeFile);
+    let store: TicketStore | undefined;
     try {
+      store = openStore(this.#deps.runner.deps.storeFile);
       await this.#look(store);
       this.#said = "";
+      this.#failing = null;
     } catch (error) {
       const said = (error as Error).message;
       if (this.#said !== said) console.error(`istack engine: autopilot: ${said}`);
       this.#said = said;
+      this.#fails();
     } finally {
-      store.close();
+      store?.close();
     }
+  }
+
+  /** A look went wrong: when they all do for hours, nothing tells what the Mac is kept awake for. */
+  #fails(): void {
+    const at = this.#deps.runner.now().getTime();
+    const { at: last, ms } = this.#failing ?? { at, ms: 0 };
+    this.#failing = { at, ms: ms + stepOf(at - last) };
+    if (this.#failing.ms < MOST_HANGING_MS) return;
+    this.#sleeps = true;
+    this.#awake.release();
   }
 
   async #look(store: TicketStore): Promise<void> {
@@ -111,6 +136,7 @@ export class AutopilotWatch {
     if (on && !goes) turnOff(store, repo, "finished", runner.now(), on.id);
     // One that just ended keeps the Mac awake for its report; one the user turned off doesn't.
     const works = goes ? this.#keepsAwake(left) : on !== undefined;
+    this.#sleeps = !works;
     if (on?.bed && works) this.#awake.keep();
     else this.#awake.release();
     await this.#tell(store);
@@ -120,20 +146,24 @@ export class AutopilotWatch {
   /** What is still going on of the tickets it covers; none once it is over. */
   async #left(store: TicketStore, on: Autopilot): Promise<Standing[]> {
     const { repo, runner } = this.#deps;
-    const [limits, cloud, setting] = await Promise.all([
+    const [limits, cloud, setting, review] = await Promise.all([
       startLimits(runner.deps),
       runner.cloudRoom(),
       autoMergeSetting(store, repo, runner.deps),
+      readReviewSettings(runner.deps.registryFile),
     ]);
     const now = runner.now();
     const facts = {
       ...{ limits, cloud, now, reviews: setting.held === null },
+      reviewUsd: (size: string | null) => reviewBudget(review, size).usd,
       merges: on.merges || setting.auto_merge === "on",
     };
     const step = this.#step(on.id, now);
     const all = store.coveredBy(on.id).flatMap((one): Standing[] => {
       const ticket = one.ended ? undefined : store.routedTicket(repo, one.number);
-      return ticket ? [this.#hangs(ticket, standing(store, ticket, facts), step)] : [];
+      if (!ticket) return [];
+      const got = `${ticket.state} ${store.attempts(repo, one.number).length}`;
+      return [this.#hangs(ticket, standing(store, ticket, facts), got, step)];
     });
     const goes = all.filter((one) => one !== "theirs");
     // Tickets that only wait for others wait for nothing once those are over.
@@ -145,18 +175,19 @@ export class AutopilotWatch {
     const { id: was, at } = this.#last ?? { id: null, at: 0 };
     if (was !== id) this.#hanging.clear();
     this.#last = { id, at: now.getTime() };
-    return was === id ? Math.min(Math.max(now.getTime() - at, 0), MOST_STEP_MS) : 0;
+    return was === id ? stepOf(now.getTime() - at) : 0;
   }
 
-  /** The same, or the user's once it has hung on something outside iStack for too long. */
-  #hangs({ number }: TicketKey, now: Standing, step: number): Standing {
-    if (now !== "outside") {
-      this.#hanging.delete(number);
-      return now;
-    }
-    const hung = (this.#hanging.get(number) ?? 0) + step;
-    this.#hanging.set(number, hung);
-    return hung >= MOST_HANGING_MS ? "theirs" : now;
+  /**
+   * The same, or the user's once it has hung for too long at what it `got` to. A review counts as that
+   * too: one that fails before it begins is tried again for ever.
+   */
+  #hangs({ number, state }: RoutedTicket, now: Standing, got: string, step: number): Standing {
+    const had = this.#hanging.get(number);
+    const ms = had?.got === got ? had.ms : 0;
+    const hangs = now === "outside" || (now === "works" && state === "in_review");
+    this.#hanging.set(number, { got, ms: hangs ? ms + step : ms });
+    return hangs && ms + step >= MOST_HANGING_MS ? "theirs" : now;
   }
 
   #keepsAwake(left: Standing[]): boolean {

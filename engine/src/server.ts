@@ -554,10 +554,11 @@ const postAutopilotOn: Handler = async (req, res, options) => {
     const yes = autopilotYes(body);
     canRun(options.dispatch);
     if (!options.autopilot) throw new Refusal(503, "this engine can't run autopilot");
-    await withStore(options.ticketsFile, async (store) =>
-      turnOn(store, options.repo, yes, clock(options)),
-    );
-    options.autopilot.turned(yes);
+    let bed = false;
+    await withStore(options.ticketsFile, async (store) => {
+      bed = turnOn(store, options.repo, yes, clock(options));
+    });
+    options.autopilot.turned(bed);
     await getAutopilot(req, res, options, new URL(ROUTES.autopilot, `http://${HOST}`));
   });
 };
@@ -570,7 +571,7 @@ const postAutopilotOff: Handler = async (req, res, options, url) => {
       turnOff(store, options.repo, "user", clock(options));
     }),
   );
-  options.autopilot?.turned(null);
+  options.autopilot?.turned(false);
   await getAutopilot(req, res, options, url);
 };
 

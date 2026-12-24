@@ -1792,12 +1792,14 @@ merging by itself is set to. How to work through a night is pstack's (`autonomou
   hash of the approved text, and only gets shorter. SQL triggers end a ticket's cover for good when its yes
   is dropped, taken back or said anew, or its title, labels or text change, or its issue closes: so no
   code path can leave that out, nor an older engine on the same store. A restart or a second engine reads
-  the same rows. One is on per repo; turning it on again replaces it with a new list.
+  the same rows. One is on per repo; turning it on again replaces it with a new list, and a user in bed
+  stays in bed.
 - **Turning it on.** `GET /autopilot` answers an offer: its tickets, one sentence (`says`: which tickets, what
   merges without the user, what still waits), and a `version`, a hash of those tickets as they read.
   `POST /autopilot/on` needs that version, so it is refused (409) once the tickets are others. With it comes
   the button pressed in the window (`bed` or not), or the `words` the user said on a call, which must name
-  autopilot or say that they're going to bed, and not say no (`readWords`). The words are kept and shown.
+  autopilot or say that they're going to bed, and hold no word that may say no, later or ask (`readWords`):
+  a yes refused by mistake costs one more question, a no taken for a yes costs a merge. The words are kept and shown.
   An approved ticket nothing would start is queued.
 - **Who can reach that.** The two routes are the only code that turns it on. Nothing in a ticket, an issue, a
   pull request or an agent's answer is ever read for it. A worker's sandbox can't reach the engine's port,
@@ -1820,13 +1822,15 @@ merging by itself is set to. How to work through a night is pstack's (`autonomou
 - **It ends** (`AutopilotWatch`, every 2 s) when nothing is left that goes on by itself (`standing`,
   `autopilot-work.ts`), or when the user turns it off. Not left are tickets that are merged or back with
   the user, PRs that wait for them, reviews that are off or paused, a start no day's money limit has
-  room for, and tickets that only wait for such a one. What waits for GitHub or CI counts for 3 hours in all,
-  so checks that hang don't keep it on. Then the catch-up report is made (`night_end`), once: a night whose
+  room for, and tickets that only wait for such a one, judged by what the store has now. A ticket that hangs in
+  review or on GitHub counts for 3 hours since its last run, waits for tomorrow's money or another ticket
+  aside, so checks that hang, or a review that never gets to begin, don't keep it on. Then the catch-up report is made (`night_end`), once: a night whose
   engine died before that gets it from the next engine.
 - **The Mac.** From "going to bed", and never for the switch, the engine runs `caffeinate -i -w <its own
   pid>` (`awake.ts`), so it can't outlive the engine, and stops it by the process id it kept. It runs until
   autopilot ends. While all that is left waits for the next day's money, it runs only from 6 hours before
-  midnight. **A Mac whose lid is closed sleeps all the same**, and so does one with an empty battery; the
+  midnight. When the watch's own looks go wrong for 3 hours (an unreadable `agents.yaml`), it is stopped
+  until one goes right. **A Mac whose lid is closed sleeps all the same**, and so does one with an empty battery; the
   window and the call say the first.
 - **On screen** the header says while it is on for which tickets, with "Turn off". The settings hold the
   sentence with the two buttons, "Turn autopilot on" and "I'm going to bed", and each ticket and what

@@ -111,6 +111,37 @@ describe("what autopilot covers", FLOW, () => {
     expect((await w.view()).offer?.tickets.map((one) => one.number)).toEqual([8]);
   });
 
+  it("is over for a ticket whose risk changed, or whose issue closed, for good", async () => {
+    for (const number of [7, 8]) await w.approve(number);
+    await w.turnOn();
+    // Whoever writes it, as an engine from before autopilot would.
+    const write = (facts: string) => {
+      const db = new DatabaseSync(w.file("conductor.db"));
+      db.exec(`UPDATE tickets SET ${facts}`);
+      db.close();
+    };
+    write("risk = 'high' WHERE number = 7");
+    expect(covered()).toEqual([8]);
+    write("github = 'closed' WHERE number = 8");
+    expect((await w.view()).offer).toBeNull();
+    write("github = 'open' WHERE number = 8");
+    expect(covered()).toEqual([]);
+  });
+
+  it("keeps the user in bed when they only ask it to cover more", async () => {
+    await w.approve(7);
+    await w.turnOn({ bed: true });
+    const { pid } = await w.caffeinate.running();
+    await w.approve(8);
+    await w.turnOn({ words: "turn autopilot on for the new one too" });
+    expect((await w.view()).on).toMatchObject({
+      bed: true,
+      tickets: [{ number: 7 }, { number: 8 }],
+    });
+    expect((await w.caffeinate.running()).pid).toBe(pid);
+    expect(await w.caffeinate.starts()).toHaveLength(1);
+  });
+
   it("is over for a ticket whose text changed, whoever changed it", async () => {
     await w.approve(7);
     await w.turnOn();
@@ -135,8 +166,9 @@ describe("what autopilot covers", FLOW, () => {
     ["turn on autopilot please", false],
     ["Yes, go ahead with auto-pilot.", false],
     ["OK, I'm going to bed.", true],
-    ["no more questions, I'm off to bed", true],
-    ["Don't wait up. Good night!", true],
+    ["alright, I’m heading off to bed", true],
+    ["Good night! It's time for bed", true],
+    ["could you turn autopilot on?", false],
   ])("turns on by the user's words %j", async (words, bed) => {
     await w.approve(7);
     expect(await w.turnOn({ words })).toMatchObject({ status: 200, body: { on: { words, bed } } });
@@ -147,6 +179,18 @@ describe("what autopilot covers", FLOW, () => {
     "merge everything while I'm out",
     "don't turn autopilot on",
     "I'm not going to bed yet",
+    "what does autopilot do?",
+    "autopilot?",
+    "should I turn autopilot on",
+    "autopilot, no thanks",
+    "turn on autopilot? absolutely not",
+    "keep autopilot disabled",
+    "autopilot should stay off",
+    "I'm going to bed, don't merge anything tonight",
+    "I'm going to bed but leave autopilot alone",
+    "my kids are going to bed",
+    "when I'm going to bed I'll tell you",
+    `turn autopilot on ${"and ".repeat(100)}don’t`,
     "turn autopilot off",
     "no autopilot tonight",
     "stop the autopilot",
@@ -255,11 +299,24 @@ describe("what autopilot merges", FLOW, () => {
     expect((await m.view()).held).toMatch(/autopilot merges nothing/);
   });
 
-  it("is no ticket that reads otherwise on GitHub by now", async () => {
+  it.each([
+    ["title", { title: "Something else" }],
+    ["text", { body: "Something else." }],
+    ["label", { labels: ["status:triage", "type:docs", "risk:medium"] }],
+  ])("is no ticket whose %s reads otherwise on GitHub by now", async (_, changed) => {
     await ready();
     await turnOn();
-    m.w.github.issue.title = "Something else";
+    Object.assign(m.w.github.issue, changed);
     await look();
+    waiting();
+  });
+
+  it("is no ticket without a risk label, though the group passed it", async () => {
+    await ready({ risk: "none" });
+    expect((await m.view()).offer?.tickets).toMatchObject([{ waits: "no risk label" }]);
+    passes();
+    await turnOn();
+    expect(await look()).toMatch(/waits for you$/);
     waiting();
   });
 

@@ -2,14 +2,9 @@
 // store alone at each look (autopilot-watch.ts). See docs/architecture.md, "Autopilot".
 import type { RoutedTicket, TicketState } from "../api.ts";
 import { prOf } from "./approval.ts";
-import {
-  type CloudRoom,
-  type Limit,
-  limitReached,
-  moneyWords,
-  type StartLimits,
-} from "./dispatch.ts";
+import * as limits from "./dispatch.ts";
 import type { TicketStore } from "./store.ts";
+import { judgeWaits } from "./waits.ts";
 
 /**
  * What a covered ticket is at. `works`: a run, a review or a start that is due. `outside`: it waits for
@@ -20,11 +15,13 @@ export type Standing = "works" | "outside" | "behind" | "tomorrow" | "theirs";
 
 /** What it goes by besides the store. */
 export interface WorkFacts {
-  limits: StartLimits;
+  limits: limits.StartLimits;
   /** Where runs may go besides the Mac; none while that is off. */
-  cloud: CloudRoom | undefined;
+  cloud: limits.CloudRoom | undefined;
   /** Automatic reviews are on: with them off or paused no pull request goes on by itself. */
   reviews: boolean;
+  /** The dollars a review of a ticket of that size may cost. */
+  reviewUsd(size: string | null): number;
   /** iStack may merge covered pull requests. */
   merges: boolean;
   now: Date;
@@ -33,11 +30,11 @@ export interface WorkFacts {
 const GONE: readonly TicketState[] = ["new", "awaiting_approval", "needs_user", "merged"];
 /** How merges.ts says that a pull request is the user's to merge. */
 const YOURS = /waits for (?:you|your tests-approved label)$/;
-const BEHIND = /waits for that one to merge$/;
+const BEHIND = /\(ticket #(\d+)\) was opened first .*waits for that one to merge$/;
 
-function limited(limit: Limit | null): Standing {
+function limited(limit: limits.Limit | null): Standing {
   if (!limit || "slots" in limit) return "works";
-  const { room } = moneyWords(limit);
+  const { room } = limits.moneyWords(limit);
   if (room === "never") return "theirs";
   return room === "tomorrow" ? "tomorrow" : "works";
 }
@@ -45,10 +42,12 @@ function limited(limit: Limit | null): Standing {
 function starting(store: TicketStore, ticket: RoutedTicket, facts: WorkFacts): Standing {
   const start = store.start(ticket.repo, ticket.number);
   if (!start || !ticket.route?.agent) return "theirs"; // nothing will start it
-  if (start.wait === "ticket") return "behind";
+  // As the store has it now, not as the start last said: what it waits for may just have merged.
+  const waits = judgeWaits(store, ticket);
+  if (waits) return waits.stuck ? "theirs" : "behind";
   if (start.wait === "retrying") return "outside";
   return start.wait === "daily_limit"
-    ? limited(limitReached(store, ticket, facts, facts.now))
+    ? limited(limits.limitReached(store, ticket, facts, facts.now))
     : "works";
 }
 
@@ -58,7 +57,12 @@ function inReview(store: TicketStore, ticket: RoutedTicket, facts: WorkFacts): S
   if (open) return "works";
   if (!facts.reviews) return "theirs";
   const last = store.latestReview(repo, number);
-  if (last?.verdict !== "ship" || last.stale) return "outside"; // its checks, then its review
+  if (last?.verdict !== "ship" || last.stale) {
+    // Its checks, then its review, which may have to wait for the next day's money.
+    const usd = facts.reviewUsd(ticket.size);
+    const limit = limits.moneyLimit(store, usd, facts.limits, facts.now);
+    return limit ? limited(limit) : "outside";
+  }
   return merging(store, ticket, last.head, facts);
 }
 
@@ -75,7 +79,10 @@ function merging(
   if (!merges) return "theirs";
   const why = (row?.head === head && row.why) || "";
   if (YOURS.test(why)) return "theirs";
-  return BEHIND.test(why) ? "behind" : "outside";
+  // The one it waits for may have merged since that was written, minutes ago.
+  const first = BEHIND.exec(why)?.[1];
+  const waits = first !== undefined && store.ticket(ticket.repo, Number(first))?.state !== "merged";
+  return waits ? "behind" : "outside";
 }
 
 /** Where a ticket autopilot covers stands. */
