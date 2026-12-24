@@ -9,6 +9,44 @@ every layer; Alfred's principles steer it. Alfred is a voice call. Everything st
 And don't make the agents do too much: follow "Unhobbling agent harnesses"
 (https://claude.dev/blog/unhobbling-agent-harnesses/) at every layer.
 
+## Changed 2026-12-24 (this wins over anything below)
+Decided with me in another chat that day; the numbers are its rows. "My reading" is the orchestrator's, until I
+say otherwise.
+
+- **pstack does the work (1, 2, 13).** Every worker starts with the whole of pstack loaded and picks its own
+  playbook. The lead hands code to helpers the way pstack does; helpers that write at the same time each get
+  their own copy. One page of iStack rules wins where they clash. Always the newest pstack; an update that fails
+  a smoke test isn't taken.
+- **Money (3).** The daily limit is the only one. No time or money limit per ticket or per check. At the limit,
+  running work is saved and paused, and goes on when there is room. An agent that goes quiet is still noticed.
+- **Model (4).** Opus 5.6 at medium effort for every role. Each role's model and effort can be changed in
+  settings.
+- **Tickets (5, 6).** Bigger ones, one for each result that could ship by itself; pstack splits the work. A ticket
+  holds the goal, checks that pass or fail, the proof I want, what I already know, and real limits. Never how to
+  build it. Alfred asks me what proof I want. My reading: risk and "waits for" stay, as the engine needs them; size
+  and complexity go.
+- **One big PR for each ticket, made of small ones (7, 10).** The ticket has a branch. A small PR goes into it once
+  CI passes and a pstack verifier that didn't write it says yes. The big one goes to `main`. Each small PR is
+  pushed when done, work is saved every few minutes, and the next try goes on from there.
+- **I approve once for each ticket, on the big PR (8).** A trivial change skips pstack and goes straight through
+  when CI passes. The agent says what is trivial; anything on the high-risk list still comes to me. My reading:
+  with autopilot off only trivial work merges by itself, autopilot stays as built, and a high-risk plan still waits
+  for my okay (layer 3) until I say it needn't.
+- **Questions (9).** A real product question pauses that piece and comes to me through Alfred, and the rest goes
+  on. Technical choices are the agent's. My reading: on autopilot it picks an answer and shows it, as built.
+- **One review page for each ticket (11).** What was built, a way to try it, proof for each check, the risky parts.
+  It times me, and iStack counts the approvals later fixed or undone.
+- **An outside reviewer (12)** checks the big PR when I have one (CodeRabbit, Greptile or Codex), else a fresh Claude.
+- **Playwright for every worker (14)**, so it can open and click through any app.
+- **The first real project (15)** is a new journaling web app in a private repo of its own, so iStack has to work on
+  a second repo first.
+- **The benchmark (16)** gets two or three big tickets.
+- **Comments (17):** pstack's rule for old code too, later, one folder at a time. Markdown sparingly.
+
+Not changed: the locked done criteria and tests, new tests failing on the old code, hidden checks, the hunt for
+dodges, planted passes, the group for risky work, undoing a broken merge, what always asks me, two failed tries,
+the cloud, the page's four parts, the catch-up and the decision log.
+
 ## How the two fit
 pstack is the brain: its rules and way of thinking decide how work is understood, done and proven. It
 works inside iStack's ticket system, which decides what gets worked on, who gets it, and what needs my
@@ -51,6 +89,8 @@ questions wait on screen so I can answer them by typing. The next call opens whe
 chosen: a notification.
 
 ## Layer 2: the ticket (answered 2026-12-23)
+*Changed 2026-12-24: bigger tickets, no size or complexity, and the proof I want on each. See the top.*
+
 pstack's default: no tickets; a plan split into small changes, each proven on its own.
 
 On every ticket: goal and why; what done means, with one check each; risk and the reason; what it waits
@@ -72,6 +112,8 @@ To solve when building: the risk check reads the likely-files list before a tick
 list gone, risk has to be checked against the files the finished change really touched.
 
 ## Layer 3: handing out work (answered 2026-12-23)
+*Changed 2026-12-24: helpers write code, Opus 5.6 at medium effort whatever the ticket. See the top.*
+
 pstack's default: a lead agent hands nearly every step to helpers, on strong settings, with a fresh
 helper for each round of fixes.
 
@@ -106,7 +148,7 @@ my Claude plan's usage and the daily money limit hold it back. The Mac keeps a s
 - My call: playbooks keep pstack's own steps, not a goal-only rewrite.
 - Where a step clashes with what I've already decided, my decision wins: the agent that owns
   the ticket does the fix itself instead of handing it to a helper, and building several versions is
-  offered, never forced.
+  offered, never forced. *(Changed 2026-12-24, see the top.)*
 - Every agent works by these pstack rules: fix the cause, not the symptom; make the smallest change that
   does the job; no fixes that only might help; small steps, each one working; delete what the change
   replaces; when it touches data, running it twice does no harm.
@@ -115,7 +157,7 @@ my Claude plan's usage and the daily money limit hold it back. The Mac keeps a s
 - When an agent hits a choice (pstack's way): if it can be undone, it decides and writes down why. If
   it's about taste or can't be undone, it asks me and keeps working on the rest.
 - When it gets stuck (iStack's rule, over pstack's no limit): after two failed tries it stops and tells
-  me why. If time or money runs out, it saves its work.
+  me why. If time or money runs out, it saves its work. *(Changed 2026-12-24, see the top.)*
 - My call: building several versions and picking the best (pstack's arena) stays as a skill that can be
   used, never a required step, because it costs several times as much.
 - My call: keep pstack's comment-deleting agent (`no-comments`).
@@ -171,7 +213,7 @@ controls what judges it:
 
 ## Layer 6: merging and approvals (answered 2026-12-23)
 From my earlier ticks: only risky merges need my yes, so low and medium-risk work merges by itself once
-the fresh agent passes it.
+the fresh agent passes it. *(Changed 2026-12-24, see the top.)*
 
 My call for when autopilot is on: high-risk work merges too, once the group of fresh
 agents passes it. Two things still ask me: anything that can't be undone, such as deleting data, and
@@ -312,3 +354,4 @@ merges by itself until January is gone. Agents run on GitHub's machines, on my C
   What layer 6 says always needs my yes still does.
 - 2026-12-23: Three reviews in. Suggestions sorted into taken and waiting for me.
 - 2026-12-23: Answered the seven open suggestions, and approved the vision edits and risk rules, on a call.
+- 2026-12-24: Seventeen decisions from another chat with me taken in, at the top.
