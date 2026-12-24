@@ -242,6 +242,20 @@ describe("other problems an agent lists", () => {
     expect(await x.count("issue create")).toBe(0); // it waits for the yes
   });
 
+  it.each([
+    "**Needs your yes:** drop it",
+    "`needs your yes` - drop it",
+    "_NEEDS  YOUR YES_: drop it",
+  ])(
+    "are never shown their own ticket as one that may cover them, however they say they need a yes: %s",
+    async (title) => {
+      x = await problemsWorld([{ answer: written() }]);
+      x.spots(7, { title, body: "Run `DROP TABLE users`." });
+      expect(await x.first()).toMatchObject({ state: "ready" });
+      expect((await x.claudeCalls())[0]?.stdin).not.toContain('"name": "#7"');
+    },
+  );
+
   it("with an open ticket's title alone are Alfred's to judge", async () => {
     x = await problemsWorld([{ answer: written() }]);
     x.spots(7, SLOW);
