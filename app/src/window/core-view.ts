@@ -7,12 +7,14 @@ import type {
   DoneItem,
 } from "../../../engine/src/api.ts";
 import type { AlfredPart } from "./alfred.ts";
+import { decisionsOf, decisionsView } from "./core-decisions.ts";
 import { finished } from "./core-finished.ts";
 import { modelLine, plainProof, plainText, saidUnproven } from "./core-names.ts";
 import { effortOptions, resultsView, settingsView } from "./core-panels.ts";
 import { hasNews, reportPanelView } from "./core-report-view.ts";
+import { results, seeView } from "./core-see.ts";
 import { buttons, reasonOf, stand } from "./core-stand.ts";
-import { idOf, type ProofRead, proofOf, type State } from "./core-state.ts";
+import { idOf, isFinished, type ProofRead, proofOf, type State } from "./core-state.ts";
 import { agentsOn, atWork } from "./core-tags.ts";
 import type { Card, DoneRow, Group, TicketView, View, WhyView } from "./view.ts";
 
@@ -89,10 +91,11 @@ function proofRow(read: ProofRead | null, id: string): DoneRow["proof"] {
 
 function doneRows(ticket: BoardTicket, state: State): DoneRow[] {
   const read = proofOf(state, ticket);
-  const ready = ticket.category === "ready";
+  const over = isFinished(ticket);
   return ticket.brief.done.map(({ id, text, check }: DoneItem) => {
-    const proof = !ready ? null : ticket.pr ? proofRow(read, id) : verdict(undefined);
-    return { id, text, check, proof };
+    const proof = !over ? null : ticket.pr ? proofRow(read, id) : verdict(undefined);
+    const found = over && read?.page?.criteria.find((one) => one.id === id);
+    return { id, text, check, proof, ...(found && { results: results(found, state) }) };
   });
 }
 
@@ -127,13 +130,15 @@ function ticketView(ticket: BoardTicket, state: State, now: number): TicketView 
     ...{ category: ticket.category, where: LABELS[ticket.category], goal, reasoning },
     ...{ done: doneRows(ticket, state), text },
     ...{ agents: agentsOn(ticket), finished: finished(ticket, state) },
+    see: seeView(ticket, state),
     ...{ because, calm, latest, note, model: modelLine(ticket), why: why(ticket, state) },
+    decisions: decisionsOf(ticket),
     ...{ spent, hasLog, actions: buttons(said), busy: state.busy.has(idOf(ticket)) },
   };
 }
 
 interface Notice {
-  kind: "failed" | "proof" | "sync" | "paused" | "main" | "report" | "off";
+  kind: "failed" | "proof" | "sync" | "paused" | "main" | "left" | "report" | "off";
   notice: View["notice"];
 }
 
@@ -145,6 +150,14 @@ function mainNotice({ autoMerge, board }: State, broken: boolean): Notice | null
     kind: "main",
     notice: { text: main.says, tone: broken ? "error" : "info", action: null },
   };
+}
+
+/** That private conversations no longer needed are still on this Mac. */
+function leftNotice({ board }: State): Notice | null {
+  const whose = board?.left_conversations?.map((number) => `#${number}`).join(", ");
+  if (!whose) return null;
+  const text = `iStack couldn't delete the saved conversation of ${whose}, which is private and no longer needed. It is only on this Mac, and iStack keeps trying.`;
+  return { kind: "left", notice: { text, tone: "error", action: null } };
 }
 
 /** The notices of what is no trouble now, or not much. */
@@ -180,7 +193,7 @@ export function noticeOf(state: State): Notice | null {
     const text = `Automatic reviews are paused${because ? `: ${because}` : "."}`;
     return { kind: "paused", notice: error(text, "Resume") };
   }
-  return mainNotice(state, true) ?? lesserNotice(state);
+  return mainNotice(state, true) ?? leftNotice(state) ?? lesserNotice(state);
 }
 
 /** The engine's status; else, until the first check of GitHub ends, that an empty board may be early. */
@@ -206,5 +219,6 @@ export function buildView(state: State, part: ReturnType<AlfredPart["view"]>, no
     ...{ results: resultsView(state), settings: settingsView(state, now) },
     report: reportPanelView(state),
     log: state.panel === "log" ? { title, text: state.log } : null,
+    decisions: decisionsView(state, ticket),
   };
 }

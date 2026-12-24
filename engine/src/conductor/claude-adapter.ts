@@ -19,6 +19,7 @@ import {
   Totals,
 } from "../ledger/claude-code.ts";
 import { costUsd } from "../ledger/prices.ts";
+import { type LockPlaces, locked } from "../try/lock.ts";
 import { type BriefInput, buildBrief } from "./brief.ts";
 import { lookBrief, type News, resumedBrief } from "./brief-again.ts";
 import {
@@ -63,6 +64,8 @@ import {
 } from "./isolation.ts";
 import { isOutside } from "./outside.ts";
 import { placePlaybooks, playbookSection } from "./playbooks.ts";
+import { pstackSteps, stepsAgain } from "./pstack-steps.ts";
+import { publicText } from "./public-text.ts";
 import { findSecret } from "./secrets.ts";
 import {
   type Fix,
@@ -228,7 +231,8 @@ async function scriptsIn(worktree: string): Promise<string[]> {
  * empty npm config, the repo's pinned pnpm first on PATH, caches and the store in the run's temp
  * folder `tmp`): no `CLAUDE_*` variable (claude's login and settings), HOME the run's temp
  * folder (so no `~/.ssh`, `~/.npmrc` or `~/.gitconfig`), git over https only and never asking
- * or reaching for ssh, and every package file copied, never hardlinked.
+ * or reaching for ssh, every package file copied, never hardlinked, and pnpm staying the version it
+ * is: it would otherwise fetch and run the one the folder's package.json names.
  */
 export function preinstallEnv(env: NodeJS.ProcessEnv, tmp: string): NodeJS.ProcessEnv {
   const kept = Object.entries(env).filter(([name]) => !name.startsWith("CLAUDE_"));
@@ -239,6 +243,8 @@ export function preinstallEnv(env: NodeJS.ProcessEnv, tmp: string): NodeJS.Proce
     GIT_SSH_COMMAND: "false",
     GIT_TERMINAL_PROMPT: "0",
     pnpm_config_package_import_method: "copy",
+    pnpm_config_manage_package_manager_versions: "false",
+    pnpm_config_pm_on_fail: "ignore",
   };
 }
 
@@ -259,10 +265,11 @@ export function lockfileRefusal(text: string): string | null {
     : null;
 }
 
-/** Runs pnpm in `dir` with `env` until it ends; `signal` kills it and everything it started. */
-function pnpm(dir: string, args: string[], env: NodeJS.ProcessEnv, signal?: AbortSignal) {
+/** Runs `command` in `dir` with `env` until it ends; `signal` kills it and everything it started. */
+function runIn(dir: string, command: string[], env: NodeJS.ProcessEnv, signal?: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
-    const child = spawn("pnpm", args, {
+    const [file = "", ...args] = command;
+    const child = spawn(file, args, {
       cwd: dir,
       env,
       detached: true,
@@ -302,11 +309,14 @@ const signal_ = (pid: number | undefined) => {
  * its lockfile only (`--frozen-lockfile`) and only one whose every package comes from the npm
  * registry pinned by integrity (lockfileRefusal), running no package's or the project's scripts
  * (`--ignore-scripts`) and no pnpmfile (`--ignore-pnpmfile`), in its own environment
- * (preinstallEnv) from the worker's `env`, with the store in the run's temp folder `tmp`.
- * `signal` stops it. Answers what it did, in words; throws why it couldn't.
+ * (preinstallEnv) from the worker's `env`, with the store in the run's temp folder `tmp`. npm and
+ * pnpm are the engine's choice, not a file's in `dir` (makeTemp, preinstallEnv), and on a Mac they
+ * run behind the lock of a tried pull request (try/lock.ts), since pnpm still reads the settings in
+ * `dir`: they can change `dir` and `tmp` alone, or what `lock` says for a tried pull request. `signal`
+ * stops it. Answers what it did, in words; throws why it couldn't.
  */
 export async function preinstall(
-  { dir, tmp }: { dir: string; tmp: string },
+  { dir, tmp, lock }: { dir: string; tmp: string; lock?: LockPlaces },
   env: NodeJS.ProcessEnv,
   signal?: AbortSignal,
 ): Promise<string> {
@@ -316,8 +326,11 @@ export async function preinstall(
   }
   const refused = lockfileRefusal(await readFile(lockfile, "utf8"));
   if (refused) return `the engine installed no packages: ${refused}.`;
-  const args = ["install", "--frozen-lockfile", "--ignore-scripts", "--ignore-pnpmfile"];
-  await pnpm(dir, args, preinstallEnv(env, tmp), signal);
+  const flags = ["--frozen-lockfile", "--ignore-scripts", "--ignore-pnpmfile"];
+  const install = [join(tmp, "bin", "pnpm"), "install", ...flags];
+  // npm is found on the PATH it runs with, so the lock is told that one.
+  const own = { env: { ...process.env, PATH: env.PATH }, own: [dir, tmp] };
+  await runIn(dir, locked(install, lock ?? own), preinstallEnv(env, tmp), signal);
   return "the engine installed the packages from pnpm-lock.yaml before you started (no scripts, no pnpmfile).";
 }
 
@@ -329,6 +342,24 @@ async function isWorker(pid: number, session: string): Promise<boolean> {
   return line.includes(session);
 }
 
+/** What a run's start is noted with beside its log (startFile), for the ticket's next run and a takeover. */
+interface StartNote {
+  /** The default branch's commit then, and a hash of the ticket's text. */
+  main?: string;
+  ticket?: string;
+  /** The commit its clone started at, and the last one it was to push. */
+  base?: string;
+  pushed?: string;
+  /** The messages of the conversation it goes on with, which it doesn't pay for. */
+  earlier?: string[];
+}
+
+const readNote = (log: string): Promise<StartNote> =>
+  readFile(startFile(log), "utf8").then(
+    (text) => JSON.parse(text) as StartNote,
+    () => ({}),
+  );
+
 /** One run of headless Claude Code in its private clone. */
 class ClaudeRun implements WorkerRun {
   readonly #context: WorkerContext;
@@ -339,6 +370,9 @@ class ClaudeRun implements WorkerRun {
   /** The process tree a stop signalled, for the SIGKILL that follows. */
   #tree?: number[];
   #totals = new Totals();
+  /** The dollars of `#totals`; undefined once they can't be priced. */
+  #usd: number | undefined = 0;
+  #note: StartNote = {};
   /** The messages of the conversation it goes on with, while it does: none of them is this run's. */
   #old?: ReadonlySet<string>;
   /** What it logged before it said anything of its own, while it goes on with one (see #log). */
@@ -385,6 +419,7 @@ class ClaudeRun implements WorkerRun {
       ...{ attempt, title, body, agents, scripts, packages, fix, saved, undone },
       hardMultiplier: hard,
       playbook: await playbookSection(await this.#ticketType(), playbooks),
+      steps: pstackSteps({ dir: playbooks, log: attempt.log, base: clone.base }),
     };
     const news = await this.#news(clone, playbooks);
     await mkdir(outbox(attempt.log), { recursive: true, mode: 0o700 });
@@ -432,31 +467,47 @@ class ClaudeRun implements WorkerRun {
     const { attempt, deps, title, body, resume, log } = this.#context;
     const env = toolEnv(deps.env);
     const ticket = createHash("sha256").update(`${title}\n${body}`).digest("hex");
-    const from = { main: await defaultTip(clone, env), ticket };
-    await writeFile(startFile(attempt.log), JSON.stringify(from), { mode: 0o600 });
+    await this.#noteStart({ main: await defaultTip(clone, env), ticket, base: clone.base });
     if (!resume) return undefined;
     try {
-      this.#goOnWith(await messageIds(resume.file));
+      await this.#goOnWith(await messageIds(resume.file));
     } catch (error) {
       log(`starts over, with the whole brief: its earlier conversation: ${message(error)}`);
+      this.#context.resumed?.(false);
       return undefined;
     }
-    const then = await readFile(startFile(resume.log), "utf8")
-      .then((text) => JSON.parse(text) as Partial<typeof from>)
-      .catch((): Partial<typeof from> => ({}));
+    const then = await readNote(resume.log);
     log(`goes on with the conversation of attempt ${resume.attempt}`);
+    const mine = then.pushed ?? then.base ?? "";
     return {
       ...{ resume, dir: clone.dir, playbooks },
+      steps: stepsAgain({ dir: playbooks, log: attempt.log, base: clone.base }),
       changed: await changedSince(clone, then.main ?? "", env),
+      ...(attempt.fix_pr && { onPr: await changedSince(clone, mine, env, clone.base) }),
       rewritten: then.ticket !== ticket,
     };
   }
 
-  /** Counts none of an earlier run's messages as this one's; undefined once it starts afresh. */
-  #goOnWith(old: ReadonlySet<string> | undefined): void {
+  async #noteStart(more: StartNote): Promise<void> {
+    this.#note = { ...this.#note, ...more };
+    const file = startFile(this.#context.attempt.log);
+    await writeFile(file, JSON.stringify(this.#note), { mode: 0o600 });
+  }
+
+  /**
+   * Counts none of an earlier run's messages as this one's; undefined once it starts afresh. Noted
+   * before claude starts, so an engine that takes the run over counts as this one does.
+   */
+  async #goOnWith(old: ReadonlySet<string> | undefined): Promise<void> {
+    await this.#noteStart({ earlier: old && [...old] });
+    this.#without(old);
+    this.#unsaid = old && [];
+  }
+
+  #without(old: ReadonlySet<string> | undefined): void {
     this.#old = old;
     this.#totals = new Totals(old);
-    this.#unsaid = old && [];
+    this.#usd = 0;
   }
 
   /**
@@ -473,7 +524,6 @@ class ClaudeRun implements WorkerRun {
       log("it ended before it said anything of its own");
       return;
     }
-    this.#goOnWith(undefined);
     log(
       "starts over, with the whole brief: Claude Code couldn't go on with its earlier conversation",
     );
@@ -481,10 +531,11 @@ class ClaudeRun implements WorkerRun {
     this.#result = undefined;
     this.#exit = undefined;
     this.#denials = [];
-    // The copy it may have begun has this run's session id, which it wouldn't use twice.
-    const begun = await findTranscript(deps.claudeProjects, attempt.session);
-    if (begun) await rm(begun, { force: true });
     try {
+      // The copy it may have begun has this run's session id, which it wouldn't use twice.
+      const begun = await findTranscript(deps.claudeProjects, attempt.session);
+      if (begun) await rm(begun, { force: true });
+      await this.#goOnWith(undefined);
       const { ended } = await start();
       if (this.pid) moved?.(this.pid);
       await ended;
@@ -592,8 +643,12 @@ class ClaudeRun implements WorkerRun {
     }
     this.#context
       .prices()
-      .then((prices) => this.#context.spent(costUsd(prices, this.#totals.byModel)))
+      .then((prices) => {
+        this.#usd = costUsd(prices, this.#totals.byModel);
+        this.#context.spent(this.#usd);
+      })
       .catch((error) => {
+        this.#usd = undefined;
         // The time budget and --max-budget-usd still hold; say so once.
         if (this.#priceError) return;
         this.#priceError = true;
@@ -606,7 +661,13 @@ class ClaudeRun implements WorkerRun {
    * worker still runs (its command line carries the session id, so a reused pid is never killed).
    */
   async recover(): Promise<void> {
-    const { pid, session } = this.#context.attempt;
+    const { pid, session, log, usd } = this.#context.attempt;
+    this.#note = await readNote(log);
+    const { earlier } = this.#note;
+    if (earlier) {
+      this.#without(new Set(earlier));
+      this.#usd = usd; // as last seen live
+    }
     if (!pid || !(await isWorker(pid, session))) return;
     const tree = [pid, ...(await descendants(pid))];
     signal(tree, "SIGTERM", tree);
@@ -654,8 +715,8 @@ class ClaudeRun implements WorkerRun {
   outcome(): WorkerOutcome {
     const result = this.#result;
     const denied = deniedActions(result, this.#denials);
-    // Going on with a conversation, that is the whole conversation's cost: this run's own isn't known.
-    const said = { denied, usd: this.#old ? undefined : result?.total_cost_usd };
+    // Claude's own figure is the whole conversation's, so a run that goes on with one says what it saw.
+    const said = { denied, usd: this.#old ? this.#usd : result?.total_cost_usd };
     const cutOff = apiFailure(result);
     if (cutOff) return { failure: `cut short by ${cutOff}`, cause: "outside", ...said };
     if (result?.is_error && result.subtype === "error_max_budget_usd") {
@@ -697,13 +758,11 @@ class ClaudeRun implements WorkerRun {
 
   /** Its transcript, once it holds an answer that the conversation it went on with doesn't. */
   async conversation(): Promise<string | null> {
-    const { attempt, deps, resume } = this.#context;
+    const { attempt, deps } = this.#context;
     const file = await findTranscript(deps.claudeProjects, attempt.session);
     if (!file) return null;
-    const none = new Set<string>();
-    const old = resume ? await messageIds(resume.file).catch(() => none) : none;
-    const now = await messageIds(file).catch(() => none);
-    return [...now].some((one) => !old.has(one)) ? file : null;
+    const now = await messageIds(file).catch(() => new Set<string>());
+    return [...now].some((one) => !this.#old?.has(one)) ? file : null;
   }
 
   /** Its work, saved in the mirror (saveWork), once claude has run. */
@@ -768,8 +827,10 @@ class ClaudeRun implements WorkerRun {
         throw new Error(`its PR's title or body holds what looks like a secret: ${secret}`);
       await checkIncoming(clone, tip, env);
       await ready(clone);
+      await this.#noteStart({ pushed: tip });
+      this.#context.pushing?.(tip);
       await github(pushIncoming(clone, attempt, tip, env));
-      return { title, body };
+      return { title: publicText(title, clone.dir), body: publicText(body, clone.dir) };
     });
     if (!asked) return null;
     const sent = attempt.log.replace(/\.log$/, ".pr-body.md");

@@ -67,6 +67,8 @@ export interface UndoStore {
   mayComeBack(key: TicketKey): boolean;
   /** The ticket's merges that were undone, oldest first. */
   undoneMerges(key: TicketKey): WatchRow[];
+  /** Those that count as failed tries, each with the run whose PR it was. */
+  brokeMain(key: TicketKey): { attempt: number; pr: number }[];
   /** Stops counting them as failed tries. */
   forgetUndone(key: TicketKey): void;
 }
@@ -103,6 +105,11 @@ export function undoStore(db: DatabaseSync): UndoStore {
   const undone = db.prepare(
     `SELECT * FROM main_watches ${ticket} AND state IN ('undone', 'returned') ORDER BY started_at, pr`,
   );
+  const broke = db.prepare(
+    `SELECT pr, (SELECT coalesce(max(attempt), 0) FROM attempts AS a
+        WHERE a.repo = w.repo AND a.number = w.number AND a.pr = w.pr) AS attempt
+      FROM main_watches AS w ${ticket} AND state IN ('undone', 'returned') AND counted = 1`,
+  );
   const forget = db.prepare(`UPDATE main_watches SET counted = 0 ${ticket}`);
   return {
     watchMerge: ({ repo, pr, number }, now) =>
@@ -117,6 +124,8 @@ export function undoStore(db: DatabaseSync): UndoStore {
     },
     mayComeBack: ({ repo, number }) => open.get({ repo, number }) !== undefined,
     undoneMerges: ({ repo, number }) => undone.all({ repo, number }).map(asWatch),
+    brokeMain: ({ repo, number }) =>
+      broke.all({ repo, number }).map((row) => row as unknown as { attempt: number; pr: number }),
     forgetUndone: ({ repo, number }) => forget.run({ repo, number }),
   };
 }

@@ -8,7 +8,6 @@ import {
   type Board,
   CATCH_UP_REASONS,
   type CatchUpAnswer,
-  type CatchUpReason,
   EFFORTS,
   type Effort,
   ENGINE_NAME,
@@ -23,23 +22,24 @@ import {
   type Settings,
   type TicketKey,
 } from "./api.ts";
-import { isAgain } from "./conductor/again.ts";
 import {
   approvalQueue,
   approve,
   changeEffort,
   reassign,
   sendBack,
+  stopTicket,
   unapprove,
   undoSendBack,
 } from "./conductor/approval.ts";
 import { readBoard, runView } from "./conductor/board.ts";
-import { makeCatchUp } from "./conductor/catch-up.ts";
+import { type CatchUpSource, catchUp, lastCatchUp } from "./conductor/catch-up.ts";
+import { runDecisions } from "./conductor/decision-log.ts";
 import { dailyLimitSetting } from "./conductor/dispatch.ts";
 import { canRun, launch, type Workers } from "./conductor/launch.ts";
 import { autoMergeSetting } from "./conductor/merges.ts";
 import { evidence } from "./conductor/reviews.ts";
-import { type RoutingInput, requeue, routeTickets, routingInput } from "./conductor/route.ts";
+import { requeue, routeTickets, routingInput } from "./conductor/route.ts";
 import { openStore, Refusal, type TicketStore } from "./conductor/store.ts";
 import { syncTickets } from "./conductor/sync.ts";
 import { reviewAgain, reviewsState } from "./conductor/verdict.ts";
@@ -63,6 +63,9 @@ import {
   writeNames,
   writeVoice,
 } from "./settings.ts";
+import { finishedPage } from "./try/finished.ts";
+import { COMMIT } from "./try/pull.ts";
+import type { Tries } from "./try/runner.ts";
 
 export interface EngineOptions {
   port: number;
@@ -83,6 +86,8 @@ export interface EngineOptions {
   dispatch?: Workers;
   /** Alfred; without him, his writes answer 503. */
   alfred?: Alfred;
+  /** What opens a PR's version to try; without it, that answers 503. */
+  tries?: Tries;
 }
 
 type Handler = (
@@ -263,14 +268,32 @@ const dailyLimit = (store: TicketStore, options: EngineOptions) =>
 
 async function getBoard(_req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
   const input = await routing(options);
-  const { ticketsFile, repo, registryFile } = options;
+  const { ticketsFile, repo, registryFile, tries } = options;
   await withStore(ticketsFile, async (store) => {
     const [board, daily_limit] = await Promise.all([
       readBoard(store, repo, input, registryFile, clock(options)),
       dailyLimit(store, options).catch(() => undefined),
     ]);
-    send(res, 200, { ...board, ...(daily_limit && { daily_limit }) } satisfies Board);
+    const more = {
+      ...(daily_limit && { daily_limit }),
+      ...(tries?.state && { trying: tries.state }),
+    };
+    send(res, 200, { ...board, ...more } satisfies Board);
   });
+}
+
+/** The decision logs of ticket `?number=` of the engine's repo. */
+async function getDecisions(
+  _req: IncomingMessage,
+  res: ServerResponse,
+  { ticketsFile, repo }: EngineOptions,
+  url: URL,
+) {
+  const number = Number(url.searchParams.get("number"));
+  if (!Number.isSafeInteger(number) || number <= 0) {
+    return send(res, 400, { error: "number must be an issue number" });
+  }
+  await withStore(ticketsFile, async (store) => send(res, 200, runDecisions(store, repo, number)));
 }
 
 type Decide = (
@@ -381,16 +404,12 @@ const postDispatch = decision(async (store, key, _body, options) => {
 
 /** The user's Stop: answers once the run's end is recorded, with the ticket as that left it. */
 const postStop = decision(async (store, key, _body, { dispatch }) => {
-  const { repo, number } = key;
-  const state = store.ticket(repo, number)?.state;
-  if (!state) throw new Refusal(404, `no ticket ${repo}#${number}`);
-  // Between two tries: the next one, which iStack queued by itself, is what there is to stop.
-  if (state === "approved" && isAgain(store, key)) return unapprove(store, key, new Date());
-  if (state !== "running") throw new Refusal(409, "no work is going on it now");
+  const ticket = stopTicket(store, key, new Date());
+  if (ticket.state !== "running") return ticket; // between two tries: the next one was all there was
   if (!(await dispatch?.runner.stopRun(key))) {
     throw new Refusal(409, "another copy of iStack is working on it, or it is just ending");
   }
-  return store.routedTicket(repo, number);
+  return store.routedTicket(key.repo, key.number);
 });
 
 async function getRuns(_req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
@@ -412,20 +431,49 @@ async function getRuns(_req: IncomingMessage, res: ServerResponse, options: Engi
   });
 }
 
+/** The PR a write names, with the rest it says, or undefined once an error has been sent. */
+async function namedPr(req: IncomingMessage, res: ServerResponse) {
+  const body = await readJson(req, res);
+  if (!body) return undefined;
+  const { pr } = body;
+  if (typeof pr === "number" && Number.isSafeInteger(pr) && pr > 0) return { ...body, pr };
+  send(res, 400, { error: "pr must be a PR number" });
+}
+
 /**
  * The done check on `{pr}`, a PR of the engine's repo (evidence).
  * A POST with a JSON body, never a GET: it runs gh with the user's login, and a web page can send
  * a GET (an <img>) but not a JSON body (readJson) to 127.0.0.1.
  */
 async function postEvidence(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
-  const body = await readJson(req, res);
-  if (!body) return;
-  const { pr } = body;
-  if (typeof pr !== "number" || !Number.isSafeInteger(pr) || pr <= 0)
-    return send(res, 400, { error: "pr must be a PR number" });
-  await withStore(options.ticketsFile, async (store) => {
-    send(res, 200, await evidence(store, options.gh, options.repo, pr));
+  const named = await namedPr(req, res);
+  if (!named) return;
+  const { pr } = named;
+  const { ticketsFile, gh, repo } = options;
+  await withStore(ticketsFile, async (store) => {
+    const read = () => evidence(store, gh, repo, pr);
+    const shipped = store.ticketOfPr(repo, pr)?.state === "merged";
+    send(res, 200, await finishedPage({ ticketsFile, gh, repo, pr, shipped, read }));
   });
+}
+
+const NO_TRIES = "this engine can't open a pull request's version";
+
+async function postTryStart(req: IncomingMessage, res: ServerResponse, { tries }: EngineOptions) {
+  const named: { pr: number; head?: unknown } | undefined = await namedPr(req, res);
+  if (!named) return;
+  const { pr, head } = named;
+  if (typeof head !== "string" || !COMMIT.test(head)) {
+    return send(res, 400, { error: "head must be the commit the user looked at" });
+  }
+  if (!tries) return send(res, 503, { error: NO_TRIES });
+  await orRefuse(res, async () => send(res, 200, tries.start(pr, head)));
+}
+
+async function postTryStop(req: IncomingMessage, res: ServerResponse, { tries }: EngineOptions) {
+  if (!(await readJson(req, res))) return;
+  if (!tries) return send(res, 503, { error: NO_TRIES });
+  await orRefuse(res, async () => send(res, 200, tries.stop()));
 }
 
 // Merging by itself, and the catch-up report.
@@ -445,43 +493,35 @@ const plainly =
     }
   };
 
-/** What a report names agents and models by: none of the registry's when it can't be read. */
-const NO_ROUTING: RoutingInput = {
-  table: { models: {}, strengths: {}, fallbackOnly: [], budgets: {}, rules: [] },
-  unavailable: new Map(),
-};
-
 const getAutoMerge: Handler = (_req, res, options) =>
   withStore(options.ticketsFile, async (store) => {
     send(res, 200, await autoMergeSetting(store, options.repo, options));
   });
 
+/** What a report is made from, as this engine has it. */
+const catchUpSource = (options: EngineOptions): CatchUpSource => ({
+  ...{ repo: options.repo, storeFile: options.ticketsFile, gh: options.gh },
+  ...{ registryFile: options.registryFile, settingsFile: options.settingsFile },
+  ...{ now: () => clock(options), agents: options.dispatch?.runner.agents },
+});
+
+const getCatchUp: Handler = async (_req, res, options) =>
+  send(res, 200, await lastCatchUp(catchUpSource(options)));
 const getDailyLimit: Handler = (_req, res, options) =>
   withStore(options.ticketsFile, async (store) => {
     send(res, 200, await dailyLimit(store, options));
-  });
-
-const getCatchUp: Handler = (_req, res, { ticketsFile, repo }) =>
-  withStore(ticketsFile, async (store) => {
-    send(res, 200, { report: store.lastCatchUp(repo) ?? null } satisfies CatchUpAnswer);
   });
 
 const postCatchUp: Handler = async (req, res, options) => {
   const body = await readJson(req, res);
   if (!body) return;
   const { reason = "requested" } = body;
-  if (!CATCH_UP_REASONS.includes(reason as CatchUpReason)) {
+  const known = CATCH_UP_REASONS.find((one) => one === reason);
+  if (!known) {
     return send(res, 400, { error: `reason must be ${CATCH_UP_REASONS.join(" or ")}` });
   }
-  const deps = {
-    ...options,
-    input: await routing(options).catch(() => NO_ROUTING),
-    now: () => clock(options),
-  };
-  await withStore(options.ticketsFile, async (store) => {
-    const report = await makeCatchUp(store, reason as CatchUpReason, deps);
-    send(res, 200, { report } satisfies CatchUpAnswer);
-  });
+  const report = await catchUp(catchUpSource(options), known);
+  send(res, 200, { report } satisfies CatchUpAnswer);
 };
 
 const postCatchUpSeen: Handler = async (req, res, options) => {
@@ -562,6 +602,7 @@ const HANDLERS: Record<string, Handler> = {
   ),
   [`GET ${ROUTES.conductorQueue}`]: getQueue,
   [`GET ${ROUTES.conductorBoard}`]: getBoard,
+  [`GET ${ROUTES.conductorDecisions}`]: getDecisions,
   [`POST ${ROUTES.conductorApprove}`]: postApprove,
   [`POST ${ROUTES.conductorUnapprove}`]: decision(async (store, key) =>
     unapprove(store, key, new Date()),
@@ -577,6 +618,8 @@ const HANDLERS: Record<string, Handler> = {
   [`POST ${ROUTES.conductorStop}`]: postStop,
   [`GET ${ROUTES.conductorRuns}`]: getRuns,
   [`POST ${ROUTES.evidence}`]: postEvidence,
+  [`POST ${ROUTES.tryStart}`]: postTryStart,
+  [`POST ${ROUTES.tryStop}`]: postTryStop,
   [`GET ${ROUTES.alfred}`]: async (_req, res, { alfred }) =>
     alfredAnswer(res, async () => alfred?.look() ?? IDLE),
   [`POST ${ROUTES.alfredSend}`]: alfredWrite((alfred, body) => alfred.send(body)),

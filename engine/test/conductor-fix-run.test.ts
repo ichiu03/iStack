@@ -24,8 +24,8 @@ let w: World;
 afterEach(() => w.close());
 
 /**
- * A ticket about to go on by itself with a fix of its PR, which the real adapter would make; or whose
- * fix waits for the user's yes, when `files` are ones the test-change guard holds.
+ * A ticket about to go on by itself with a fix of its PR, which the real adapter would make; or one that
+ * waits for the user, when its PR changes `files` only they may approve.
  */
 async function toFix(
   answers: unknown[],
@@ -78,6 +78,7 @@ describe("a fix run", FLOW, () => {
   });
 
   it("has no packages installed outside the sandbox when its PR changed what pnpm reads", async () => {
+    // The guard holds that file, so the fix needs a yes first, which `run` gives.
     await toFix([], { ".npmrc": "script-shell=/tmp/evil\n" }, "awaiting_approval");
     await fixClaude(w, PR_BODY);
     await w.run();

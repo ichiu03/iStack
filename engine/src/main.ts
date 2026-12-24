@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { Alfred } from "./alfred/alfred.ts";
 import { rulesPath } from "./alfred/rules.ts";
 import { buildId, enginePort, settingsPath } from "./api.ts";
+import { conversationsBeside } from "./conductor/conversations.ts";
 import { Merges } from "./conductor/merges.ts";
 import { Reviews } from "./conductor/reviews.ts";
 import { Runner } from "./conductor/run.ts";
@@ -17,6 +18,7 @@ import { loadPrices } from "./ledger/prices.ts";
 import { readRepo, registryPath } from "./registry.ts";
 import { reviewers } from "./review/reviewers.ts";
 import { type EngineOptions, startEngine } from "./server.ts";
+import { Tries } from "./try/runner.ts";
 
 const port = enginePort(process.env);
 const settingsFile = settingsPath(process.env);
@@ -25,7 +27,10 @@ const registryFile = process.env.ISTACK_REGISTRY || registryPath(import.meta.dir
 const ticketsFile = storePath(process.env);
 const ledgerFile = ledgerPath(process.env);
 /** The engine's own files, which no reviewer may read. */
-const engineFiles = [settingsFile, ledgerFile, ticketsFile, `${ticketsFile}-wal`];
+const engineFiles = [
+  ...[settingsFile, ledgerFile, ticketsFile, `${ticketsFile}-wal`],
+  conversationsBeside(ticketsFile),
+];
 
 /**
  * What runs workers. Beside the ticket store (`~/.istack`): `mirrors/` (the engine's own mirror
@@ -86,6 +91,7 @@ try {
     agents: runs.runner.agents,
     ...(process.env.ISTACK_REMOTE_URL && { url: process.env.ISTACK_REMOTE_URL }),
   });
+  const tries = new Tries({ env: process.env });
   const server = await startEngine({
     port,
     settingsFile,
@@ -97,6 +103,7 @@ try {
     build: await buildId(import.meta.dirname),
     dispatch: runs,
     alfred,
+    tries,
   });
   console.log(`istack engine listening on http://127.0.0.1:${port} (settings: ${settingsFile})`);
   // Only once it holds the port, as for runs: reviews what comes into review from here on.
@@ -151,6 +158,7 @@ try {
         runs.runner.shutdown(20_000),
         reviews.stop(),
         alfred.stop(),
+        tries.close(),
       ]);
       const late = new Promise((done) => setTimeout(done, 20_000));
       await Promise.race([ended, late]).catch(() => false);

@@ -52,7 +52,7 @@ describe("the links the window may open", () => {
   });
 
   it("are also a report's pull requests, by number alone, whatever its text and links say", () => {
-    const none = { merged: [], shipped: [], stopped: [], failed: [], working: [] };
+    const none = { merged: [], shipped: [], ready: [], stuck: [], sent_back: [], working: [] };
     const evil = "https://evil.example/";
     const one = { number: 1, pr: 9, title: evil, why: evil, link: evil, pr_link: evil };
     const report = { ...none, waiting: [one], working: [{ ...one, pr: null }], summary: evil };

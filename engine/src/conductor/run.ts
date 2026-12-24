@@ -4,7 +4,7 @@
 // goes next. Takes over runs an engine that is gone left behind. See docs/architecture.md, "Runs".
 import { createWriteStream, type WriteStream } from "node:fs";
 import { chmod, mkdir } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promises";
 import type { Attempt, RoutedTicket, RunOutcome, Ticket, TicketKey } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
@@ -13,7 +13,9 @@ import type { PriceTable } from "../ledger/prices.ts";
 import { type RunLimits, readRunLimits } from "../registry.ts";
 import { afterLastLook, nextTry } from "./again.ts";
 import { claudeCode, command } from "./claude-adapter.ts";
-import { type Conversations, conversationsIn } from "./conversations.ts";
+import { type Conversations, conversationsBeside, conversationsIn } from "./conversations.ts";
+import { takeDecisions } from "./decision-log.ts";
+import type { KeptLog } from "./decision-rows.ts";
 import type { Owner } from "./dispatch.ts";
 import { type Draft, handedText, MOST_DRAFTS, problemText, readDrafts } from "./handed-in.ts";
 import { type IsolationPlaces, mirrorOf, savedRef } from "./isolation.ts";
@@ -193,10 +195,7 @@ export class Runner {
 
   /** Where tickets' conversations are kept. */
   get conversations(): Conversations {
-    return (
-      this.deps.conversations ??
-      conversationsIn(join(dirname(this.deps.storeFile), "conversations"))
-    );
+    return this.deps.conversations ?? conversationsIn(conversationsBeside(this.deps.storeFile));
   }
 
   /** The agents this engine can run: those with an adapter. */
@@ -290,6 +289,8 @@ export class Runner {
       saved: live.saved,
       resume: live.resume,
       resumed: (yes) => this.#withStore((s) => s.setResumed(attempt, yes)),
+      pushing: (commit) =>
+        this.#withStore((s) => s.keepOwnCommit(attempt, commit, attempt.attempt)),
       look: live.look,
       undone: this.#withStore((s) => undoneFor(s, attempt)),
       moved: (pid) => this.#withStore((s) => s.setAttemptPid(keyOf(attempt), pid)),
@@ -365,6 +366,8 @@ export class Runner {
     const all = this.#withStore((store) => store.attempts(repo, number));
     const before = all.filter((one) => one.attempt < attempt);
     if (!before.length) return undefined;
+    // One that should be gone: what was said since it isn't in it.
+    if (this.#isLeft({ repo, number })) return "its earlier conversation is out of date";
     try {
       const kept = await this.conversations.latest({ repo, number });
       const from = before.find((one) => one.attempt === kept?.attempt);
@@ -380,43 +383,71 @@ export class Runner {
   /** Gives a run about to start its ticket's earlier conversation, or says in its log why it has none. */
   async #resume(live: Live): Promise<void> {
     const earlier = await this.#earlier(live.attempt);
-    if (typeof earlier !== "string") live.resume = earlier;
-    else this.#write(live, `starts over, with the whole brief: ${earlier}`);
+    if (typeof earlier !== "string") {
+      live.resume = earlier;
+      return;
+    }
+    this.#write(live, `starts over, with the whole brief: ${earlier}`);
+    this.#withStore((store) => store.setResumed(live.attempt, false));
   }
 
   /**
    * Keeps the run's conversation for its ticket's next run, however it ended. One that can't be kept
-   * takes the earlier one with it, which no longer says what was done.
+   * takes the earlier one with it, which no longer says what was done. Never a last look's: what it was
+   * last told is that it may change nothing, and it may have begun without the project's rules. The next
+   * run goes on with the one before it, and is told what the look found.
    */
   async #keepConversation(live: Live): Promise<void> {
+    if (live.look) return;
     const file = await live.work?.conversation?.().catch(() => null);
     if (!file) return;
     try {
       await this.conversations.save(keyOf(live.attempt), file);
+      this.#withStore((store) => store.setLeft(live.attempt, false));
       this.#write(live, "kept its conversation for the ticket's next run");
     } catch {
       this.#write(live, "couldn't keep its conversation: the ticket's next run starts over");
-      await this.conversations.drop(live.attempt).catch(() => {});
+      await this.#dropConversation(keyOf(live.attempt));
     }
+  }
+
+  readonly #isLeft = ({ repo, number }: TicketKey) =>
+    this.#withStore((s) => s.left().some((one) => one.repo === repo && one.number === number));
+
+  /** Deletes a ticket's conversation; one that can't be is noted, for the board to say. Never throws. */
+  async #dropConversation(ticket: TicketKey): Promise<void> {
+    const { repo, number } = ticket;
+    const problem = await this.conversations.drop(ticket).then(
+      () => null,
+      (error: NodeJS.ErrnoException) => error.code ?? "unknown",
+    );
+    if (problem && !this.#isLeft(ticket)) {
+      console.error(
+        `istack engine: couldn't delete the conversation of ${repo}#${number} (${problem})`,
+      );
+    }
+    this.#withStore((store) => store.setLeft(ticket, problem !== null));
   }
 
   /**
    * Deletes the conversations of tickets that are over: merged, or closed, unlabelled or gone on GitHub
-   * with nothing going on. Never throws.
+   * with nothing going on; and any that should have gone before.
    */
   async dropConversations(): Promise<void> {
-    try {
-      for (const ticket of await this.conversations.tickets()) {
-        const over = this.#withStore((store) => {
-          const now = store.ticket(ticket.repo, ticket.number);
-          return !now || isOver(store, now);
-        });
-        if (over) await this.conversations.drop(ticket);
-      }
-    } catch (error) {
-      const { code = "unknown" } = error as NodeJS.ErrnoException;
-      console.error(`istack engine: couldn't delete a finished ticket's conversation (${code})`);
+    const kept = await this.conversations.tickets();
+    for (const ticket of kept) {
+      const over = this.#withStore((store) => {
+        const now = store.ticket(ticket.repo, ticket.number);
+        return !now || isOver(store, now) || (now.state !== "running" && this.#isLeft(ticket));
+      });
+      if (over) await this.#dropConversation(ticket);
     }
+    const there = new Set(kept.map(ticketId));
+    this.#withStore((store) => {
+      // Gone by hand since.
+      for (const ticket of store.left())
+        if (!there.has(ticketId(ticket))) store.setLeft(ticket, false);
+    });
   }
 
   #track(ending: Promise<void>): Promise<void> {
@@ -475,8 +506,6 @@ export class Runner {
    * no run going on it. A run already handing in its work is left to end by itself.
    */
   async stopRun({ repo, number }: TicketKey): Promise<boolean> {
-    // At the press, however the run then ends: nothing more starts without a new yes.
-    this.#withStore((store) => store.dropYes({ repo, number }));
     const going = () =>
       [...this.live.values()].find(
         ({ attempt }) => attempt.repo === repo && attempt.number === number,
@@ -484,6 +513,8 @@ export class Runner {
     // One claimed a moment ago is about to be handed to `start`: before the event loop's next turn.
     const live = going() ?? (await nextTurn(undefined).then(going));
     if (!live) return false;
+    // At the press, however the run then ends: nothing more starts without a new yes.
+    this.#withStore((store) => store.dropYes({ repo, number }));
     if (!live.handingIn) await this.stop(live, "stopped", "you stopped it");
     await live.over.promise;
     return true;
@@ -536,6 +567,7 @@ export class Runner {
     await work?.settle();
     const outcome = exit.unstarted || !work ? { denied: [] } : work.outcome();
     await this.#said(live);
+    const decisions = await this.#decisions(live, exit);
     const pr = await this.#pr(live, exit, outcome);
     const verdict = judge(live, exit, outcome, pr);
     const saved = verdict.outcome === "pr" ? null : await this.#save(live);
@@ -548,6 +580,7 @@ export class Runner {
     const claimed = this.#withStore((store) =>
       store.transaction(() => {
         if (!store.endAttempt(keyOf(attempt), end)) return false;
+        if (decisions) store.keepDecisions(keyOf(attempt), decisions);
         store.keepSpotted(attempt, live.drafts);
         if (saved) store.keepSaved(attempt, saved);
         return true;
@@ -588,6 +621,14 @@ export class Runner {
     if (said) live.found = handedText(said, live.attempt.worktree) || undefined;
   }
 
+  /** The decision log it left, however it ended, or why there is none; null when it never started, or for a last look, which isn't asked for one. */
+  async #decisions(live: Live, exit: Exit): Promise<KeptLog | null> {
+    if (exit.unstarted || !live.work || live.look) return null;
+    const kept = await takeDecisions(live.attempt);
+    if (kept.log === null) this.#write(live, `no decision log: ${kept.note}`);
+    return kept;
+  }
+
   /** Has its adapter save the work of a run that handed in no PR, before its clone goes. */
   async #save(live: Live): Promise<Saved | null> {
     const { attempt, work } = live;
@@ -620,11 +661,25 @@ export class Runner {
     } catch (error) {
       return this.#noPr(live, error);
     }
+    if (pr !== null) await this.#notePushed(live, pr);
     const problem = pr === null ? null : await this.#secretInPr(live, pr);
     if (!problem) return pr;
     live.prError = problem;
     this.#write(live, live.prError);
     return null;
+  }
+
+  /** Notes the PR's commit as the run's own, for an adapter that didn't say what it pushed. */
+  async #notePushed({ attempt }: Live, pr: number): Promise<void> {
+    if (this.#withStore((store) => store.hasPushed(attempt))) return;
+    const view = ["pr", "view", String(pr), "--json", "headRefOid"];
+    const head = await forRepo(
+      this.deps.gh,
+      attempt.repo,
+    )(view)
+      .then((text) => (JSON.parse(text) as { headRefOid?: string }).headRefOid)
+      .catch(() => undefined); // then a fix of it waits for the user (onOthers)
+    if (head) this.#withStore((s) => s.keepOwnCommit(attempt, head, attempt.attempt));
   }
 
   /**
@@ -775,7 +830,19 @@ export class Runner {
     for (const attempt of (noted ?? open).filter(still)) {
       if (await ownerRuns(attempt)) continue;
       taken += 1;
-      const live = await this.#takenOver(attempt);
+      const hard = await readRunLimits(this.deps.registryFile).then(
+        (limits) => limits.hard_multiplier,
+        () => 1, // its worker is stopped all the same
+      );
+      const live: Live = {
+        ...this.#newLive(attempt, ""),
+        usd: attempt.usd,
+        hard,
+        worked: attempt.pid !== null || attempt.usd > 0,
+        started: Date.parse(attempt.started_at),
+        stopped: { outcome: "orphaned", why: "the engine stopped or restarted mid-run" },
+        look: this.#withStore((store) => lookFor(store, attempt)),
+      };
       const work = this.#work(live, "", true);
       await work.recover();
       await this.#openLog(live);
@@ -786,25 +853,6 @@ export class Runner {
       await this.#settle(attempt, attempt);
     }
     return taken;
-  }
-
-  /** An attempt of an engine that is gone as this one ends it. */
-  async #takenOver(attempt: Attempt): Promise<Live> {
-    const earlier = await this.#earlier(attempt);
-    const hard = await readRunLimits(this.deps.registryFile).then(
-      (limits) => limits.hard_multiplier,
-      () => 1, // its worker is stopped all the same
-    );
-    return {
-      ...this.#newLive(attempt, ""),
-      usd: attempt.usd,
-      hard,
-      worked: attempt.pid !== null || attempt.usd > 0,
-      started: Date.parse(attempt.started_at),
-      stopped: { outcome: "orphaned", why: "the engine stopped or restarted mid-run" },
-      look: this.#withStore((store) => lookFor(store, attempt)),
-      resume: typeof earlier === "string" ? undefined : earlier,
-    };
   }
 
   /** Every attempt the store has as not yet ended. */
@@ -827,6 +875,13 @@ const unsettled = (store: TicketStore): Attempt[] =>
     const last = state === "running" && store.attempts(repo, number).at(-1);
     return last && last.ended_at !== null ? [last] : [];
   });
+
+const ticketId = ({ repo, number }: TicketKey) => `${repo}#${number}`;
+
+/** The engine's reason for a run whose PR, on GitHub already, holds a secret (#secretInPr). */
+const SECRET_IN_PR = /^its PR #\d+ holds what looks like a secret/;
+const SECRET_STOPS =
+  "its pull request on GitHub holds something that looks like a password or a key, so replace that one and close the pull request first";
 
 /** Whether nothing more is to be done on a ticket: one that is merged may still come back (undo.ts). */
 const isOver = (store: TicketStore, { repo, number, state, github }: Ticket) =>
@@ -921,5 +976,6 @@ function nextState(
   const fixing = attempt.fix_pr ? ` (fixing PR #${attempt.fix_pr})` : "";
   const what = `attempt ${attempt.attempt}${fixing} ${end.outcome}: ${end.reason ?? "no reason given"}`;
   const most = limits.max_failed_attempts;
-  return nextTry(store, ticket, { what, before: "retry after ", most, input, now });
+  const stops = SECRET_IN_PR.test(end.reason ?? "") ? SECRET_STOPS : null;
+  return nextTry(store, ticket, { what, before: "retry after ", most, input, stops, now });
 }

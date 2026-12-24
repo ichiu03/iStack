@@ -37,9 +37,12 @@ process calls the engine.
   `brief.ts` (the worker's brief), `playbooks.ts` (pstack's playbooks: a run's copy, and the brief's
   part with the ticket's own), `outside.ts` (whether the engine's own GitHub call failed for a
   reason outside the run), `handed-in.ts` (what a worker says of its ticket and of other problems,
-  made safe to show), `kept-rows.ts` (the `saved_work` and `spotted` tables), `reviews.ts` (`Reviews`: the watch that has each in-review PR
+  made safe to show), `kept-rows.ts` (the `saved_work` and `spotted` tables), `pstack-steps.ts` (its
+  part on the two pstack skills every run follows), `public-text.ts` (a PR's text made public),
+  `decision-log.ts` (a run's decision log: taken, checked and read), `decision-rows.ts` (its
+  `decision_logs` table), `reviews.ts` (`Reviews`: the watch that has each in-review PR
   reviewed), `again.ts` (a ticket's next try, last look, and when neither starts by itself),
-  `again-rows.ts` (its `yeses`, `last_looks` and `resumed_runs` tables), `conversations.ts` (where a
+  `again-rows.ts` (its `yeses`, `last_looks`, `resumed_runs`, `own_commits` and `left_conversations` tables), `conversations.ts` (where a
   ticket's conversation is kept), `brief-again.ts` (the brief of a run that goes on with one, and of a last
   look), `pr-waits.ts` (what makes a PR the user's own to settle), `review-judge.ts` (one claimed review, input to comment), `verdict.ts` (claiming a
   review, and what a verdict or the user's Review again does to its ticket), `review-rows.ts` (the
@@ -52,10 +55,12 @@ process calls the engine.
   `risk.ts` (a finished change's risk by its files, and whether it can be undone), `one-way-rows.ts`
   (its `one_ways` table), `clashes.ts` (open PRs that changed the same file),
   `gh-problem.ts` (a gh failure in plain words), `catch-up.ts` (the catch-up report),
-  `catch-up-rows.ts` (its `moves` and `catch_ups` tables), `undo.ts` (`Undos`: the watch of the default
-  branch after a merge, and its undo), `undo-git.ts` (that undo in git, and whether it is exact),
-  `main-checks.ts` (what a commit's required checks came to), `undo-rows.ts` (its `main_watches` table),
-  `undo-words.ts` (what the window and the next run are told of it), `cli.ts` (`pnpm conductor sync|route|check`).
+  `catch-up-picks.ts` (what it recommends, and what comes first), `last-words.ts` (an agent's final
+  message, from its run's log), `catch-up-rows.ts` (its `moves` and `catch_ups` tables), `undo.ts`
+  (`Undos`: the watch of the default branch after a merge, and its undo), `undo-git.ts` (that undo in
+  git, and whether it is exact), `main-checks.ts` (what a commit's required checks came to),
+  `undo-rows.ts` (its `main_watches` table), `undo-words.ts` (what the window and the next run are told
+  of it), `cli.ts` (`pnpm conductor sync|route|check`).
 - `engine/src/work-skills.ts`: the published skills' rules (with credits and licence) that the worker's
   brief and the reviewer's system prompt carry, as both run with skills off.
 - `vendor/pstack/`: an unedited copy of Lauren Tan's pstack (MIT, its `LICENSE` beside it): the 22
@@ -76,7 +81,10 @@ process calls the engine.
   run filter, so both read CI the same way.
 - `engine/src/try/`: `node engine/src/try/cli.ts --pr <n>`, one command to try a pull request.
   `pull.ts` (which ones it takes), `app.ts` (the copy, its environment, opening and deleting it),
-  `page.ts`, `pictures.ts` and `notes.ts` (the page). See "Trying a pull request" below.
+  `lock.ts` (what its code is kept from), `page.ts`, `pictures.ts` and `notes.ts` (the page). For the
+  window: `runner.ts` (runs that command for the button), `see.ts` (what there is to see, from the
+  PR's description) and `finished.ts` (a finished ticket's page, and keeping it). See "Trying a pull
+  request" below.
 - `engine/src/alfred/`: Alfred, the intake agent, for the app. `alfred.ts` (`Alfred`: his requests,
   limits and stops), `rows.ts` (his tables in the conductor's store), `prompt.ts`, `answer.ts` (his
   JSON schema and the checks on it), `filing.ts` (every write to GitHub), `rules.ts` (his rules, the
@@ -160,7 +168,7 @@ process calls the engine.
 - `dist/`: `pnpm build` output (`tsc`); the app runs from here. Not committed.
 - `out/`: `pnpm package` output, the packaged `iStack.app`. Not committed. electron-builder (config
   in `package.json` under `build`) puts `dist/`, `app/static/`, `package.json`, the `.istack/` files
-  the engine reads and Alfred's rules in the app's `app.asar`. The app finds its engine relative to its own `main.js`, so the packaged app spawns the
+  the engine reads, `test-support/practice.ts` (which opens a sample app) and Alfred's rules in the app's `app.asar`. The app finds its engine relative to its own `main.js`, so the packaged app spawns the
   engine from inside its bundle, through Electron's asar support; no path changes were needed.
 
 ## Features
@@ -241,11 +249,15 @@ process calls the engine.
     characters. How it was checked goes by the proof page, or, without one, by the notes the done
     check last left on the review. The catch-up report says it in the same words (`checked` in each):
     the window can't run `api.ts`, which needs Node, so `finished-and-report.test.ts` holds them equal.
+  - A ticket that is ready or shipped also has "See it for yourself" (`core-see.ts`, drawn for every
+    look by `looks/see-parts.ts`) and, under each done item, how it was checked and what came out:
+    "Trying a pull request" below.
   - The look: `GET`/`PUT /settings/look`.
   - Merging by itself and the catch-up report ("What you missed" in the window): their sections below.
     The window's part is `app/src/window/core-report.ts` (when a report is read, asked for and marked
     as seen) and `core-report-view.ts` (its words and order); the looks share `looks/report-parts.ts`
-    and its layout in `app/static/base.css`. The report as the app quits is `app/src/session-end.ts`.
+    and its layout in `app/static/base.css`. A ticket's decision log (Runs, below) borrows that
+    layout: `core-decisions.ts` in the window, `looks/decision-parts.ts` in the looks. The report as the app quits is `app/src/session-end.ts`.
   - Agents' name tags (below, Name tags): `GET`/`PUT /settings/names`, the list, and `builder` and
     `reviewer` on a board's ticket. The window's part is `app/src/window/core-tags.ts`; the looks
     draw its fields, and share `looks/name-form.ts`.
@@ -1029,7 +1041,11 @@ even a line nothing reads now, like the `effort=` an older version saved.
   naming which; approving records the body hash approved.
 - Pre-install (`preinstall` in `claude-adapter.ts`): after the clone and before claude starts,
   the engine runs `pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile` in the
-  clone, on the base tree, outside the sandbox (pnpm's file locks are denied inside it).
+  clone, on the base tree, outside Claude's sandbox (pnpm's file locks are denied inside it), and on
+  a Mac behind the lock of a tried pull request (`try/lock.ts`), with the clone and the run's temp
+  folder as its own. npm runs in an empty folder of the engine's, not in the clone, so no `.npmrc` or
+  `node_modules/.bin` there chooses what runs; pnpm stays the version the engine named, whatever the
+  clone's `packageManager` says. `conductor-preinstall.test.ts` tries each.
   - Only a lockfile whose every `resolution:` is pnpm's one-line integrity-pinned form from the
     npm registry (`lockfileRefusal`): a tarball from another host, a git repo, a local folder or
     an unreadable form is refused, logged, and nothing is installed. No lockfile, no install.
@@ -1103,6 +1119,23 @@ even a line nothing reads now, like the `effort=` an older version saved.
     too, whatever the files' modes. So the folder is in the sandbox's `denyWrite` (without it a
     script run with `node` rewrote the copy, on Linux and on a Mac; an `Edit` denial alone doesn't
     stop that), and `Edit` and `Write` rules deny it to the file tools.
+- Comment step: the brief (`pstack-steps.ts`) has the worker follow pstack's `no-comments`, unedited, from
+  its copy, before it hands in, with Comment Sicko as a subagent. That spawn is required, whatever the
+  ticket's size: the step says it wins over AGENTS.md, where a subagent never is. The scope is the run's
+  diff (`git diff <the commit it started from>`), and pstack's rules alone say what stays in it, by the
+  user's choice (`docs/plans/istack-plus-pstack.md`): what an outside system forces, a public API's docs,
+  licences, lint notes and links to an issue. A comment on a surprise in our own code goes, even one on a lock or a race, unless it is one
+  of those. Nobody is there to approve, so it takes the skill's unattended way, and the PR lists what it
+  may not delete and what it left open. Only the brief asks for all this; the engine can't check it.
+- Decision log: the brief has the worker follow pstack's `show-me-your-work`, unedited, with its TSV at
+  `decisions.tsv` in the outbox (`log.sh` can't run there, so it writes the rows with its file tools).
+  - `Runner` takes it (`takeDecisions`) once the run is settled, however it ended, and keeps it with the
+    attempt in `decision_logs`, a table made when missing. Read as untrusted (`readOutboxFile`), at most
+    128 KB; one that holds a secret is dropped whole; paths in the clone are given as in the repo and
+    others of this Mac are taken out; lines that aren't pstack's six columns are left out and counted.
+  - It never fails a run: with none that can be kept, the note says why, and the ticket shows it.
+  - `decisions` on a board's ticket says whether there is any; `GET /conductor/decisions?number=` has
+    every run's, the last one's first.
 - PR bodies: the brief (`BUILDER_RULES`) asks for the template's sections plus `## Evidence`, a before
   and after. It has its own heading so the output it quotes never lands in the proof rows the done
   check reads.
@@ -1184,7 +1217,12 @@ even a line nothing reads now, like the `effort=` an older version saved.
      snapshot's commit.
   2. The outbox, read as untrusted (`readOutboxFile`: `O_NOFOLLOW`, regular files with one
      link only, the title at most 1 KB and the body 64 KB, else the run fails with the reason).
-  3. Checks: the title and body hold no secret (`findSecret`); then `checkIncoming`: at least
+  3. Checks: the title and body hold no secret (`findSecret`), and are made public (`publicText`: files
+     of the clone as in the repo and `~` for the home folder, also percent-encoded or escaped for a
+     shell; the words alone of an inline markdown link to a file on this machine or a local server,
+     outside code, which is quoted as it is: fences, code spans, and lines set off by a blank line and
+     indentation, but not those in a list). It leaves other paths, like `/private/tmp`, a bare local
+     address, reference links and HTML; then `checkIncoming`: at least
      one commit past the base, the tip descending from it, no merge (a second parent could bring
      a whole other history), at most 100 commits and 20 MB of new objects (`rev-list
      --disk-usage`), and no secret in anything pushed: every object the range adds, read whole
@@ -1234,7 +1272,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
   Code's, or its `claude` died of a signal the engine didn't send, with no result) or `orphaned`; `outside` (Claude's API cut it short, by its result event; or the network or
   GitHub failed a call of the engine's own, `isOutside`, never by what a worker wrote); `failed` (non-zero exit,
   an error result, no PR asked for, or GitHub refused the PR), its reason naming any denied action.
-  A failed run is a `failed` one, or a `killed` one with no new work saved (`FAILED` in `store.ts`).
+  A failed run is a `failed` one, or a `killed` one with no new work saved, unless Claude Code crashed
+  (`CRASHED`), which never counts (`FAILED` in `store.ts`).
   The ticket then goes on ("One agent per ticket"), one effort step up only after a failed try. When it
   ends with the user, it has no agent and the engine labels the issue `status:needs-user` (`gh issue
   edit --add-label`; a failure there is logged, not fatal). The ledger row comes from the session's transcript
@@ -1297,11 +1336,20 @@ even a line nothing reads now, like the `effort=` an older version saved.
   - its PR waits for the user (`prWaits`, by merging by itself's own rules: their label, high or unknown
     risk, or what can't be undone). Looked at with the verdict, so the window says it at once, and again
     by `launch` before the claim, which never goes on without GitHub's answer;
+  - the fix would go on top of commits iStack didn't put on the PR (`onOthers`, below);
+  - the PR holds what looks like a secret: at once, and with no last look, for someone must replace it;
   - it was cut short more than `MOST_CUT_SHORT` (3) times since that yes.
-- Tries: a failed try is a failed run, or a run whose PR CI or its review sent back, or whose merge broke
-  the default branch
-  (`failedTries`). What is no failed try goes on too, up to that cap: `orphaned`, `unstarted`, `outside`,
-  `superseded`, `killed` with new work saved, and a clash (`clashes`: a `fix` on a PR whose same run had a
+- High risk and what can't be undone, with no PR yet: the one yes covers the next try too. It was given
+  knowing the risk, and nothing leaves the clone without a PR. Once there is one, they wait as above.
+- Whose commits (`own_commits`): the adapter says a commit is the run's as it pushes it (`pushing`), or the
+  Runner reads the PR's head for an adapter that doesn't. When iStack has GitHub bring the branch up to
+  date, the head it was asked at is noted, and the merge of two parents made on top of it is the run's too
+  (`noteUpdate`). Any other head is someone else's: a `fix` there is no failed try and no clash, and waits.
+- Stop (`stopTicket`) looks at the ticket and takes back its yes in one transaction, queued next try
+  included, so another engine that ends the run in between leaves nothing queued.
+- Tries: a failed try is a failed run, or a run whose own commits CI or its review sent back, once a run
+  at most, or whose merge broke the default branch (`failedTries`). What is no failed try goes on too, up to that cap: `orphaned`, `unstarted`, `outside`,
+  `superseded`, a crash, `killed` with new work saved, and a clash (`clashes`: a `fix` on a PR whose same run had a
   `ship` before, so what came into its branch since broke it). After `unstarted` or `outside` the next
   start waits 10 minutes, then 1 hour, then 5.
 - Last look: at `max_failed_attempts` one more run (`last_looks`), in `LAST_LOOK`'s fixed budget, is asked
@@ -1315,20 +1363,28 @@ even a line nothing reads now, like the `effort=` an older version saved.
   32 MB not kept), in place of the one before. It holds the account's email and this Mac's paths: the
   folder is in `engineFiles`, so no worker's tool or shell reads or writes it, and nothing thrown or logged
   about it quotes it. `Starts` deletes it within 30 s once the ticket merged for good, or was closed, unlabelled or
-  deleted with nothing going on. A runner elsewhere implements the same `Conversations` interface
+  deleted with nothing going on. One it can't delete doesn't keep the others: it is noted
+  (`left_conversations`), never gone on with, tried again each time, and the board names its ticket
+  (`Board.left_conversations`), which every look shows until it is gone. A last look's is never kept, for it
+  was told to change nothing: the next run goes on with the one before it, and is told what it found. The
+  benchmark's attempts are denied the folder too (`liveFiles`). A runner elsewhere implements the same `Conversations` interface
   (`RunnerDeps.conversations`). Claude Code's own copy under `~/.claude/projects` stays, as for any session.
 - Going on with it: `claude --resume <file> --fork-session --session-id <the attempt's>`, so the kept copy
   isn't changed and the run's transcript is its own. All other flags are given again: Claude Code keeps
   only the system prompt, so the resumed brief says that the clone and paths have changed. It tells what is
-  new: how the runs since ended, the review or CI's error, and what came into the default branch since
-  that run started (`<log>.start.json` beside each log keeps the commit and a hash of the ticket).
+  new: where its new decision log is, how the runs since ended, the review or CI's error, what came into the default branch since that run
+  started, and what others put on the PR's branch since it pushed (`<log>.start.json` beside each log keeps
+  the commits, a hash of the ticket and the ids of the messages it went on from).
+- The window is told whether a run remembers (`AgainView.same`) only once that is known: null in set-up.
 - Starting over, with the whole brief and a log line that says why: no kept conversation, another agent's,
   one too long or that can't be read, or one Claude Code refused. A refusal is an error before any message
   of the run's own that isn't the API's doing (`apiFailure`); then claude starts again in the same attempt.
   What claude printed up to its first own message stays out of the log until then, for a refusal may quote.
 - What it costs: a resumed session's transcript and its `total_cost_usd` hold the whole conversation, so
   the reader leaves out the messages the kept copy has (`Totals`, `messageIds`): in the live figure, the
-  ledger row and so the day's total. Claude Code's `--max-budget-usd` counts the new call alone
+  ledger row and so the day's total, also when another engine ends the run after a crash (the ids in
+  `<log>.start.json`). With no transcript, its cost is what it was seen to spend itself, $0 when it said
+  nothing, never `total_cost_usd`. Claude Code's `--max-budget-usd` counts the new call alone
   (https://code.claude.com/docs/en/cli-reference).
 - Engines: any engine still running takes over what one that is gone left (`Runner.recover`, every 30 s from
   `Starts`): an open run, and a run whose end was recorded but whose ticket hadn't moved.
@@ -1467,23 +1523,74 @@ even a line nothing reads now, like the `effort=` an older version saved.
 - Proof: `docs/proof/reviewer-core/`.
 
 ## Trying a pull request
-- `node engine/src/try/cli.ts --pr <n> [--page-only] [--notes <file.json>] [--debug-port <port>]`
+- `node engine/src/try/cli.ts --pr <n> [--head <commit>] [--page-only] [--notes <file.json>] [--debug-port <port>]`
   opens that pull request's version of the app on sample data, and one page about it. It only reads
   GitHub. `.claude/skills/try-it/SKILL.md` is how an agent hands work over with it.
 - Refused before anything is fetched: a fork's PR, or one the user's own gh login didn't open.
-- The copy (`app.ts`) is the reviewer's (`copyPr`) at exactly the head gh reported, in a temp folder.
-  Packages come from the conductor's `preinstall` (lockfile only, no scripts); then Electron's own
-  download script runs, the one `pnpm-workspace.yaml` allows. Closing the window, Ctrl-C (or
-  SIGTERM, SIGHUP), a failure, or not opening in 2 minutes ends every step's process group (SIGTERM,
-  then SIGKILL after 10 s), then deletes the folder. The page stays in a temp folder of its own.
-- It is no sandbox: the code runs as the user and could read their files. It gets an allowlisted
-  environment (`copyEnv`: no login or token, HOME in the temp folder, git limited to local folders),
-  and the pretend gh and claude first on PATH. The command says so before it runs anything.
+- The copy (`app.ts`) is the reviewer's (`copyPr`) at exactly the head gh reported, in a temp folder of
+  its own. Two folders in it are the code's (`clone/`, `a.tmp/`); beside them are iStack's own (the
+  log, `practice.mts`, the mark), which the code can't change. Once any of its code has run, iStack
+  opens nothing in the first two: a link may be there.
+- Its packages come from the conductor's `preinstall`, behind the lock: lockfile only, no scripts, by
+  the pnpm this iStack pins, not the one the PR's package.json names. Then Electron's own download
+  script runs, the one `pnpm-workspace.yaml` allows, on a copy of the user's Electron downloads.
+- Closing the window, Ctrl-C (or SIGTERM, SIGHUP), a failure, or not opening in 2 minutes ends every
+  step's process group (SIGTERM, then SIGKILL after 10 s). Then `endLeft` (`left.ts`) ends what left
+  its group, and the folder is deleted. On a Mac it finds those by the lock itself, which nothing can
+  take off: `sandbox_check` says which programs may write in this copy's mark and not in the folder
+  it is in. If one can't be ended, the copy stays and it says what still runs (`left` in `TryState`);
+  deleting under a running program could follow a link it puts there. From the window the command
+  runs on Electron's node, which can't delete a `.asar` file unless `process.noAsar` is set.
+- The code gets an allowlisted environment (`copyEnv`: no login or token, HOME in the temp folder, git
+  limited to local folders), and the pretend gh and claude first on PATH.
+- On a Mac every step runs under `sandbox-exec` (`lock.ts`). It writes only in its own two folders. It
+  reads nothing in the home folders, `/Users`, `/Volumes`, the temp folders or iStack's files, except
+  those two, iStack's files beside them, and the folders of node and npm. It reaches no unix socket
+  but its own and the address lookup's (so not the ssh agent), nor the running engine's port by any
+  address, nor the keychain, the clipboard, the microphone or the camera; and it can't open apps,
+  send Apple events, change settings, or signal or look into other programs.
+  - What it still can: use the network, other programs' ports on this Mac included, and read
+    programs and files kept outside the home folder. `lockWords` is the one line that says so, shown
+    by the button and by the command before it runs anything. Elsewhere than on a Mac there is no lock.
+  - pnpm keeps one lock file per store in `/private/tmp/pnpm-store-operation-locks-<uid>`, shared by
+    all its runs and in no other place, so plain files may be made there, but no links.
+  - Chromium's own sandbox can't start inside another, so the sample app runs with `--no-sandbox`.
+  - A version manager whose `npm` is a shim that reads the home folder (Volta, asdf) fails behind the
+    lock; Homebrew's, nvm's and fnm's node don't.
+  - `engine/test/try-lock.test.ts` tries every rule with it and without it, so a new rule needs its
+    line there. `.github/workflows/mac-lock.yml` runs it on two versions of macOS and opens the
+    sample app behind the lock. The done check doesn't read that workflow.
+- The page is written once the app is open, in a temp folder of its own where it stays, and opened only
+  if it is still the file that was written: `open` starts whatever is at a path, a program too.
 - The page (`page.ts`) shows the done check's evidence, without a review verdict. Its call asks for
   the user's approval first when changed tests wait for it. What the PR says of itself is marked as
   unchecked. PR text, file names and notes are escaped; its Content-Security-Policy allows no script
   and no network, so up to 4 of CI's screenshots are inside it. What is missing (pictures, steps,
   criteria) it says.
+- The window's "Try it" button runs that same command: `POST /try/start {pr, head}` has the engine start
+  it on the commit the window shows (`--head`), and a PR that changed since isn't run. The engine runs it
+  (`Tries` in `runner.ts`), one at a time, and `POST /try/stop` ends it as Ctrl-C does. `trying` on
+  the board says how far it is, read from the lines the command prints (`OPENED` and `CLOSING` are
+  its own constants). A failure shows the command's own words. The engine stopping closes it too.
+- What there is to see (`see` in `POST /evidence`'s answer, `toSee`) comes from the PR body's
+  "Evidence" and "Done criteria and proof" sections, and says plainly when they give none. All of it is
+  shown as the PR's own words. A check is marked as GitHub's too only when it is a plain test command and
+  CI ran that test on the PR's commit and it passed (`confirm`):
+  - The PR changes a file under `app/`, its tests aside: the button, and up to 3 steps. A step is a
+    list item that starts with what to do ("Click", "Open", "Press", …), then "You should see …",
+    "Expect …" or "→ …".
+  - Else a block with a `$ command` line, or a code block whose words name the command, that isn't a
+    check: the command and what it prints.
+  - Else the check from "**Before:**" and from "**After:**", in a line or in the blocks under them.
+- A done item proven by a screenshot has the picture itself under its line (`picture`, a `data:` address,
+  which the window's CSP allows for images).
+- A finished ticket's page is kept, pictures included, in `proofs/<owner>/<repo>/pr-<n>.json` beside
+  the ticket store each time it is read (`finished.ts`), since GitHub deletes a run's pictures after a while. Once the
+  ticket has shipped, the kept page is shown when GitHub can't be read or proves less of the same
+  commit. One that ships before the window ever showed it is read from GitHub, while GitHub has it.
+- The packaged app can't open a window for another program or run pnpm on its own Node, so there the
+  command uses the user's Node, found on PATH, and says how to install one when it is missing or too
+  old (`findNode`). `practice.ts` is copied out of `app.asar` first.
 - Proof: `docs/proof/try-it/`.
 
 ## Merging by itself
@@ -1607,14 +1714,61 @@ even a line nothing reads now, like the `effort=` an older version saved.
   there is nothing to say.
 
 ## Catch-up report
+- It opens with what waits on the user, most urgent first (`byUrgency`): paused reviews, which hold up
+  the rest; finished PRs; what stopped; another try or a fix; a first yes; what they sent back. Of two
+  alike the riskier, then the longest waiting. Each says what it is, one recommended pick and why
+  (`CatchUpPick`), its risk, all the user can do, and its links. Then what changed: merged by iStack,
+  by the user, ready to try, stuck, sent back, being worked on, and the cost. This order, and the rule
+  that an unknown is said to be one, follow Lauren Tan's `ketchup` skill (pstack 0.15.51, MIT):
+  https://github.com/cursor/plugins/tree/main/pstack/skills/ketchup
+- The pick is plain rules over facts the engine has (`catch-up-picks.ts`), each naming its fact. With
+  no good basis `pick` is null and `why` says so: a PR GitHub couldn't be read for, a high-risk first
+  yes, changed tests, a reason no rule knows. A finished PR goes by its real risk and by whether it can
+  be undone (`Readiness`): one that can't is never "Merge it.", a high-risk one is to be tried first, and
+  one that waits for the user for any reason but those two gets no pick. One that waits for a PR opened
+  first names that one as the one to merge only when its own pick is to merge it. One held only because
+  not all of it is proven came back to the user as a `block`: it is to be looked at first, with its real
+  risk and whether it can be undone, and its reason is iStack's own line, with the reviewer's summary
+  apart (`apart`, by the stored review; a fixed sentence when the two can't be told apart). An approved ticket held by another is
+  being worked on, with what it waits for; one that can never start as written is with the user, to have its
+  issue corrected. `STOPPED` matches reasons as `route.ts`, `verdict.ts`
+  and the rest write them: a new reason there needs a rule here, or it gets no pick.
+- After a run with no PR the pick goes by what ended it (`causeOf` in `last-try.ts`, beside the words for
+  each reason) and by what is saved of its work, never by the outcome alone: a plan limit waits for its
+  reset, a crash is just tried again, a budget stop with nothing saved is to be made smaller, a
+  secret on its PR is to be seen to first, and a ticket its agent says can't be done is to be answered on
+  the ticket. Its `why` also says why no next try started by itself (`yes_again`). A reason not known there still
+  gets a pick: a failure of its own when the engine calls it `failed`, else something that cut it short.
+- Each ticket is in one list, once (`place`): shipped; else what waits; else `ready` (it passed, and
+  iStack merges it next, or by itself once a clash, GitHub still working it out or a refused merge is over); else its last setback since, a failed run (`stuck`) or a `fix` verdict
+  (`sent_back`), with where it is now; else `working`. So a ticket that failed and waits for another
+  yes is only in `waiting`, one whose next try or last look starts by itself is only in `stuck` or
+  `sent_back`, which says so, and one that failed twice is one entry.
+- What a last look found is the agent's words too, so it is in `said`, never in `why`.
+- An agent's own reason (`said`) is the first sentences of its final message in the run's log, which
+  `SAID_ALL` closes there, so no line the engine writes later is taken for the agent's; or what it said is
+  wrong with its ticket. Paths are hidden before either is cut short. The
+  board's sentence for the failure stands beside it. What a reviewer said of a PR it sent back or
+  blocked is apart too (`reviewer_said`), so neither ever speaks as iStack.
+- Dollars are split by what they are (`PaidBy`): a run's by its agent's `cost_kind:` in `agents.yaml`
+  (`plan_share` is plan usage, `real_money` a charge, anything else unknown), Claude's reviews as plan
+  usage, another reviewer's as unknown. The total is what has been spent in all less what had been at
+  the last seen report; the split is each payer's own difference (`Basis.payers`), so a changed
+  `cost_kind` or settings that can't be read never count old spending again. After a seen report from
+  before the split, that once is all unknown.
+- `catchUp(source, reason)` makes and keeps one with no window or server: the engine's `Runner` has all
+  a `source` needs but the repo. A night's run is to call it with `night_end`, which HTTP refuses.
 - In the window it is "What you missed", behind its own button in the bar. Opening it shows an unread
   report that has news, else asks for a new one; "Make a new one" asks again. After "Show ticket" the
   same report is still there on the way back, for 5 minutes and until the user acts on a ticket. A
   report never changes, so what waited in it is checked against the board: a ticket that has moved on
-  says where to, and one iStack is merging (`merging`) isn't given to the user to merge. A report on
-  show is marked as seen, once. The window reads the last one at its start and after the panel's own
-  actions, and never polls for it; an unread one with news gives the button a "New" mark and is offered
-  by the notice, after any problem.
+  says where to. An unread one may be from as the app quit, before all of a night, so opening it asks
+  first whether it is `behind` (`GET /catch-up`), and has a new one made if so: something happened, the
+  board has a ticket elsewhere or another reason not to merge it (`stands`), it was made without GitHub
+  or the settings, or it is over 10 minutes old, as only a new one asks GitHub. A report on show is
+  marked as seen, once. The window reads the last one at its start and after the panel's own actions,
+  and never polls for it; an unread one with news gives the button a "New" mark and is offered by the
+  notice, after any problem.
 - As the app quits (`session-end.ts`, on Electron's `before-quit`, so whichever way it came about) with
   merging by itself on, it asks for a `session_end` report once, hides the window and holds the quit
   back until the answer, an error or 6 s. Off, a quit asks for nothing and waits for nothing. It goes
@@ -1623,19 +1777,22 @@ even a line nothing reads now, like the `effort=` an older version saved.
   is offered at the next open. A shutdown or logout (`powerMonitor`) is never held up: the engine is
   asked, and nobody waits.
 - `POST /catch-up {reason?}` makes one (`CatchUp` in `api.ts`): `requested`, or `session_end` when the
-  app quits. Nothing else does, so no PR ever costs one, and no model is asked. `GET /catch-up`
-  answers the last one, and `POST /catch-up/seen {id}` notes that the user has seen it.
+  app quits. No PR ever makes one, and no model is asked. `GET /catch-up` answers the last one, and
+  `POST /catch-up/seen {id}` notes that the user has seen it.
 - It covers the time since the last report the user has *seen*: an unread one's news is told again. A
-  `session_end` report doesn't replace an unread one when nothing has happened since that was made:
-  no ticket moved, no run ended, reviews didn't pause and nothing was spent.
+  `session_end` or `night_end` report doesn't replace an unread one when nothing has happened since
+  that was made (no ticket moved or stands elsewhere, no run ended, reviews didn't pause and nothing was
+  spent) and the new one, if GitHub could be read, asks the same of the user. A PR that becomes finished
+  is news though its ticket doesn't move.
 - What happened comes from `moves` (migration 8: every change of a ticket's state, written by
   `setState`; a ticket from before has one, to the state it was in) and the attempts that ended. A
   merge is iStack's when `merges` has what it went by, kept from the moment it merged. The dollars are
   what the repo's runs and reviews came to in all, less what they had when the last seen one was made.
   It gives today's spend beside the daily money limit, and no limit while that is off.
 - Where things stand is the board's, with `readiness` run now on each reviewed PR (one at a time, 30 s
-  in all, 5 s at a session's end). What wasn't read in time is told as of iStack's last look, from the
-  review's notes and the `merges` row, and `stale` says so. It is made without `agents.yaml` too.
+  in all, 5 s at a session's end). A kept report has a `format`; one of another is told again, not
+  read. What wasn't read in time is told as of iStack's last look, from the review's notes and the
+  `merges` row, and `stale` says so. It is made without `agents.yaml` too.
 - While reviews are paused, a PR that needs one waits for the user (`for: "resume"`).
 - All its text goes through `scrub`: nothing shaped like a secret, nor this Mac's home folder. What iStack
   or a run said also goes through `told`: no local path, raw gh error, or agent or model id. A failed

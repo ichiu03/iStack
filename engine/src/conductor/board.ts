@@ -24,6 +24,7 @@ import { ticketBrief } from "../review/markdown.ts";
 import { BLOCK, plain } from "../review/plain.ts";
 import { isAgain } from "./again.ts";
 import { agentChoices, isSentBack, prOf, waitingOn } from "./approval.ts";
+import { ticketDecisions } from "./decision-log.ts";
 import { againView, lastLookView, lastTry, plainReason } from "./last-try.ts";
 import type { AgentWork } from "./name-rows.ts";
 import { reviewWords } from "./review-words.ts";
@@ -195,6 +196,7 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
     ...againView(store, ticket, most),
     ...yesAgain(store, ticket),
     ...lastLookView(store, ticket),
+    ...ticketDecisions(store, ticket),
     ...(isSentBack(ticket) && { sent_back: true as const }),
     ...agentsOf(store, ticket),
   };
@@ -220,6 +222,7 @@ export async function readBoard(
   const reading = { store, input, reviews: reviews.state, most, now };
   const shown = all.filter((ticket) => ticket.state !== "merged" || last.has(ticket));
   const paused = reviews.state === "paused" && reviews.why;
+  const left = store.left().flatMap((one) => (one.repo === repo ? [one.number] : []));
   const tickets = await Promise.all(shown.map((ticket) => boardTicket(ticket, reading)));
   return {
     repo,
@@ -228,5 +231,6 @@ export async function readBoard(
     choices: agentChoices(input).map((one) => ({ ...one, name: modelName(one.id) })),
     reviews: { ...reviews, why: paused ? reviewWords(paused) : reviews.why },
     ...mainView(store, repo, now),
+    ...(left.length && { left_conversations: left }),
   };
 }

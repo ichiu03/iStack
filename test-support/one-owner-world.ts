@@ -11,8 +11,9 @@ import { Starts } from "../engine/src/conductor/starts.ts";
 import { loadPrices } from "../engine/src/ledger/prices.ts";
 import { KEY, storeAt } from "./cant-do-world.ts";
 import type { Act } from "./fake-resuming-claude.ts";
-import { FAKE_REPO, issue, world } from "./github-fake.ts";
-import { DOCS_TICKET, fakeRunGh, REGISTRY, type RunIssue, runWorld } from "./worker-fake.ts";
+import { FAKE_REPO } from "./github-fake.ts";
+import { ReviewGithub } from "./review-world.ts";
+import { REGISTRY, runWorld } from "./worker-fake.ts";
 
 const PRICES = join(import.meta.dirname, "..", ".istack", "prices.yaml");
 
@@ -42,9 +43,8 @@ export async function oneOwnerWorld(...plan: Act[]) {
   const own = `FAKE_PLAN='${file("plan.json")}' FAKE_CALLS='${file("calls.jsonl")}'`;
   const shim = `#!/bin/sh\n${own} exec '${process.execPath}' '${script}' "$@"\n`;
   await writeFile(join(w.bin, "claude"), shim, { mode: 0o755 });
-  const github = { issue: issue(7, DOCS_TICKET) as RunIssue };
-  const calls: string[][] = [];
-  const gh = fakeRunGh(() => world(github.issue), w.prsFile, calls);
+  const github = new ReviewGithub(w.origin, w.prsFile);
+  const { gh, calls } = github;
   const clock = { now: new Date(2026, 11, 21, 12) };
   const store = storeAt(file("conductor.db"));
   const { read, attempts } = store;
@@ -64,12 +64,14 @@ export async function oneOwnerWorld(...plan: Act[]) {
   const engine = newEngine();
   const input = () => routingInput(REGISTRY, file("settings"), engine.runner.agents);
   const sync = async () => store.syncTicket(await input(), gh, clock.now);
-  const git = (dir: string, ...args: string[]) =>
-    execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" }).trim();
+  const who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+  /** git in the checkout, as someone else. */
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-C", w.checkout, ...who, ...args], { encoding: "utf8" }).trim();
   await sync();
 
   return {
-    ...{ w, file, github, clock, read, sync, newEngine, ghCalls: calls },
+    ...{ w, file, github, clock, read, sync, newEngine, ghCalls: calls, git },
     ...{ runner: engine.runner, starts: engine.starts },
     /** The user's one press. */
     approve: async () => store.sayYes(await input(), clock.now, true),
@@ -95,6 +97,7 @@ export async function oneOwnerWorld(...plan: Act[]) {
         .map((line) => JSON.parse(line)),
     log: (attempt: number) => readFile(file(`runs/${KEY.repo}/issue-7-${attempt}.log`), "utf8"),
     shown: async () => store.ticketShown(await input(), clock.now),
+    board: async () => store.board(await input(), clock.now),
     ledger: () =>
       readFileSync(file("ledger.jsonl"), "utf8")
         .split("\n")
@@ -103,10 +106,9 @@ export async function oneOwnerWorld(...plan: Act[]) {
     /** Merges a change of `path` into the default branch on GitHub. */
     async merges(path: string, title: string) {
       await writeFile(join(w.checkout, path), "changed\n");
-      git(w.checkout, "add", ".");
-      const by = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
-      git(w.checkout, ...by, "commit", "-qm", title);
-      git(w.checkout, "push", "-q", "origin", "main");
+      git("add", ".");
+      git("commit", "-qm", title);
+      git("push", "-q", "origin", "main");
     },
     /** The ticket's kept conversations. */
     conversations: () => filesUnder(file("conversations"), []),
@@ -116,6 +118,13 @@ export async function oneOwnerWorld(...plan: Act[]) {
       await engine.starts.stop();
     },
   };
+}
+
+/** That world, with the user's one yes given. */
+export async function approvedWorld(...plan: Act[]) {
+  const w = await oneOwnerWorld(...plan);
+  await w.approve();
+  return w;
 }
 
 export type OneOwnerWorld = Awaited<ReturnType<typeof oneOwnerWorld>>;

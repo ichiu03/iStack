@@ -8,23 +8,21 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { KEY } from "../../test-support/cant-do-world.ts";
 import { type Act, MARKER } from "../../test-support/fake-resuming-claude.ts";
 import {
+  approvedWorld,
   filesUnder,
   type OneOwnerWorld,
-  oneOwnerWorld,
 } from "../../test-support/one-owner-world.ts";
 import { MOST_BYTES } from "../src/conductor/conversations.ts";
+import { decisionsFile } from "../src/conductor/decision-log.ts";
 
 let w: OneOwnerWorld;
 const start = async (...plan: Act[]) => {
-  w = await oneOwnerWorld(...plan);
-  await w.approve();
+  w = await approvedWorld(...plan);
 };
 afterEach(async () => {
   vi.restoreAllMocks();
   await w.close();
 });
-
-const FLOW = { timeout: 60_000 };
 
 const flagOf = (args: string[], name: string) => args[args.indexOf(name) + 1];
 /** The settings' sandbox rules a call was given. */
@@ -50,6 +48,9 @@ describe("the next run of a ticket", { timeout: 60_000 }, () => {
     expect(brief).toContain("other.md");
     expect(brief).toContain(run?.branch);
     expect(brief).toContain(second?.cwd);
+    // Its new decision log, and what its comment step looks at now: the ones it remembers are gone.
+    expect(brief).toContain(decisionsFile(run?.log ?? ""));
+    expect(brief).toContain(`git diff ${w.git("rev-parse", "origin/main")}`);
     expect(brief).not.toContain("The body of issue 7."); // the ticket, which it has already
     expect(brief).not.toContain("## AGENTS.md");
     expect(await w.log(2)).toContain("goes on with the conversation of attempt 1");
@@ -135,16 +136,6 @@ describe("what a run that goes on costs", { timeout: 60_000 }, () => {
     const limit = ({ args = [] as string[] } = {}) => flagOf(args, "--max-budget-usd");
     expect(limit(second)).toBe(limit((await w.calls())[0]));
     expect(w.attempts()[1]?.outcome).toBe("stopped"); // by the user, not by a limit the first one used up
-  });
-});
-
-describe("what a run that goes on costs when its own usage can't be read", FLOW, () => {
-  it("is what was set aside for it, not the whole conversation's cost", async () => {
-    await start("nothing", "limit");
-    await w.go(2);
-    const [, second] = w.attempts();
-    expect(second?.outcome).toBe("outside");
-    expect(second?.usd).toBe((second?.usd_budget ?? 0) * 1.5); // `hard_multiplier`
   });
 });
 

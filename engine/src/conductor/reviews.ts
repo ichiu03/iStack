@@ -24,7 +24,7 @@ import type { ReviewResult } from "../review/result.ts";
 import { readNames } from "../settings.ts";
 import { descendants, signal as signalAll } from "./claude-adapter.ts";
 import { startLimits } from "./dispatch.ts";
-import { prWaits } from "./pr-waits.ts";
+import { noteUpdate, prWaits } from "./pr-waits.ts";
 import { type Bill, failedReview, type Judged, judgeReview } from "./review-judge.ts";
 import type { Discard, NewReview, Review } from "./review-rows.ts";
 import { cantBeUndone } from "./risk.ts";
@@ -404,7 +404,7 @@ export class Reviews {
       store.transaction(() => {
         const now = store.routedTicket(ticket.repo, ticket.number);
         if (now?.state !== "in_review" || !last.result) return;
-        applyVerdict(store, now, { pr: last.pr, result: last.result }, context);
+        applyVerdict(store, now, { ...last, result: last.result }, context);
       }),
     );
   }
@@ -432,6 +432,16 @@ export class Reviews {
       return await prWaits(store, this.#gh, review, review.pr);
     } catch {
       return null;
+    } finally {
+      store.close();
+    }
+  }
+
+  /** Settles whose commit the PR's head is, before its verdict counts as a try of the agent's. */
+  async #noteUpdate(ticket: TicketKey, head: string): Promise<void> {
+    const store = openStore(this.#deps.runner.deps.storeFile);
+    try {
+      await noteUpdate(store, this.#gh, ticket, head);
     } finally {
       store.close();
     }
@@ -509,6 +519,7 @@ export class Reviews {
     const ci = green ? "green" : "red";
     const asked = green ? this.#toAsk(settings.adapter) : { reviewer: NONE, trial: false };
     if (!asked || this.#running.size >= settings.concurrency) return;
+    await this.#noteUpdate(watched.ticket, pr.headRefOid);
     const [owner, context, { names }] = await Promise.all([
       this.#deps.runner.owner(),
       this.#verdictContext(),
@@ -634,7 +645,7 @@ export class Reviews {
     if (!store.endReview(review, end)) return false;
     const ticket = store.routedTicket(review.repo, review.number);
     if (ticket?.state === "in_review") {
-      applyVerdict(store, ticket, { pr: review.pr, result }, { ...context, now });
+      applyVerdict(store, ticket, { ...review, result }, { ...context, now });
     }
     return true;
   }

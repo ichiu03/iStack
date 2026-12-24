@@ -1,6 +1,6 @@
 // The fake GitHub of the window's e2e tests as a command (windowGhBin): issues and runs' PRs from
-// worker-fake.ts, and what the done check reads of one PR from pr-fake.ts. Each is read from its
-// file on every call, so a test changes GitHub by rewriting that file.
+// worker-fake.ts, and what the done check and the merges read of one PR from pr-fake.ts. Each is read
+// from its file on every call, so a test changes GitHub by rewriting that file.
 // window-gh-cli.ts <world.json> <prs.json> <pr-world.json> <owner/name> <gh args>.
 import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
@@ -29,14 +29,22 @@ export async function windowGhBin(bin: string, files: GithubFiles, repo: string)
   await writeFile(join(bin, "gh"), `#!/bin/sh\nexec ${command} "$@"\n`, { mode: 0o755 });
 }
 
-/** The done check's own reads: the rest of GitHub's API, and a PR with the issues it closes. */
+/** What is read of the PR a finished ticket shows: its proof, what to see of it, and whose it is. */
+const PR_READS = [
+  "closingIssuesReferences",
+  "body,files",
+  "headRefOid,state,isCrossRepository,author",
+];
+
+/** The done check's own reads: the rest of GitHub's API, that PR, and whether it can merge. */
 const isProof = (args: string[]) =>
   (args[0] === "api" && args[1] !== "user") ||
   args[0] === "run" ||
-  args.some((arg) => arg.includes("closingIssuesReferences"));
+  args.some((arg) => arg.includes("mergeStateStatus") || PR_READS.some((one) => arg.endsWith(one)));
 
 async function answer(): Promise<string> {
   const [issues = "", prs = "", proof = "", repo = "", ...args] = process.argv.slice(2);
+  if (args.includes(".default_branch")) return "main\n";
   if (!isProof(args)) return answerGh(issues, prs, repo, args);
   return prFakeGh(() => JSON.parse(readFileSync(proof, "utf8")) as PrWorld)(args);
 }

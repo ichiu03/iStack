@@ -255,7 +255,7 @@ describe("a PR whose head moves", FLOW, () => {
     w.github.ci = "green";
     await w.review();
     expect(seen.map((input) => input.pr.head)).toEqual([old, head]);
-    expect(w.ticket().state).toBe("approved");
+    expect(w.ticket().state).toBe("awaiting_approval");
     expect(w.github.comments).toHaveLength(1);
     expect(comment()).not.toContain("**Stale:**");
   });
