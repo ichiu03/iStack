@@ -53,9 +53,31 @@ export async function secretInPr(gh: Gh, pr: number): Promise<string | null> {
   return findSecret(`${body}\n${diff}`);
 }
 
-/** The first secret-shaped thing in `text`, as what it is, or null. Binary is read as text. */
+/**
+ * What captured output can put inside a token without showing: colour codes (as they are, or
+ * escaped, as JSON and source write them), NUL bytes (text in UTF-16) and characters of no width.
+ * Those are here twice: as text, and as their UTF-8 bytes, since a blob is read a byte a character.
+ */
+const UNSEEN = new RegExp(
+  [
+    String.raw`(?:\x1b|\x9b|\\(?:u001[bB]|x1[bB]|0?33|e))\[[\d;:?]{0,32}[@-~]`,
+    String.raw`[\0\xad\u180e\u200b-\u200f\u2060-\u2064\ufeff]`,
+    String.raw`\xe2\x80[\x8b-\x8f]|\xe2\x81[\xa0-\xa4]|\xef\xbb\xbf|\xe1\xa0\x8e|\xc2\xad`,
+  ].join("|"),
+  "g",
+);
+
+const inPlainText = (text: string) => PATTERNS.find(([, pattern]) => pattern.test(text))?.[0];
+
+/**
+ * The first secret-shaped thing in `text`, as what it is, or null, with what doesn't show (UNSEEN)
+ * and without it. Binary is read as text. A token encoded or split on purpose isn't found.
+ */
 export function findSecret(text: string): string | null {
-  return PATTERNS.find(([, pattern]) => pattern.test(text))?.[0] ?? null;
+  const found = inPlainText(text);
+  if (found) return found;
+  const shown = text.replace(UNSEEN, "");
+  return (shown.length < text.length && inPlainText(shown)) || null;
 }
 
 /**

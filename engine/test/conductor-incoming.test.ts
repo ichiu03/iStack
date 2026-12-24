@@ -9,6 +9,7 @@ import {
   type RunClone,
   runClone,
 } from "../../test-support/run-clone.ts";
+import { checkPaths } from "../src/conductor/commit-paths.ts";
 import { checkIncoming, harvest } from "../src/conductor/isolation.ts";
 import { findSecret } from "../src/conductor/secrets.ts";
 
@@ -41,6 +42,7 @@ describe("a run's commits, on the user's Mac too", () => {
         ["a.md", "one\n"],
       ],
     ],
+    ["writes it another way", [[".GitHub/workflows/x.yml", "on: push\n"]]],
     ["changes an action", [[".github/actions/x/action.yml", "name: x\n"]]],
   ] as [string, [string, string | null][]][])(
     "are refused in plain words when one of them %s",
@@ -65,6 +67,37 @@ describe("a run's commits, on the user's Mac too", () => {
     GIT_HEAVY,
   );
 
+  /** A commit of a folder of ten links to a folder of ten links, and so on, `levels` deep. */
+  function nested(levels: number): void {
+    const { dir } = run.clone;
+    const file = gitGiven(dir, "x", "hash-object", "-w", "--stdin");
+    const ten = (what: string) => Array.from({ length: 10 }, (_, i) => `${what}\tf${i}\n`).join("");
+    let tree = gitGiven(dir, ten(`100644 blob ${file}`), "mktree");
+    for (let i = 1; i < levels; i += 1) tree = gitGiven(dir, ten(`040000 tree ${tree}`), "mktree");
+    const tip = gitIn(dir, "commit-tree", tree, "-p", "HEAD", "-m", "Many paths");
+    gitIn(dir, "update-ref", "HEAD", tip);
+  }
+
+  it(
+    "are refused before git lists them when a few folders come to a million paths",
+    async () => {
+      nested(6);
+      const from = performance.now();
+      await expect(checked()).rejects.toThrow("one of its commits changes too many paths");
+      expect(performance.now() - from).toBeLessThan(5000);
+    },
+    GIT_HEAVY,
+  );
+
+  it(
+    "pass with ten thousand",
+    async () => {
+      nested(4);
+      await expect(checked()).resolves.toBeUndefined();
+    },
+    GIT_HEAVY,
+  );
+
   it(
     "are refused when a secret is the name of an empty folder",
     async () => {
@@ -78,6 +111,38 @@ describe("a run's commits, on the user's Mac too", () => {
     },
     GIT_HEAVY,
   );
+});
+
+describe("the count of paths a commit changes", () => {
+  const id = (n: number) => n.toString(16).padStart(40, "0");
+  const entry = (mode: string, name: string, n: number) =>
+    `${mode} ${name}\0${Buffer.from(id(n), "hex").toString("latin1")}`;
+  /** Folders by id: 1 to 5 as `nested` makes them, with `more`. */
+  const store = (more: Record<string, string>): Record<string, string> => {
+    const level = (n: number) =>
+      Array.from({ length: 10 }, (_, i) => entry(n ? "40000" : "100644", `f${i}`, n)).join("");
+    const made = [1, 2, 3, 4, 5].map((n) => [id(n), level(n - 1)]);
+    return { ...Object.fromEntries(made), ...more };
+  };
+  const count = (trees: Record<string, string>, ...roots: number[]) =>
+    checkPaths(roots.map(id), async (ids) => ids.map((one) => trees[one] ?? ""));
+  const many = "one of its commits changes too many paths";
+
+  it("leaves out what was there and stays, however big", async () => {
+    const big = entry("40000", "big", 5);
+    const trees = store({ [id(20)]: big, [id(21)]: `${entry("100644", "a", 99)}${big}` });
+    await expect(count(trees, 20, 21)).resolves.toBeUndefined();
+    await expect(count(trees, 1, 21)).rejects.toThrow(many);
+    await expect(count(trees, 21, 1)).rejects.toThrow(many); // taken away: listed as well
+  });
+
+  it("is of names' length too, and of how deep folders go", async () => {
+    const long = Array.from({ length: 10 }, (_, i) => entry("40000", `${i}${"n".repeat(4000)}`, 3));
+    await expect(count(store({ [id(20)]: long.join("") }), 1, 20)).rejects.toThrow(many);
+    const deep = Array.from({ length: 300 }, (_, i) => [id(100 + i), entry("40000", "d", 101 + i)]);
+    const trees = store({ ...Object.fromEntries(deep), [id(400)]: "" });
+    await expect(count(trees, 1, 100)).rejects.toThrow("folders over 200 deep");
+  });
 });
 
 describe("the secret scan's view of captured output", () => {
@@ -95,6 +160,23 @@ describe("the secret scan's view of captured output", () => {
     expect(findSecret(written(url))).toBe("a password in a URL");
   });
 
+  it.each([
+    ["colours", `${colour}sk-\u001b[0m\u001b[K`],
+    ["escaped colours", "sk-\\u001b[1m"],
+    ["a character of no width", "sk-\u200b"],
+    ["a byte order mark", "sk-\ufeff"],
+  ])("finds a token with %s inside it, as text and as bytes", (_name, start) => {
+    const text = `login: ${start}${claude.slice(3)}`;
+    expect(findSecret(text)).toBe("an Anthropic API key");
+    const bytes = Buffer.from(text).toString("latin1"); // as a file's are read
+    expect(findSecret(bytes)).toBe("an Anthropic API key");
+  });
+
+  it("finds a token in UTF-16, whose every other byte is a NUL", () => {
+    const text = Buffer.from(`login: ${github}\n`, "utf16le").toString("latin1");
+    expect(findSecret(text)).toBe("a GitHub token");
+  });
+
   it("finds a token with a word run into it", () => {
     expect(findSecret(`TOKEN_${claude}`)).toBe("an Anthropic API key");
     expect(findSecret(`x${github}`)).toBe("a GitHub token");
@@ -107,7 +189,16 @@ describe("the secret scan's view of captured output", () => {
 
   it("stays quick on text of the shapes it looks behind", () => {
     const from = performance.now();
-    for (const text of ["[32m", "\\n", "[1;1;1;1;1", "sk-a ", "m"]) {
+    for (const text of [
+      "[32m",
+      "\\n",
+      "[1;1;1;1;1",
+      "sk-a ",
+      "m",
+      "\u001b[1;1;1",
+      "\u200b",
+      "\\u001b[",
+    ]) {
       expect(findSecret(text.repeat(2_000_000 / text.length))).toBeNull();
     }
     expect(performance.now() - from).toBeLessThan(5000);

@@ -9,6 +9,7 @@ import { chmod, lstat, mkdir, open, readFile, rm, writeFile } from "node:fs/prom
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import type { Attempt } from "../api.ts";
 import { claudeTemp, RUN_TEMP_DIRS, runTemp } from "./claude-worker.ts";
+import { checkPaths } from "./commit-paths.ts";
 import { findSecret, isSecretFile } from "./secrets.ts";
 
 /** Where the engine keeps its mirrors and its runs' clones, and where a repo's origin is. */
@@ -412,9 +413,24 @@ export async function checkIncoming(clone: Clone, tip: string, env: NodeJS.Proce
   if (bytes > PUSH_LIMITS.bytes)
     throw new Error(`its commits add ${bytes} bytes, over ${PUSH_LIMITS.bytes}`);
   if ((await g("rev-list", "--merges", range)).trim()) throw new Error("its branch has a merge");
+  await countPaths(clone.mirror, clone.base, tip, env); // first: what follows lists every path
   await refuseGithubFiles(clone.mirror, range, env);
   const secret = await scanObjects(clone.mirror, range, env);
   if (secret) throw new Error(`its commits hold what looks like a secret: ${secret}`);
+}
+
+/** Refuses commits that change more paths than git can be asked to list (checkPaths). */
+async function countPaths(mirror: string, base: string, tip: string, env: NodeJS.ProcessEnv) {
+  const g = (...args: string[]) => git(["-C", mirror, ...SAFE, ...args], hardened(env));
+  const start = await g("rev-parse", "--verify", `${base}^{tree}`);
+  // No merges and all from `base` (checkIncoming), so in this order each one's parent is before it.
+  const each = ["rev-list", "--reverse", "--topo-order", "--no-commit-header", "--format=%T"];
+  const trees = `${start}${await g(...each, `${base}..${tip}`)}`.split("\n").filter(Boolean);
+  await checkPaths(trees, async (ids) => {
+    const batch = ["-C", mirror, ...SAFE, "cat-file", "--batch"];
+    const out = await gitBytes(batch, hardened(env), 120_000, `${ids.join("\n")}\n`);
+    return Array.from(objects(out), ({ body }) => body);
+  });
 }
 
 /**
