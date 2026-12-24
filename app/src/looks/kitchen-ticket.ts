@@ -15,6 +15,7 @@ import { button, choices, icon, part } from "./kitchen-parts.ts";
 import { planPart } from "./plan-parts.ts";
 import { doneResults, SEE, seeBody } from "./see-parts.ts";
 import { tastePart } from "./taste-parts.ts";
+import { TESTS, testsPart } from "./tests-part.ts";
 
 export function drawTicket({ ticket, status }: View, act: Act): VNode {
   if (!ticket) {
@@ -63,7 +64,7 @@ export function drawTicket({ ticket, status }: View, act: Act): VNode {
 }
 
 function drawBody(ticket: TicketView, act: Act): Child[] {
-  const { title, goal, reasoning, done, text, because } = ticket;
+  const { title, goal, reasoning, done, tests, text, because } = ticket;
   return [
     h(
       "div",
@@ -87,6 +88,7 @@ function drawBody(ticket: TicketView, act: Act): Child[] {
     goal !== null && part("Goal", h("p", { "data-testid": IDS.goal, class: "k-goal" }, goal)),
     reasoning !== null && part("Reasoning", h("p", { "data-testid": IDS.reasoning }, reasoning)),
     done.length > 0 && part("Definition of done", h("ul", { class: "k-done" }, done.map(drawDone))),
+    tests && part(TESTS, testsPart(tests)),
     text !== null && h("p", { "data-testid": IDS.text, class: "k-text" }, text),
     decisionLine(ticket, act, "k-soft"),
     drawLatest(ticket, act),

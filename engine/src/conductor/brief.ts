@@ -7,6 +7,7 @@ import { BUILDER_RULES } from "../work-skills.ts";
 import { PLAN_PARTS } from "./agent-words.ts";
 import { prFiles, saidFiles } from "./claude-worker.ts";
 import { SAVED_TAG } from "./isolation.ts";
+import { testsRule } from "./named-tests.ts";
 import type { Fix, Picked, ReviewFix, SavedWork } from "./worker.ts";
 
 export interface BriefInput {
@@ -186,6 +187,7 @@ ${packages ? `- Packages: ${packages} \`pnpm install\` can't run in your sandbox
   one starting with \`cd\`, is denied. Use Read, Glob and Grep to look at files, not \`ls\` or
   \`cat\`.
 ${fix ? askForPush(fix.pr, pr.body) : askForPr(pr, number)}
+${testsRule(body)}
 - No AI attribution anywhere: no Co-Authored-By trailer, no "Generated with" line.
 - A small gap in the ticket, whose answer can be undone later: decide, and note it in the PR body.
 - If the ticket is wrong, impossible, or too unclear to build, don't guess. With the Write tool, say

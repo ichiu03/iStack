@@ -18,6 +18,7 @@ import { buttons, reasonOf, stand } from "./core-stand.ts";
 import { idOf, isFinished, type ProofRead, proofOf, type State } from "./core-state.ts";
 import { agentsOn, atWork } from "./core-tags.ts";
 import { tasteSection } from "./core-taste.ts";
+import { testsView } from "./named-tests.ts";
 import type { Card, DoneRow, Group, TicketView, View, WhyView } from "./view.ts";
 
 /** The categories in order, with their labels. */
@@ -130,7 +131,7 @@ function ticketView(ticket: BoardTicket, state: State, now: number): TicketView 
   return {
     ...{ id: idOf(ticket), number: `#${ticket.number}`, title: ticket.title },
     ...{ category: ticket.category, where: LABELS[ticket.category], goal, reasoning },
-    ...{ done: doneRows(ticket, state), text },
+    ...{ done: doneRows(ticket, state), ...testsView(ticket), text },
     ...{ plan: planSection(ticket, state), taste: tasteSection(ticket, state) },
     ...{ agents: agentsOn(ticket), finished: finished(ticket, state) },
     see: seeView(ticket, state),
