@@ -19,8 +19,8 @@ export const TYPES = [
 ];
 const CHOICES = { least: 2, most: 4 };
 
-const text = (maxLength: number): Schema => ({ type: "string", maxLength });
-const object = (
+export const text = (maxLength: number): Schema => ({ type: "string", maxLength });
+export const object = (
   properties: Record<string, Schema>,
   required = Object.keys(properties),
 ): Schema => ({ type: "object", properties, required, additionalProperties: false });
@@ -91,10 +91,15 @@ export function clean(raw: string, max: number, folders: string[], block = false
 }
 
 /** What `file-drafts.sh` takes off a title: quotes around the whole of it. */
-const unquoted = (title: string) => title.replace(/^"(.*)"$/, "$1").replace(/^'(.*)'$/, "$1");
+export const unquoted = (title: string) =>
+  title.replace(/^"(.*)"$/, "$1").replace(/^'(.*)'$/, "$1");
 
 /** What is wrong with a draft, or null. */
-function draftProblem({ title, body, type }: Draft, name: string, revises: boolean): string | null {
+export function draftProblem(
+  { title, body, type }: Draft,
+  name: string,
+  revises: boolean,
+): string | null {
   const secret = findSecret(`${title}\n${body}`);
   if (secret) return `${name} holds what looks like ${secret}: leave it out`;
   if (!title) return `${name} has no title`;

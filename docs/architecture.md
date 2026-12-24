@@ -93,6 +93,12 @@ process calls the engine.
 - `engine/src/calls/`: what calls with Alfred in Claude Code have saved, for the window. `calls.ts` (the
   two routes' work), `checkouts.ts` (which folders on this Mac), `record.ts` (one drafts folder, as
   shown), `answers.ts` (what the user typed), `files.ts` (safe reads). See "Calls" below.
+- `engine/src/problems/`: drafts made of what agents report. `problems.ts` (`Problems`: the watch, the
+  money, and what the user says to a draft), `gather.ts` (which reports get one), `same.ts` (which are one
+  problem), `write.ts` and `prompt.ts` (Alfred's run), `draft.ts` (his answer's checks, and the facts read
+  off a draft), `file.ts` (a yes), `request.ts` (a draft as a request of Alfred's, for his filing),
+  `rows.ts` (the `problem_drafts` table), `view.ts` and `for-call.ts` (as the window and the next call get
+  them). See "Problems become drafts" below.
 - `engine/src/ledger/`: the attempt ledger, a command-line tool (`pnpm ledger`). The engine
   server only reads it, to serve the report (`buildReport`) and its overall numbers (`results`). `ledger.ts` (row schema, append, read, fold), `claude-code.ts` (transcript reader
   behind `TranscriptReader`, one per agent), `prices.ts` (reads `.istack/prices.yaml`), `record.ts`
@@ -269,6 +275,9 @@ process calls the engine.
 - Calls on screen (`GET /calls`, `POST /calls/answer`): `engine/src/calls/`, the skill's
   `typed-answers.sh`, `app/src/window/core-call.ts`; the looks share `looks/call-parts.ts` and its layout
   in `app/static/base.css`.
+- Drafts from agents (`GET /drafts`, `POST /drafts/file|drop|retry|seen`): `engine/src/problems/`, the
+  skill's `agent-drafts.sh`, `app/src/window/core-problems.ts` in the card of `core-call.ts`; the looks
+  share `looks/problem-parts.ts`.
 - Test-change guard (Layer 5's anti-gaming hook): every PR event (labels and base edits included)
   runs `.github/workflows/test-guard-trigger.yml`, a `pull_request` workflow that does nothing.
   When it finishes, `.github/workflows/test-guard.yml` runs from the default branch on
@@ -807,7 +816,11 @@ even a line nothing reads now, like the `effort=` an older version saved.
   ticket is requeued, so its failures start again from zero).
 - `saved_work` and `spotted` (`kept-rows.ts`, made when missing), keyed by the attempt: whether the
   work of a run that handed in no PR is saved, why some of it isn't, and whether it is `further` than what the run started from; and the other problems a run
-  listed (`title`, `body`), for draft tickets. Nothing shows `spotted` yet.
+  listed (`title`, `body`), for draft tickets.
+- `problem_drafts` (`problems/rows.ts`, made when missing), one per problem a run reported, keyed by the
+  attempt and `n`, its place on the run's list (0: what is wrong with the ticket itself): the agent's
+  words, Alfred's draft, its `state`, whether the user has seen that a ticket covers it, how often iStack
+  closed while he wrote it, and the engine that is at it.
 - `bodies` (migration 5), one per ticket: its issue body's sha256 `hash` and `excerpt` as last
   synced, and the hash the user `approved`. Migration 6 adds `text` and `approved_text`, the bodies
   themselves, so a review judges by what was approved; a ticket approved before it has no text, and
@@ -1998,6 +2011,48 @@ never talks to it and can't tell whether one is on: it reads the drafts folders 
   no key says yes to a ticket.
 - **No yes here.** Filing is still one spoken yes per ticket, on the call; the window says so where a
   button would be.
+
+## Problems become drafts
+A run can report that its ticket is wrong, unclear or impossible, and list other problems it came across
+("Runs"). `Problems` looks at the store every second and has Alfred make a draft of each, for the user to
+file or drop. Drafts wait for ever, and nothing waits for them. A draft can't be edited: a change goes
+through Alfred on its ticket, or on GitHub once it is filed.
+- **Which.** What is wrong with a ticket gets a draft while that ticket waits for the user with the text
+  its agent read; the draft goes once the ticket moves on without it. A listed problem gets one once its
+  run has ended. The first 10 of a run's list are written by themselves; the rest show in the agent's words
+  until the user has Alfred write them.
+- **Once.** Two runs' problem in the very same words, title and text, is one draft, for no money. Of any
+  other Alfred judges (`same_as`), so two problems with one title stay two; words left out for a secret
+  match nothing. The draft shows what each agent said. One that he finds an open ticket covers gets no
+  draft: it shows as `known`, with the agent's words and the ticket's title, until the user has seen it, as
+  he may be wrong. Dropping one silences that problem in the same words, and one he judges the same.
+- **Money.** `DRAFT_LIMITS` is 5 minutes and $1 a draft, both answers together when the first fails the
+  checks; it is an `alfred_runs` row, so it counts toward the daily limit. At the limit nothing starts: the
+  agent's own words show as its own, with why. A failure that cost nothing (GitHub away) is tried again
+  after 5 minutes; one that cost something waits for the user's "Have Alfred try again". So does a draft
+  that iStack closed or died on three times (`MOST_CUTS`), as each of those may have cost.
+- **An agent's words are data.** They reach Alfred as JSON, and he has only read tools. His draft passes
+  what his chat's drafts pass (schema, secret shapes, the filing script's dry run), hidden comments and
+  invisible characters go, and so does any path of this Mac that the ticket didn't already name in public. A
+  section that sets a label may stand once and in no code block. What iStack itself will read off the draft
+  is computed from its text (`facts`) and shown over it: labels and what they were, what it waits for, what
+  can't be undone (`saysOneWay`, as for merging), which existing tests change. For a corrected ticket the
+  first fact names every heading, of any level, whose text changed, code blocks and comments included. A yes
+  names a hash of the whole draft.
+- **A yes.** A new ticket is filed by Alfred's own filing, and waits for its own yes to start. A corrected
+  one gets its text only if GitHub still has the text he read; then the yes approves exactly that text and
+  starts the ticket as Approve does. If GitHub then has other text or labels, the ticket waits for a yes to
+  that; if nothing can take it as it now reads, the draft says why (too big, no agent). Until then the
+  catch-up's pick for the ticket is that draft, not an answer of the user's own.
+- **Once, whatever dies.** Each step is claimed in one transaction by an engine that can be checked for
+  life, so two engines never do one step twice. A draft whose engine died is written again (its money may be
+  spent again; the draft is one row). Filing carries a mark in the issue, so a yes that
+  was cut short finds what it had filed.
+- **On screen** they stand in the card of what the calls saved, which is called "From your agents" without
+  a call, and the ticket's page has a button there. A draft that changed in the last second takes no yes.
+- **On a call.** The engine writes them to `agent-drafts.md` beside the settings file, so the skill's
+  `agent-drafts.sh` prints them with iStack closed. What the user says to one goes through the engine's
+  routes, so it is done in one place.
 
 ## Invariants and boundaries
 - The engine's one write in the user's own copy of the repo is a call's `answers.md` (Calls).
