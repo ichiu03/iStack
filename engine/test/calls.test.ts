@@ -230,6 +230,16 @@ describe("an answer typed in the window", () => {
     expect(idsIn(await call.typedAnswers())).toHaveLength(1);
   });
 
+  it("reaches the call whatever line breaks are in it", async () => {
+    await opened();
+    const [intake] = (await one.look()).intakes;
+    const body = { intake: intake?.id, job: "Dark\u2029theme", question: "Which\u2028ones?" };
+    await one.answer({ ...body, answer: "Two\u2028lines\r\nand\ra third" });
+    const waits = [{ question: "Which ones?", answer: "Two\nlines\nand\na third" }];
+    expect((await one.look()).intakes[0]?.answered).toEqual(waits);
+    expect(await call.typedAnswers()).toContain("> Two\n> lines\n> and\n> a third\n");
+  });
+
   it.each([
     ["nothing", { answer: " \n" }, 400],
     ["too much", { answer: "x".repeat(2_001) }, 400],

@@ -95,13 +95,13 @@ export async function readCalls(deps: CallsDeps): Promise<CallsView> {
 function line(body: Record<string, unknown>, field: "job" | "question"): string {
   const text = body[field];
   if (typeof text !== "string") throw new Refusal(400, `${field} must be text`);
-  return plain(text, 1_000);
+  return plain(text.replace(/\s+/g, " "), 1_000);
 }
 
 function answerIn({ answer }: Record<string, unknown>): string {
   const text =
     typeof answer === "string"
-      ? plain(answer.replace(/\r\n?/g, "\n"), Number.POSITIVE_INFINITY, true).trim()
+      ? plain(answer.replace(/\r\n?|[\u2028\u2029]/g, "\n"), Number.POSITIVE_INFINITY, true).trim()
       : "";
   if (!text) throw new Refusal(400, "there is no answer in that");
   if (text.length > CALL_ANSWER_LENGTH)
