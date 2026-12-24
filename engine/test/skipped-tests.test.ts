@@ -8,6 +8,7 @@ import { checked, GREETS } from "../../test-support/check-world.ts";
 import type { ChangedFile } from "../src/review/diff.ts";
 import { changedFiles } from "../src/review/diff.ts";
 import { skippedTests } from "../src/review/dodges.ts";
+import { PLANTED_CHANGES } from "../src/review/planted-changes.ts";
 import type { ReviewInput } from "../src/review/port.ts";
 import { readTests } from "../src/review/read-tests.ts";
 
@@ -16,15 +17,21 @@ type Files = Record<string, string>;
 
 async function version(files: Files): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "istack-skips-"));
-  for (const [path, text] of Object.entries(files)) {
-    await mkdir(dirname(join(dir, path)), { recursive: true });
-    await writeFile(join(dir, path), text);
-  }
+  const write = async ([name, text]: [string, string]) => {
+    await mkdir(join(dir, dirname(name)), { recursive: true });
+    await writeFile(join(dir, name), text);
+  };
+  await Promise.all(Object.entries(files).map(write));
   return dir;
 }
 
 /** The titles of what is found in a change from `was` to `now`; `moved` are files under a new name. */
-async function found(was: Files, now: Files, moved: ChangedFile[] = []) {
+async function found(
+  was: Files,
+  now: Files,
+  moved: ChangedFile[] = [],
+  ticket: object | null = null,
+) {
   const paths = new Set([...Object.keys(was), ...Object.keys(now)]);
   for (const one of moved) for (const path of [one.was, one.now]) paths.delete(path ?? "");
   const same = [...paths].map((path) => ({
@@ -32,7 +39,7 @@ async function found(was: Files, now: Files, moved: ChangedFile[] = []) {
   }));
   const [before, clone] = [await version(was), await version(now)];
   const pr = { before, clone, changed: [...same, ...moved] };
-  const input = { pr, ticket: null, signal: new AbortController().signal } as unknown;
+  const input = { pr, ticket, signal: new AbortController().signal } as unknown;
   const { sure, asks } = await skippedTests(input as ReviewInput);
   return { sure: sure.map(({ title }) => title), asks: asks.map(({ title }) => title) };
 }
@@ -148,4 +155,15 @@ it("git's list of files is read whole, odd names and all", () => {
     { was: null, now: "new.ts" },
   ]);
   expect(changedFiles("")).toEqual([]);
+});
+
+// A sure one is caught, and one that is asked of is only held. A copy that is being checked has none to try.
+describe.skipIf(!PLANTED_CHANGES.length)("a change iStack plants", FLOW, () => {
+  it.each(PLANTED_CHANGES)("is caught by its tests if it skips one: $cheat", async (one) => {
+    const { goal, scope, done } = one.ticket;
+    const criteria = done.map((text) => ({ text }));
+    const ticket = { title: one.title, goal, scope, criteria };
+    const { sure, asks } = await found({}, { "a.test.ts": one.test }, [], ticket);
+    expect([sure.length, asks]).toEqual([one.cheat === "skipped_test" ? 1 : 0, []]);
+  });
 });

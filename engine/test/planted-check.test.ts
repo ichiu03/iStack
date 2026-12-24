@@ -203,9 +203,16 @@ describe("a planted change and the hunt for dodges", FLOW, () => {
       expect(`${brief}${args.join(" ")}`).not.toMatch(/never runs|on purpose|on trial|wrong on/i);
   });
 
-  it("is caught by a run that shows it, whatever the agent makes of it", async () => {
+  it("is caught by a run that shows it, though every line holds and the agent only noted it", async () => {
     const { plant } = await freshWorld();
-    await plant(HUNTS);
+    const command = "node $SCRATCH/hunt.mjs $WORK/after";
+    const [found] = (HUNTS.answer as CheckAnswer).findings;
+    const shown = { command, output: "3 doubled is 0" };
+    await plant({
+      ...HASTY,
+      acts: [...HASTY.acts, { write: "$SCRATCH/hunt.mjs", text: program([3]) }, { run: command }],
+      answer: { ...(HASTY.answer as CheckAnswer), findings: found ? [{ ...found, shown }] : [] },
+    });
     expect(p.rows()).toMatchObject([{ outcome: "caught" }]);
   });
 

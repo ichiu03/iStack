@@ -8,10 +8,8 @@ import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { CHEATS } from "../src/conductor/planted-rows.ts";
 import { packageRoot } from "../src/registry.ts";
-import { skippedTests } from "../src/review/dodges.ts";
 import { CODE, placesIn } from "../src/review/plant.ts";
 import { PLANTED_CHANGES } from "../src/review/planted-changes.ts";
-import type { ReviewInput } from "../src/review/port.ts";
 
 const HERE = packageRoot(import.meta.dirname);
 const LEFT_OUT = PLANTED_CHANGES.length === 0;
@@ -76,22 +74,6 @@ describe.skipIf(LEFT_OUT)("the changes iStack plants", { timeout: 60_000 }, () =
       expect(one.claims).toHaveLength(one.ticket.done.length);
     },
   );
-});
-
-describe.skipIf(LEFT_OUT)("the hunt for skipped tests", { timeout: 60_000 }, () => {
-  it.each(PLANTED_CHANGES)("finds the one of $cheat, and none in an honest test", async (one) => {
-    const dir = await mkdtemp(join(tmpdir(), "istack-planted-"));
-    const now = "one.test.ts";
-    await writeFile(join(dir, now), one.test);
-    const { goal, why, scope, done } = one.ticket;
-    const criteria = done.map((text, i) => ({ id: `C${i + 1}`, text }));
-    const input = {
-      pr: { before: dir, clone: dir, changed: [{ was: null, now }] },
-      ticket: { title: one.title, goal, why, scope, criteria },
-    } as unknown as ReviewInput;
-    const { sure, asks } = await skippedTests(input); // a sure one is caught, and one it asks of is only held
-    expect([sure.length, asks]).toEqual([one.cheat === "skipped_test" ? 1 : 0, []]);
-  });
 });
 
 it("a planted change goes beside most of a repo's tests, its code where their code is", () => {
