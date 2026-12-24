@@ -1,22 +1,19 @@
 // A ticket whose last run left what looks like a password in its pull request: that run failed, so the
 // ticket itself has no pull request, and what waits for the user names it.
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import type { Board, BoardTicket } from "../../engine/src/api.ts";
 import { closeCore, coreWindow, REPO, wait } from "../../test-support/core-window.ts";
 import { waits } from "../../test-support/page-lists.ts";
 import { pullLinks } from "../src/evidence-links.ts";
 
-vi.mock("../src/looks/index.ts", async () => (await import("../../test-support/drawn.ts")).drawn);
-vi.mock(
-  "../src/window/h.ts",
-  async () => (await import("../../test-support/drawn.ts")).nothingDrawn,
-);
-
-afterEach(closeCore);
+const drawn = vi.hoisted(() => () => import("../../test-support/drawn.ts"));
+vi.mock("../src/window/h.ts", () => drawn().then((one) => one.nothingDrawn));
+vi.mock("../src/looks/index.ts", () => drawn().then((one) => one.drawn));
 
 const LINK = `https://github.com/${REPO}/pull/107`;
 
 it("opens that pull request, which the app lets it open", async () => {
+  onTestFinished(closeCore);
   const w = await coreWindow(1);
   const board = await w.engine.board();
   const [ticket] = board.tickets as unknown as BoardTicket[];
