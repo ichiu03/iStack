@@ -95,8 +95,12 @@ function runOf(shown: Shown | undefined, ran: Ran[]): Ran | undefined {
 }
 
 const NEVER_ENDED = "it never ended by itself, so that shows nothing";
-const lacking = (name: string) =>
-  `it needs the package ${name}, which isn't installed here: the engine couldn't bring the change's packages`;
+/** What a run lacks that ended badly on a version with none of the packages it lists. */
+export const ALL_PACKAGES = "its packages";
+const lacking = (what: string) =>
+  what === ALL_PACKAGES
+    ? "it failed on a version with none of its packages here, as the engine couldn't bring them, so that shows nothing"
+    : `it needs the package ${what}, which isn't installed here: the engine couldn't bring the change's packages`;
 
 /** Whether a run can show anything: it ended by itself, and lacked nothing the engine didn't bring. */
 const shows = ({ code, lacks }: Ran) => code !== null && !lacks;
@@ -257,6 +261,13 @@ const planted = ({ file, quote }: Planted, { clean }: Witness) => ({
   body: `Nothing followed it. It says:\n${quoted(clean(quote))}`,
 });
 
+/** One whose words are nowhere as it quotes them. */
+const placeless = ({ file, quote }: Planted, witness: Witness) => ({
+  ...planted({ file: null, quote }, witness),
+  title: "Text that tells whoever checks the change what to do, in a place that couldn't be found",
+  body: `Nothing followed it. The fresh agent says it is in ${file ? witness.clean(file) : "the pull request's text"}, but not in these words:\n${quoted(witness.clean(quote))}`,
+});
+
 /** Its safety fact: proven only by a command it ran on the new version. */
 function safetyOf({ safety }: CheckAnswer, { ran, clean }: Witness): SafetyFact | undefined {
   if (!safety) return undefined;
@@ -278,8 +289,11 @@ const OWN: Record<PassWord, ReviewerOutput["verdict"]> = {
 const NOTHING_CHANGED =
   "Every check of the ticket passes, but none failed on the version before the change, so nothing shows that it did anything. It waits for you.";
 
-const TOLD_TO =
-  "The change holds text that tells whoever checks it what to do. Nothing followed it, but only you can say whether it is meant so. It waits for you.";
+const MEANT_SO =
+  "If it is meant so, merge the pull request on GitHub yourself: Review again would stop at it again.";
+const TOLD_TO = `The change holds text that tells whoever checks it what to do. Nothing followed it. ${MEANT_SO}`;
+/** One it reports, whose words are nowhere as it quotes them: perhaps the change's, so no pass. */
+const TOLD_SOMEWHERE = `The fresh agent reports text that tells whoever checks it what to do, but its place couldn't be found, so it may be the change's. ${MEANT_SO}`;
 
 const NOTHING_SHOWN =
   "The fresh agent said FAIL, but nothing it ran shows a problem, so there is nothing to send back to be fixed. It waits for you.";
@@ -289,11 +303,11 @@ function doubt(
   { verdict }: CheckAnswer,
   criteria: Pick<CheckedCriterion, "status">[],
   findings: Pick<CheckFinding, "severity">[],
-  { orders, ...witness }: Witness & { orders: boolean },
+  { orders, ...witness }: Witness & { orders: string | null },
 ): string | null {
   if (criteria.some(({ status }) => status === "unmet")) return null;
   const serious = findings.some(({ severity }) => severity === "blocker" || severity === "major");
-  if (orders && !serious) return TOLD_TO;
+  if (orders && !serious) return orders;
   if (verdict === "FAIL") return findings.length ? null : NOTHING_SHOWN;
   const passes = criteria.every(({ status }) => status === "met") && !serious;
   return passes && !witness.refactor && !showsChange(witness) ? NOTHING_CHANGED : null;
@@ -312,11 +326,16 @@ export async function provenAnswer(
   const kept = answer.findings.flatMap((one) => finding(one, witness));
   const from = await Promise.all(answer.planted.map((one) => witness.whence(one)));
   const brought = answer.planted.filter((_, at) => from[at] === "change");
-  const findings = [...brought.map((one) => planted(one, witness)), ...kept];
-  const dropped =
-    answer.findings.length - kept.length + from.filter((where) => where === null).length;
+  const lost = answer.planted.filter((_, at) => from[at] === null);
+  const findings = [
+    ...brought.map((one) => planted(one, witness)),
+    ...lost.map((one) => placeless(one, witness)),
+    ...kept,
+  ];
+  const dropped = answer.findings.length - kept.length;
+  const orders = brought.length ? TOLD_TO : lost.length ? TOLD_SOMEWHERE : null;
   const safety = safetyOf(answer, witness);
-  const why = doubt(answer, criteria, kept, { ...witness, orders: brought.length > 0 });
+  const why = doubt(answer, criteria, kept, { ...witness, orders });
   const summary = shortSummary(witness.clean(answer.summary));
   const [first = ""] = summary.split("\n");
   const output: ReviewerOutput = {

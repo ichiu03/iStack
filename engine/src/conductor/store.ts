@@ -25,6 +25,7 @@ import { KEPT_TABLES, type KeptStore, keptStore } from "./kept-rows.ts";
 import { MERGES_TABLE, type MergeStore, mergeStore } from "./merge-rows.ts";
 import { NAMES_TABLE, type NameStore, nameStore } from "./name-rows.ts";
 import { ONE_WAYS_TABLE, type OneWayStore, oneWayStore } from "./one-way-rows.ts";
+import { PLAN_TABLES, type PlanStore, planStore } from "./plan-rows.ts";
 import { PLANTED_TABLE, type PlantStore, plantStore } from "./planted-rows.ts";
 import {
   CI_TABLE,
@@ -35,6 +36,7 @@ import {
 } from "./review-rows.ts";
 import { SENT_BACK_TABLE, type SentBackStore, sentBackStore } from "./sent-back-rows.ts";
 import { STARTS_TABLE, type StartStore, startStore } from "./start-rows.ts";
+import { SINCE_PICK, TASTE_TABLES, type TasteStore, tasteStore } from "./taste-rows.ts";
 import { AWAITED_TABLE, type WaitStore, waitStore } from "./wait-rows.ts";
 
 /** Where a ticket may go next. Drawn, with when each move happens, in docs/architecture.md. */
@@ -270,6 +272,8 @@ export interface TicketStore
     ProblemStore,
     AgainStore,
     PlantStore,
+    PlanStore,
+    TasteStore,
     CloudStore {
   /** Every ticket, by repo, then number. */
   tickets(): Ticket[];
@@ -314,7 +318,7 @@ export interface TicketStore
   spentSince(since: string, hard?: number): number;
   /** The part of `spentSince` that isn't spent: only set aside for what still runs. */
   heldSince(since: string, hard?: number): number;
-  /** The ticket's failed attempts since it was last requeued. */
+  /** The ticket's failed attempts since it was last requeued, or changed to the user's pick (SINCE_PICK). */
   failedAttempts(repo: string, number: number): number;
   /**
    * Its failed tries since then, of which `max_failed_attempts` are the most: those, and the runs whose
@@ -323,6 +327,8 @@ export interface TicketStore
   failedTries(repo: string, number: number): number;
   /** The runs `failedAttempts` counts, oldest first. */
   failedRuns(repo: string, number: number): Attempt[];
+  /** Stops counting one run that failed, which was no try at its ticket's work. */
+  forgetFailure(at: AttemptKey): void;
   /** Stops counting the ticket's failures and reviews so far: the user requeued it. */
   forgetFailures(repo: string, number: number): void;
   /** Keeps the issue's body as GitHub has it now. */
@@ -419,6 +425,8 @@ function connect(file: string): DatabaseSync {
     db.exec(KEPT_TABLES);
     db.exec(ONE_WAYS_TABLE);
     db.exec(AGAIN_TABLES);
+    db.exec(PLAN_TABLES);
+    db.exec(TASTE_TABLES);
     db.exec(PROBLEM_TABLE);
     db.exec(CLOUD_TABLES);
     db.exec(PLANTED_TABLE);
@@ -488,9 +496,11 @@ export function openStore(file: string): TicketStore {
   const daySince = (since: string, hard = 1) =>
     day.get({ since, hard }) as { spent: number; held: number };
   const failed = db.prepare(
-    `SELECT * FROM attempts ${key} AND counted = 1 AND ${FAILED} ORDER BY attempt`,
+    `SELECT * FROM attempts ${key} AND counted = 1 AND ${FAILED} AND ${SINCE_PICK}
+      ORDER BY attempt`,
   );
   const forget = db.prepare(`UPDATE attempts SET counted = 0 ${key}`);
+  const forgetOne = db.prepare(`UPDATE attempts SET counted = 0 ${attemptKey}`);
   const putBody = db.prepare(
     `INSERT INTO bodies (repo, number, hash, excerpt, text) VALUES (:repo, :number, :hash, :excerpt,
       :body) ON CONFLICT (repo, number) DO UPDATE SET hash = excluded.hash,
@@ -508,6 +518,7 @@ export function openStore(file: string): TicketStore {
   const starts = startStore(db);
   const catchUps = catchUpStore(db);
   const agains = againStore(db);
+  const tastes = tasteStore(db);
   /** An attempts row as an Attempt: without its `counted` flag. */
   const asAttempts = (rows: unknown[]) =>
     rows.map((row) => {
@@ -547,6 +558,8 @@ export function openStore(file: string): TicketStore {
     ...keptStore(db),
     ...problemStore(db),
     ...agains,
+    ...planStore(db),
+    ...tastes,
     ...cloudStore(db),
     ...plantStore(db),
     tickets: () => all.all() as unknown as Ticket[],
@@ -567,7 +580,10 @@ export function openStore(file: string): TicketStore {
       starts.dropStart({ repo, number });
       reviews.setCiResult({ repo, number }, null);
       if (to !== "running") agains.dropLastLook({ repo, number });
-      if (USERS.includes(to)) agains.dropYes({ repo, number });
+      if (USERS.includes(to)) {
+        agains.dropYes({ repo, number });
+        tastes.missTastes({ repo, number }, null);
+      }
       const at = now.toISOString();
       catchUps.noteMove({ repo, number, state: to, at });
       move.run({ repo, number, to, now: at });
@@ -602,6 +618,7 @@ export function openStore(file: string): TicketStore {
       return spent + held;
     },
     heldSince: (since, hard) => daySince(since, hard).held,
+    forgetFailure: (at) => forgetOne.run({ ...keyOf(at) }),
     failedAttempts: (repo, number) => failed.all({ repo, number }).length,
     failedTries(repo, number) {
       const runs = [

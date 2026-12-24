@@ -41,6 +41,9 @@ const bridge: IstackBridge = {
   reassign: (key, agent, model) =>
     invoke("conductor:decide", "conductorReassign", key, { agent, model }),
   setTicketEffort: (key, effort) => invoke("conductor:decide", "conductorEffort", key, { effort }),
+  changePlan: (key, version, text) =>
+    invoke("conductor:decide", "conductorPlanChange", key, { version, text }),
+  pickTaste: (key, pick) => invoke("conductor:decide", "conductorTaste", key, pick),
   sendBack: (key) => invoke("conductor:decide", "conductorSendBack", key),
   requeue: (key, undo) =>
     invoke("conductor:decide", "conductorRequeue", key, undo ? { undo: true } : {}),

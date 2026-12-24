@@ -517,3 +517,38 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
   of a kind, or ten of them; typing over an agent's draft was cut, since Alfred can change it.
 - 2026-12-24: The new-tests check hung on #127 because it broke that change's clean-up code on purpose, which
   then killed GitHub's own runner. Its runs get a process space of their own with 8.4.
+- 2026-12-24: In: agents' problems become drafts (#140: 4.8), tickets on GitHub's machines (#138: 2.1 to 2.5, still
+  behind a setting that is off, and needing `pnpm cloud-key` from you), corrections become checks (#139: 9.4) and
+  the one page with four parts (#144: 9.1). Their reviewers' smaller findings are being fixed in follow-ups.
+- 2026-12-24: In review or being fixed: what always asks you (#145: 8.7), plan first and questions of taste (#142: 5.4,
+  5.5), undoing a broken merge (#141: 8.3), loosened checks (#143: 8.4), the fresh agent (#135: 6.2, 6.3) and
+  clean-up (5.6, 9.5). Started: autopilot with overnight (8.6, 9.3) and the check against the latest code (8.2).
+- 2026-12-24: Decided without you: every changed or removed line of an existing check is shown to you before and after
+  instead of iStack guessing whether it got looser, and your label is the one sign-off (8.4). Picking another
+  answer to a question of taste needs no new plan, whatever the risk. A plan's $3 and 15 minutes are the hard stop.
+  A merge that was repaired since is never undone. A clash with what has merged is settled by the ticket's own agent.
+- 2026-12-24: Deleting is rename first, then delete, by one shared function (5.6, 9.5, and the fresh agent's rooms).
+- 2026-12-24: iStack's tests never removed their temp folders: about 20,700 from this night filled the Mac to 7.3 GB
+  free. Removed; a fix that gives each test run one folder, removed at its end, is being built.
+- 2026-12-24: In: what always asks you (#145: 8.7). A third attack on the fresh agent (#135): the room held on a Mac, but
+  files the old version's run left behind could earn a do-nothing change a pass. Being fixed, with four smaller
+  points. Started on top of it: hidden checks (7.2), the hunt for dodges (7.3) and proof for each line (6.5).
+- 2026-12-24: A merge is undone only when main has failed on every commit since it (#141), read and right.
+- 2026-12-24: Decided without you: text in a change that gives its checker orders is reported and waits for you, instead
+  of failing the ticket. One review at a time on the Mac, since each now installs and may build.
+- 2026-12-24: Plan first and questions of taste (#142: 5.4, 5.5) go in once CI passes. **To fix before #130 leaves draft:** with
+  cloud running on (it is off), a run that falls back to the Mac can build a high-risk fix without a yes, or leave
+  a ticket "running" for good; and a fix whose risk GitHub couldn't tell starts without a plan. Seven smaller points
+  go with them in a follow-up branch.
+- 2026-12-24: In: plan first and questions of taste (#142: 5.4, 5.5). Their fixes, and those of corrections (9.4), what always
+  asks (8.7), what Alfred writes down (4.4) and the tests' temp folders, are in #147, in review.
+- 2026-12-24: New: a pull request that clashes with newer work is settled by its own agent (#146). Two attackers got half-settled
+  files past it and found that an old password-like text on main blocks it; being fixed.
+- 2026-12-24: Started: the group for risky tickets (7.5), planted fake passes (7.4) and the verification skill (6.7), the
+  real app in an agent's run with the builder's proof and bugs shown first (0.5, 6.1, 6.4), and rough versions
+  (4.7). Left to start: 8.1, once 8.2 and the fresh agent are in. 0.2, 3.7 and 0.4's
+  second machine need you.
+- 2026-12-24: In: what Alfred writes down (4.4), the fixes of #142 that had to come before #130 leaves draft, those of
+  corrections and what always asks, and one temp folder per test run (#147). 40 of 63 pieces are in.
+- 2026-12-24: The fresh agent's fourth look (#135) found one more false pass: both versions shared the folder a check runs
+  in. Being fixed. The redesign of loosened and switched-off checks (#143) is with two attackers.

@@ -98,6 +98,7 @@ export function fitBar(): void {
 
 /** Refits the bar as the keyboard comes and goes, and once a press has had its click. */
 function watchBar(): void {
+  let at = [0, 0];
   const released = () =>
     setTimeout(() => {
       pressing = false;
@@ -105,17 +106,26 @@ function watchBar(): void {
     });
   document.addEventListener("focusin", fitBar);
   document.addEventListener("focusout", ({ relatedTarget }) => relatedTarget || fitBar());
+  const held = ({ clientX, clientY }: PointerEvent) => {
+    at = [clientX, clientY];
+  };
   document.addEventListener(
     "pointerdown",
-    () => {
+    (event) => {
       pressing = true;
+      held(event);
     },
     true,
   );
   document.addEventListener("pointerup", released, true);
   document.addEventListener("pointercancel", released, true);
-  // A menu or another window may take the release.
-  document.addEventListener("pointermove", ({ buttons }) => pressing && !buttons && released());
+  // A menu or another window may take the release. A move that goes nowhere from where the button was last
+  // held is the browser's own: it sends one, with no button in it, when what is under a held pointer shifts.
+  document.addEventListener("pointermove", (event) => {
+    const { buttons, clientX, clientY } = event;
+    if (buttons) return held(event);
+    if (pressing && (clientX !== at[0] || clientY !== at[1])) released();
+  });
 }
 
 export function keepFocus(): Focus {

@@ -1,7 +1,14 @@
 // The window's core: it asks the engine, keeps what the user is in the middle of, and draws the
 // chosen look. Every change goes through the engine, and the board it answers next is what shows,
 // so a refused change shows the ticket as it really is. See view.ts for what a look gets.
-import type { Board, BoardTicket, Look, TryState, Voice } from "../../../engine/src/api.ts";
+import type {
+  Board,
+  BoardTicket,
+  Look,
+  TasteAnswer,
+  TryState,
+  Voice,
+} from "../../../engine/src/api.ts";
 import type { IstackBridge } from "../bridge.ts";
 import { looks } from "../looks/index.ts";
 import { alfredPart } from "./alfred.ts";
@@ -22,6 +29,7 @@ import {
 } from "./core-focus.ts";
 import { plainLog } from "./core-names.ts";
 import { listed, ordered, selectedTicket, takeOrder } from "./core-order.ts";
+import { planPart, planUndone } from "./core-plan.ts";
 import { missCards, missOf } from "./core-planted.ts";
 import { problemsPart } from "./core-problems.ts";
 import { reportPart } from "./core-report.ts";
@@ -41,6 +49,7 @@ import {
   whyNot,
 } from "./core-state.ts";
 import { namesPart } from "./core-tags.ts";
+import { tastePart } from "./core-taste.ts";
 import { buildView, noticeOf } from "./core-view.ts";
 import { render } from "./h.ts";
 import {
@@ -469,12 +478,15 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       state.sentBack = { id: idOf(ticket), until: Date.now() + SENT_BACK_MS };
       askChange(ticket);
     },
+    keep: (ticket) => write(ticket, "keep", () => bridge.sendBack(ticket)),
     change: askChange,
     async undo(ticket) {
       if (state.last === idOf(ticket)) state.last = null;
       if (state.panel === "alfred") showPanel(null); // it was asking what to change
-      if (ticket.state === "approved") await write(ticket, "undo", () => bridge.unapprove(ticket));
-      else await tryAgain(ticket);
+      if (ticket.state !== "approved") return tryAgain(ticket);
+      const undone = await write(ticket, "undo", () => bridge.unapprove(ticket));
+      if (undone) planUndone(ticket, state);
+      draw();
     },
     run: (ticket) => write(ticket, "start", () => bridge.dispatch(ticket)),
     stop: (ticket) => write(ticket, "stop", () => bridge.stop(ticket)),
@@ -502,7 +514,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   function doAction(action: TicketAction): void {
     const ticket = selectedTicket(state);
     if (!ticket || state.busy.has(idOf(ticket)) || !offers(ticket, action)) return;
-    const decides = action === "approve" || action === "sendBack";
+    const decides = ["approve", "sendBack", "keep"].includes(action);
     if (decides && Date.now() - swapped < UNREAD_MS) return;
     turnedTo(idOf(ticket));
     actions[action](ticket);
@@ -691,6 +703,30 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     save: (list, keep) => save(() => bridge.setNames(list), keep, "namesError"),
   });
 
+  const plan = planPart({
+    ...{ state, changed: draw, ticket: () => selectedTicket(state) },
+    ask: (ticket, version, text) => {
+      turnedTo(idOf(ticket));
+      return write(ticket, "change the plan of", () => bridge.changePlan(ticket, version, text));
+    },
+  });
+
+  const taste = tastePart({
+    ...{ state, ticket: () => selectedTicket(state) },
+    ask: async (ticket, pick) => {
+      turnedTo(idOf(ticket));
+      let answer: TasteAnswer | null = null;
+      await write(ticket, "change", async () => {
+        answer = await bridge.pickTaste(ticket, pick);
+      });
+      return answer;
+    },
+    starts: (ticket) => {
+      state.last = idOf(ticket);
+    },
+    drafted: () => alfred.poll(), // his chat opens on it
+  });
+
   function resumeReviews(): Promise<void> {
     state.failed = null;
     draw();
@@ -791,6 +827,8 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     setLook: ({ look }) => setLook(look),
     toggle: ({ id }) => toggle(id),
     ...names,
+    ...plan,
+    ...taste,
     ...calls.handlers,
     ...problems.handlers,
     showDrafts: (intent) => {
@@ -865,7 +903,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   /** A button may swap for another under the pointer, so a double-click must not press both. */
   function dropSecondClick(event: Event): void {
     const again = (event as MouseEvent).detail > 1;
-    const pressed = `${byTestId(IDS.action)}, ${byTestId(IDS.noticeAction)}`;
+    const pressed = [IDS.action, IDS.noticeAction, IDS.tastePick].map((id) => byTestId(id)).join();
     if (again && (event.target as Element).closest(pressed)) event.stopPropagation();
   }
 

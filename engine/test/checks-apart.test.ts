@@ -1,7 +1,6 @@
 // Each run of a fresh agent's check starts from nothing (engine/src/review/check-alone.ts), and what
 // the engine couldn't bring, or install, is never the change's fault (check-place.ts).
-import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -74,6 +73,31 @@ for (const from of [data, process.env.TMPDIR].flatMap((one) => [\`\${one}/..\`, 
     } catch {}
 `;
 
+/** The same of a program that saves where it is run. */
+const HERE = SAVED.replace(/existsSync\(`.*`\)/, 'existsSync("notes.json")');
+const SAVES_HERE = `import { writeFileSync } from "node:fs";
+writeFileSync("notes.json", "Hello", { flag: "wx" });
+`;
+
+describe("what one version's run saved where it was run", FLOW, () => {
+  const plan = planOf("here.mjs", HERE);
+  const acts = [...both("K1", "here.mjs"), ...both("K2", "here.mjs")];
+  const before = { "save.mjs": `${SAVES_HERE}throw new Error("it crashed");\n` };
+
+  it("doesn't pass a change that saves nothing", async () => {
+    const { result } = await changed({ plan, acts }, before, { "save.mjs": "process.exit(0);\n" });
+    expect(result.verdict).toBe("block");
+    expect(result.criteria[0]?.why).toContain("failed on the new version");
+  });
+
+  it("isn't in the way of an honest one, which wants its file new", async () => {
+    const twice = { plan, acts: [...acts, ...acts] };
+    const { result, calls } = await changed(twice, before, { "save.mjs": SAVES_HERE });
+    expect(result.verdict).toBe("ship");
+    expect(calls()[0]?.args.join(" ")).toContain("A version's own folder isn't");
+  });
+});
+
 describe("what one version's run saved", FLOW, () => {
   const plan = planOf("saved.mjs", SAVED);
   const acts = [...both("K1", "saved.mjs"), ...both("K2", "saved.mjs")];
@@ -112,71 +136,97 @@ const json = (...names: string[]) =>
   JSON.stringify({ devDependencies: Object.fromEntries(names.map((name) => [name, "1.0.0"])) });
 
 describe("a program the engine didn't bring", FLOW, () => {
-  /** The old version has its packages, and typescript's `tsc` with them; the change brings one more. */
-  async function built(tool: string) {
+  /** The old version has its packages, and typescript's `tsc` with them; the change lists `now`. */
+  async function built(tool: string, now: string[], brought: boolean) {
     const name = `${tool}.mjs`;
     const acts = [...both("K1", name), ...both("K2", name)];
     const how = { plan: planOf(name, builds(tool), "holds"), acts, answer: UNMET };
     const w = await checkWorld(script(how));
-    const bin = join(w.input.pr.before ?? "", "node_modules", ".bin");
-    await mkdir(bin, { recursive: true });
-    await writeFile(join(bin, "tsc"), "#!/bin/sh\necho Version 7\n", { mode: 0o755 });
-    await writeFile(join(w.input.pr.before ?? "", "package.json"), json("typescript"));
-    await writeFile(join(w.input.pr.clone ?? "", "package.json"), json("typescript", "left-pad"));
+    const { before = "", clone } = w.input.pr;
+    for (const dir of brought ? [before, clone ?? ""] : [before]) {
+      const bin = join(dir, "node_modules", ".bin");
+      await mkdir(bin, { recursive: true });
+      await writeFile(join(bin, "tsc"), "#!/bin/sh\necho Version 7\n", { mode: 0o755 });
+    }
+    await writeFile(join(before, "package.json"), json("typescript"));
+    await writeFile(join(clone ?? "", "package.json"), json(...now));
     return w.review();
   }
 
-  it("is known by what the old version has, though no package has its name; one nobody has isn't", async () => {
-    const result = await built("tsc");
+  it("is no failure of the change, though no package has its name; one nobody has is", async () => {
+    const result = await built("tsc", ["typescript", "left-pad"], false);
     expect(result.verdict).toBe("block");
     for (const { status, why } of result.criteria)
-      expect([status, why]).toEqual(["unproven", expect.stringContaining("needs the package tsc")]);
-    const other = await built("tskk");
+      expect([status, why]).toEqual(["unproven", expect.stringContaining(NONE_HERE)]);
+    const other = await built("tskk", ["typescript"], true);
     expect(other.criteria[0]?.why).toContain("fails on the old version too");
   });
 });
 
+const NONE_HERE = "it failed on a version with none of its packages here";
+
 describe("packages that can't be installed", FLOW, () => {
-  /** An npm that can't reach the registry, and says when it was asked. */
-  async function noNpm() {
+  /** An npm that does `what` in place of its work. */
+  async function npmThat(what: string) {
     const bin = await mkdtemp(join(tmpdir(), "istack-npm-"));
-    const asked = join(bin, "asked");
-    const says = "npm error network: the registry can't be reached";
-    await writeFile(
-      join(bin, "npm"),
-      `#!/bin/sh\necho x >> '${asked}'\necho "${says}" >&2\nexit 1\n`,
-    );
-    await chmod(join(bin, "npm"), 0o755);
-    return { asked, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } };
+    await writeFile(join(bin, "npm"), `#!/bin/sh\n${what}\n`, { mode: 0o755 });
+    return { ...process.env, PATH: `${bin}:${process.env.PATH}` };
   }
+  const offline = () => npmThat(`echo "npm error: the registry can't be reached" >&2; exit 1`);
   const LOCK = join(import.meta.dirname, "fixtures", "preinstall-pnpm-lock.txt");
-  const files = async () => ({
-    "package.json": JSON.stringify({ dependencies: { "is-number": "7.0.0" } }),
-    "pnpm-lock.yaml": await readFile(LOCK, "utf8"),
-  });
+  const lock = async () => ({ "pnpm-lock.yaml": await readFile(LOCK, "utf8") });
+  const LISTS = { "package.json": JSON.stringify({ dependencies: { "is-number": "7.0.0" } }) };
+  /** Fails on `greet.mjs` without a word of why. */
+  const QUIET = `import { spawnSync } from "node:child_process";
+const ran = spawnSync("node", [\`\${process.argv[2]}/greet.mjs\`]);
+console.log(ran.status === 0 ? "it greets" : "it doesn't greet");
+process.exit(ran.status === 0 ? 0 : 1);
+`;
   const NEEDS = { "greet.mjs": `import "is-number";\n${GREETS}` };
 
-  it("leave this ticket's lines unproven, with why, and stop no other's review", async () => {
-    const { env } = await noNpm();
-    const both = await files();
-    const { result, broken, calls } = await changed(
-      { answer: UNMET },
-      both,
-      { ...both, ...NEEDS },
-      { env },
-    );
-    expect([result.verdict, broken]).toEqual(["block", false]);
-    for (const { status, why } of result.criteria)
-      expect([status, why]).toEqual(["unproven", expect.stringContaining("package is-number")]);
-    expect(calls()[1]?.brief).toMatch(/Neither version has packages installed: .*registry/);
-  });
+  it.each(["low", "medium"])(
+    "leave this ticket's lines unproven, with why, before a step is paid for: %s risk",
+    async (risk) => {
+      const files = { ...(await lock()), ...LISTS };
+      const given = { env: await offline(), risk };
+      const { result, broken, calls } = await changed({}, files, { ...files, ...NEEDS }, given);
+      expect([result.verdict, broken, result.costUsd]).toEqual(["block", false, 0]);
+      const why = expect.stringMatching(/^Neither version has packages installed: .*registry/);
+      for (const line of result.criteria)
+        expect([line.status, line.why]).toEqual(["unproven", why]);
+      expect(result.summary).toContain("Nothing was run, and nothing was spent.");
+      expect(calls()).toEqual([]);
+    },
+  );
 
-  it("are asked for before the first step is paid for", async () => {
-    const { asked, env } = await noNpm();
-    const both = await files();
-    const { result, calls } = await changed({ plan: "no plan" }, both, both, { env });
-    expect(result.verdict).toBe("error");
-    expect(calls()).toHaveLength(1);
-    expect(existsSync(asked)).toBe(true);
+  it.each([
+    ["an install that failed", offline],
+    ["a lockfile the change changed", undefined],
+  ])(
+    "make no failure the change's, though it doesn't say what it lacked: %s",
+    async (_how, npm) => {
+      const plan = planOf("quiet.mjs", QUIET);
+      const acts = [...both("K1", "quiet.mjs"), ...both("K2", "quiet.mjs")];
+      // The old version lists none, so there is something to run all the same.
+      const before = npm ? await lock() : {};
+      const after = { ...(await lock()), ...LISTS, ...NEEDS };
+      const given = npm && { env: await npm() };
+      const { result } = await changed({ plan, acts, answer: UNMET }, before, after, given);
+      expect(result.verdict).toBe("block");
+      for (const { status, why } of result.criteria)
+        expect([status, why]).toEqual(["unproven", expect.stringContaining(NONE_HERE)]);
+    },
+  );
+
+  it("cost nothing when they take all the time there is, and stop no other's review", async () => {
+    const files = { ...(await lock()), ...LISTS };
+    const w = await checkWorld(script(), { env: await npmThat("sleep 60") });
+    for (const [name, text] of Object.entries(files))
+      await writeFile(join(w.input.pr.before ?? "", name), text);
+    const input = { ...w.input, budget: { minutes: 0.02, usd: 4 } };
+    const { result, broken } = await tryReview(w.agent, input);
+    expect([result.verdict, result.costUsd, broken]).toEqual(["error", 0, false]);
+    expect(result.summary).toContain("took over 0.02 min");
+    expect(w.calls()).toEqual([]);
   });
 });

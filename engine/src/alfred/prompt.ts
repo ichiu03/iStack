@@ -78,8 +78,8 @@ The user corrects a mistake when they send a ticket back, change your drafts or 
 drafts, "mistakes" is the whole list of those corrected in this request, and takes the place of the last
 one: leave one out to drop it, reword it to change it. Leave "mistakes" out when nothing in it changes.
 What they want else or more is no mistake. iStack keeps the list and shows it to agents on those files, and
-writes the log's ticket itself: never write a row, or a word about the log, in a draft. Tell the user in
-"say", in one short sentence, what you noted, so that they can have it dropped.
+writes the log's ticket itself: never write a row, or a word about the log, in a draft, save where you are told that a
+ticket is for a check. Tell the user in "say", in one short sentence, what you noted, so that they can have it dropped.
 - The file is public. Use your own words, never the user's, and name no person, company, other project
   or folder outside the repo. Take out what the user calls private.
 - "entry": the number the mistake has in the list so far, null for a new one. "what": one sentence on
@@ -87,7 +87,8 @@ writes the log's ticket itself: never write a row, or a word about the log, in a
   mistake. "files": what it concerns, paths that exist, from the repo's root. "ticket": the number the
   user names, else null.
 - "like": the number of the logged mistake that is of the same kind, so that one check would catch both;
-  null when none is or you aren't sure. It is a suggestion: the user sees both cases and decides.
+  null when none is or you aren't sure. It is a suggestion: the user sees both cases and decides. A match
+  with another mistake of the same request stands, though it shows as null.
 - "log": true only when the user asks to have it logged, as with "log this": then they get the log's
   ticket, with every mistake that waits for one. When that is all they ask, answer with "drafts" empty,
   "question" null and the new ones in "mistakes", an empty list if there are none.
@@ -121,8 +122,13 @@ reads the drafts again.`;
 const ONLY_LOG = `This request is only the log's ticket, which the engine writes from "mistakes". Answer with
 "drafts" empty and the whole list as the user wants it, empty when they want none of it logged.`;
 
+const ONLY_CHECK = `Ticket 1 is for a check on a mistake made twice. The engine writes in it the rows of the
+"mistakes" that have to go in the log, and the done criteria for the log, whatever your draft has there: to
+reword or drop a row, change "mistakes", and the two cases under Why as well. Keep it ticket 1, and keep
+its "Depends on".`;
+
 /** The mistakes a correction is compared with, and this request's own so far, each numbered. */
-function logged(past: Row[] | null, { mistakes = [], log }: AlfredRequest): string[] {
+function logged(past: Row[] | null, { mistakes = [], log, fills }: AlfredRequest): string[] {
   if (!past) return [];
   const all = past.map((row, i) => ({ number: i + 1, ...row }));
   const same = (like: Row | null) =>
@@ -136,6 +142,7 @@ function logged(past: Row[] | null, { mistakes = [], log }: AlfredRequest): stri
       ? [`This request's "mistakes" so far (JSON):\n${JSON.stringify(own, null, 1)}`]
       : []),
     ...(log ? [ONLY_LOG] : []),
+    ...(fills ? [ONLY_CHECK] : []),
   ];
 }
 

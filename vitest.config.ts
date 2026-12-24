@@ -4,6 +4,8 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
+    // One temp folder for the whole run, deleted as it ends: a test needn't clean up after itself.
+    globalSetup: join(import.meta.dirname, "test-support/run-temp.ts"),
     include: ["engine/test/**/*.test.ts", "app/test/**/*.test.ts", "ci/test/**/*.test.ts"],
     // Tests spawn `node` on the engine's TypeScript sources (the CLIs, the engine). Each fresh
     // process loads the type stripper and strips every module again: over half its start-up CPU.
