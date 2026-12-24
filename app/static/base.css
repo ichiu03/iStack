@@ -188,6 +188,19 @@ button {
   overflow-wrap: anywhere;
 }
 
+.checks-beside pre {
+  border-left-style: dotted;
+}
+.checks-link {
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 /* --- What you missed --- and a decision log: the layout every look shares; its colours and type are the look's. */
 .report-list {
   flex: 1;

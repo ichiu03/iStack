@@ -6,6 +6,7 @@ import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { type MergeWorld, MINUTE, mergeWorld } from "../../test-support/merge-world.ts";
 import { answer, TICKET } from "../../test-support/review-world.ts";
 import { type Board, ROUTES } from "../src/api.ts";
+import type { Gh } from "../src/gh.ts";
 
 const FLOW = { timeout: 60_000 };
 
@@ -117,7 +118,7 @@ describe("a check that is switched off on GitHub", FLOW, () => {
     const [waiting] = (await m.catchUp()).waiting;
     expect(waiting).toMatchObject({
       number: TICKET,
-      recommended: { pick: "Don't merge it yet." }, // nor by the user's own hand
+      recommended: { pick: "Switch that check back on, and it merges by itself." },
       not_merged: `Not merged: ${holds(NOT_REQUIRED)}.`,
     });
 
@@ -125,6 +126,54 @@ describe("a check that is switched off on GitHub", FLOW, () => {
     await look(1);
     expect(m.state()).toBe("merged");
     expect(await checksOff()).toBeUndefined();
+  });
+
+  it("is told after what holds the PR itself, which the user can still merge", async () => {
+    m.rate("high");
+    const own = "it is high risk, so it waits for you";
+    expect(await look()).toBe(own);
+    switches().required = ["check"];
+    await look();
+    const waiting = async () => (await m.catchUp()).waiting[0];
+    const both = `Not merged: ${own}; and ${holds(NOT_REQUIRED)}.`;
+    expect((await waiting())?.not_merged).toBe(both);
+    const { pick, why } = (await waiting())?.recommended ?? {};
+    expect(pick).toBe("Try it, then merge it.");
+    expect(why).toContain(`nothing merges by itself until it is back on.`);
+    const said = m.github.before;
+    m.github.before = async (args) => {
+      if (args[0] === "pr") throw new Error("HTTP 502"); // the PR, and not the checks
+    };
+    expect((await waiting())?.not_merged).toBe(both); // by what it last kept
+    m.github.before = said;
+    switches().required = ["check", "test-guard"];
+    await look();
+    expect((await waiting())?.not_merged).toBe(`Not merged: ${own}.`);
+  });
+
+  it("is looked for before each merge, as the one before it takes a while", async () => {
+    m.readyToo(11);
+    const { headRefName } = m.github.view;
+    const merged: string[] = [];
+    // The other ticket and its PR are the first ones' twins but for their numbers, branch and file.
+    const ofFirst = (arg: string) =>
+      arg.replace(/\b111\b/, "107").replace(/^11$|(?<=issues\/)11\b/, "7");
+    const files = JSON.stringify([[{ filename: "page-2.md", status: "added", changes: 0 }]]);
+    const gh: Gh = async (args) => {
+      if (args.at(-1)?.includes("pulls/111/files")) return files;
+      const first = args.map(ofFirst);
+      const isTwin = first.join() !== args.join();
+      m.github.view.headRefName = isTwin ? "istack/11/claude-code/1" : headRefName;
+      if (args[0] !== "pr" || args[1] !== "merge") return m.gh(first);
+      merged.push(args[2] ?? "");
+      switches().required = ["check"];
+      return "";
+    };
+    m.pass(5 * MINUTE);
+    await m.newMerges({ gh }).poll();
+    expect(merged).toEqual(["107"]);
+    const why = m.w.inStore((store) => store.merge(FAKE_REPO, 111)?.why);
+    expect(why).toBe(holds(NOT_REQUIRED));
   });
 
   it("is noticed with no PR to merge, and at the last moment before a merge", async () => {
@@ -259,6 +308,27 @@ describe("checks GitHub can't tell about", FLOW, () => {
     const now = await checksOff();
     expect(now?.off[0]).toEqual(before?.[0]);
     expect(now?.unread).not.toBeNull();
+  });
+
+  it("take back what another read finds to be on again", async () => {
+    switches().required = ["check"];
+    disable("New tests");
+    await look();
+    expect((await checksOff())?.off).toHaveLength(2);
+    switches().required = ["check", "test-guard"];
+    refuse(/actions\/workflows/);
+    await look();
+    const now = await checksOff();
+    expect(now?.off.map(({ what }) => what)).toEqual(["the workflow “New tests” is disabled"]);
+    expect(now?.unread).not.toBeNull();
+  });
+
+  it("leave the user to merge it by hand, as that is the only way on", async () => {
+    refuse(/rules\/branches/);
+    await look();
+    const { pick, why } = (await m.catchUp()).waiting[0]?.recommended ?? {};
+    expect(pick).toBe("Merge it.");
+    expect(why).toContain(` ${UNREAD}.`); // and iStack's name as it is written
   });
 
   it("are asked about only while merging by itself is on, and not at every look", async () => {

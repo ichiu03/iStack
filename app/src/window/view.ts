@@ -305,9 +305,14 @@ export interface ChecksView {
     facts: string[];
     /** On the lines while they are folded away, for being many: how many. */
     fold: string | null;
-    changes: { before: string; after: string }[];
+    /** What the lines beside a change are called. */
+    beside: { above: string; below: string };
+    /** Each null for none; "" is one blank line. */
+    changes: Record<"above" | "before" | "after" | "below", string | null>[];
   }[];
   says: string | null;
+  /** The page on GitHub with all the pull request changes. */
+  link: string;
 }
 
 /** A plan and what is asked about it. Its okay is the ticket's Approve. */
@@ -668,6 +673,7 @@ export const IDS = {
   checks: "ticket-checks",
   checksFile: "checks-file",
   checksSays: "checks-says",
+  checksLink: "checks-link",
   /** How to see finished work for oneself, and in it how far trying it is, with `data-tone`. */
   see: "ticket-see",
   trying: "ticket-trying",

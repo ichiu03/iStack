@@ -390,8 +390,8 @@ export class Merges {
   }
 
   /**
-   * Looks at each PR that is due, and at the checks at most once in all: first while the last look found
-   * one off or unreadable, else when a PR is about to merge. While they hold merging nothing is asked of
+   * Looks at each PR that is due, and at the checks right before each merge, as one before it takes a
+   * while; first of all, once, while the last look found one off or unreadable. While they hold merging nothing is asked of
    * GitHub for each PR, which only keeps that as why. With no PR to merge they are looked at less often,
    * for the window.
    */
@@ -399,10 +399,8 @@ export class Merges {
     const { repo, runner } = this.#deps;
     const store = openStore(this.#with.storeFile);
     try {
-      let looked = false;
       const checks = async () => {
-        if (!looked) await lookAtChecks(store, this.#with.gh, repo, () => runner.now());
-        looked = true;
+        await lookAtChecks(store, this.#with.gh, repo, () => runner.now());
         return heldByChecks(checksOff(store, repo));
       };
       const isDue = () => checksDue(store, repo, runner.now());

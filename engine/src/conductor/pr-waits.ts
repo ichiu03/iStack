@@ -30,7 +30,7 @@ export async function guarded(
   base: string,
   files: ChangedFile[],
 ) {
-  const changes = await guardedChanges(gh, repo, base, files);
+  const changes = await guardedChanges(gh, { repo, pr, base }, files);
   const needs = changes.guarded.length > 0;
   return { changes, needs, person: needs && (await byPerson(gh, repo, pr)) };
 }

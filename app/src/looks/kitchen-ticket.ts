@@ -85,7 +85,7 @@ function drawBody(ticket: TicketView, act: Act): Child[] {
       ),
     planPart(ticket.plan, act, "k-soft"),
     toDrafts(ticket, act, "k-soft", "k-go"),
-    drawFinished(ticket),
+    drawFinished(ticket, act),
     tastePart(ticket.taste, act, "k-soft"),
     goal !== null && part("Goal", h("p", { "data-testid": IDS.goal, class: "k-goal" }, goal)),
     reasoning !== null && part("Reasoning", h("p", { "data-testid": IDS.reasoning }, reasoning)),
@@ -99,9 +99,9 @@ function drawBody(ticket: TicketView, act: Act): Child[] {
 }
 
 /** On finished work: what was done, what it does to the tests and checks and how to see it for oneself. */
-const drawFinished = ({ finished, checks, see }: TicketView): Child => [
+const drawFinished = ({ finished, checks, see }: TicketView, act: Act): Child => [
   finished && part("What was done", h("p", { "data-testid": IDS.finished }, finished)),
-  checks && part(CHECKS, checksBody(checks)),
+  checks && part(CHECKS, checksBody(checks, act)),
   see && part(SEE, seeBody(see)),
 ];
 

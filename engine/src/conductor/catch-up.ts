@@ -43,6 +43,7 @@ import {
   pickOf,
   planWaits,
   resumePick,
+  sentence,
   ticketPick,
   todoFor,
   WHAT,
@@ -81,7 +82,7 @@ import { noHome, noPaths } from "./review-words.ts";
 import { type RoutingInput, routingInput } from "./route.ts";
 import { findSecret } from "./secrets.ts";
 import { openStore, type TicketStore } from "./store.ts";
-import { checksOff, heldByChecks } from "./switched-off.ts";
+import { checksOff, heldByChecks, isHeldByChecks } from "./switched-off.ts";
 import { isOpen, tasteView } from "./taste.ts";
 import { fixesAsked } from "./verdict.ts";
 
@@ -137,8 +138,6 @@ function quoted(words: string, input: RoutingInput, of: Named, most = SAID): str
   const all = plain(hidden(words, input, of), BLOCK, true);
   return firstSentences(all, most.sentences, most.characters);
 }
-
-const sentence = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
 
 /** Any text for the user: nothing that looks like a secret, nor this Mac's home folder. */
 function scrub(text: string): string {
@@ -314,7 +313,8 @@ const onIt = (reading: Reading, said: string) =>
 const TURNED_DOWN = "iStack asked GitHub to merge it, but it didn't: ";
 /** Whether what holds a merge up is soon over with nobody doing anything, while iStack merges. */
 const passes = (said: string) =>
-  settlesItself(said) || said.includes(WORKING_IT_OUT) || said.startsWith(TURNED_DOWN);
+  !isHeldByChecks(said) &&
+  (settlesItself(said) || said.includes(WORKING_IT_OUT) || said.startsWith(TURNED_DOWN));
 
 /** What came of asking GitHub to merge a PR at its reviewed head, if it was and it hasn't merged it. */
 function asked(row: MergeRow | undefined): string | null {
@@ -328,8 +328,7 @@ function stuck(reading: Reading, ticket: BoardTicket, row: MergeRow | undefined)
   const now = reading.live.get(ticket.number);
   // What came of asking GitHub is told as that, not as why it wasn't asked.
   const kept = row?.claimed_at ? null : row?.why;
-  const checks = heldByChecks(checksOff(reading.store, reading.board.repo));
-  const why = now ? (now.why ?? checks) : (withdrawn(ticket.github) ?? kept);
+  const why = andChecks(reading, now ? now.why : (withdrawn(ticket.github) ?? kept ?? null));
   if (why) return `Not merged: ${why}.`;
   return asked(row) ?? (now ? NEXT : "iStack hasn't checked it on GitHub yet.");
 }
@@ -345,13 +344,17 @@ function unlabelled(reading: Reading, ticket: BoardTicket): string {
   const live = reading.live.get(ticket.number);
   const why = live?.why ?? mergeRow(reading, ticket)?.why ?? LABEL_WHY;
   const stays = settlesItself(why) && !merges(reading);
-  return `Not merged: ${stays ? (live?.label_why ?? LABEL_WHY) : why}.`;
+  return `Not merged: ${andChecks(reading, stays ? (live?.label_why ?? LABEL_WHY) : why)}.`;
 }
 
-/** That nothing merges by itself for a check that is switched off; null when none is known to be. */
-function heldWords({ store, board }: Reading): string | null {
-  const checks = checksOff(store, board.repo);
-  return checks?.off.length ? `Not merged: ${heldByChecks(checks)}.` : null;
+/** A PR's own reason for not being merged, then that nothing is for a check that is switched off or that
+ * GitHub couldn't tell about; null for neither. */
+function andChecks(reading: Reading, own: string | null): string | null {
+  const off = merges(reading) ? checksOff(reading.store, reading.board.repo) : null;
+  if (!off) return own;
+  const isSame = !off.off.length && own === off.unread?.why; // GitHub can't be read, for either
+  const others = own && isHeldByChecks(own) ? null : own; // kept when they were first seen off
+  return [others, !isSame && heldByChecks(off)].filter(Boolean).join("; and ") || null;
 }
 
 const OFF = "Merging by itself is off, so it waits for you to merge it.";
@@ -364,8 +367,7 @@ function notMerged(reading: Reading, ticket: BoardTicket, label: boolean): strin
     if (label) return unlabelled(reading, ticket);
     if (auto.auto_merge === "off")
       return [OFF, ...warnings(reading.live.get(ticket.number))].join(" ");
-    const held = auto.held ?? heldWords(reading);
-    if (held) return held;
+    if (auto.held) return auto.held;
   }
   return asked(row?.state === "merging" ? row : undefined) ?? stuck(reading, ticket, row);
 }
@@ -501,7 +503,7 @@ function toCheck(reading: Reading, ticket: BoardTicket): CatchUpWaiting | CatchU
   };
   if (!label) {
     const first = mergesFirst(reading, now);
-    const off = merges(reading) ? heldByChecks(checksOff(reading.store, reading.board.repo)) : null;
+    const off = merges(reading) ? checksOff(reading.store, reading.board.repo) : null;
     const asking = reading.asking.has(ticket.number);
     const recommended = checkPick({
       ...{ now, passed, one_way, merges: merges(reading), first, off, asking },

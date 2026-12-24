@@ -287,7 +287,7 @@ function board(ticket: TicketView, open: View["panel"], act: Act): VNode {
     h(
       "div",
       { class: "arc-body", tabindex: "0", role: "group", "aria-label": "Ticket text" },
-      finishedParts(ticket),
+      finishedParts(ticket, act),
       ticket.because &&
         h(
           "div",
@@ -310,7 +310,7 @@ function board(ticket: TicketView, open: View["panel"], act: Act): VNode {
 }
 
 /** On finished work: what was done, and what it does to the tests and checks. */
-const finishedParts = ({ finished, checks }: TicketView): Child => [
+const finishedParts = ({ finished, checks }: TicketView, act: Act): Child => [
   finished &&
     h(
       "div",
@@ -319,7 +319,7 @@ const finishedParts = ({ finished, checks }: TicketView): Child => [
       h("p", { "data-testid": IDS.finished }, finished),
     ),
   checks &&
-    h("div", { class: "arc-because arc-checks" }, h("h3", null, CHECKS), checksBody(checks)),
+    h("div", { class: "arc-because arc-checks" }, h("h3", null, CHECKS), checksBody(checks, act)),
 ];
 
 /** Long titles are set smaller, so they stay whole. The longest are long ones too. */

@@ -43,9 +43,12 @@ ${WHY}
     await s.select(32);
     const changed = s.by(IDS.checks);
     await expect(changed.locator(".checks-file").first().locator("pre")).toHaveText([
-      '        "noVar": "error"',
-      '        "noVar": "off"',
+      ...['      "suspicious": {', '        "noVar": "error"', '        "noVar": "off"'],
+      "      }",
     ]);
+    await expect(changed).toContainText(`as of commit ${HEAD.slice(0, 7)}.`);
+    await s.by(IDS.checksLink).click();
+    await expect.poll(s.opened).toEqual([`https://github.com/${REPO}/pull/132/files`]);
     const [config, long] = [s.by(IDS.checksFile).first(), s.by(IDS.checksFile).last()];
     await expect(s.by(IDS.checksFile)).toHaveCount(2);
     await expect(config).toContainText("biome.json");
@@ -63,12 +66,15 @@ ${WHY}
       timeout: 30_000,
     });
     await expect(notice).toContainText(
-      /\(noticed [A-Z][a-z]{2} \d+.*\)\. Merging waits until it is/,
+      /\(noticed [A-Z][a-z]{2} \d+.*\)\. Nothing merges by itself until it is back on\./,
+    );
+    await expect(notice).toContainText(
+      "That is under Settings, Rules. You can still merge there yourself.",
     );
     await expect(s.by(IDS.noticeAction)).toHaveCount(0); // iStack switches nothing on for them
-    await changed.scrollIntoViewIfNeeded();
+    await config.evaluate((one) => one.scrollIntoView({ block: "start" })); // no line half out of view
     expect(await misfits(s.page)).toEqual(FITS);
-    await legible(s.page, "checks-off");
     await s.shoot("checks-off");
+    await legible(s.page, "checks-off");
   });
 }

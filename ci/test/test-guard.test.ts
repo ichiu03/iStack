@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { tempDir } from "../../test-support/ledger-fixtures.ts";
@@ -572,7 +572,7 @@ describe("the guard on a real repo", { timeout: 30_000 }, () => {
       { "engine/src/new.ts": `\0// jscpd:${"ignore"}-start\n` },
     ],
     ["one in UTF-16", { "engine/src/new.ts": wide(`// @ts-${"ignore"}\n`) }],
-    ["a name git reads as a pattern", { ":(exclude)a.ts": `// ${IGNORE}\n` }],
+    ["a name git reads as a pattern", { ":!*.ts": `// ${IGNORE}\n` }],
   ])("blocks one that adds a line that can silence a check: %s", async (_where, files) => {
     await push(files);
     const log = await guard();
@@ -584,6 +584,66 @@ describe("the guard on a real repo", { timeout: 30_000 }, () => {
     expect(await guard()).toContain("Approved by the user");
     await push({ "engine/src/b.ts": `// ${IGNORE}: another\n` });
     expect(await expectReset()).toContain('"engine/src/b.ts"');
+  });
+
+  it("blocks one that takes out the line that ended a silencer, which then goes on", async () => {
+    const [biome, jscpd] = [
+      `// ${IGNORE.split(" ")[0]}-end lint: x\n`,
+      `// jscpd:${"ignore"}-end\n`,
+    ];
+    await push({ "engine/src/a.ts": `${LONG}${biome}`, "engine/src/b.ts": `${LONG}${jscpd}` });
+    work("push", "-q", "-f", "origin", "HEAD:refs/heads/base-ends");
+    branch = `${branch}-next`; // the next PR, on top of what is there now
+    world.prs = { 8: newPr("base-ends") };
+    for (const file of ["engine/src/a.ts", "engine/src/b.ts"]) {
+      await commit({ [file]: LONG });
+      event({ pr: 8 });
+      expect(await guard()).toContain(JSON.stringify(file));
+      expect(verdict()).toBe("failure");
+    }
+  });
+
+  it("blocks a link, by which a check reads what is free where it stands", async () => {
+    await push({
+      "docs/x.md": `// @ts-${"no"}check\nconst a: string = 1;\n`,
+      "engine/src/b.ts": "export const b = 1;\n",
+    });
+    expect(await guard()).toContain("No existing tests or checks changed.");
+    const link = async (path: string) => {
+      const at = join(root, "work", path);
+      await rm(at, { force: true });
+      await symlink("../../docs/x.md", at);
+      await push({});
+      const log = await guard();
+      expect(log).toContain("adds links");
+      expect(log).toContain(JSON.stringify(path));
+      expect(verdict()).toBe("failure");
+    };
+    await link("engine/src/x.ts");
+    label();
+    expect(await guard()).toContain("Approved by the user");
+    await link("engine/src/b.ts"); // a file that was there before
+    expect(pr().labels).toEqual([]);
+  });
+
+  it("blocks code put where lint and the duplicate check don't look, not more of it there", async () => {
+    await push({ "engine/src/a.ts": LONG, "app/static/a.css": "a {}\n", "tools/a.md": "Hi\n" });
+    expect(await guard()).toContain("No existing tests or checks changed.");
+    const away = async (files: Record<string, string | null>, path: string) => {
+      await push(files);
+      const log = await guard();
+      expect(log).toContain("where lint and the duplicate check don't look");
+      expect(log).toContain(JSON.stringify(path));
+      expect(verdict()).toBe("failure");
+    };
+    await away({ "engine/src/a.ts": null, "tools/a.ts": LONG }, "tools/a.ts");
+    await away({ "app/static/a.css": null, "app/dist/a.css": "a {}\n" }, "app/dist/a.css");
+    work("push", "-q", "-f", "origin", "HEAD:refs/heads/base-away");
+    branch = `${branch}-next`; // the next PR, on top of what is there now
+    world.prs = { 8: newPr("base-away") };
+    await commit({ "tools/a.ts": null, "tools/b.ts": `${LONG}// more\n` });
+    event({ pr: 8 });
+    expect(await guard()).toContain("No existing tests or checks changed.");
   });
 
   it("takes one out, moves one or writes of one without the label, but not out of prose", async () => {

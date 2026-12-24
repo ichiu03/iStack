@@ -137,9 +137,9 @@ function byFiles(files: ChangedFile[], rules: PathRules): ChangeRisk {
 }
 
 /** A file whose content does nothing, though GitHub shows none of it. */
-const PICTURE_OR_FONT = /\.(?:png|jpe?g|gif|webp|avif|bmp|ico|icns|woff2?|ttf|otf|eot)$/i;
+export const PICTURE_OR_FONT = /\.(?:png|jpe?g|gif|webp|avif|bmp|ico|icns|woff2?|ttf|otf|eot)$/i;
 /** Git's name for the content of an empty file. */
-const EMPTY = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
+export const EMPTY = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
 
 /** Whether a PR changes what is in a file and GitHub doesn't show how: a big diff, or a binary file. */
 function unshown({ filename, status, patch, changes, sha }: ChangedFile): boolean {

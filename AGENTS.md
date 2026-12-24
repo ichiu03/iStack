@@ -73,7 +73,9 @@ Run all four before you push; CI runs the same ones.
   settings (`pnpm-workspace.yaml`, `.npmrc`, `.pnpmfile.cjs`); a script in `ci/` outside `ci/test/`;
   anything under a `node_modules/`; a path that isn't plain ASCII, or differs from a protected one only
   in case. So does a new line, in any file but Markdown, that can silence a check, wherever in it the
-  words stand: `biome-ignore`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck` or `jscpd:ignore`.
+  words stand: `biome-ignore`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck` or `jscpd:ignore`; one
+  taken out that ended such a stretch (`biome-ignore-end`, `jscpd:ignore-end`); a link; and code added or
+  moved outside `engine/`, `app/`, `ci/`, `e2e/` and `test-support/`, where lint doesn't look.
   Approval covers the commit the user labelled; changing those files afterwards removes it.
 - Never add or remove a PR's labels, `tests-approved` above all: only the user does. You act with
   the user's `gh` login, so GitHub can't stop you; this rule does. If a test or the ticket looks

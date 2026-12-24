@@ -10,7 +10,7 @@ import { type Gh, listed } from "../gh.ts";
 import { plain, quoted } from "../review/plain.ts";
 import { ghProblem } from "./gh-problem.ts";
 import type { TicketStore } from "./store.ts";
-import type { ChecksLook } from "./switched-off-rows.ts";
+import type { ChecksLook, ChecksPart } from "./switched-off-rows.ts";
 
 /** The checks a pull request can't merge without: CI's one job that needs all the others, and the guard. */
 const REQUIRED = ["check", CONTEXT];
@@ -124,17 +124,24 @@ async function silent(repo: string, read: Read, now: Date): Promise<string[]> {
   return missing.map((name) => `the check ${quoted(name, 60)} stopped reporting on pull requests`);
 }
 
-/** What GitHub says of the checks now, and why it couldn't say all of it. */
+/** What GitHub says of the checks now, by each read, which of them failed, and why the first did. */
 async function readChecks(gh: Gh, repo: string, now: Date) {
   const read: Read = async (path) => JSON.parse(await gh(["api", `repos/${repo}/${path}`]));
-  const parts = await Promise.allSettled([
-    notRequired(gh, repo, read),
-    disabled(read),
-    silent(repo, read, now),
-  ]);
-  const failed = parts.find((part) => part.status === "rejected");
+  const reads: Record<ChecksPart, Promise<string[]>> = {
+    required: notRequired(gh, repo, read),
+    workflows: disabled(read),
+    reports: silent(repo, read, now),
+  };
+  const parts = Object.keys(reads) as ChecksPart[];
+  const found = await Promise.allSettled(parts.map((part) => reads[part]));
+  const failed = found.find((one) => one.status === "rejected");
   return {
-    off: parts.flatMap((part) => (part.status === "fulfilled" ? part.value : [])),
+    off: found.flatMap((one, i) =>
+      one.status === "fulfilled"
+        ? one.value.map((what) => ({ what, part: parts[i] as ChecksPart }))
+        : [],
+    ),
+    failed: parts.filter((_, i) => found[i]?.status === "rejected"),
     unread: failed ? ghProblem(failed.reason).why : null,
   };
 }
@@ -142,8 +149,8 @@ async function readChecks(gh: Gh, repo: string, now: Date) {
 const isOn = ({ off, unread }: ChecksOff) => !off.length && !unread;
 
 /**
- * Asks GitHub whether the checks are on, and keeps what it says with when each was first seen off. What
- * can't be read takes nothing back: a check that was seen off stays so until GitHub says it is on.
+ * Asks GitHub whether the checks are on, and keeps what it says with when each was first seen off. A read
+ * that fails takes nothing back that it found: such a check stays off until GitHub says it is on.
  */
 export async function lookAtChecks(
   store: TicketStore,
@@ -155,12 +162,14 @@ export async function lookAtChecks(
   const at = clock().toISOString();
   return store.transaction(() => {
     const had = store.checksLook(repo);
-    const kept = now.unread ? (had?.off ?? []) : [];
-    const known = [...kept, ...(had?.off ?? [])];
-    const all = new Set([...kept.map(({ what }) => what), ...now.off]);
+    const before = had?.off ?? [];
+    const kept = before.filter(({ part }) => now.failed.includes(part));
+    const found = now.off.map(
+      (one) => before.find(({ what }) => what === one.what) ?? { ...one, since: at },
+    );
     const look: ChecksLook = {
       looked_at: at,
-      off: [...all].map((what) => known.find((one) => one.what === what) ?? { what, since: at }),
+      off: [...kept, ...found],
       unread: now.unread ? { why: now.unread, since: had?.unread?.since ?? at } : null,
     };
     store.setChecksLook(repo, look);
@@ -182,7 +191,8 @@ export function checksDue(store: TicketStore, repo: string, now: Date): boolean 
 /** What the last look found off or unreadable; null while all is on, or nobody has looked. */
 export function checksOff(store: TicketStore, repo: string): ChecksOff | null {
   const last = store.checksLook(repo);
-  return last && !isOn(last) ? { off: last.off, unread: last.unread } : null;
+  if (!last || isOn(last)) return null;
+  return { off: last.off.map(({ what, since }) => ({ what, since })), unread: last.unread };
 }
 
 /** Whether a reason a PR wasn't merged is this one. */

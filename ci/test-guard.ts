@@ -1,8 +1,9 @@
 // The test-change guard, Layer 5's anti-gaming hook: a PR that modifies, renames or deletes a
 // protected file on the base branch (a test, a check that judges the tests, or a rule that limits
 // or judges the agents) fails until the user adds the tests-approved label. So does one that adds a
-// line that can silence a check (`biome-ignore`, `@ts-ignore`), in any file but Markdown. Added files
-// pass freely otherwise, except a few that could fake a check. Approval is tied to a commit: the head
+// line that can silence a check (`biome-ignore`, `@ts-ignore`), in any file but Markdown, a link, or
+// code where lint and the duplicate check don't look. Added files pass freely otherwise, except a few
+// that could fake a check. Approval is tied to a commit: the head
 // the PR had when a person last added the label, worked out afresh on every run from the label events
 // and the trigger's runs. The PR passes only while nothing protected changes after that commit. The bot
 // notes the approved head in a comment for people to read; the guard never reads it back, since
@@ -13,7 +14,7 @@
 // PR's head. The trigger runs the PR's own copy, so nothing from it is trusted beyond the run's
 // identity (workflow path, commit, repository); everything else is read live from the API, and the
 // PR's commits are only ever read with `git diff`, never checked out or run.
-import { isProse, silencersIn } from "./check-files.ts";
+import { isProse, leavesChecks, silencersIn } from "./check-files.ts";
 import {
   BOT,
   type GitHub,
@@ -88,16 +89,21 @@ const matches = (patterns: RegExp[], path: string) => patterns.some((p) => p.tes
 /** One `git diff --name-status` entry: a rename or copy carries the base path, then the new one. */
 interface Entry {
   status: string;
+  /** What the file is in the PR, by git's mode; only `--raw` says it. */
+  mode?: string;
   paths: string[];
 }
 
-/** Parses `git diff --name-status -z` output (NUL-separated, so no path is quoted). */
-function entries(nameStatus: string): Entry[] {
-  const fields = nameStatus.split("\0");
+/** Parses `git diff -z` output, `--name-status` or `--raw` (NUL-separated, so no path is quoted). */
+function entries(diff: string): Entry[] {
+  const fields = diff.split("\0");
   const parsed: Entry[] = [];
   for (let i = 0; i + 1 < fields.length; ) {
-    const size = /^[RC]/.test(fields[i]) ? 2 : 1;
-    parsed.push({ status: fields[i], paths: fields.slice(i + 1, i + 1 + size) });
+    // `--raw` has ":<old mode> <new mode> <old blob> <new blob> " before the status.
+    const about = fields[i].split(" ");
+    const status = about.at(-1) ?? "";
+    const size = /^[RC]/.test(status) ? 2 : 1;
+    parsed.push({ status, mode: about[1], paths: fields.slice(i + 1, i + 1 + size) });
     i += 1 + size;
   }
   return parsed;
@@ -136,17 +142,40 @@ export function protectedChanges(prDiff: string, baseFiles: string[] = []): Entr
 }
 
 /**
- * The other entries of the PR's diff that add a line that can silence a check, outside Markdown.
- * `diffOf` gives the diff of an entry's files. One that was Markdown until now is read whole: what
+ * The other entries of the PR's diff that add a line that can silence a check, outside Markdown, or take
+ * out one that ended that. `diffOf` gives the diff of an entry's files. One that was Markdown until now is read whole: what
  * silenced nothing there may now.
  */
 export function silencing(prDiff: string, known: Entry[], diffOf: (paths: string[]) => string) {
-  const guarded = new Set(known.map(({ paths }) => paths[0]));
-  return entries(prDiff).filter(({ status, paths }) => {
+  return others(prDiff, known).filter(({ status, paths }) => {
     const now = paths.at(-1) ?? "";
-    if (status === "D" || isProse(now) || guarded.has(paths[0])) return false;
+    if (status === "D" || isProse(now)) return false;
     return silencersIn(diffOf(isProse(paths[0]) ? [now] : paths)).length > 0;
   });
+}
+
+const isLink = ({ mode }: Entry) => mode === "120000";
+
+/**
+ * The other entries that bring in a link, by `git diff --raw -z`. All there is to read of one is where it
+ * leads, while a check reads what is there: a silencer in Markdown, say, which is free until a link gives
+ * it the name of code.
+ */
+export const links = (rawDiff: string, known: Entry[]): Entry[] =>
+  others(rawDiff, known).filter(isLink);
+
+/** The other entries that add code where lint and the duplicate check don't look, or move it there. */
+export const unwatched = (prDiff: string, known: Entry[]): Entry[] =>
+  others(prDiff, known).filter(
+    ({ status, paths }) =>
+      /^[ACR]/.test(status) &&
+      leavesChecks(paths.at(-1) ?? "", status.startsWith("R") ? paths[0] : undefined),
+  );
+
+/** A diff's entries less those of files in `known`. */
+function others(diff: string, known: Entry[]): Entry[] {
+  const guarded = new Set(known.map(({ paths }) => paths[0]));
+  return entries(diff).filter(({ paths }) => !guarded.has(paths[0]));
 }
 
 /** The protected changes a later diff touched, by base path (or a rename's new path). */
@@ -242,16 +271,30 @@ function staleBecause(approval: Approval): string | null {
   }
 }
 
-/** The guard's verdict, from the protected files the PR changes, the others in which it adds what can
- * silence a check, and its live approval. */
-export function judge(changed: string[], approval: Approval, silencers: string[] = []): Verdict {
-  const changes = [
-    changed.length > 0 &&
-      `This PR changes existing tests or the checks that judge them:\n${list(changed)}`,
-    silencers.length > 0 &&
-      `This PR adds lines that can silence a check (biome-ignore, @ts-ignore and the like):\n${list(silencers)}`,
-  ]
-    .filter(Boolean)
+/** What a PR brings in that needs the label though it changes no existing test or check, by its paths. */
+export interface Brought {
+  silencers?: string[];
+  links?: string[];
+  unwatched?: string[];
+}
+
+/** The guard's verdict, from the protected files the PR changes, what else it brings in, and its live
+ * approval. */
+export function judge(changed: string[], approval: Approval, brought: Brought = {}): Verdict {
+  const { silencers = [], links = [], unwatched = [] } = brought;
+  const changes = (
+    [
+      ["This PR changes existing tests or the checks that judge them", changed],
+      [
+        "This PR adds lines that can silence a check (biome-ignore, @ts-ignore and the like), or takes out the end of one",
+        silencers,
+      ],
+      ["This PR adds links, and what a link leads to can be more than it shows", links],
+      ["This PR puts code where lint and the duplicate check don't look", unwatched],
+    ] as const
+  )
+    .filter(([, paths]) => paths.length > 0)
+    .map(([what, paths]) => `${what}:\n${list([...paths])}`)
     .join("\n");
   if (!changes) {
     return { pass: true, removeLabel: false, message: "No existing tests or checks changed." };
@@ -333,6 +376,9 @@ async function readApproval(
   return since.length > 0 ? { kind: "changed", sha, since } : { kind: "current", sha };
 }
 
+/** The names these files have in the PR. */
+const namesOf = (changes: Entry[]) => changes.map((change) => change.paths.at(-1) ?? "");
+
 /** Judges one PR at its head, removing the label if its approval no longer holds. */
 async function judgePull(github: GitHub, repo: string, pull: Pull, git: Git): Promise<Verdict> {
   const head = pull.head.sha;
@@ -357,7 +403,9 @@ async function judgePull(github: GitHub, repo: string, pull: Pull, git: Git): Pr
   const silencers = silencing(diff(range), changed, (paths) =>
     git(["--literal-pathspecs", ...shown, ...paths]),
   );
-  const changes = [...changed, ...silencers];
+  const linked = links(git(["diff", "--raw", "-z", "-M", range]), changed);
+  const away = unwatched(diff(range), changed);
+  const changes = [...changed, ...silencers, ...linked, ...away];
   const approval: Approval =
     changes.length > 0
       ? await readApproval(github, repo, pull, diff, isAncestor, changes)
@@ -365,7 +413,7 @@ async function judgePull(github: GitHub, repo: string, pull: Pull, git: Git): Pr
   const verdict = judge(
     changed.map((change) => change.paths[0]),
     approval,
-    silencers.map((change) => change.paths.at(-1) ?? ""),
+    { silencers: namesOf(silencers), links: namesOf(linked), unwatched: namesOf(away) },
   );
   if (verdict.removeLabel) await removeLabel(github, `/repos/${repo}/issues/${pull.number}`);
   return verdict;

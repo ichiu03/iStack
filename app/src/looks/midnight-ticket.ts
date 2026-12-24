@@ -179,7 +179,7 @@ export const ticketPage = (ticket: TicketView, away: boolean, act: Act): VNode =
       ...top(ticket, act),
       planPart(ticket.plan, act, "soft small"),
       written("What was done", IDS.finished, ticket.finished ?? null),
-      ticket.checks && part(CHECKS, checksBody(ticket.checks)),
+      ticket.checks && part(CHECKS, checksBody(ticket.checks, act)),
       ticket.see && part(SEE, seeBody(ticket.see)),
       tastePart(ticket.taste, act, "soft small"),
       ticket.goal !== null &&

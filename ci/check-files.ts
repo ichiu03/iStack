@@ -33,27 +33,50 @@ export const nameStatus = (files: PrFile[]): string =>
 
 /** What makes Biome, TypeScript or jscpd pass over code. TypeScript takes `nocheck` in any case. */
 const SILENCER = /biome-ignore|@ts-(?:ignore|expect-error|nocheck)|jscpd:ignore/i;
+/** What ends a stretch those pass over: without it, they pass over all that follows. */
+const STRETCH_END = /(?:biome-|jscpd:)ignore-end/i;
 
-/** Whether a line has one, wherever in it. TypeScript also reads UTF-16, where NULs stand between. */
-export const silences = (line: string) => SILENCER.test(line.replaceAll("\0", ""));
+/** TypeScript also reads UTF-16, where NULs stand between. */
+const has = (what: RegExp, line: string) => what.test(line.replaceAll("\0", ""));
+/** Whether a line has one that silences, wherever in it. */
+export const silences = (line: string) => has(SILENCER, line);
+/** Whether taking a line out silences more than before. */
+export const widens = (line: string) => has(STRETCH_END, line);
 
 /** Prose, where such words silence nothing. */
 export const isProse = (path: string) => path.endsWith(".md");
 
-/** The lines a diff of one file adds that have one. git's own heading, which names the file, comes before
- * its first `@@`; GitHub gives none. */
+/** The lines by which a diff of one file silences a check: added ones that do, and those it takes out that
+ * ended that. git's own heading, which names the file, comes before its first `@@`; GitHub gives none. */
 export function silencersIn(patch: string): string[] {
   const lines = patch.split("\n");
+  const start = Math.max(
+    0,
+    lines.findIndex((line) => line.startsWith("@@ ")),
+  );
   return lines
-    .slice(
-      Math.max(
-        0,
-        lines.findIndex((line) => line.startsWith("@@ ")),
-      ),
+    .slice(start)
+    .filter((line) =>
+      line.startsWith("+") ? silences(line) : line.startsWith("-") && widens(line),
     )
-    .filter((line) => line.startsWith("+") && silences(line))
     .map((line) => line.slice(1));
 }
+
+const CODE = /\.(?:[cm]?[jt]sx?|css)$/i;
+/** The folders lint, the types and the duplicate check look in (biome.json, tsconfig.json, .jscpd.json). */
+const CHECKED = /^(?:engine|app|ci|e2e|test-support)\//;
+/** What .gitignore names, which lint and the duplicate check pass over even once it is in git. */
+const IGNORED =
+  /(?:^|\/)(?:(?:node_modules|\.alfred|dist|test-results|playwright-report|out|\.worktrees)\/|\.env\.[^/]*$)/;
+
+/** Whether a file is code that lint and the duplicate check never see. */
+export const isUnchecked = (path: string) =>
+  CODE.test(path) && (!CHECKED.test(path) || IGNORED.test(path));
+
+/** Whether a file that is added at `path`, or moved there from `from`, is code that those would have seen
+ * elsewhere. */
+export const leavesChecks = (path: string, from?: string) =>
+  isUnchecked(path) && !(from !== undefined && isUnchecked(from));
 
 /** Where `pnpm test` and `pnpm e2e` look for tests: vitest.config.ts, playwright.config.ts, and the
  * scripts of `test:alfred` in package.json. */

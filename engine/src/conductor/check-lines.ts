@@ -2,34 +2,80 @@
 // label it: every such line as it was and as it is, whole, and plain facts, never a word on whether a
 // check got looser. Which files count is the guard's rule (okayed-tests.ts). See docs/architecture.md,
 // "Changed tests and checks".
-import { isCollected, isProse, silencersIn } from "../../../ci/check-files.ts";
+import { isCollected, isProse, silences, widens } from "../../../ci/check-files.ts";
 import type { ChangedCheck, ChecksChanged, EvidencePage } from "../api.ts";
 import type { Gh } from "../gh.ts";
 import { plain, quoted } from "../review/plain.ts";
-import { changedFiles, type Guarded, type GuardedChanges, guardedChanges } from "./okayed-tests.ts";
-import type { ChangedFile } from "./risk.ts";
+import {
+  changedFiles,
+  type Guarded,
+  type GuardedChanges,
+  guardedChanges,
+  isAway,
+  isUnseen,
+} from "./okayed-tests.ts";
+import { type ChangedFile, EMPTY, PICTURE_OR_FONT, pathsOf } from "./risk.ts";
 
-/** Lines that changed together. */
+/** Lines that changed together, with those just above and below them. */
 interface Block {
   before: string[];
   after: string[];
+  above: string[];
+  below: string[];
 }
 
-/** A diff's changed lines, in blocks. */
-function blocksOf(patch: string): Block[] {
-  const blocks: Block[] = [];
-  let open = false;
-  for (const line of patch.split("\n")) {
-    const side = ({ "-": "before", "+": "after" } as const)[line[0] ?? ""];
-    if (side && !open) blocks.push({ before: [], after: [] });
-    if (side) blocks.at(-1)?.[side].push(line.slice(1));
-    open = side !== undefined;
+/** How many of the lines beside a change are kept, on each side of it. */
+const BESIDE = 2;
+const SIDES: Record<string, "before" | "after"> = { "-": "before", "+": "after" };
+
+/** Reads a diff into blocks, line by line; each line beside a change goes to one block. */
+class Blocks {
+  readonly all: Block[] = [];
+  #isOpen = false;
+  #above: string[] = [];
+
+  /** Another part of the file: nothing before it is beside what follows. */
+  part(): void {
+    this.#isOpen = false;
+    this.#above = [];
+    this.all.push({ before: [], after: [], above: [], below: [] });
   }
-  return blocks;
+
+  changed(side: "before" | "after", text: string): void {
+    if (!this.#isOpen) this.all.push({ before: [], after: [], above: this.#above, below: [] });
+    this.#isOpen = true;
+    this.#above = [];
+    this.all.at(-1)?.[side].push(text);
+  }
+
+  beside(text: string): void {
+    this.#isOpen = false;
+    const last = this.all.at(-1);
+    const isBelow =
+      last && last.before.length + last.after.length > 0 && last.below.length < BESIDE;
+    if (isBelow) last.below.push(text);
+    else this.#above = [...this.#above, text].slice(-BESIDE);
+  }
 }
+
+/** A diff's changed lines that are to be `shown`, in blocks. */
+function blocksOf(patch: string, shown = (_line: string) => true): Block[] {
+  const blocks = new Blocks();
+  for (const line of patch.split("\n")) {
+    const [side, text] = [SIDES[line[0] ?? ""], line.slice(1)];
+    if (line.startsWith("@@ ")) blocks.part();
+    else if (side && shown(line)) blocks.changed(side, text);
+    else if (side === "after" || line.startsWith(" ")) blocks.beside(text);
+  }
+  return blocks.all.filter(({ before, after }) => before.length + after.length > 0);
+}
+
+/** Whether a diff's line silences a check, or takes out what ended that. */
+const isSilencer = (line: string) =>
+  line.startsWith("+") ? silences(line) : line.startsWith("-") && widens(line);
 
 const TEST =
-  /(?:(?<![.\w])(?:it|test)(?:\.\w+)*(?:\([^()]*\))?|\]\))\(\s*(["'`])((?:(?!\1)[^\\]|\\.)*)\1/g;
+  /(?:(?<![.\w])(?:it|test)(?:\.(?!(?:describe|step)\b)\w+)*(?:\([^()]*\))?|\]\))\(\s*(["'`])((?:(?!\1)[^\\]|\\.)*)\1/g;
 /** The names of the tests in these lines, less any in a comment. */
 const namesIn = (lines: string[]): string[] => {
   const code = lines.filter((line) => !/^\s*(?:\/\/|\/?\*)/.test(line)).join("\n");
@@ -43,49 +89,52 @@ function testsGone(blocks: Block[], written: ReadonlySet<string>): string[] {
     const had = namesIn(before);
     const gone = had.filter((name) => !written.has(name));
     const now = namesIn(after).filter((name) => !had.includes(name)).length;
-    if (!now) return gone.map((name) => `The test ${quoted(name)} is gone.`);
+    if (!now) return gone.map((name) => `The test ${named(name)} is gone.`);
     return gone.length > now ? [`${gone.length} tests here became ${now}.`] : [];
   });
 }
 
-/** Whether GitHub shows fewer changed lines of a file than it counts. */
-function isCut({ patch, changes = 0 }: ChangedFile): boolean {
-  const shown = blocksOf(patch ?? "").flatMap(({ before, after }) => [...before, ...after]);
-  return shown.length < changes;
-}
-
 /** What became of the file itself, as GitHub tells it. */
-function ofFile(file: ChangedFile): string[] {
-  const { filename, previous_filename: was, status, patch } = file;
+function ofFile(file: ChangedFile, isLink: boolean): string[] {
+  const { filename, previous_filename: was, status, sha } = file;
   if (status === "removed") return ["This file is gone."];
-  const unshown = isCut(file) || (patch === undefined && status !== "renamed");
   const lost = was && isCollected(was) && !isCollected(filename);
   return [
-    was && (lost || !isCollected(filename)) && `This file was ${plain(was, MOST_PATH)} before.`,
+    was && (lost || !isCollected(filename)) && `This file was ${named(was)} before.`,
     lost && "It is no longer where the tests are looked for, so nothing in it is run.",
-    status === "changed" && "It is another kind of file now, such as a link.",
-    unshown && "GitHub doesn't show all that changed in it.",
+    isAway(file) && "Lint and the duplicate check don't look where it is.",
+    isLink && "It is a link: what is read in its place is the file it leads to.",
+    !isLink && status === "changed" && "It is another kind of file now, such as a link.",
+    status === "added" && sha === EMPTY && "It is new, with nothing in it.",
+    isUnseen(file) && "GitHub doesn't show all that changed in it.",
   ].filter((one) => typeof one === "string");
 }
 
 const wasProse = ({ previous_filename: was }: ChangedFile) =>
   was && isProse(was)
-    ? [`This file was ${plain(was, MOST_PATH)} before, where no line could silence a check.`]
+    ? [`This file was ${named(was)} before, where no line could silence a check.`]
     : [];
 
+/** What shows as nothing, or as a line break or a turn that isn't there, so that what stands before or
+ * after it reads as something else. */
+const UNSHOWN = /(?!\t)[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
+const mark = (one: string) =>
+  `\u27e8U+${one.codePointAt(0)?.toString(16).toUpperCase().padStart(4, "0")}\u27e9`;
+/** Text with a mark for each of those. */
+const visible = (one: string) => one.replace(UNSHOWN, mark).replaceAll("\t", "  ");
+
 const MOST_PATH = 300;
-/** Lines as text, whole, with nothing in them that hides or turns others. */
-const text = (lines: string[]) =>
-  plain(lines.join("\n").replaceAll("\t", "  "), Number.POSITIVE_INFINITY, true);
+/** A file's or test's name, in quotation marks nothing in it can close. */
+const named = (name: string) => quoted(visible(name), MOST_PATH);
+/** Lines as text, whole; null for none. */
+const text = (lines: string[]) => (lines.length ? lines.map(visible).join("\n") : null);
 
 /** What a file's change is told by: the facts, and its lines. */
-function told(file: ChangedFile, isLocked: boolean, blocks: Block[], written: ReadonlySet<string>) {
-  if (!isLocked) {
-    const after = silencersIn(file.patch ?? "");
-    return { facts: wasProse(file), blocks: after.length ? [{ before: [], after }] : [] };
-  }
+function told(file: ChangedFile, is: Guarded, blocks: Block[], written: ReadonlySet<string>) {
+  if (is.lines_only)
+    return { facts: wasProse(file), blocks: blocksOf(file.patch ?? "", isSilencer) };
   const tests = file.status === "removed" ? [] : testsGone(blocks, written);
-  return { facts: [...ofFile(file), ...tests], blocks };
+  return { facts: [...ofFile(file, is.link === true), ...tests], blocks };
 }
 
 /**
@@ -95,20 +144,20 @@ function told(file: ChangedFile, isLocked: boolean, blocks: Block[], written: Re
 export function checkLines(files: ChangedFile[], guarded: Guarded[]): ChangedCheck[] {
   const all = files.map((file) => ({ file, blocks: blocksOf(file.patch ?? "") }));
   const written = new Set(all.flatMap(({ blocks }) => blocks.flatMap((one) => namesIn(one.after))));
-  const locked = new Map(guarded.map(({ path, lines_only }) => [path, !lines_only]));
-  const lists = all.map(({ file, blocks }): ChangedCheck | null => {
+  const locked = new Map(guarded.map((one) => [one.path, one]));
+  return all.flatMap(({ file, blocks }): ChangedCheck[] => {
     const { filename, previous_filename = filename } = file;
-    const isLocked = locked.get(previous_filename) ?? locked.get(filename);
-    if (isLocked === undefined) return null;
-    const { facts, blocks: shown } = told(file, isLocked, blocks, written);
-    const changes = shown.map(({ before, after }) => ({
-      ...{ before: text(before), after: text(after), lines: before.length + after.length },
+    const is = locked.get(previous_filename) ?? locked.get(filename);
+    if (!is) return [];
+    const { facts, blocks: shown } = told(file, is, blocks, written);
+    const changes = shown.map(({ before, after, above, below }) => ({
+      ...{ above: text(above), before: text(before), after: text(after), below: text(below) },
+      lines: before.length + after.length,
     }));
-    return { file: plain(filename, MOST_PATH), facts, changes };
+    const only = is.lines_only && { lines_only: true as const };
+    if (!facts.length && !changes.length) return [];
+    return [{ file: plain(visible(filename), MOST_PATH), facts, changes, ...only }];
   });
-  return lists.filter(
-    (one) => one !== null && one.facts.length + one.changes.length > 0,
-  ) as ChangedCheck[];
 }
 
 const MOST_SAID = 600;
@@ -129,11 +178,19 @@ export function checksChanged(
   { testChanges }: Pick<EvidencePage, "testChanges">,
 ): ChecksChanged {
   const list = checkLines(files, guarded);
-  // In a file GitHub doesn't show whole, a line that can silence a check goes unseen; not by the guard.
-  const isUnseen = files.some(
-    (one) => one.status !== "removed" && !isProse(one.filename) && isCut(one),
+  const paths = new Set(guarded.map(({ path }) => path));
+  const moved = files.filter(
+    (one) => one.status === "renamed" && pathsOf(one).some((path) => paths.has(path)),
   );
-  return { files: list, all: all && !isUnseen, says: saidOf(testChanges, list) };
+  const isMoved = moved.length > checkLines(moved, guarded).length;
+  // In a file GitHub doesn't show whole, a line that can silence a check goes unseen; not by the guard.
+  const isHidden = files.some(
+    (one) => !isProse(one.filename) && !PICTURE_OR_FONT.test(one.filename) && isUnseen(one),
+  );
+  return {
+    ...{ files: list, all: all && !isHidden, says: saidOf(testChanges, list) },
+    ...(isMoved && { moved: true as const }),
+  };
 }
 
 /** The same, read from GitHub; null when it can't be. */
@@ -148,7 +205,11 @@ export async function readChecksChanged(
       changedFiles(gh, repo, pr),
       gh(["api", `repos/${repo}`, "--jq", ".default_branch"]),
     ]);
-    return checksChanged(files, await guardedChanges(gh, repo, base.trim(), files), page);
+    return checksChanged(
+      files,
+      await guardedChanges(gh, { repo, pr, base: base.trim() }, files),
+      page,
+    );
   } catch {
     return null;
   }
@@ -164,14 +225,14 @@ export function checkNotes({ checks }: Pick<EvidencePage, "checks">): string[] {
   const lines = files.flatMap(({ changes }) => changes).reduce((sum, one) => sum + one.lines, 0);
   const told = files.filter((one) => one.facts.length);
   const more = told.length - MOST_NAMED;
-  const of = files.length > 1 ? `${files.length} files` : (files[0]?.file ?? "");
+  const of = files.length > 1 ? `${files.length} files` : quoted(files[0]?.file ?? "");
   return [
     ...(lines
       ? [
           `It changes ${lines} ${lines > 1 ? "lines" : "line"} of tests and checks in ${of}; the ticket shows them.`,
         ]
       : []),
-    ...told.slice(0, MOST_NAMED).map(({ file, facts }) => `${file}: ${facts.join(" ")}`),
+    ...told.slice(0, MOST_NAMED).map(({ file, facts }) => `${quoted(file)}: ${facts.join(" ")}`),
     ...(more > 0 ? [`${more} more of its files changed as a whole; the ticket names them.`] : []),
     ...(says ? [`Its agent says of its test changes: ${says}`] : []),
   ];

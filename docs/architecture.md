@@ -329,7 +329,16 @@ process calls the engine.
   A new line that can silence a check needs the label in any file but Markdown: `biome-ignore`,
   `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck` or `jscpd:ignore`, which is all those three tools take,
   wherever in the line it is, a string included (`silences` in `ci/check-files.ts`, shared with the
-  engine). A line taken out needs none, nor a file that moved with one in it.
+  engine). So does taking out a `biome-ignore-end` or `jscpd:ignore-end`, without which the stretch goes
+  on (`widens`). Taking out any other such line needs none, nor does moving a file with one in it. The
+  price: a code comment, a `.txt` or an `.html` that only writes of one waits for the label too.
+  - So does a link, added or changed (`links`, by the mode in `git diff --raw`): git shows only where it
+    leads, while a check reads what is there, such as a silencer in Markdown.
+  - So does code (`.ts`, `.js`, `.mjs`, `.css` and their kin) added or moved where lint and the duplicate
+    check don't look: outside `engine/`, `app/`, `ci/`, `e2e/` and `test-support/`, or in a folder git
+    ignores (`leavesChecks`; `check-files.test.ts` ties the list to those tools' own settings). Code
+    that was there before is free. A proof script under `docs/proof/` waits for it so: 1 of 84 merged
+    PRs would have needed the label for this alone.
   - Known gap: `pnpm-lock.yaml` isn't protected, since ordinary updates touch it, though a changed one
     could bring in another build of Vitest. A change to it is the reviewer's to look at.
   - The conductor's `run.ts` isn't protected, though it calls the limits: too many tickets touch it,
@@ -394,7 +403,8 @@ process calls the engine.
     condition, step and exported constant gets a switch (`breaks.ts`). The breaks a file's tests reach
     are turned on one at a time, first for all of them together, then for each test that noticed none,
     up to 25 each (`broken-copy.ts`). Each test has its share of the time the check has left, and what
-    others leave of theirs goes to those that need more. Only a check that notices counts; a crash doesn't. A test the time ran out for is "Not reached", which is
+    others leave of theirs goes to those that need more, a round at a time: each round tries at least
+    one break and goes on from the last. Only a check that notices counts; a crash doesn't. A test the time ran out for is "Not reached", which is
     inconclusive, however it failed on the old code.
   - Skipped, focused with `.only`, without an assertion, failing on the PR's own code, sharing its full
     name with another test in its file, or run by neither Vitest nor Playwright: it proves nothing, and
@@ -1892,26 +1902,33 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   commit it covers is the guard's to say. A yes to a ticket that names a test still needs the label.
 - One thing to see before giving it: `checkLines` (`conductor/check-lines.ts`) is the one function that
   returns the list. For each such file it has every changed line, whole, as it was and as it is (`changes`,
-  one per run of lines in the diff), and `facts`. It never says whether a check is looser: code that
+  one per run of lines in the diff, with up to two on each side that didn't change), and `facts`. What
+  shows as nothing in a line, or breaks or turns it, is marked (`⟨U+000D⟩`): a carriage return would hide
+  live code behind a comment. It never says whether a check is looser: code that
   guessed that missed most real cases and was wrong about most it named.
 - The facts are only: the file is gone, was elsewhere before, or is another kind of file; its tests are no
   longer where a runner looks (`isCollected`, `ci/check-files.ts`); a test is gone (its name is written
-  nowhere in the PR any more), or fewer tests are there than before; it was Markdown until now; or GitHub
-  doesn't show all that changed: no patch of an added or changed file, or fewer lines than it counts.
+  nowhere in the PR any more), or fewer tests are there than before; it was Markdown until now; it is a
+  link; lint and the duplicate check don't look where it is; or GitHub doesn't show all that changed: no
+  patch of an added or changed file, or fewer lines than it counts. GitHub's list doesn't say what is a
+  link: when a file ends as one does, with no line break, the engine asks for the modes at the PR's head.
   A file moved as it was between places the runners look isn't listed.
 - `POST /evidence` answers it as `checks`, with `all` (whether iStack could look for every changed file)
   and `says`, what the PR's Test changes says of those files (else all of it), in quotation marks nothing in it can close
   (`quoted`, `review/plain.ts`). The window shows it under "Tests and checks it changes" on a finished
   ticket (`app/src/window/core-checks.ts`, `looks/see-parts.ts`): over 12 lines of a file fold, with the
-  count. The report has the facts and the count in `notes`.
-- No fix starts by itself of a PR that waits for the label, unless it only changes tests its ticket names.
+  count. It says which commit they are of, that the label covers the newest one, and links to all the PR
+  changes. While the label is waited for it is never empty: it says that test files only moved (`moved`),
+  or that GitHub doesn't show what the guard found. The report has the facts and the count in `notes`.
+- No fix starts by itself of a PR that waits for the label, unless it only changes tests its ticket names,
+  and GitHub shows all it changes in them.
 - Known limits: a check whose logic changed in a file the guard doesn't protect; and a table with fewer
   rows is seen only as its lines.
 
 ## Switched-off checks
-- While merging by itself is on, `switched-off.ts` says whether the checks are on, by what GitHub says at
-  most once a poll: when a PR is about to merge, else every 5 minutes. While one is off or can't be read
-  it is asked once a minute, and nothing is asked for each waiting PR, however many there are.
+- While merging by itself is on, `switched-off.ts` says whether the checks are on, by what GitHub says
+  right before each merge, else every 5 minutes. While one is off or can't be read it is asked once a
+  minute, and nothing is asked for each waiting PR, however many there are.
 - Off is: `check` or `test-guard` not required on the default branch from GitHub Actions (its app's id, or
   anyone's status would do), by neither its rulesets nor its older protection; `ci.yml`, one of the guard's
   two workflows or `new-tests.yml` disabled or gone; or a required check with no result
@@ -1919,10 +1936,11 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   when there are no more). Any other workflow may be off.
 - Then nothing merges by itself until GitHub says it is on again. iStack only reads: only the user
   switches a check back on. `checks_off` keeps one row per repo, with when each was first noticed.
-- What can't be read holds every merge too, but is said to be unread, not off. It takes nothing back: a
-  check seen off stays so until GitHub answers.
+- What can't be read holds every merge too, but is said to be unread, not off. Each check that is off is
+  kept with the read that found it (`part`): only that one takes it back, once GitHub answers it.
 - The board has it as `checks_off`. The window tells it in its notice and beside "Merge by itself", and the
-  report as why a PR isn't merged. While reviews hold all merging nobody asks, so the window says that
+  report as why a PR isn't merged, after the PR's own reason. Both say that the user can still merge on
+  GitHub; one the user merges anyway keeps its own pick. While reviews hold all merging nobody asks, so the window says that
   instead of what was last seen.
 - Known limits: a check whose job was emptied but still reports passes here (that change needs the label),
   and one that stopped reporting shows only after new pull requests.

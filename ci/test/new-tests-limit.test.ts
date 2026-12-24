@@ -46,33 +46,33 @@ it("checks nothing", () => { size(); });${stuck}`,
     expect(left).toEqual([]);
   }, 120_000);
 
-  it("gives a test whose share of it ran out what the others leave, from where it was", async () => {
-    const tried: number[] = [];
+  it("gives tests whose share of it ran out what the others leave, from where they were", async () => {
+    const tried: Record<string, number[]> = {};
     const real = BrokenCopy.prototype.try;
     const asked = vi.spyOn(BrokenCopy.prototype, "try");
     asked.mockImplementation(async function (this: BrokenCopy, group) {
       const found = await real.call(this, group, 1e12); // so a share is over at once
-      tried.push([...found.values()][0]?.tried ?? 0);
+      for (const [test, one] of found) tried[test] = [...(tried[test] ?? []), one?.tried ?? 0];
       return found;
     });
     onTestFinished(() => asked.mockRestore());
     const { result, said } = await judged(
       { "src/size.ts": size(1) },
       {
-        "src/tax.ts": `export function tax(n: number) {
-  const due = n * 2;
-  const isBig = n > 100;
-  const isOdd = n % 2 === 1;
-  return { due, isBig, isOdd };
-}\n`,
+        "src/tax.ts": `const twice = (n: number) => n * 2;
+const isBig = (n: number) => n > 100;
+const isOdd = (n: number) => n % 2 === 1;
+export const tax = (n: number) => [twice(n), isBig(n), isOdd(n)];\n`,
+        // Whatever is broken last is reached first, and each of these minds another.
         "test/tax.test.ts": `${VITEST}import { tax } from "../src/tax.ts";
-it("is due", () => { expect(tax(1).due).toBe(2); });\n`,
+it("is due", () => { const [due] = tax(1) ?? [2]; expect(due).toBe(2); });
+it("isn't big", () => { const [, big] = tax(1) ?? [2, false]; expect(big).toBe(false); });\n`,
       },
     );
     expect(said("is due")).toMatch(/^ok: .* it fails once the code is broken/);
     expect(result).toBe("proved");
-    expect(tried.length).toBeGreaterThan(1);
-    expect(tried).toEqual([...tried].sort((a, b) => a - b)); // it never starts again
+    // One break a round, however little time that has, on top of those they met together before.
+    expect(tried).toEqual({ "is due": [1, 2, 3, 4], "isn't big": [1, 2, 3] });
   }, 120_000);
 
   const slow = [{ message: "tax is not a function", assertion: false }];

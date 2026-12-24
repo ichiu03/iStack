@@ -357,12 +357,25 @@ export interface ChangedCheck {
   file: string;
   /** What became of the file or a test in it, in sentences: "This file is gone." */
   facts: string[];
-  /** Lines that changed together, whole: as they were, and as they are; "" for none. */
-  changes: { before: string; after: string; lines: number }[];
+  changes: ChangedLines[];
+  /** `changes` has only its lines that silence a check, or that ended that: the rest is code, and free. */
+  lines_only?: true;
+}
+
+/** Lines that changed together, whole, how many, and up to two on each side of them as they are now. Null
+ * for none: "" is one blank line. What doesn't show in a line is marked, as in "⟨U+000D⟩". */
+export interface ChangedLines {
+  above: string | null;
+  before: string | null;
+  after: string | null;
+  below: string | null;
+  lines: number;
 }
 
 export interface ChecksChanged {
   files: ChangedCheck[];
+  /** There are test files too that only moved, to where the tests are run from; else left out. */
+  moved?: true;
   /** Nothing GitHub left out could make for more of them. */
   all: boolean;
   /** What its agent says of them, in quotation marks; null for nothing. */
@@ -922,7 +935,6 @@ export interface BoardTicket extends RoutedTicket {
   reviewer?: AgentTag;
 }
 
-/** Everything the one-page window shows of the conductor's repo, read at once. */
 /**
  * The checks every change must pass that are switched off on GitHub: no longer required on the default
  * branch, in a disabled workflow, or no longer reporting. Nothing merges by itself meanwhile. iStack
@@ -935,6 +947,7 @@ export interface ChecksOff {
   unread: { why: string; since: string } | null;
 }
 
+/** Everything the one-page window shows of the conductor's repo, read at once. */
 export interface Board {
   repo: string;
   /** Each routed ticket once, by number; of the shipped ones, the last `SHIPPED_SHOWN` to change. */
