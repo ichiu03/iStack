@@ -470,6 +470,10 @@
   font-size: 16px;
   line-height: 20px;
 }
+[data-look="kitchen"] .k-place {
+  margin-right: 4px;
+  font-weight: 700;
+}
 [data-look="kitchen"] .k-slip-tag {
   padding: 0 7px;
   border-radius: 4px;
@@ -506,7 +510,7 @@
   background: #a5230f;
   color: #fff;
 }
-[data-look="kitchen"] [data-tone="live"] :is(.k-cook, .k-slip-line):first-child::before,
+[data-look="kitchen"] [data-tone="live"] :is(.k-cook, .k-place, .k-slip-line):first-child::before,
 [data-look="kitchen"] [data-phase="thinking"] .k-alfred-status::before,
 [data-look="kitchen"] [data-phase="filing"] .k-alfred-status::before {
   content: "";
@@ -1880,7 +1884,7 @@
 
 /* All the motion there is, and none for anyone who asked for less */
 @media (prefers-reduced-motion: no-preference) {
-  [data-look="kitchen"] [data-tone="live"] :is(.k-cook, .k-slip-line):first-child::before,
+  [data-look="kitchen"] [data-tone="live"] :is(.k-cook, .k-place, .k-slip-line):first-child::before,
   [data-look="kitchen"] [data-phase="thinking"] .k-alfred-status::before,
   [data-look="kitchen"] [data-phase="filing"] .k-alfred-status::before {
     animation: kitchen-blink 1.6s ease-in-out infinite;

@@ -58,11 +58,13 @@ import { viewPr } from "./review/gather.ts";
 import {
   readAgentChoices,
   readAutoMerge,
+  readCloud,
   readLook,
   readNames,
   readVoice,
   writeAgent,
   writeAutoMerge,
+  writeCloud,
   writeDailyLimit,
   writeLook,
   writeNames,
@@ -507,6 +509,9 @@ const getAutoMerge: Handler = (_req, res, options) =>
     send(res, 200, await autoMergeSetting(store, options.repo, options, clock(options)));
   });
 
+const getCloud: Handler = async (_req, res, { settingsFile }) =>
+  send(res, 200, await readCloud(settingsFile));
+
 /** What a report is made from, as this engine has it. */
 const catchUpSource = (options: EngineOptions): CatchUpSource => ({
   ...{ repo: options.repo, storeFile: options.ticketsFile, gh: options.gh },
@@ -516,6 +521,7 @@ const catchUpSource = (options: EngineOptions): CatchUpSource => ({
 
 const getCatchUp: Handler = async (_req, res, options) =>
   send(res, 200, await lastCatchUp(catchUpSource(options)));
+
 const getDailyLimit: Handler = (_req, res, options) =>
   withStore(options.ticketsFile, async (store) => {
     send(res, 200, await dailyLimit(store, options));
@@ -615,6 +621,11 @@ const HANDLERS: Record<string, Handler> = {
   [`PUT ${ROUTES.autoMerge}`]: plainly(
     "save that setting",
     putOneOf("auto_merge", ["on", "off"], writeAutoMerge, getAutoMerge),
+  ),
+  [`GET ${ROUTES.cloud}`]: plainly("read that setting", getCloud),
+  [`PUT ${ROUTES.cloud}`]: plainly(
+    "save that setting",
+    putOneOf("cloud", ["on", "off"], writeCloud, getCloud),
   ),
   [`GET ${ROUTES.dailyLimit}`]: plainly("read that setting", getDailyLimit),
   [`PUT ${ROUTES.dailyLimit}`]: plainly(

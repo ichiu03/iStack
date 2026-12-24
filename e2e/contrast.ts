@@ -19,6 +19,8 @@ export async function contrasts(page: Page): Promise<{ what: string; ratio: numb
   const behind = await page.screenshot({ scale: "css", animations: "disabled" });
   await page.evaluate(() => {
     document.adoptedStyleSheets = [];
+    // Text whose colour has a transition would come back slowly, and be measured on its way.
+    for (const one of document.getAnimations()) if (one instanceof CSSTransition) one.finish();
   });
   return page.evaluate(async (base64) => {
     type Rgb = [number, number, number];

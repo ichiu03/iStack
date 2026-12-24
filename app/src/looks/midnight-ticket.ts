@@ -147,6 +147,7 @@ const top = (ticket: TicketView, act: Act): Child[] => [
         h("span", { class: working ? "agent at-work" : "agent" }, name),
       ),
     ),
+    ticket.place && h("p", { key: "place", "data-testid": IDS.place }, ticket.place),
   ),
   h(
     "h2",

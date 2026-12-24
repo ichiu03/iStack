@@ -2,21 +2,25 @@
 // worker.ts), writes the run's log, stops it past its hard budget, and when it ends has the
 // adapter clean up and report its PR, then records the attempt, a ledger row and where the ticket
 // goes next. Takes over runs an engine that is gone left behind. See docs/architecture.md, "Runs".
+import { randomUUID } from "node:crypto";
 import { createWriteStream, type WriteStream } from "node:fs";
 import { chmod, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promises";
 import type { Attempt, RoutedTicket, RunOutcome, Ticket, TicketKey } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
-import { type AttemptRow, appendLine, SCHEMA_VERSION } from "../ledger/ledger.ts";
+import { type AttemptRow, appendRow, SCHEMA_VERSION } from "../ledger/ledger.ts";
 import type { PriceTable } from "../ledger/prices.ts";
 import { type RunLimits, readRunLimits } from "../registry.ts";
+import { readCloud, readCloudKey } from "../settings.ts";
 import { afterLastLook, nextTry } from "./again.ts";
 import { claudeCode, command } from "./claude-adapter.ts";
+import { cloudBeside, forgetOthers } from "./cloud-kept.ts";
+import { endStray } from "./cloud-strays.ts";
 import { type Conversations, conversationsBeside, conversationsIn } from "./conversations.ts";
 import { takeDecisions } from "./decision-log.ts";
 import type { KeptLog } from "./decision-rows.ts";
-import type { Owner } from "./dispatch.ts";
+import type { CloudRoom, Owner } from "./dispatch.ts";
 import { type Draft, handedText, MOST_DRAFTS, problemText, readDrafts } from "./handed-in.ts";
 import { type IsolationPlaces, mirrorOf, savedRef } from "./isolation.ts";
 import { plainWhy, triesOf } from "./last-try.ts";
@@ -26,7 +30,10 @@ import { secretInPr } from "./secrets.ts";
 import { keyOf, openStore, type TicketStore } from "./store.ts";
 import { undoneFor } from "./undo-words.ts";
 import {
+  type CloudPlaces,
   type Fix,
+  NoCloud,
+  NothingRan,
   Outside,
   type Resume,
   type Saved,
@@ -83,6 +90,7 @@ export interface RunnerDeps {
     graceMs: number;
     fetchMs?: number;
     scanRetryMs?: number;
+    cloud?: CloudPlaces["timing"];
   };
 }
 
@@ -110,6 +118,8 @@ interface Live {
   worked: boolean;
   /** Why the supervisor stopped it, if it did. */
   stopped?: { outcome: StopOutcome; why: string };
+  /** It goes on without this engine: nothing of it is recorded here. */
+  left?: boolean;
   /** Its work is being handed in: too late for the user to stop it. */
   handingIn?: boolean;
   /** Settles once its end is recorded. */
@@ -141,6 +151,8 @@ interface Live {
 
 /** How a run ends that its engine's stop cut short. */
 const ENGINE_STOPPED = { outcome: "orphaned", why: "the engine stopped" } as const;
+
+const YOU_STOPPED = { outcome: "stopped", why: "you stopped it" } as const;
 
 /** Why a run never started, if it didn't. */
 interface Exit {
@@ -200,12 +212,25 @@ export class Runner {
     return this.deps.conversations ?? conversationsIn(conversationsBeside(this.deps.storeFile));
   }
 
+  /** Where what is asked of GitHub's machines is kept (cloud-kept.ts). */
+  get #cloudFolder(): string {
+    return cloudBeside(this.deps.storeFile);
+  }
+
+  /** The room there is in the cloud; undefined while the user has it off. */
+  async cloudRoom(): Promise<CloudRoom | undefined> {
+    const { cloud, at_once } = await readCloud(this.deps.settingsFile);
+    if (cloud === "off") return undefined;
+    const agents = (this.deps.adapters ?? WORKERS).filter((one) => one.cloud);
+    return { agents: agents.map((one) => one.agent), at_once };
+  }
+
   /** The agents this engine can run: those with an adapter. */
   get agents(): string[] {
     return (this.deps.adapters ?? WORKERS).map((adapter) => adapter.agent);
   }
 
-  get #timing() {
+  get #timing(): NonNullable<RunnerDeps["timing"]> {
     return this.deps.timing ?? TIMING;
   }
 
@@ -257,8 +282,9 @@ export class Runner {
 
   #newLive(attempt: Attempt, title: string): Live {
     const over = Promise.withResolvers<void>();
+    const { usd } = attempt; // a cloud run's is its whole budget from the start
     const started = Date.now();
-    return { attempt, title, usd: 0, hard: 1, worked: false, started, over, drafts: [] };
+    return { attempt, title, usd, hard: 1, worked: false, started, over, drafts: [] };
   }
 
   /** Opens the run's log, private to the user. */
@@ -272,7 +298,8 @@ export class Runner {
    * The run of `live` through its agent's adapter; throws when the agent has none, unless
    * `orphan`: a run an engine left behind whose agent no longer has an adapter is cleaned up as
    * a local run (Claude Code's: its worker stopped if its command line names the session, its
-   * clone and temp folders removed, both only ever the engine's own).
+   * clone and temp folders removed, both only ever the engine's own). On GitHub's machines when the
+   * store has it there.
    */
   #work(live: Live, body: string, orphan = false): WorkerRun {
     const { attempt } = live;
@@ -307,6 +334,7 @@ export class Runner {
         deps.ledgerFile,
         deps.settingsFile,
         this.conversations.folder,
+        this.#cloudFolder,
       ],
       deps: {
         gh: deps.gh,
@@ -319,8 +347,25 @@ export class Runner {
       login: () => this.login(),
       prices: () => this.#prices(),
     };
-    live.work = adapter.run(context);
+    live.work = this.#isInCloud(attempt) ? this.#cloudWork(adapter, context) : adapter.run(context);
     return live.work;
+  }
+
+  #isInCloud(attempt: Attempt): boolean {
+    return this.#withStore((store) => store.cloudRun(attempt)) !== undefined;
+  }
+
+  #cloudWork(adapter: WorkerAdapter, context: WorkerContext): WorkerRun {
+    const { attempt } = context;
+    if (!adapter.cloud) throw new Error(`${attempt.agent} can't run in the cloud`);
+    const cloud: CloudPlaces = {
+      folder: this.#cloudFolder,
+      state: (state) => this.#withStore((s) => s.setCloudState(attempt, state)),
+      estimate: (usd) => this.#withStore((s) => s.setCloudEstimate(attempt, usd)),
+      timing: this.#timing.cloud,
+      jobKey: () => readCloudKey(this.deps.settingsFile),
+    };
+    return adapter.cloud({ ...context, cloud });
   }
 
   /**
@@ -354,6 +399,7 @@ export class Runner {
         if (pid) this.#withStore((store) => store.setAttemptPid(keyOf(attempt), pid));
       }
     } catch (error) {
+      if (error instanceof NoCloud) return this.#toMac(live, error.message);
       return this.#end(live, { unstarted: `couldn't start: ${message(error)}` });
     }
     if (!ended) return this.#end(live, {}); // stopped before it had a worker: it never gets one
@@ -471,13 +517,57 @@ export class Runner {
         this.#withStore((store) => store.setAttemptUsd(keyOf(live.attempt), saved));
       }
     }, this.#timing.tickMs);
-    await ended;
-    clearInterval(ticker);
-    await this.#end(live, {});
+    const noCloud = await ended
+      .then(
+        () => null,
+        (error) => {
+          if (error instanceof NoCloud) return error;
+          throw error;
+        },
+      )
+      .finally(() => clearInterval(ticker));
+    if (noCloud) await this.#toMac(live, noCloud.message);
+    else await this.#end(live, {});
+  }
+
+  /**
+   * GitHub clearly won't run it, or its job couldn't open what it was sent, and nothing has run: the claim is taken back, as if it had never been, and
+   * the ticket goes on by itself on the Mac, once there is room there. It says so once: the ticket
+   * keeps why, and GitHub isn't asked again for it before the user's next yes.
+   */
+  async #toMac(live: Live, why: string): Promise<void> {
+    const { attempt } = live;
+    const { repo, number } = attempt;
+    this.#write(live, `runs on the Mac instead: ${why}`);
+    await live.work?.discard();
+    const now = this.now();
+    const stopped = this.#withStore((store) =>
+      store.transaction(() => {
+        store.refuseCloud(attempt, why);
+        if (live.stopped || store.ticket(repo, number)?.state !== "running") return true;
+        const look = store.lastLook(repo, number);
+        if (!store.dropRun(attempt)) return false;
+        store.setState(repo, number, "approved", now);
+        if (look) store.keepLastLook(attempt, look.why);
+        store.queueStart({ repo, number, id: randomUUID(), due_at: now.toISOString() });
+        return false;
+      }),
+    );
+    if (stopped) return this.#end(live, { unstarted: why });
+    await live.work?.forget?.();
+    await this.#close(live);
+  }
+
+  /** Lets go of a run that has nothing more to record. */
+  async #close(live: Live): Promise<void> {
+    await new Promise((resolve) => (live.log ? live.log.end(resolve) : resolve(null)));
+    this.live.delete(id(live.attempt));
+    live.over.resolve();
   }
 
   #checkBudget(live: Live): void {
     const { attempt, hard } = live;
+    if (live.work?.leave) return; // one in the cloud keeps its own time and money, this Mac asleep or not
     const minutes = (Date.now() - live.started) / this.#timing.minuteMs;
     if (minutes > attempt.minutes * hard) {
       this.stop(live, "killed", `past its time budget, ${attempt.minutes} min × ${hard}`);
@@ -504,8 +594,9 @@ export class Runner {
   }
 
   /**
-   * The user's stop of a ticket's run: resolves once its end is recorded. False when this engine has
-   * no run going on it. A run already handing in its work is left to end by itself.
+   * The user's stop of a ticket's run: resolves once its end is recorded; for one in the cloud, once the
+   * stop is saved, since GitHub may be out of reach for long. False when this engine has no run going on
+   * it. A run already handing in its work is left to end by itself.
    */
   async stopRun({ repo, number }: TicketKey): Promise<boolean> {
     const going = () =>
@@ -515,18 +606,34 @@ export class Runner {
     // One claimed a moment ago is about to be handed to `start`: before the event loop's next turn.
     const live = going() ?? (await nextTurn(undefined).then(going));
     if (!live) return false;
+    const cloud = !live.handingIn && this.#isInCloud(live.attempt);
     // At the press, however the run then ends: nothing more starts without a new yes.
-    this.#withStore((store) => store.dropYes({ repo, number }));
-    if (!live.handingIn) await this.stop(live, "stopped", "you stopped it");
-    await live.over.promise;
+    this.#withStore((store) =>
+      store.transaction(() => {
+        store.dropYes({ repo, number });
+        if (cloud) store.setCloudStopping(live.attempt);
+      }),
+    );
+    if (!live.handingIn) await this.stop(live, YOU_STOPPED.outcome, YOU_STOPPED.why);
+    if (!cloud) await live.over.promise;
     return true;
   }
 
-  /** Stops every run, as the engine shuts down: each is recorded `orphaned` as it ends. */
+  /**
+   * Stops every run, as the engine shuts down: each is recorded `orphaned` as it ends. One in the cloud
+   * goes on, for the next engine to pick up.
+   */
   async stopAll(): Promise<void> {
-    const live = [...this.live.values()];
+    const live = [...this.live.values()].filter((one) => !this.#leave(one));
     const { outcome, why } = ENGINE_STOPPED;
     await Promise.all(live.map((one) => this.stop(one, outcome, why)));
+  }
+
+  /** Leaves a run going without this engine, where it can; one that is over is only to be recorded. */
+  #leave(live: Live): boolean {
+    const how = live.work?.leave?.() ?? null;
+    if (how === "left") live.left = true;
+    return how !== null;
   }
 
   /**
@@ -556,6 +663,10 @@ export class Runner {
    * cost is written in that same step: until then all it set aside counts toward the daily limit.
    */
   async #end(live: Live, exit: Exit): Promise<void> {
+    if (live.left) {
+      this.#write(live, "the engine stopped; the run goes on in the cloud");
+      return this.#close(live);
+    }
     try {
       await this.#record(live, exit);
     } finally {
@@ -588,6 +699,7 @@ export class Runner {
         return true;
       }),
     );
+    await work?.forget?.();
     if (claimed) {
       if (cost.used) await this.#ledger(live, pr, cost.used);
       await this.#settle(attempt, end);
@@ -736,7 +848,7 @@ export class Runner {
    * What the run cost: its usage, priced. When that can't be learned (no transcript, or a model with
    * no price) it gets no ledger row, as with `pnpm ledger record`, and costs what its agent says, else
    * all it set aside: an unknown cost never makes room under the daily limit. One whose agent never
-   * started cost nothing.
+   * started, or that GitHub was never asked for (NothingRan), cost nothing.
    */
   async #cost(live: Live, said: WorkerOutcome): Promise<{ usd: number; used?: WorkerUsage }> {
     try {
@@ -745,7 +857,7 @@ export class Runner {
       return { usd: used.usd, used };
     } catch (error) {
       const why = `no ledger row: ${message(error)}`;
-      if (!live.worked) {
+      if (!live.worked || error instanceof NothingRan) {
         this.#write(live, why);
         return { usd: 0 };
       }
@@ -783,7 +895,7 @@ export class Runner {
         review_minutes: null,
         sessions: used.sessions,
       };
-      await appendLine(this.deps.ledgerFile, row);
+      await appendRow(this.deps.ledgerFile, row);
       this.#write(live, `ledger: $${row.usd.toFixed(2)}, ${row.models.join(", ")}`);
     } catch (error) {
       this.#write(live, `no ledger row: ${message(error)}`);
@@ -836,31 +948,85 @@ export class Runner {
     const still = (one: Attempt) =>
       open.some((now) => now.session === one.session && !this.live.has(id(one)));
     for (const attempt of (noted ?? open).filter(still)) {
-      if (await ownerRuns(attempt)) continue;
-      taken += 1;
-      const hard = await readRunLimits(this.deps.registryFile).then(
-        (limits) => limits.hard_multiplier,
-        () => 1, // its worker is stopped all the same
-      );
-      const live: Live = {
-        ...this.#newLive(attempt, ""),
-        usd: attempt.usd,
-        hard,
-        worked: attempt.pid !== null || attempt.usd > 0,
-        started: Date.parse(attempt.started_at),
-        stopped: { outcome: "orphaned", why: "the engine stopped or restarted mid-run" },
-        look: this.#withStore((store) => lookFor(store, attempt)),
-      };
-      const work = this.#work(live, "", true);
-      await work.recover();
-      await this.#openLog(live);
-      await this.#end(live, {});
+      if (!(await ownerRuns(attempt)) && (await this.#takeBack(attempt))) taken += 1;
     }
+    await this.#endStrays();
     for (const attempt of this.#withStore(unsettled)) {
       if (this.live.has(id(attempt)) || (await ownerRuns(attempt))) continue;
       await this.#settle(attempt, attempt);
     }
     return taken;
+  }
+
+  /** Stops the runs that GitHub listed, or showed again, only after their ticket's run had ended. */
+  async #endStrays(): Promise<void> {
+    const strays = await forgetOthers(this.#cloudFolder, () => this.openAttempts());
+    for (const kept of strays) {
+      const ended = await endStray(this.deps.gh, this.#cloudFolder, kept).catch(() => null);
+      if (ended) this.#withStore((store) => store.endStray(ended));
+    }
+  }
+
+  /** Takes over one run of an engine that is gone; false when another engine did. */
+  async #takeBack(attempt: Attempt): Promise<boolean> {
+    if (this.#isInCloud(attempt) && !(await this.#takeOver(attempt))) return false;
+    const earlier = await this.#earlier(attempt);
+    const hard = await readRunLimits(this.deps.registryFile).then(
+      (limits) => limits.hard_multiplier,
+      () => 1, // its worker is stopped all the same
+    );
+    const live: Live = {
+      ...this.#newLive(attempt, ""),
+      hard,
+      worked: attempt.pid !== null || attempt.usd > 0,
+      started: Date.parse(attempt.started_at),
+      stopped: { outcome: "orphaned", why: "the engine stopped or restarted mid-run" },
+      look: this.#withStore((store) => lookFor(store, attempt)),
+      resume: typeof earlier === "string" ? undefined : earlier,
+    };
+    const work = this.#work(live, "", true);
+    if (work.pickUp) {
+      this.#track(this.#pickUp(live, work));
+      return true;
+    }
+    await work.recover();
+    await this.#openLog(live);
+    await this.#end(live, {});
+    return true;
+  }
+
+  /** Makes a run left in the cloud this engine's, if no other was first. */
+  async #takeOver(attempt: Attempt): Promise<boolean> {
+    if (this.#stopping) return false;
+    const owner = await this.owner();
+    return this.#withStore((store) => store.takeOver(attempt, owner));
+  }
+
+  /**
+   * Goes on with a run an engine that is gone left in the cloud, to its end; recorded as orphaned when
+   * GitHub was never asked for it.
+   */
+  async #pickUp(live: Live, work: WorkerRun): Promise<void> {
+    const { attempt } = live;
+    const orphaned = live.stopped;
+    live.stopped = undefined;
+    live.title = this.#withStore((s) => s.ticket(attempt.repo, attempt.number))?.title ?? "";
+    this.live.set(id(attempt), live);
+    let ended: Promise<void> | undefined;
+    try {
+      await this.#openLog(live);
+      const stopping = this.#withStore((store) => store.cloudRun(attempt))?.stopping;
+      if (stopping) await work.stop(); // the press was saved, whatever else was
+      const going = await work.pickUp?.();
+      if (going?.stopping) live.stopped ??= YOU_STOPPED;
+      if (!going) live.stopped ??= orphaned;
+      ended = going?.ended;
+    } catch (error) {
+      if (error instanceof NoCloud) return this.#toMac(live, error.message);
+      return this.#end(live, { unstarted: `couldn't go on with it: ${message(error)}` });
+    }
+    if (ended) await this.#watch(live, ended);
+    else await this.#end(live, {});
   }
 
   /** Every attempt the store has as not yet ended. */
@@ -890,6 +1056,15 @@ const ticketId = ({ repo, number }: TicketKey) => `${repo}#${number}`;
 const SECRET_IN_PR = /^its PR #\d+ holds what looks like a secret/;
 const SECRET_STOPS =
   "its pull request on GitHub holds something that looks like a password or a key, so replace that one and close the pull request first";
+
+/** Why the next try waits for the user at once, by how the last one ended: another would go no better. */
+const STOPS: [RegExp, string][] = [
+  [SECRET_IN_PR, SECRET_STOPS],
+  [
+    /^cut short on GitHub by a refused login/,
+    "the login on GitHub's machines has to be renewed first",
+  ],
+];
 
 /** Whether nothing more is to be done on a ticket: one that is merged may still come back (undo.ts). */
 const isOver = (store: TicketStore, { repo, number, state, github }: Ticket) =>
@@ -997,6 +1172,6 @@ function nextState(
   const fixing = attempt.fix_pr ? ` (fixing PR #${attempt.fix_pr})` : "";
   const what = `attempt ${attempt.attempt}${fixing} ${end.outcome}: ${end.reason ?? "no reason given"}`;
   const most = limits.max_failed_attempts;
-  const stops = SECRET_IN_PR.test(end.reason ?? "") ? SECRET_STOPS : null;
+  const stops = STOPS.find(([pattern]) => pattern.test(end.reason ?? ""))?.[1] ?? null;
   return nextTry(store, ticket, { what, before: "retry after ", most, input, stops, now });
 }

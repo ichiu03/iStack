@@ -333,6 +333,18 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     draw();
   }
 
+  async function readCloud(): Promise<void> {
+    const was = state.cloud;
+    try {
+      const now = await bridge.getCloud();
+      if (state.saving || state.cloud !== was) return; // saved meanwhile
+      state.cloud = now;
+      draw();
+    } catch {
+      // What they show stays, and they ask again as they open.
+    }
+  }
+
   async function readResults(): Promise<void> {
     const { window } = state.results;
     const keep = (more: Partial<State["results"]>) => {
@@ -470,6 +482,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     },
     closeTry: (ticket) => write(ticket, "close the sample app of", () => bridge.tryStop()),
     openPr: ({ repo, pr }) => window.open(`https://github.com/${repo}/pull/${pr}`),
+    openRuns: ({ repo }) => window.open(`https://github.com/${repo}/actions`),
   };
 
   const offers = (ticket: BoardTicket | null | undefined, action: TicketAction) =>
@@ -522,8 +535,10 @@ export function startCore(root: Element, bridge: IstackBridge): void {
 
   // --- Panels and settings
 
+  const readSwitches = () => Promise.all([readAutoMerge(), readCloud()]);
+
   const OPENED: Record<Panel, () => unknown> = {
-    ...{ alfred: () => {}, settings: readAutoMerge, results: readResults, log: readLog },
+    ...{ alfred: () => {}, settings: readSwitches, results: readResults, log: readLog },
     ...{ report: report.opened, decisions: readDecisions },
   };
 
@@ -627,6 +642,13 @@ export function startCore(root: Element, bridge: IstackBridge): void {
         () => bridge.setAutoMerge(other(state.autoMerge?.auto_merge)),
         (saved) => {
           state.autoMerge = saved;
+        },
+      ),
+    cloud: () =>
+      save(
+        () => bridge.setCloud(other(state.cloud?.cloud)),
+        (saved) => {
+          state.cloud = saved;
         },
       ),
     daily_limit: () =>
@@ -821,6 +843,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       load(bridge.getNames(), (saved) => {
         state.names = saved;
       }),
+      readCloud(),
     ]);
   }
 
