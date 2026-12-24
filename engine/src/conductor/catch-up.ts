@@ -35,18 +35,21 @@ import {
   byUrgency,
   checkPick,
   closeFirst,
+  hasPick,
   isForeign,
   isUnproven,
   type Known,
   labelPick,
   MERGE,
   pickOf,
+  planWaits,
   resumePick,
   ticketPick,
   todoFor,
   unproven,
   WHAT,
   waitsBehind,
+  YOUR_PICK,
 } from "./catch-up-picks.ts";
 import type { Basis, Made, Move, Payer, Whose } from "./catch-up-rows.ts";
 import { CONFLICTS, leftOpenBy, NO_CHECKS, settlesItself } from "./clashes.ts";
@@ -66,6 +69,7 @@ import { type LiveReads, liveReads } from "./live-reads.ts";
 import type { MergeRow } from "./merge-rows.ts";
 import {
   autoMergeSetting,
+  MISSED,
   type Readiness,
   readiness,
   SETTLE_MS,
@@ -78,6 +82,7 @@ import { noHome, noPaths } from "./review-words.ts";
 import { type RoutingInput, routingInput } from "./route.ts";
 import { findSecret } from "./secrets.ts";
 import { openStore, type TicketStore } from "./store.ts";
+import { isOpen, tasteView } from "./taste.ts";
 import { fixesAsked } from "./verdict.ts";
 
 export interface CatchUpDeps {
@@ -176,13 +181,16 @@ const prLink = (repo: string, pr: number) => `https://github.com/${repo}/pull/${
 
 function about(
   store: TicketStore,
-  { repo, number, title }: TicketKey & { title: string },
+  ticket: Pick<RoutedTicket, "repo" | "number" | "title" | "state">,
 ): CatchUpTicket {
+  const { repo, number, title } = ticket;
+  const taste = tasteView(store, ticket).taste?.filter(isOpen) ?? [];
   const pr = secretPr(store, { repo, number }) ?? prOf(store, { repo, number });
   const site = `https://github.com/${repo}`;
   return {
     ...{ number, title: plain(title), link: `${site}/issues/${number}` },
     ...{ pr, pr_link: pr === null ? null : prLink(repo, pr) },
+    ...(taste.length && { taste }),
   };
 }
 
@@ -253,7 +261,9 @@ function saidBy({ words, input }: Reading, run: Attempt | undefined): string | n
   return said ? quoted(said, input, of) : null;
 }
 
-const FAILED: readonly RunOutcome[] = ["failed", "killed", "orphaned", "unstarted", "outside"];
+const FAILED: readonly RunOutcome[] = [
+  ...(["failed", "killed", "orphaned", "unstarted", "outside", "unplanned"] as const),
+];
 
 /** The runs that ended in the period, oldest first, each with its ticket. */
 function ended({
@@ -563,15 +573,27 @@ function whyYes(
   return [triedWhy(store, ticket, run) ?? fix, alone, back].filter(Boolean).join(" ") || null;
 }
 
+/** What a yes to a ticket is to: another try, its plan, the fixes its review asked for, or its start. */
+function yesTo(ticket: BoardTicket, fix: string | null) {
+  if (hasPick(ticket, "queued")) return "pick";
+  if (ticket.last_try) return ticket.last_try.saved ? "saved" : "again";
+  if (planWaits(ticket)) return "plan";
+  return fix ? "fix" : "yes";
+}
+const TODO_OF = {
+  ...({ saved: "again", again: "again", plan: "plan", fix: "yes", yes: "yes" } as const),
+  pick: "pick",
+} as const;
+
 /** A ticket that waits for a yes, to start or to go on. */
 function toStart(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
   const { last_try } = ticket;
   const run = last_try && reading.store.lastAttempt(ticket.repo, ticket.number);
   const fix = fixOf(reading, ticket);
+  const kind = yesTo(ticket, fix);
   return {
     ...{ ...entryOf(reading, ticket), for: "yes", at: cameAt(reading, ticket) },
-    what: WHAT[last_try ? (last_try.saved ? "saved" : "again") : fix ? "fix" : "yes"],
-    todo: todoFor(last_try ? "again" : "yes", ticket.github),
+    ...{ what: WHAT[kind], todo: todoFor(TODO_OF[kind], ticket.github) },
     recommended: ticketPick("yes", ticket, known(reading, ticket, run), fix),
     ...{ why: whyYes(reading.store, ticket, run, fix), said: saidBy(reading, run) },
     ...(last_try && { again: true }),
@@ -624,6 +646,20 @@ function toResume(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
   };
 }
 
+const isUnsettled = (ticket: BoardTicket) =>
+  ticket.state === "in_review" && hasPick(ticket, "missed");
+
+/** Finished work with an answer the user picked that couldn't be made: it merges only once they settle that. */
+function toSettle(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
+  const why = ticket.taste?.flatMap((one) => (one.went === "missed" ? (one.why ?? []) : []));
+  return {
+    ...{ ...entryOf(reading, ticket), for: "check", what: WHAT.missed },
+    ...{ todo: todoFor("missed", "open"), recommended: YOUR_PICK },
+    why: [...new Set(why)].join(" ") || null,
+    not_merged: `Not merged: ${MISSED}.`,
+  };
+}
+
 /** Whether work that isn't over can never start under the daily limit. */
 function neverFits({ state, start, run }: BoardTicket): boolean {
   const waits = state === "in_review" && !run?.review ? run?.review_wait : null;
@@ -653,7 +689,7 @@ function clashFor(reading: Reading, ticket: BoardTicket): InItsWay | null {
 }
 
 /** A PR with a clash that only the user can settle: GitHub can't by itself, and no agent is told to. */
-function toSettle(reading: Reading, ticket: BoardTicket, clash: InItsWay): CatchUpWaiting {
+function toUnclash(reading: Reading, ticket: BoardTicket, clash: InItsWay): CatchUpWaiting {
   const own = unchecked(ticket) ? "clash" : "clash_late";
   const kind = clash === "conflicts" ? own : "clash_left";
   const live = reading.live.get(ticket.number);
@@ -707,19 +743,25 @@ function toFit(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
   };
 }
 
-/** What the ticket waits on the user for, if it does; or a PR that passed, for them to try. */
-function yours(reading: Reading, ticket: BoardTicket): CatchUpWaiting | CatchUpReady | null {
+/** What work the user has said yes to waits on them for: only what goes no further by itself. */
+function heldUp(reading: Reading, ticket: BoardTicket): CatchUpWaiting | CatchUpReady | null {
   const live = reading.live.get(ticket.number);
-  if (ticket.category === "needs_yes")
-    return ticket.state === "needs_user" ? withUser(reading, ticket) : toStart(reading, ticket);
-  if ((live?.state ?? "OPEN") !== "OPEN") return null;
+  if (isUnsettled(ticket)) return toSettle(reading, ticket);
   const clash = clashFor(reading, ticket);
-  if (clash) return toSettle(reading, ticket, clash);
+  if (clash) return toUnclash(reading, ticket, clash);
   if (finished(ticket, live)) return toCheck(reading, ticket);
   if (neverFits(ticket)) return toFit(reading, ticket);
   const left = unprovenOf(ticket, live);
   if (left.length) return toProve(reading, ticket, left);
   return held(reading, ticket) ? toResume(reading, ticket) : null;
+}
+
+/** What the ticket waits on the user for, if it does; or a PR that passed, for them to try. */
+function yours(reading: Reading, ticket: BoardTicket): CatchUpWaiting | CatchUpReady | null {
+  if (ticket.state === "needs_user") return withUser(reading, ticket);
+  if (ticket.state === "awaiting_approval") return toStart(reading, ticket);
+  const state = reading.live.get(ticket.number)?.state ?? "OPEN";
+  return state === "OPEN" ? heldUp(reading, ticket) : null;
 }
 
 /** Where an approved ticket is. */
@@ -764,8 +806,11 @@ function setbacks(reading: Reading) {
     number,
     Omit<CatchUpSetback, "doing" | keyof CatchUpTicket> & { list: Setback }
   >();
-  for (const { ticket, run, at } of ended(reading)) {
-    if (!FAILED.includes(run.outcome)) continue;
+  // A ticket is as finished as before when the run that was to change it to the user's pick failed.
+  const failed = ended(reading).filter(
+    ({ run }) => FAILED.includes(run.outcome) && !store.isTasteRun(run),
+  );
+  for (const { ticket, run, at } of failed) {
     const why = `${modelName(run.model)}: ${whyFailed(run, ticket, input)}`;
     const said = saidBy(reading, run);
     all.set(ticket.number, { list: "stuck", at, why, said, reviewer_said: null });

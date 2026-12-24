@@ -13,6 +13,7 @@ import { log, orSay, Shown, scriptFailure } from "../alfred/words.ts";
 import type { RoutedTicket } from "../api.ts";
 import { approve, waitingOn } from "../conductor/approval.ts";
 import { cantStart } from "../conductor/last-try.ts";
+import { planStep } from "../conductor/plan.ts";
 import { type RoutingInput, routingInput } from "../conductor/route.ts";
 import { findSecret } from "../conductor/secrets.ts";
 import { inStore, Refusal, type TicketStore } from "../conductor/store.ts";
@@ -94,10 +95,15 @@ function startAgain(store: TicketStore, problem: Problem, input: RoutingInput, d
   if (ticket?.state !== "awaiting_approval") return `${reads}${whyNot(ticket)}`;
   const waits = `${reads}, and waits for your yes`;
   if (!isDraft(store, problem)) return `${waits}: it was edited on GitHub just now.`;
+  // A yes to its text okays no plan: one made of that text since waits to be read.
+  const step = planStep(store, ticket);
+  if (step === "okay") return `${waits}: its plan is yours to okay.`;
   try {
     const { version } = waitingOn(store, ticket, input);
     approve(store, ticket, version, input, deps.now(), deps.starts);
-    return `${reads}, and ${deps.starts ? "starts again" : "is approved"}.`;
+    if (!deps.starts) return `${reads}, and is approved.`;
+    if (step === "build") return `${reads}, and starts again.`;
+    return `${reads}. It is high risk, so its agent plans it first, and builds nothing before you okay that.`;
   } catch (error) {
     if (!(error instanceof Refusal)) throw error;
     return `${waits}: ${error.message.replace(/^ticket \S+'s /, "its ")}.`;
