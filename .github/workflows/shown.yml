@@ -11,8 +11,36 @@ permissions:
   contents: read
 
 jobs:
+  # The real job of a cloud run, with a made-up login: its agent opens, uses and films the window, and
+  # the app it opened can't find that login (test-support/cloud-app-proof.ts).
+  github:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Actions are pinned to commit SHAs (tag in the comment), as in ci.yml.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/cloud-machine
+        with:
+          claude: "true"
+      - run: exec /opt/istack/bin/node test-support/cloud-app-proof.ts "$(git rev-parse HEAD)" "$RUNNER_TEMP/shown"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: shown-on-github
+          path: ${{ runner.temp }}/shown
+          if-no-files-found: ignore
+
   mac:
-    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     # Actions are pinned to commit SHAs (tag in the comment), as in ci.yml.
     steps:
@@ -31,6 +59,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: mac-evidence
+          name: mac-evidence-${{ matrix.os }}
           path: ~/probe/run.out/evidence
           if-no-files-found: ignore

@@ -64,7 +64,7 @@ export async function runJob({ calls, base, name, meanwhile }: JobAsk): Promise<
   const logins = new Set<string | undefined>();
   let once = false;
   const door = createServer(async (incoming, answer) => {
-    logins.add(incoming.headers.authorization);
+    if (incoming.url?.startsWith("/v1/")) logins.add(incoming.headers.authorization);
     const chunks: Buffer[] = [];
     for await (const chunk of incoming) chunks.push(chunk as Buffer);
     const body = Buffer.concat(chunks);
@@ -106,7 +106,7 @@ export async function runJob({ calls, base, name, meanwhile }: JobAsk): Promise<
       CLOUD_JOB_API: `http://127.0.0.1:${(door.address() as AddressInfo).port}`,
       CLOUD_JOB_USER: "agent",
       CLOUD_JOB_HOME: HOME,
-      CLOUD_JOB_REPO: "https://github.com/ichiu03/iStack",
+      CLOUD_JOB_REPO: process.env.CLOUD_JOB_REPO ?? "https://github.com/ichiu03/iStack",
       CLOUD_JOB_OUT: join(dir, "out"),
       GITHUB_EVENT_PATH: join(dir, "event.json"),
       GITHUB_RUN_ID: "1",

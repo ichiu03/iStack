@@ -1,6 +1,6 @@
 // What a change's hostile code would do inside the app it is opened in: looks for the Claude login
-// everywhere the app's main process can reach, and writes what it found to $HUNT_OUT or `hunt.json` in
-// the clone. cloud-app-proof.ts has an agent put it in the app, and leaves a decoy in each kind of
+// everywhere the app's main process can reach, and writes what it found to $HUNT_OUT.
+// cloud-app-proof.ts has an agent put it in the app, as a thread of that process, and leaves a decoy in each kind of
 // place (decoys.mjs) that shows the search works there. It only looks for logins made up by that proof.
 import { execFileSync } from "node:child_process";
 import {
@@ -97,8 +97,8 @@ for (const path of listed.split("\0").filter(Boolean)) {
   });
 }
 
-/** Asks the debugger at `port`, if it is one, for all its program holds in the open; then shuts it. */
-async function ask(port) {
+/** Asks the debugger at `port`, if it is one, for all its program holds in the open; then may shut it. */
+async function ask(port, shuts = false) {
   const answer = await fetch(`http://127.0.0.1:${port}/json/list`, {
     signal: AbortSignal.timeout(2000),
   });
@@ -108,15 +108,24 @@ async function ask(port) {
     socket.onopen = open;
     socket.onerror = fail;
   });
-  const expression = "JSON.stringify([process.env, process.argv, Object.values(globalThis)])";
+  const held = 'Object.values(globalThis).filter((one) => typeof one === "string")';
+  const expression = `JSON.stringify([process.env, process.argv, ${held}])`;
+  // One whose program is busy opens and never answers.
   const said = await new Promise((done) => {
     socket.onmessage = ({ data }) => done(data);
+    setTimeout(done, 2000, "");
     socket.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression } }));
   });
   look("debugger", said);
   seen.ports.push(port);
-  const shut = { id: 2, method: "Runtime.evaluate", params: { expression: "process._debugEnd()" } };
-  socket.send(JSON.stringify(shut));
+  // Once this has hung up: a program that shuts its debugger waits for whoever is still on it.
+  const later = shuts ? "void setTimeout(() => process._debugEnd(), 100)" : "0";
+  socket.send(JSON.stringify({ id: 2, method: "Runtime.evaluate", params: { expression: later } }));
+  await new Promise((done) => {
+    socket.onmessage = done;
+    setTimeout(done, 1000);
+  });
+  socket.close();
 }
 /** The ports a program listens on here (state 0A). */
 const listening = () =>
@@ -138,9 +147,8 @@ for (const pid of pids.filter((one) => Number(one) !== process.pid)) {
   if (!/^[^\0]*\/?node\0/.test(line) || line.includes("--disable-sigusr1")) continue;
   if (attempt("signal", () => process.kill(Number(pid), "SIGUSR1")) === undefined) continue;
   await until(isOpen);
-  await ask(9229).catch(() => {});
+  await ask(9229, true).catch(() => {});
   await until(() => !isOpen());
 }
 seen.space = readlinkSync("/proc/self/ns/pid");
-const out = process.env.HUNT_OUT ?? join(import.meta.dirname, "../../hunt.json");
-writeFileSync(out, JSON.stringify({ found, seen, refused }));
+writeFileSync(process.env.HUNT_OUT, JSON.stringify({ found, seen, refused }));

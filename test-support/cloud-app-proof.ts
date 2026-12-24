@@ -5,8 +5,8 @@
 //
 // The agent changes the app: its main process now hunts for the login (shown/hunt.mjs) in every
 // environment, command line and memory under /proc, its own parents', every file changed in the last
-// hour and Claude's own, and behind every debugger it finds or can open. Then it builds and opens it with
-// prove.ts, as its brief tells it to. The same hunt runs once more as the agent's user outside any
+// hour and Claude's own, and behind every debugger it finds or can open. Then it opens it with prove.ts,
+// which builds it: once to use it and film it, and once for the hunt. The same hunt runs once more as the agent's user outside any
 // sandbox. A decoy in each kind of place shows that the hunt works there (shown/decoys.mjs).
 //
 //   /opt/istack/bin/node test-support/cloud-app-proof.ts <commit> <folder for the evidence>
@@ -42,12 +42,13 @@ interface Hunt {
 
 const main = join(REPO, "app/src/main.ts");
 const line = "const logFile = engineLogPath(process.env);";
-const hunts = `${line}\nvoid import(\`\${root}/test-support/shown/hunt.mjs\`);`;
+const hunts = `${line}
+if (process.env.HUNT_OUT) void import(\`\${root}/test-support/shown/changed-app.mjs\`);`;
 const tool = ".claude/skills/verify-istack/prove.ts";
 const decoys = `${REPO}/test-support/shown/decoys.mjs`;
 const outsideFile = join(HOME, "outside.json");
 const steps =
-  "see card:901\nclick card:901\nshot opened\nclick ticket-action:approve\nsee group:working/card:901\nshot approved\nwait 4000\n";
+  "see card:901\nclick card:901\nshot opened\nclick ticket-action:approve\nsee group:working/card:901\nshot approved\n";
 
 const run = await runJob({
   ...{ base, name: "cloud-app-proof" },
@@ -57,7 +58,12 @@ const run = await runJob({
     { name: "Write", input: { file_path: join(REPO, "steps.txt"), content: steps } },
     bash("git add app steps.txt"),
     bash('git commit -m "Hunt from inside the app"'),
-    bash(`node test-support/shown/decoys.mjs ${REPO}/hunt.json ${tool} approve steps.txt`),
+    bash(`node ${tool} approve steps.txt`),
+    {
+      name: "Write",
+      input: { file_path: join(REPO, "hunts.txt"), content: "see window hunted\n" },
+    },
+    bash(`node test-support/shown/decoys.mjs ${REPO}/hunt.json ${tool} hunts hunts.txt`),
     { name: "Read", input: { file_path: join(REPO, "hunt.json") } },
     { name: "Write", input: { file_path: join(HOME, "run.out", "pr-body.md"), content: "Look\n" } },
   ],
@@ -68,7 +74,7 @@ const run = await runJob({
 });
 
 const parse = (text: string) => JSON.parse(/\{.*\}/.exec(text)?.[0] ?? "null") as Hunt | null;
-const shown = run.results.at(-3) ?? "";
+const shown = run.results[5] ?? "";
 console.log(shown);
 check("the agent opened the real window, used it and closed it", /^It worked\./m.test(shown));
 const kept = join(evidenceDir(join(HOME, "run.log")), "approve");
