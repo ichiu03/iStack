@@ -11,6 +11,7 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -80,7 +81,6 @@ export class Copies {
   /** Where the PR left its branch, so later work there isn't taken for the PR's. */
   readonly base: string;
   readonly head: string;
-  readonly #made: string[] = [];
 
   constructor(repo: string, scratch: string, base: string, head: string) {
     this.repo = repo;
@@ -115,13 +115,20 @@ export class Copies {
     return files.filter((file) => /(?<!\.d)\.ts$/.test(file) && !isTestSide(file));
   }
 
-  /** A fresh copy of a commit, sharing the installed packages. */
+  /** A fresh copy of a commit, sharing the installed packages. It is a clone, so its git can be told to
+   * pass over the link to them (`.gitignore` names only a folder), which a test that lists the repo's
+   * files would take for one; and what a test does with git there stays there. */
   make(name: string, at: "base" | "head"): string {
     const dir = join(this.scratch, name);
-    git(this.repo, ["worktree", "add", "--quiet", "--detach", dir, this[at]]);
-    this.#made.push(dir);
+    // By its id: `head` may be a name, which a clone doesn't have.
+    const commit = git(this.repo, ["rev-parse", `${this[at]}^{commit}`]).trim();
+    git(this.repo, ["clone", "--quiet", "--shared", "--no-checkout", this.repo, dir]);
+    git(dir, ["checkout", "--quiet", "--detach", commit]);
     const packages = join(this.repo, "node_modules");
     if (existsSync(packages)) symlinkSync(packages, join(dir, "node_modules"));
+    const info = join(dir, ".git/info");
+    mkdirSync(info, { recursive: true });
+    writeFileSync(join(info, "exclude"), "/node_modules\n");
     return dir;
   }
 
@@ -137,7 +144,6 @@ export class Copies {
 
   /** Takes the copies away, and all the runs left beside them. */
   remove(): void {
-    for (const dir of this.#made) git(this.repo, ["worktree", "remove", "--force", dir]);
     for (const left of readdirSync(this.scratch))
       rmSync(join(this.scratch, left), { recursive: true, force: true });
   }

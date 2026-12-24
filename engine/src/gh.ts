@@ -52,6 +52,10 @@ export function forRepo(gh: Gh, repo: string): Gh {
   return (args, ...rest) => gh([...args, "-R", repo], ...rest);
 }
 
+/** Every page of a list GitHub gives. */
+export const listed = async <T>(gh: Gh, path: string): Promise<T[]> =>
+  (JSON.parse(await gh(["api", "--paginate", "--slurp", `${path}?per_page=100`])) as T[][]).flat();
+
 export interface TicketLabels {
   type: string | null;
   risk: string | null;

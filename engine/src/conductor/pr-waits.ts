@@ -4,8 +4,8 @@
 // docs/architecture.md, "What always asks the user".
 import { APPROVAL_LABEL, type LabelEvent } from "../../../ci/test-guard.ts";
 import type { TicketKey } from "../api.ts";
-import { forRepo, type Gh } from "../gh.ts";
-import { guardedChanges, listed, testsWhy, unokayed } from "./okayed-tests.ts";
+import { forRepo, type Gh, listed } from "../gh.ts";
+import { changedFiles, guardedChanges, testsWhy, unokayed } from "./okayed-tests.ts";
 import { type ChangedFile, type ChangeRisk, cantBeUndone, changeRisk, leftOut } from "./risk.ts";
 import type { TicketStore } from "./store.ts";
 
@@ -30,7 +30,7 @@ export async function guarded(
   base: string,
   files: ChangedFile[],
 ) {
-  const changes = await guardedChanges(gh, repo, base, files);
+  const changes = await guardedChanges(gh, { repo, pr, base }, files);
   const needs = changes.guarded.length > 0;
   return { changes, needs, person: needs && (await byPerson(gh, repo, pr)) };
 }
@@ -43,8 +43,8 @@ export function risky({ level, raised }: ChangeRisk): string | null {
 }
 
 export const FOR_LABEL = "so it waits for your tests-approved label";
-/** Why a PR waits for the label: the guard says so, or its status says otherwise and is wrong. */
-export const LABEL_WHY = `it changes existing tests, ${FOR_LABEL}`;
+/** Why a PR waits for the label when all that is known is that the guard asks for it. */
+export const LABEL_WHY = `the test-change guard asks for your yes, ${FOR_LABEL}`;
 
 /** Notes whether the PR's newest commit, `head`, is one iStack didn't put there. Throws as `noteUpdate`. */
 export async function noteHead(store: TicketStore, gh: Gh, key: TicketKey, head: string) {
@@ -123,7 +123,7 @@ export async function realRisk(
   { repo, number }: TicketKey,
   pr: number,
 ) {
-  const files = await listed<ChangedFile>(gh, `repos/${repo}/pulls/${pr}/files`);
+  const files = await changedFiles(gh, repo, pr);
   const risk = await changeRisk(store.ticket(repo, number)?.risk ?? null, files);
   if (risk.level === "high" && risk.raised) store.raiseRisk({ repo, number }, risk.raised);
   return { ...risk, files };

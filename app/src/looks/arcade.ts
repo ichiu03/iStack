@@ -3,7 +3,7 @@
 // holds the one the user picked. Its panels are in arcade-panels.ts.
 
 import type { Category, Effort } from "../../../engine/src/api.ts";
-import { h, type VNode } from "../window/h.ts";
+import { type Child, h, type VNode } from "../window/h.ts";
 import {
   type Act,
   type ActionButton,
@@ -25,7 +25,7 @@ import { adviceLine, groupBox, groupHeading, noteLine, parts } from "./group-par
 import { toDrafts } from "./problem-parts.ts";
 import { repoName } from "./repo-name.ts";
 import { toRough } from "./rough-parts.ts";
-import { doneResults, SEE, seeBody } from "./see-parts.ts";
+import { CHECKS, checksBody, doneResults, SEE, seeBody } from "./see-parts.ts";
 import { TESTS, testsPart } from "./tests-part.ts";
 
 export const arcade: LookModule = {
@@ -288,13 +288,7 @@ function board(ticket: TicketView, open: View["panel"], act: Act): VNode {
     h(
       "div",
       { class: "arc-body", tabindex: "0", role: "group", "aria-label": "Ticket text" },
-      ticket.finished &&
-        h(
-          "div",
-          { class: "arc-because arc-finished" },
-          h("h3", null, "What was done"),
-          h("p", { "data-testid": IDS.finished }, ticket.finished),
-        ),
+      finishedParts(ticket, act),
       ticket.because &&
         h(
           "div",
@@ -317,6 +311,19 @@ function board(ticket: TicketView, open: View["panel"], act: Act): VNode {
     ),
   );
 }
+
+/** On finished work: what was done, and what it does to the tests and checks. */
+const finishedParts = ({ finished, checks }: TicketView, act: Act): Child => [
+  finished &&
+    h(
+      "div",
+      { class: "arc-because arc-finished" },
+      h("h3", null, "What was done"),
+      h("p", { "data-testid": IDS.finished }, finished),
+    ),
+  checks &&
+    h("div", { class: "arc-because arc-checks" }, h("h3", null, CHECKS), checksBody(checks, act)),
+];
 
 /** Long titles are set smaller, so they stay whole. The longest are long ones too. */
 function titleSize({ length }: string): string {

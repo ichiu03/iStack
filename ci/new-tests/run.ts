@@ -5,7 +5,10 @@ import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { checkNewTests } from "./check.ts";
+import { hasOwnSpace } from "./own-space.ts";
 
+/** A few minutes less than the job has (`timeout-minutes` in the workflow), its set-up counted in. */
+const MOST_MS = 38 * 60_000;
 const EXITS = { proved: 0, apart: 0, failed: 1, inconclusive: 2 };
 
 const [base, head = "HEAD"] = process.argv.slice(2);
@@ -18,7 +21,12 @@ try {
     base,
     head,
     unchanged: process.env.NOTHING_CHANGES || null,
+    ms: MOST_MS,
   });
+  if (!hasOwnSpace())
+    console.log(
+      "Its runs could reach this machine's other processes: there is no way here to keep them apart.",
+    );
   console.log(text);
   const summary = process.env.GITHUB_STEP_SUMMARY;
   const plain = text.replaceAll("&", "&amp;").replaceAll("<", "&lt;");

@@ -284,6 +284,8 @@ export interface TicketView {
   text: string | null;
   /** On finished work: what was done, and how far its checks, review and proof got. */
   finished?: string | null;
+  /** On finished work: what it does to the tests and checks; null for nothing, or not known yet. */
+  checks?: ChecksView | null;
   /** On finished work: how to see it for oneself; null or left out until that has been read. */
   see?: SeeView | null;
   /** What iStack would do, "Recommended: Say yes.", and why; null or left out when it isn't the user's. */
@@ -327,6 +329,26 @@ export interface TicketView {
   still?: string | null;
   /** A write is on its way: buttons are disabled. */
   busy: boolean;
+}
+
+/** What a change does to the tests and checks: plain facts and its own lines, no word on which is
+ * looser. `says` quotes the agent that made it. */
+export interface ChecksView {
+  intro: string;
+  /** Empty when GitHub couldn't say. */
+  files: {
+    file: string;
+    facts: string[];
+    /** On the lines while they are folded away, for being many: how many. */
+    fold: string | null;
+    /** What the lines beside a change are called. */
+    beside: { above: string; below: string };
+    /** Each null for none; "" is one blank line. */
+    changes: Record<"above" | "before" | "after" | "below", string | null>[];
+  }[];
+  says: string | null;
+  /** The page on GitHub with all the pull request changes. */
+  link: string;
 }
 
 /** A plan and what is asked about it. Its okay is the ticket's Approve. */
@@ -692,6 +714,11 @@ export const IDS = {
   testsWarning: "changed-tests-warning",
   text: "ticket-text",
   finished: "ticket-finished",
+  /** The tests and checks it changes: one `checksFile` each, then the agent's words. */
+  checks: "ticket-checks",
+  checksFile: "checks-file",
+  checksSays: "checks-says",
+  checksLink: "checks-link",
   /** How to see finished work for oneself, and in it how far trying it is, with `data-tone`. */
   see: "ticket-see",
   trying: "ticket-trying",
