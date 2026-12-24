@@ -1,0 +1,175 @@
+// Proves something in one command, and keeps what came of it: opens the real app on sample data, does
+// the steps in a file, films them, and closes it; or runs one command and keeps what it printed.
+// SKILL.md, "Proof in one command", says how to use it.
+//
+//   node prove.ts <name> [--at <commit>] <steps file> [look]
+//   node prove.ts <name> [--at <commit>] --run <program> [words]
+//
+// It all happens inside this one command since an agent's sandbox on a GitHub machine ends every
+// program of a command with it. `--at` does the same on the files of an earlier commit, with this
+// version of the tool: how a bug is shown on the old version by the steps that show it gone.
+//
+// Each proof is a folder of its name in $EVIDENCE (`.verify/evidence` without it), with its files and
+// `proof.json` (the type Proof), which the engine reads (engine/src/conductor/evidence.ts).
+import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync } from "node:fs";
+import { rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, isAbsolute, join, resolve } from "node:path";
+import { stripVTControlCharacters } from "node:util";
+import { LOOKS } from "../../../engine/src/api.ts";
+import { type Proof, PROOF_FILE, type ProofFile } from "../../../engine/src/conductor/evidence.ts";
+import { freePort } from "../../../test-support/helpers.ts";
+import { assertPractice, commandsIn, isBuilt, ROOT, RUNS, type Run, said, stop } from "./run-files.ts";
+import { Film } from "./video.ts";
+import { PracticeWindow } from "./window.ts";
+import { practiceWorld } from "./world.ts";
+
+/** The most of a command's output that is kept: its end, where what went wrong is. */
+const OUTPUT = 64 * 1024;
+const USE = "Use: prove.ts <name> [--at <commit>] <steps file> [look], or … --run <program> [words]";
+
+const [name = "", ...rest] = process.argv.slice(2);
+if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(name))
+  stop(`A proof's name is small letters, numbers and dashes.\n${USE}`);
+const at = rest[0] === "--at" ? rest.splice(0, 2)[1] : undefined;
+const [what = "", ...words] = rest;
+if (!what) stop(USE);
+const folder = resolve(process.env.EVIDENCE ?? join(RUNS, "evidence"), name);
+
+const git = (...args: string[]) => said("git", "-C", ROOT, ...args).trim();
+
+/** Runs this same tool on the files of `commit`, in a folder of their own with this one's packages. */
+function onOldVersion(commit: string): never {
+  const id = git("rev-parse", "--verify", `${commit}^{commit}`);
+  if (!/^[0-9a-f]{40}$/.test(id)) stop(`There is no commit ${commit} here.`);
+  const old = mkdtempSync(join(tmpdir(), "istack-old-"));
+  const tar = join(old, "files.tar");
+  const files = join(old, "repo");
+  mkdirSync(files);
+  execFileSync("git", ["-C", ROOT, "archive", "--output", tar, id]);
+  execFileSync("tar", ["-xf", tar, "-C", files]);
+  cpSync(import.meta.dirname, join(files, ".claude/skills/verify-istack"), { recursive: true });
+  // The tool's own words with the engine, which that version may not have yet.
+  const evidence = "engine/src/conductor/evidence.ts";
+  cpSync(join(ROOT, evidence), join(files, evidence));
+  symlinkSync(join(ROOT, "node_modules"), join(files, "node_modules"));
+  const same = what === "--run" ? [what, ...words] : [resolve(what), ...words];
+  const { status } = spawnSync(
+    process.execPath,
+    [join(files, ".claude/skills/verify-istack/prove.ts"), name, ...same],
+    { cwd: files, stdio: "inherit", env: { ...process.env, EVIDENCE: resolve(folder, ".."), PROVE_COMMIT: id } },
+  );
+  execFileSync("/bin/rm", ["-rf", old]);
+  process.exit(status ?? 1);
+}
+if (at) onOldVersion(at);
+
+if (existsSync(folder)) stop(`There is a proof called ${name} already. Give this one another name.`);
+mkdirSync(folder, { recursive: true, mode: 0o700 });
+if (!process.env.EVIDENCE) await writeFile(join(RUNS, ".gitignore"), "*\n");
+
+const proof: Proof = {
+  ...{ v: 1, name, at: new Date().toISOString() },
+  commit: process.env.PROVE_COMMIT ?? git("rev-parse", "HEAD"),
+  // The proof's own folder isn't a change, wherever it is.
+  changed: !process.env.PROVE_COMMIT && git("status", "--porcelain", "--", ".", ":!.verify") !== "",
+  ...{ steps: [], ok: false, files: [] },
+};
+const add = (file: string, kind: ProofFile["kind"], says: string) =>
+  void proof.files.push({ file, kind, says });
+
+/** One command of the project's, and what it printed. */
+async function command([program = "", ...args]: string[]): Promise<void> {
+  const line = [program, ...args].join(" ");
+  const { status, signal, error, stdout, stderr } = spawnSync(program, args, {
+    ...{ cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+  });
+  const all = stripVTControlCharacters(`${stdout ?? ""}${stderr ?? ""}`).trimEnd();
+  const kept = all.length > OUTPUT ? `(its start is left out)\n${all.slice(-OUTPUT)}` : all;
+  const end = error ? error.message : `exit ${status ?? signal}`;
+  await writeFile(join(folder, "output.txt"), `$ ${line}\n${kept}\n(${end})\n`);
+  add("output.txt", "output", line);
+  proof.steps.push({ line, ok: status === 0, answer: end });
+  proof.ok = status === 0;
+  console.log(`${kept}\n(${end})`);
+}
+
+/** The steps, in the real window; stops at the first that fails. */
+async function steps(file: string, look = "midnight"): Promise<void> {
+  if (!LOOKS.includes(look as never)) stop(`There is no look "${look}": ${LOOKS.join(", ")}.`);
+  const commands = commandsIn(readFileSync(file, "utf8"));
+  if (!commands.length) stop(`${file} has no steps.`);
+  if (!isBuilt()) {
+    const tsc = [join(ROOT, "node_modules/typescript/bin/tsc"), "-p", "tsconfig.build.json"];
+    execFileSync(process.execPath, tsc, { cwd: ROOT, stdio: "inherit" });
+  }
+  const port = await freePort();
+  const { temp, env } = await practiceWorld(port, look);
+  const run: Run = { name, temp, evidence: folder, socket: "", port, host: process.pid };
+  assertPractice(run);
+  const shown = new PracticeWindow(run, env);
+  const film = new Film();
+  const end = async () => {
+    await shown.close();
+    await rm(temp, { recursive: true, force: true });
+  };
+  for (const name of ["SIGINT", "SIGTERM"] as const) {
+    process.once(name, () => void end().finally(() => process.exit(1)));
+  }
+  try {
+    await shown.open();
+    await shown.verbs.see?.("card:904"); // the first check of GitHub has brought the samples
+    await film.start(shown.page);
+    for (const [i, one] of commands.entries()) {
+      if (!(await step(shown, film, one, `${i + 1} of ${commands.length}: `))) break;
+    }
+    proof.ok = proof.steps.length === commands.length && proof.steps.every((one) => one.ok);
+    await film.stop();
+    const video = await film.video(temp);
+    if (video) {
+      await writeFile(join(folder, "video.webm"), video);
+      add("video.webm", "video", commands.map((one) => one.join(" ")).join("; "));
+    }
+  } finally {
+    await end();
+  }
+}
+
+/** Those that close or open the window: it is another page to film after them. */
+const REOPENS = ["restart", "open", "quit"];
+
+async function step(shown: PracticeWindow, film: Film, [verb = "", ...words]: string[], n: string) {
+  const line = [verb, ...words].join(" ");
+  const does = shown.verbs[verb];
+  const mouse = ["click", "dblclick", "type"].includes(verb);
+  film.say(`${n}${line}`, mouse ? await shown.spot(words[0] ?? "").catch(() => null) : null);
+  if (REOPENS.includes(verb)) await film.stop();
+  const there = Object.keys(shown.verbs).join(", ");
+  const did = await (does ? does(...words) : Promise.reject(new Error(`no such verb: ${there}`))).then(
+    (answer) => ({ line, ok: true, answer }),
+    (error: Error) => ({ line, ok: false, answer: error.message.split("\n")[0] ?? "" }),
+  );
+  if (REOPENS.includes(verb) && did.ok && verb !== "quit") await film.start(shown.page);
+  if (verb === "shot" && did.ok) {
+    add(basename(did.answer), "picture", words[0] ?? "");
+    did.answer = basename(did.answer);
+  }
+  film.say(`${n}${line}${did.ok ? "" : `: ${did.answer}`}`);
+  proof.steps.push(did);
+  console.log(`${did.ok ? "ok  " : "FAIL"} ${line}  ->  ${did.answer}`);
+  return did.ok;
+}
+
+try {
+  if (what === "--run") await command(words);
+  else await steps(isAbsolute(what) ? what : resolve(what), words[0]);
+} catch (error) {
+  proof.steps.push({ line: "open the app", ok: false, answer: (error as Error).message.split("\n")[0] ?? "" });
+  proof.ok = false;
+  console.error(error);
+}
+await writeFile(join(folder, PROOF_FILE), `${JSON.stringify(proof, null, 1)}\n`);
+const kept = proof.files.map(({ file, kind }) => `${name}/${file} (${kind})`);
+console.log(`\n${proof.ok ? "It worked" : "It didn't work"}. Kept in ${folder}: ${kept.join(", ") || "nothing"}`);
+process.exit(proof.ok ? 0 : 1);
