@@ -35,6 +35,7 @@ import {
   lookFile,
   outbox,
   parseEvent,
+  planFile,
   playbooksDir,
   prFiles,
   RUN_TEMP_DIRS,
@@ -403,14 +404,17 @@ class Work {
     const words = (what: string, path: string) => or(what, asked(path, PR_LIMITS.body), null);
     const ticketProblem = await words("why its ticket can't be done", saidFiles(log).problem);
     const drafts = await words("the other problems it listed", saidFiles(log).drafts);
+    const taste = await words("the questions it left", saidFiles(log).taste);
     const looked = await words("what it found", lookFile(log));
+    const plan = await words("its plan", planFile(log));
     // Nothing wrong with this one makes the run a failure: the engine says why none is kept.
     const unread = "(it couldn't be read)";
     const decisions = await asked(decisionsFile(log), DECISIONS_LIMIT).catch(() => unread);
     const problem = problems.join("; ") || null;
     const { base, branch } = this.#request;
     const rest = { finished: false, exit: null, ...end, problem, base, branch, title, body };
-    const more = { restProblem, ticketProblem, drafts, looked, decisions, resumed: this.resumed };
+    const said = { ticketProblem, drafts, taste, looked, plan, decisions };
+    const more = { restProblem, ...said, resumed: this.resumed };
     const state = JSON.stringify([rest, more, this.#commits.tip, this.#commits.rest, printed]);
     if (state === this.#saved) return;
     const own = await this.#readTranscript(printed);
@@ -452,7 +456,7 @@ class Work {
   /**
    * Reads what the agent left uncommitted, as a commit on its last: with an index of its own, and
    * without what the repo ignores and its packages. The engine saves it for the ticket's next try
-   * (saveWork in isolation.ts), past the same checks as any other work. A last look leaves none.
+   * (saveWork in isolation.ts), past the same checks as any other work. A run that may change nothing leaves none.
    */
   async #readRest(): Promise<void> {
     if (this.#request.look) return;

@@ -94,6 +94,8 @@ export interface State {
   last: string | null;
   /** A ticket just sent back may be undone until then. */
   sentBack: { id: string; until: number } | null;
+  /** What the user is typing to change in a ticket's plan, by `idOf`. */
+  planTexts: Map<string, string>;
   /** By `proofKey`. */
   proofs: Map<string, ProofRead>;
   results: { window: ReportWindow; read: Results | null; error: string | null };
@@ -124,6 +126,7 @@ export const firstState = (): State => ({
     failed: null,
     last: null,
     sentBack: null,
+    planTexts: new Map(),
     proofs: new Map(),
   },
   results: { window: "30d", read: null, error: null },

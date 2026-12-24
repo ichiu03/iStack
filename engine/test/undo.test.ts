@@ -3,7 +3,9 @@
 // GitHub (test-support/undo-world.ts).
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MINUTE } from "../../test-support/merge-world.ts";
+import { TASTE } from "../../test-support/taste-file.ts";
 import { type Check, type UndoWorld, undoWorld } from "../../test-support/undo-world.ts";
+import { pickTaste } from "../src/conductor/taste.ts";
 
 const FLOW = { timeout: 60_000 };
 
@@ -193,6 +195,33 @@ describe("while it is broken", FLOW, () => {
     expect(await u.held()).toBeNull();
     await merges.poll();
     expect(asked()).toBe(2);
+    expect(u.state()).toBe("merged");
+  });
+
+  it("nor is work changed to an answer the user picked, though they just asked for that", async () => {
+    u = await undoWorld();
+    await u.w.review();
+    u.merged(9, { "nine.txt": "9" });
+    u.github.onUndo = "running";
+    await u.look(2);
+    u.w.inStore((store) => {
+      store.keepTastes({ ...u.w.key, attempt: 1 }, [TASTE]);
+      pickTaste(store, u.w.key, { attempt: 1, place: 0, choice: 1 }, u.m.now());
+    });
+    await u.w.run();
+    await u.w.review(); // of what the pick changed
+    const merges = u.m.newMerges({ gh: u.gh });
+    await merges.poll();
+    expect(u.w.inStore((store) => store.tastes(u.w.key.repo, u.w.key.number))).toMatchObject([
+      { current: 1, went: null },
+    ]);
+    expect(u.state()).toBe("in_review");
+    expect(u.w.inStore((store) => store.latestReview(u.w.key.repo, 7))?.verdict).toBe("ship");
+    expect(u.github.calls.filter(([, verb]) => verb === "merge")).toEqual([]);
+
+    u.github.onUndo = "success";
+    await u.look(4);
+    await merges.poll();
     expect(u.state()).toBe("merged");
   });
 

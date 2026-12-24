@@ -560,6 +560,7 @@ export class Undos extends Watch<MergesDeps> {
     const { state, created_at, updated_at, ...facts } = known;
     store.upsert(issue?.facts ?? { ...facts, github: "gone" }, next.now);
     if (issue) store.setBody(repo, number, issue.body);
+    store.keepPicks({ repo, number, pr });
     const ticket = store.routedTicket(repo, number) as RoutedTicket;
     const undid = undo_pr ? `pull request #${undo_pr} undid it` : "it was taken out again";
     const what = `main broke after pull request #${pr} was merged, so ${undid}`;

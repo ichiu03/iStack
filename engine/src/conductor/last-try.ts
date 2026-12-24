@@ -14,8 +14,10 @@ import { plain } from "../review/plain.ts";
 import type { ReviewResult } from "../review/result.ts";
 import { isAgain, lastClashed } from "./again.ts";
 import { isUnproven } from "./catch-up-picks.ts";
+import { PLANNED } from "./plan.ts";
 import { reviewWords } from "./review-words.ts";
 import type { PendingFix, TicketStore } from "./store.ts";
+import { queuedTastes } from "./taste.ts";
 import { undoneFor, undoneWords } from "./undo-words.ts";
 import { fixesAsked } from "./verdict.ts";
 import type { Saved } from "./worker.ts";
@@ -103,6 +105,13 @@ const MEANS: [RegExp, string, Cause][] = [
     "silent",
   ],
   [/^it ended without asking for /, "It ended without handing in any work", "silent"],
+  [
+    /^its plan holds what looks like a secret/,
+    "Its plan holds something that looks like a password or a key",
+    "own",
+  ],
+  [/^it ended without a plan; denied: /, "It tried something it isn't allowed to do", "silent"],
+  [/^it ended without a plan/, "It ended without a plan you can read", "silent"],
   // Whatever else it says, it holds a command.
   [/\bCommand failed\b|; denied: /, ERROR, "own"],
 ];
@@ -117,7 +126,7 @@ export function plainWhy(reason: string | null): string | undefined {
 export function causeOf({ outcome, reason }: Pick<Attempt, "outcome" | "reason">): Cause {
   if (outcome === "ticket_problem") return "problem";
   const cause = MEANS.find(([pattern]) => pattern.test(reason ?? ""))?.[2] ?? "own";
-  return cause === "own" && outcome !== "failed" ? "cut" : cause;
+  return cause === "own" && outcome !== "failed" && outcome !== "unplanned" ? "cut" : cause;
 }
 
 /**
@@ -132,7 +141,7 @@ export function secretPr(store: TicketStore, { repo, number }: TicketKey): numbe
 
 const WITHOUT_PR: readonly RunOutcome[] = [
   ...(["failed", "killed", "orphaned", "unstarted", "stopped", "outside"] as const),
-  "ticket_problem",
+  ...(["ticket_problem", "unplanned"] as const),
 ];
 
 /** What iStack writes in place of what an agent said of its ticket, when it has none of it. */
@@ -266,7 +275,8 @@ function whyAgain(store: TicketStore, { repo, number }: TicketKey, runs: Attempt
 
 /**
  * Which try a ticket is on, and why (AgainView), once an earlier run of it came to nothing and it goes
- * on: while its next run is queued without a new yes, or going. `most` is `max_failed_attempts`.
+ * on: while its next run is queued without a new yes, or going. A run that planned was no try at it.
+ * `most` is `max_failed_attempts`.
  */
 export function againView(
   store: TicketStore,
@@ -275,11 +285,13 @@ export function againView(
 ): { again?: AgainView } {
   const { repo, number, state } = ticket;
   const running = state === "running";
+  if (queuedTastes(store, ticket).length) return {}; // a change to finished work is no other try at it
   const first = store.lastAttempt(repo, number); // none since it was last put through routing again
   if (!first || !(running || (state === "approved" && isAgain(store, ticket)))) return {};
   const runs = store.attempts(repo, number);
   const now = runs.at(-1) as Attempt;
-  const earlier = running ? runs.slice(0, -1) : runs;
+  const before = running ? runs.slice(0, -1) : runs;
+  const earlier = before.filter(({ outcome }) => !PLANNED.includes(outcome));
   const last = earlier.at(-1);
   if (!last) return {};
   const look = store.lastLook(repo, number) !== undefined;
@@ -303,6 +315,16 @@ export function lastLookView(
   return { last_look: { tries: triesOf(store, ticket), found } };
 }
 
+/**
+ * Whether a ticket is with the user for another try, or could be. Finished work that waits to be changed to
+ * the user's pick isn't.
+ */
+function waitsForTry(store: TicketStore, ticket: RoutedTicket): boolean {
+  const { state, route } = ticket;
+  if (state === "awaiting_approval") return !queuedTastes(store, ticket).length;
+  const cameBack = [FAILURES, RETRY, PROBLEM].some((one) => one.test(route?.reason ?? ""));
+  return state === "needs_user" && cameBack;
+}
 const inCloud = (store: TicketStore, run: Attempt) => {
   const cloud = store.cloudRun(run);
   return cloud ? { cloud } : {};
@@ -310,11 +332,8 @@ const inCloud = (store: TicketStore, run: Attempt) => {
 
 /** The run a ticket waits for the user after (LastTry); none when it waits for another reason. */
 export function lastTry(store: TicketStore, ticket: RoutedTicket): { last_try?: LastTry } {
-  const { repo, number, state, route } = ticket;
-  const reason = route?.reason ?? "";
-  const cameBack = [FAILURES, RETRY, PROBLEM].some((pattern) => pattern.test(reason));
-  const waits = state === "awaiting_approval" || (state === "needs_user" && cameBack);
-  const newest = waits ? store.lastAttempt(repo, number) : undefined;
+  const { repo, number } = ticket;
+  const newest = waitsForTry(store, ticket) ? store.lastAttempt(repo, number) : undefined;
   const last =
     newest?.outcome === "looked"
       ? store.attempts(repo, number).findLast((run) => run.outcome !== "looked")
