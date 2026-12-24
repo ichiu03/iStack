@@ -90,7 +90,7 @@ describe("gathering a review's input", { timeout: 60_000 }, () => {
         goal: "add() returns the sum.",
         why: "Callers need sums.",
       },
-      ...{ scope: "In: add. Out: subtract.", risk: "low", size: "S" },
+      ...{ scope: "In: add. Out: subtract.", type: "feature", risk: "low", size: "S" },
       criteria: [
         { id: "C1", text: "add(1, 2) is 3. Check: unit test" },
         { id: "C2", text: "The README mentions add. Check: README.md" },

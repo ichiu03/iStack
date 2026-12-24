@@ -285,6 +285,15 @@ function gateProblems(ci: Gate, guard: Gate, comment: EvidencePage["proofComment
   return problems;
 }
 
+/**
+ * Why a PR the done check doesn't call done is the user's, or null when that may still pass by itself:
+ * CI, `test-guard` and CI's proof comment are all in for the head, so what is left against it is
+ * something nobody proved, and only a person can settle that.
+ */
+export function leftToUser({ done, reasons, ci, guard, proofComment: comment }: EvidencePage) {
+  return done || gateProblems(ci, guard, comment).length ? null : reasons.join("; ");
+}
+
 /** The done check on these facts, with the review verdict (or why it didn't parse) if there is one. */
 export function doneCheck(
   facts: PrFacts,
