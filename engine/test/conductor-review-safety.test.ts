@@ -170,9 +170,9 @@ describe("what a review costs", FLOW, () => {
   });
 
   it("waits, saying so, when its budget would pass the cap", async () => {
-    const seen = await inReview([answer("ship")], {
-      registry: (text) => text.replace("daily_cap_usd: 200", "daily_cap_usd: 6"),
-    });
+    const seen = await inReview([answer("ship")]);
+    // Lowered only now: a cap of $6 has no room for the run itself.
+    await editRegistry("daily_cap_usd: 200", "daily_cap_usd: 6");
     await reviewTimes(1);
     expect(seen).toHaveLength(0);
     expect(await waitShown()).toContain("daily cap is $6");
