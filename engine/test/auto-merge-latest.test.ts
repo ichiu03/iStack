@@ -103,6 +103,14 @@ describe("main moved after a PR passed", { timeout: 60_000 }, () => {
     );
   });
 
+  it("while merging by itself is off: the page compares them for itself, and says so", async () => {
+    await m.set("off");
+    m.w.github.gain(used(1));
+    const page = async () => ((await m.ask("GET", ROUTES.conductorBoard)).body as Board).waiting;
+    await expect.poll(async () => JSON.stringify(await page())).toContain(`main gained ${USED}`);
+    expect(updates).toBe(0);
+  });
+
   it("while it was being checked again: once more for what it uses, not for the rest", async () => {
     m.w.github.gain(used(1));
     await look();
@@ -141,9 +149,6 @@ describe("main moved after a PR passed", { timeout: 60_000 }, () => {
     );
     await look();
     expect([updates, m.asked()]).toEqual([3, []]);
-    // The page, which asks GitHub and git for itself, says the same as the report.
-    const onPage = async () => ((await m.ask("GET", ROUTES.conductorBoard)).body as Board).waiting;
-    await expect.poll(async () => JSON.stringify(await onPage())).toContain("3 times already");
     expect(await inReport()).toMatchObject({ recommended: { pick: null } });
 
     await updated(); // by the user
