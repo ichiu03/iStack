@@ -14,7 +14,6 @@ import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { MINUTE } from "../../test-support/merge-world.ts";
 import { answer, TICKET, type WorldOptions } from "../../test-support/review-world.ts";
 import { ROUTES } from "../src/api.ts";
-import { planWaits } from "../src/conductor/autopilot.ts";
 import { groupPassed } from "../src/conductor/group.ts";
 import { openStore } from "../src/conductor/store.ts";
 import { withLock } from "../src/settings.ts";
@@ -52,11 +51,6 @@ describe("what autopilot covers", FLOW, () => {
       [7, null],
       [8, null],
     ]);
-    // Its plan waits for the user, as it would without autopilot.
-    expect([7, 9].map((number) => w.inStore((store) => planWaits(store, key(number))))).toEqual([
-      false,
-      true,
-    ]);
   });
 
   it("is only what the user saw: another approval meanwhile asks them again", async () => {
@@ -86,7 +80,6 @@ describe("what autopilot covers", FLOW, () => {
       true,
       false,
     ]);
-    expect(w.inStore((store) => planWaits(store, key(8)))).toBe(true);
   });
 
   it("is over once the user's yes is said again or taken back, though the ticket is the same", async () => {

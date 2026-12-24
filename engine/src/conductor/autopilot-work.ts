@@ -3,6 +3,7 @@
 import type { RoutedTicket, TicketState } from "../api.ts";
 import { prOf } from "./approval.ts";
 import * as limits from "./dispatch.ts";
+import { MISSED } from "./merges.ts";
 import type { TicketStore } from "./store.ts";
 import { judgeWaits } from "./waits.ts";
 
@@ -79,7 +80,7 @@ function merging(
   if (row?.state === "merging") return "outside";
   if (!merges) return "theirs";
   const why = (row?.head === head && row.why) || "";
-  if (YOURS.test(why)) return "theirs";
+  if (why === MISSED || YOURS.test(why)) return "theirs";
   // The one it waits for may have merged since that was written, minutes ago.
   const first = BEHIND.exec(why)?.[1];
   const waits = first !== undefined && store.ticket(ticket.repo, Number(first))?.state !== "merged";

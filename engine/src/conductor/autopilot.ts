@@ -17,11 +17,9 @@ import { plain } from "../review/plain.ts";
 import { prOf } from "./approval.ts";
 import type { AutopilotEnd } from "./autopilot-rows.ts";
 import { namedTests } from "./named-tests.ts";
+import { needsOkay } from "./plan.ts";
 import { saysOneWay } from "./risk.ts";
 import { Refusal, type TicketStore } from "./store.ts";
-
-/** Does this ticket's high-risk plan wait for the user's okay? Not while autopilot covers it. */
-export const planWaits = (store: TicketStore, key: TicketKey): boolean => !store.isCovered(key);
 
 /** Whether autopilot merges the ticket's pull request, whatever merging by itself is set to. */
 export const autopilotMerges = (store: TicketStore, key: TicketKey): boolean =>
@@ -47,7 +45,7 @@ function foreseen(store: TicketStore, { repo, number, risk }: RoutedTicket): str
   if (saysOneWay(approved).length || (pr !== null && store.oneWay(repo, pr)))
     return "can't be undone";
   if (namedTests(approved).length) return "changes existing tests";
-  if (risk === "high") return "high risk";
+  if (risk === "high" || store.raisedRisk(repo, number) !== null) return "high risk";
   return risk === "low" || risk === "medium" ? null : "no risk label";
 }
 
@@ -55,6 +53,7 @@ const about = (store: TicketStore, ticket: RoutedTicket): AutopilotTicket => ({
   number: ticket.number,
   title: plain(ticket.title),
   waits: foreseen(store, ticket),
+  ...(needsOkay(store, ticket) && { plans: true as const }),
 });
 
 const list = new Intl.ListFormat("en", { type: "conjunction" });
@@ -78,8 +77,15 @@ function whatHappens(tickets: AutopilotTicket[]): string {
 const STILL =
   "and whatever turns out to be high risk, can't be undone or changes existing tests waits for you too";
 
+/** Whose plan is built without the user's okay. */
+function unread(tickets: AutopilotTicket[]): string {
+  const plans = tickets.filter((one) => one.plans);
+  if (!plans.length) return "";
+  return `${names(plans)} ${plans.length > 1 ? "are" : "is"} built without waiting for your okay to the plan, `;
+}
+
 const sentence = (tickets: AutopilotTicket[], verb: string) =>
-  `Autopilot ${verb} ${names(tickets)} and no ticket you approve later: ${whatHappens(tickets)}, ${STILL}.`;
+  `Autopilot ${verb} ${names(tickets)} and no ticket you approve later: ${unread(tickets)}${whatHappens(tickets)}, ${STILL}.`;
 
 /** What autopilot would cover now; null for nothing. */
 export function offerNow(store: TicketStore, repo: string): AutopilotOffer | null {
@@ -88,7 +94,7 @@ export function offerNow(store: TicketStore, repo: string): AutopilotOffer | nul
   if (!approved.length) return null;
   const tickets = approved.map((one) => about(store, one));
   const seen = approved.map(({ number, title, type, risk, size, complexity }, i) => [
-    ...[number, title, type, risk, size, complexity, tickets[i]?.waits],
+    ...[number, title, type, risk, size, complexity, tickets[i]?.waits, tickets[i]?.plans],
     store.body(repo, number)?.hash,
   ]);
   const version = createHash("sha256").update(JSON.stringify(seen)).digest("hex").slice(0, 16);
@@ -183,6 +189,7 @@ export const turnOff = (
 function over({ state }: RoutedTicket, ended: boolean): string | null {
   if (state === "merged") return "Merged";
   if (state === "needs_user") return "It came back to you";
+  if (ended && state === "awaiting_approval") return "It needs your yes again";
   return ended ? "Not covered any more: it changed, or your yes to it did" : null;
 }
 

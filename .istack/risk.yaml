@@ -20,6 +20,7 @@ levels:
       - "engine/src/conductor/dispatch.ts"   # enforces the money limits
       - "engine/src/conductor/merges.ts"     # merging
       - "engine/src/conductor/autopilot*.ts" # stands in for the user's approvals
+      - "engine/src/conductor/plan.ts"       # which plans wait for the user's okay
       - "engine/src/conductor/group.ts"      # what lets high-risk work merge on autopilot
       - "engine/src/conductor/pr-waits.ts"   # what waits for the user
       - "engine/src/conductor/awake.ts"      # keeps the Mac awake

@@ -354,7 +354,7 @@ export interface WorldOptions {
   registry?: (text: string) => string;
   /** Fix runs go through the real Claude Code adapter, with the `claude` fixClaude puts on PATH. */
   realFixes?: boolean;
-  /** The ticket's risk; low otherwise. */
+  /** The ticket's risk once its PR is open (openedWorld), as if it had been from the start; low otherwise. */
   risk?: string;
   /** What each run's PR changes besides its page. */
   files?: Record<string, string>;
@@ -372,10 +372,6 @@ export async function reviewWorld(options: WorldOptions = {}) {
   const file = (name: string) => join(w.dir, name);
   const github = new ReviewGithub(w.origin, w.prsFile);
   github.issue.body = TICKET_BODY;
-  if (options.risk) {
-    const others = DOCS_TICKET.filter((label) => !label.startsWith("risk:"));
-    github.issue.labels = [...others, `risk:${options.risk}`];
-  }
   await writeFile(
     file("agents.yaml"),
     (options.registry ?? ((text) => text))(switchReviews(await readFile(REGISTRY, "utf8"), true)),
@@ -545,6 +541,12 @@ export async function openedWorld(answers: unknown[], options: WorldOptions = {}
   const statuses = await w.run();
   const { state } = w.ticket();
   if (state !== "in_review") throw new Error(`not in review: ${state}, ${statuses}`);
+  if (options.risk) {
+    const others = DOCS_TICKET.filter((label) => !label.startsWith("risk:"));
+    w.github.issue.labels = [...others, `risk:${options.risk}`];
+    await w.sync();
+    w.inStore((store) => store.keepYes(w.key)); // without the plan it would have had first
+  }
   return { w, seen: claude.seen };
 }
 

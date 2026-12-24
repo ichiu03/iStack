@@ -309,6 +309,18 @@ describe("a night of pull requests", { timeout: 60_000 }, () => {
     expect(await m.lastReport()).toMatchObject({ waiting: [{ number: TICKET, for: "label" }] });
   });
 
+  it("ends when finished work waits for the user to settle an answer they picked", async () => {
+    await reviewed();
+    m.w.inStore((store) => {
+      store.keepTastes({ ...m.w.key, attempt: 1 }, [{ question: "Which?", options: ["A", "B"] }]);
+      const [taste] = store.tastes(FAKE_REPO, TICKET);
+      if (taste) store.pickTaste(m.w.key, taste, 1, "queued");
+      store.missTastes(m.w.key, "It broke.");
+    });
+    await nightOver();
+    expect(m.state()).toBe("in_review");
+  });
+
   it.each([
     [true, ["approved", "starting", true]],
     [false, ["awaiting_approval", undefined, false]],

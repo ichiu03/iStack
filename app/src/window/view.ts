@@ -25,6 +25,12 @@ export type Intent =
   | { do: "toggleWhy" }
   | { do: "assign"; choice: string }
   | { do: "ticketEffort"; effort: Effort }
+  /** Every keystroke in the box that says what to change in a plan: the core keeps the text. */
+  | { do: "typePlan"; text: string }
+  /** Sends that text to the plan's agent. */
+  | { do: "changePlan" }
+  /** Has the shown ticket changed to another answer to a question of taste, by the option's id. */
+  | { do: "pickTaste"; option: string }
   | { do: "openLog" }
   /** Opens the decision logs of the selected ticket's runs. */
   | { do: "openDecisions" }
@@ -92,6 +98,8 @@ export type AutopilotAction = "on" | "bed" | "off";
 export type TicketAction =
   | "approve"
   | "sendBack"
+  /** Lets go of an answer they picked on finished work that waits for them. */
+  | "keep"
   | "undo"
   | "run"
   | "stop"
@@ -266,6 +274,10 @@ export interface TicketView {
   /** "Opus 5.5, low effort"; null when no model is chosen. */
   model: string | null;
   why: WhyView | null;
+  /** On a high-risk ticket until it is built: the plan the user okays first. Left out for none. */
+  plan?: PlanSection | null;
+  /** On finished work: the questions of taste its agent answered by itself. Left out for none. */
+  taste?: TasteSection | null;
   /** Who builds or built it, then who reviews or reviewed it; empty when nobody named has. */
   agents: AgentView[];
   /** The latest log line while it works; null otherwise. The full log is `openLog`. */
@@ -286,6 +298,62 @@ export interface TicketView {
   still?: string | null;
   /** A write is on its way: buttons are disabled. */
   busy: boolean;
+}
+
+/** A plan and what is asked about it. Its okay is the ticket's Approve. */
+export interface PlanSection {
+  /** "Molly's plan, in its own words", or "Plan first" while there is none. */
+  label: string;
+  /** What iStack says of it, a line each; never its agent's words. */
+  says: string[];
+  /** Its agent's own words; empty while there are none. */
+  parts: PlanPart[];
+  /** The plan as it wrote it, to open, while `parts` leave some of it out; null else. */
+  whole: string | null;
+  /** What the user asked to change, while its agent is at that. */
+  asked: string | null;
+  /** The box to say what to change; null unless the plan waits for the user. */
+  form: { text: string; canSend: boolean; busy: boolean } | null;
+}
+
+/** What an agent asked itself about looks or taste, and answered. Nothing waits for the user here. */
+export interface TasteSection {
+  /** "A question of taste, in Molly's own words". */
+  label: string;
+  /** What iStack says a pick comes to, or would go on top of; null for nothing. */
+  says: string | null;
+  questions: TasteQuestion[];
+  /** Whether another answer may be picked now. */
+  canPick: boolean;
+}
+
+export interface TasteQuestion {
+  id: string;
+  /** Its agent's own words, as the options' labels are. */
+  question: string;
+  options: TasteOption[];
+  /** What became of the user's pick; null when there is nothing to say. */
+  note: string | null;
+}
+
+export interface TasteOption {
+  id: string;
+  label: string;
+  /** It is what the work has now. */
+  on: boolean;
+  /** Whose answer it is, when it stands or comes next; null for one that may be picked. */
+  mark: string | null;
+}
+
+/** The longest change the box takes: the engine's MOST_PLAN_CHANGE, as the page loads none of its code. */
+export const MOST_PLAN_TEXT = 4_000;
+
+export interface PlanPart {
+  id: "changes" | "breaks" | "proof";
+  label: string;
+  lines: string[];
+  /** What to say in place of `lines` when there are none; else null. */
+  missing: string | null;
 }
 
 export interface TestsView {
@@ -635,6 +703,25 @@ export const IDS = {
   effort: "ticket-effort",
   /** One per agent, with `data-id`, its role; its label, then its name. */
   ticketAgent: "ticket-agent",
+  /** The plan's part of the ticket: one `planSays` per line of iStack's, and its agent's parts. */
+  plan: "ticket-plan",
+  planSays: "ticket-plan-says",
+  /** With `data-id`: "changes", "breaks" or "proof". */
+  planPart: "ticket-plan-part",
+  planAsked: "ticket-plan-asked",
+  planWhole: "ticket-plan-whole",
+  /** A labelled <textarea> in a <form> whose submit asks for the change. */
+  planText: "ticket-plan-text",
+  planChange: "ticket-plan-change",
+  /** The questions of taste: one `tasteQuestion` each, with `data-id`. */
+  taste: "ticket-taste",
+  tasteSays: "ticket-taste-says",
+  tasteQuestion: "ticket-taste-question",
+  /** An answer, with `data-id`: the one that stands, the user's that comes next, or a button to pick it. */
+  tasteNow: "ticket-taste-now",
+  tasteNext: "ticket-taste-next",
+  tastePick: "ticket-taste-pick",
+  tasteNote: "ticket-taste-note",
   latest: "ticket-latest",
   /** Beside `latest`: the time and money so far. */
   spent: "ticket-spent",

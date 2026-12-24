@@ -252,6 +252,8 @@ export interface WaitingTicket extends RoutedTicket {
   excerpt: string;
   /** Why this agent and model and not the others, in plain words (explainRoute). */
   why: string;
+  /** For a high-risk ticket: the plan approving it okays, or that it needs one first (PlanView). */
+  plan?: PlanView;
 }
 
 /** A ticket sent to the user. */
@@ -449,7 +451,8 @@ export interface TryState {
  * ran, so nothing of it was pushed); `stopped` (by the user); `ticket_problem` (it handed in why the
  * ticket is wrong, unclear or impossible, in `reason`, so the ticket is with the user); `outside`
  * (the network, GitHub or Claude's API ended it or kept its work from being handed in); `looked` (the
- * last look after the last failed try, with what it found in `reason`). Only `failed`,
+ * last look after the last failed try, with what it found in `reason`); `planned` (a run that only
+ * plans handed in its plan) and `unplanned` (it ended without one the user can read). Only `failed`,
  * and `killed` with no new work saved by anything but a crash, count toward `max_failed_attempts`.
  */
 export const RUN_OUTCOMES = [
@@ -464,6 +467,8 @@ export const RUN_OUTCOMES = [
   "ticket_problem",
   "outside",
   "looked",
+  "planned",
+  "unplanned",
 ] as const;
 export type RunOutcome = (typeof RUN_OUTCOMES)[number];
 
@@ -516,6 +521,96 @@ export interface LastLookView {
   /** What its agent says those tries took for granted, and what it found; null when it didn't say. */
   found: string | null;
 }
+
+/**
+ * What an agent means to do on a high-risk ticket, in its own words as paragraphs: plain text with no
+ * markup, paths or logins, still untrusted, so show it only as text and as the agent's. A part it said
+ * nothing of is empty; what it wrote under other headings is with the part before it.
+ */
+export interface PlanWords {
+  /** What will change. */
+  changes: string[];
+  /** What could break. */
+  breaks: string[];
+  /** How it will be proven. */
+  proof: string[];
+  /**
+   * The plan as its agent wrote it, in markdown and still untrusted, when the parts above leave some of it
+   * out, such as code; else left out.
+   */
+  whole?: string;
+}
+
+/**
+ * Where a high-risk ticket stands with its plan. Its first run only plans; the user okays that plan by
+ * approving the ticket again, or says what to change (conductorPlanChange), and the same agent goes on.
+ * An okay is for that plan of the ticket as it was then.
+ */
+export interface PlanView {
+  /**
+   * `plans`: its next run, or the one going on, only plans; `waits`: for the user's okay; `okayed`: its
+   * next run, or the one going on, builds.
+   */
+  step: "plans" | "waits" | "okayed";
+  /** Autopilot covers it, so its plan is built, or is to be, without the user's okay; else left out. */
+  skips?: true;
+  /** Its last plan, unless the ticket has changed since. */
+  words: PlanWords | null;
+  /** What the user asked to change in that plan, while another is due or being made. */
+  asked: string | null;
+  /** The ticket changed since its last plan, so it needs another; else left out. */
+  changed?: true;
+  /** Its run committed changes all the same, which iStack threw away; else left out. */
+  thrown_away?: true;
+  /** The name of the agent whose plan it is; left out when it had none. */
+  by?: string;
+  /** Why it counts as high risk though its label says otherwise; else left out. */
+  raised?: string;
+}
+
+/**
+ * A question of looks or taste an agent met, answered by itself and left for the user, who may pick another
+ * answer (conductorTaste); nothing waits for that. The question and its options are the agent's own words:
+ * plain text with no markup, paths or logins, still untrusted, so show them only as text and as its.
+ */
+export interface TasteView {
+  /** The run that left it, and which of its questions it is, from 0: they name it. */
+  attempt: number;
+  place: number;
+  question: string;
+  /** The answers, what its agent picked first. */
+  options: string[];
+  /** Which of them the ticket's pull request holds. */
+  current: number;
+  /** The one the user picked instead, if any that the pull request doesn't hold. */
+  picked?: number;
+  /**
+   * What became of that pick. `queued`: its agent makes the change next, or is at it; `missed`: it wasn't
+   * made, so nothing merges by itself until the user picks again or keeps it as it is; `drafted`: the pull request had merged, so it is a draft for a new
+   * ticket, with Alfred.
+   */
+  went?: "queued" | "missed" | "drafted";
+  /** For `missed`: why, which may quote its agent; left out when there is nothing plain to say. */
+  why?: string;
+  /** The name of the agent whose question it is; left out when it had none. */
+  by?: string;
+}
+
+/** The most questions of taste one run may leave, and the most answers to one, its own included. */
+export const MOST_TASTE = { questions: 5, options: 6 };
+
+/** The user's pick: a question of the ticket, by its run and place there, and another of its answers. */
+export interface TastePick {
+  attempt: number;
+  place: number;
+  choice: number;
+}
+
+/** What POST conductorTaste answers: the change's start, or for merged work the draft Alfred holds. */
+export type TasteAnswer = { start: StartView } | { alfred: AlfredState };
+
+/** The most characters the user may write to say what to change in a plan. */
+export const MOST_PLAN_CHANGE = 4000;
 
 /** One decision of a run, as its worker logged it: pstack's `show-me-your-work` columns. */
 export interface DecisionRow {
@@ -663,6 +758,8 @@ export interface CategoryFacts {
   review: Pick<ReviewView, "done"> | null;
   ci: CiFinished | null;
   reviews: ReviewsState["state"];
+  /** In review, with an answer the user picked that couldn't be made: theirs to settle. */
+  missed?: boolean;
 }
 
 const CATEGORY: Record<Exclude<TicketState, "in_review">, Category | null> = {
@@ -679,8 +776,10 @@ const CATEGORY: Record<Exclude<TicketState, "in_review">, Category | null> = {
  * One in review is ready once the done check passes, or, with automatic reviews off, once CI has
  * finished (passed or not); paused reviews aren't off.
  */
-export function ticketCategory({ state, review, ci, reviews }: CategoryFacts): Category | null {
+export function ticketCategory(facts: CategoryFacts): Category | null {
+  const { state, review, ci, reviews, missed } = facts;
   if (state !== "in_review") return CATEGORY[state];
+  if (missed) return "needs_yes";
   return review?.done || (reviews === "off" && ci) ? "ready" : "working";
 }
 
@@ -779,6 +878,12 @@ export interface BoardTicket extends RoutedTicket {
   not_started?: string;
   /** While it is with the user because its tries are used up; else left out. */
   last_look?: LastLookView;
+  /** For a high-risk ticket that waits, is approved or runs: its plan; else left out. */
+  plan?: PlanView;
+  /** The questions of taste behind what its PR holds, once that is in review or merged; else left out. */
+  taste?: TasteView[];
+  /** With those: its PR ends in commits iStack didn't put there, which a change would go on top of. */
+  others_commits?: true;
   /** Whether a run of it that ended left a decision log (conductorDecisions); left out before one has. */
   decisions?: TicketDecisions;
   /** The user sent it back, and it waits for what to change, or to be put back; else left out. */
@@ -827,6 +932,8 @@ export interface AutopilotTicket {
   title: string;
   /** Why it waits for the user even so, as far as is known now, in a few plain words; null when it merges. */
   waits: string | null;
+  /** It is high risk, and its plan is built without the user's okay; else left out. */
+  plans?: true;
 }
 
 /** What turning autopilot on would do: said to the user before their yes, which names its `version`. */
@@ -903,6 +1010,11 @@ export interface CatchUpTicket {
   /** The PR its runs opened, or the one that its last run left something like a secret in. */
   pr: number | null;
   pr_link: string | null;
+  /**
+   * The questions of taste on its finished work that the user has picked no other answer to; left out when
+   * there are none. Nothing waits for them, so they never make a ticket one that waits.
+   */
+  taste?: TasteView[];
 }
 
 /** What a merge went by, as it was when the engine merged. */
@@ -1321,15 +1433,26 @@ export interface AgentDraftPick {
  *     queue's (WaitingTicket); also 409 when the route changed since, its agent can't take work, or
  *     its issue isn't open. `start: true` also starts its run, once: `UNDO_MS` later, or when a
  *     slot, the daily limit and the tickets it waits for allow (StartView), unless un-approved first;
- *     503 as conductorDispatch.
+ *     503 as conductorDispatch. On a ticket whose plan waits (PlanView) it is the okay to that plan.
+ *     Answers ApprovedTicket
+ *   - POST conductorPlanChange {repo, number, version, text}: has a waiting plan changed as `text`
+ *     says, at most MOST_PLAN_CHANGE characters: to `approved`, its start queued as with `start: true`,
+ *     for the same agent to plan again and show it. 409 as conductorApprove, or when no plan waits.
  *     Answers ApprovedTicket
  *   - POST conductorReassign {repo, number, agent, model?}: the agent and its model (a key under
  *     its `models:`, default "default"); 400 unless it is one of the queue's `choices`
  *   - POST conductorEffort {repo, number, effort}: low, medium or high, never higher
- *   - POST conductorSendBack {repo, number}: to `needs_user`, keeping why in the reason
+ *   - POST conductorSendBack {repo, number}: to `needs_user`, keeping why in the reason. Finished work
+ *     whose pick (conductorTaste) waits for a yes is kept as it is instead: the pick is let go, and it is
+ *     back `in_review`; so is an `in_review` ticket's pick that couldn't be made
  *   On others:
  *   - POST conductorUnapprove {repo, number}: an `approved` ticket back to `awaiting_approval`, its
- *     start cancelled
+ *     start cancelled; one that waits to be changed as conductorTaste says, back to `in_review` instead
+ *   - POST conductorTaste {repo, number, attempt, place, choice}: another answer, by its place in the
+ *     `options`, to a question of taste (TasteView): TasteAnswer. On an `in_review` ticket whose PR is
+ *     open: to `approved`, its start queued as with `start: true`, for the same agent to change that PR;
+ *     also while such a start waits. Once the PR has merged it changes nothing there: it is drafted with
+ *     Alfred as a new ticket, filed only on the user's yes; 409 while he is on another request
  *   - POST conductorRequeue {repo, number, undo?}: a `needs_user` ticket back to `new`, for routing
  *     again, its failures forgotten. `undo: true` undoes a Send back instead: straight back to
  *     `awaiting_approval`, its route and failures as they were; 409 when the user didn't send it back
@@ -1416,6 +1539,8 @@ export const ROUTES = {
   conductorBoard: "/conductor/board",
   conductorDecisions: "/conductor/decisions",
   conductorApprove: "/conductor/approve",
+  conductorPlanChange: "/conductor/plan-change",
+  conductorTaste: "/conductor/taste",
   conductorReassign: "/conductor/reassign",
   conductorEffort: "/conductor/effort",
   conductorSendBack: "/conductor/send-back",

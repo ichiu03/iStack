@@ -1,8 +1,11 @@
 // Turning autopilot on and off in tests, over an engine's routes as the window does it: on approvals that
 // start work (starts-world.ts), and on a ticket whose pull request is in review (merge-world.ts).
 import { type AutopilotView, ROUTES, UNDO_MS } from "../engine/src/api.ts";
-import { issue } from "./github-fake.ts";
+import { offerNow, turnOn } from "../engine/src/conductor/autopilot.ts";
+import type { Act } from "./fake-resuming-claude.ts";
+import { FAKE_REPO, issue } from "./github-fake.ts";
 import { type MergeWorld, mergeWorld } from "./merge-world.ts";
+import { oneOwnerWorld } from "./one-owner-world.ts";
 import type { answer } from "./review-world.ts";
 import { startsWorld } from "./starts-world.ts";
 import { DOCS_TICKET } from "./worker-fake.ts";
@@ -53,3 +56,20 @@ export async function prWorld(...args: Parameters<typeof mergeWorld>) {
   return { ...m, ...controls(view, (path, body) => m.ask("POST", path, body)) };
 }
 export type PrWorld = Awaited<ReturnType<typeof prWorld>>;
+
+/** #7 at that risk, approved, its agent to act so in each run, with autopilot on; and what the user was `told` first. */
+export async function ownedWorld(risk: "low" | "high", ...acts: Act[]) {
+  const w = await oneOwnerWorld(...acts);
+  const others = DOCS_TICKET.filter((label) => !label.startsWith("risk:"));
+  w.github.issue = issue(7, [...others, `risk:${risk}`]);
+  await w.sync();
+  await w.approve();
+  const told = w.read((store) => {
+    const offer = offerNow(store, FAKE_REPO);
+    if (!offer) throw new Error("nothing to cover");
+    turnOn(store, FAKE_REPO, { version: offer.version, bed: false }, w.clock.now);
+    return offer.says;
+  });
+  return { ...w, told };
+}
+export type OwnedWorld = Awaited<ReturnType<typeof ownedWorld>>;

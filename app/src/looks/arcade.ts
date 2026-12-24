@@ -16,6 +16,7 @@ import {
   type View,
   type WhyView,
 } from "../window/view.ts";
+import { planPart, tastePart } from "./agent-parts.ts";
 import { alfredFace, box, icon, type Mark, mark, robot } from "./arcade-art.ts";
 import { bar, howChecked, options, panel, press, section } from "./arcade-panels.ts";
 import { autopilotPill } from "./autopilot-parts.ts";
@@ -303,6 +304,8 @@ function board(ticket: TicketView, open: View["panel"], act: Act): VNode {
           h("p", { "data-testid": IDS.because }, ticket.because),
           ticket.hasLog && fullLog(act),
         ),
+      planPart(ticket.plan, act, "arc-button arc-small"),
+      tastePart(ticket.taste, act, "arc-button arc-small"),
       toDrafts(ticket, act, "arc-button arc-small", "arc-button arc-main"),
       ticket.see && section(SEE, "arc-see", seeBody(ticket.see)),
       ticket.text && h("p", { class: "arc-text", "data-testid": IDS.text }, ticket.text),
