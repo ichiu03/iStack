@@ -1995,8 +1995,8 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
   - What it still can: use the network, other programs' ports on this Mac included, and read
     programs and files kept outside the home folder. So a program that listens for a debugger on this Mac
     can be asked for its environment there, and launchd, by a program that speaks to it without `launchctl`,
-    may tell what the user's own launch agents were given. `lockWords` is the one line that says so, shown
-    by the button and by the command before it runs anything. Elsewhere than on a Mac there is no lock.
+    may tell what the user's own launch agents were given. `lockWords` is the one line that says what it can and can't
+    reach, without those two, shown by the button and by the command before it runs anything. Elsewhere than on a Mac there is no lock.
   - pnpm keeps one lock file per store in `/private/tmp/pnpm-store-operation-locks-<uid>`, shared by
     all its runs and in no other place, so plain files may be made there, but no links.
   - Chromium's own sandbox can't start inside another, so the sample app runs with `--no-sandbox`.
