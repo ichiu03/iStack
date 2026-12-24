@@ -16,6 +16,7 @@ import { loadPrices } from "./ledger/prices.ts";
 import { readRepo, registryPath } from "./registry.ts";
 import { reviewers } from "./review/reviewers.ts";
 import { type EngineOptions, startEngine } from "./server.ts";
+import { Tries } from "./try/runner.ts";
 
 const port = enginePort(process.env);
 const settingsFile = settingsPath(process.env);
@@ -85,6 +86,7 @@ try {
     agents: runs.runner.agents,
     ...(process.env.ISTACK_REMOTE_URL && { url: process.env.ISTACK_REMOTE_URL }),
   });
+  const tries = new Tries({ env: process.env });
   const server = await startEngine({
     port,
     settingsFile,
@@ -96,6 +98,7 @@ try {
     build: await buildId(import.meta.dirname),
     dispatch: runs,
     alfred,
+    tries,
   });
   console.log(`istack engine listening on http://127.0.0.1:${port} (settings: ${settingsFile})`);
   // Only once it holds the port, as for runs: reviews what comes into review from here on.
@@ -146,6 +149,7 @@ try {
         runs.runner.shutdown(20_000),
         reviews.stop(),
         alfred.stop(),
+        tries.close(),
       ]);
       const late = new Promise((done) => setTimeout(done, 20_000));
       await Promise.race([ended, late]).catch(() => false);

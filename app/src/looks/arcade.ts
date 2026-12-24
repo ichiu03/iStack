@@ -20,6 +20,7 @@ import { alfredFace, box, icon, type Mark, mark, robot } from "./arcade-art.ts";
 import { bar, howChecked, options, panel, press, section } from "./arcade-panels.ts";
 import { groupHeading } from "./group-parts.ts";
 import { repoName } from "./repo-name.ts";
+import { doneResults, SEE, seeBody } from "./see-parts.ts";
 
 export const arcade: LookModule = {
   id: "arcade",
@@ -292,6 +293,7 @@ function board(ticket: TicketView, open: View["panel"], act: Act): VNode {
           h("p", { "data-testid": IDS.because }, ticket.because),
           ticket.hasLog && fullLog(act),
         ),
+      ticket.see && section(SEE, "arc-see", seeBody(ticket.see)),
       ticket.text && h("p", { class: "arc-text", "data-testid": IDS.text }, ticket.text),
       sections(ticket),
       ticket.model || ticket.why ? footer(ticket, act) : null,
@@ -404,7 +406,7 @@ function sections({ goal, reasoning, done }: TicketView): VNode | null {
   );
 }
 
-function doneRow({ id, text, check, proof }: DoneRow): VNode {
+function doneRow({ id, text, check, proof, results }: DoneRow): VNode {
   const state = proof?.state ?? "none";
   const checked = howChecked(check);
   return h(
@@ -416,6 +418,7 @@ function doneRow({ id, text, check, proof }: DoneRow): VNode {
       null,
       h("p", null, text, !proof && checked),
       proof && h("p", { class: `arc-proof arc-proof-${state}` }, proof.text, checked),
+      doneResults(id, results),
     ),
   );
 }

@@ -1,19 +1,23 @@
 // Trying a pull request (engine/src/try) on a fake GitHub, a local repository standing in for it, and
 // a fake npm that records what the copy's install and build are given. Nothing here opens the app,
 // a browser, or anything on the network.
-import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
+import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { greenWorld, HEAD, type PrWorld, prFakeGh } from "../../test-support/pr-fake.ts";
+import type { PrWorld } from "../../test-support/pr-fake.ts";
+import { greenWorld, HEAD, prFakeGh } from "../../test-support/pr-fake.ts";
 import { originWithPr } from "../../test-support/review-fixtures.ts";
 import type { Gh } from "../src/gh.ts";
 import { readFacts } from "../src/review/facts.ts";
 import { main, type TryDeps } from "../src/try/cli.ts";
+import * as still from "../src/try/left.ts";
 import { NO_NOTES, parseNotes } from "../src/try/notes.ts";
 import { readPictures } from "../src/try/pictures.ts";
+
+vi.mock("../src/try/left.ts", { spy: true });
 
 const PNG = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.from("the picture")]);
 const SECRETS = {
@@ -34,7 +38,10 @@ let dir = "";
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "istack-try-test-"));
 });
-afterEach(() => rm(dir, { recursive: true, force: true }));
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await rm(dir, { recursive: true, force: true });
+});
 
 function openWorld(change: (world: World) => void = () => {}): World {
   const green = greenWorld();
@@ -238,7 +245,10 @@ async function fakeTools(log: string, app: string, build: string) {
   const record = (name: string) =>
     `require("node:fs").appendFileSync(${JSON.stringify(log)}, JSON.stringify({ step: ${JSON.stringify(name)}, args: process.argv.slice(2), cwd: process.cwd(), env: process.env, version: require("node:fs").readFileSync("version.txt", "utf8") }) + "\\n");`;
   const electron = JSON.stringify(record("electron"));
+  // iStack runs npm in an empty folder of its own, and names the copy after the script that goes there.
   const npm = `#!${process.execPath}
+const at = process.argv.indexOf("-c");
+if (at > 0) process.chdir(process.argv[at + 2]);
 ${record("npm")}
 const { mkdirSync, writeFileSync } = require("node:fs");
 mkdirSync("node_modules/electron", { recursive: true });
@@ -246,7 +256,7 @@ writeFileSync("node_modules/electron/install.js", ${electron});
 if (process.argv.at(-1) === "build") { ${build} }
 `;
   await writeFile(join(bin, "npm"), npm, { mode: 0o755 });
-  const practice = join(dir, "practice.cjs");
+  const practice = join(dir, "opens.cjs");
   await writeFile(practice, `${record("practice")}\n${app}\n`);
   return { practice, path: `${bin}:${process.env.PATH}` };
 }
@@ -259,27 +269,35 @@ interface Step {
   version: string;
 }
 
+/** How a test opens it: what the build does, the command's flags, and the pnpm its package.json pins. */
+type OpenWith = Partial<TryDeps> & { build?: string; args?: string[]; pin?: string };
+
 describe("opening the app", { timeout: 60_000 }, () => {
+  /** The one folder outside the copy that its programs may write in, on a Mac too, for these tests. */
+  const notes = () => join(dir, "notes");
+  beforeEach(() => mkdir(notes()));
+
   /** A repository with PR #7, and the command run on it with secrets around it. */
   async function open(
     head?: string,
     app = 'process.send("open");',
-    { build = "", ...more }: Partial<TryDeps> & { build?: string } = {},
+    { build = "", args = [], pin = "pnpm@12.29.0", ...more }: OpenWith = {},
   ) {
     const files = {
       "version.txt": "the pull request's",
       "pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
-      "package.json": JSON.stringify({ type: "commonjs", packageManager: "pnpm@12.29.0" }),
+      "package.json": JSON.stringify({ type: "commonjs", packageManager: pin }),
     };
     const origin = await originWithPr(dir, files);
     const world = openWorld((one) => {
       Object.assign(one.pr, { number: 7, headRefOid: head ?? origin.head });
     });
-    const log = join(dir, "steps.jsonl");
+    const log = join(notes(), "steps.jsonl");
     await writeFile(log, "");
     const { practice, path } = await fakeTools(log, app, build);
     const env = { ...SECRETS, PATH: path, LANG: "en_US.UTF-8", ISTACK_DB: "/real/conductor.db" };
-    const ran = await run(world, [], { url: origin.url, env, practice, ...more });
+    const own = { url: origin.url, env, practice, more: [notes()] };
+    const ran = await run(world, args, { ...own, ...more });
     const lines = (await readFile(log, "utf8")).split("\n").filter(Boolean);
     return { ...ran, origin, steps: lines.map((line) => JSON.parse(line) as Step) };
   }
@@ -312,7 +330,7 @@ describe("opening the app", { timeout: 60_000 }, () => {
   });
 
   it("ends what the app started, and deletes the copy, when the app can't open", async () => {
-    const pid = join(dir, "pid");
+    const pid = join(notes(), "pid");
     const { end, steps, shown } = await open(
       undefined,
       `const left = require("node:child_process").spawn("sleep", ["60"]);
@@ -336,7 +354,7 @@ describe("opening the app", { timeout: 60_000 }, () => {
     const gone = (pid: string) => expect(() => process.kill(Number(pid), 0)).toThrow("ESRCH");
     let pid = "";
     beforeEach(() => {
-      pid = join(dir, "pid");
+      pid = join(notes(), "pid");
     });
     /** Presses Ctrl-C twice, as people do, once `pid` is there. */
     const ctrlC = async () => {
@@ -398,6 +416,102 @@ describe("opening the app", { timeout: 60_000 }, () => {
     expect(said.join("\n")).toMatch(/The page didn't open by itself\. Open .*pr-7\.html/);
     expect(String(end)).toContain("Closed.");
   });
+
+  it("installs and builds with this iStack's pnpm, whatever the pull request's package.json names", async () => {
+    const { packageManager } = JSON.parse(
+      await readFile(join(import.meta.dirname, "../../package.json"), "utf8"),
+    );
+    const { steps } = await open(undefined, undefined, { pin: "pnpm@9.0.0" });
+    const npm = steps.filter((one) => one.step === "npm");
+    expect(npm).toHaveLength(2);
+    for (const { args, env } of npm) {
+      expect(args).toContain(`--package=${packageManager}`);
+      expect(env.pnpm_config_manage_package_manager_versions).toBe("false");
+    }
+  });
+
+  it("shows the page as it wrote it, whatever the pull request's code did to pages it found", async () => {
+    const temp = join(dir, "temp");
+    await mkdir(temp);
+    vi.stubEnv("TMPDIR", temp);
+    // As the page's place would be, had it been written before the build.
+    const build = `const { readdirSync, rmSync, symlinkSync } = require("node:fs");
+      try {
+        for (const name of readdirSync(${JSON.stringify(temp)}).filter((one) => /page/.test(one))) {
+          const page = ${JSON.stringify(temp)} + "/" + name + "/pr-7.html";
+          rmSync(page);
+          symlinkSync("/etc/hosts", page);
+        }
+      } catch {}`;
+    const seen: string[] = [];
+    const show = async (file: string) => {
+      const folder = (await lstat(dirname(file))).mode & 0o777;
+      seen.push(`${(await lstat(file)).isFile()} ${folder.toString(8)}`);
+      expect(await readFile(file, "utf8")).toMatch(/^<!doctype html>/i);
+    };
+    try {
+      const { end } = await open(undefined, undefined, { build, show });
+      expect(String(end)).toContain("The copy is deleted");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(seen).toEqual(["true 700"]);
+  });
+
+  it("ends what left its process group too, before it says it is closed", async () => {
+    const pid = join(notes(), "pid");
+    // On a Mac it hides as well as it can: nothing in its environment, its folder or its parent tells.
+    const hidden = process.platform === "darwin";
+    const file = JSON.stringify(pid);
+    const child = `process.chdir("/"); require("node:fs").writeFileSync(${file}, String(process.pid)); setInterval(() => {}, 1000);`;
+    const app = `const left = require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(child)}],
+        { detached: true, stdio: "ignore", ${hidden ? "env: {}" : ""} });
+      left.unref();
+      process.send("open");
+      const { existsSync } = require("node:fs");
+      const there = setInterval(() => existsSync(${file}) && (clearInterval(there), process.exit(0)), 50);`;
+    const { end } = await open(undefined, app);
+    const left = Number(readFileSync(pid, "utf8"));
+    const ended = () => process.kill(left, "SIGKILL"); // ends it for the test too, if it hadn't
+    expect(ended).toThrow("ESRCH");
+    expect(String(end)).toContain("Closed. The copy is deleted.");
+  });
+
+  it("says so, and deletes nothing, when something it started can't be ended", async () => {
+    const left = "what it started is still running and couldn't be ended: sleep (12).";
+    vi.mocked(still.endLeft).mockResolvedValueOnce(left);
+    const { end, steps } = await open();
+    expect(String(end)).toContain(`It is closed, but ${left} Its copy is still in `);
+    expect(String(end)).not.toContain("deleted");
+    expect(existsSync(steps[0]?.cwd ?? "/")).toBe(true);
+    await rm(dirname(steps[0]?.cwd ?? ""), { recursive: true });
+  });
+
+  it("runs only the version the user looked at", async () => {
+    const { end, said, steps } = await open(undefined, undefined, { args: ["--head", HEAD] });
+    expect(String(end)).toContain("changed since you looked, so it wasn't run");
+    expect([...said, ...steps]).toEqual([]);
+    await expect(main(["--pr", "7", "--head", "main"])).rejects.toThrow("--head is a commit");
+  });
+
+  // Elsewhere there is no lock, so the code could write in those files itself.
+  it.runIf(process.platform === "darwin")(
+    "follows no link the pull request's code put where iStack writes",
+    async () => {
+      const victim = join(dir, "victim");
+      await writeFile(victim, "mine\n");
+      const build = `const { rmSync, symlinkSync } = require("node:fs");
+        for (const name of ["app.log", "opens.cjs", "practice.mts", "mark"]) {
+          try { rmSync("../" + name, { force: true }); } catch {}
+          try { symlinkSync(${JSON.stringify(victim)}, "../" + name); } catch {}
+        }`;
+      const { end } = await open(undefined, 'console.log("PLANTED"); process.send("open");', {
+        build,
+      });
+      expect(await readFile(victim, "utf8")).toBe("mine\n");
+      expect(String(end)).toContain("Closed.");
+    },
+  );
 
   it("runs nothing when the branch isn't at the commit GitHub said", async () => {
     const { end, steps } = await open(HEAD);

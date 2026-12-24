@@ -16,7 +16,7 @@ import type {
 import type { NamedSwitch } from "../bridge.ts";
 import type { Panel } from "./view.ts";
 
-/** One read of a ready ticket's proof. While it is read again, the last page stays. */
+/** One read of a finished ticket's proof. While it is read again, the last page stays. */
 export interface ProofRead {
   state: "loading" | "read" | "failed";
   page: EvidencePage | null;
@@ -148,9 +148,13 @@ export function takeBoard(state: State, board: Board, read: number): "lost" | "g
 
 export const idOf = ({ repo, number }: TicketKey) => `${repo}#${number}`;
 
-/** The PR a ready ticket's proof is read from, at the commit that made it ready; else null. */
+/** Work that is done: ready to check, or shipped. */
+export const isFinished = ({ category }: BoardTicket) =>
+  category === "ready" || category === "shipped";
+
+/** The PR a finished ticket's proof is read from, at the commit that made it ready; else null. */
 export function proofKey(ticket: BoardTicket): string | null {
-  if (ticket.category !== "ready" || !ticket.pr || !ticket.brief.done.length) return null;
+  if (!isFinished(ticket) || !ticket.pr) return null;
   const head = ticket.run?.review?.head ?? ticket.run?.ci?.head ?? "";
   return `${idOf(ticket)}/${ticket.pr}@${head}`;
 }
