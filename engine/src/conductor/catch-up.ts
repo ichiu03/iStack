@@ -968,7 +968,7 @@ export async function look(
   return { live, stale: live.size < all.length ? NOT_READ : null };
 }
 
-type Parts = Now & Pick<CatchUp, "merged" | "shipped">;
+type Parts = Now & Pick<CatchUp, "merged" | "shipped" | "planted_missed">;
 
 /** What happened in a report's period besides what its lists show. */
 interface Period {
@@ -1009,7 +1009,13 @@ function counted(parts: Parts, usd: number, { empty, first, paused }: Period) {
     const nothing = first ? "Nothing has happened yet" : "Nothing happened since your last report";
     return `${[nothing, ...waits, ...going].join("; ")}.`;
   }
+  const { planted_missed: missed = [] } = parts;
   const happened = [
+    ...count(
+      missed.length,
+      "test mistake got past the final check",
+      "test mistakes got past the final check",
+    ),
     ...count(parts.merged.length, "merged by iStack", "merged by iStack"),
     ...count(parts.shipped.length, "merged by you", "merged by you"),
     ...count(parts.ready.length, "ready to try", "ready to try"),
@@ -1046,7 +1052,10 @@ function quiet(now: Lately, last: Made | undefined): boolean {
   if (pausedSince(now, last?.made_at ?? null)) return false;
   const since = last?.made_at ?? null;
   const spent = store.spentInAll(board.repo) - (last?.spent ?? 0);
-  const news = ended({ ...now, since }).length + store.moves(board.repo, since, until).length;
+  const news =
+    ended({ ...now, since }).length +
+    store.moves(board.repo, since, until).length +
+    store.missesBetween(board.repo, since, until).length;
   return spent < CENT && !news;
 }
 
@@ -1180,7 +1189,11 @@ export async function makeCatchUp(
   const reading = await readAll(store, deps, () => ({ live, asking: new Set() }), since);
   const { board, auto, limits, until } = reading;
   deps.seen?.keep(board.tickets, live, deps.now());
-  const parts: Parts = { ...standing(reading), ...shipped(reading) };
+  const missed = store.missesBetween(repo, since, until);
+  const parts: Parts = {
+    ...{ ...standing(reading), ...shipped(reading) },
+    ...(missed.length && { planted_missed: missed }),
+  };
   const basis: Basis = { payers: store.payers(repo), stood: stands(reading) };
   const spent = spentSince(basis.payers, costs, last);
   const stand = mainNow(reading);

@@ -28,9 +28,11 @@ levels:
       - "engine/src/conductor/review-judge.ts"    # runs one check
       - "engine/src/conductor/review-rows.ts"     # keeps every verdict
       - "engine/src/conductor/pr-waits.ts"   # a change's real risk, and what waits for the user
+      - "engine/src/conductor/planted*.ts"   # tests the check that judges every change
       - "engine/src/conductor/risk.ts"       # judges a finished change's risk
       - "engine/src/conductor/claude-worker.ts"   # sign-in and what an agent may do
       - "engine/src/conductor/secrets.ts"    # the secret scan
+      - "engine/src/conductor/skill-edit.ts" # changes the skill that proves a change
       - "engine/src/conductor/isolation.ts"  # deletes agents' copies
       - "engine/src/review/**"   # the checking agents
       - "engine/src/work-skills.ts"          # the checking agents' rules

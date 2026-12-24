@@ -8,6 +8,7 @@ import { buildId, enginePort, settingsPath } from "./api.ts";
 import { cloudBeside } from "./conductor/cloud-kept.ts";
 import { conversationsBeside } from "./conductor/conversations.ts";
 import { Merges } from "./conductor/merges.ts";
+import { Plants } from "./conductor/planted.ts";
 import { Reviews } from "./conductor/reviews.ts";
 import { Runner } from "./conductor/run.ts";
 import { Starts } from "./conductor/starts.ts";
@@ -115,15 +116,15 @@ try {
   });
   console.log(`istack engine listening on http://127.0.0.1:${port} (settings: ${settingsFile})`);
   // Only once it holds the port, as for runs: reviews what comes into review from here on.
-  const reviews = new Reviews({
-    runner: runs.runner,
-    repo,
-    reviewers: reviewers({
-      engineFiles: [...engineFiles, ...["mirrors", "work", "runs"].map((name) => join(home, name))],
-      checksDir,
-    }),
+  const checkers = reviewers({
+    engineFiles: [...engineFiles, ...["mirrors", "work", "runs"].map((name) => join(home, name))],
+    checksDir,
   });
+  const reviews = new Reviews({ runner: runs.runner, repo, reviewers: checkers });
   reviews.start();
+  // Likewise: now and then, a change that is wrong on purpose, to see whether they catch it.
+  const plants = new Plants({ runner: runs.runner, repo, reviewers: checkers });
+  plants.start();
   // Likewise, whether it reviews or not: what the fresh agent of an engine that died left behind.
   void dropLeft(checksDir).catch((error: Error) =>
     console.error(`istack engine: the checks' folder: ${error.message}`),
@@ -174,6 +175,7 @@ try {
         undos.stop(),
         runs.runner.shutdown(20_000),
         reviews.stop(),
+        plants.stop(),
         alfred.stop(),
         problems.stop(),
         tries.close(),

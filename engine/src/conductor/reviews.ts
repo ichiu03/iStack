@@ -18,7 +18,7 @@ import { markStale, postReview } from "../review/comment.ts";
 import { doneCheck, leftToUser } from "../review/done-check.ts";
 import { readFacts } from "../review/facts.ts";
 import { type PrView, readCi, viewPr } from "../review/gather.ts";
-import { ASKS, type Asked } from "../review/group.ts";
+import { ASKS, type Asked, GROUP } from "../review/group.ts";
 import { plain } from "../review/plain.ts";
 import type { Reviewer } from "../review/port.ts";
 import type { ReviewResult } from "../review/result.ts";
@@ -163,8 +163,14 @@ const asNow = (number: number, { headRefOid, baseRefName, body }: PrView): Now =
 });
 
 /** All a review may cost: of a group, each asked twice, so that it never stops halfway for money. */
-const mayCost = ({ usd }: { usd: number }, group: Asked | null) =>
+const mayCost = ({ usd }: { usd: number }, group: Pick<Asked, "angles"> | null) =>
   usd * (group ? group.angles.length * ASKS : 1);
+/**
+ * The most that is set aside for any review, of a ticket of any size: a whole group's. A planted check, which
+ * is always one agent, leaves room for it.
+ */
+export const mostCost = ({ budgets }: ReviewSettings) =>
+  Math.max(...Object.values(budgets).map((budget) => mayCost(budget, { angles: GROUP })));
 
 /** Stands in where none is asked: CI red is a `fix` before any reviewer is. */
 const NONE: Reviewer = {

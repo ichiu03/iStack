@@ -28,6 +28,8 @@ export interface BriefInput {
   playbook?: string;
   /** The pstack skills every run follows (see pstackSteps). */
   steps?: string;
+  /** How it hands in an edit of the skill that proves a change, in a repo that has it (skillRule). */
+  skill?: string;
   /** The logged mistakes that bear on its files (see mistakesSection). */
   mistakes?: string;
   /** The review this run answers and its PR's body as it is now, for a fix run. */
@@ -213,13 +215,15 @@ without it. If it is what the ticket is for, build it, never run it on anything 
 Only a ticket of which nothing stands without that part is impossible: say so as above.
 `;
 
+/** A part of a brief that isn't in every one. */
+export const part = (text?: string) => (text ? `${text}\n` : "");
+
 export function buildBrief(input: BriefInput): string {
   const { attempt, title, body, agents, hardMultiplier: hard, scripts, packages } = input;
   const { number, repo, branch, effort, minutes, usd_budget: usd } = attempt;
-  const { fix, saved, okayed, undone, planned } = input;
-  const rules = [input.playbook, input.steps, input.mistakes];
+  const { fix, saved, okayed, undone, planned, skill } = input;
   const work = [
-    ...rules.map((one) => one && `${one}\n`),
+    ...[input.playbook, input.steps, input.mistakes].map(part),
     okayed && buildThis(okayed),
     undone && undoneSection(undone),
     fix && fixSection(fix),
@@ -269,7 +273,7 @@ ${askTaste(said.taste, input.left)}
   as \`## <title>\` and a few lines on what is wrong and where. They become draft tickets.
 - A change to a skill, a playbook, \`AGENTS.md\` or \`CLAUDE.md\` that the ticket doesn't ask for goes in
   that list too, never in your commits: the user decides. \`vendor/pstack\` is an unedited copy: never change it.
-${saved ? useSaved(saved) : ""}
+${part(skill)}${saved ? useSaved(saved) : ""}
 ${forTheUser(said.drafts)}
 ${BUILDER_RULES}
 ${work.filter(Boolean).join("")}## The ticket

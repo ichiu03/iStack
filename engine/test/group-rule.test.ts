@@ -108,7 +108,7 @@ describe("the builder's word on it", () => {
 
 /** The review's input, as step by step told to a fresh agent. */
 const input = (over: Partial<ReviewInput> = {}) =>
-  ({ ticket: null, rules: { review: null, agents: null }, ...over }) as ReviewInput;
+  ({ pr: {}, ticket: null, rules: { review: null, agents: null }, ...over }) as ReviewInput;
 
 describe("what each is told", () => {
   it("is its own angle in both steps, and nothing to an agent that is alone", () => {
