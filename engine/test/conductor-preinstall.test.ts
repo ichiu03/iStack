@@ -176,6 +176,20 @@ describe("the engine's pre-install", () => {
     expect(String(stdout).trim()).toBe("12.29.0");
   }, 180_000);
 
+  it("leaves the run its pnpm out of npm's cache, which any program there can write", async () => {
+    const { clone, env } = await runClone(await good());
+    await preinstall(clone, env);
+    // An npm that can only fail: with it, pnpm would have to come from that cache.
+    const bin = join(dir, "bin");
+    await mkdir(bin);
+    await writeFile(join(bin, "npm"), "#!/bin/sh\nexit 9\n", { mode: 0o755 });
+    const own = { ...preinstallEnv(env, clone.tmp), PATH: `${bin}:${process.env.PATH}` };
+    const pnpm = spawnSync(join(clone.tmp, "bin", "pnpm"), ["--version"], {
+      ...{ cwd: clone.dir, env: own, encoding: "utf8" },
+    });
+    expect([pnpm.status, pnpm.stdout.trim()]).toEqual([0, "12.29.0"]);
+  }, 180_000);
+
   // Elsewhere there is no lock, and what it runs could write anywhere.
   it.runIf(process.platform === "darwin")(
     "can't change a file outside the run's own folders",

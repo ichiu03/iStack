@@ -54,8 +54,8 @@ export type Judged = { result: ReviewResult; comment: string } | "dropped" | { b
  * issue as it is now, if that is still what was approved; else why there is none to judge by.
  */
 async function approvedTicket(deps: RunnerDeps, job: Job): Promise<TicketText | string> {
-  const { repo, number, title, risk, size } = job.ticket;
-  const ticket = { number, title, risk, size };
+  const { repo, number, title, type, risk, size } = job.ticket;
+  const ticket = { number, title, type, risk, size };
   if (typeof job.approved?.text === "string") return { ...ticket, body: job.approved.text };
   const { body } = await fetchIssue(forRepo(deps.gh, repo), repo, number);
   if (bodyFacts(body).hash === job.approved?.hash) return { ...ticket, body };

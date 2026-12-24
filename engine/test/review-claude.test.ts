@@ -9,6 +9,7 @@ import {
   REPO,
   reviewInput,
 } from "../../test-support/review-fixtures.ts";
+import { checkBrief } from "../src/review/check-words.ts";
 import {
   brief,
   claudeReviewer,
@@ -306,7 +307,13 @@ describe("the reviewer of a PR that settled a clash", () => {
       );
       await writeReviewFolder(dir, input);
       expect(await readFile(join(dir, "clash.md"), "utf8")).toBe(`- ${settled[0]}\n`);
-      expect(brief({ ...input, pr: { ...input.pr, settled: [] } }, dir)).not.toContain("clash");
+      const none = { ...input, pr: { ...input.pr, settled: [] } };
+      expect(brief(none, dir)).not.toContain("clash");
+      // The one that runs the change too.
+      const place = { before: dir, given: dir, scratch: dir, packages: "" };
+      const runs = (one: typeof input) => checkBrief(one, { checks: [], files: [] }, place);
+      expect(runs(input)).toMatch(/clash\.md: .*\n.*others' work undone/);
+      expect(runs(none)).not.toContain("clash");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

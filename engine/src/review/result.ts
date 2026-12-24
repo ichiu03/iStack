@@ -49,12 +49,22 @@ export interface SafetyFact {
   why: string;
 }
 
+/** What the agent that ran the change did, as the engine counted it. */
+export interface RanChange {
+  /** The commands it ran. */
+  commands: number;
+  /** Its findings left out for want of a command it ran and what that printed. */
+  dropped: number;
+}
+
 export interface ReviewResult {
   verdict: Verdict;
   findings: Finding[];
   criteria: CriterionResult[];
   /** Left out when it wasn't checked, as at low risk. */
   safety?: SafetyFact;
+  /** Set when an agent ran the change (fresh-agent.ts); absent when one only read it. */
+  ran?: RanChange;
   /** Three lines at most. */
   summary: string;
   /** The commit judged. */
@@ -92,11 +102,11 @@ export interface Schema {
 const SEGMENT =
   "(?:[^/.\\u0000-\\u001f][^/\\u0000-\\u001f]*|\\.[^/.\\u0000-\\u001f][^/\\u0000-\\u001f]*|\\.\\.[^/\\u0000-\\u001f]+)";
 
-const text = (maxLength: number): Schema => ({ type: "string", maxLength });
+export const text = (maxLength: number): Schema => ({ type: "string", maxLength });
 
 export const LIMITS = { findings: 50, criteria: 50, title: 200, body: 4000, summary: 600 };
 
-const FINDING: Schema = {
+export const FINDING: Schema = {
   type: "object",
   properties: {
     file: {
@@ -139,8 +149,16 @@ const SAFETY: Schema = {
   additionalProperties: false,
 };
 
+const count: Schema = { type: "integer", minimum: 0 };
+const RAN: Schema = {
+  type: "object",
+  properties: { commands: count, dropped: count },
+  required: ["commands", "dropped"],
+  additionalProperties: false,
+};
+
 /** Three lines at most. */
-const SUMMARY: Schema = { ...text(LIMITS.summary), pattern: "^[^\\n]*(\\n[^\\n]*){0,2}$" };
+export const SUMMARY: Schema = { ...text(LIMITS.summary), pattern: "^[^\\n]*(\\n[^\\n]*){0,2}$" };
 
 export const REVIEW_RESULT_SCHEMA: Schema = {
   type: "object",
@@ -149,6 +167,7 @@ export const REVIEW_RESULT_SCHEMA: Schema = {
     findings: { type: "array", maxItems: LIMITS.findings, items: FINDING },
     criteria: { type: "array", maxItems: LIMITS.criteria, items: CRITERION },
     safety: SAFETY,
+    ran: RAN,
     summary: SUMMARY,
     reviewedHead: { type: "string", pattern: "^[0-9a-f]{40}$" },
     adapter: { type: "string", pattern: "^[a-z0-9-]{1,40}$" },

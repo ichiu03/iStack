@@ -22,7 +22,15 @@ export const REVIEW_MODEL = "claude-fable-5-2";
 export const REVIEW_EFFORT = "high";
 
 /** Tools denied by name too, though `--tools` already leaves them out. */
-const DENIED_TOOLS = ["Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Agent"];
+export const DENIED_TOOLS = [
+  "Bash",
+  "Edit",
+  "Write",
+  "NotebookEdit",
+  "WebFetch",
+  "WebSearch",
+  "Agent",
+];
 
 /**
  * `Read(...)` deny rules: each secret path under the home folder (the path and what's in it), the
@@ -66,6 +74,8 @@ export interface ReviewRun {
   engineFiles: string[];
   /** What it must answer in; a review's own by default. */
   schema?: Schema;
+  /** Its settings, when not reviewerSettings. */
+  settings?: string;
 }
 
 /**
@@ -90,7 +100,7 @@ export function reviewArgs(run: ReviewRun): string[] {
     "--strict-mcp-config",
     "--disable-slash-commands",
     "--settings",
-    reviewerSettings(run.engineFiles),
+    run.settings ?? reviewerSettings(run.engineFiles),
     "--add-dir",
     run.clone,
     "--json-schema",
@@ -174,14 +184,19 @@ export function systemPrompt(input: ReviewInput): string {
   ].join("\n");
 }
 
+/** What is said of clash.md, which only a PR that settled a clash has. */
+export const clashNote = ({ pr }: ReviewInput): string[] =>
+  pr.settled?.length
+    ? [
+        `- clash.md: this PR clashed with what others had merged into ${pr.baseRef}, and its worker settled it in`,
+        "  a merge: the files it did that in. Check each for others' work undone, which shows in the diff only",
+        "  as a change taken back: what the ticket doesn't ask for and the PR doesn't explain is a blocker",
+      ]
+    : [];
+
 /** The brief on stdin: what to review, and where each input is. */
 export function brief(input: ReviewInput, clone: string): string {
   const { pr } = input;
-  const settled = [
-    `- clash.md: this PR clashed with what others had merged into ${pr.baseRef}, and its worker settled it in`,
-    "  a merge: the files it did that in. Check each for others' work undone, which shows in the diff only",
-    "  as a change taken back: what the ticket doesn't ask for and the PR doesn't explain is a blocker",
-  ];
   return [
     `Review pull request #${pr.number} of ${pr.repo}: base ${pr.baseRef} (${pr.base}), head ${pr.head}.`,
     "",
@@ -190,7 +205,7 @@ export function brief(input: ReviewInput, clone: string): string {
     "  the decisions already made: following one is never a finding, going against one is",
     "- pr.md: the PR's title and body, as the worker wrote them (its claims)",
     "- diff.patch: the diff from the base to the head",
-    ...(pr.settled?.length ? settled : []),
+    ...clashNote(input),
     "- ci.json: CI's jobs and steps for the head, and test-guard's status",
     `- transcript.txt: the worker's transcript tail${input.transcript ? "" : " (none given)"}`,
     "",
@@ -200,7 +215,7 @@ export function brief(input: ReviewInput, clone: string): string {
   ].join("\n");
 }
 
-function ticketText(input: ReviewInput): string {
+export function ticketText(input: ReviewInput): string {
   const { ticket } = input;
   if (!ticket) return "The PR closes no ticket: there are no done criteria to judge.\n";
   return [

@@ -11,6 +11,7 @@ import {
   type CriterionResult,
   type Finding,
   LIMITS,
+  type RanChange,
   type ReviewerOutput,
   type ReviewResult,
   reviewerOutputErrors,
@@ -62,6 +63,8 @@ export interface ReviewTicket {
   scope: string;
   /** What the user already decided, so the reviewer doesn't ask for it to be otherwise; often none. */
   decisions?: string;
+  /** Its `type:` label, where whoever asks knows it. */
+  type?: string | null;
   risk: string | null;
   size: string | null;
   criteria: Criterion[];
@@ -83,6 +86,10 @@ export interface ReviewInput {
     clone: string | null;
     /** The files it settled a clash with the base in, by a merge it holds, one line each. */
     settled?: string[];
+    /** The same of `base`, for an adapter that runs both. */
+    before?: string;
+    /** Why the packages `before` names mustn't be installed outside a sandbox; null when they may. */
+    unsafePackages?: string | null;
   };
   ticket: ReviewTicket | null;
   proof: {
@@ -105,6 +112,8 @@ export interface AdapterAnswer {
   raw: unknown;
   model: string | null;
   costUsd: number | null;
+  /** From one that ran the change (fresh-agent.ts). */
+  ran?: RanChange;
 }
 
 /**
@@ -129,6 +138,8 @@ export class ReviewFailure extends Error {
 export interface Reviewer {
   /** Short and lowercase (`claude`, `fake`): the result's `adapter`. */
   name: string;
+  /** The reviewer this one took over from: a `review.adapter` naming that one means this one. */
+  replaces?: string;
   /**
    * Judges the PR, or throws (see ReviewFailure). One that runs a process of its own names its pid
    * through `started` as soon as it has it, so an engine that dies leaves none running.
@@ -356,6 +367,7 @@ function judge(
     : output.summary;
   const result: ReviewResult = {
     ...{ verdict, findings, criteria, ...(safety && { safety }) },
+    ...(answer.ran && { ran: answer.ran }),
     ...{ summary, reviewedHead: input.pr.head, adapter },
     ...{ model: answer.model, costUsd: answer.costUsd, minutes },
   };
