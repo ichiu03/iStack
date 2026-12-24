@@ -84,8 +84,11 @@ describe("the skill that proves a change", () => {
 let world: CloudWorld | undefined;
 afterEach(() => world?.close());
 
-/** An agent that finds the tool where its brief says, runs it, and asks for its pull request. */
-const AGENT = `tool=$(printf '%s\\n' "$brief" | sed -n 's/.*then \`\\(node "[^"]*prove.ts"\\) <name>.*/\\1/p' | head -1)
+/**
+ * An agent that finds the tool where its brief says, runs it, and asks for its pull request. The pretend
+ * GitHub machine's /home/agent is the folder its outbox is in.
+ */
+const AGENT = `tool=$(printf '%s\\n' "$brief" | sed -n 's/.*then \`\\(node "[^"]*prove.ts"\\) <name>.*/\\1/p' | head -1 | sed "s#/home/agent#$(dirname "$box")#")
 eval "$tool sums --run node -p '6 * 7'"
 echo page > page.md; commit 'Page'
 echo 'Its title' > "$box/pr-title.txt"; echo 'Its body' > "$box/pr-body.md"
