@@ -300,6 +300,69 @@ describe("a change that can't be undone", () => {
     ["messages other people", "gh issue create --title x"],
     ["messages other people", "gh api repos/o/r/issues/1/comments -f body=x"],
     ["messages other people", "await resend.emails.send(mail)"],
+    ["deletes data", 'DELETE FROM "public"."users";'],
+    ["deletes data", 'DELETE FROM app."Users"'],
+    ["deletes data", "DELETE FROM `app`.`users`;"],
+    ["deletes data", "DELETE FROM [dbo].[Users];"],
+    ["deletes data", "DELETE FROM ONLY users;"],
+    ["deletes data", "DELETE FROM users RETURNING id;"],
+    ["deletes data", 'await rm(join(homedir(), ".istack"), { recursive: true });'],
+    [
+      "deletes data",
+      'rmSync(path.join(os.homedir(), ".istack"), { recursive: true, force: true });',
+    ],
+    ["deletes data", `await rm(\`\${homedir()}/.istack\`, { recursive: true });`],
+    ["deletes data", 'await rm(join(process.env.HOME, ".istack"), { recursive: true });'],
+    ["deletes data", 'await unlink(join(homedir(), ".istack", "conductor.db"));'],
+    ["deletes data", 'await rm("/var/lib/app/data.db");'],
+    ["deletes data", 'spawn("rm", ["-rf", join(homedir(), ".istack")])'],
+    ["deletes data", "rm -rf dist ~/.istack"],
+    ["deletes data", "rm --recursive --force ~/.istack"],
+    ["deletes data", "rm -f ~/.istack/conductor.db"],
+    ["deletes data", `rm -f "$lock" "\${HOME}/.istack/ledger.jsonl"`],
+    ["deletes data", "TRUNCATE users CASCADE"],
+    ["deletes data", "TRUNCATE users, orders;"],
+    ["deletes data", 'TRUNCATE ONLY "public"."users" RESTART IDENTITY'],
+    ["deletes data", "truncate users;"],
+    ["deletes data", 'db.query("truncate users, orders");'],
+    ["deletes data", "await sql`truncate users`;"],
+    ["deletes data", "truncate users restart identity cascade"],
+    ["deletes data", "ALTER TABLE users DROP email;"],
+    ["deletes data", 'alter table "app"."users" drop if exists "email"'],
+    ["deletes data", "ALTER TABLE users ADD a int, DROP email;"],
+    ["deletes data", 'await knex.schema.dropTableIfExists("users");'],
+    ["deletes data", 'await knex.schema.dropColumns("a", "b");'],
+    ["deletes data", `await gh(["api", "-X", "DELETE", \`repos/\${repo}\`]);`],
+    ["messages other people", 'await gh(["pr", "comment", String(pr), "--body", said]);'],
+    ["messages other people", 'await gh(["issue", "create", "--title", title]);'],
+    [
+      "messages other people",
+      `await gh(["api", \`repos/\${repo}/issues/\${pr}/comments\`, "-f", \`body=\${body}\`]);`,
+    ],
+    [
+      "messages other people",
+      `await gh(["api", "--method", "POST", path, "-f", \`body=\${body}\`]);`,
+    ],
+    ["messages other people", 'await forRepo(gh, repo)(["pr", "review", "7", "--approve"]);'],
+    [
+      "messages other people",
+      'await forRepo(this.deps.gh, repo)(["issue", "comment", "7", "--body", said]);',
+    ],
+    ["messages other people", 'const args = ["pr", "comment", String(pr)];'],
+    ["messages other people", "gh api -X POST repos/o/r/issues --input issue.json"],
+    ["deletes data", 'db.exec("DELETE FROM \\"public\\".\\"users\\"")'],
+    ["deletes data", `db.exec(\`DELETE FROM \${table}\`)`],
+    ["deletes data", "DELETE FROM `my-app`.`users`;"],
+    ["deletes data", 'await rm(join(home, ".istack"), { recursive: true });'],
+    ["deletes data", 'await rm(process.env["HOME"] + "/.istack");'],
+    ["deletes data", 'shutil.rmtree(os.path.expanduser("~/.istack"))'],
+    ["deletes data", "find ~/.istack -name '*.jsonl' -delete"],
+    [
+      "deploys or publishes",
+      `await gh(["api", \`repos/\${repo}/releases\`, "-f", "tag_name=v1"]);`,
+    ],
+    ["deploys or publishes", 'await gh(["release", "create", tag]);'],
+    ["deploys or publishes", 'await forRepo(gh, repo)(["workflow", "run", "release.yml"]);'],
   ])("is one whose new lines do it: %s, %s", (act, line) => {
     expect(adds(line)).toBe(`scripts/a.sh ${act}`);
     // Not when the line goes, or stands in prose or a test.
@@ -324,6 +387,21 @@ describe("a change that can't be undone", () => {
     ["force-pushes", ['+execFile("git", [', '+  "push",', '+  "--force",', "+])"]],
     ["force-pushes", [" git push \\", "+  --force \\", "   origin main"]],
     ["deploys or publishes", ['+spawn("npm", [', '+  "publish",', "+])"]],
+    ["deletes data", ['+await rm(join(homedir(), ".istack"), {', "+  recursive: true,", "+});"]],
+    [
+      "deletes data",
+      ["+await rm(", '+  join(homedir(), ".istack"),', "+  { recursive: true },", "+);"],
+    ],
+    ["deletes data", ["+ALTER TABLE users", "+  DROP email;"]],
+    [
+      "messages other people",
+      ["+await gh([", '+  "pr",', '+  "comment",', "+  String(pr),", "+]);"],
+    ],
+    ["deletes data", ["+DELETE FROM", '+  "public"."users";']],
+    [
+      "messages other people",
+      ["+await forRepo(", "+  gh,", "+  repo,", '+)(["pr", "comment", "7"]);'],
+    ],
   ])("is one that does it over more than one line: %s, %j", (act, lines) => {
     expect(patched(...lines)).toBe(`a.ts ${act}`);
   });
@@ -373,6 +451,34 @@ describe("a change that can't be undone", () => {
       'const words = ["npm", "deploy", "docs"];',
       "gh api repos/o/r/issues/1/comments --jq length",
       "DELETE FROM `users` WHERE id = 1;",
+      'DELETE FROM "public"."users" WHERE id = 1;',
+      'await rm(join(homedir(), ".cache", "istack"), { recursive: true });',
+      'rm -f "$lock" "$tmp"/*.json',
+      'rm -f "$out" > /dev/null',
+      "docker run --rm -v /data:/data image",
+      "docker run --rm -it /bin/sh",
+      "rm -rf node_modules dist && ls /usr/bin",
+      "git rm -r --cached /x",
+      "truncate -s 0 app.log",
+      "// truncate long lines;",
+      "const short = truncate(name, 20);",
+      '<button title="Truncate text">',
+      "ALTER TABLE users ADD email text;",
+      "ALTER TABLE users DROP CONSTRAINT users_key;",
+      "ALTER TABLE users ALTER COLUMN email DROP NOT NULL;",
+      'await gh(["pr", "view", String(pr), "--json", "comments"]);',
+      `await gh(["api", \`repos/\${repo}/issues/\${pr}/comments\`]);`,
+      'await gh(["issue", "list", "--state", "open"]);',
+      'await forRepo(gh, repo)(["release", "view", tag]);',
+      'const home = join(homedir(), ".istack");',
+      'rm "$file" # and / or',
+      'await rm(join(dir, "home"), { recursive: true });',
+      "// rm the file at /etc/x",
+      "rm -f x 2>/dev/null",
+      "find /tmp/x -name '*.png' -delete",
+      'const paths = ["/usr/bin/rm", "/bin/sh"];',
+      'await gh(["api", "-X", "DELETE", "repos/o/r/issues/7/labels/x"]);',
+      " * truncate it; then go",
     ];
     for (const line of ordinary) expect(adds(line, "a.ts"), line).toBeNull();
   });
@@ -395,6 +501,7 @@ describe("a change that can't be undone", () => {
     const start = performance.now();
     adds(long, "a.ts");
     adds('git push npm -r x rm("/a", gh api kubectl -n '.repeat(20_000), "a.ts");
+    adds('rm -f a rm(join( alter table a.b."c" truncate a, b gh(["api", '.repeat(20_000), "a.ts");
     judge({ body: `${"\n".repeat(60_000)}${"door ".repeat(10_000)}` });
     expect(performance.now() - start).toBeLessThan(5_000);
   });

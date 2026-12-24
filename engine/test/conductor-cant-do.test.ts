@@ -372,7 +372,7 @@ describe("the brief", () => {
       "Never in this run, even if the ticket asks for it: deleting data, deploying or publishing, force-pushing, messaging other people, and changing an existing test",
       "Finish the rest, so that it stands and passes without that part.",
       "drafts.md` as `## Needs your yes: <what>`",
-      "mark its criterion inconclusive",
+      'mark its criterion "Inconclusive: it waits for the user\'s yes"',
       "that is no reason to stop, whatever AGENTS.md says of such acts",
       "Only a ticket of which nothing stands without that part is impossible",
     ])
