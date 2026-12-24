@@ -81,6 +81,9 @@ it("leaves out one the user let go, and names none twice", async () => {
   ]);
   const now = await a.more("the wide one");
   expect(now.drafts[0]?.reasoning).toBe(said);
+  const heard = (await a.claudeCalls())[2]?.stdin;
+  expect(heard).toContain(two?.id);
+  expect(heard).not.toContain(one?.id);
 });
 
 it("asks for none where none can be made", async () => {
