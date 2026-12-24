@@ -263,6 +263,22 @@ describe("a change that can't be undone", () => {
     ["force-pushes", 'git(["push", "-f", "origin", "main"])'],
     ["messages other people", 'fetch("https://hooks.slack.com/services/x")'],
     ["messages other people", "await mailer.sendMail(message)"],
+    ["deletes data", 'await queryInterface.dropTable("users");'],
+    ["deletes data", "await prisma.user.deleteMany({});"],
+    ["deletes data", "npx prisma migrate reset --force"],
+    ["deletes data", "gh repo delete octo/app --yes"],
+    ["deletes data", 'rm -rf "$HOME/Library/Application Support/App"'],
+    ["deletes data", 'spawn("rm", ["-rf", "/var/lib/app"])'],
+    ["deletes data", "git push origin --delete release"],
+    ["deploys or publishes", 'execFile("npm", ["publish", "--access", "public"])'],
+    ["deploys or publishes", "npm run deploy"],
+    ["deploys or publishes", "cargo publish"],
+    ["deploys or publishes", "gh workflow run release.yml"],
+    ["force-pushes", "git push origin +main"],
+    ["force-pushes", "git push -uf origin main"],
+    ["messages other people", 'fetch("https://api.telegram.org/bot1/sendMessage")'],
+    ["messages other people", "await octokit.rest.issues.createComment({ body })"],
+    ["messages other people", 'gh pr review 7 --comment --body "done"'],
   ])("is one whose new lines do it: %s, %s", (act, line) => {
     expect(adds(line)).toBe(`scripts/a.sh ${act}`);
     // Not when the line goes, or stands in prose or a test.
@@ -272,6 +288,33 @@ describe("a change that can't be undone", () => {
       expect(adds(line, path)).toBeNull();
   });
 
+  /** The change with this patch. */
+  const patched = (...lines: string[]) =>
+    judge({
+      files: [
+        { filename: "a.ts", status: "modified", patch: ["@@ -1 +1 @@", ...lines].join("\n") },
+      ],
+    });
+
+  it.each([
+    ["deletes data", ["+db.exec(`DELETE FROM", "+  users`)"]],
+    ["deletes data", [" db.exec(`DELETE FROM users", "-  WHERE id = 1", " `)"]],
+    ["deletes data", ["+DROP", "+  TABLE users;"]],
+    ["force-pushes", ['+execFile("git", [', '+  "push",', '+  "--force",', "+])"]],
+    ["force-pushes", [" git push \\", "+  --force \\", "   origin main"]],
+    ["deploys or publishes", ['+spawn("npm", [', '+  "publish",', "+])"]],
+  ])("is one that does it over more than one line: %s, %j", (act, lines) => {
+    expect(patched(...lines)).toBe(`a.ts ${act}`);
+  });
+
+  it("isn't one that was there before, though a line near it changes", () => {
+    expect(patched(" git push --force", "-echo a", "+echo b")).toBeNull();
+    expect(patched("-git push --force # a", "+git push --force # b")).toBeNull();
+    expect(patched(" db.exec(`DELETE FROM users", "-  WHERE a = 1", "+  WHERE b = 1", " `)")).toBe(
+      null,
+    );
+  });
+
   it("isn't ordinary work that only looks like it", () => {
     const ordinary = [
       'db.prepare("DELETE FROM merges WHERE repo = :repo")',
@@ -279,6 +322,11 @@ describe("a change that can't be undone", () => {
       "list.push(item); // force it",
       "const deploy = readDeploy();",
       "drop the table of contents",
+      'await rm(join(dir, "a"), { recursive: true });',
+      "rm -rf /tmp/istack-x dist",
+      "await prisma.user.deleteMany({ where: { id } });",
+      'const act = kind === "publish" ? "npm" : "none";',
+      "git push -u origin feature",
     ];
     for (const line of ordinary) expect(adds(line, "a.ts"), line).toBeNull();
   });

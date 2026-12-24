@@ -149,21 +149,29 @@ function unshown({ filename, status, patch, changes, sha }: ChangedFile): boolea
   return brought && sha !== EMPTY && !PICTURE_OR_FONT.test(filename);
 }
 
+const unlisted = (files: ChangedFile[]) =>
+  !files.length || files.length >= MOST_FILES || files.some((one) => !one.filename);
+
+/** What GitHub leaves out of a PR's files, so that nobody can say what it does; null for nothing. */
+export function leftOut(files: ChangedFile[]): string | null {
+  if (unlisted(files)) return "GitHub doesn't list all the files it changes";
+  const hidden = files.find(unshown);
+  return hidden ? `GitHub doesn't show what it changes in ${named(hidden.filename)}` : null;
+}
+
 async function judged(files: ChangedFile[], riskFile: string): Promise<ChangeRisk> {
-  const high = (raised: string): ChangeRisk => ({ level: "high", raised });
-  if (!files.length || files.length >= MOST_FILES || files.some((one) => !one.filename))
-    return high("GitHub doesn't list all the files it changes, so it counts as high risk");
+  const high = (why: string): ChangeRisk => ({
+    level: "high",
+    raised: `${why}, so it counts as high risk`,
+  });
+  const left = leftOut(files);
+  if (left && unlisted(files)) return high(left);
   const rules = await readFile(riskFile, "utf8")
     .then(parseRiskRules)
     .catch(() => null);
-  if (!rules)
-    return high("the risk rules (.istack/risk.yaml) can't be read, so it counts as high risk");
+  if (!rules) return high("the risk rules (.istack/risk.yaml) can't be read");
   const found = byFiles(files, rules);
-  const hidden = files.find(unshown);
-  if (found.level === "high" || !hidden) return found;
-  return high(
-    `GitHub doesn't show what it changes in ${named(hidden.filename)}, so it counts as high risk`,
-  );
+  return found.level === "high" || !left ? found : high(left);
 }
 
 /** The risk of a change to `files` whose ticket is labelled `label`: the files can only raise it. */
@@ -190,34 +198,72 @@ const HARMLESS = [
 const harmless = (path: string) => HARMLESS.some((one) => one.test(path));
 
 /**
- * What a line does that can't be undone, by the four kinds that always ask the user
+ * What a change's lines do that can't be undone, by the four kinds that always ask the user
  * (docs/plans/istack-plus-pstack.md). A net for the plain cases, not a proof: the PR's and the
  * ticket's Door lines are for the rest. Every gap is bounded, as a line may be very long.
  */
 const FINAL: [string, RegExp][] = [
   [
     "deletes data",
-    /\b(?:drop\s{1,9}(?:table|database|schema|column)|truncate\s{1,9}table|dropDatabase|terraform\s{1,9}destroy|kubectl\s{1,9}delete|aws\s{1,9}s3\s{1,9}r[bm])\b/i,
+    /\b(?:drop\s{1,9}(?:table|database|schema|column)|truncate\s{1,9}table|dropDatabase|terraform\s{1,9}destroy|kubectl\s{1,9}delete|aws\s{1,9}s3\s{1,9}r[bm]|gsutil\s(?:-\w{1,9}\s)?r[bm]|dropdb|flush(?:all|db)|drop_?(?:table|column|collection|schema)(?=["'`]?\s?\()|gh\s{1,9}repo\s{1,9}delete)\b/gi,
   ],
-  // Every row: one with a condition is ordinary work.
-  ["deletes data", /\bdelete\s{1,9}from\s{1,9}[\w."]{1,100}\s{0,9}(?:[;`')]|"\s{0,9}[;,)]|$)/i],
+  // Every row: one with a condition, on the next line too, is ordinary work.
+  [
+    "deletes data",
+    /\bdelete\s{1,9}from\s{1,9}[\w."]{1,100}(?:\s{0,9}(?:[;`')]|"\s{0,9}[;,)]|$)|\s?\n(?!\s{0,9}(?:where|using)\b))/gi,
+  ],
+  ["deletes data", /\bdeleteMany\(\s{0,9}(?:\{\s{0,9}\}\s{0,9})?\)/g],
+  [
+    "deletes data",
+    /\bprisma\s.{0,60}(?:migrate\s{1,9}reset|--force-reset|--accept-data-loss)|\bmigrate\s{1,9}reset\b/g,
+  ],
+  // The home folder or a whole path of the machine, but a temp one.
+  [
+    "deletes data",
+    /\brm\s{1,9}-\w{0,9}r\w{0,9}\s{1,9}(?:-\w{1,9}\s{1,9})?["']?(?:~|\$\{?HOME\b|\/(?!(?:private\/)?tmp\b))/g,
+  ],
+  ["deletes data", /\bpush\b.{0,200}(?:--delete\b|["'\s]:(?:refs\/|main\b|master\b))/g],
   [
     "deploys or publishes",
-    /\b(?:(?:npm|pnpm|yarn)\s{1,9}publish|(?:vercel|netlify|wrangler|fly|flyctl|firebase|railway|serverless|cdk|gcloud)\s(?:.{0,60}\s)?deploy|vercel\s.{0,60}--prod|terraform\s{1,9}apply|kubectl\s{1,9}apply|helm\s{1,9}(?:install|upgrade)|docker\s{1,9}push|gh\s{1,9}release\s{1,9}create)\b/,
+    /\b(?:(?:npm|pnpm|yarn|cargo|poetry|changeset)\s{1,9}publish|(?:npm|pnpm|yarn)\s{1,9}(?:run\s{1,9})?deploy|(?:vercel|netlify|wrangler|fly|flyctl|firebase|railway|serverless|cdk|gcloud)\s(?:.{0,60}\s)?deploy|vercel\s.{0,60}--prod|terraform\s{1,9}apply|pulumi\s{1,9}up|kubectl\s{1,9}apply|helm\s{1,9}(?:install|upgrade)|docker\s{1,9}push|twine\s{1,9}upload|gem\s{1,9}push|gh\s{1,9}release\s{1,9}create|gh\s{1,9}workflow\s{1,9}run)\b/g,
   ],
-  ["force-pushes", /\bpush\b.{0,200}(?:--force\b|--mirror\b|["'\s]-f(?:["'\s]|$))/],
+  [
+    "force-pushes",
+    /\bpush\b.{0,200}(?:--force\b|--mirror\b|["'\s]-(?:u?f|fu)(?:["'\s]|$)|["'\s]\+(?:refs\/|HEAD\b|main\b|master\b))/gm,
+  ],
   [
     "messages other people",
-    /\b(?:hooks\.slack\.com|chat\.postMessage|discord(?:app)?\.com\/api\/webhooks|api\.(?:sendgrid|mailgun|twilio|postmarkapp|resend)\.com|sendMail|gh\s{1,9}(?:issue|pr)\s{1,9}comment)\b/,
+    /\b(?:hooks\.slack\.com|chat\.postMessage|discord(?:app)?\.com\/api\/webhooks|api\.telegram\.org|api\.(?:sendgrid|mailgun|twilio|postmarkapp|resend)\.com|sendMail|SendEmailCommand|smtplib|gh\s{1,9}(?:issue|pr)\s{1,9}(?:comment|review)|issues\.createComment)\b/g,
   ],
 ];
 
-/** What a file's new lines do that can't be undone, or null. */
+/**
+ * Lines as one text, a shell's wrapped line in one piece, then again with a command's words in a list
+ * (`"git", ["push"`) as they would be typed.
+ */
+function asText(lines: string[]): string {
+  const text = lines
+    .map((line) => line.slice(1).replace(/\s{2,}/g, " "))
+    .join("\n")
+    .replace(/ ?\\\n ?/g, " ");
+  return `${text}\n\n${text.replace(/["'`] ?, ?\n? ?(?:\[ ?\n? ?)?["'`]/g, " ")}`;
+}
+
+/**
+ * What a file's change does that can't be undone, or null: by what each part of it, with the lines
+ * around, says more often than before. So also an act spread over lines, or whose condition goes.
+ */
 function finalAct({ filename, patch }: ChangedFile): string | null {
   if (!patch || harmless(filename)) return null;
-  const added = patch.split("\n").filter((line) => line.startsWith("+"));
-  const act = FINAL.find(([, pattern]) => added.some((line) => pattern.test(line)))?.[0];
-  return act ? `${named(filename)} ${act}` : null;
+  for (const part of patch.split(/^@@.*$/m)) {
+    const lines = part.split("\n").filter((line) => /^[-+ ]/.test(line));
+    const now = asText(lines.filter((line) => !line.startsWith("-")));
+    const before = asText(lines.filter((line) => !line.startsWith("+")));
+    const times = (text: string, act: RegExp) => text.match(act)?.length ?? 0;
+    const act = FINAL.find(([, pattern]) => times(now, pattern) > times(before, pattern))?.[0];
+    if (act) return `${named(filename)} ${act}`;
+  }
+  return null;
 }
 
 /** What may stand between the words of "one-way", or nothing. */

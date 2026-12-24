@@ -93,6 +93,27 @@ export const useSaved = ({ attempt, why, moved }: SavedWork) =>
   ${moved ? REDO : TAKE} Keep what is right, check it as your own, and leave the rest.
 `;
 
+/**
+ * What an agent never does in a run, by the same list a finished PR is held to (pr-waits.ts,
+ * `alwaysAsks`), and how it hands that part to the user with the rest done.
+ */
+const forTheUser = (drafts: string) => `## What waits for the user's yes
+Never in this run, even if the ticket asks for it: deleting data, deploying or publishing,
+force-pushing, messaging other people, and changing an existing test beyond what is allowed above. If
+part of the ticket needs one:
+- Finish the rest, so that it stands and passes without that part.
+- Write that part in \`${drafts}\` as \`## Needs your yes: <what>\`: what to do and why, complete enough
+  to be done from it alone, on a yes. For a test, its path and what it should expect instead. For the
+  others, with a line \`**Door:** one-way: <what can't be undone>\`.
+- In the PR, say what you left out, and mark its criterion inconclusive: it waits for the user's yes.
+
+Code that does one of these later, once merged or used: leave it out the same way if the rest stands
+without it. If it is what the ticket is for, build it, never run it on anything real, and write
+\`**Door:** one-way: <what can't be undone>\` in the PR, which then waits for the user.
+
+Only a ticket of which nothing stands without that part is impossible: say so as above.
+`;
+
 export function buildBrief(input: BriefInput): string {
   const { attempt, title, body, agents, hardMultiplier: hard, scripts, packages } = input;
   const { number, repo, branch, effort, minutes, usd_budget: usd } = attempt;
@@ -133,6 +154,7 @@ ${testsRule(body)}
 - Other problems you spot, outside this ticket: don't fix them. List them in \`${said.drafts}\`, each
   as \`## <title>\` and a few lines on what is wrong and where. They become draft tickets.
 ${saved ? useSaved(saved) : ""}
+${forTheUser(said.drafts)}
 ${BUILDER_RULES}
 ${playbook ? `${playbook}\n` : ""}${steps ? `${steps}\n` : ""}${fix ? fixSection(fix) : ""}## The ticket
 ${body.trim() || "(the issue has no body)"}

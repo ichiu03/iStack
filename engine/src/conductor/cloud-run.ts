@@ -22,6 +22,7 @@ import {
   readResult,
 } from "./cloud-result.ts";
 import { open } from "./cloud-seal.ts";
+import { withoutMentions } from "./commit-words.ts";
 import { ghProblem } from "./gh-problem.ts";
 import {
   type Clone,
@@ -337,8 +338,9 @@ export async function pushWork(
   if (secret) throw new Error(`its PR's title or body holds what looks like a secret: ${secret}`);
   await takeIn(clone, attempt, result, env);
   return serial(clone.mirror, async () => {
-    const tip = await harvest(clone, attempt, env);
-    await checkIncoming(clone, tip, env);
+    const made = await harvest(clone, attempt, env);
+    await checkIncoming(clone, made, env);
+    const tip = await withoutMentions(clone, made, env);
     await pushIncoming(clone, attempt, tip, env);
     return tip;
   });

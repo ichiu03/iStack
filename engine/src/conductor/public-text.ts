@@ -1,5 +1,6 @@
 // A PR's title and body as they may be public: no home folder, the run's files named as in the repo,
-// and no markdown link to something on this machine. Code is quoted as it is, but for those paths.
+// no markdown link to something on this machine, and no mention, which would message someone. Code is
+// quoted as it is, but for those paths. Its commits' messages, with no mention: commit-words.ts.
 import { inRepo } from "./handed-in.ts";
 import { noHome } from "./review-words.ts";
 
@@ -147,6 +148,25 @@ function unlinked(text: string): string {
   return kept + text.slice(at);
 }
 
+/**
+ * A web address, which stays whole, as GitHub sees no mention in one; or what it may read as the start
+ * of a mention: an `@`, written out or as HTML does, that is in no address and isn't broken already.
+ */
+const MENTION =
+  /(?<![^\s*_~(<"'])https?:\/\/[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63})+[/:?#][^\s<>)]*|(?<![a-z0-9])(?:@|&(?:commat|#0{0,9}64|#x0{0,9}40);)(?![\s\u200b]|$)/gi;
+
+/**
+ * The text with a zero-width space after each such `@`, so nobody is messaged. `shown` is the same
+ * text with what GitHub sees no mention in hidden.
+ */
+export const unmentioned = (text: string, shown = text): string =>
+  text.replace(MENTION, (found, at: number) =>
+    /^http/i.test(found) || !shown.startsWith(found, at) ? found : `${found}\u200b`,
+  );
+
+/** The same, but for what stands in code. */
+const outsideCode = (text: string) => unmentioned(text, withoutCode(text));
+
 /** A PR's title or body as it may be public. Twice, since a link's words may be a picture. */
 export const publicText = (text: string, clone: string): string =>
-  unlinked(unlinked(noHome(inRepo(text, clone))));
+  outsideCode(unlinked(unlinked(noHome(inRepo(text, clone)))));

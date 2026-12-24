@@ -1,6 +1,7 @@
 // A run that hands in no pull request, or one it can't fully prove: a ticket its agent says can't be
 // done, other problems it spotted, a run cut short, and what is kept of its work. Real git, the real
 // Claude Code adapter, and a pretend `claude` that does what each test's script says.
+import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -311,6 +312,21 @@ ${ends()}`);
   });
 });
 
+describe("a finished run's words", () => {
+  it("message nobody: not in its commits, nor in its pull request's title or body", async () => {
+    const says = COMMITS.replace("Its work", "Thank @octocat");
+    const asks = ASKS.replace("Its title", "For @octocat").replace("Its body", "cc @octo/core");
+    const attempt = await x.run(`echo a > a.txt\n${says}${asks}${ends()}`);
+    expect(attempt).toMatchObject({ outcome: "pr", pr: 107 });
+    const pushed = ["-C", x.w.origin, "log", "-1", "--format=%B", attempt.branch];
+    expect(execFileSync("git", pushed, { encoding: "utf8" }).trim()).toBe("Thank @\u200boctocat");
+    const create = x.calls.find((args) => args.includes("create")) ?? [];
+    expect(create[create.indexOf("--title") + 1]).toBe("For @\u200boctocat");
+    const handed = await readFile(attempt.log.replace(/\.log$/, ".pr-body.md"), "utf8");
+    expect(handed).toContain("cc @\u200bocto/core");
+  });
+});
+
 describe("a done criterion its agent says it couldn't prove", () => {
   it("is finished work waiting for the user, not a failed try", async () => {
     const row = "| C2 | inconclusive | It needs a Mac, and there is none here. |";
@@ -341,5 +357,34 @@ describe("the brief", () => {
     expect(brief).toMatch(/wrong, impossible, or too unclear/);
     expect(brief).toMatch(/can't prove a done criterion, say so: mark it inconclusive/);
     expect(brief).not.toContain("saved-work");
+  });
+
+  it("has what always asks the user left as a draft, with the rest finished", async () => {
+    await x.run(ends());
+    const brief = await x.brief();
+    const at = brief.indexOf("## What waits for the user's yes");
+    expect(at).toBeGreaterThan(0);
+    const part = brief.slice(at, brief.indexOf("\n## ", at + 5)).replace(/\s+/g, " ");
+    for (const said of [
+      "Never in this run, even if the ticket asks for it: deleting data, deploying or publishing, force-pushing, messaging other people, and changing an existing test",
+      "Finish the rest, so that it stands and passes without that part.",
+      "drafts.md` as `## Needs your yes: <what>`",
+      "mark its criterion inconclusive",
+      "Only a ticket of which nothing stands without that part is impossible",
+    ])
+      expect(part).toContain(said);
+    expect(brief).not.toContain("it is impossible as written");
+  });
+
+  it("is kept by: the rest goes out as a pull request, and that part waits as a draft", async () => {
+    const title = "Needs your yes: drop the old users table";
+    const list = `## ${title}\nRun \`DROP TABLE users\` on the live store.\n**Door:** one-way: its rows\n`;
+    const attempt = await x.run(`${WORK}${drafts(list)}${ASKS}${ends()}`);
+    expect(attempt).toMatchObject({ outcome: "pr", pr: 107 });
+    expect((await x.shown()).state).toBe("in_review");
+    const [kept] = x.read((store) => store.spotted(KEY.repo));
+    expect(kept).toMatchObject({ ...KEY, title });
+    expect(kept?.body).toContain("DROP TABLE users");
+    expect(kept?.body).toContain("**Door:** one-way: its rows");
   });
 });

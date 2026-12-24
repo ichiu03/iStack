@@ -384,6 +384,27 @@ describe("a run's commits", () => {
   );
 
   it(
+    "are pushed with no mention in their messages, which would message someone",
+    async () => {
+      const { machine, origin } = run;
+      await commitFiles(machine, [["a.md", "one\n"]]);
+      const says = "Thank @octocat\n\nFor `@octo-org/core`, from a@example.com";
+      gitIn(machine, "commit", "-q", "--amend", "-m", says);
+      const result = await made({ "b.md": "two\n" });
+      const tip = await push(result);
+      expect(gitIn(origin, "rev-parse", BRANCH)).toBe(tip);
+      expect(gitIn(origin, "log", "-2", "--format=%B", BRANCH)).toBe(
+        "Change b.md\n\nThank @\u200boctocat\n\nFor `@\u200bocto-org/core`, from a@example.com",
+      );
+      // All else is as it was made: the work, its authors and dates, and what it stands on.
+      const facts = ["log", "-2", "--format=%T %an %ae %ad %cn %cd"];
+      expect(gitIn(origin, ...facts, BRANCH)).toBe(gitIn(machine, ...facts, result.tip));
+      expect(gitIn(origin, "rev-parse", `${BRANCH}~2`)).toBe(run.clone.base);
+    },
+    GIT_HEAVY,
+  );
+
+  it(
     "are refused, with nothing pushed, when a secret is in them or in the PR's words",
     async () => {
       const result = await made({ "notes.md": `${token}\n`, "a.md": "one\n" });
