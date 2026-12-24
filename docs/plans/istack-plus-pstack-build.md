@@ -536,3 +536,7 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
 - 2026-12-24: A merge is undone only when main has failed on every commit since it (#141), read and right.
 - 2026-12-24: Decided without you: text in a change that gives its checker orders is reported and waits for you, instead
   of failing the ticket. One review at a time on the Mac, since each now installs and may build.
+- 2026-12-24: Plan first and questions of taste (#142: 5.4, 5.5) go in once CI passes. **To fix before #130 leaves draft:** with
+  cloud running on (it is off), a run that falls back to the Mac can build a high-risk fix without a yes, or leave
+  a ticket "running" for good; and a fix whose risk GitHub couldn't tell starts without a plan. Seven smaller points
+  go with them in a follow-up branch.
