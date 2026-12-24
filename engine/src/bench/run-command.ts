@@ -7,6 +7,7 @@ import { readdir, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
+import { cloudBeside } from "../conductor/cloud-kept.ts";
 import { conversationsBeside } from "../conductor/conversations.ts";
 import { routingInput } from "../conductor/route.ts";
 import { loadPrices } from "../ledger/prices.ts";
@@ -63,11 +64,12 @@ export async function liveFiles(home: string, env: NodeJS.ProcessEnv): Promise<s
   const dir = join(home, ".istack");
   const known = [
     ...["conductor.db", "ledger.jsonl", "settings"],
-    ...["mirrors", "runs", "work", "conversations"],
+    ...["mirrors", "runs", "work", "conversations", "cloud"],
   ];
   const names = await readdir(dir).catch(() => [] as string[]);
-  const kept = env.ISTACK_DB && conversationsBeside(env.ISTACK_DB);
-  const moved = [env.ISTACK_DB, kept, env.ISTACK_LEDGER, env.ISTACK_SETTINGS].filter(Boolean);
+  const db = env.ISTACK_DB;
+  const kept = db ? [conversationsBeside(db), cloudBeside(db)] : [];
+  const moved = [db, ...kept, env.ISTACK_LEDGER, env.ISTACK_SETTINGS].filter(Boolean);
   const files = [...known, ...names.filter((name) => name !== "bench")].map((name) =>
     join(dir, name),
   );

@@ -13,37 +13,66 @@
 // sudo and the Claude login, so:
 //   - every program started here is named by its whole path, in a folder only root can write
 //     (TOOLS), and gets none of this process's environment;
-//   - the login is taken out of the environment at once, and the agent's Claude Code gets a
+//   - the login and the job's key are taken out of the environment at once, and the agent's Claude Code gets a
 //     placeholder and a proxy that swaps it (cloud-proxy.ts);
 //   - whatever is read of the agent's (its clone, its PR text) is read as the agent, with git told
 //     to run nothing the clone names, for a limited time, and at a limited size.
+//
+// The agent gets what a run on the Mac does (claude-adapter.ts): its playbooks, the repo's packages and
+// scripts, an earlier try's saved work, the conversation to go on with, and the run's time limit.
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
 import { linuxSandbox } from "../bench/container.ts";
+import { INSTALL, lockfileRefusal, preinstallEnv } from "./claude-adapter.ts";
 import {
+  apiFailure,
   claudeArgs,
   claudeTemp,
+  lookFile,
   outbox,
+  parseEvent,
+  planFile,
+  playbooksDir,
   prFiles,
   RUN_TEMP_DIRS,
   runEnv,
   runTemp,
   type Sandbox,
+  saidFiles,
   sandboxFor,
+  scriptsOf,
 } from "./claude-worker.ts";
+import { OtherKey, PARCEL_BYTES, type Parcel, unpack } from "./cloud-parcel.ts";
 import { type LoginProxy, loginProxy, PLACEHOLDER } from "./cloud-proxy.ts";
 import {
+  agentPlaces,
+  type CloudInputs,
   type CloudRequest,
   type CloudResult,
   CONVERSATION_BYTES,
   RESULT_BYTES,
   requestIn,
+  TRANSCRIPT_BYTES,
+  unopened,
 } from "./cloud-result.ts";
-import { resultName } from "./cloud-run.ts";
-import { seal } from "./cloud-seal.ts";
-import { hardened, PR_LIMITS, PUSH_LIMITS, SAFE } from "./isolation.ts";
+import { resultName, runTitle } from "./cloud-run.ts";
+import { type RunIdentity, seal } from "./cloud-seal.ts";
+import { MOST_BYTES } from "./conversations.ts";
+import { DECISIONS_LIMIT, decisionsFile } from "./decision-log.ts";
+import {
+  hardened,
+  PR_LIMITS,
+  PUSH_LIMITS,
+  pnpmProgram,
+  SAFE,
+  SAVED_TAG,
+  SAVER,
+} from "./isolation.ts";
+import { readPlaybooks } from "./playbooks.ts";
 
 const TOOLS = {
   env: "/usr/bin/env",
@@ -58,18 +87,27 @@ const TOOLS = {
 const { env } = process;
 const login = env.CLAUDE_CODE_OAUTH_TOKEN?.trim(); // pasted with its newline, often
 delete env.CLAUDE_CODE_OAUTH_TOKEN;
+/** The job's own token, which may only read the repo: it asks GitHub for the run's parcel. */
+const token = env.CLOUD_JOB_TOKEN;
+delete env.CLOUD_JOB_TOKEN;
+/** The job's own private key, which opens the parcel's (cloud-parcel.ts). */
+const jobKey = env.CLOUD_JOB_KEY?.trim();
+delete env.CLOUD_JOB_KEY;
 const need = (name: string) => {
   const value = env[name];
   if (!value) throw new Error(`${name} isn't set`);
   return value;
 };
 
-const session = randomUUID();
+/** Claude Code's session: another one when it starts afresh, since it takes an id only once. */
+let session = randomUUID();
 /** Where the agent works: its home, the clone in it, and, beside its "log", its outbox and temp. */
 const home = need("CLOUD_JOB_HOME");
-const repo = join(home, "repo");
-const log = join(home, "run.log");
+const { dir: repo, log } = agentPlaces(home);
 const temp = runTemp(log);
+const playbooks = playbooksDir(log);
+/** The conversation it goes on with, in its home. */
+const earlier = join(home, "earlier.jsonl");
 const user = env.CLOUD_JOB_USER;
 const out = need("CLOUD_JOB_OUT");
 const saveMs = Number(env.CLOUD_JOB_SAVE_MS ?? 5000);
@@ -77,9 +115,11 @@ const saveMs = Number(env.CLOUD_JOB_SAVE_MS ?? 5000);
 /** How long reading something of the agent's may take, and getting the repo. */
 const READ_MS = Number(env.CLOUD_JOB_READ_MS ?? 20_000);
 const CLONE_MS = 300_000;
+/** How long installing the repo's packages may take. */
+const INSTALL_MS = 600_000;
 
 /** What the agent's programs are found in: this node's folder, which holds its Claude Code too. */
-const agentPath = [dirname(process.execPath), "/usr/bin", "/bin"].join(":");
+const agentPath = [join(temp, "bin"), dirname(process.execPath), "/usr/bin", "/bin"].join(":");
 
 type Vars = Record<string, string | undefined>;
 
@@ -92,9 +132,29 @@ function asAgent(dir: string, command: string[], vars: Vars): [string, string[]]
   return user ? [TOOLS.sudo, ["-n", "-u", user, "--", TOOLS.env, ...line]] : [TOOLS.env, line];
 }
 
+/** The programs started here that haven't ended, each with its end. */
+const going = new Map<ChildProcess, Promise<void>>();
+/** Set once this process is about to end: nothing more is started or handed back. */
+let ending = false;
+
 /** Starts it at the head of a process group of its own, with none of this process's environment. */
-const start = (dir: string, command: string[], vars: Vars = {}) =>
-  spawn(...asAgent(dir, command, vars), { cwd: "/", env: {}, detached: true });
+function start(dir: string, command: string[], vars: Vars = {}) {
+  if (ending) throw new Unread("the job is ending");
+  const started = spawn(...asAgent(dir, command, vars), { cwd: "/", env: {}, detached: true });
+  const over = new Promise<void>((resolve) =>
+    started.once("error", () => resolve()).once("exit", () => resolve()),
+  );
+  going.set(started, over);
+  void over.then(() => going.delete(started));
+  return started;
+}
+
+/** Leaves nothing of what was started here running, as this process ends in the middle of it. */
+async function endAll(): Promise<void> {
+  ending = true;
+  const all = [...going].map(([one, over]) => killGroup(one).then(() => over));
+  await Promise.all(all);
+}
 
 /**
  * Runs one of TOOLS as this user (sudo's as root) to its end, whatever that is. Tried again for a
@@ -126,7 +186,7 @@ async function killGroup({ pid }: ChildProcess): Promise<void> {
 class Unread extends Error {}
 
 interface Limits {
-  input?: string;
+  input?: string | Buffer;
   most?: number;
   ms?: number;
 }
@@ -170,27 +230,64 @@ function run(dir: string, command: string[], limits: Limits = {}, vars: Vars = {
  * git on the agent's clone, as the engine runs it (SAFE, hardened): no hook, monitor or ssh command
  * its config names, and nothing fetched because an object is missing.
  */
-const git = (args: string[], limits?: Limits, dir = repo) =>
-  run(dir, [TOOLS.git, ...SAFE, ...args], limits, hardened({}));
+const git = (args: string[], limits?: Limits, dir = repo, vars: Vars = {}) =>
+  run(dir, [TOOLS.git, ...SAFE, ...args], limits, { ...hardened({}), ...vars });
+/** Its output, trimmed. */
+const said = async (...ran: Parameters<typeof git>) => (await git(...ran)).toString().trim();
 
-/** What the agent printed, its last CONVERSATION_BYTES. */
-class Conversation {
+/** The last bytes of a stream, `most` of them. */
+class Tail {
+  readonly #most: number;
   #chunks: Buffer[] = [];
   #size = 0;
-  /** Bytes ever added, so a save can tell whether there are more. */
-  total = 0;
+
+  constructor(most: number) {
+    this.#most = most;
+  }
 
   add(chunk: Buffer): void {
     this.#chunks.push(chunk);
     this.#size += chunk.length;
-    this.total += chunk.length;
-    while (this.#size - (this.#chunks[0]?.length ?? 0) >= CONVERSATION_BYTES) {
+    while (this.#size - (this.#chunks[0]?.length ?? 0) >= this.#most) {
       this.#size -= this.#chunks.shift()?.length ?? 0;
     }
   }
 
   text(): string {
-    return lastBytes(Buffer.concat(this.#chunks), CONVERSATION_BYTES);
+    return lastBytes(Buffer.concat(this.#chunks), this.#most);
+  }
+}
+
+/** The most kept of what the agent said on stderr. */
+const COMPLAINTS = 64 * 1024;
+
+/** What the agent printed, its last CONVERSATION_BYTES. */
+class Conversation {
+  #events = new Tail(CONVERSATION_BYTES);
+  #complaints = new Tail(COMPLAINTS);
+  /** Bytes ever added, so a save can tell whether there are more. */
+  total = 0;
+
+  add(from: "stdout" | "stderr", chunk: Buffer): void {
+    this.total += chunk.length;
+    (from === "stdout" ? this.#events : this.#complaints).add(chunk);
+  }
+
+  clear(): void {
+    this.#events = new Tail(CONVERSATION_BYTES);
+    this.#complaints = new Tail(COMPLAINTS);
+  }
+
+  /** What it printed on stdout alone: Claude Code's events. */
+  events(): string {
+    return this.#events.text();
+  }
+
+  /** All of it, what it said on stderr first and marked as in a local run's log: none of it is an event. */
+  text(): string {
+    const lines = this.#complaints.text().split("\n").filter(Boolean);
+    const complaints = lines.map((line) => `stderr: ${line}\n`).join("");
+    return lastBytes(Buffer.from(`${complaints}${this.events()}`), CONVERSATION_BYTES);
   }
 }
 
@@ -222,7 +319,7 @@ function costIn(conversation: string): number | null {
 /** The exit code of `asked` for something that isn't an ordinary file. */
 const NOT_A_FILE = 4;
 
-/** A file of the agent's PR, read as the agent, not through a link; null when there is none. */
+/** A file of the agent's, read as the agent, not through a link; null when there is none. */
 async function asked(path: string, most: number): Promise<string | null> {
   const read = `if [ -L "$1" ]; then exit ${NOT_A_FILE}; elif [ -f "$1" ]; then printf y; cat "$1"
     elif [ -e "$1" ]; then exit ${NOT_A_FILE}; fi`;
@@ -230,23 +327,54 @@ async function asked(path: string, most: number): Promise<string | null> {
   return got.length ? got.subarray(1).toString() : null;
 }
 
-type End = Partial<Pick<CloudResult, "finished" | "exit" | "problem">>;
+/** The file of the agent's conversation, zipped, in base64; null when there is none, or it is too long. */
+async function transcript(): Promise<string | null> {
+  const find = `for file in "$1"/.claude/projects/*/"$2".jsonl; do
+    if [ -f "$file" ] && [ ! -L "$file" ]; then cat "$file"; break; fi; done`;
+  const got = await run(home, [TOOLS.sh, "-c", find, "sh", home, session], { most: MOST_BYTES });
+  const zipped = await promisify(gzip)(got);
+  return got.length && zipped.length <= TRANSCRIPT_BYTES ? zipped.toString("base64") : null;
+}
+
+type End = Partial<Pick<CloudResult, "finished" | "exit" | "problem" | "outOfTime">>;
+
+/** This run, as its sealed file names it. */
+const identity = (request: string): RunIdentity => ({
+  run: Number(need("GITHUB_RUN_ID")),
+  attempt: Number(need("GITHUB_RUN_ATTEMPT")),
+  request,
+});
+
+/** Puts the sealed file in place. Renamed there, so it is always a whole one, however this process ends. */
+async function handBack(sealed: string, { attempt }: RunIdentity): Promise<void> {
+  if (ending) return; // the last save stands
+  const file = join(out, resultName(attempt));
+  await writeFile(`${file}.new`, sealed);
+  await rename(`${file}.new`, file);
+}
 
 /** The run's sealed file: what it holds so far, and how it is written. */
 class Work {
   readonly #request: CloudRequest;
-  readonly #from: { run: number; attempt: number; request: string };
+  readonly #from: RunIdentity;
   readonly conversation = new Conversation();
+  /** Whether it goes on with the conversation it was sent, once it is started. */
+  resumed = false;
   /** The commits last read whole: what a save that can't read them now falls back to. */
-  #commits: { tip: string; pack: string };
+  #commits: { tip: string; pack: string; rest: string };
+  /** The tree of what was uncommitted then, to tell a change. */
+  #tree = "";
+  /** The commit that index began from. */
+  #indexed = "";
+  /** The conversation's file as last read, and how much was printed then. */
+  #transcript: { text: string | null; printed: number } = { text: null, printed: -1 };
   #saved = "";
   #queue: Promise<void> = Promise.resolve();
 
   constructor(request: CloudRequest) {
     this.#request = request;
-    this.#commits = { tip: request.base, pack: "" };
-    const [run, attempt] = [Number(need("GITHUB_RUN_ID")), Number(need("GITHUB_RUN_ATTEMPT"))];
-    this.#from = { run, attempt, request: request.request_id };
+    this.#commits = { tip: request.base, pack: "", rest: request.base };
+    this.#from = identity(request.request_id);
   }
 
   /** Saves what there is now, after any save still going; skipped when nothing changed. */
@@ -266,16 +394,33 @@ class Work {
         return otherwise;
       });
     await or("its latest commits", this.#readCommits(), undefined);
+    const restProblem = await this.#readRest().then(
+      () => null,
+      (error) => (error as Unread).message,
+    );
     const files = prFiles(log);
     const title = await or("its PR's title", asked(files.title, PR_LIMITS.title), null);
     const body = await or("its PR's body", asked(files.body, PR_LIMITS.body), null);
+    const words = (what: string, path: string) => or(what, asked(path, PR_LIMITS.body), null);
+    const ticketProblem = await words("why its ticket can't be done", saidFiles(log).problem);
+    const drafts = await words("the other problems it listed", saidFiles(log).drafts);
+    const taste = await words("the questions it left", saidFiles(log).taste);
+    const looked = await words("what it found", lookFile(log));
+    const plan = await words("its plan", planFile(log));
+    // Nothing wrong with this one makes the run a failure: the engine says why none is kept.
+    const unread = "(it couldn't be read)";
+    const decisions = await asked(decisionsFile(log), DECISIONS_LIMIT).catch(() => unread);
     const problem = problems.join("; ") || null;
     const { base, branch } = this.#request;
     const rest = { finished: false, exit: null, ...end, problem, base, branch, title, body };
-    const state = JSON.stringify([rest, this.#commits.tip, printed]);
+    const said = { ticketProblem, drafts, taste, looked, plan, decisions };
+    const more = { restProblem, ...said, resumed: this.resumed };
+    const state = JSON.stringify([rest, more, this.#commits.tip, this.#commits.rest, printed]);
     if (state === this.#saved) return;
+    const own = await this.#readTranscript(printed);
     const agentSaysUsd = costIn(conversation);
-    await this.#write({ ...rest, ...this.#commits, conversation, agentSaysUsd });
+    const all = { ...rest, ...more, ...this.#commits, conversation, agentSaysUsd };
+    await this.#write({ ...all, transcript: own });
     this.#saved = state;
   }
 
@@ -287,31 +432,169 @@ class Work {
       const conversation = lastBytes(Buffer.from(result.conversation), most);
       sealed = seal(JSON.stringify({ ...result, conversation }), public_key, this.#from);
     }
-    // Renamed into place, so the file is always a whole one, however this process ends.
-    const file = join(out, resultName(this.#from.attempt));
-    await writeFile(`${file}.new`, sealed);
-    await rename(`${file}.new`, file);
+    await handBack(sealed, this.#from);
   }
 
   /** Reads the branch's commits into #commits, which stay as they were when it can't. */
   async #readCommits(): Promise<void> {
-    const { base, branch } = this.#request;
+    const { branch } = this.#request;
     const ref = `refs/heads/${branch}^{commit}`;
-    const tip = (await git(["rev-parse", "--verify", ref])).toString().trim();
+    const tip = await said(["rev-parse", "--verify", ref]);
     if (tip === this.#commits.tip) return;
-    const limits = { input: `${tip}\n^${base}\n`, most: PUSH_LIMITS.bytes };
+    this.#commits = { tip, pack: await this.#packed(tip), rest: tip };
+    this.#tree = "";
+  }
+
+  /** A pack of everything `commit` adds to the base, in base64. */
+  async #packed(commit: string): Promise<string> {
+    const { base } = this.#request;
+    const limits = { input: `${commit}\n^${base}\n`, most: PUSH_LIMITS.bytes };
     const pack = await git(["pack-objects", "--revs", "--stdout", "-q"], limits);
-    this.#commits = { tip, pack: tip === base ? "" : pack.toString("base64") };
+    return commit === base ? "" : pack.toString("base64");
+  }
+
+  /**
+   * Reads what the agent left uncommitted, as a commit on its last: with an index of its own, and
+   * without what the repo ignores and its packages. The engine saves it for the ticket's next try
+   * (saveWork in isolation.ts), past the same checks as any other work. A run that may change nothing leaves none.
+   */
+  async #readRest(): Promise<void> {
+    if (this.#request.look) return;
+    const { tip } = this.#commits;
+    const own = { ...SAVER, GIT_INDEX_FILE: join(temp, "rest.index") };
+    const g = (...args: string[]) => said(args, {}, repo, own);
+    if (this.#indexed !== tip) await g("read-tree", tip);
+    this.#indexed = tip;
+    await g("add", "-A", "--", ".", ":(exclude,glob)**/node_modules/**");
+    const tree = await g("write-tree");
+    if (tree === this.#tree) return;
+    const same = tree === (await g("rev-parse", `${tip}^{tree}`));
+    const rest = same ? tip : await g("commit-tree", tree, "-p", tip, "-m", "Unfinished work");
+    const pack = await this.#packed(rest).catch((error) => {
+      throw new Unread(`what it hadn't committed was left out: ${(error as Unread).message}`);
+    });
+    this.#commits = { tip, pack, rest };
+    this.#tree = tree;
+  }
+
+  /** The conversation's file, read again only once the agent has printed more. */
+  async #readTranscript(printed: number): Promise<string | null> {
+    if (printed !== this.#transcript.printed) {
+      const { text } = this.#transcript;
+      this.#transcript = { text: await transcript().catch(() => text), printed };
+    }
+    return this.#transcript.text;
+  }
+}
+
+/** What GitHub answers this job's own token at `url`. */
+const github = (url: string, accept: string) =>
+  fetch(url, {
+    headers: { accept, ...(token && { authorization: `Bearer ${token}` }) },
+    signal: AbortSignal.timeout(CLONE_MS),
+  });
+
+/**
+ * What the engine left on GitHub for this run (cloud-parcel.ts); null when this job can't open it, which
+ * it then hands back instead of any work.
+ */
+async function parcelOf(inputs: CloudInputs): Promise<Parcel | null> {
+  const url = `${need("CLOUD_JOB_PARCELS")}/${inputs.parcel}`;
+  const answer = await github(url, "application/vnd.github.raw+json");
+  const bytes = Buffer.from(await answer.arrayBuffer());
+  if (!answer.ok || bytes.length > PARCEL_BYTES) throw new Error("the parcel can't be had");
+  try {
+    return unpack(bytes, inputs, jobKey ?? "");
+  } catch (error) {
+    const from = identity(inputs.request_id);
+    const why = unopened(error instanceof OtherKey ? "key" : "words");
+    await handBack(seal(why, inputs.public_key, from), from);
+    return null;
+  }
+}
+
+/** How often GitHub is asked for the workflow's runs before the job gives up, and how far apart. */
+const [LOOKS, LOOK_MS] = [5, Number(env.CLOUD_JOB_LOOK_MS ?? 5000)];
+
+/**
+ * Whether an older run has this request too: the engine asked again, not knowing that GitHub had taken
+ * its first ask. That one does the work, so this one must not. Throws when GitHub can't say.
+ */
+async function isTwin(request: string): Promise<boolean> {
+  const url = env.CLOUD_JOB_RUNS;
+  if (!url) return false; // no engine asks for these runs
+  const own = Number(need("GITHUB_RUN_ID"));
+  for (let looks = 1; ; looks += 1) {
+    try {
+      const answer = await github(url, "application/vnd.github+json");
+      const { workflow_runs } = (await answer.json()) as {
+        workflow_runs: { id: number; display_title: string }[];
+      };
+      return workflow_runs.some((run) => run.display_title === runTitle(request) && run.id < own);
+    } catch (error) {
+      if (looks === LOOKS) throw error;
+      await new Promise((resolve) => setTimeout(resolve, LOOK_MS));
+    }
+  }
+}
+
+/** Writes `input` to a file in the agent's home, as the agent. */
+const write = (path: string, input: string, mode = "600") =>
+  run(home, [TOOLS.sh, "-c", 'cat > "$1" && chmod "$2" "$1"', "sh", path, mode], { input });
+
+/** Writes files, named by their paths, under a folder of the agent's (JSON of them on stdin). */
+const WRITE_ALL = `const { mkdirSync, readFileSync, writeFileSync } = require("node:fs");
+const { dirname, join } = require("node:path");
+for (const [path, text] of JSON.parse(readFileSync(0, "utf8"))) {
+  const to = join(process.argv[1], path);
+  mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
+  writeFileSync(to, text, { mode: 0o400 });
+}`;
+
+/** The clone's package.json; {} when it has none. */
+const packageJson = async () =>
+  JSON.parse((await asked(join(repo, "package.json"), 1024 * 1024)) ?? "{}") as {
+    packageManager?: string;
+    scripts?: Record<string, string>;
+  };
+
+/** What a run finds in its clone and beside it: the playbooks, and what the engine sent. */
+async function furnish({ conversation, saved }: Partial<Parcel>): Promise<void> {
+  const files = JSON.stringify(await readPlaybooks());
+  await run(home, [process.execPath, "-e", WRITE_ALL, playbooks], { input: files });
+  if (conversation) await write(earlier, conversation);
+  if (!saved) return;
+  const input = Buffer.from(saved.pack, "base64");
+  if (input.length) await git(["index-pack", "--stdin", "--strict"], { input, ms: CLONE_MS });
+  await git(["update-ref", `refs/tags/${SAVED_TAG}`, saved.commit]);
+}
+
+/**
+ * Installs the repo's packages as the Mac's engine does (preinstall in claude-adapter.ts), but as the
+ * agent. Answers what to tell it when they aren't there; "" when they are, or there are none.
+ */
+async function install(): Promise<string> {
+  try {
+    const lockfile = await asked(join(repo, "pnpm-lock.yaml"), 16 * 1024 * 1024);
+    if (lockfile === null || lockfileRefusal(lockfile)) return ""; // its brief says so
+    const vars = preinstallEnv(agentVars(), temp);
+    await run(repo, ["pnpm", ...INSTALL], { most: 16 * 1024 * 1024, ms: INSTALL_MS }, vars);
+    return "";
+  } catch (error) {
+    const why = (error as Unread).message;
+    return `\n## Packages\nInstalling the packages failed, so they aren't there: ${why}.\n`;
   }
 }
 
 /** The agent's own folders, the clone at the request's base, on its branch, and its program. */
 async function prepare({ base, branch }: CloudRequest, agent: string): Promise<string[]> {
-  const folders = [outbox(log), temp, ...RUN_TEMP_DIRS.map((name) => join(temp, name))];
+  const folders = [
+    outbox(log),
+    temp,
+    ...[...RUN_TEMP_DIRS, "bin", "npm"].map((name) => join(temp, name)),
+  ];
   const make = 'umask 077; mkdir "$@"';
   await run(home, [TOOLS.sh, "-c", make, "sh", ...folders, claudeTemp(session)]);
-  const write = (path: string, input: string) =>
-    run(home, [TOOLS.sh, "-c", 'cat > "$1"', "sh", path], { input });
   await write(join(temp, "npmrc"), "");
   // Who its commits are by: no one's own name, since this goes to a public machine.
   const identity = 'name = "iStack cloud worker"\n\temail = "cloud-worker@istack.invalid"';
@@ -319,6 +602,9 @@ async function prepare({ base, branch }: CloudRequest, agent: string): Promise<s
   // Anonymous: the repo is public, and the agent gets no login to it.
   await git(["clone", "--quiet", need("CLOUD_JOB_REPO"), repo], { ms: CLONE_MS }, home);
   await git(["switch", "--quiet", "-C", branch, base]);
+  await write(join(temp, "npm", "package.json"), "{}");
+  const pnpm = pnpmProgram(await packageJson(), join(temp, "npm"));
+  await write(join(temp, "bin", "pnpm"), pnpm, "755");
   if (!agent.endsWith(".ts")) return [agent];
   const program = join(home, "agent.ts"); // the checkout is out of the agent's reach
   await write(program, await readFile(agent, "utf8"));
@@ -333,8 +619,8 @@ let proxy: LoginProxy | undefined;
  * Stops everything the agent started, daemons that left its process group included, and its way to
  * the model, whose connections give this process back open files.
  */
-async function stopAgent(): Promise<void> {
-  proxy?.close();
+async function stopAgent(andProxy = true): Promise<void> {
+  if (andProxy) proxy?.close();
   if (user) await tool(TOOLS.sudo, "-n", TOOLS.pkill, "-KILL", "-u", user);
   else if (child) await killGroup(child);
 }
@@ -358,8 +644,8 @@ function agentVars(): Vars {
  * What the agent's sandbox refuses, as this machine can enforce it (linuxSandbox). The agent's
  * user looks at what is in its clone: this one may not see into its home.
  */
-async function sandboxHere(): Promise<Sandbox> {
-  const sandbox = sandboxFor(repo, temp, []);
+async function sandboxHere(readOnly: string[]): Promise<Sandbox> {
+  const sandbox = sandboxFor(repo, temp, [], readOnly);
   if (process.platform !== "linux") return sandbox;
   const look = 'for path; do if [ -e "$path" ]; then echo "$path"; fi; done';
   const there = await run(repo, [TOOLS.sh, "-c", look, "sh", ...sandbox.denyWrite]);
@@ -367,8 +653,84 @@ async function sandboxHere(): Promise<Sandbox> {
   return linuxSandbox(sandbox, repo, (path) => found.includes(String(path)));
 }
 
-/** Runs the agent to its end, saving as it goes. */
-async function work(request: CloudRequest, saved: Work, agent: string): Promise<void> {
+/** Whether Claude Code ended without a word of its own, and not for something outside it. */
+function neverSpoke(printed: string, exit: number | null): boolean {
+  const events = printed
+    .split("\n")
+    .map(parseEvent)
+    .filter((event) => event !== undefined);
+  const spoke = events.some(
+    ({ type, message }) => type === "assistant" && message?.id && message.model !== "<synthetic>",
+  );
+  const result = events.findLast((one) => one.type === "result");
+  return !spoke && (exit !== 0 || result?.is_error === true) && !apiFailure(result);
+}
+
+/** Starts the agent on `brief`; answers its exit code once nothing of it is left. */
+async function runAgent(command: string[], brief: string, saved: Work): Promise<number | null> {
+  const started = start(repo, command, agentVars());
+  child = started;
+  const closed = new Promise((resolve) => started.once("close", resolve));
+  const exited = new Promise<number | null>((resolve, reject) =>
+    started.once("error", reject).once("exit", resolve),
+  );
+  started.stdin?.on("error", () => {});
+  started.stdin?.end(brief);
+  for (const from of ["stdout", "stderr"] as const) {
+    started[from]?.on("data", (chunk: Buffer) => saved.conversation.add(from, chunk));
+  }
+  if (started.pid) console.log("The agent is running.");
+  const exit = await exited;
+  await stopAgent(false); // what it left running, which could hold its output open
+  await closed;
+  return exit;
+}
+
+/**
+ * Runs the agent to its end: on the conversation it was sent, when there is one, and afresh when Claude
+ * Code can't go on with that. What it printed until then is dropped: it may quote the conversation.
+ */
+async function runAll(
+  request: CloudRequest,
+  parcel: Partial<Parcel>,
+  program: string[],
+  saved: Work,
+): Promise<number | null> {
+  const look = request.look === "yes";
+  const { model, effort, usd } = request;
+  const scripts = scriptsOf(await packageJson());
+  const sandbox = await sandboxHere([playbooks, ...(look ? [repo] : [])]);
+  const command = (resume?: string) => {
+    const options = { playbooks, look, resume };
+    return [
+      ...program,
+      ...claudeArgs({ model, effort, session, log }, Number(usd), scripts, sandbox, options),
+    ];
+  };
+  const packages = await install();
+  saved.resumed = Boolean(parcel.conversation);
+  const exit = await runAgent(
+    command(saved.resumed ? earlier : undefined),
+    `${request.brief}${packages}`,
+    saved,
+  );
+  const { afresh } = parcel;
+  if (!saved.resumed || !afresh || !neverSpoke(saved.conversation.events(), exit)) return exit;
+  saved.resumed = false;
+  saved.conversation.clear();
+  await tidy();
+  session = randomUUID();
+  await run(home, [TOOLS.sh, "-c", 'umask 077; mkdir "$1"', "sh", claudeTemp(session)]);
+  return runAgent(command(), `${afresh}${packages}`, saved);
+}
+
+/** Runs the agent to its end, or to its time limit, saving as it goes. */
+async function work(
+  request: CloudRequest,
+  parcel: Partial<Parcel>,
+  saved: Work,
+  agent: string,
+): Promise<void> {
   let stopped = false;
   const stop = async () => {
     if (stopped) return;
@@ -379,6 +741,7 @@ async function work(request: CloudRequest, saved: Work, agent: string): Promise<
       () => "The work so far is saved.",
       () => "The last save stands.",
     );
+    await endAll(); // such as a clone still on its way
     console.log(`Stopped. ${kept}`);
     process.exit(130);
   };
@@ -386,30 +749,30 @@ async function work(request: CloudRequest, saved: Work, agent: string): Promise<
   for (const name of ["SIGINT", "SIGTERM"] as const) process.on(name, stop);
   const program = await prepare(request, agent);
   await saved.save(); // so even a run stopped at once leaves a file that says so
+  await furnish(parcel);
   proxy = login ? await loginProxy(login, env.CLOUD_JOB_API) : undefined;
-  const { model, effort } = request;
-  const sandbox = await sandboxHere();
-  const args = claudeArgs({ model, effort, session, log }, Number(request.usd), [], sandbox);
-  const started = start(repo, [...program, ...args], agentVars());
-  child = started;
-  const closed = new Promise((resolve) => started.once("close", resolve));
-  const exited = new Promise<number | null>((resolve, reject) =>
-    started.once("error", reject).once("exit", resolve),
-  );
-  started.stdin?.on("error", () => {});
-  started.stdin?.end(request.brief);
-  for (const stream of [started.stdout, started.stderr]) {
-    stream?.on("data", (chunk: Buffer) => saved.conversation.add(chunk));
-  }
-  if (started.pid) console.log("The agent is running.");
   const timer = setInterval(() => saved.save().catch(() => {}), saveMs);
-  const exit = await exited.finally(() => clearInterval(timer));
+  let late: () => void = () => {};
+  const outOfTime = new Promise<"late">((resolve) => {
+    late = () => resolve("late");
+  });
+  const limit = request.minutes && setTimeout(late, Number(request.minutes) * 60_000);
+  const end = await Promise.race([runAll(request, parcel, program, saved), outOfTime]).finally(
+    () => {
+      clearInterval(timer);
+      if (limit) clearTimeout(limit);
+    },
+  );
   if (stopped) return;
-  await stopAgent(); // what it left running, which could hold its output open
-  await closed;
+  await stopAgent();
   await tidy();
-  await saved.save({ finished: true, exit });
-  console.log("The agent ended. Its work is sealed.");
+  if (end === "late") await saved.save({ outOfTime: true });
+  else await saved.save({ finished: true, exit: end });
+  console.log(
+    end === "late"
+      ? "The agent ran out of time. Its work so far is sealed."
+      : "The agent ended. Its work is sealed.",
+  );
 }
 
 async function main(): Promise<number> {
@@ -419,15 +782,26 @@ async function main(): Promise<number> {
   }
   const [agent] = process.argv.slice(2);
   if (!agent) throw new Error("no agent given");
-  const request = requestIn(JSON.parse(await readFile(need("GITHUB_EVENT_PATH"), "utf8")));
-  if (!request) {
+  const asked = requestIn(JSON.parse(await readFile(need("GITHUB_EVENT_PATH"), "utf8")));
+  if (!asked) {
     console.log("No run was asked for.");
     return 0;
   }
+  if (await isTwin(asked.request_id)) {
+    console.log("An older run has the same request, so this one ends.");
+    return 0;
+  }
   await mkdir(out, { recursive: true, mode: 0o700 });
+  const sent: (Partial<Parcel> & Pick<Parcel, "request">) | null =
+    "parcel" in asked ? await parcelOf(asked) : { request: asked };
+  if (!sent) {
+    console.log("The job can't open what it was sent, so it started no agent.");
+    return 1;
+  }
+  const { request, ...parcel } = sent;
   const saved = new Work(request);
   try {
-    await work(request, saved, agent);
+    await work(request, parcel, saved, agent);
     return 0;
   } catch {
     await stopAgent();

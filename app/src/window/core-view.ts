@@ -14,7 +14,7 @@ import { effortOptions, resultsView, settingsView } from "./core-panels.ts";
 import { planSection } from "./core-plan.ts";
 import { hasNews, reportPanelView } from "./core-report-view.ts";
 import { results, seeView } from "./core-see.ts";
-import { buttons, reasonOf, stand } from "./core-stand.ts";
+import { buttons, placeOf, placeSaid, reasonOf, stand } from "./core-stand.ts";
 import { idOf, isFinished, type ProofRead, proofOf, type State } from "./core-state.ts";
 import { agentsOn, atWork } from "./core-tags.ts";
 import { tasteSection } from "./core-taste.ts";
@@ -67,7 +67,8 @@ function groups(state: State, now: number): Group[] {
       .map((one): Card => {
         const { line, tag, tone } = stand(one, state, now);
         const names = { id: idOf(one), number: `#${one.number}`, title: one.title };
-        return { ...names, selected: one === on, line, tag, tone, agent: atWork(one) };
+        const at = { place: placeOf(one), agent: atWork(one) };
+        return { ...names, selected: one === on, line, tag, tone, ...at };
       });
     const count = category === "shipped" ? (state.board?.shipped ?? 0) : cards.length;
     return { category, label: LABELS[category], count, cards };
@@ -137,7 +138,8 @@ function ticketView(ticket: BoardTicket, state: State, now: number): TicketView 
     see: seeView(ticket, state),
     ...{ because, calm, latest, note, model: modelLine(ticket), why: why(ticket, state) },
     decisions: decisionsOf(ticket),
-    ...{ spent, hasLog, actions: buttons(said), busy: state.busy.has(idOf(ticket)) },
+    ...{ spent, place: placeSaid(ticket), hasLog, actions: buttons(said) },
+    busy: state.busy.has(idOf(ticket)),
   };
 }
 

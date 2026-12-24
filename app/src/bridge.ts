@@ -10,6 +10,7 @@ import type {
   CallAnswer,
   CallsView,
   CatchUpAnswer,
+  CloudSetting,
   DailyLimitSetting,
   Effort,
   EvidencePage,
@@ -51,6 +52,8 @@ export interface IstackBridge extends AlfredBridge {
   setNames(names: string[]): Promise<NamesSetting>;
   getAutoMerge(): Promise<AutoMergeSetting>;
   setAutoMerge(on: Voice): Promise<AutoMergeSetting>;
+  getCloud(): Promise<CloudSetting>;
+  setCloud(on: Voice): Promise<CloudSetting>;
   /** The board has the setting itself. */
   setDailyLimit(on: Voice): Promise<DailyLimitSetting>;
   /** The last report of what the user missed. */
@@ -133,6 +136,8 @@ export type Channel =
   | "names:set"
   | "auto-merge:get"
   | "auto-merge:set"
+  | "cloud:get"
+  | "cloud:set"
   | "daily-limit:set"
   | "catch-up:get"
   | "catch-up:make"

@@ -74,6 +74,7 @@ function drawBody(ticket: TicketView, act: Act): Child[] {
       h("h1", { "data-testid": IDS.ticketTitle }, title),
     ),
     drawCooks(ticket),
+    drawPlace(ticket),
     because !== null &&
       h(
         "div",
@@ -114,6 +115,10 @@ function drawCooks({ agents }: TicketView): Child {
     ),
   );
 }
+
+/** Where its run is. */
+const drawPlace = ({ place }: TicketView): Child =>
+  place && h("p", { key: "place", class: "k-cooks", "data-testid": IDS.place }, place);
 
 function drawDone({ id, text, check, proof, results }: DoneRow): VNode {
   const state = proof?.state ?? "none";

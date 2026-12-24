@@ -184,6 +184,8 @@ export function pickTaste(
 interface Ended {
   built: boolean;
   why: string | null;
+  /** Whether the same run, started again, would go no better. */
+  stops: boolean;
   input: RoutingInput;
   now: Date;
 }
@@ -195,10 +197,10 @@ interface Ended {
 export function afterTaste(
   store: TicketStore,
   ticket: RoutedTicket,
-  { built, why, input, now }: Ended,
+  { built, why, stops, input, now }: Ended,
 ): void {
   const { repo, number } = ticket;
-  if (!built && goesOn(store, ticket, input, now)) return;
+  if (!built && !stops && goesOn(store, ticket, input, now)) return;
   if (built) store.madeTastes(ticket);
   else store.missTastes(ticket, why);
   const last = store.attempts(repo, number).at(-1);

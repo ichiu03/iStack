@@ -102,6 +102,8 @@ export type TicketAction =
   | "change"
   | "reviewAgain"
   | "openPr"
+  /** Opens the list of the repository's runs on GitHub. */
+  | "openRuns"
   /** Opens its pull request's own version on sample data, and closes it. */
   | "tryIt"
   | "closeTry";
@@ -223,6 +225,8 @@ export interface Card {
   tone: "normal" | "problem" | "live";
   /** The name of the agent at work on it now; null while nobody is, and for an unnamed one. */
   agent: string | null;
+  /** Where its run is, or was: on GitHub's machines or here; left out for a ticket without one. */
+  place?: "Cloud" | "Mac";
 }
 
 export interface TicketView {
@@ -262,6 +266,8 @@ export interface TicketView {
   latest: string | null;
   /** While it works: "4 min, $0.80 so far". */
   spent?: string | null;
+  /** Where its run is, or was, in a sentence. */
+  place?: string | null;
   /** Its last run is over but has a log to read: `openLog` stands beside `because`. */
   hasLog?: boolean;
   /** Once a run has ended: the button for its decision log (`openDecisions`), or that there is none. */
@@ -613,6 +619,8 @@ export const IDS = {
   card: "card",
   /** On a card whose ticket an agent is at work on: `agent`, its name alone. */
   cardAgent: "card-agent",
+  /** On a card whose ticket has a run: `place`. */
+  cardPlace: "card-place",
   /** The selected ticket: an <article> with `data-ticket` and `data-category`. */
   ticket: "ticket",
   ticketTitle: "ticket-title",
@@ -663,6 +671,7 @@ export const IDS = {
   latest: "ticket-latest",
   /** Beside `latest`: the time and money so far. */
   spent: "ticket-spent",
+  place: "ticket-place",
   openLog: "open-log",
   openDecisions: "open-decisions",
   noDecisions: "no-decisions",

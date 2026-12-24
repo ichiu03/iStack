@@ -4,6 +4,7 @@ import type {
   AgainView,
   BoardRun,
   BoardTicket,
+  CloudRunView,
   LastLookView,
   LastTry,
   ReviewsState,
@@ -35,6 +36,7 @@ const BUTTONS: Record<TicketAction, Pick<ActionButton, "label" | "key">> = {
   change: { label: "Say what to change", key: null },
   reviewAgain: { label: "Review again", key: null },
   openPr: { label: "Open pull request", key: null },
+  openRuns: { label: "See on GitHub", key: null },
   tryIt: { label: "Try it", key: null },
   closeTry: { label: "Close the sample app", key: null },
 };
@@ -55,6 +57,10 @@ const said = (line: string, more: Partial<Said> = {}): Said => ({
 
 const openPr = ({ pr }: BoardTicket): TicketAction[] => (pr ? ["openPr"] : []);
 
+/** GitHub may still be running its last run, which the user stopped: they can look, and stop it there. */
+const openRuns = ({ last_try: last }: BoardTicket): TicketAction[] =>
+  last?.cloud?.state === "unlisted" ? ["openRuns"] : [];
+
 const TIMES = ["Didn't finish", "Failed once", "Failed twice"];
 
 /** The mark of a ticket whose last run opened no pull request. */
@@ -68,8 +74,13 @@ function triedMark({ outcome, failures, saved }: LastTry): string {
 
 const dollars = (usd: number) => `$${usd.toFixed(2)}`;
 
+/** What a run in the cloud counts for: its whole budget, since only its own agent says what it used. */
+const counted = (usd: number, { about_usd: about }: CloudRunView) =>
+  `counts as ${dollars(usd)}, its whole budget${about === null ? "" : ` (by its own word, about ${dollars(about)})`}`;
+
 /** Why the last run ended, and what it cost. */
-const tried = ({ why, usd }: LastTry) => `${why} It cost ${dollars(usd)}.`;
+const tried = ({ why, usd, cloud }: LastTry) =>
+  `${why} It ${cloud && usd > 0 ? counted(usd, cloud) : `cost ${dollars(usd)}`}.`;
 
 /** Who is on the ticket's next try, by whether the run remembers the ones before. */
 const WHO = {
@@ -116,8 +127,8 @@ const pickWaits = ({ yes_again: why, pr }: BoardTicket): Said =>
 function waiting(ticket: BoardTicket): Said {
   const { last_try: last } = ticket;
   const line = modelLine(ticket) ?? "Needs your yes";
-  const actions: TicketAction[] = ["approve", "sendBack"];
   if (queued(ticket)) return pickWaits(ticket);
+  const actions: TicketAction[] = ["approve", "sendBack", ...openRuns(ticket)];
   const held = newYes(ticket);
   const ended = last && lastEnded(last);
   const why = [ended?.because, held].filter(Boolean).join(" ") || null;
@@ -149,7 +160,7 @@ function sentBack(ticket: BoardTicket, state: State, now: number): Said {
     ...{ tag: "Sent back", note: undo ? "Sent back." : null },
     because: undo ? SENT_BACK : `${SENT_BACK} Put it back, or say what to change.`,
     calm: true,
-    actions: [undo ? "undo" : "tryAgain", "change", ...openPr(ticket)],
+    actions: [undo ? "undo" : "tryAgain", "change", ...openPr(ticket), ...openRuns(ticket)],
     ...(!undo && { mainLabel: "Put it back" }),
   });
 }
@@ -196,7 +207,10 @@ function stopped(ticket: BoardTicket, state: State, now: number): Said {
   return said(mark, {
     ...{ tag: mark, tone: "problem", note: undo ? "Sent back." : null },
     because: whyStopped(ticket, state),
-    actions: [...(undo ? (["undo"] as const) : wayOn(ticket)), ...review, ...openPr(ticket)],
+    actions: [
+      ...(undo ? (["undo"] as const) : wayOn(ticket)),
+      ...[...review, ...openPr(ticket), ...openRuns(ticket)],
+    ],
     hasLog: last !== undefined,
   });
 }
@@ -253,8 +267,30 @@ const INTERNAL = /^(?:stderr:|snapshot:|stdin:|can't (?:count this message|price
 const CLOSING =
   /^(?:couldn't (?:open its PR|(?:push to|check its|update) PR #\d+|remove its clone)\b|its PR #\d+ holds |PR #\d+ .*so nothing was pushed$|(?:opened its|pushed its fixes to) PR\b|killed \d+ process|stopping: (?:you stopped it|past its|the engine)|ended(?:: \w+(?: \(|$)| elsewhere$)|it says the ticket has a problem$|it handed in its plan$|it committed changes too\b|it listed \d+ other problems?\b|(?:saved|couldn't save all) its work: |kept its conversation for |couldn't keep its conversation: |\(that was all it said\)$|ledger: \$|no ledger row: )/;
 
+/** Where a run in the cloud is. Nothing it says is heard before it ends. */
+const IN_CLOUD: Record<CloudRunView["state"], string> = {
+  waiting: "Waiting for GitHub",
+  running: "Running on GitHub",
+  finished: "Finished, handing in its work",
+  unlisted: "GitHub may still be running it",
+};
+/** The same once the user stopped it: GitHub is asked until it has. */
+const STOPPING = "Stopping: iStack keeps asking GitHub to end it";
+
+/** Where the ticket's run is, or was; undefined for a ticket without one on the board. */
+export const placeOf = ({ run }: BoardTicket): Card["place"] =>
+  run ? (run.cloud ? "Cloud" : "Mac") : undefined;
+
+/** The same as a sentence, and why it isn't in the cloud when it was to be. */
+export function placeSaid({ run, not_cloud: why }: BoardTicket): string | null {
+  if (why) return `On this Mac, because ${why.replace(/\.$/, "")}.`;
+  if (!run) return null;
+  return run.cloud ? "In the cloud, on GitHub's machines" : "On this Mac";
+}
+
 /** The last thing the worker's log says, without its time; a tool call given JSON is only named. */
 function latestLine(state: State, run: BoardRun | null): string {
+  if (run?.cloud) return run.cloud.stopping ? STOPPING : IN_CLOUD[run.cloud.state];
   const lines = (run?.log_tail ?? [])
     .map((one) => one.replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z?\s+/, ""))
     .filter((one) => one.trim() && !OPENING.test(one));
@@ -270,6 +306,7 @@ function spentSoFar(run: BoardRun | null, now: number): string | null {
   const minutes = Math.floor((now - Date.parse(run?.attempt.started_at ?? "")) / 60_000);
   if (!run || Number.isNaN(minutes)) return null;
   const time = minutes < 1 ? "Under a minute" : `${minutes} min`;
+  if (run.cloud) return `${time}, ${counted(run.attempt.usd, run.cloud)}`;
   return `${time}, ${dollars(run.attempt.usd)} so far`;
 }
 
@@ -278,6 +315,7 @@ const QUIET = 10;
 
 /** That nothing was heard from a run for a while; null when it was. Nothing is stopped for it. */
 function quiet(run: BoardRun | null, now: number): string | null {
+  if (run?.cloud) return null; // it never says a word before it ends
   const minutes = Math.floor((now - Date.parse(run?.last_word ?? "")) / 60_000);
   return minutes >= QUIET ? `No word from it for ${minutes} minutes` : null;
 }
@@ -298,7 +336,7 @@ function running(ticket: BoardTicket, state: State, now: number): Said {
     ...(planning(ticket) && { tag: "Planning", because: planningWords(ticket), calm: true }),
     ...(queued(ticket) && { tag: "Your pick", because: TO_PICK, calm: true }),
     ...goesOn(ticket),
-    actions: ["stop"],
+    actions: run?.cloud?.stopping ? [] : ["stop"], // it is pressed
     ...(stopping && { mainLabel: "Stopping…" }),
   });
 }

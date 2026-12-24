@@ -204,7 +204,12 @@ const words = (card: Card): VNode[] => [
     h("b", { class: "arc-number" }, card.number),
     ` ${card.title}`,
   ),
-  h("span", { class: "arc-card-line" }, card.line),
+  h(
+    "span",
+    { class: "arc-card-line" },
+    card.place && h("b", { class: "arc-place", "data-testid": IDS.cardPlace }, card.place),
+    card.line,
+  ),
 ];
 
 const SHELVES = 3;
@@ -346,6 +351,7 @@ function heading(ticket: TicketView, act: Act): VNode {
           h("b", { class: working ? "arc-name arc-busy" : "arc-name" }, name),
         ),
       ),
+      ticket.place && h("span", { key: "place", "data-testid": IDS.place }, ticket.place),
     ),
     h("h2", { class: titleSize(ticket.title), "data-testid": IDS.ticketTitle }, ticket.title),
   );
