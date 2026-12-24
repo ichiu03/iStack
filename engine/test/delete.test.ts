@@ -3,7 +3,7 @@
 // Electron takes for a folder. That last one runs under the real Electron, as the packaged engine does.
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import {
   copyFile,
   mkdir,
@@ -59,13 +59,44 @@ describe("a delete that can't finish", () => {
     const unlock = lock(join(copy, "src"));
     const deleted = remove(copy, place());
     await expect(deleted).rejects.toThrow(
-      /^couldn't delete .*issue-7-1: issue-7-1\.gone-[\w-]+\/src\/a\.ts: .*(?:not permitted|denied)$/,
+      /^couldn't delete .*issue-7-1: issue-7-1\.gone-[\w-]+\/src(?:\/a\.ts)?: .*(?:not permitted|denied)$/,
     );
     const [left = "", ...more] = await readdir(own);
     unlock(join(own, left, "src"));
     expect([GONE.exec(left)?.[1], more]).toEqual(["issue-7-1", []]);
     await remove(join(own, left), place());
     expect(await readdir(own)).toEqual([]);
+  });
+});
+
+describe("a folder that its owner has no right to change", () => {
+  /** Deletes a copy with folders of these rights; as root without what lets it pass over them. */
+  const deleted = (parent: string, name: string) => {
+    const child = join(import.meta.dirname, "../src/conductor/delete-child.ts");
+    const run = [process.execPath, child, parent, name];
+    const limits = ["--bounding-set", "-dac_override,-dac_read_search"];
+    const [file = "", ...args] = process.getuid?.() === 0 ? ["setpriv", ...limits, ...run] : run;
+    execFileSync(file, args, { stdio: "pipe" });
+  };
+
+  it("goes all the same, and its rights are the only ones that change", async () => {
+    const copy = await copyAt(join(own, "issue-7-1"));
+    for (const [name, mode] of [
+      ["no-write", 0o500],
+      ["only-read", 0o400],
+      ["only-enter", 0o100],
+    ] as const) {
+      const at = await copyAt(join(copy, name));
+      chmodSync(join(at, "src"), mode);
+      chmodSync(at, mode);
+    }
+    await symlink(theirs, join(copy, "link"));
+    chmodSync(theirs, 0o500);
+    chmodSync(copy, 0o500);
+    deleted(own, "issue-7-1");
+    expect(existsSync(copy)).toBe(false);
+    expect([statSync(theirs).mode & 0o777, await mine()]).toEqual([0o500, "mine"]);
+    chmodSync(theirs, 0o700);
   });
 });
 

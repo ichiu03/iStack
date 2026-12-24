@@ -418,7 +418,7 @@ const NO_ISSUE: Partial<Record<GithubStatus, string>> = {
 };
 
 const STANDS: Record<TicketState, (ticket: BoardTicket, state: State, now: number) => Said> = {
-  // Only on the board for what it asks about its work, once its issue is no longer open work.
+  // Only on the board for what is left of it on this Mac, once its issue is no longer open work.
   new: ({ github }) => said(NO_ISSUE[github] ?? "New"),
   awaiting_approval: waiting,
   needs_user: stopped,

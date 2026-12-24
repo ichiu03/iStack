@@ -67,8 +67,7 @@ export async function runWorld(): Promise<RunWorld> {
   const checkout = join(dir, "checkout");
   const origin = join(dir, "origin.git");
   const bin = join(dir, "bin");
-  await mkdir(checkout);
-  await mkdir(bin);
+  for (const one of [checkout, bin, join(dir, "temp"), join(dir, "claude-temp")]) await mkdir(one);
   await writeFile(join(checkout, "AGENTS.md"), "# AGENTS.md\nRun the tests before you push.\n");
   // `engine` and `start` are scripts a worker never gets (workerScripts).
   const scripts = { test: "vitest run", lint: "biome check", engine: "node main", start: "app" };
@@ -132,6 +131,9 @@ export const engineEnv = (w: RunWorld, port: number): Record<string, string> =>
     ISTACK_LEDGER: join(w.dir, "ledger.jsonl"),
     ISTACK_DB: join(w.dir, "conductor.db"),
     ISTACK_REMOTE_URL: w.origin,
+    // It cleans up after dead runs there: never in this machine's own.
+    TMPDIR: join(w.dir, "temp"),
+    ISTACK_CLAUDE_TEMP: join(w.dir, "claude-temp"),
   }) as Record<string, string>;
 
 /** The login the fake gh is signed in as (`gh api user`): not the repo's owner. */

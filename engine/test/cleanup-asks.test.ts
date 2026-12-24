@@ -14,6 +14,7 @@ import { REGISTRY } from "../../test-support/worker-fake.ts";
 import type { BoardTicket } from "../src/api.ts";
 import { catchUp } from "../src/conductor/catch-up.ts";
 import { CLOSED_MS, Cleanups } from "../src/conductor/cleanup.ts";
+import { readPage } from "../src/conductor/page.ts";
 
 const RUNS = { timeout: 60_000 };
 let w: CleanupWorld;
@@ -75,15 +76,44 @@ describe("a ticket that asks about its work", RUNS, () => {
   });
 });
 
+const source = () => ({
+  ...{ repo: KEY.repo, storeFile: x.file("conductor.db"), registryFile: REGISTRY },
+  ...{ settingsFile: x.file("settings"), gh: x.runner.deps.gh, now: () => new Date() },
+});
+
+describe("what waits for the user on the page", RUNS, () => {
+  /** What the page and the report say waits; they agree. */
+  const waits = async () => {
+    const { waiting, tickets } = await readPage(source());
+    const said = waiting.map(({ number, for: what }) => [number, what]);
+    const now = await catchUp(source(), "requested");
+    expect(now.waiting.map((one) => [one.number, one.for])).toEqual(said);
+    return [said, tickets.map(({ number }) => number)];
+  };
+
+  it("has the question once, whatever its ticket is doing", async () => {
+    await x.run(REFUSED);
+    await onGithub(CLOSED);
+    expect(await waits()).toEqual([[[7, "copy"]], [7]]);
+    const states = ["approved", "running", "in_review", "merged"] as const;
+    for (const state of ["awaiting_approval", ...states] as const) {
+      x.read((store) => store.setState(KEY.repo, 7, state, new Date()));
+      const what = state === "awaiting_approval" ? "yes" : "copy";
+      expect(await waits()).toEqual([[[7, what]], [7]]);
+    }
+  });
+
+  it("has no more of one that is given up, which iStack then deletes", async () => {
+    await x.run(REFUSED);
+    await onGithub(CLOSED);
+    w.answer("delete");
+    expect(await waits()).toEqual([[], [7]]);
+    expect(await shown()).toMatchObject({ category: "working", state: "new" });
+  });
+});
+
 describe("the report of what the user missed", RUNS, () => {
-  const report = () =>
-    catchUp(
-      {
-        ...{ repo: KEY.repo, storeFile: x.file("conductor.db"), registryFile: REGISTRY },
-        ...{ settingsFile: x.file("settings"), gh: x.runner.deps.gh, now: () => new Date() },
-      },
-      "requested",
-    );
+  const report = () => catchUp(source(), "requested");
 
   it("says that the question waits, also once its ticket is closed or merged", async () => {
     await x.run(REFUSED);

@@ -60,6 +60,15 @@ function closed(ago = CLOSED_MS) {
   Object.assign(x.github.issue, { state: "CLOSED", closedAt });
   setGithub("closed");
 }
+/** In a copy, packages of its own that can't be deleted: nothing the user is asked about. */
+const STUCK = "node_modules/stuck";
+async function stuck() {
+  const at = join(w.copyOf(), STUCK);
+  await mkdir(at, { recursive: true });
+  await writeFile(join(at, "index.js"), "x\n");
+  return lock(at);
+}
+
 describe("a ticket whose PR has merged", RUNS, () => {
   it("leaves nothing on this Mac, whatever a stopped engine left half done", async () => {
     await w.twoRuns();
@@ -92,6 +101,20 @@ describe("a ticket whose PR has merged", RUNS, () => {
     expect(w.left().length).toBeGreaterThan(before.length + 4);
     await look();
     expect(w.left()).toEqual(before);
+  });
+
+  it("leaves no Claude Code temp folder where the folder those are in is a link, as /tmp is on a Mac", async () => {
+    const [real, link] = [x.file("private-tmp"), x.file("tmp")];
+    await mkdir(real);
+    await symlink(real, link);
+    vi.stubEnv("ISTACK_CLAUDE_TEMP", link);
+    await w.twoRuns();
+    await w.leaveMore();
+    await mkdir(join(real, "ist-01234567"));
+    expect(readdirSync(real)).toHaveLength(2);
+    w.merged();
+    await look();
+    expect([w.left(), readdirSync(real)]).toEqual([[], ["ist-01234567"]]);
   });
 
   it("takes nothing of another ticket's, or of the user's, with it", async () => {
@@ -375,11 +398,11 @@ describe("a copy that holds something nowhere else", RUNS, () => {
   it("that couldn't be deleted is tried again as soon as the user answers of another", async () => {
     expect((await x.run(REFUSED)).outcome).toBe("failed");
     w.answer("delete");
-    const unlock = lock(join(w.copyOf(), ".git"));
+    const unlock = await stuck();
     await look();
     expect(failure()).toMatch(/issue-7-1/);
     const [half = ""] = readdirSync(dirname(w.copyOf())).filter((name) => /\.gone-/.test(name));
-    unlock(join(dirname(w.copyOf()), half, ".git"));
+    unlock(join(dirname(w.copyOf()), half, STUCK));
     await look();
     expect(readdirSync(dirname(w.copyOf()))).toContain(half); // not before the hour is over
     w.answer("delete", 2);
@@ -432,10 +455,10 @@ describe("a copy that holds something nowhere else", RUNS, () => {
     await x.run(REFUSED);
     w.answer("delete");
     merged7();
-    const unlock = lock(join(w.copyOf(), ".git"));
+    const unlock = await stuck();
     await look();
     const [gone = ""] = readdirSync(dirname(w.copyOf())).filter((name) => /\.gone-/.test(name));
-    unlock(join(dirname(w.copyOf()), gone, ".git"));
+    unlock(join(dirname(w.copyOf()), gone, STUCK));
     expect(failure()).toMatch(/^couldn't delete .*issue-7-1/);
     expect(existsSync(w.logOf())).toBe(false);
   });
@@ -515,22 +538,23 @@ describe("a delete that fails", RUNS, () => {
     await w.twoRuns();
     await w.leaveMore();
     w.merged();
-    const stuck = w.logOf().replace(/log$/, "tmp");
-    const unlock = lock(stuck);
+    const logs = dirname(w.logOf());
+    const halves = () => readdirSync(logs).filter((name) => /^issue-7-1\.tmp\.gone-/.test(name));
+    const unlock = lock(w.logOf().replace(/log$/, "tmp/pnpm"));
     try {
       await look();
-      expect(existsSync(stuck)).toBe(true);
+      expect(halves()).toHaveLength(1);
       expect(w.refs()).toEqual([]);
       expect(existsSync(w.logOf(2))).toBe(false);
       expect(failure()).toMatch(/^couldn't delete .*issue-7-1\.tmp: /);
     } finally {
-      unlock();
+      unlock(join(logs, halves()[0] ?? "", "pnpm"));
     }
     await look();
-    expect(existsSync(stuck)).toBe(true); // not yet
+    expect(halves()).toHaveLength(1); // not yet
     vi.spyOn(x.runner, "now").mockReturnValue(new Date(Date.now() + 61 * 60_000));
     await look();
-    expect([existsSync(stuck), failure()]).toEqual([false, undefined]);
+    expect([halves(), failure()]).toEqual([[], undefined]);
   });
 });
 

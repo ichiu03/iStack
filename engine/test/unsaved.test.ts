@@ -166,6 +166,101 @@ describe("a copy", HEAVY, () => {
     expect(await look()).toBeNull();
   });
 
+  it("holds what is in a submodule's folder, which git says nothing of", async () => {
+    const commit = git("rev-parse", "HEAD");
+    for (const path of ["lib/one", "two"])
+      git("update-index", "--add", "--cacheinfo", `160000,${commit},${path}`);
+    git("commit", "-qm", "Two submodules");
+    await push();
+    for (const path of ["lib/one", "two"])
+      await mkdir(join(run.clone.dir, path), { recursive: true });
+    expect(await look()).toBeNull(); // empty, as a clone makes them
+    await put("lib/one/work.md");
+    expect(await look()).toBe("1 other repository (lib/one)");
+    const before = await print();
+    await put("lib/one/work.md", "more\n");
+    expect(await print()).not.toBe(before);
+    git("init", "-q", "two");
+    expect(await look()).toBe("2 other repositories (lib/one, two)");
+  });
+
+  it("holds the changes an unfinished rebase or merge set aside, and is asked about for itself", async () => {
+    await commitFiles(run.clone.dir, [["a.md", "a\n"]]);
+    await push();
+    const beside = join(run.dir, "beside");
+    git("worktree", "add", "-q", "--detach", beside);
+    for (const [dir, stashes] of [
+      [run.clone.dir, "1 stash"],
+      [beside, "2 stashes"],
+    ] as const) {
+      await writeFile(join(dir, "a.md"), `changed in ${stashes}\n`);
+      const stops = 'sequence.editor=f() { echo break >"$1"; }; f';
+      gitIn(dir, "-c", stops, "rebase", "-q", "-i", "--autostash", "HEAD~1");
+      expect(gitIn(dir, "status", "--porcelain")).toBe("");
+      expect(await look()).toBe(`${stashes} and an unfinished rebase`);
+    }
+    git("rebase", "--abort");
+    gitIn(beside, "rebase", "--abort");
+    for (const dir of [run.clone.dir, beside]) gitIn(dir, "checkout", "-q", "a.md");
+    git("reflog", "expire", "--expire=now", "--all");
+    expect(await look()).toBeNull();
+  });
+
+  it("is asked about while a merge, a revert or a cherry-pick in it isn't finished", async () => {
+    const tip = git("rev-parse", "HEAD");
+    for (const [name, what] of [
+      ["MERGE_HEAD", "merge"],
+      ["CHERRY_PICK_HEAD", "cherry-pick"],
+      ["REVERT_HEAD", "revert"],
+    ] as const) {
+      await put(`.git/${name}`, `${tip}\n`);
+      expect(await look()).toBe(`an unfinished ${what}`);
+      await rm(join(run.clone.dir, ".git", name));
+    }
+    await put("AGENTS.md", "changed\n");
+    await put(".git/MERGE_AUTOSTASH", `${git("stash", "create")}\n`);
+    git("checkout", "-q", "AGENTS.md");
+    await put(".git/MERGE_HEAD", `${tip}\n`);
+    expect(await look()).toBe("1 stash and an unfinished merge");
+    // The commit one began from may be named by nothing else.
+    await rm(join(run.clone.dir, ".git/MERGE_AUTOSTASH"));
+    await rm(join(run.clone.dir, ".git/MERGE_HEAD"));
+    const lost = await commitFiles(run.clone.dir, [["a.md", "a\n"]]);
+    git("reset", "-q", "--hard", "HEAD~1");
+    git("reflog", "expire", "--expire=now", "--all");
+    await put(".git/ORIG_HEAD", `${lost}\n`);
+    expect(await look()).toBe("1 commit");
+  });
+
+  it("of an agent that worked on another machine holds none of its own files as changed", async () => {
+    await writeFile(join(run.clone.dir, "gone.md"), "x\n");
+    git("add", "gone.md");
+    git("commit", "-qm", "One more");
+    await push();
+    // As the engine takes in what came back: the branch moves on, and the files stay.
+    const blob = git("hash-object", "-w", "AGENTS.md");
+    git("update-index", "--cacheinfo", `100644,${blob},gone.md`);
+    const tree = git("write-tree");
+    git("update-index", "--cacheinfo", `100644,${git("hash-object", "gone.md")},gone.md`);
+    const there = git("commit-tree", tree, "-p", "HEAD", "-m", "Work done there");
+    git("update-ref", `refs/heads/${run.attempt.branch}`, there);
+    const away = async () => {
+      const check = { places: places(), attempt: run.attempt, env: process.env, prs: [PR] };
+      return (await unsavedIn({ ...check, saved: false, elsewhere: true }))?.what ?? null;
+    };
+    expect(await look()).toBe("1 commit and 1 changed or new file (gone.md)");
+    expect(await away()).toBe("1 commit");
+    onGithub(there, `refs/pull/${PR}/head`);
+    expect(await away()).toBeNull();
+    await put("gone.md", "by hand\n");
+    await put("mine.md");
+    expect(await away()).toBe("2 changed or new files (gone.md, mine.md)");
+    // Put in the index by hand, it may be in no file any more.
+    git("add", "mine.md");
+    await rm(join(run.clone.dir, "mine.md"));
+    expect(await away()).toMatch(/mine\.md/);
+  });
+
   it("has another print as soon as anything it holds is another, in the same words", async () => {
     await commitFiles(run.clone.dir, [["a.md", "a\n"]]);
     await put("a.md", "one\n");
@@ -318,5 +413,24 @@ describe("what is at a new run's path", HEAVY, () => {
     await rename(run.origin, `${run.origin}.away`);
     expect(await room()).toMatch(/holds what iStack couldn't check/);
     expect(await names()).toHaveLength(1);
+  });
+
+  it("stays where it is while iStack can't tell, for a run that is taken over and tried again", async () => {
+    await rename(run.origin, `${run.origin}.away`);
+    const { attempt } = run;
+    const again = () =>
+      makeRoom({ ...places(), workDir: join(run.dir, "work") }, attempt, process.env, true);
+    await expect(again()).rejects.toThrow();
+    expect(await names()).toEqual(["run"]);
+    await rename(`${run.origin}.away`, run.origin);
+    expect([await again(), await names()]).toEqual([null, []]);
+  });
+
+  it("goes when the engine that made it was killed before it was whole, and that run is taken over", async () => {
+    await rm(join(run.clone.dir, ".git/config"));
+    const { attempt } = run;
+    const work = { ...places(), workDir: join(run.dir, "work") };
+    expect(await makeRoom(work, attempt, process.env, true)).toBeNull();
+    expect(await names()).toEqual([]);
   });
 });

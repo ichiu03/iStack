@@ -1,6 +1,6 @@
 // What a run's copy holds that is nowhere else: commits, on a branch or only in git's history of what was
-// checked out, stashes, changed and new files, ones the repo ignores but nothing makes again, and
-// repositories inside it. Asked before a copy is deleted, so nothing goes that only it had: what can't be
+// checked out, stashes, what a rebase, merge or cherry-pick that isn't finished set aside, changed and new
+// files, ones the repo ignores but nothing makes again, and repositories inside it. Asked before a copy is deleted, so nothing goes that only it had: what can't be
 // told counts as something. An agent wrote the copy, so it is read as harvest and saveWork (isolation.ts)
 // read one: git never runs in it or with its config, only from a throwaway repo, after its git folder is
 // checked. See docs/architecture.md, "Cleaning up".
@@ -10,7 +10,7 @@ import { basename, join } from "node:path";
 import type { Attempt } from "../api.ts";
 import { plain } from "../review/plain.ts";
 import { remove } from "./delete.ts";
-import { filesBelow, marksOf, printOf } from "./fingerprint.ts";
+import { filesBelow, type Mark, marksOf, printOf } from "./fingerprint.ts";
 import {
   besideMirror,
   checkGitFiles,
@@ -94,7 +94,7 @@ const lines = (text: string) => text.split("\n").filter(Boolean);
 const names = (text: string) => text.split("\0").filter(Boolean);
 const HISTORY_LIMIT = 16 * 1024 * 1024;
 
-/** The commits one of git's logs of a ref names (`<old> <new> …`). */
+/** The commits one of git's logs of a ref names (`<old> <new> …`), or a file that is one ref. */
 async function commitsIn(log: string): Promise<string[]> {
   const text = await readOutboxFile(log, HISTORY_LIMIT).catch(() => {
     throw new Odd("its history can't be read");
@@ -103,6 +103,23 @@ async function commitsIn(log: string): Promise<string[]> {
     .flatMap((line) => line.split(" ", 2))
     .filter((one) => /[1-9a-f]/.test(one));
 }
+
+/** What git keeps in a work tree's git folder while one of these isn't finished. */
+const UNFINISHED = {
+  "rebase-merge": "rebase",
+  "rebase-apply": "rebase",
+  MERGE_HEAD: "merge",
+  CHERRY_PICK_HEAD: "cherry-pick",
+  REVERT_HEAD: "revert",
+  sequencer: "cherry-pick",
+};
+/** Where it notes the changes it set aside for one (`--autostash`), which no ref or log names. */
+const SET_ASIDE = ["rebase-merge/autostash", "rebase-apply/autostash", "MERGE_AUTOSTASH"];
+/** And the commits one began from or is on, which may be named nowhere else either. */
+const CAME_FROM = [
+  ...["ORIG_HEAD", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"],
+  ...["rebase-merge/orig-head", "rebase-apply/orig-head"],
+];
 
 /** What the copy's own git has: tips of commits, and stashes. */
 interface Own {
@@ -202,12 +219,41 @@ class Look {
     return said.flatMap((line) => (line.endsWith(" commit") ? [line.slice(0, -7)] : []));
   }
 
-  /** The logs git keeps of where HEAD, the branches and the stash were, for each of its work trees. */
-  async #logs(): Promise<string[]> {
+  /** Each of these for each of its work trees, by its path in the git folder. */
+  async #each(names: string[]): Promise<string[]> {
     const trees = await readdir(join(this.#gitDir, "worktrees")).catch(() => []);
-    const folders = ["logs", ...trees.map((one) => join("worktrees", one, "logs"))];
-    const found = folders.map((one) => filesBelow(this.#gitDir, one, () => true));
+    const places = ["", ...trees.map((one) => join("worktrees", one))];
+    return places.flatMap((place) => names.map((name) => join(place, name)));
+  }
+
+  /** Every file there is at or below these. */
+  async #found(paths: string[]): Promise<string[]> {
+    const found = paths.map((one) => filesBelow(this.#gitDir, one, () => true));
     return (await Promise.all(found)).flat();
+  }
+
+  /** The commits these files of git's name. */
+  async #named(paths: string[]): Promise<string[]> {
+    const all = [];
+    for (const path of paths) all.push(...(await commitsIn(join(this.#gitDir, path))));
+    return all;
+  }
+
+  /** What was begun in it and isn't finished, in words, and what git keeps of that. */
+  async #unfinished(): Promise<{ begun: string[]; marks: Mark[] }> {
+    const kinds = Object.entries(UNFINISHED);
+    const found = await Promise.all(
+      kinds.map(async ([name, what]) => ({
+        what,
+        files: await this.#found(await this.#each([name])),
+      })),
+    );
+    const there = found.filter(({ files }) => files.length);
+    const files = there.flatMap((one) => one.files);
+    return {
+      begun: [...new Set(there.map(({ what }) => what))],
+      marks: await marksOf(this.#gitDir, files),
+    };
   }
 
   async #own(): Promise<Own> {
@@ -218,10 +264,12 @@ class Look {
     const isStash = (name: string) => name.endsWith("refs/stash");
     const tips = at.filter(([, name]) => !isStash(name)).map(([id]) => id);
     const stashes = at.filter(([, name]) => isStash(name)).map(([id]) => id);
-    for (const log of await this.#logs()) {
-      const ids = await commitsIn(join(this.#gitDir, log));
-      (isStash(log) ? stashes : tips).push(...ids);
-    }
+    // Where HEAD, the branches and the stash were.
+    const logs = await this.#found(await this.#each(["logs"]));
+    const were = logs.filter((log) => !isStash(log));
+    tips.push(...(await this.#named([...were, ...(await this.#each(CAME_FROM))])));
+    const aside = [...logs.filter(isStash), ...(await this.#each(SET_ASIDE))];
+    stashes.push(...(await this.#named(aside)));
     return { tips: await this.#real(tips), stashes: await this.#real(stashes) };
   }
 
@@ -235,29 +283,31 @@ class Look {
     return { commits: commits.length, stashes: only.length, ids: ids.toSorted() };
   }
 
-  /** The files as git last put them there, as its index has them. */
-  async #checkedOut(): Promise<string> {
+  /** The commit its files were checked out at, which its index still is; else its last one. */
+  async #checkedOut(head: string): Promise<string> {
     const index = join(this.#aside.dir, "checked-out.index");
     const tree = async () => {
       await copyFile(join(this.#gitDir, "index"), index);
       return (await this.#aside.git(["write-tree"], { GIT_INDEX_FILE: index })).trim();
     };
-    return tree().catch(() => {
+    const at = await tree().catch(() => {
       throw new Odd("its git folder was changed");
     });
+    const all = lines(await this.#aside.git(["log", "--format=%T %H", head]));
+    return all.find((line) => line.startsWith(`${at} `))?.split(" ")[1] ?? head;
   }
 
   /**
    * The commit its files are compared with: its own last one, or the saved one that goes on from it; or,
-   * for one whose agent worked elsewhere, what the engine put there.
+   * for one whose agent worked elsewhere, the one the engine made it at.
    */
   async #base(): Promise<{ base: string; head: string }> {
     const aside = this.#aside;
-    if (aside.check.elsewhere) {
-      const tree = await this.#checkedOut();
-      return { base: tree, head: tree };
-    }
     const head = (await aside.git(["rev-parse", "--verify", "refs/copy/HEAD^{commit}"])).trim();
+    if (aside.check.elsewhere) {
+      const base = await this.#checkedOut(head);
+      return { base, head: base };
+    }
     const [saved] = aside.check.saved ? await aside.inMirror(savedRef(this.#copy)) : [];
     if (!saved) return { base: head, head };
     const from = ["merge-base", "--is-ancestor", head, saved];
@@ -283,7 +333,10 @@ class Look {
     const listed = async (...args: string[]) =>
       names(await this.#aside.git(["ls-files", "-z", ...args], own, [...paths, ...ignore]));
     await this.#aside.git(["read-tree", base], own, [...paths, ...ignore]);
-    const repos = await innerRepos(worktree);
+    const repos = [...(await innerRepos(worktree)), ...(await this.#inSubmodules(listed))]
+      .filter((one, i, all) => all.indexOf(one) === i)
+      .filter((one, _, all) => !all.some((other) => one.startsWith(`${other}/`)))
+      .toSorted();
     const inRepo = (path: string) => repos.some((one) => `${path}/`.startsWith(`${one}/`));
     const others = ["--others", "--exclude-standard"];
     const changed = await listed("--modified");
@@ -300,6 +353,16 @@ class Look {
       files: [...new Set(loose)].filter((path) => !inRepo(path.replace(/\/$/, ""))),
       ...{ repos, staged },
     };
+  }
+
+  /** The submodules' folders with something in them: git tells nothing of what that is. */
+  async #inSubmodules(listed: (...args: string[]) => Promise<string[]>): Promise<string[]> {
+    const { worktree } = this.#copy;
+    const links = (await listed("--stage")).filter((one) => one.startsWith("160000 "));
+    const paths = links.map((one) => one.slice(one.indexOf("\t") + 1));
+    const inside = (path: string) => filesBelow(worktree, path, (one) => !isPackages(one));
+    const filled = await Promise.all(paths.map(async (path) => (await inside(path)).length > 0));
+    return paths.filter((_, i) => filled[i]);
   }
 
   /** What it had put in git's index that neither commit has: it may be in no file any more. */
@@ -325,13 +388,14 @@ class Look {
   async holds(): Promise<Held | null> {
     const { commits, stashes, ids } = await this.commits();
     const { files, repos, staged } = await this.files();
+    const { begun, marks: state } = await this.#unfinished();
     const { worktree } = this.#copy;
     const all = [...new Set([...files, ...staged.map((one) => one.split("\0")[0] ?? "")])];
-    const what = words({ commits, stashes, files: all, repos });
+    const what = words({ commits, stashes, files: all, repos, begun });
     if (!what) return null;
     const inside = repos.map((one) => filesBelow(worktree, one, (path) => !isPackages(path)));
     const marks = await marksOf(worktree, [...files, ...(await Promise.all(inside)).flat()]);
-    return { what, print: printOf({ ids, staged, marks }) };
+    return { what, print: printOf({ ids, staged, marks, state }) };
   }
 }
 
@@ -345,9 +409,17 @@ function named(paths: string[]): string {
   return more > 0 ? `${first.join(", ")} and ${more} more` : first.join(", ");
 }
 
+interface Counted {
+  commits: number;
+  stashes: number;
+  files: string[];
+  repos: string[];
+  /** What isn't finished: "rebase". */
+  begun: string[];
+}
+
 /** "2 commits, 1 stash and 4 changed or new files (a.ts, b.ts, c.ts and 1 more)"; "" for nothing. */
-function words(of: { commits: number; stashes: number; files: string[]; repos: string[] }): string {
-  const { commits, stashes, files, repos } = of;
+function words({ commits, stashes, files, repos, begun }: Counted): string {
   const parts = [
     ...(commits ? [count(commits, "commit")] : []),
     ...(stashes ? [count(stashes, "stash", "stashes")] : []),
@@ -355,6 +427,7 @@ function words(of: { commits: number; stashes: number; files: string[]; repos: s
     ...(repos.length
       ? [`${count(repos.length, "other repository", "other repositories")} (${named(repos)})`]
       : []),
+    ...begun.map((one) => `an unfinished ${one}`),
   ];
   const last = parts.pop() ?? "";
   return parts.length ? `${parts.join(", ")} and ${last}` : last;
@@ -417,7 +490,7 @@ export async function unsavedInMirror(
     const ids = saved.length ? await one.missing(saved) : [];
     if (!ids.length) return null;
     return {
-      what: words({ commits: ids.length, stashes: 0, files: [], repos: [] }),
+      what: words({ commits: ids.length, stashes: 0, files: [], repos: [], begun: [] }),
       print: printOf(ids.toSorted()),
     };
   });

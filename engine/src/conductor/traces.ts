@@ -1,7 +1,7 @@
 // What iStack's runs leave on this Mac, by where it is: their copies, and by ticket everything else in the
 // engine's own folders. Read from the folders, not from the store, so what an engine that was stopped
 // half way left is found too. See docs/architecture.md, "Cleaning up".
-import { lstat, readdir, rm, writeFile } from "node:fs/promises";
+import { lstat, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { Attempt, TicketKey } from "../api.ts";
 import { claudeTemp } from "./claude-worker.ts";
@@ -104,9 +104,11 @@ async function besideLogs(places: IsolationPlaces): Promise<Trace[]> {
 /** Claude Code's temp folders of these runs, by their conversations: others' may be another iStack's. */
 async function claudeTemps(runs: Attempt[]): Promise<Trace[]> {
   const of = new Map(runs.map((run) => [basename(claudeTemp(run.session)), run]));
-  return (await listed(CLAUDE_TEMP.in)).flatMap((name) => {
+  // On a Mac /tmp is a link.
+  const temp = await realpath(CLAUDE_TEMP.in).catch(() => CLAUDE_TEMP.in);
+  return (await listed(temp)).flatMap((name) => {
     const run = of.get(nameOf(name));
-    const path = join(CLAUDE_TEMP.in, name);
+    const path = join(temp, name);
     return run ? [{ run, kind: "temp", path, remove: () => remove(path, CLAUDE_TEMP) }] : [];
   });
 }

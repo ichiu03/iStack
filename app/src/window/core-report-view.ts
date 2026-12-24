@@ -128,15 +128,18 @@ export const adviceOf = ({ recommended: { pick, why } }: CatchUpWaiting) => ({
 const stillWaits = ({ board }: State, one: CatchUpWaiting) =>
   board?.waiting.some((now) => now.number === one.number && now.for === one.for);
 
+/** The same of one that asked about a copy. */
+function settled(state: State, one: CatchUpWaiting): string | null {
+  const ticket = onBoard(state, one);
+  const asks = !state.board || (ticket && asksOfCopy(ticket));
+  return asks ? null : "It has been settled since this report.";
+}
+
 /** Where a ticket that waited has got to since, null while it still waits. */
 function movedOn(state: State, one: CatchUpWaiting): string | null {
   const wants = one.for;
-  const ticket = onBoard(state, one);
-  if (wants === "copy") {
-    const asks = !state.board || (ticket && asksOfCopy(ticket));
-    return asks ? null : "It has been settled since this report.";
-  }
-  const now = ticket?.state;
+  if (wants === "copy") return settled(state, one);
+  const now = onBoard(state, one)?.state;
   if (now && !WAITS_IN[wants].includes(now)) return SINCE[now];
   if (wants === "resume" && state.board?.reviews.state !== "paused")
     return "Its review waited while automatic reviews were paused.";

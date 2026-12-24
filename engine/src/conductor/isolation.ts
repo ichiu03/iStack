@@ -8,7 +8,7 @@ import { constants } from "node:fs";
 import { chmod, lstat, mkdir, open, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative } from "node:path";
 import type { Attempt, TicketKey } from "../api.ts";
-import { claudeTemp, RUN_TEMP_DIRS, runTemp } from "./claude-worker.ts";
+import { claudeTemp, claudeTemps, RUN_TEMP_DIRS, runTemp } from "./claude-worker.ts";
 import { checkPaths } from "./commit-paths.ts";
 import { type Place, remove } from "./delete.ts";
 import { findSecret, isSecretFile } from "./secrets.ts";
@@ -828,7 +828,12 @@ export const runsDirOf = ({ workDir }: Pick<IsolationPlaces, "workDir">) =>
   join(dirname(workDir), "runs");
 
 /** Where Claude Code's temp folder of a run or a try is (claudeTemp). */
-export const CLAUDE_TEMP: Place = { in: "/tmp", named: /^ist-[0-9a-f]{8}$/ };
+export const CLAUDE_TEMP: Place = {
+  get in() {
+    return claudeTemps();
+  },
+  named: /^ist-[0-9a-f]{8}$/,
+};
 
 /** Removes a run's temp folders: its own and Claude Code's. */
 export async function removeRunTemp(

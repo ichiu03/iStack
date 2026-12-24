@@ -1,15 +1,32 @@
 // The program that deletes a folder for the engine (`remove`, delete.ts): `<this file> <parent> <name>`.
 // It goes into each folder and then checks that it is in the one it looked at, so a folder that is
 // swapped for a link meanwhile is never followed out: from there on it names files by where it is, not by
-// a path. It crosses into no other disk, and deletes nothing when one is mounted in there. It is a
+// a path. A folder its owner has no right to change, as an agent or a package can leave one, gets the rights
+// first. It crosses into no other disk, and deletes nothing when one is mounted in there. It is a
 // process of its own because it changes folder. In the packaged app it runs on Electron's Node, which
 // takes an `.asar` file for a folder when asked by its path: here only what readdir lists as a folder is
 // taken for one (delete.test.ts, under the real Electron).
-import { type BigIntStats, lstatSync, readdirSync, rmdirSync, statSync, unlinkSync } from "node:fs";
+import {
+  type BigIntStats,
+  chmodSync,
+  closeSync,
+  constants,
+  fchmodSync,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  rmdirSync,
+  statSync,
+  unlinkSync,
+} from "node:fs";
 import { join } from "node:path";
 
 /** How it ends when a disk is mounted in the folder; delete.ts knows it. */
 const MOUNTED = 3;
+
+/** The owner's rights to a folder: with all three, what is in it can be listed and deleted. */
+const [READ, ENTER, RIGHTS] = [0o400n, 0o100n, 0o700n];
 
 /** Ends the program: where it is isn't what it thought, so nothing more can be deleted safely. */
 class Stop extends Error {
@@ -56,8 +73,11 @@ class Walk {
 
   #inside(name: string, it: BigIntStats, here: BigIntStats, path: string): void {
     if (it.dev !== here.dev) throw new Stop(`${path}: another disk is mounted there`, MOUNTED);
+    const lacks = (it.mode & RIGHTS) !== RIGHTS;
+    if (lacks) this.#open(name, it);
     process.chdir(name);
     this.#expect(it, path);
+    if (lacks) chmodSync(".", 0o700);
     const before = this.failed.length;
     this.#try(path, () => {
       for (const one of readdirSync(".", { withFileTypes: true })) {
@@ -69,6 +89,20 @@ class Walk {
     process.chdir("..");
     this.#expect(here, path);
     if (this.#deletes && this.failed.length === before) rmdirSync(name);
+  }
+
+  /** Gives its owner the rights to a folder that may not be entered, once that is the one looked at. */
+  #open(name: string, it: BigIntStats): void {
+    if (it.mode & ENTER || !(it.mode & READ)) return;
+    const folder = openSync(
+      name,
+      constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+    );
+    try {
+      if (same(fstatSync(folder, { bigint: true }), it)) fchmodSync(folder, 0o700);
+    } finally {
+      closeSync(folder);
+    }
   }
 
   #expect(it: BigIntStats, path: string): void {

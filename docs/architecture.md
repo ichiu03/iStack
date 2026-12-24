@@ -1524,17 +1524,26 @@ The rule: when iStack can't tell whether something would be missed, it keeps it 
     mirror's branches count for nothing, as one may have been deleted on GitHub since.
   - a changed, staged, deleted or new file, and an ignored one, unless its folder or name is one that an
     install, a build or a test run makes again (`MADE_AGAIN`).
-  - another repository inside it, outside `node_modules`, whatever that holds.
+  - another repository inside it, outside `node_modules`, whatever that holds; also a submodule's folder with
+    anything in it, of which git says nothing.
+  - a rebase, merge, cherry-pick or revert that isn't finished, in it or a work tree of it, with the changes
+    `--autostash` set aside, which no ref names. One is always asked about, whatever GitHub has.
   - As a run ends, work saved in the mirror counts as kept; once that goes too, it doesn't. The clone is read
     through a throwaway repo, with none of its config, hooks or filters. What can't be read counts as work.
     When GitHub can't be reached, the clone stays, unasked, for ten minutes.
+  - A cloud run's agent worked elsewhere: the engine moves the clone's branch on (`takeIn`) and never its
+    files. They are compared with the commit the clone was made at, which its index still is, so what is in
+    its commits isn't called changed.
 - One that holds something is a question on its ticket (`left_copies`, `BoardTicket.copies`,
   `POST /conductor/copy`): what it holds in plain words, where it is, Keep or Delete. With the question goes a
   `print`, a hash of the commits' ids and of each file's path, size and content. A yes is only to that: another
   print is refused (409), and a clone that changed after the yes is asked about again. One that is kept is
   never asked about again. The question is asked once, not at each look.
-- A ticket whose issue closed while it waited is `new` again and off the board, but not while it asks
-  something; and the report of what the user missed counts the question (`copy`).
+- A ticket whose issue closed while it waited is `new` again and off the board, but not while something is
+  left of it here (`placeOfLeft`): with the user while it asks, else in Working, while iStack deletes what was
+  given up or tries again what it couldn't delete. The question is one entry of `forYou` (`copy`), which the
+  page's Needs you and the report of what the user missed share; a ticket that waits for something else too
+  has it as a note there, so it is never in two places.
 - Every delete of a copy goes through `delete.ts`. The folder it is in is followed to where it really is and
   has to be inside iStack's own; a link is removed as a link. A folder is first renamed to
   `<name>.gone-<uuid>`, out of reach of what still writes there by its path; half of one is so never taken for
@@ -1544,9 +1553,17 @@ The rule: when iStack can't tell whether something would be missed, it keeps it 
   folder swapped for a link is never followed. With another disk mounted anywhere inside, nothing is deleted
   and the name is put back. The packaged engine is Electron's Node, whose own `rm` takes an `.asar` file for a
   folder and fails on it; the child takes for a folder only what `readdir` lists as one (`delete.test.ts` runs
-  it under the real Electron).
-- A new run never deletes what is at its clone's path unchecked (`makeRoom`): what holds something, or can't be
-  checked, is moved to `<name>.kept-<uuid>`, the run's log says so, and only "Clean up old leftovers" lists it.
+  it under the real Electron). A folder its owner has no right to change gets the rights, once it is known to
+  be the right one; only one that may be neither read nor entered can't, and is told as any failed delete.
+- A new run never deletes what is at its clone's path unchecked (`makeRoom`, before there is any work that could
+  delete it, on the Mac or in the cloud): what holds something, or can't be checked, is moved to
+  `<name>.kept-<uuid>`, the run's log says so, and only "Clean up old leftovers" lists it. An engine that takes a
+  cloud run over makes its clone anew the same way, but while GitHub can't be asked it waits and moves nothing.
+- What the engine keeps of its cloud runs beside the store (`cloud/`) isn't the watch's: `cloud-kept.ts`
+  deletes it as each run ends, and what may still be needed to stop one on GitHub stays (`cloud-strays.ts`).
+- Claude Code's temp folders are read by where they really are, as `/tmp` is a link on a Mac. An engine a test
+  starts has its own `TMPDIR` and, for those, `ISTACK_CLAUDE_TEMP` (`engineEnv`), so it never cleans up in this
+  machine's (`test-engines.test.ts`).
 - A delete that fails doesn't stop the rest. Its ticket says why (`cleanup_failures`, `not_deleted`), and it
   is tried again an hour later, or as soon as the user answers something on that ticket. Merged tickets with
   something to tell are on the board beyond the last 50.

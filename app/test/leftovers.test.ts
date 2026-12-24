@@ -3,12 +3,14 @@
 // with a small engine, then what every look draws and asks for.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
+  Board,
   CleanedLeftovers,
   CopyQuestion,
   LeftoverItem,
   Leftovers,
 } from "../../engine/src/api.ts";
 import { closeCore, coreWindow, idOf, wait } from "../../test-support/core-window.ts";
+import { waits } from "../../test-support/page-lists.ts";
 import { sizeText } from "../src/window/core-leftovers.ts";
 import type { Intent } from "../src/window/view.ts";
 
@@ -27,7 +29,10 @@ const COPY: CopyQuestion = {
 /** A window on #10 and #11, #10 with `copies`; the engine keeps the answers it is given. */
 async function withCopies(...copies: CopyQuestion[]) {
   const w = await coreWindow(10, 11);
-  const given = { copies, answers: [] as object[], more: {} as object, refuses: "" };
+  const given = {
+    ...{ copies, answers: [] as object[], more: {} as object, refuses: "" },
+    page: {} as Partial<Board>,
+  };
   const board = w.engine.board.bind(w.engine);
   Object.assign(w.engine, {
     async board() {
@@ -35,7 +40,7 @@ async function withCopies(...copies: CopyQuestion[]) {
       const tickets = now.tickets.map((one) =>
         one.number === 10 ? { ...one, ...given.more, copies: given.copies } : one,
       );
-      return { ...now, tickets };
+      return { ...now, tickets, ...given.page };
     },
     async answerCopy({ number }: { number: number }, answer: object) {
       given.answers.push({ number, ...answer });
@@ -106,6 +111,31 @@ describe("a copy that holds work which is nowhere else", () => {
     expect(card(10)).toMatchObject({ line: "Its issue is closed", tag: "Unsaved work" });
   });
 
+  it("is in one place on the page, whatever its ticket is doing: under Needs you", async () => {
+    const { given, view } = await withCopies(COPY);
+    const it = { number: 10, title: "Ticket 10", pr: 110 };
+    given.page = { waiting: [waits(it, { for: "copy" })] };
+    const at = () =>
+      view().groups.flatMap(({ category, cards }) =>
+        cards.flatMap(({ id }) => (id === idOf(10) ? [category] : [])),
+      );
+    const states = [
+      ...[
+        { state: "new", category: "needs_yes" },
+        { state: "running", category: "working" },
+      ],
+      ...[
+        { state: "in_review", category: "ready" },
+        { state: "merged", category: "shipped" },
+      ],
+    ];
+    for (const more of states) {
+      given.more = more;
+      await wait(1_000);
+      expect([more, at()]).toEqual([more, ["needs_yes"]]);
+    }
+  });
+
   it("names the try when there are several, and asks no more of one given up", async () => {
     const { view, card, given, press } = await withCopies(
       { ...COPY, going: true },
@@ -147,11 +177,17 @@ describe("a copy that holds work which is nowhere else", () => {
   });
 
   it("that can't be deleted is told on its ticket", async () => {
-    const { view, given } = await withCopies();
+    const { view, given, card } = await withCopies();
     expect(view().ticket).toMatchObject({ copies: [], notDeleted: null });
     given.more = { not_deleted: "couldn't delete /work/x: Permission denied" };
     await wait(1_000);
     expect(view().ticket?.notDeleted).toMatch(/couldn't delete all .*: couldn't delete \/work\/x/);
+    expect(card(10)?.tag).toBeNull();
+    // Closed without a merge, it is only there for this.
+    given.more = { ...given.more, state: "new", github: "closed", category: "working" };
+    given.page = { waiting: [] };
+    await wait(1_000);
+    expect(card(10)).toMatchObject({ line: "Its issue is closed", tag: "Not all deleted" });
   });
 });
 

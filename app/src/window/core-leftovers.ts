@@ -8,6 +8,12 @@ import type { Handlers, LeftoversView, TicketView } from "./view.ts";
 /** The ticket waits for the user's word on a copy. */
 export const asksOfCopy = ({ copies = [] }: BoardTicket) => copies.some(({ going }) => !going);
 
+/** What its card is marked with for that, or when it is only there for what couldn't be deleted. */
+export function leftTag(ticket: BoardTicket): string | null {
+  if (asksOfCopy(ticket)) return "Unsaved work";
+  return ticket.state === "new" && ticket.not_deleted ? "Not all deleted" : null;
+}
+
 const COPY_BUTTONS = [
   { choice: "keep" as const, label: "Keep it" },
   { choice: "delete" as const, label: "Delete it" },

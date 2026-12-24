@@ -425,12 +425,7 @@ export class Runner {
     this.live.set(id(attempt), live);
     let ended: Promise<void> | undefined;
     try {
-      await this.#openLog(live);
-      // Before there is any work whose clone could be deleted: its path may hold someone's.
-      const older = await makeRoom(this.deps.isolation, attempt, toolEnv(this.deps.env));
-      if (older) this.#write(live, older);
-      live.hard = (await readRunLimits(this.deps.registryFile)).hard_multiplier;
-      await this.#resume(live);
+      await this.#ready(live);
       if (!live.stopped) {
         const work = this.#work(live, body);
         ({ ended } = await work.start());
@@ -444,6 +439,15 @@ export class Runner {
     }
     if (!ended) return this.#end(live, {}); // stopped before it had a worker: it never gets one
     this.#track(this.#watch(live, ended));
+  }
+
+  async #ready(live: Live): Promise<void> {
+    await this.#openLog(live);
+    // Before there is any work, whose clone could be deleted: its path may hold someone's.
+    const older = await makeRoom(this.deps.isolation, live.attempt, toolEnv(this.deps.env));
+    if (older) this.#write(live, older);
+    live.hard = (await readRunLimits(this.deps.registryFile)).hard_multiplier;
+    await this.#resume(live);
   }
 
   /**

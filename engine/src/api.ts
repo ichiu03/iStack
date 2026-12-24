@@ -819,9 +819,9 @@ export interface CopyQuestion {
 export interface Board {
   repo: string;
   /**
-   * Each routed ticket once, by number, and one whose issue is no longer open work while something in it
-   * waits for the user's word (`copies`); of the shipped ones, the last `SHIPPED_SHOWN` to change and any
-   * that still has something on this Mac to tell of (`copies`, `not_deleted`).
+   * Each routed ticket once, by number, and one whose issue is no longer open work while there is something
+   * on this Mac to tell of (`copies`, `not_deleted`); of the shipped ones, the last `SHIPPED_SHOWN` to
+   * change and any with that.
    */
   tickets: BoardTicket[];
   /**

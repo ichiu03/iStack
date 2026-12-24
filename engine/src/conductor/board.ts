@@ -6,6 +6,7 @@ import {
   type Board,
   type BoardRun,
   type BoardTicket,
+  type Category,
   type CopyQuestion,
   modelName,
   plainName,
@@ -202,15 +203,24 @@ interface Reading {
   now: Date;
 }
 
-/** One ticket as the board shows it; none for a `new` one, unless its issue has gone and it asks something. */
+/**
+ * Where a ticket is whose issue is no longer open work, for what is left of it on this Mac: with the user
+ * while it asks about that, else with iStack, which goes on trying to delete it. Null when nothing is.
+ */
+function placeOfLeft({ github }: RoutedTicket, left: ReturnType<typeof leftOf>): Category | null {
+  if (github === "open") return null;
+  if (left.copies?.some(({ going }) => !going)) return "needs_yes";
+  return left.copies || left.not_deleted ? "working" : null;
+}
+
+/** One ticket as the board shows it; none for a `new` one, unless something is left of it (placeOfLeft). */
 async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<BoardTicket[]> {
   const { store, input, reviews, most, now } = reading;
   const { state, route } = ticket;
   const run = await boardRun(store, ticket, reviews);
   const { review = null, ci = null } = run ?? {};
   const left = leftOf(store, ticket);
-  const asks = ticket.github !== "open" && left.copies ? "needs_yes" : null;
-  const category = ticketCategory({ state, review, ci, reviews }) ?? asks;
+  const category = ticketCategory({ state, review, ci, reviews }) ?? placeOfLeft(ticket, left);
   const body = bodyOf(store, ticket);
   if (!category) return [];
   const named = (text: string) => plain(route ? plainNames(text, route, input) : text, BLOCK, true);

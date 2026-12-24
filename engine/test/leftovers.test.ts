@@ -344,7 +344,9 @@ describe("a copy to try a pull request in", RUNS, () => {
   it("has what its command left running ended first, as when that was killed", async () => {
     const { dir } = await deadTry();
     await writeFile(join(dir, "mark"), "");
-    const app = locked(["/bin/sleep", "60"], { env: {}, own: [dir], mark: join(dir, "mark") });
+    await mkdir(join(dir, "app"));
+    const own = [join(dir, "app")];
+    const app = locked(["/bin/sleep", "60"], { env: {}, own, mark: join(dir, "mark") });
     const [file = "", ...args] = app;
     const child = spawn(file, args, { env: { HOME: dir }, stdio: "ignore" });
     const ended = once(child, "exit");
@@ -444,6 +446,20 @@ describe("the engine's routes", RUNS, () => {
     const [ticket] = ((await (await engine())(ROUTES.conductorBoard)).body as Board).tickets;
     expect(ticket).not.toHaveProperty("copies");
     expect(ticket?.not_deleted).toBe("couldn't delete /x");
+  });
+
+  it("tell of a failed delete on a ticket that was closed without a merge", async () => {
+    await x.run(REFUSED);
+    const db = new DatabaseSync(x.file("conductor.db"));
+    db.exec("UPDATE tickets SET state = 'new', github = 'closed'; DELETE FROM left_copies");
+    db.close();
+    const call = await engine();
+    const read = async () => (await call(ROUTES.conductorBoard)).body as Board;
+    expect((await read()).tickets).toEqual([]);
+    x.read((store) => store.setCleanupFailure(KEY, "couldn't delete /x"));
+    const { tickets, waiting } = await read();
+    const it = { number: 7, category: "working", not_deleted: "couldn't delete /x" };
+    expect([tickets, waiting]).toEqual([[expect.objectContaining(it)], []]); // nothing to do for the user
   });
 
   it("still show a ticket merged long ago while it has something to tell", async () => {

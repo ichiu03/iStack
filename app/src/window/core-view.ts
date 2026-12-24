@@ -9,7 +9,7 @@ import type {
 import type { AlfredPart } from "./alfred.ts";
 import { decisionsOf, decisionsView } from "./core-decisions.ts";
 import { finished } from "./core-finished.ts";
-import { asksOfCopy, leftView } from "./core-leftovers.ts";
+import { leftTag, leftView } from "./core-leftovers.ts";
 import { modelLine, plainProof, plainText, saidUnproven } from "./core-names.ts";
 import { CATEGORIES, ordered, partOf, selectedTicket } from "./core-order.ts";
 import { effortOptions, resultsView, settingsView } from "./core-panels.ts";
@@ -33,7 +33,7 @@ function groups(state: State, now: number): Group[] {
   return CATEGORIES.map((category) => {
     const cards = ordered(state, category).map((one): Card => {
       const { line, tag, tone } = stand(one, state, now);
-      const mark = tag ?? (asksOfCopy(one) ? "Unsaved work" : null);
+      const mark = tag ?? leftTag(one);
       const names = { id: idOf(one), number: `#${one.number}`, title: one.title };
       const at = { place: placeOf(one), agent: atWork(one) };
       return { ...names, selected: one === on, line, tag: mark, tone, ...at };

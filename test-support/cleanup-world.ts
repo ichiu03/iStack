@@ -20,8 +20,7 @@ export const HOLDS = "1 commit";
 
 export async function cleanupWorld() {
   const x = await cantDoWorld();
-  const temp = x.file("temp");
-  await mkdir(temp);
+  const temp = x.file("temp"); // which its world made
   const copyOf = (attempt = 1) => x.file(`work/${KEY.repo}/issue-7-${attempt}`);
   const logOf = (attempt = 1) => x.file(`runs/${KEY.repo}/issue-7-${attempt}.log`);
   const refs = () =>
