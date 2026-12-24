@@ -217,12 +217,17 @@ describe("a run that plans", { timeout: 60_000 }, () => {
     expect((await w.shown()).last_look?.tries).toHaveLength(2);
   });
 
+  /** Has the plan's run have cost `usd`. */
+  const spent = (usd: number) => {
+    const db = new DatabaseSync(w.file("conductor.db"));
+    db.exec(`UPDATE attempts SET usd = ${usd}`);
+    db.close();
+  };
+
   it("takes what is left of the day when only it fits: the build waits, with its own cost", async () => {
     await start("plans", "plans", "pr");
     await w.go();
-    const db = new DatabaseSync(w.file("conductor.db"));
-    db.exec("UPDATE attempts SET usd = 190"); // of $200, and the plan may take $4.50
-    db.close();
+    spent(190); // of $200, and the plan may take $4.50
     await change("Do less.");
     await w.go();
     expect(outcomes()).toEqual(["planned", "planned"]);
@@ -234,16 +239,17 @@ describe("a run that plans", { timeout: 60_000 }, () => {
     });
   });
 
-  it("doesn't start once the day's limit is reached", async () => {
+  it("doesn't start once the day's limit is reached, and does when there is room for a plan", async () => {
     await start("plans", "plans");
     await w.go();
-    const db = new DatabaseSync(w.file("conductor.db"));
-    db.exec("UPDATE attempts SET usd = 1000"); // what the plan's run spent
-    db.close();
+    spent(1000);
     await change("Do less.");
     await w.go(2);
     expect(outcomes()).toEqual(["planned"]);
     expect((await w.shown()).start?.state).toBe("daily_limit");
+    spent(190);
+    await w.go();
+    expect(outcomes()).toEqual(["planned", "planned"]);
   });
 
   it.each<[Act, RegExp]>([

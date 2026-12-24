@@ -48,7 +48,7 @@ describe("a run's questions of taste", () => {
     ["with no other answer", [{ question: "Blue?", pick: "Yes", others: [] }]],
     ["with no answer of its own", [{ question: "Blue?", others: ["Yes", "No"] }]],
     ["with no question", [{ pick: "Yes", others: ["No"] }]],
-    ["of other things", [null, 3, "Blue?", { question: 1, pick: 2, others: 3 }]],
+    ["of other things", [null, 3, "Blue?", { question: 1, pick: 2, others: [3] }]],
     [
       "with what looks like a key",
       [{ question: `AKIA${"Q7".repeat(8)}?`, pick: "Yes", others: ["No"] }],
