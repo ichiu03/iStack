@@ -8,6 +8,7 @@ import { mkdir, readdir, readFile, rm, symlink, utimes, writeFile } from "node:f
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ASKS, COMMITS, ends } from "../../test-support/cant-do-world.ts";
 import {
   type CleanupWorld,
   cleanupWorld,
@@ -82,6 +83,13 @@ describe("a ticket whose PR has merged", RUNS, () => {
     expect(w.left()).toEqual([]);
     expect(x.read((store) => store.savedBy({ ...KEY, attempt: 1 }))).toBeUndefined();
     expect([failure(), w.kept(), logged.mock.calls]).toEqual([undefined, [], []]);
+  });
+
+  it("leaves no copy, unasked, when its commits mention someone, which GitHub gets without", async () => {
+    const mentions = COMMITS.replace("Its work", "As @octocat said");
+    await x.run(`echo done > done.txt\n${mentions}${ASKS}${ends()}`);
+    expect(x.attempts()).toMatchObject([{ outcome: "pr" }]);
+    expect([existsSync(w.copyOf()), w.kept()]).toEqual([false, []]);
   });
 
   it("loses nothing before that: not its saved work, nor its logs", async () => {

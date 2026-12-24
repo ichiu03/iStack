@@ -6,6 +6,7 @@ import { mkdir, readdir, rename, rm, symlink, writeFile } from "node:fs/promises
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { commitFiles, gitIn, type RunClone, runClone } from "../../test-support/run-clone.ts";
+import { withoutMentions } from "../src/conductor/commit-words.ts";
 import { harvest, pushIncoming, saveWork } from "../src/conductor/isolation.ts";
 import { makeRoom, unsavedIn, unsavedInMirror } from "../src/conductor/unsaved.ts";
 
@@ -75,6 +76,26 @@ describe("a copy", HEAVY, () => {
     // Nor does it count that some other pull request had it: only the ticket's own are looked at.
     onGithub(tip, `refs/pull/${PR + 1}/head`);
     expect(await look()).toBe("1 commit");
+  });
+
+  it("holds no commit that GitHub has with a mention taken out of its message", async () => {
+    await commitFiles(run.clone.dir, [["a.md", "a\n"]]);
+    for (const [name, message] of [
+      ["b.md", "Ask @octocat"],
+      ["c.md", "And go on"],
+    ] as const) {
+      await put(name);
+      git("add", name);
+      git("commit", "-qm", message);
+    }
+    const made = await harvest(run.clone, run.attempt, process.env);
+    const tip = await withoutMentions(run.clone, made, process.env);
+    expect(tip).not.toBe(made);
+    expect(await look()).toBe("3 commits"); // those are only in the mirror
+    await pushIncoming(run.clone, run.attempt, tip, process.env);
+    expect(await look()).toBeNull();
+    git("commit", "-q", "--amend", "-m", "And go on, @octocat, with more");
+    expect(await look()).toBe("1 commit"); // in other words than that
   });
 
   it("holds commits on no branch, and work that was stashed", async () => {
@@ -222,9 +243,17 @@ describe("a copy", HEAVY, () => {
     git("checkout", "-q", "AGENTS.md");
     await put(".git/MERGE_HEAD", `${tip}\n`);
     expect(await look()).toBe("1 stash and an unfinished merge");
-    // The commit one began from may be named by nothing else.
+    // One of several that was picked, and more to go.
     await rm(join(run.clone.dir, ".git/MERGE_AUTOSTASH"));
     await rm(join(run.clone.dir, ".git/MERGE_HEAD"));
+    await mkdir(join(run.clone.dir, ".git/sequencer"));
+    await put(".git/sequencer/todo", `pick ${tip} One more\n`);
+    expect(await look()).toBe("an unfinished cherry-pick");
+    const before = await print();
+    await put(".git/sequencer/todo", `drop ${tip} One more\n`);
+    expect(await print()).not.toBe(before);
+    await rm(join(run.clone.dir, ".git/sequencer"), { recursive: true });
+    // The commit one began from may be named by nothing else.
     const lost = await commitFiles(run.clone.dir, [["a.md", "a\n"]]);
     git("reset", "-q", "--hard", "HEAD~1");
     git("reflog", "expire", "--expire=now", "--all");

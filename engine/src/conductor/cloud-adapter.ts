@@ -440,7 +440,7 @@ class CloudRun extends ClaudeRun {
 
   /** One look: passes on a stop, notes where the run is, and once it is over takes in its work. */
   async #look(kept: KeptRun): Promise<"going" | "over"> {
-    const { attempt, deps } = this.context;
+    const { attempt } = this.context;
     // Whether or not GitHub shows it, and again at the next look when it didn't hear.
     if (kept.stop) await this.#cancel(kept.run as number).catch((error) => this.#trouble(error));
     const state = await this.#seen(kept);

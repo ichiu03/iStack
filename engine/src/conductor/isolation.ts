@@ -80,7 +80,7 @@ export function gitBytes(
   args: string[],
   env: NodeJS.ProcessEnv,
   timeoutMs = 120_000,
-  input?: string,
+  input?: string | Buffer,
   signal?: AbortSignal,
 ): Promise<Buffer> {
   signal?.throwIfAborted();

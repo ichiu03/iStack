@@ -9,6 +9,7 @@ import { appendFile, copyFile, lstat, mkdir, readdir, rename } from "node:fs/pro
 import { basename, join } from "node:path";
 import type { Attempt } from "../api.ts";
 import { plain } from "../review/plain.ts";
+import { madeAgain } from "./commit-words.ts";
 import { remove } from "./delete.ts";
 import { filesBelow, type Mark, marksOf, printOf } from "./fingerprint.ts";
 import {
@@ -167,14 +168,30 @@ class Aside {
   /** The ticket's saved work: the commits its tries' refs are at. */
   readonly saved = () => this.inMirror(`refs/istack/saved/${this.check.attempt.number}-*`);
 
-  /** Every commit of these that GitHub doesn't have, nor, if that stays, the ticket's saved work. */
+  /**
+   * Every commit of these that GitHub doesn't have, nor, if that stays, the ticket's saved work. One GitHub
+   * has with a mention taken out of its message, or out of an earlier one's, is there (withoutMentions).
+   */
   async missing(tips: string[]): Promise<string[]> {
     const github = ["for-each-ref", "--format=%(objectname)", "refs/github"];
     const known = [
       ...lines(await this.git(github)),
       ...(this.check.saved ? await this.saved() : []),
     ];
-    return this.fed(["rev-list", "--stdin"], [...tips, ...known.map((one) => `^${one}`)]);
+    const but = known.map((one) => `^${one}`);
+    const from = ["rev-list", "--stdin", "--topo-order", "--reverse"];
+    const lost = await this.fed(from, [...tips, ...but]);
+    const commit = ["-C", this.dir, ...SAFE, "cat-file", "commit"];
+    const again = await madeAgain(lost, (one) =>
+      gitBytes([...commit, one], hardened(this.check.env), this.ms),
+    );
+    if (!again.size) return lost;
+    const there = await this.fed(["cat-file", "--batch-check=%(objectname)"], [...again.values()]);
+    const real = there.filter((line) => !line.includes(" ")); // else "<id> missing"
+    if (!real.length) return lost;
+    const elsewhere = new Set(await this.fed(["rev-list", "--stdin"], [...real, ...but]));
+    const onGithub = new Set(real.filter((one) => !elsewhere.has(one)));
+    return lost.filter((one) => !onGithub.has(again.get(one) ?? ""));
   }
 }
 

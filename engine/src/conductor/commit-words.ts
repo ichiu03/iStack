@@ -1,0 +1,65 @@
+// The messages of a run's commits, before the engine pushes them: GitHub messages whoever one mentions,
+// in code or not.
+import { createHash } from "node:crypto";
+import { type Clone, git, gitBytes, hardened, SAFE } from "./isolation.ts";
+import { unmentioned } from "./public-text.ts";
+
+/** A commit's bytes, one character each, with no mention in its message, now a child of `parent`. */
+function reworded(commit: string, parent: string): string {
+  const end = `${commit}\n\n`.indexOf("\n\n");
+  const message = commit.slice(end);
+  const said = unmentioned(message).replaceAll("\u200b", Buffer.from("\u200b").toString("latin1"));
+  const head = commit.slice(0, end).replace(/^parent .*$/m, `parent ${parent}`);
+  const now = `${head}${said}`;
+  // A signature is of the commit as it was.
+  return now === commit ? commit : `${head.replace(/\ngpgsig.*(?:\n .*)*/g, "")}${said}`;
+}
+
+/**
+ * The run's checked commits (checkIncoming: a line of them from where its clone started) with no
+ * mention in their messages: `tip` itself when none has one, else the last of the commits made again,
+ * the same but for those words, their parents and any signature.
+ */
+export async function withoutMentions(
+  { mirror, base }: Clone,
+  tip: string,
+  env: NodeJS.ProcessEnv,
+): Promise<string> {
+  const at = ["-C", mirror, ...SAFE];
+  const own = hardened(env);
+  const list = await git([...at, "rev-list", "--reverse", "--topo-order", `${base}..${tip}`], own);
+  let parent = base;
+  for (const commit of list.split("\n").filter(Boolean)) {
+    const was = (await gitBytes([...at, "cat-file", "commit", commit], own)).toString("latin1");
+    const now = reworded(was, parent);
+    const write = [...at, "hash-object", "-t", "commit", "-w", "--stdin"];
+    const made = () => gitBytes(write, own, 120_000, Buffer.from(now, "latin1"));
+    parent = now === was ? commit : (await made()).toString().trim();
+  }
+  return parent;
+}
+
+/** The id git gives a commit of these bytes, in a repo whose ids are as long as `like`. */
+const idOf = (commit: string, like: string): string =>
+  createHash(like.length === 40 ? "sha1" : "sha256")
+    .update(`commit ${commit.length}\0`)
+    .update(commit, "latin1")
+    .digest("hex");
+
+/**
+ * What withoutMentions makes of each of these commits, given parents first: by their ids, those that it
+ * makes again. `read` gives a commit's bytes.
+ */
+export async function madeAgain(
+  commits: string[],
+  read: (commit: string) => Promise<Buffer>,
+): Promise<Map<string, string>> {
+  const again = new Map<string, string>();
+  for (const commit of commits) {
+    const was = (await read(commit)).toString("latin1");
+    const [, parent = ""] = /^parent (\w+)$/m.exec(was) ?? [];
+    const now = reworded(was, again.get(parent) ?? parent);
+    if (now !== was) again.set(commit, idOf(now, commit));
+  }
+  return again;
+}
