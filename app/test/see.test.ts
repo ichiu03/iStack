@@ -137,6 +137,13 @@ describe("any other finished ticket", () => {
 });
 
 describe("each part of the definition of done", () => {
+  it("names the command, not the step that stands for the machines that share it", () => {
+    const note = "at the head; `Every part of pnpm test` passed (the step, not this test alone)";
+    const proof = CRITERION.proof.map((one) => ({ ...one, note }));
+    const [row] = shown(APP, {}, undefined, { proof }).done;
+    expect(row?.results?.[0]?.text).toContain("GitHub ran “pnpm test”, all tests of its kind,");
+  });
+
   it.each([
     ["ready", {}],
     ["shipped", SHIPPED],
