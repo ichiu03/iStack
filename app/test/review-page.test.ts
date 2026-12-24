@@ -21,14 +21,14 @@ const TESTS = [{ path: "e2e/a.spec.ts", why: "the title is new" }];
 
 /** Finished #7 as the window has it, waiting for what `waiting` says. */
 function view(waiting: Partial<BoardWaiting> = {}, more: Partial<BoardTicket> = {}): View {
-  const ticket = {
-    ...{ repo: "octo/demo", number: 7, title: "Remember the list", state: "in_review", pr: 70 },
-    ...{ category: "needs_yes", github: "open", model: "Opus", start: null, waiting: null },
-    ...{ reason: null, route: null, updated_at: "" },
-    run: { review: { notes: [], verdict: "ship" }, ci: { passed: true, head: "a" }, attempt: {} },
-    brief: { goal: "G", reasoning: "R", done: [{ id: "C1", text: "It opens", check: null }] },
-    ...more,
-  } as unknown as BoardTicket;
+  const own = {
+    ...{ number: 7, repo: "octo/demo", pr: 70, title: "Remember the list", state: "in_review" },
+    ...{ model: "Opus", category: "needs_yes", github: "open", updated_at: "" },
+    ...{ start: null, waiting: null, route: null, reason: null },
+    run: { ci: { passed: true, head: "a" }, attempt: {}, review: { verdict: "ship", notes: [] } },
+    brief: { reasoning: "R", goal: "G", done: [{ id: "C1", text: "It opens", check: null }] },
+  };
+  const ticket = Object.assign(own, more) as unknown as BoardTicket;
   const state = firstState();
   state.status = null;
   state.board = boardOf([ticket], { waiting: [waits(ticket, { for: "check", ...waiting })] });

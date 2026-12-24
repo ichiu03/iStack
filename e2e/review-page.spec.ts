@@ -21,11 +21,9 @@ async function finished(s: Shown): Promise<void> {
   const green = greenWorld(REPO);
   const body = green.pr.body.replace("Closes #7.", `Closes #32.\n\n${DID}`);
   const steps = "## Evidence\n1. Click **Settings**. You should see: the three looks.\n";
-  const merge = {
-    ...{ state: "OPEN", isDraft: false, isCrossRepository: false, mergeable: "MERGEABLE" },
-    ...{ headRefName: "istack/32/claude-code/1", baseRefName: "main", mergeStateStatus: "CLEAN" },
-    labels: [],
-  };
+  const from = { headRefName: "istack/32/claude-code/1", baseRefName: "main" };
+  const merge = { ...from, state: "OPEN", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN" };
+  Object.assign(merge, { isDraft: false, isCrossRepository: false, labels: [] });
   const seen = { files: [{ path: "app/src/main.ts" }], state: "OPEN", isCrossRepository: false };
   const pr = { ...green.pr, number: 132, title: TITLE, body: `${body}\n${steps}`, merge, ...seen };
   await s.proof({

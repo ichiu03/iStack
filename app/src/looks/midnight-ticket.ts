@@ -15,10 +15,9 @@ import { adviceLine, noFoot, noteLine } from "./group-parts.ts";
 import { type Icon, icon } from "./midnight-art.ts";
 import { button, part, segments } from "./midnight-parts.ts";
 import { toDrafts } from "./problem-parts.ts";
-import { BUILT, DONE, RISKY, readingOrder, riskyBody } from "./review-parts.ts";
+import { PART, readingOrder, testsPart } from "./review-parts.ts";
 import { toRough } from "./rough-parts.ts";
-import { doneResults, SEE, seeBody } from "./see-parts.ts";
-import { TESTS, testsPart } from "./tests-part.ts";
+import { doneResults, seeBody } from "./see-parts.ts";
 
 /** Longer than this and the title is set smaller, so it stays at two or three lines. */
 const LONG_TITLE = 56;
@@ -184,21 +183,21 @@ export const ticketPage = (ticket: TicketView, away: boolean, act: Act): VNode =
         [
           toDrafts(ticket, act, "soft small", "go"),
           planPart(ticket.plan, act, "soft small"),
-          written(BUILT, IDS.finished, ticket.finished ?? null),
-          ticket.see && part(SEE, seeBody(ticket.see)),
+          written(PART.built, IDS.finished, ticket.finished ?? null),
+          ticket.see && part(PART.see, seeBody(ticket.see)),
           tastePart(ticket.taste, act, "soft small"),
           ...toRough(ticket, act, "soft small"),
           ticket.goal !== null &&
             part("Goal", h("p", { "data-testid": IDS.goal, class: "goal" }, ticket.goal)),
           written("Reasoning", IDS.reasoning, ticket.reasoning),
           ticket.done.length > 0 &&
-            part(DONE, h("ul", { class: "done" }, ticket.done.map(doneRow))),
-          ticket.tests && part(TESTS, testsPart(ticket.tests)),
+            part(PART.done, h("ul", { class: "done" }, ticket.done.map(doneRow))),
+          ticket.tests && part(PART.tests, testsPart(ticket.tests)),
           written("Ticket", IDS.text, ticket.text),
           decisionLine(ticket, act, "soft small"),
           model(ticket, act),
         ],
-        part(RISKY, riskyBody(ticket)),
+        part,
       ),
     ),
     foot(ticket, act),
