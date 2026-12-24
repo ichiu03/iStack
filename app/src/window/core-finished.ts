@@ -2,7 +2,7 @@
 // says the same of its checks (`checked` in engine/src/conductor/catch-up.ts).
 import type { BoardTicket, EvidencePage } from "../../../engine/src/api.ts";
 import { plainText } from "./core-names.ts";
-import { proofOf, type State } from "./core-state.ts";
+import { isFinished, proofOf, type State } from "./core-state.ts";
 
 const PASSED = "Its checks and its review passed";
 /** Not a gap in a ticket whose review is known to have passed. */
@@ -49,9 +49,9 @@ function did({ title: asked }: BoardTicket, page: EvidencePage | null): string[]
   return [known ? "" : `${title}.`, changed];
 }
 
-/** Null unless the ticket is ready to check. */
+/** Null unless the ticket is ready to check or has shipped. */
 export function finished(ticket: BoardTicket, state: State): string | null {
-  if (ticket.category !== "ready") return null;
+  if (!isFinished(ticket)) return null;
   const page = proofOf(state, ticket)?.page ?? null;
   const words = [...did(ticket, page), checked(ticket, page)].filter(Boolean).join(" ");
   return words ? plainText(state, words) : null;
