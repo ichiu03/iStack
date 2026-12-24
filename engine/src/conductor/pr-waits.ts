@@ -1,33 +1,12 @@
 // What makes a PR the user's own to settle: it changes tests or checks only they may approve, it is
 // risky by the files it really changes, or it can't be undone. Merging by itself (merges.ts) and fixing
 // by itself (reviews.ts) both stop there. See docs/architecture.md, "Merging by itself".
-import { APPROVAL_LABEL, type LabelEvent, protectedChanges } from "../../../ci/test-guard.ts";
+import { APPROVAL_LABEL, type LabelEvent } from "../../../ci/test-guard.ts";
 import type { TicketKey } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
+import { guardedChanges, listed, testsWhy, unokayed } from "./okayed-tests.ts";
 import { type ChangedFile, type ChangeRisk, cantBeUndone, changeRisk } from "./risk.ts";
 import type { TicketStore } from "./store.ts";
-
-/** Every page of a list GitHub gives of a PR. */
-export const listed = async <T>(gh: Gh, path: string): Promise<T[]> =>
-  (JSON.parse(await gh(["api", "--paginate", "--slurp", `${path}?per_page=100`])) as T[][]).flat();
-
-/** git's letter for how GitHub says a file changed; any other is a change like any (`M`). */
-const LETTER: Record<string, string> = {
-  added: "A",
-  removed: "D",
-  renamed: "R100",
-  copied: "C100",
-};
-
-/** A PR's files as `git diff --name-status -z` lists them, which is what the guard's rule reads. */
-const nameStatus = (files: ChangedFile[]) =>
-  files
-    .map(({ filename, previous_filename, status }) => {
-      const letter = LETTER[status] ?? "M";
-      const paths = /^[RC]/.test(letter) ? [previous_filename ?? filename, filename] : [filename];
-      return `${[letter, ...paths].join("\0")}\0`;
-    })
-    .join("");
 
 /** Whether a person put `tests-approved` on last: a workflow of the PR's own could add it too. */
 async function byPerson(gh: Gh, repo: string, pr: number): Promise<boolean> {
@@ -40,12 +19,19 @@ async function byPerson(gh: Gh, repo: string, pr: number): Promise<boolean> {
 }
 
 /**
- * Whether a PR with these files needs the label, by the guard's own rule, and whether a person put it
- * on last. Whether it is still on is for the last look at the PR.
+ * What a PR into `base` with these files needs the label for, by the guard's own rule, and whether a
+ * person put it on last. Whether it is still on is for the last look at the PR.
  */
-export async function guarded(gh: Gh, repo: string, pr: number, files: ChangedFile[]) {
-  if (protectedChanges(nameStatus(files)).length === 0) return { needs: false, person: false };
-  return { needs: true, person: await byPerson(gh, repo, pr) };
+export async function guarded(
+  gh: Gh,
+  repo: string,
+  pr: number,
+  base: string,
+  files: ChangedFile[],
+) {
+  const changes = await guardedChanges(gh, repo, base, files);
+  const needs = changes.guarded.length > 0;
+  return { changes, needs, person: needs && (await byPerson(gh, repo, pr)) };
 }
 
 /** Why a change of this risk is the user's to merge (docs/vision.md), or null. */
@@ -61,7 +47,6 @@ export const undoable = (oneWay: string | null) =>
 export const FOR_LABEL = "so it waits for your tests-approved label";
 /** Why a PR waits for the label: the guard says so, or its status says otherwise and is wrong. */
 export const LABEL_WHY = `it changes existing tests, ${FOR_LABEL}`;
-export const GUARDED_WHY = `it changes tests, checks or workflows that only you may approve, ${FOR_LABEL}`;
 
 /**
  * Notes the PR's commit `head` as iStack's own when it is GitHub's update of the branch that iStack asked
@@ -90,13 +75,27 @@ export async function prWaits(
   pr: number,
 ): Promise<string | null> {
   const label = store.ticket(repo, number)?.risk ?? null;
-  const tickets = [store.approvedBody(repo, number)?.text, store.body(repo, number)?.text];
+  const agreed = store.approvedBody(repo, number)?.text;
+  const tickets = [agreed, store.body(repo, number)?.text];
   const files = await listed<ChangedFile>(gh, `repos/${repo}/pulls/${pr}/files`);
-  const view = await forRepo(gh, repo)(["pr", "view", String(pr), "--json", "body,labels"]);
-  const { body, labels = [] } = JSON.parse(view) as { body: string; labels?: { name: string }[] };
-  const { needs, person } = await guarded(gh, repo, pr, files);
+  const view = await forRepo(
+    gh,
+    repo,
+  )(["pr", "view", String(pr), "--json", "baseRefName,body,labels"]);
+  const {
+    baseRefName,
+    body,
+    labels = [],
+  } = JSON.parse(view) as {
+    baseRefName: string;
+    body: string;
+    labels?: { name: string }[];
+  };
+  const { changes, needs, person } = await guarded(gh, repo, pr, baseRefName, files);
   const approved = person && labels.some(({ name }) => name === APPROVAL_LABEL);
   const one_way = cantBeUndone(store, { repo, pr }, { tickets, body, files });
-  if (needs && !approved) return GUARDED_WHY;
+  // Tests the ticket names are okayed for its agent to change; only the merge still needs the label.
+  const okayed = changes.all && unokayed(changes, agreed).length === 0;
+  if (needs && !approved && !okayed) return `${testsWhy(changes, agreed)}, ${FOR_LABEL}`;
   return undoable(one_way) ?? risky(await changeRisk(label, files));
 }

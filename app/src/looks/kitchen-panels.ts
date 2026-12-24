@@ -20,6 +20,7 @@ import { decisionBody } from "./decision-parts.ts";
 import { art, button, choices, icon, part } from "./kitchen-parts.ts";
 import { nameForm } from "./name-form.ts";
 import { makeReport, openReport, reportBody } from "./report-parts.ts";
+import { TESTS, testsPart } from "./tests-part.ts";
 
 export function drawBar(view: View, act: Act): VNode {
   const { bar, alfred, panel } = view;
@@ -187,7 +188,7 @@ function drawAnswers(alfred: AlfredView, act: Act): VNode {
   );
 }
 
-function drawDraft({ id, title, goal, reasoning, done }: DraftView): VNode {
+function drawDraft({ id, title, goal, reasoning, done, tests }: DraftView): VNode {
   return h(
     "article",
     { key: id, "data-testid": IDS.draft, class: "k-draft" },
@@ -209,6 +210,7 @@ function drawDraft({ id, title, goal, reasoning, done }: DraftView): VNode {
         ),
       ),
     ),
+    tests && part(TESTS, testsPart(tests)),
   );
 }
 

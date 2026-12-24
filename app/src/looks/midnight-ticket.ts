@@ -12,6 +12,7 @@ import { decisionLine } from "./decision-parts.ts";
 import { type Icon, icon } from "./midnight-art.ts";
 import { button, part, segments } from "./midnight-parts.ts";
 import { doneResults, SEE, seeBody } from "./see-parts.ts";
+import { TESTS, testsPart } from "./tests-part.ts";
 
 /** Longer than this and the title is set smaller, so it stays at two or three lines. */
 const LONG_TITLE = 56;
@@ -182,6 +183,7 @@ export const ticketPage = (ticket: TicketView, away: boolean, act: Act): VNode =
       written("Reasoning", IDS.reasoning, ticket.reasoning),
       ticket.done.length > 0 &&
         part("Definition of done", h("ul", { class: "done" }, ticket.done.map(doneRow))),
+      ticket.tests && part(TESTS, testsPart(ticket.tests)),
       written("Ticket", IDS.text, ticket.text),
       decisionLine(ticket, act, "soft small"),
       model(ticket, act),

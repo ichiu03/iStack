@@ -25,9 +25,11 @@ while [ $# -gt 0 ]; do
 done
 [ -d "$dir" ] || { echo "no such folder: $dir" >&2; exit 1; }
 schema="$(cd "$(dirname "$0")" && pwd)/ticket-schema.md"
-sections="$(sed -n 's/^Label sections:[[:space:]]*//p' "$schema" | head -1)"
+# No pipe into a reader that stops early (grep -q, head): what writes to it then dies of the closed pipe,
+# and pipefail makes a match a failure.
+sections="$(sed -n '/^Label sections:/{s/^Label sections:[[:space:]]*//p;q;}' "$schema")"
 [ -n "$sections" ] || { echo "no 'Label sections:' line in $schema" >&2; exit 1; }
-fixed="$(sed -n 's/^Fixed labels:[[:space:]]*//p' "$schema" | head -1)"   # optional
+fixed="$(sed -n '/^Fixed labels:/{s/^Fixed labels:[[:space:]]*//p;q;}' "$schema")"   # optional
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/alfred.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT
 state="$dir/filed.txt"; touch "$state"
 drafts=("$dir"/[0-9]*.md)
@@ -38,6 +40,42 @@ nn_of() { basename "$1" | sed -E 's/^([0-9]+).*/\1/'; }
 subst() {  # body file -> stdout, #T<NN> replaced for every draft filed so far
   MAP="$(tr '\n' ' ' < "$state")" perl -pe 'BEGIN { %m = split " ", $ENV{MAP} }
     s/#T(\d+)(?!\d)/exists $m{$1} ? "#$m{$1}" : "#T$1"/ge' "$1"
+}
+
+named_tests() {  # body file -> the paths its "Changes tests" line names; fails when it can't be read
+  # The engine reads the same line (namedTests in engine/src/conductor/named-tests.ts).
+  perl -0777 -ne '
+    utf8::decode($_);
+    s/<!--.*?(?:-->|\z)//gs; s/\r\n?/\n/g;
+    my $said = () = /^[^A-Za-z0-9_\n]*changes[^\S\n]+tests[^A-Za-z0-9_\n]*:/gim;
+    exit 0 unless $said;
+    s/^ {0,3}(`{3,}+|~{3,}+).*?(?:^ {0,3}\1[`~]*[ \t]*$|\z)//gms;
+    my $another = qr/`[^`\s]+`[\s*_]*:|(?:^|\s)[^\s`\/]+\/[^\s`]+:(?=\s|\z)/;
+    my ($under) = /^### Risk reason[ \t]*\n(.*?)(?=^#{1,3}\s|\z)/ims or exit 1;
+    my ($list, $rest) = $under =~ /^\*\*Changes tests:\*\*(.*?)(?=\n\s*(?:\n|\z|\*\*|[-+*] |#)|\z)(.*)\z/ms or exit 1;
+    exit 1 if $said > 1 or $rest =~ $another;
+    $list =~ s/\s+/ /g; $list =~ s/^ | $//g;
+    for (split /;\s+(?=`)/, $list, -1) {
+      m{^`(?!/)((?!(?:[^`\s]*/)?\.{0,2}(?:/|`))[^`\s*?{}|<>\\,;:"]*[^`\s*?{}|<>\\,;:"/]\.[A-Za-z0-9_-]+)`: +(\S.*)$} or exit 1;
+      my ($path, $why) = ($1, $2);
+      exit 1 if $why =~ $another or length $path > 300 or $path =~ /[\p{Cc}\x{202a}-\x{202e}\x{2066}-\x{2069}]/;
+      utf8::encode($path);
+      push @paths, $path;
+    }
+    exit 1 unless @paths;
+    print "$_\n" for @paths' "$1"
+}
+check_tests() {  # draft, body file: every test it names is a file on the default branch
+  local path at type
+  named_tests "$2" > "$tmp/tests" || {
+    echo "$1: \"**Changes tests:**\" has to be one line under ### Risk reason, only when there are any, with the path of each test's file in it and \"; \" between them: \`path\`: why; \`path\`: why" >&2; exit 1; }
+  while read -r path; do
+    at="$(printf '%s' "$path" | perl -pe 's/([^A-Za-z0-9_.\/~-])/sprintf "%%%02X", ord $1/ge')"
+    if type="$(gh api "repos/{owner}/{repo}/contents/$at" --jq 'if type == "array" then "dir" else .type end' 2> "$tmp/err" < /dev/null)"; then
+      [ "$type" != dir ] || { echo "$1: names a folder, not a test: $path" >&2; exit 1; }
+    elif grep -q 'HTTP 404' "$tmp/err"; then echo "$1: names a test that isn't on the default branch: $path" >&2; exit 1
+    else cat "$tmp/err" >&2; echo "gh api failed: couldn't look for $path" >&2; exit 1; fi
+  done < "$tmp/tests"
 }
 
 all_nn=" "; for f in "${drafts[@]}"; do all_nn="$all_nn$(nn_of "$f") "; done
@@ -60,13 +98,14 @@ for f in "${drafts[@]}"; do
        END { exit closed ? 0 : 1 }' "$f" || { echo "$f: needs front matter opened and closed by ---" >&2; exit 1; }
   awk 'NR==1 {fm=1; next} fm && $0=="---" {exit} fm {print}' "$f" > "$tmp/$nn.front"
   awk 'NR==1 {fm=1; next} fm && $0=="---" {fm=0; next} !fm {print}' "$f" > "$tmp/$nn.body"
-  title="$(sed -n 's/^title:[[:space:]]*//p' "$tmp/$nn.front" | head -1 | sed -E 's/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/')"
+  title="$(sed -n '/^title:/{s/^title:[[:space:]]*//p;q;}' "$tmp/$nn.front" | sed -E 's/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/')"
   [ -n "$title" ] || { echo "$f: no title in front matter" >&2; exit 1; }
   printf '%s' "$title" > "$tmp/$nn.title"
   grep -q '[^[:space:]]' "$tmp/$nn.body" || { echo "$f: empty body" >&2; exit 1; }
   for ref in $(grep -oE '#T[0-9]+' "$tmp/$nn.body" | sort -u | sed 's/#T//'); do
     case "$all_nn" in *" $ref "*) ;; *) echo "$f: refers to #T$ref, but there is no draft $ref" >&2; exit 1;; esac
   done
+  [ -n "$(num_of "$nn")" ] || check_tests "$f" "$tmp/$nn.body"   # one filed already passed this
   : > "$tmp/$nn.labels"
   type="$(awk '$1=="type:" {print $2; exit}' "$tmp/$nn.front")"; pairs="$sections"
   if [ -n "$type" ]; then echo "type:$type" >> "$tmp/$nn.labels"; wanted="${wanted}type:$type"$'\n'
@@ -90,7 +129,7 @@ echo "risk: as each ticket states it, not checked here. It is checked against th
 
 existing="$(gh label list --limit 500 --json name -q '.[].name')" || { echo "gh label list failed" >&2; exit 1; }
 missing="$(printf '%s' "$wanted" | sort -u | while read -r l; do
-  [ -n "$l" ] && ! printf '%s\n' "$existing" | grep -qxF "$l" && echo "$l"; done || true)"
+  [ -n "$l" ] && ! grep -qxF "$l" <<< "$existing" && echo "$l"; done || true)"
 if [ -n "$missing" ]; then
   if ! $create_labels; then
     echo "labels missing from the repo: $(echo $missing). Rerun with --create-labels once the user agrees." >&2; exit 1

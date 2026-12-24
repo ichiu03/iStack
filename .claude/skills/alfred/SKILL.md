@@ -96,10 +96,11 @@ Either way, a few short sentences a turn. Detail goes in the drafts folder.
   a fresh subagent with the repo and nothing else, because you can't see your own gaps. Fix what it finds,
   ask the user what is theirs, and don't send it round again.
 - **One yes per ticket, never one for a batch.** Say each ticket back in a sentence, with its risk, whether it
-  can't be undone and your guesses, and wait for its own yes before the next.
+  can't be undone, each existing test it changes and why, and your guesses, and wait for its own yes
+  before the next.
 
 Filing: `.claude/skills/alfred/file-drafts.sh <folder> --only 01` is a dry run of draft 01. Do that before
-you ask for its yes, so that a missing label shows first. After the yes, `<folder> --file --only 01`, with
+you ask for its yes, so that a missing label or a wrong path shows first. After the yes, `<folder> --file --only 01`, with
 `--create-labels` only if the user agreed to new labels. File what a ticket waits for before it, and
 give the link.
 
