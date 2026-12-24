@@ -68,12 +68,12 @@ for (const look of LOOKS) {
 
     test("Alfred's draft shows them before it is filed", async () => {
       const world = await alfredWorld([], `look=${look}\n`, engineEntry);
+      world.alfred.replies = [{ drafts: [draft("Count in the title", { tests: TESTS })] }];
       const app = await launchApp({ ...world.env, ISTACK_NO_FOCUS: "1" });
       try {
         const page = await app.firstWindow();
         await small(app, page);
         await expect(page.getByTestId(IDS.window)).toBeVisible({ timeout: 20_000 });
-        world.alfred.replies = [{ drafts: [draft("Count in the title", { tests: TESTS })] }];
         await page.getByTestId(IDS.input).fill("Count in the title");
         await page.getByTestId(IDS.input).press("Enter");
         await expect(page.getByTestId(IDS.file)).toBeEnabled();
