@@ -2,7 +2,7 @@
 // one-owner world, whose engines here have the cloud switched on. A run there is the real job in
 // another process with the same fake `claude`, or one that does what a test's shell script says.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { approve, waitingOn } from "../engine/src/conductor/approval.ts";
@@ -187,8 +187,13 @@ export async function cloudWorld({ script, plan = [] }: { script?: string; plan?
       };
       while (!commits()) await sleep(50);
     },
-    /** What the engine keeps on disk of its cloud runs. */
-    kept: () => filesUnder(w.dir, []).filter((path) => path.startsWith(`${file("cloud")}/`)),
+    /** What the engine keeps on disk of its cloud runs. Only listed: files come and go as one is saved. */
+    kept: () =>
+      existsSync(file("cloud"))
+        ? readdirSync(file("cloud"), { recursive: true, withFileTypes: true })
+            .filter((entry) => entry.isFile())
+            .map((entry) => join(entry.parentPath, entry.name))
+        : [],
     /** All a run was asked, as only the job can read it. */
     asked({ inputs }: HubRun) {
       const parcel = readFileSync(join(hub.dir, "blobs", inputs.parcel ?? ""));
