@@ -1,13 +1,14 @@
 // What a review's verdict does to its ticket, in plain code and one transaction: the only way a
 // reviewer's word reaches the conductor. It moves the ticket in the store; it never touches GitHub.
 // See docs/architecture.md, "Reviewer".
-import type { ReviewsState, ReviewView, RoutedTicket, Ticket, TicketKey } from "../api.ts";
+import type { ReviewsState, ReviewView, RoutedTicket, TicketKey } from "../api.ts";
 import { readReviewSettings } from "../registry.ts";
 import { plain } from "../review/plain.ts";
 import type { ReviewResult } from "../review/result.ts";
+import { lastClashed, nextTry, onOthers } from "./again.ts";
 import { moneyLimit } from "./dispatch.ts";
 import type { NewReview, Review } from "./review-rows.ts";
-import { decideRoute, type RoutingInput, toUser } from "./route.ts";
+import { type RoutingInput, toUser } from "./route.ts";
 import { onTicket, Refusal, type TicketStore } from "./store.ts";
 
 const many = (n: number, one: string, more = `${one}s`) =>
@@ -35,20 +36,25 @@ export interface VerdictContext {
   input: RoutingInput;
   /** `max_review_rounds`. */
   most: number;
+  /** `max_failed_attempts`. */
+  tries: number;
+  /** Why the PR waits for the user (prWaits), or null: then no fix of it starts by itself. */
+  held: string | null;
   now: Date;
 }
 
 /**
  * Moves an `in_review` ticket on its review's verdict. `ship` leaves it in review, for the done
- * check and then the user. `fix` sends it for approval of a run on the same PR, at the retry
- * effort, until its fix verdicts pass `max_review_rounds`; that one, `block` and `error` go to the
- * user. A fix round is never a failed attempt: the run it judged made a PR.
+ * check and then the user. `fix` has the same agent fix the same PR, at the retry effort (nextTry):
+ * the try that made the PR failed, and counts as one, but for a clash (lastClashed), or for commits
+ * iStack didn't make, whose fix waits for a yes. A fix past `max_review_rounds`, `block` and `error` go to
+ * the user.
  */
 export function applyVerdict(
   store: TicketStore,
-  ticket: Ticket,
-  { pr, result }: { pr: number; result: ReviewResult },
-  { input, most, now }: VerdictContext,
+  ticket: RoutedTicket,
+  { pr, head, result }: { pr: number; head: string; result: ReviewResult },
+  { input, most, tries, held, now }: VerdictContext,
 ): void {
   const { repo, number } = ticket;
   if (result.verdict === "ship") return;
@@ -58,17 +64,25 @@ export function applyVerdict(
     return;
   }
   const asked = fixesAsked(result);
+  const others = onOthers(store, ticket, head);
+  if (others) {
+    const what = `${asked}, on commits iStack didn't make (PR #${pr})`;
+    nextTry(store, ticket, { what, most: tries, input, held: others, now });
+    return;
+  }
+  if (lastClashed(store, ticket)) {
+    const what = `${asked}, once other changes had come into its branch (PR #${pr})`;
+    nextTry(store, ticket, { what, most: tries, input, held, now });
+    return;
+  }
   const rounds = store.fixRounds(repo, number);
   if (rounds > most) {
     const why = `${asked}, after ${most} fix rounds, the most before it comes back to you; see PR #${pr}`;
     toUser(store, ticket, why, now);
     return;
   }
-  const last = store.lastAttempt(repo, number)?.effort;
-  const { route, state } = decideRoute(ticket, input, true, last);
-  const reason = `${asked} (PR #${pr}, fix round ${rounds} of ${most}); ${route.reason}`;
-  store.setRoute(repo, number, { ...route, reason, routed_at: now.toISOString() });
-  store.setState(repo, number, state, now);
+  const what = `${asked} (PR #${pr}, fix round ${rounds} of ${most})`;
+  nextTry(store, ticket, { what, most: tries, input, held, now });
 }
 
 export interface ClaimTerms {

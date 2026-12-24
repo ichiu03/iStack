@@ -158,8 +158,19 @@ export interface ReviewStore {
    * whether the PR's comment says so.
    */
   staleReviews(key: ReviewKey, marked: boolean): void;
-  /** The ticket's `fix` verdicts since it was last requeued or sent back for another review. */
+  /**
+   * The ticket's runs whose PR got a `fix` verdict since it was last requeued or sent back for another
+   * review; but for its clashes, and verdicts on a commit that isn't iStack's (isOwnCommit).
+   */
   fixRounds(repo: string, number: number): number;
+  /** Those runs, oldest first, each with the last such verdict on it. */
+  fixesAskedOf(repo: string, number: number): { attempt: number; result: ReviewResult }[];
+  /**
+   * The runs whose PR passed its review, and was then sent back all the same: what it clashes with came
+   * in as iStack brought its branch up to date since. One entry for each such verdict, since it was last
+   * requeued or sent back.
+   */
+  clashes(repo: string, number: number): number[];
   /** Stops counting this head's review: its verdict no longer stands, nor is it a fix round. */
   withdrawReview(key: ReviewKey): void;
   /** Stops counting every review of the ticket, failures included: the user asked for that. */
@@ -271,9 +282,18 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
   const stale = db.prepare(
     `UPDATE reviews SET stale = :stale WHERE ${ticket} AND head <> :head AND stale <> 1`,
   );
-  const fixes = db.prepare(
-    `SELECT count(*) AS n FROM reviews WHERE ${ticket} AND verdict = 'fix' AND counted = 1`,
+  const passed = `EXISTS (SELECT 1 FROM reviews AS before WHERE before.repo = reviews.repo
+    AND before.number = reviews.number AND before.attempt = reviews.attempt AND before.counted = 1
+    AND before.verdict = 'ship' AND before.started_at < reviews.started_at)`;
+  const asked = `FROM reviews WHERE ${ticket} AND verdict = 'fix' AND counted = 1
+    AND EXISTS (SELECT 1 FROM own_commits AS own WHERE own.repo = reviews.repo
+      AND own.number = reviews.number AND own.sha = reviews.head)`;
+  const fixes = db.prepare(`SELECT count(DISTINCT attempt) AS n ${asked} AND NOT ${passed}`);
+  const askedOf = db.prepare(
+    `SELECT attempt, result, max(rowid) AS last ${asked} AND NOT ${passed} GROUP BY attempt
+      ORDER BY attempt`,
   );
+  const clashes = db.prepare(`SELECT attempt ${asked} AND ${passed} ORDER BY rowid`);
   const key = ({ repo, number, head }: ReviewKey) => ({ repo, number, head });
   const owned = (review: NewReview) => ({
     ...key(review),
@@ -301,6 +321,13 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
       checked.run({ ...key(of), done: Number(done), notes: JSON.stringify(notes), checked_at }),
     staleReviews: (of, marked) => stale.run({ ...key(of), stale: marked ? 1 : 2 }),
     fixRounds: (repo, number) => (fixes.get({ repo, number }) as { n: number }).n,
+    fixesAskedOf: (repo, number) =>
+      (askedOf.all({ repo, number }) as { attempt: number; result: string }[]).map((row) => ({
+        attempt: row.attempt,
+        result: JSON.parse(row.result) as ReviewResult,
+      })),
+    clashes: (repo, number) =>
+      (clashes.all({ repo, number }) as { attempt: number }[]).map(({ attempt }) => attempt),
     withdrawReview: (of) => withdraw.run(key(of)),
     forgetReviews: (repo, number) => forget.run({ repo, number }),
     reviewPause: (repo) => why(pause.get({ repo })),

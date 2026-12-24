@@ -17,6 +17,7 @@ import type {
 } from "../api.ts";
 import { PROBLEM_TABLE, type ProblemStore, problemStore } from "../problems/rows.ts";
 import type { ReviewResult } from "../review/result.ts";
+import { AGAIN_TABLES, type AgainStore, againStore } from "./again-rows.ts";
 import { CATCH_UP_TABLES, type CatchUpStore, catchUpStore } from "./catch-up-rows.ts";
 import { DECISIONS_TABLE, type DecisionStore, decisionStore } from "./decision-rows.ts";
 import { KEPT_TABLES, type KeptStore, keptStore } from "./kept-rows.ts";
@@ -39,11 +40,14 @@ export const TRANSITIONS: Record<TicketState, readonly TicketState[]> = {
   new: ["awaiting_approval", "needs_user"],
   awaiting_approval: ["approved", "needs_user", "new", "in_review"],
   approved: ["running", "awaiting_approval"],
-  running: ["in_review", "awaiting_approval", "needs_user"],
-  in_review: ["merged", "awaiting_approval", "needs_user"],
+  running: ["in_review", "awaiting_approval", "approved", "needs_user"],
+  in_review: ["merged", "awaiting_approval", "approved", "needs_user"],
   merged: [],
   needs_user: ["new", "awaiting_approval", "in_review"],
 };
+
+/** Where nothing of a yes is left to use: the user has the ticket, or it is over. */
+const USERS: readonly TicketState[] = ["new", "needs_user", "merged"];
 
 /** The ticket's GitHub facts: everything sync writes. State and timestamps are the store's. */
 export type TicketFacts = Omit<Ticket, "state" | "created_at" | "updated_at">;
@@ -139,18 +143,25 @@ export const MIGRATIONS = [
 ];
 
 /**
- * The outcomes that count as a failed attempt: a finished try that failed, and one out of time or
- * money, or whose agent crashed, with nothing new to show (FAILED). Not `orphaned` (the engine stopped, not the run), `unstarted`
- * (claude never ran), `stopped` (the user did), `outside` (the network, GitHub or Claude's API did) nor
- * `ticket_problem` (the ticket is at fault).
+ * The outcomes that count as a failed attempt: a finished try that failed, and one out of time or money
+ * with nothing new to show (FAILED). Not a crash of the agent (CRASHED), `orphaned` (the engine stopped,
+ * not the run), `unstarted` (claude never ran), `stopped` (the user did), `outside` (the network, GitHub
+ * or Claude's API did) nor `ticket_problem` (the ticket is at fault).
  */
 export const FAILURES: readonly RunOutcome[] = ["failed", "killed"];
 
-/** Whether an attempts row counts as failed: one in FAILURES, but not a `killed` one that saved new work. */
+/** How the engine's reason for a `killed` run begins when its agent's own process crashed. */
+export const CRASHED = "claude crashed (";
+
+/**
+ * Whether an attempts row counts as failed: one in FAILURES, but not a `killed` one that crashed or saved
+ * new work.
+ */
 const FAILED = `outcome IN (${FAILURES.map((one) => `'${one}'`).join(", ")}) AND NOT (
-  outcome = 'killed' AND EXISTS (SELECT 1 FROM saved_work AS kept WHERE kept.further = 1
-    AND kept.repo = attempts.repo AND kept.number = attempts.number
-    AND kept.attempt = attempts.attempt))`;
+  outcome = 'killed' AND (coalesce(reason, '') LIKE '${CRASHED}%'
+    OR EXISTS (SELECT 1 FROM saved_work AS kept WHERE kept.further = 1
+      AND kept.repo = attempts.repo AND kept.number = attempts.number
+      AND kept.attempt = attempts.attempt)))`;
 
 /** How long an issue body's excerpt in the approval view may be. */
 const EXCERPT = 280;
@@ -254,7 +265,8 @@ export interface TicketStore
     DecisionStore,
     CatchUpStore,
     KeptStore,
-    ProblemStore {
+    ProblemStore,
+    AgainStore {
   /** Every ticket, by repo, then number. */
   tickets(): Ticket[];
   ticket(repo: string, number: number): Ticket | undefined;
@@ -262,7 +274,8 @@ export interface TicketStore
   upsert(facts: TicketFacts, now: Date): Change;
   /**
    * Moves a ticket along `TRANSITIONS`; throws on any other move. Drops what held only where it was:
-   * its queued start, and CI's result on the PR it had in review.
+   * its queued start, CI's result on the PR it had in review, and a last look that never started; and
+   * the user's yes, once the ticket is theirs again.
    */
   setState(repo: string, number: number, to: TicketState, now: Date): Ticket;
   /** Every ticket with its route, or null when it has none; ordered as `tickets()`. */
@@ -301,6 +314,13 @@ export interface TicketStore
   heldSince(since: string, hard?: number): number;
   /** The ticket's failed attempts since it was last requeued. */
   failedAttempts(repo: string, number: number): number;
+  /**
+   * Its failed tries since then, of which `max_failed_attempts` are the most: those, and the runs whose
+   * PR its checks or its review sent back. A run is one failed try at most.
+   */
+  failedTries(repo: string, number: number): number;
+  /** The runs `failedAttempts` counts, oldest first. */
+  failedRuns(repo: string, number: number): Attempt[];
   /** Stops counting the ticket's failures and reviews so far: the user requeued it. */
   forgetFailures(repo: string, number: number): void;
   /** Keeps the issue's body as GitHub has it now. */
@@ -393,10 +413,11 @@ function connect(file: string): DatabaseSync {
     db.exec(NAMES_TABLE);
     db.exec(DECISIONS_TABLE);
     db.exec(SENT_BACK_TABLE);
-    db.exec(KEPT_TABLES);
-    db.exec(PROBLEM_TABLE);
     db.exec(AWAITED_TABLE);
+    db.exec(KEPT_TABLES);
     db.exec(ONE_WAYS_TABLE);
+    db.exec(AGAIN_TABLES);
+    db.exec(PROBLEM_TABLE);
     return db;
   } catch (error) {
     db.close();
@@ -465,7 +486,7 @@ export function openStore(file: string): TicketStore {
   const daySince = (since: string, hard = 1) =>
     day.get({ since, hard }) as { spent: number; held: number };
   const failed = db.prepare(
-    `SELECT count(*) AS n FROM attempts ${key} AND counted = 1 AND ${FAILED}`,
+    `SELECT * FROM attempts ${key} AND counted = 1 AND ${FAILED} ORDER BY attempt`,
   );
   const forget = db.prepare(`UPDATE attempts SET counted = 0 ${key}`);
   const putBody = db.prepare(
@@ -484,6 +505,7 @@ export function openStore(file: string): TicketStore {
   const reviews = reviewStore(db);
   const starts = startStore(db);
   const catchUps = catchUpStore(db);
+  const agains = againStore(db);
   /** An attempts row as an Attempt: without its `counted` flag. */
   const asAttempts = (rows: unknown[]) =>
     rows.map((row) => {
@@ -523,6 +545,7 @@ export function openStore(file: string): TicketStore {
     ...decisionStore(db),
     ...keptStore(db),
     ...problemStore(db),
+    ...agains,
     tickets: () => all.all() as unknown as Ticket[],
     ticket,
     upsert(facts, now) {
@@ -540,6 +563,8 @@ export function openStore(file: string): TicketStore {
       // First, so a crash in between loses these rather than leaving them behind.
       starts.dropStart({ repo, number });
       reviews.setCiResult({ repo, number }, null);
+      if (to !== "running") agains.dropLastLook({ repo, number });
+      if (USERS.includes(to)) agains.dropYes({ repo, number });
       const at = now.toISOString();
       catchUps.noteMove({ repo, number, state: to, at });
       move.run({ repo, number, to, now: at });
@@ -575,7 +600,15 @@ export function openStore(file: string): TicketStore {
       return spent + held;
     },
     heldSince: (since, hard) => daySince(since, hard).held,
-    failedAttempts: (repo, number) => count(failed.get({ repo, number })),
+    failedAttempts: (repo, number) => failed.all({ repo, number }).length,
+    failedTries(repo, number) {
+      const runs = [
+        ...asAttempts(failed.all({ repo, number })),
+        ...reviews.fixesAskedOf(repo, number),
+      ];
+      return new Set(runs.map(({ attempt }) => attempt)).size;
+    },
+    failedRuns: (repo, number) => asAttempts(failed.all({ repo, number })),
     forgetFailures(repo, number) {
       forget.run({ repo, number });
       reviews.forgetReviews(repo, number);

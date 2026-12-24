@@ -30,6 +30,7 @@ import {
   changeEffort,
   reassign,
   sendBack,
+  stopTicket,
   unapprove,
   undoSendBack,
 } from "./conductor/approval.ts";
@@ -408,14 +409,12 @@ const postDispatch = decision(async (store, key, _body, options) => {
 
 /** The user's Stop: answers once the run's end is recorded, with the ticket as that left it. */
 const postStop = decision(async (store, key, _body, { dispatch }) => {
-  const { repo, number } = key;
-  const state = store.ticket(repo, number)?.state;
-  if (!state) throw new Refusal(404, `no ticket ${repo}#${number}`);
-  if (state !== "running") throw new Refusal(409, "no work is going on it now");
+  const ticket = stopTicket(store, key, new Date());
+  if (ticket.state !== "running") return ticket; // between two tries: the next one was all there was
   if (!(await dispatch?.runner.stopRun(key))) {
     throw new Refusal(409, "another copy of iStack is working on it, or it is just ending");
   }
-  return store.routedTicket(repo, number);
+  return store.routedTicket(key.repo, key.number);
 });
 
 async function getRuns(_req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
