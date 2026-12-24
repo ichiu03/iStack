@@ -7,6 +7,8 @@ export default defineConfig({
   globalSetup: "./test-support/run-temp.ts",
   timeout: 60_000,
   workers: 1,
+  // One focused test (`test.only`, under whatever name) would have the others skip, and the run pass.
+  forbidOnly: true,
   reporter: "list",
   outputDir: "test-results",
 });
