@@ -3,10 +3,11 @@
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { type AlfredWorld, alfredWorld } from "../../test-support/alfred-world.ts";
+import { type AlfredWorld, alfredWorld, REPO } from "../../test-support/alfred-world.ts";
 import { TYPES } from "../src/alfred/answer.ts";
 import { rulesPath } from "../src/alfred/rules.ts";
 import { playbookSection } from "../src/conductor/playbooks.ts";
+import { cantBeUndone } from "../src/conductor/risk.ts";
 import { ticketLabels } from "../src/gh.ts";
 import { reviewTicket } from "../src/review/gather.ts";
 import { ticketBrief } from "../src/review/markdown.ts";
@@ -89,9 +90,15 @@ it("a ticket that can't be undone is filed with the one-way line, and no other t
   ]);
   await a.say("delete the old rows");
   await a.fileIt();
-  // The engine's risk check looks for the line's first words, at the start of a line.
   const [filed] = (await a.github()).issues;
   expect(filed?.body).toMatch(/^\*\*Door:\*\* one-way: old rows are deleted\.$/m);
+  // The engine's own check reads the one as final, and the usual ticket as not.
+  const judged = (pr: number, text = "") =>
+    a?.store((store) =>
+      cantBeUndone(store, { repo: REPO, pr }, { tickets: [text], body: "", files: [] }),
+    );
+  expect(judged(1, filed?.body)).toBe("its ticket says so");
+  expect(judged(2, usual)).toBeNull();
 });
 
 it("a short ticket is filed, routed, and read with its goal, reasons and checks", async () => {
