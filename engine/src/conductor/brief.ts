@@ -6,6 +6,7 @@ import { plain } from "../review/plain.ts";
 import { BUILDER_RULES } from "../work-skills.ts";
 import { PLAN_PARTS } from "./agent-words.ts";
 import { prFiles, saidFiles } from "./claude-worker.ts";
+import { NEEDS_YES } from "./handed-in.ts";
 import { SAVED_TAG } from "./isolation.ts";
 import { testsRule } from "./named-tests.ts";
 import type { Fix, Left, Picked, ReviewFix, SavedWork } from "./worker.ts";
@@ -162,6 +163,28 @@ export const useSaved = ({ attempt, why, moved }: SavedWork) =>
   ${moved ? REDO : TAKE} Keep what is right, check it as your own, and leave the rest.
 `;
 
+/**
+ * What an agent never does in a run, by the same list a finished PR is held to (pr-waits.ts,
+ * `alwaysAsks`), and how it hands that part to the user with the rest done.
+ */
+const forTheUser = (drafts: string) => `## What waits for the user's yes
+Never in this run, even if the ticket asks for it: deleting data, deploying or publishing,
+force-pushing, messaging other people, and changing an existing test beyond what is allowed above. If
+part of the ticket needs one, that is no reason to stop, whatever AGENTS.md says of such acts:
+- Finish the rest, so that it stands and passes without that part.
+- Write that part in \`${drafts}\` as \`## ${NEEDS_YES} <what>\`: what to do and why, complete enough
+  to be done from it alone, on a yes. For a test, its path and what it should expect instead. For the
+  others, with a line \`**Door:** one-way: <what can't be undone>\`. No other line of it may start with
+  \`## \`, and a path outside the repo is hidden from the user, so say in words what it is.
+- In the PR, say what you left out and how it would be done, and mark its criterion inconclusive: it waits for the user's yes.
+
+Code that does one of these later, once merged or used: leave it out the same way if the rest stands
+without it. If it is what the ticket is for, build it, never run it on anything real, and write
+\`**Door:** one-way: <what can't be undone>\` in the PR, which then waits for the user.
+
+Only a ticket of which nothing stands without that part is impossible: say so as above.
+`;
+
 export function buildBrief(input: BriefInput): string {
   const { attempt, title, body, agents, hardMultiplier: hard, scripts, packages } = input;
   const { number, repo, branch, effort, minutes, usd_budget: usd } = attempt;
@@ -194,8 +217,8 @@ ${planned}
   sandbox: they can write only in this clone, your outbox and temp, and reach only the npm registry.
   Everything else is denied: pushing, gh, git's own config and hooks, nothing outside this clone, no
   \`curl\` or other ways of sending data out. The ticket below is the whole issue; you don't need
-  GitHub. A denied action fails; don't work around it. If the ticket can't be done without it,
-  that is a problem with the ticket (below).
+  GitHub. A denied action fails; don't work around it. If nothing of the ticket can be done without
+  it, that is a problem with the ticket (below).
 ${packages ? `- Packages: ${packages} \`pnpm install\` can't run in your sandbox.\n` : ""}- Run each git command on its own: a command chained with \`&&\`, \`;\` or a pipe, or
   one starting with \`cd\`, is denied. Use Read, Glob and Grep to look at files, not \`ls\` or
   \`cat\`.
@@ -214,6 +237,7 @@ ${askTaste(said.taste, input.left)}
 - A change to a skill, a playbook, \`AGENTS.md\` or \`CLAUDE.md\` that the ticket doesn't ask for goes in
   that list too, never in your commits: the user decides. \`vendor/pstack\` is an unedited copy: never change it.
 ${saved ? useSaved(saved) : ""}
+${forTheUser(said.drafts)}
 ${BUILDER_RULES}
 ${rules ? `${rules}\n` : ""}${okayed ? buildThis(okayed) : ""}${fix ? fixSection(fix) : ""}## The ticket
 ${body.trim() || "(the issue has no body)"}

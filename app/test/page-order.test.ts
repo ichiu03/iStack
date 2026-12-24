@@ -5,12 +5,12 @@ import type { Board, Press } from "../../engine/src/api.ts";
 import { closeCore, coreWindow, wait } from "../../test-support/core-window.ts";
 import { waits } from "../../test-support/page-lists.ts";
 
-const drawn = vi.hoisted(() => () => import("../../test-support/drawn.ts"));
-vi.mock("../src/window/h.ts", async () => (await drawn()).nothingDrawn);
-vi.mock("../src/looks/index.ts", async () => (await drawn()).drawn);
 afterEach(closeCore);
 
 const MINUTE = 60_000;
+const drawn = vi.hoisted(() => () => import("../../test-support/drawn.ts"));
+vi.mock("../src/window/h.ts", async () => (await drawn()).nothingDrawn);
+vi.mock("../src/looks/index.ts", async () => (await drawn()).drawn);
 
 /** A window on 1, 2 and 3 that nobody has touched for a while; then the engine lists them backwards. */
 async function turned() {

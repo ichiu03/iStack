@@ -17,6 +17,36 @@ const FENCED = `Before and after:
 
 const TABLE = "| a | b | c |\n|---|---|---|\n";
 
+describe("a mention in a PR's text", () => {
+  it.each([
+    ["thanks @octocat", "thanks @\u200boctocat"],
+    ["@octo-org/core: look", "@\u200bocto-org/core: look"],
+    ["(@a), /@b and _@c_", "(@\u200ba), /@\u200bb and _@\u200bc_"],
+    ["&#64;a &#x40;b &commat;c", "&#64;\u200ba &#x40;\u200bb &commat;\u200bc"],
+    ["[@a](https://example.test/x)", "[@\u200ba](https://example.test/x)"],
+    ["a `code` then @a `@b`", "a `code` then @\u200ba `@b`"],
+    // No address, whatever it looks like.
+    ["xhttps://a.test/@b", "xhttps://a.test/@\u200bb"],
+    ["`curl https://a.test/x`/@b", "`curl https://a.test/x`/@\u200bb"],
+    ["[bot]@octocat", "[bot]@\u200boctocat"],
+  ])("%s messages nobody", (text, wanted) => {
+    expect(publicText(text, CLONE)).toBe(wanted);
+    expect(publicText(wanted, CLONE)).toBe(wanted);
+  });
+
+  it.each([
+    ["an email address", "write to a.b@example.test"],
+    ["code", "`@types/node` and\n\n```ts\n@decorated\nclass A {}\n```\n"],
+    ["a web address", "[it](https://example.test/@a/b) and https://example.test/@a"],
+    ["an @ alone", "a @ b @"],
+    ["a link's address", "[it](node_modules/@types/node) and ![shot](docs/@a.png)"],
+    ["an address with no scheme", "www.example.test/@a"],
+    ["a bot's email", "By a[bot] <1+a[bot]@users.noreply.github.com>"],
+  ])("isn't %s, which stays as it was beside one", (_, text) => {
+    expect(publicText(`${text}\n\n@octocat`, CLONE)).toBe(`${text}\n\n@\u200boctocat`);
+  });
+});
+
 describe("a PR's text", () => {
   it.each([
     [`see ${CLONE}/src/a.ts:3`, "see src/a.ts:3"],
