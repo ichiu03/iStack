@@ -92,12 +92,12 @@ const expired = () => {
 describe("a review that can't be acted on", FLOW, () => {
   it("never starts while the routing that a fix would need can't be read", async () => {
     const seen = await inReview([answer("ship"), answer("ship"), answer("ship")]);
-    await editRegistry("model: cheap", "model: nope");
+    await editRegistry("codex, model: default", "codex, model: nope");
     await reviewTimes(3);
     expect([seen.length, w.spent()]).toEqual([0, 2]); // the run's $2
     expect(w.ticket().state).toBe("in_review");
     expect(await waitShown()).toContain("nope");
-    await editRegistry("model: nope", "model: cheap");
+    await editRegistry("codex, model: nope", "codex, model: default");
     await reviewTimes(1);
     expect((await w.inReview())?.review?.verdict).toBe("ship");
   });

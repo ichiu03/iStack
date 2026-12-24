@@ -64,7 +64,8 @@ export function applyVerdict(
     toUser(store, ticket, why, now);
     return;
   }
-  const { route, state } = decideRoute(ticket, input, true);
+  const last = store.lastAttempt(repo, number)?.effort;
+  const { route, state } = decideRoute(ticket, input, true, last);
   const reason = `${asked} (PR #${pr}, fix round ${rounds} of ${most}); ${route.reason}`;
   store.setRoute(repo, number, { ...route, reason, routed_at: now.toISOString() });
   store.setState(repo, number, state, now);

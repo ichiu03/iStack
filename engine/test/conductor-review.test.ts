@@ -78,9 +78,9 @@ describe("a ticket entering review", FLOW, () => {
     await w.review();
     expect(seen).toHaveLength(0);
     const ticket = w.ticket();
-    expect(ticket).toMatchObject({ state: "awaiting_approval", route: { effort: "high" } });
+    expect(ticket).toMatchObject({ state: "awaiting_approval", route: { effort: "medium" } });
     expect(ticket.route?.reason).toMatch(
-      /^CI failed: 1 failing job \(PR #107, fix round 1 of 2\); type docs/,
+      /^CI failed: 1 failing job \(PR #107, fix round 1 of 2\); any ticket/,
     );
     expect((await w.waiting())?.why).toMatch(
       /^Fixes PR #107, not a new run: CI failed: 1 failing job\./,
@@ -123,6 +123,18 @@ describe("the reviewer port", FLOW, () => {
 });
 
 describe("what a verdict does", FLOW, () => {
+  it("never asks for a fix with less effort than the user gave the run it judged", async () => {
+    await inReview([answer("fix", ["blocker"]), answer("fix", ["blocker"])]);
+    await w.review();
+    expect(w.ticket().route?.effort).toBe("medium"); // one step up from its low first run
+    await w.post(ROUTES.conductorEffort, { ...w.key, effort: "high" });
+    expect(await w.run()).toEqual([200, 200]);
+    expect(w.runs[1]).toMatchObject({ attempt: { attempt: 2, effort: "high" } });
+    await w.review();
+    expect(w.ticket()).toMatchObject({ state: "awaiting_approval", route: { effort: "high" } });
+    expect(w.ticket().route?.reason).toContain("fix round 2 of 2");
+  });
+
   it("fix, then ship: a run on the same PR after approval, a review round and not a failed attempt", async () => {
     const seen = await inReview([answer("fix", ["blocker", "major"]), answer("ship")]);
     const first = w.github.head;
