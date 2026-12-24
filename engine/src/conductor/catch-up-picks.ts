@@ -48,7 +48,7 @@ const TRY_FIRST = "Try it, then merge it.";
 const CHANGE = "Change what its ticket asks for, then try again.";
 
 const times = (n: number) => ["", "once", "twice"][n] ?? `${n} times`;
-const sentence = (text: string) =>
+export const sentence = (text: string) =>
   `${text.charAt(0).toUpperCase()}${text.slice(1)}${/[.!?…]$/.test(text) ? "" : "."}`;
 
 /** What on GitHub makes a ticket open work again; null when nothing can. */

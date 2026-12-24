@@ -22,6 +22,7 @@ import { alfredFace, box, icon } from "./arcade-art.ts";
 import { decisionBody } from "./decision-parts.ts";
 import { nameForm } from "./name-form.ts";
 import { makeReport, openReport, reportBody } from "./report-parts.ts";
+import { approvalsLine } from "./review-parts.ts";
 import { TESTS, testsPart } from "./tests-part.ts";
 
 export const press = (act: Act, intent: Intent) => ({ type: "button", onclick: () => act(intent) });
@@ -137,7 +138,12 @@ function results(view: ResultsView, ticket: string | undefined, act: Act): VNode
       "div",
       { class: "arc-panel-body" },
       view.figures
-        ? h("div", { class: "arc-figures" }, view.figures.map(figure))
+        ? h(
+            "div",
+            { class: "arc-figures" },
+            view.figures.map(figure),
+            approvalsLine(view, "arc-approvals"),
+          )
         : h(
             "p",
             { class: "arc-results-empty", "data-testid": IDS.resultsEmpty },

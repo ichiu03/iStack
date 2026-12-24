@@ -19,6 +19,7 @@ import { icon } from "./midnight-art.ts";
 import { button, closer, dialog, part, segments } from "./midnight-parts.ts";
 import { nameForm } from "./name-form.ts";
 import { makeReport, reportBody } from "./report-parts.ts";
+import { approvalsLine } from "./review-parts.ts";
 import { TESTS, testsPart } from "./tests-part.ts";
 
 /** A tick each for up to this many shipped tickets; more would be wallpaper. */
@@ -42,8 +43,9 @@ const ticks = (figures: Figure[]): Child => {
   );
 };
 
-const results = ({ windows, figures, empty }: ResultsView, act: Act): VNode =>
-  dialog(
+const results = (view: ResultsView, act: Act): VNode => {
+  const { windows, figures, empty } = view;
+  return dialog(
     "results",
     "Results",
     "page",
@@ -61,10 +63,16 @@ const results = ({ windows, figures, empty }: ResultsView, act: Act): VNode =>
       "div",
       { class: "scroll" },
       figures
-        ? [...figures.slice(0, 1).map(figure), ticks(figures), figures.slice(1).map(figure)]
+        ? [
+            ...figures.slice(0, 1).map(figure),
+            ticks(figures),
+            figures.slice(1).map(figure),
+            approvalsLine(view, "approvals"),
+          ]
         : h("p", { "data-testid": IDS.resultsEmpty, class: "goal" }, empty ?? "Loading…"),
     ),
   );
+};
 
 const log = ({ title, text }: { title: string; text: string }, act: Act): VNode =>
   dialog(

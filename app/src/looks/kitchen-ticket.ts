@@ -16,6 +16,7 @@ import { decisionLine } from "./decision-parts.ts";
 import { adviceLine, noFoot, noteLine } from "./group-parts.ts";
 import { button, choices, icon, part } from "./kitchen-parts.ts";
 import { toDrafts } from "./problem-parts.ts";
+import { BECAUSE, BUILT, DONE, RISKY, readingOrder, riskyBody } from "./review-parts.ts";
 import { toRough } from "./rough-parts.ts";
 import { doneResults, SEE, seeBody } from "./see-parts.ts";
 import { TESTS, testsPart } from "./tests-part.ts";
@@ -67,7 +68,7 @@ export function drawTicket({ ticket, status }: View, act: Act): VNode {
 }
 
 function drawBody(ticket: TicketView, act: Act): Child[] {
-  const { title, goal, reasoning, done, tests, text, because } = ticket;
+  const { title } = ticket;
   return [
     h(
       "div",
@@ -77,23 +78,29 @@ function drawBody(ticket: TicketView, act: Act): Child[] {
     ),
     drawCooks(ticket),
     drawPlace(ticket),
+    ...readingOrder(ticket, drawText(ticket, act), part(RISKY, riskyBody(ticket))),
+  ];
+}
+
+function drawText(ticket: TicketView, act: Act): Child[] {
+  const { goal, reasoning, done, tests, text, because } = ticket;
+  return [
     because !== null &&
       h(
         "div",
-        { key: "because", class: ticket.calm ? "k-because k-calm" : "k-because" },
+        { key: BECAUSE, class: ticket.calm ? "k-because k-calm" : "k-because" },
         h("p", { "data-testid": IDS.because }, because),
         ticket.hasLog && openLog(act),
       ),
     planPart(ticket.plan, act, "k-soft"),
     toDrafts(ticket, act, "k-soft", "k-go"),
-    ticket.finished &&
-      part("What was done", h("p", { "data-testid": IDS.finished }, ticket.finished)),
+    ticket.finished && part(BUILT, h("p", { "data-testid": IDS.finished }, ticket.finished)),
     ticket.see && part(SEE, seeBody(ticket.see)),
     tastePart(ticket.taste, act, "k-soft"),
     ...toRough(ticket, act, "k-soft"),
     goal !== null && part("Goal", h("p", { "data-testid": IDS.goal, class: "k-goal" }, goal)),
     reasoning !== null && part("Reasoning", h("p", { "data-testid": IDS.reasoning }, reasoning)),
-    done.length > 0 && part("Definition of done", h("ul", { class: "k-done" }, done.map(drawDone))),
+    done.length > 0 && part(DONE, h("ul", { class: "k-done" }, done.map(drawDone))),
     tests && part(TESTS, testsPart(tests)),
     text !== null && h("p", { "data-testid": IDS.text, class: "k-text" }, text),
     decisionLine(ticket, act, "k-soft"),

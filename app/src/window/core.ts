@@ -27,6 +27,7 @@ import {
   type Shortcut,
   toTop,
 } from "./core-focus.ts";
+import { lookingPart } from "./core-looking.ts";
 import { plainLog } from "./core-names.ts";
 import { listed, ordered, selectedTicket, takeOrder } from "./core-order.ts";
 import { planPart, planUndone } from "./core-plan.ts";
@@ -112,6 +113,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       state.failed = why;
     },
   });
+  const looking = lookingPart({ state, bridge });
   const calls = callPart({ bridge, problems, rough, changed: () => draw() });
 
   /** The board's own name for a ticket it has. */
@@ -963,6 +965,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       rough.poll(),
     ]);
     readProof();
+    quietly(looking.tick);
     setTimeout(poll, POLL_MS);
   }
 

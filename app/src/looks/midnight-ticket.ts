@@ -15,6 +15,7 @@ import { adviceLine, noFoot, noteLine } from "./group-parts.ts";
 import { type Icon, icon } from "./midnight-art.ts";
 import { button, part, segments } from "./midnight-parts.ts";
 import { toDrafts } from "./problem-parts.ts";
+import { BUILT, DONE, RISKY, readingOrder, riskyBody } from "./review-parts.ts";
 import { toRough } from "./rough-parts.ts";
 import { doneResults, SEE, seeBody } from "./see-parts.ts";
 import { TESTS, testsPart } from "./tests-part.ts";
@@ -156,6 +157,7 @@ const top = (ticket: TicketView, act: Act): Child[] => [
     ticket.title,
   ),
   ticket.because !== null &&
+    !ticket.review &&
     h(
       "div",
       { class: ticket.calm ? "because calm" : "because" },
@@ -163,7 +165,6 @@ const top = (ticket: TicketView, act: Act): Child[] => [
       h("p", { "data-testid": IDS.because }, ticket.because),
       ticket.hasLog && fullLog(act),
     ),
-  toDrafts(ticket, act, "soft small", "go"),
 ];
 
 /** `away`: a page lies over it, so it keeps its place and its scroll but can't be seen or used. */
@@ -178,20 +179,27 @@ export const ticketPage = (ticket: TicketView, away: boolean, act: Act): VNode =
       "div",
       { class: "scroll" },
       ...top(ticket, act),
-      planPart(ticket.plan, act, "soft small"),
-      written("What was done", IDS.finished, ticket.finished ?? null),
-      ticket.see && part(SEE, seeBody(ticket.see)),
-      tastePart(ticket.taste, act, "soft small"),
-      ...toRough(ticket, act, "soft small"),
-      ticket.goal !== null &&
-        part("Goal", h("p", { "data-testid": IDS.goal, class: "goal" }, ticket.goal)),
-      written("Reasoning", IDS.reasoning, ticket.reasoning),
-      ticket.done.length > 0 &&
-        part("Definition of done", h("ul", { class: "done" }, ticket.done.map(doneRow))),
-      ticket.tests && part(TESTS, testsPart(ticket.tests)),
-      written("Ticket", IDS.text, ticket.text),
-      decisionLine(ticket, act, "soft small"),
-      model(ticket, act),
+      ...readingOrder(
+        ticket,
+        [
+          toDrafts(ticket, act, "soft small", "go"),
+          planPart(ticket.plan, act, "soft small"),
+          written(BUILT, IDS.finished, ticket.finished ?? null),
+          ticket.see && part(SEE, seeBody(ticket.see)),
+          tastePart(ticket.taste, act, "soft small"),
+          ...toRough(ticket, act, "soft small"),
+          ticket.goal !== null &&
+            part("Goal", h("p", { "data-testid": IDS.goal, class: "goal" }, ticket.goal)),
+          written("Reasoning", IDS.reasoning, ticket.reasoning),
+          ticket.done.length > 0 &&
+            part(DONE, h("ul", { class: "done" }, ticket.done.map(doneRow))),
+          ticket.tests && part(TESTS, testsPart(ticket.tests)),
+          written("Ticket", IDS.text, ticket.text),
+          decisionLine(ticket, act, "soft small"),
+          model(ticket, act),
+        ],
+        part(RISKY, riskyBody(ticket)),
+      ),
     ),
     foot(ticket, act),
   );

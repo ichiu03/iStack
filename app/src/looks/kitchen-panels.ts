@@ -20,6 +20,7 @@ import { decisionBody } from "./decision-parts.ts";
 import { art, button, choices, icon, part } from "./kitchen-parts.ts";
 import { nameForm } from "./name-form.ts";
 import { makeReport, openReport, reportBody } from "./report-parts.ts";
+import { approvalsLine } from "./review-parts.ts";
 import { TESTS, testsPart } from "./tests-part.ts";
 
 export function drawBar(view: View, act: Act): VNode {
@@ -214,11 +215,13 @@ function drawDraft({ id, title, goal, reasoning, done, tests }: DraftView): VNod
   );
 }
 
-function drawResults({ windows, figures, empty }: ResultsView, act: Act): Child[] {
+function drawResults(view: ResultsView, act: Act): Child[] {
+  const { windows, figures, empty } = view;
   const show = (id: string) => act({ do: "resultsWindow", window: id as ReportWindow });
   return [
     choices(IDS.resultsWindow, "Which results", windows, show),
     figures && h("dl", { key: "figures", class: "k-figures" }, figures.map(drawFigure)),
+    approvalsLine(view, "k-approvals"),
     empty !== null && h("p", { "data-testid": IDS.resultsEmpty, class: "k-board-note" }, empty),
     !figures && empty === null && h("p", { class: "k-board-note" }, "Adding it up…"),
   ];

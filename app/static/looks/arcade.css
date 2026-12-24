@@ -716,6 +716,29 @@
 [data-look="arcade"] .arc-body:focus-visible {
   outline-offset: -4px;
 }
+/* Before a yes, what iStack would do and the buttons stand under the text, over a bar that grew tall. */
+[data-look="arcade"] .arc-yes {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 24px;
+  margin-bottom: var(--bar-more, 0px);
+  padding: 8px 36px 12px;
+  border-top: 3px solid var(--ink);
+}
+[data-look="arcade"] .arc-yes .arc-advice {
+  flex: 1; /* a long one wraps; the buttons keep their room */
+  min-width: 0;
+  padding: 0;
+}
+[data-look="arcade"] .arc-yes .arc-controls {
+  padding-top: 0;
+}
+[data-look="arcade"] .arc-board:has(.arc-yes) .arc-body {
+  padding-bottom: 0;
+  scroll-padding-bottom: 20px;
+}
 [data-look="arcade"] .arc-because {
   display: flex;
   align-items: center;
@@ -781,7 +804,10 @@
 [data-look="arcade"] .arc-tests h3 {
   color: #7a3d00;
 }
-[data-look="arcade"] .arc-body > .arc-tests {
+[data-look="arcade"] .arc-risky h3 {
+  color: #b3261c;
+}
+[data-look="arcade"] .arc-body > :is(.arc-tests, .arc-risky) {
   margin-bottom: 14px;
 }
 [data-look="arcade"] :is(.tests, .tests-warning) {
@@ -991,6 +1017,10 @@
   font-size: 14px;
   font-weight: 400;
   line-height: 20px;
+}
+[data-look="arcade"] .arc-approvals {
+  margin-top: 14px;
+  font-weight: 500;
 }
 [data-look="arcade"] .arc-results-empty {
   font-size: 19px;
