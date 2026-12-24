@@ -484,10 +484,10 @@ export const UNDO_MS = 6_000;
  * An approval that starts the work (conductorApprove's `start`), until its run starts. `undo`: it
  * starts after `at` unless un-approved; `starting`: any moment now. The rest wait and start by
  * themselves: `slot` for a run to end, `daily_limit` for tomorrow, `retrying` after something
- * failed, such as reaching GitHub.
+ * failed, such as reaching GitHub, `ticket` for the tickets its issue says it waits for to merge.
  */
 export interface StartView {
-  state: "undo" | "starting" | "slot" | "daily_limit" | "retrying";
+  state: "undo" | "starting" | "slot" | "daily_limit" | "retrying" | "ticket";
   /** When its undo time ends (ISO). */
   at: string;
   /** What it waits for, in plain words; null in `undo` and `starting`. */
@@ -871,7 +871,8 @@ export interface AlfredCancel {
  *   - POST conductorApprove {repo, number, version, start?}: to `approved`, `version` being the
  *     queue's (WaitingTicket); also 409 when the route changed since, its agent can't take work, or
  *     its issue isn't open. `start: true` also starts its run, once: `UNDO_MS` later, or when a
- *     slot and the daily limit allow (StartView), unless un-approved first; 503 as conductorDispatch.
+ *     slot, the daily limit and the tickets it waits for allow (StartView), unless un-approved first;
+ *     503 as conductorDispatch.
  *     Answers ApprovedTicket
  *   - POST conductorReassign {repo, number, agent, model?}: the agent and its model (a key under
  *     its `models:`, default "default"); 400 unless it is one of the queue's `choices`
@@ -887,7 +888,9 @@ export interface AlfredCancel {
  *     its Attempt once the run has started. 409 when the agent is at its concurrency, the day's
  *     spend has reached `daily_cap_usd`, or the ticket no longer fits its route (issue not open,
  *     agent off, labels changed, no budget), which also sends it back to `awaiting_approval`
- *     with the reason, or to `in_review` when the PR it was to fix merged or got new commits;
+ *     with the reason, or to `in_review` when the PR it was to fix merged or got new commits; also
+ *     when it waits for tickets that haven't merged, and then it starts by itself once they have,
+ *     or goes to `needs_user` when it never could (a circle, or one closed unmerged or missing);
  *     503 when this engine runs no workers, or has the sandbox off
  *   - POST conductorStop {repo, number}: ends the run of a `running` ticket, as `stopped`, and answers
  *     once that is recorded: the ticket is back in `awaiting_approval`, its cost so far kept, nothing

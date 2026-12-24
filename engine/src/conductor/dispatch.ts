@@ -6,6 +6,7 @@ import type { Attempt, RoutedTicket, TicketKey } from "../api.ts";
 import type { RunLimits } from "../registry.ts";
 import { type RoutingInput, toUser } from "./route.ts";
 import { type NewAttempt, onTicket, Refusal, type TicketStore } from "./store.ts";
+import { judgeWaits } from "./waits.ts";
 
 /** Where runs go: private clones under `workDir` (isolation.ts), logs under `runsDir`. */
 export interface RunPlaces {
@@ -140,9 +141,13 @@ function nextAttempt(
   return made;
 }
 
-/** A started run, or why the ticket went back: for approval, to the user, or to review. */
+/**
+ * A started run, or why the ticket went back: for approval, to the user, or to review. One that
+ * stays `approved` waits for other tickets.
+ */
 export type Claim =
-  { attempt: Attempt } | { back: string; to: "awaiting_approval" | "needs_user" | "in_review" };
+  | { attempt: Attempt }
+  | { back: string; to: "awaiting_approval" | "needs_user" | "in_review" | "approved" };
 
 /** Why a fix can't run, where its ticket goes, and the commit whose review no longer counts. */
 interface Moved {
@@ -186,15 +191,28 @@ export function backToReview(store: TicketStore, { repo, number }: TicketKey, no
 }
 
 /**
- * Sends a ticket whose issue someone else filed to the user. The repo is public: anyone can
+ * Why a ticket whose issue someone else filed goes to the user. The repo is public: anyone can
  * file an issue, and its body becomes a worker's instructions.
  */
-function untrusted(store: TicketStore, ticket: RoutedTicket, run: ClaimInput, now: Date) {
-  const who = run.trusted.join(" or ");
-  const why = `its issue was filed by ${run.author || "someone unknown"}, not ${who}; a worker only runs issues you filed: file it again yourself to run it`;
+function untrusted({ trusted, author }: ClaimInput) {
+  const who = trusted.join(" or ");
+  return `its issue was filed by ${author || "someone unknown"}, not ${who}; a worker only runs issues you filed: file it again yourself to run it`;
+}
+
+/** Sends an approved ticket to the user, saying why. */
+function giveToUser(store: TicketStore, ticket: RoutedTicket, why: string, now: Date): Claim {
   store.setState(ticket.repo, ticket.number, "awaiting_approval", now);
   toUser(store, ticket, why, now);
-  return why;
+  return { back: why, to: "needs_user" };
+}
+
+/** Leaves a ticket waiting for others, with a start that goes by itself, also when Run asked. */
+function hold(store: TicketStore, { repo, number }: TicketKey, why: string, now: Date): Claim {
+  const queued = store.start(repo, number);
+  const id = queued?.id ?? randomUUID();
+  if (!queued) store.queueStart({ repo, number, id, due_at: now.toISOString() });
+  store.setStartWait(id, { wait: "ticket", why });
+  return { back: why, to: "approved" };
 }
 
 /** Sends a ticket that no longer fits its route back for approval, saying why on its route. */
@@ -222,12 +240,33 @@ function putBack(store: TicketStore, ticket: RoutedTicket, moved: Moved, now: Da
   return { back, to };
 }
 
+/** Moves a ticket that can't run now where it belongs, and says why; null when only a limit may stop it. */
+function keptBack(
+  store: TicketStore,
+  ticket: RoutedTicket,
+  run: ClaimInput,
+  now: Date,
+): Claim | null {
+  if (!run.trusted.includes(run.author)) return giveToUser(store, ticket, untrusted(run), now);
+  const moved = fixMoved(store, ticket, run.pr);
+  if (moved) return putBack(store, ticket, moved, now);
+  const why = misfit(store, ticket, run);
+  if (why) {
+    sendBack(store, ticket, why, now);
+    return { back: why, to: "awaiting_approval" };
+  }
+  const waits = judgeWaits(store, ticket);
+  return waits && (waits.stuck ? giveToUser : hold)(store, ticket, waits.why, now);
+}
+
 /**
  * Moves an approved ticket to `running` and records its attempt, in one `BEGIN IMMEDIATE`
  * transaction that re-reads it first. An issue filed by someone the conductor doesn't trust goes
  * to the user; a ticket that no longer fits its route (issue not open or edited since approval,
  * agent off, labels changed, no budget) goes back to `awaiting_approval`; both with the reason. One
- * whose run would fix a PR that has moved on (fixMoved) goes back to `in_review`.
+ * whose run would fix a PR that has moved on (fixMoved) goes back to `in_review`. One that waits for
+ * tickets that haven't merged (waits.ts) stays `approved`, with a start queued if it had none, or goes
+ * to the user when it could never start.
  * Refuses (`Refusal`, nothing written) a ticket in another state or whose queued start (`run.start`)
  * is gone, an agent at its concurrency, and any run once the day's spend has reached the daily cap.
  */
@@ -238,19 +277,9 @@ export function claimRun(store: TicketStore, key: TicketKey, run: ClaimInput, no
     if (run.start && store.start(repo, number)?.id !== run.start) {
       throw new Refusal(409, `ticket ${repo}#${number}'s start was cancelled`);
     }
-    if (!run.trusted.includes(run.author)) {
-      claim = { back: untrusted(store, ticket, run, now), to: "needs_user" };
-      return;
-    }
-    const moved = fixMoved(store, key, run.pr);
-    if (moved) {
-      claim = putBack(store, ticket, moved, now);
-      return;
-    }
-    const why = misfit(store, ticket, run);
-    if (why) {
-      sendBack(store, ticket, why, now);
-      claim = { back: why, to: "awaiting_approval" };
+    const kept = keptBack(store, ticket, run, now);
+    if (kept) {
+      claim = kept;
       return;
     }
     checkLimits(store, route?.agent as string, run.limits, now);
