@@ -700,3 +700,4 @@ change 4.2; those stay as built until their replacement is in.
   iStack itself checks that a file named as proof was kept. The review page (10.7) is built and joins #149 first.
 - 2026-12-24: #161 is in: every worker runs on the whole of pstack, and its helpers write code (10.12). 52 of 75. Its two runs on the newest
   macOS never got a machine; the same ones passed on the version before.
+- 2026-12-24: The review page (10.7) is up as #162. Playwright for every worker (10.8) starts: the two pieces it waited for are in.
