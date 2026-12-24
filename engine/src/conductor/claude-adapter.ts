@@ -20,7 +20,8 @@ import {
 } from "../ledger/claude-code.ts";
 import { costUsd } from "../ledger/prices.ts";
 import { type BriefInput, buildBrief } from "./brief.ts";
-import { lookBrief, type News, resumedBrief } from "./brief-again.ts";
+import { lookBrief, type News, newPlace, resumedBrief } from "./brief-again.ts";
+import { planBrief } from "./brief-plan.ts";
 import {
   apiFailure,
   claudeArgs,
@@ -31,6 +32,7 @@ import {
   lookFile,
   outbox,
   parseEvent,
+  planFile,
   playbooksDir,
   prFiles,
   runEnv,
@@ -67,6 +69,7 @@ import { findSecret } from "./secrets.ts";
 import {
   type Fix,
   Outside,
+  type Planned,
   type Said,
   type Saved,
   type SavedWork,
@@ -383,17 +386,18 @@ class ClaudeRun implements WorkerRun {
     await placePlaybooks(playbooks);
     const input: BriefInput = {
       ...{ attempt, title, body, agents, scripts, packages, fix, saved, hardMultiplier: hard },
+      okayed: this.#context.okayed,
       playbook: await playbookSection(await this.#ticketType(), playbooks),
     };
     const news = await this.#news(clone, playbooks);
     await mkdir(outbox(attempt.log), { recursive: true, mode: 0o700 });
-    const { look, resume } = this.#context;
-    const readOnly = [playbooks, ...(look ? [clone.dir] : [])];
+    const { resume } = this.#context;
+    const only = this.#onlyLooks;
+    const readOnly = [playbooks, ...(only ? [clone.dir] : [])];
     const sandbox = sandboxFor(clone.dir, clone.tmp, this.#context.engineFiles, readOnly);
     const start = async (told?: News) => {
-      const whole = () => (told ? resumedBrief(input, told) : buildBrief(input));
-      const brief = look ? lookBrief(input, look.tries, told) : whole();
-      const options = { playbooks, look: look !== undefined, resume: told && resume?.file };
+      const brief = this.#brief(input, told);
+      const options = { playbooks, look: only, resume: told && resume?.file };
       const args = claudeArgs(attempt, attempt.usd_budget * hard, scripts, sandbox, options);
       await writeFile(attempt.log.replace(/\.log$/, ".brief.md"), brief, { mode: 0o600 });
       return this.#spawn(clone, args, env, brief);
@@ -402,6 +406,20 @@ class ClaudeRun implements WorkerRun {
     if (!news) return { ended };
     this.#context.resumed?.(true);
     return { ended: ended.then(() => this.#orAfresh(() => start())) };
+  }
+
+  /** Whether it changes nothing: a last look, or a run that only plans. */
+  get #onlyLooks(): boolean {
+    return this.#context.look !== undefined || this.#context.plan !== undefined;
+  }
+
+  /** What it is told: with `told` it goes on with a conversation, which has the rest. */
+  #brief(input: BriefInput, told?: News): string {
+    const { look, plan } = this.#context;
+    if (look) return lookBrief(input, look.tries, told);
+    if (plan) return planBrief(input, plan.before, told);
+    if (told && !told.resume.planned) return resumedBrief(input, told);
+    return buildBrief({ ...input, planned: told && newPlace(told, input.attempt.branch) });
   }
 
   /** Starts claude and gives it its brief; resolves once it runs, with a promise of its end. */
@@ -688,6 +706,25 @@ class ClaudeRun implements WorkerRun {
     return read.catch(() => null);
   }
 
+  /** Its plan, and whether its branch has moved on from where it began, though it was to change nothing. */
+  async planned(): Promise<Planned> {
+    const read = readOutboxFile(planFile(this.#context.attempt.log), PR_LIMITS.body);
+    return { text: await read.catch(() => null), committed: await this.#committed() };
+  }
+
+  async #committed(): Promise<boolean | null> {
+    const clone = this.#clone;
+    const { attempt, deps } = this.#context;
+    if (!clone || !this.#child) return null;
+    const tip = serial(clone.mirror, () =>
+      harvest(clone, attempt, toolEnv(deps.env), deps.fetchMs),
+    );
+    return tip.then(
+      (one) => one !== clone.base,
+      () => null,
+    );
+  }
+
   /** Its transcript, once it holds an answer that the conversation it went on with doesn't. */
   async conversation(): Promise<string | null> {
     const { attempt, deps, resume } = this.#context;
@@ -703,13 +740,13 @@ class ClaudeRun implements WorkerRun {
   async save(): Promise<Saved | null> {
     const clone = this.#clone;
     const { attempt, deps } = this.#context;
-    if (!clone || !this.#child || this.#context.look) return null;
+    if (!clone || !this.#child || this.#onlyLooks) return null;
     return serial(clone.mirror, () => saveWork(clone, attempt, toolEnv(deps.env), deps.fetchMs));
   }
 
   async pr(opened: boolean): Promise<number | null> {
     const { fix_pr } = this.#context.attempt;
-    if (this.#context.look) return null; // whatever its outbox holds
+    if (this.#onlyLooks) return null; // whatever its outbox holds
     // Its PR is already there, so only a push makes it this run's.
     if (fix_pr) return opened ? this.#pushFix(fix_pr) : null;
     const found = await this.#findPr();

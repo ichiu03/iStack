@@ -22,6 +22,7 @@ import { KEPT_TABLES, type KeptStore, keptStore } from "./kept-rows.ts";
 import { MERGES_TABLE, type MergeStore, mergeStore } from "./merge-rows.ts";
 import { NAMES_TABLE, type NameStore, nameStore } from "./name-rows.ts";
 import { ONE_WAYS_TABLE, type OneWayStore, oneWayStore } from "./one-way-rows.ts";
+import { PLAN_TABLES, type PlanStore, planStore } from "./plan-rows.ts";
 import {
   CI_TABLE,
   REVIEW_BASE,
@@ -255,7 +256,8 @@ export interface TicketStore
     OneWayStore,
     CatchUpStore,
     KeptStore,
-    AgainStore {
+    AgainStore,
+    PlanStore {
   /** Every ticket, by repo, then number. */
   tickets(): Ticket[];
   ticket(repo: string, number: number): Ticket | undefined;
@@ -402,6 +404,7 @@ function connect(file: string): DatabaseSync {
     db.exec(KEPT_TABLES);
     db.exec(ONE_WAYS_TABLE);
     db.exec(AGAIN_TABLES);
+    db.exec(PLAN_TABLES);
     return db;
   } catch (error) {
     db.close();
@@ -523,6 +526,7 @@ export function openStore(file: string): TicketStore {
     ...nameStore(db),
     ...keptStore(db),
     ...agains,
+    ...planStore(db),
     tickets: () => all.all() as unknown as Ticket[],
     ticket,
     upsert(facts, now) {

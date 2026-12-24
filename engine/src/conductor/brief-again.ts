@@ -38,10 +38,12 @@ const WENT: Partial<Record<Attempt["outcome"], string>> = {
   superseded: "was overtaken by other commits on its pull request",
   ticket_problem: "said the ticket had a problem",
   looked: "was a last look at what the tries before it took for granted",
+  planned: "handed in its plan and built nothing",
+  unplanned: "ended without a plan",
 };
 
 /** How the runs since the conversation began went, each with what ended it, quoted. */
-const went = ({ attempt: own, since }: Resume) =>
+export const went = ({ attempt: own, since }: Resume) =>
   since
     .map(({ attempt, outcome, reason }) => {
       const who =
@@ -51,7 +53,7 @@ const went = ({ attempt: own, since }: Resume) =>
     })
     .join("\n");
 
-function defaultBranch(changed: string | null): string {
+export function defaultBranch(changed: string | null): string {
   if (changed === "") return "Nothing has come into the default branch since.";
   if (changed === null)
     return "What came into the default branch since isn't known: read a file again before you rely on what you remember of it.";
@@ -60,14 +62,18 @@ function defaultBranch(changed: string | null): string {
 ${quoted(changed, 12_000)}`;
 }
 
-const theTicket = ({ title, body }: Pick<BriefInput, "title" | "body">) =>
+export const theTicket = ({ title, body }: Pick<BriefInput, "title" | "body">) =>
   `${title}\n\n${body.trim() || "(the issue has no body)"}`;
 
 /** Where the run is now: the old folders are gone, so what it remembers of them no longer holds. */
-const newPlace = ({ dir, playbooks }: News, branch: string) =>
+export const newPlace = ({ dir, playbooks }: News, branch: string) =>
   `- You are in a new clone, \`${dir}\`, on branch \`${branch}\`. The clone, outbox and temp folders you
   remember are gone, and so is anything in them you didn't hand in: use only the paths given here.
 - The playbooks are in \`${playbooks}\` now.`;
+
+/** Where a run that only looks is, with or without a conversation it goes on with. */
+export const placeOf = (news: News | undefined, branch: string) =>
+  news ? newPlace(news, branch) : `- You are in a clone of the repo, on branch \`${branch}\`.`;
 
 /** The brief of a run that goes on with an earlier one's conversation: only what is new. */
 export function resumedBrief(input: BriefInput, news: News): string {
@@ -101,9 +107,6 @@ ${fix ? fixSection(fix) : ""}${news.rewritten ? `## The ticket, which has change
 export function lookBrief(input: BriefInput, tries: string[], news?: News): string {
   const { attempt, hardMultiplier: hard, fix, saved } = input;
   const { number, repo, branch, minutes, usd_budget: usd } = attempt;
-  const place = news
-    ? newPlace(news, branch)
-    : `- You are in a clone of the repo, on branch \`${branch}\`.`;
   return `# Ticket #${number} of ${repo}: one last look, which changes nothing
 
 ${tries.length} tries on this ticket failed, so it goes back to the user after this. How they went:
@@ -121,7 +124,7 @@ Then stop. Don't fix anything: this clone is read-only, nothing in it is kept, a
 change a pull request.
 
 ## This run
-${place}
+${placeOf(news, branch)}
 - It is stopped at ${minutes * hard} min or $${(usd * hard).toFixed(2)}.
 ${input.packages ? `- Packages: ${input.packages}\n` : ""}${saved ? `- What attempt ${saved.attempt} left without handing it in is the tag \`${SAVED_TAG}\`.\n` : ""}
 ${news && !news.rewritten ? "" : `## The ticket\n${theTicket(input)}\n`}`;

@@ -87,6 +87,10 @@ function words(block: string): string {
   return plain(whole, READ).replace(/\s+/g, " ").trim();
 }
 
+/** The first of these sections the body has, as paragraphs and items with no markup or address in them. */
+export const plainly = (body: string, headings: string[]): string[] =>
+  blocks(body, headings).map(words).filter(Boolean);
+
 /**
  * "#7" or "owner/repo#7". Its number is taken whole and the next one needs a separator, so that a
  * run of digits can be read in one way only: a hostile description would otherwise hang the engine.

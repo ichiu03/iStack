@@ -21,6 +21,12 @@ export type Act =
   | "looks"
   /** Says that the ticket is wrong. */
   | "problem"
+  /** Hands in a plan; commits and asks for a PR all the same; or never ends after it. */
+  | "plans"
+  | "plans-and-commits"
+  | "plans-and-hangs"
+  /** Hands in a plan that holds what looks like a key. */
+  | "plans-a-secret"
   /** Never ends. */
   | "hangs";
 
@@ -28,6 +34,17 @@ export type Act =
 export const MARKER = "marker-only-the-conversation-holds";
 /** The tokens a call's own message costs: 1,000 in and 100,000 out. */
 export const OUTPUT = 100_000;
+
+/** A plan as an agent may write one: with markup, paths, a login and an address. */
+export const PLAN_FILE = `# Plan
+## What will change
+The **saved settings** in \`engine/src/settings.ts\` are locked with a key, as @octocat asked.
+- Old files still open, see [the notes](docs/notes.md).
+## What could break
+- A file from before can't be read any more. <b>You</b> would notice at once.
+## How it will be proven
+1. You see the old file open, and the new one unreadable in /Users/someone/.istack/settings.
+`;
 
 const args = process.argv.slice(2);
 const flag = (name: string) => (args.includes(name) && args[args.indexOf(name) + 1]) || "";
@@ -42,7 +59,11 @@ function handIn(act: Act, call: number) {
   if (act === "looks") {
     writeFileSync(join(box, "last-look.md"), "Both took the page for generated. It is not.\n");
   }
-  if (act !== "pr" && act !== "looks") return;
+  if (act.startsWith("plans")) {
+    const key = act === "plans-a-secret" ? `AKIA${"Q7".repeat(8)}` : "";
+    writeFileSync(join(box, "plan.md"), PLAN_FILE + key);
+  }
+  if (!["pr", "looks", "plans-and-commits"].includes(act)) return;
   writeFileSync(`page-${call}.md`, "The page.\n");
   const who = ["-c", "user.name=f", "-c", "user.email=f@example.com"];
   execFileSync("git", ["add", "."]);
@@ -97,11 +118,11 @@ function run() {
   const now = new Date().toISOString();
   keep({ type: "assistant", timestamp: now, sessionId: session, message: text(MARKER) });
   emit({ type: "assistant", message: text(`working, call ${calls + 1}`) });
-  if (act === "hangs") {
+  if (act !== "hangs") handIn(act, calls + 1);
+  if (act.endsWith("hangs")) {
     setInterval(() => {}, 1000);
     return;
   }
-  handIn(act, calls + 1);
   result();
 }
 

@@ -26,6 +26,7 @@ import { isAgain } from "./again.ts";
 import { agentChoices, isSentBack, prOf, waitingOn } from "./approval.ts";
 import { againView, lastLookView, lastTry, plainReason } from "./last-try.ts";
 import type { AgentWork } from "./name-rows.ts";
+import { planView } from "./plan.ts";
 import { reviewWords } from "./review-words.ts";
 import type { RoutingInput } from "./route.ts";
 import type { TicketStore } from "./store.ts";
@@ -194,6 +195,7 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
     ...againView(store, ticket, most),
     ...yesAgain(store, ticket),
     ...lastLookView(store, ticket),
+    ...planView(store, ticket),
     ...(isSentBack(ticket) && { sent_back: true as const }),
     ...agentsOf(store, ticket),
   };

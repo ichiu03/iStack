@@ -23,11 +23,14 @@ function noHome(text: string): string {
   return text.replace(here, "~");
 }
 
+/** `text` with a file in the run's folder by its path in the repo, and no home folder. */
+export const inRepo = (text: string, clone: string) => noHome(text.replaceAll(`${clone}/`, ""));
+
 /** `text` for the user; `clone` is the run's folder, so a file in it keeps its path in the repo. */
 export function handedText(text: string, clone: string, max = BLOCK): string {
   const secret = findSecret(text);
   if (secret) return `(left out: it holds what looks like ${secret})`;
-  return noPaths(plain(noHome(text.replaceAll(`${clone}/`, "")), max, true)).trim();
+  return noPaths(plain(inRepo(text, clone), max, true)).trim();
 }
 
 /** Why a ticket can't be done, as its worker says it; a fixed sentence when that holds no word. */

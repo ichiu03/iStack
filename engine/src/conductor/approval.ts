@@ -7,6 +7,7 @@ import {
   type ApprovalQueue,
   type ApprovedTicket,
   type Effort,
+  MOST_PLAN_CHANGE,
   type Route,
   type RoutedTicket,
   type TicketKey,
@@ -14,6 +15,8 @@ import {
   UNDO_MS,
   type WaitingTicket,
 } from "../api.ts";
+import { plain } from "../review/plain.ts";
+import { okayPlan, planPart, planStep, planView } from "./plan.ts";
 import { explainRoute, type RoutingInput, toUser } from "./route.ts";
 import { onTicket, Refusal, type TicketStore } from "./store.ts";
 import { fixesAsked } from "./verdict.ts";
@@ -28,12 +31,12 @@ const waiting = (store: TicketStore, key: TicketKey, work: (ticket: RoutedTicket
   );
 
 /**
- * Stands for what the user approves: the route's agent, model, effort and budget, and the commit
- * whose review the run answers, if it is a fix.
+ * Stands for what the user approves: the route's agent, model, effort and budget, and what `more` the
+ * run answers: the commit whose review it fixes, the plan it builds (planPart).
  */
-export function routeVersion(route: Route | null, fixHead?: string): string {
+export function routeVersion(route: Route | null, ...more: string[]): string {
   const { agent, model, effort, minutes, usd } = route ?? {};
-  const seen = JSON.stringify([agent, model, effort, minutes, usd, ...(fixHead ? [fixHead] : [])]);
+  const seen = JSON.stringify([agent, model, effort, minutes, usd, ...more]);
   return createHash("sha256").update(seen).digest("hex").slice(0, 16);
 }
 
@@ -41,8 +44,11 @@ export function routeVersion(route: Route | null, fixHead?: string): string {
 const bodyPart = (store: TicketStore, { repo, number }: TicketKey) =>
   store.body(repo, number)?.hash.slice(0, 8) ?? "00000000";
 
-const routePart = (store: TicketStore, { repo, number, route }: RoutedTicket) =>
-  routeVersion(route, store.pendingFix(repo, number)?.head).slice(0, 8);
+const routePart = (store: TicketStore, ticket: RoutedTicket) => {
+  const { head } = store.pendingFix(ticket.repo, ticket.number) ?? {};
+  const more = [...(head ? [head] : []), ...planPart(store, ticket)];
+  return routeVersion(ticket.route, ...more).slice(0, 8);
+};
 
 /** For a ticket waiting on a fix: what the run would do, before why its agent was picked. */
 function fixNote(store: TicketStore, { repo, number }: TicketKey): string {
@@ -88,6 +94,7 @@ export function approvalQueue(
   const waitingTickets: WaitingTicket[] = inState("awaiting_approval").map((t) => ({
     ...t,
     ...waitingOn(store, t, input),
+    ...planView(store, t),
     excerpt: store.body(t.repo, t.number)?.excerpt ?? "",
   }));
   return {
@@ -108,7 +115,8 @@ function approvalRefusal(
 ) {
   const [route, body] = [version.slice(0, 8), version.slice(8)];
   if (routePart(store, ticket) !== route) {
-    return "route changed since you saw it; look again before approving";
+    const what = planPart(store, ticket).length ? "route or plan" : "route";
+    return `${what} changed since you saw it; look again before approving`;
   }
   if (bodyPart(store, ticket) !== body) {
     return "issue changed since you saw it; look again before approving";
@@ -118,12 +126,38 @@ function approvalRefusal(
   if (ticket.github !== "open") return `issue is ${ticket.github}; sync to withdraw it`;
 }
 
+/** What the user says a waiting ticket's yes to: what they saw of it, and what goes with the yes. */
+interface Saying {
+  version: string;
+  input: RoutingInput;
+  now: Date;
+  /** Also queues its run, for when the undo time is up. */
+  start: boolean;
+  /** Writes what the yes is to, in the same transaction, before the ticket moves. */
+  notes(ticket: RoutedTicket): void;
+}
+
+function sayYes(store: TicketStore, key: TicketKey, saying: Saying): ApprovedTicket {
+  const { version, input, now, start, notes } = saying;
+  const at = new Date(now.getTime() + UNDO_MS).toISOString();
+  const approved = waiting(store, key, (ticket) => {
+    const refused = approvalRefusal(store, ticket, version, input);
+    if (refused) throw new Refusal(409, `ticket ${key.repo}#${key.number}'s ${refused}`);
+    notes(ticket);
+    store.approveBody(key.repo, key.number);
+    store.setState(key.repo, key.number, "approved", now);
+    store.keepYes(key);
+    if (start) store.queueStart({ ...key, id: randomUUID(), due_at: at });
+  });
+  return start ? { ...approved, start: { state: "undo", at, why: null } } : approved;
+}
+
 /**
- * Approves a waiting ticket as the user saw it (`version`, from the queue: its route and its
+ * Approves a waiting ticket as the user saw it (`version`, from the queue: its route, its plan and its
  * issue's body), if its agent can still take work and its issue is still open. Notes the body
- * approved, so a run refuses an issue edited since, and the yes, which covers its next tries
- * (again.ts). With `start`, also queues its run for when the undo time is up (starts.ts), and answers
- * that start; without, nothing runs it until the user presses Run.
+ * approved, so a run refuses an issue edited since, the okay to its plan, if one waits (plan.ts), and the
+ * yes, which covers its next tries (again.ts). With `start`, also queues its run for when the undo time
+ * is up (starts.ts), and answers that start; without, nothing runs it until the user presses Run.
  */
 export const approve = (
   store: TicketStore,
@@ -132,29 +166,44 @@ export const approve = (
   input: RoutingInput,
   now: Date,
   start = false,
-): ApprovedTicket => {
-  const at = new Date(now.getTime() + UNDO_MS).toISOString();
-  const approved = waiting(store, key, (ticket) => {
-    const refused = approvalRefusal(store, ticket, version, input);
-    if (refused) throw new Refusal(409, `ticket ${key.repo}#${key.number}'s ${refused}`);
-    store.approveBody(key.repo, key.number);
-    store.setState(key.repo, key.number, "approved", now);
-    store.keepYes(key);
-    if (start) store.queueStart({ ...key, id: randomUUID(), due_at: at });
-  });
-  return start ? { ...approved, start: { state: "undo", at, why: null } } : approved;
-};
+): ApprovedTicket =>
+  sayYes(store, key, { version, input, now, start, notes: (ticket) => okayPlan(store, ticket) });
+
+/**
+ * Has the plan that waits for the user changed as they say: approved and queued as `approve` does, but
+ * for a run that plans again. Refuses (409) a ticket with no plan waiting.
+ */
+export function changePlan(
+  store: TicketStore,
+  key: TicketKey,
+  { version, text }: { version: string; text: string },
+  input: RoutingInput,
+  now: Date,
+): ApprovedTicket {
+  const asked = plain(text.trim(), MOST_PLAN_CHANGE + 1, true);
+  if (!asked) throw new Refusal(400, "say what to change in the plan");
+  if (asked.length > MOST_PLAN_CHANGE) {
+    throw new Refusal(400, `that is over ${MOST_PLAN_CHANGE} characters; say it in fewer`);
+  }
+  const notes = (ticket: RoutedTicket) => {
+    const plan = planStep(store, ticket) === "okay" && store.plan(key.repo, key.number);
+    if (!plan) throw new Refusal(409, `ticket ${key.repo}#${key.number} has no plan that waits`);
+    store.askPlanChange({ ...key, attempt: plan.attempt }, asked);
+  };
+  return sayYes(store, key, { version, input, now, start: true, notes });
+}
 
 /**
  * Moves an approved ticket back to waiting, its route as it was and any start of it cancelled, also one
- * that iStack queued by itself: the yes is taken back. One whose tries are used up, and that only waits
- * for its last look, goes to the user, as it would after that.
+ * that iStack queued by itself: the yes is taken back, with what it said to a plan. One whose tries are
+ * used up, and that only waits for its last look, goes to the user, as it would after that.
  */
 export const unapprove = (store: TicketStore, key: TicketKey, now: Date) =>
   onTicket(store, key, "approved", "only an approved ticket can be un-approved", (ticket) => {
     const look = store.lastLook(key.repo, key.number);
     store.setState(key.repo, key.number, "awaiting_approval", now);
     store.dropYes(key);
+    store.takePlanBack(key);
     if (look) toUser(store, ticket, look.why, now);
   });
 

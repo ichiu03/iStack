@@ -27,6 +27,7 @@ import {
   approvalQueue,
   approve,
   changeEffort,
+  changePlan,
   reassign,
   sendBack,
   unapprove,
@@ -315,6 +316,15 @@ const postApprove = decision(async (store, key, { version, start = false }, opti
   return approve(store, key, version, input, clock(options), start);
 });
 
+/** What the user wants changed in a waiting plan: its agent plans again, once the undo time is up. */
+const postPlanChange = decision(async (store, key, { version, text }, options) => {
+  if (typeof version !== "string" || typeof text !== "string") {
+    throw new Refusal(400, "version must be the queue's, and text what to change in the plan");
+  }
+  canRun(options.dispatch);
+  return changePlan(store, key, { version, text }, await routing(options), clock(options));
+});
+
 const postReassign = decision(async (store, key, { agent, model = "default" }, options) => {
   if (typeof agent !== "string" || typeof model !== "string") {
     throw new Refusal(400, "agent and model must be names from .istack/agents.yaml");
@@ -541,6 +551,7 @@ const HANDLERS: Record<string, Handler> = {
   [`GET ${ROUTES.conductorQueue}`]: getQueue,
   [`GET ${ROUTES.conductorBoard}`]: getBoard,
   [`POST ${ROUTES.conductorApprove}`]: postApprove,
+  [`POST ${ROUTES.conductorPlanChange}`]: postPlanChange,
   [`POST ${ROUTES.conductorUnapprove}`]: decision(async (store, key) =>
     unapprove(store, key, new Date()),
   ),

@@ -65,7 +65,8 @@ export const GUARDED_WHY = `it changes tests, checks or workflows that only you 
 
 /**
  * Why a PR of the ticket's waits for the user, in plain words, so that no fix of it starts by itself;
- * null when it doesn't. Read from GitHub now. Throws when GitHub can't be read: nobody knows then.
+ * null when it doesn't. Notes a ticket that turns out to be high risk though its label says less, so
+ * that its next run needs a plan (plan.ts). Read from GitHub now. Throws when GitHub can't be read: nobody knows then.
  */
 export async function prWaits(
   store: TicketStore,
@@ -78,9 +79,11 @@ export async function prWaits(
   const files = await listed<ChangedFile>(gh, `repos/${repo}/pulls/${pr}/files`);
   const view = await forRepo(gh, repo)(["pr", "view", String(pr), "--json", "body,labels"]);
   const { body, labels = [] } = JSON.parse(view) as { body: string; labels?: { name: string }[] };
+  const risk = await changeRisk(label, files);
+  if (risk.level === "high" && risk.raised) store.raiseRisk({ repo, number }, risk.raised);
   const { needs, person } = await guarded(gh, repo, pr, files);
   const approved = person && labels.some(({ name }) => name === APPROVAL_LABEL);
   const one_way = cantBeUndone(store, { repo, pr }, { tickets, body, files });
   if (needs && !approved) return GUARDED_WHY;
-  return undoable(one_way) ?? risky(await changeRisk(label, files));
+  return undoable(one_way) ?? risky(risk);
 }

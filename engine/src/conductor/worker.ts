@@ -3,7 +3,7 @@
 // the ticket goes next; an adapter owns everything about its agent, isolation included: Claude
 // Code's adapter (claude-adapter.ts) makes a private clone, an agent with its own VM makes none.
 // See docs/architecture.md, "Runs".
-import type { Attempt } from "../api.ts";
+import type { Attempt, PlanWords } from "../api.ts";
 import type { Gh } from "../gh.ts";
 import type { Tokens } from "../ledger/ledger.ts";
 import type { PriceTable } from "../ledger/prices.ts";
@@ -39,6 +39,22 @@ export interface Resume {
   file: string;
   /** The log of the run it is from, to find what the engine noted of that run beside it. */
   log: string;
+  /** That run only planned, so it was never told how to build. */
+  planned: boolean;
+}
+
+/** What a run that only plans is to change in the ticket's last plan, as the user said it. */
+export interface PlanAgain {
+  words: PlanWords;
+  asked: string | null;
+}
+
+/** What a run that only plans handed in. */
+export interface Planned {
+  /** Its plan as it wrote it; null when it wrote none. */
+  text: string | null;
+  /** Whether it committed changes all the same; null when that can't be told. */
+  committed: boolean | null;
 }
 
 /** What the engine gives a run's adapter, besides the attempt. */
@@ -68,6 +84,13 @@ export interface WorkerContext {
    * its answer is `looked`. How each try went, oldest first.
    */
   look?: { tries: string[] };
+  /**
+   * The run only plans, for the user to okay: read-only, nothing of it is pushed or saved, and its answer
+   * is `planned`. `before` is the plan it is to change, if there is one.
+   */
+  plan?: { before?: PlanAgain };
+  /** The plan the user okayed, which the run builds. */
+  okayed?: PlanWords;
   /** The agent's process is another one now, with this id. */
   moved?(pid: number): void;
   /** Appends lines to the run's log. */
@@ -188,6 +211,8 @@ export interface WorkerRun {
   save?(): Promise<Saved | null>;
   /** What a last look found, in the agent's words; null when it said nothing. */
   looked?(): Promise<string | null>;
+  /** What a run that only plans handed in. Absent when its agent can't plan. */
+  planned?(): Promise<Planned>;
   /**
    * The file its conversation is in, once it has said something new, to keep for the ticket's next run;
    * null when it hasn't. Absent when its agent can't go on with one.

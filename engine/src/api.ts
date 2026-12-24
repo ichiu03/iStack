@@ -223,6 +223,8 @@ export interface WaitingTicket extends RoutedTicket {
   excerpt: string;
   /** Why this agent and model and not the others, in plain words (explainRoute). */
   why: string;
+  /** For a high-risk ticket: the plan approving it okays, or that it needs one first (PlanView). */
+  plan?: PlanView;
 }
 
 /** A ticket sent to the user. */
@@ -365,7 +367,8 @@ export interface EvidencePage {
  * ran, so nothing of it was pushed); `stopped` (by the user); `ticket_problem` (it handed in why the
  * ticket is wrong, unclear or impossible, in `reason`, so the ticket is with the user); `outside`
  * (the network, GitHub or Claude's API ended it or kept its work from being handed in); `looked` (the
- * last look after the last failed try, with what it found in `reason`). Only `failed`,
+ * last look after the last failed try, with what it found in `reason`); `planned` (a run that only
+ * plans handed in its plan) and `unplanned` (it ended without one the user can read). Only `failed`,
  * and `killed` with no new work saved, count toward `max_failed_attempts`.
  */
 export const RUN_OUTCOMES = [
@@ -380,6 +383,8 @@ export const RUN_OUTCOMES = [
   "ticket_problem",
   "outside",
   "looked",
+  "planned",
+  "unplanned",
 ] as const;
 export type RunOutcome = (typeof RUN_OUTCOMES)[number];
 
@@ -430,6 +435,48 @@ export interface LastLookView {
   /** What its agent says those tries took for granted, and what it found; null when it didn't say. */
   found: string | null;
 }
+
+/**
+ * What an agent means to do on a high-risk ticket, in its own words as paragraphs: plain text with no
+ * markup, paths or logins, still untrusted, so show it only as text and as the agent's. A part it said
+ * nothing of is empty.
+ */
+export interface PlanWords {
+  /** What will change. */
+  changes: string[];
+  /** What could break. */
+  breaks: string[];
+  /** How it will be proven. */
+  proof: string[];
+}
+
+/**
+ * Where a high-risk ticket stands with its plan. Its first run only plans; the user okays that plan by
+ * approving the ticket again, or says what to change (conductorPlanChange), and the same agent goes on.
+ * An okay is for that plan of the ticket as it was then.
+ */
+export interface PlanView {
+  /**
+   * `plans`: its next run, or the one going on, only plans; `waits`: for the user's okay; `okayed`: its
+   * next run, or the one going on, builds.
+   */
+  step: "plans" | "waits" | "okayed";
+  /** Its last plan, unless the ticket has changed since. */
+  words: PlanWords | null;
+  /** What the user asked to change in that plan, while another is due or being made. */
+  asked: string | null;
+  /** The ticket changed since its last plan, so it needs another; else left out. */
+  changed?: true;
+  /** Its run committed changes all the same, which iStack threw away; else left out. */
+  thrown_away?: true;
+  /** The name of the agent whose plan it is; left out when it had none. */
+  by?: string;
+  /** Why it counts as high risk though its label says otherwise; else left out. */
+  raised?: string;
+}
+
+/** The most characters the user may write to say what to change in a plan. */
+export const MOST_PLAN_CHANGE = 4000;
 
 /** One run of a worker on a ticket: an attempt. Times are ISO strings. */
 export interface Attempt {
@@ -637,6 +684,8 @@ export interface BoardTicket extends RoutedTicket {
   yes_again?: string;
   /** While it is with the user because its tries are used up; else left out. */
   last_look?: LastLookView;
+  /** For a high-risk ticket that waits, is approved or runs: its plan; else left out. */
+  plan?: PlanView;
   /** The user sent it back, and it waits for what to change, or to be put back; else left out. */
   sent_back?: true;
   /** The PR its runs opened, if any. */
@@ -932,7 +981,11 @@ export interface AlfredCancel {
  *     queue's (WaitingTicket); also 409 when the route changed since, its agent can't take work, or
  *     its issue isn't open. `start: true` also starts its run, once: `UNDO_MS` later, or when a
  *     slot, the daily limit and the tickets it waits for allow (StartView), unless un-approved first;
- *     503 as conductorDispatch.
+ *     503 as conductorDispatch. On a ticket whose plan waits (PlanView) it is the okay to that plan.
+ *     Answers ApprovedTicket
+ *   - POST conductorPlanChange {repo, number, version, text}: has a waiting plan changed as `text`
+ *     says, at most MOST_PLAN_CHANGE characters: to `approved`, its start queued as with `start: true`,
+ *     for the same agent to plan again and show it. 409 as conductorApprove, or when no plan waits.
  *     Answers ApprovedTicket
  *   - POST conductorReassign {repo, number, agent, model?}: the agent and its model (a key under
  *     its `models:`, default "default"); 400 unless it is one of the queue's `choices`
@@ -1001,6 +1054,7 @@ export const ROUTES = {
   conductorQueue: "/conductor/queue",
   conductorBoard: "/conductor/board",
   conductorApprove: "/conductor/approve",
+  conductorPlanChange: "/conductor/plan-change",
   conductorReassign: "/conductor/reassign",
   conductorEffort: "/conductor/effort",
   conductorSendBack: "/conductor/send-back",

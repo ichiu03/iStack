@@ -345,9 +345,13 @@ function held({ board, live }: Reading, { number, state, run }: BoardTicket): bo
 const pausedWhy = ({ board, input }: Reading) =>
   told(board.reviews.why ?? "no reason was kept", input);
 
-/** Why a ticket waits for a yes: how its last run ended, else why it would go to that model. */
-function whyYes({ last_try, waiting }: BoardTicket, input: RoutingInput) {
+const PLAN_WAITS =
+  "Its plan is ready. Okay it, or say what to change: nothing is built before that.";
+
+/** Why a ticket waits for a yes: how its last run ended, its plan, or why it would go to that model. */
+function whyYes({ last_try, waiting, plan }: BoardTicket, input: RoutingInput) {
   if (last_try) return { why: last_try.why, again: true };
+  if (plan?.step === "waits") return { why: PLAN_WAITS };
   return { why: told(waiting?.why ?? "It waits for your yes.", input) };
 }
 

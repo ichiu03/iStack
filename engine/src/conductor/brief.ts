@@ -1,9 +1,10 @@
 // The worker's brief: its ticket, `AGENTS.md`, what this run allows, how to work (work-skills.ts)
 // and the playbook for its type (playbooks.ts), in one prompt. A worker gets these and nothing else
 // (Layer 4).
-import type { Attempt } from "../api.ts";
+import type { Attempt, PlanWords } from "../api.ts";
 import { plain } from "../review/plain.ts";
 import { BUILDER_RULES } from "../work-skills.ts";
+import { PLAN_PARTS } from "./agent-words.ts";
 import { prFiles, saidFiles } from "./claude-worker.ts";
 import { SAVED_TAG } from "./isolation.ts";
 import type { Fix, SavedWork } from "./worker.ts";
@@ -26,7 +27,28 @@ export interface BriefInput {
   fix?: Fix & { body: string };
   /** An earlier try's work, which the clone has as the tag SAVED_TAG. */
   saved?: SavedWork;
+  /** The plan the user okayed, for the run to build. */
+  okayed?: PlanWords;
+  /** Where the run is now, for one that goes on with the conversation that made the plan. */
+  planned?: string;
 }
+
+/** A plan's words with its headings, quoted. */
+export const quotedPlan = (words: PlanWords) => {
+  const parts = Object.entries(PLAN_PARTS).map(([part, heading]) =>
+    [heading, ...words[part as keyof PlanWords].map((one) => `- ${one}`)].join("\n"),
+  );
+  return quoted(parts.join("\n\n"), 64_000);
+};
+
+const buildThis = (words: PlanWords) => `## The plan you build
+This ticket is high risk, so the user read a plan for it and okayed it. Build that plan, and prove it the
+way it says. If it turns out wrong in a way that changes what could break, don't go beyond it: treat that
+as a problem with the ticket (above). The plan, quoted:
+
+${quotedPlan(words)}
+
+`;
 
 /** Untrusted text as a markdown quote: plain characters only, every line of it behind `> `. */
 export const quoted = (text: string, max: number) =>
@@ -93,7 +115,7 @@ export const useSaved = ({ attempt, why, moved }: SavedWork) =>
 export function buildBrief(input: BriefInput): string {
   const { attempt, title, body, agents, hardMultiplier: hard, scripts, packages } = input;
   const { number, repo, branch, effort, minutes, usd_budget: usd } = attempt;
-  const { fix, playbook, saved } = input;
+  const { fix, playbook, saved, okayed, planned } = input;
   const pr = prFiles(attempt.log);
   const said = saidFiles(attempt.log);
   const pnpm = scripts.map((name) => `\`pnpm ${name}\``).join(", ");
@@ -103,7 +125,14 @@ You are the worker on this ticket, attempt ${attempt.attempt}. You run headless:
 questions or permission prompts, so finish the ticket or stop and say why.
 
 ## This run
-- Effort: ${effort}. Budget: ${minutes} min and $${usd} (API list-price equivalent, subagents
+${
+  planned
+    ? `- You planned this ticket in this conversation, and now you build it. What that run couldn't do, this
+  one can.
+${planned}
+`
+    : ""
+}- Effort: ${effort}. Budget: ${minutes} min and $${usd} (API list-price equivalent, subagents
   included). The run is stopped at ${minutes * hard} min or $${(usd * hard).toFixed(2)}.
 - You are in your own clone of the repo, on branch \`${branch}\`, already checked out. Commit your
   work to it. You don't push and you don't open the PR: the engine does both when you finish.
@@ -130,7 +159,7 @@ ${fix ? askForPush(fix.pr, pr.body) : askForPr(pr, number)}
   as \`## <title>\` and a few lines on what is wrong and where. They become draft tickets.
 ${saved ? useSaved(saved) : ""}
 ${BUILDER_RULES}
-${playbook ? `${playbook}\n` : ""}${fix ? fixSection(fix) : ""}## The ticket
+${playbook ? `${playbook}\n` : ""}${okayed ? buildThis(okayed) : ""}${fix ? fixSection(fix) : ""}## The ticket
 ${body.trim() || "(the issue has no body)"}
 
 ## AGENTS.md

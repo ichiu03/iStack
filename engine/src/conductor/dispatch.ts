@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { Attempt, RoutedTicket, TicketKey } from "../api.ts";
 import type { RunLimits } from "../registry.ts";
 import { changedSinceYes, isAgain } from "./again.ts";
+import { PLAN, planStep } from "./plan.ts";
 import { type RoutingInput, toUser } from "./route.ts";
 import { type NewAttempt, onTicket, Refusal, type TicketStore } from "./store.ts";
 import { judgeWaits } from "./waits.ts";
@@ -108,11 +109,15 @@ function checkLimits(store: TicketStore, agent: string, limits: RunLimits, now: 
   throw new Refusal(409, why);
 }
 
-/** The ticket's next attempt: its own number, branch, clone, log and session. */
+/**
+ * The ticket's next attempt: its own number, branch, clone, log and session, and the route's budget, or
+ * for a run that only plans at most a plan's (PLAN).
+ */
 function nextAttempt(
   store: TicketStore,
   ticket: RoutedTicket,
   { places, owner }: ClaimInput,
+  plans: boolean,
   now: Date,
 ) {
   const { repo, number } = ticket;
@@ -121,6 +126,7 @@ function nextAttempt(
   const attempt = (store.attempts(repo, number).at(-1)?.attempt ?? 0) + 1;
   const fix = store.pendingFix(repo, number);
   const slug = `issue-${number}-${attempt}`;
+  const most = plans ? PLAN : { minutes: Infinity, usd: Infinity };
   const made: NewAttempt = {
     repo,
     number,
@@ -128,8 +134,8 @@ function nextAttempt(
     agent,
     model: route.model as string,
     effort: route.effort as NonNullable<typeof route.effort>,
-    minutes: route.minutes as number,
-    usd_budget: route.usd as number,
+    minutes: Math.min(route.minutes as number, most.minutes),
+    usd_budget: Math.min(route.usd as number, most.usd),
     // AGENTS.md's branch convention; the ledger joins on it. A fix run works on its PR's branch.
     branch: fix?.branch ?? `istack/${number}/${agent}/${attempt}`,
     fix_pr: fix?.pr ?? null,
@@ -275,8 +281,17 @@ function keptBack(
   const why =
     misfit(store, ticket, run) ?? (isAgain(store, ticket) ? stopsAgain(store, ticket, run) : null);
   if (why) return waitAgain(store, ticket, why, now);
+  if (planStep(store, ticket) === "okay") {
+    return waitAgain(store, ticket, "its plan waits for your okay", now);
+  }
   const waits = judgeWaits(store, ticket);
   return waits && (waits.stuck ? giveToUser : hold)(store, ticket, waits.why, now);
+}
+
+/** The run whose agent goes on under the name it had: the last try's, or the one's that planned the work. */
+function sameAgent(store: TicketStore, ticket: RoutedTicket): Attempt | undefined {
+  const last = store.attempts(ticket.repo, ticket.number).at(-1);
+  return last && (isAgain(store, ticket) || store.isPlanRun(last)) ? last : undefined;
 }
 
 /**
@@ -286,7 +301,8 @@ function keptBack(
  * agent off, labels changed, no budget) goes back to `awaiting_approval`; both with the reason. One
  * whose run would fix a PR that has moved on (fixMoved) goes back to `in_review`. One that waits for
  * tickets that haven't merged (waits.ts) stays `approved`, with a start queued if it had none, or goes
- * to the user when it could never start.
+ * to the user when it could never start. The run of a high-risk ticket with no okayed plan only plans
+ * (plan.ts), which its attempt's row in `plans` says from this moment on.
  * Refuses (`Refusal`, nothing written) a ticket in another state or whose queued start (`run.start`)
  * is gone, an agent at its concurrency, and any run once the day's spend has reached the daily cap.
  */
@@ -303,10 +319,11 @@ export function claimRun(store: TicketStore, key: TicketKey, run: ClaimInput, no
       return;
     }
     checkLimits(store, route?.agent as string, run.limits, now);
-    const next = nextAttempt(store, ticket, run, now);
-    // The same agent goes on under the name it had.
-    const before = isAgain(store, ticket) ? store.attempts(repo, number).at(-1) : undefined;
+    const plans = planStep(store, ticket) === "plan";
+    const next = nextAttempt(store, ticket, run, plans, now);
+    const before = sameAgent(store, ticket);
     store.startAttempt(next);
+    if (plans) store.startPlan(next);
     store.nameAgent(next, run.names ?? [], before);
     store.claimLastLook(next);
     store.setState(repo, number, "running", now);

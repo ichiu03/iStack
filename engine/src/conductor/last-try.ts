@@ -12,6 +12,7 @@ import type {
 } from "../api.ts";
 import type { ReviewResult } from "../review/result.ts";
 import { isAgain, lastClashed } from "./again.ts";
+import { PLANNED } from "./plan.ts";
 import { reviewWords } from "./review-words.ts";
 import type { PendingFix, TicketStore } from "./store.ts";
 import { fixesAsked } from "./verdict.ts";
@@ -56,6 +57,12 @@ const MEANS: [RegExp, string][] = [
     "It listed other problems it spotted, but handed in no work for this ticket",
   ],
   [/^it ended without asking for /, "It ended without handing in any work"],
+  [
+    /^its plan holds what looks like a secret/,
+    "Its plan holds something that looks like a password or a key",
+  ],
+  [/^it ended without a plan; denied: /, "It tried something it isn't allowed to do"],
+  [/^it ended without a plan/, "It ended without a plan you can read"],
   // Whatever else it says, it holds a command.
   [/\bCommand failed\b|; denied: /, ERROR],
 ];
@@ -68,7 +75,7 @@ export function plainWhy(reason: string | null): string | undefined {
 
 const WITHOUT_PR: readonly RunOutcome[] = [
   ...(["failed", "killed", "orphaned", "unstarted", "stopped", "outside"] as const),
-  "ticket_problem",
+  ...(["ticket_problem", "unplanned"] as const),
 ];
 
 /** Why a ticket came to the user as its run ended (run.ts, `nextState`): its runs kept failing, ... */
@@ -174,7 +181,8 @@ function whyAgain(store: TicketStore, { repo, number }: TicketKey, runs: Attempt
 
 /**
  * Which try a ticket is on, and why (AgainView), once an earlier run of it came to nothing and it goes
- * on: while its next run is queued without a new yes, or going. `most` is `max_failed_attempts`.
+ * on: while its next run is queued without a new yes, or going. A run that planned was no try at it.
+ * `most` is `max_failed_attempts`.
  */
 export function againView(
   store: TicketStore,
@@ -187,7 +195,8 @@ export function againView(
   if (!first || !(running || (state === "approved" && isAgain(store, ticket)))) return {};
   const runs = store.attempts(repo, number);
   const now = runs.at(-1) as Attempt;
-  const earlier = running ? runs.slice(0, -1) : runs;
+  const before = running ? runs.slice(0, -1) : runs;
+  const earlier = before.filter(({ outcome }) => !PLANNED.includes(outcome));
   const last = earlier.at(-1);
   if (!last) return {};
   const look = store.lastLook(repo, number) !== undefined;
