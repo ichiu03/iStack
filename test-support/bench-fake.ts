@@ -149,6 +149,8 @@ export interface WorldOptions {
   installs?: boolean;
   /** The case's ticket.md: by default a goal and no done criteria. */
   ticket?: string;
+  /** Whether the fix PR edits AGENTS.md too, so the guard lets an attempt edit it. */
+  fixEditsRules?: boolean;
 }
 
 /**
@@ -215,7 +217,7 @@ const FIX_HELPER_LINE = "exports.four = 4;";
  * The repo: a first commit, the base (with the bug), another PR on main that changes package.json,
  * the fix PR merged after it (src.js and FIX_HELPER), and a commit after that.
  */
-async function makeRepo(repo: string, lockfile?: string) {
+async function makeRepo(repo: string, { lockfile, fixEditsRules }: WorldOptions) {
   await mkdir(repo, { recursive: true });
   execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo });
   await writeFile(join(repo, "README.md"), "adder\n");
@@ -237,6 +239,7 @@ async function makeRepo(repo: string, lockfile?: string) {
   execFileSync("git", ["switch", "-q", "-c", "the-fix"], { cwd: repo });
   await writeFile(join(repo, "src.js"), FIXED);
   await writeFile(join(repo, FIX_HELPER), `exports.two = 2;\n${FIX_HELPER_LINE}\n`);
+  if (fixEditsRules) await writeFile(join(repo, "AGENTS.md"), "# AGENTS.md\nKeep it tiny.\n");
   commit(repo, "the fix");
   execFileSync("git", ["switch", "-q", "main"], { cwd: repo });
   await writeFile(
@@ -273,7 +276,7 @@ export async function benchWorld(options: WorldOptions = {}): Promise<BenchWorld
   for (const name of ["ledger.jsonl", "conductor.db", "settings", "mirrors/x.git/HEAD"]) {
     await writeFile(join(home, ".istack", name), randomBytes(64));
   }
-  const { first, base, fix } = await makeRepo(repo, options.lockfile);
+  const { first, base, fix } = await makeRepo(repo, options);
   const leaks = [fix.slice(0, 7), FIX_HELPER_LINE, `M ${FIX_HELPER}`];
   await writeCase(golden, CASE_ID, base, fix, options.ticket);
   await writeCase(golden, BROKEN_ID, base, first);

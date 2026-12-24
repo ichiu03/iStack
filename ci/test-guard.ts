@@ -1,10 +1,11 @@
 // The test-change guard, Layer 5's anti-gaming hook: a PR that modifies, renames or deletes a
-// protected file on the base branch (a test, or a check that judges the tests) fails until the user
-// adds the tests-approved label. Added files pass freely, except a few that could fake a check.
-// Approval is tied to a commit: the head the PR had when a person last added the label, worked out
-// afresh on every run from the label events and the trigger's runs. The PR passes only while
-// nothing protected changes after that commit. The bot notes the approved head in a comment for
-// people to read; the guard never reads it back, since any workflow can post as the bot.
+// protected file on the base branch (a test, a check that judges the tests, or a rule that limits
+// or judges the agents) fails until the user adds the tests-approved label. Added files pass
+// freely, except a few that could fake a check. Approval is tied to a commit: the head the PR had
+// when a person last added the label, worked out afresh on every run from the label events and the
+// trigger's runs. The PR passes only while nothing protected changes after that commit. The bot
+// notes the approved head in a comment for people to read; the guard never reads it back, since
+// any workflow can post as the bot.
 //
 // `.github/workflows/test-guard.yml` runs this from the default branch (`ci/run-test-guard.ts`)
 // after each run of the PR-side trigger workflow, and reports a `test-guard` commit status on the
@@ -29,20 +30,36 @@ export const TRIGGER_WORKFLOW = ".github/workflows/test-guard-trigger.yml";
 
 const APPROVAL = /^<!-- test-guard approved ([0-9a-f]{40}) -->/;
 
-/** Workflows, actions, ignore rules and tool settings could fake or switch off a check, so even
- * adding one needs approval. */
+/** Workflows, actions, ignore rules, lint and type settings (in any folder: the nearest one counts),
+ * packages committed as files (a script in `ci/` would load those first) and any new script in `ci/`
+ * could fake or switch off a check, and every later agent follows the review rules, `CLAUDE.md`,
+ * `.mcp.json` and what is in `.claude/`, so even adding one needs approval. */
 const ALWAYS = [
   /^\.github\/(workflows|actions)\//,
-  /(^|\/)\.gitignore$/,
-  /(^|\/)biome\.jsonc?$/,
-  /^\.claude\/settings(\.local)?\.json$/,
+  /(^|\/)\.(git)?ignore$/,
+  /(^|\/)\.?biome\.jsonc?$/,
+  /(^|\/)(ts|js)config[^/]*\.json$/,
+  /^\.claude\//,
+  /(^|\/)CLAUDE(\.local)?\.md$/,
+  /(^|\/)\.mcp\.json$/,
   /^\.node-version$/,
+  /^REVIEW\.md$/,
+  /(^|\/)node_modules(\/|$)/,
+  /^ci\/(?!test\/)/,
+  /^pnpm-workspace\.yaml$/,
+  /(^|\/)\.npmrc$/,
+  /(^|\/)\.pnpmfile\.[cm]?js$/,
 ];
 
 /**
  * Protected: tests (`*.test.ts`, `e2e/`, `test/` folders, `test-*.sh`, `test-support/`) and what
  * judges them: test, lint and type config, `package.json`, the review rules, the fast-test hook,
- * the CI scripts in `ci/` (this guard and the proof comment), and everything in ALWAYS.
+ * the CI scripts in `ci/` (this guard, the new-tests check and the proof comment), and everything
+ * in ALWAYS. Also what sets the limits on agents and judges their work: `AGENTS.md`, the registry
+ * with its budgets, the prices they are counted in, the risk rules, the code that reads those, runs
+ * a worker within them (here or in the cloud), scans for secrets and decides on a verdict or a
+ * merge, the reviewer, and the skill that proves a change in the real app. `pnpm-lock.yaml` is left
+ * out, since ordinary updates touch it: a known gap (docs/architecture.md).
  */
 const PROTECTED = [
   /\.test\.ts$/,
@@ -50,9 +67,13 @@ const PROTECTED = [
   /(^|\/)test-[^/]*\.sh$/,
   /^test-support\//,
   /^(vitest|playwright)\.config\.ts$/,
-  /^(\.jscpd\.json|tsconfig[^/]*\.json|package\.json|REVIEW\.md)$/,
-  /^\.claude\/hooks\/fast-tests\.sh$/,
+  /^(\.jscpd\.json|package\.json)$/,
   /^ci\//,
+  /^\.istack\/(agents|prices|risk)\.yaml$/,
+  /^AGENTS\.md$/,
+  /^engine\/src\/registry\.ts$/,
+  /^engine\/src\/conductor\/(claude-worker|cloud-[^/]*|dispatch|isolation|merges|risk|secrets|verdict)\.ts$/,
+  /^engine\/src\/review\//,
   ...ALWAYS,
 ];
 
@@ -76,15 +97,35 @@ function entries(nameStatus: string): Entry[] {
   return parsed;
 }
 
+/** A path as a disk that ignores case sees it, as a Mac's does. */
+const folded = (path: string) => path.normalize("NFC").toLowerCase();
+
+const ASCII = /^[\x20-\x7e]*$/;
+
+/**
+ * Whether a new path would take a protected file's place on such a disk: it is one of PROTECTED but
+ * for its case, or a protected file of the base (`baseFiles`) but for its case. A Mac folds more
+ * letters than this can (a long s is an s there), so any new path beyond plain ASCII counts too.
+ */
+function takesPlace(path: string, baseFiles: string[]): boolean {
+  if (!ASCII.test(path)) return true;
+  if (baseFiles.some((file) => file !== path && folded(file) === folded(path)))
+    return PROTECTED.some((pattern) => new RegExp(pattern, "i").test(path));
+  return !matches(PROTECTED, path) && PROTECTED.some((p) => new RegExp(p, "i").test(path));
+}
+
 /**
  * The PR diff's entries that change a protected base file (every status but added, and copies,
- * which leave the base file as it was), or that bring in a file from ALWAYS, by any status.
+ * which leave the base file as it was), that bring in a file from ALWAYS, by any status, or that
+ * bring in one a protected file differs from only in case or that isn't plain ASCII. A caller that can't list the base's
+ * files misses only the last kind in folders where new files are free, such as `test/`.
  */
-export function protectedChanges(prDiff: string): Entry[] {
+export function protectedChanges(prDiff: string, baseFiles: string[] = []): Entry[] {
   return entries(prDiff).filter(
     ({ status, paths }) =>
       (!/^[AC]/.test(status) && matches(PROTECTED, paths[0])) ||
-      paths.some((path) => matches(ALWAYS, path)),
+      paths.some((path) => matches(ALWAYS, path)) ||
+      (/^[ACR]/.test(status) && takesPlace(paths.at(-1) ?? "", baseFiles)),
   );
 }
 
@@ -279,7 +320,9 @@ async function judgePull(github: GitHub, repo: string, pull: Pull, git: Git): Pr
     }
   };
   // Three dots: what the PR changed since it left its base branch, as GitHub shows it.
-  const changes = protectedChanges(diff(`refs/remotes/origin/${pull.base.ref}...${head}`));
+  const base = `refs/remotes/origin/${pull.base.ref}`;
+  const baseFiles = git(["ls-tree", "-r", "-z", "--name-only", base]).split("\0");
+  const changes = protectedChanges(diff(`${base}...${head}`), baseFiles);
   const approval: Approval =
     changes.length > 0
       ? await readApproval(github, repo, pull, diff, isAncestor, changes)
