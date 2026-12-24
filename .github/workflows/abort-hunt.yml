@@ -1,0 +1,44 @@
+# Temporary: the old lookup against the new one, on GitHub's machines. Taken out again.
+name: Abort hunt
+on:
+  push:
+    branches: [claude/happy-ptolemy-v7dfls]
+    paths: [.github/workflows/abort-hunt.yml]
+permissions:
+  contents: read
+concurrency:
+  group: abort-hunt
+  cancel-in-progress: true
+jobs:
+  hunt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        look: [old, new]
+        n: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: A Node program, looked at over and over
+        env:
+          LOOK: ${{ matrix.look }}
+        run: |
+          set +e; cd .github/hunt; W=proc; [ $LOOK = old ] && W=lsof
+          bash looks.sh node $W 15 2>&1 | grep -v "Aborted\|core dumped\|Killed"; true
+      - name: The dispatch tests, several at once
+        env:
+          LOOK: ${{ matrix.look }}
+        run: |
+          set +e; O=/tmp/hunt; mkdir -p $O; END=$((SECONDS + 22 * 60))
+          [ $LOOK = old ] && sed -i 's/process.platform === "linux" ? procHolders : lsofHolders/lsofHolders/' engine/src/conductor/holders.ts
+          for k in 1 2 3 4 5; do ( i=0; while [ $SECONDS -lt $END ]; do i=$((i+1)); l=$O/$k.$i.log
+            if node node_modules/vitest/vitest.mjs run engine/test/conductor-dispatch.test.ts -t "what the engine trusts of a run" >$l 2>&1; then echo ok >>$O/t; rm $l; else echo bad >>$O/t; fi; done ) & done; wait
+          sort $O/t | uniq -c
+          for l in $O/*.log; do [ -f $l ] && { echo "=== $l"; grep -a "exited unexp" $l; grep -a -A45 "Failed Tests" $l | cut -c1-300 | head -70; }; done; true
