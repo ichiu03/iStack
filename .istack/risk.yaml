@@ -25,9 +25,11 @@ levels:
       - "engine/src/conductor/undo-git.ts"   # says whether an undo is exact
       - "engine/src/conductor/main-checks.ts"     # says whether main is broken
       - "engine/src/conductor/verdict.ts"    # turns a check's verdict into the next step
+      - "engine/src/conductor/planted*.ts"   # tests the check that judges every change
       - "engine/src/conductor/risk.ts"       # judges a finished change's risk
       - "engine/src/conductor/claude-worker.ts"   # sign-in and what an agent may do
       - "engine/src/conductor/secrets.ts"    # the secret scan
+      - "engine/src/conductor/skill-edit.ts" # changes the skill that proves a change
       - "engine/src/conductor/isolation.ts"  # deletes agents' copies
       - "engine/src/review/**"   # the checking agents
       - "engine/src/work-skills.ts"          # the checking agents' rules
