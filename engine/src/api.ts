@@ -692,8 +692,11 @@ export function plainName(id: string): string {
 /** A model id as the window says it: "claude-opus-5-5" is "Opus 5.5"; any other id in words. */
 export const modelName = (id: string): string => plainName(id.replace(/^claude-(?=[a-z])/, ""));
 
-/** Where a run on GitHub's machines is: waiting for one of them, running, or finished. */
-export type CloudState = "waiting" | "running" | "finished";
+/**
+ * Where a run on GitHub's machines is: waiting for one of them, running, or finished; or, once the user
+ * stopped it before GitHub listed it, `unlisted`: GitHub may still start it, and iStack then stops it.
+ */
+export type CloudState = "waiting" | "running" | "finished" | "unlisted";
 
 /** A run in the cloud, on GitHub's machines. */
 export interface CloudRunView {
@@ -703,6 +706,8 @@ export interface CloudRunView {
    * have written it. The daily limit counts the run's whole budget instead (`attempt.usd`).
    */
   about_usd: number | null;
+  /** The user stopped it, and GitHub hasn't ended it yet; else left out. */
+  stopping?: true;
 }
 
 /** A run as the window shows it, for a ticket running or in review; RunView has the raw names. */

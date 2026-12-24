@@ -20,6 +20,7 @@ import {
 } from "../registry.ts";
 import { section } from "../review/markdown.ts";
 import { readAgentChoices } from "../settings.ts";
+import { NEEDS_MAC } from "./needs-mac.ts";
 import { onTicket, type TicketStore } from "./store.ts";
 import { ADAPTERS } from "./workers.ts";
 
@@ -272,7 +273,10 @@ export interface MacNeed {
 /** Where a ticket says what it waits for: the plan's name for the section, and today's form's. */
 const WAITS_FOR = ["### Waits for", "### Depends on"];
 /** "needs the Mac: Xcode", with what for up to the end of the sentence or the brackets it is in. */
-const NEEDS_MAC = /\bneeds the mac\b[\s*:?]*((?:\([^)]*\)|\.(?!\s|$)|[^.;()])*)/gi;
+const MAC_FOR = new RegExp(
+  String.raw`${NEEDS_MAC}[\s*:?]*((?:\([^)]*\)|\.(?!\s|$)|[^.;()])*)`,
+  "gi",
+);
 /** What parts one thing a line says from the next. */
 const CLAUSE = /[.,;()]|\b(?:and|but)\b/i;
 /** A "no" in the words before it, in the same clause: "#12, which no longer needs the Mac". */
@@ -282,7 +286,7 @@ const ANSWERS_NO = /^(?:no|none|not|nothing|n\/a)\b(?!-)/i;
 
 /** What one line says of the Mac, once for each time it says it needs it. */
 const macNeeds = (line: string): MacNeed[] =>
-  [...line.matchAll(NEEDS_MAC)]
+  [...line.matchAll(MAC_FOR)]
     .filter(
       (said) =>
         !DENIED.test(line.slice(0, said.index).split(CLAUSE).at(-1) ?? "") &&

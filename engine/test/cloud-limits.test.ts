@@ -3,7 +3,7 @@
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { KEY } from "../../test-support/cant-do-world.ts";
-import { type CloudWorld, cloudWorld } from "../../test-support/cloud-world.ts";
+import { type CloudWorld, cloudWorld, ghFails, isAsk } from "../../test-support/cloud-world.ts";
 import { REGISTRY } from "../../test-support/worker-fake.ts";
 import { dayStart } from "../src/conductor/dispatch.ts";
 import { readCloud } from "../src/settings.ts";
@@ -15,8 +15,6 @@ afterEach(() => world.close());
 
 const spent = () => world.read((store) => store.spentSince(dayStart(world.clock.now)));
 const startOf = (number: number) => world.read((store) => store.start(KEY.repo, number));
-const refusal = (stderr: string) => Object.assign(new Error("Command failed: gh"), { stderr });
-const asksForRun = (args: string[]) => args.some((arg) => arg.endsWith("/dispatches"));
 
 /** What the agent says it cost; by its count of tokens it is another sum, $0.75. */
 const SAYS = JSON.stringify({ type: "result", subtype: "success", total_cost_usd: 0.01 });
@@ -99,6 +97,24 @@ describe("where a run goes", () => {
   );
 
   it(
+    "is the Mac while the cloud is full, which was full first",
+    async () => {
+      world = await cloudWorld({ plan: Array(4).fill("hangs") });
+      appendFileSync(world.file("settings"), "cloud_at_once=2\n");
+      await world.others("", "", "", MAC, MAC);
+      await world.begin();
+      await world.begin();
+      expect(world.where()).toEqual([
+        [8, "cloud"],
+        [9, "cloud"],
+        [11, "mac"],
+        [12, "mac"],
+      ]);
+    },
+    SLOW,
+  );
+
+  it(
     "is the Mac with the setting off, which it is until the user says so",
     async () => {
       world = await cloudWorld({ plan: ["pr"] });
@@ -124,7 +140,7 @@ describe("GitHub refusing to run it", () => {
     async (_name, stderr) => {
       world = await cloudWorld({ plan: ["nothing", "pr"] });
       world.faults.before = async (args) => {
-        if (args.some((arg) => arg.includes("/actions/"))) throw refusal(stderr);
+        if (args.some((arg) => arg.includes("/actions/"))) throw ghFails(stderr);
       };
       await world.approve();
       await world.go();
@@ -154,10 +170,10 @@ describe("GitHub refusing to run it", () => {
       const { promise: asked, resolve: ask } = Promise.withResolvers<void>();
       const { promise: go, resolve: answer } = Promise.withResolvers<void>();
       world.faults.before = async (args) => {
-        if (!asksForRun(args)) return;
+        if (!isAsk(args)) return;
         ask();
         await go;
-        throw refusal("gh: Not Found (HTTP 404)");
+        throw ghFails("gh: Not Found (HTTP 404)");
       };
       await world.approve();
       await world.begin();

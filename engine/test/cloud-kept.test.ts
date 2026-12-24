@@ -15,7 +15,10 @@ it.each(["owner/repo", "owner/my.repo"])(
   "tidies only what is of runs that are over: %s",
   async (repo) => {
     const run = (attempt: number) => ({ repo, number: 7, attempt });
-    const kept = { privateKey: "key", asked: true } as KeptRun;
+    const kept = {
+      privateKey: "key",
+      asked: { at: "2026-12-24T00:00:00Z", times: 1 },
+    } as Partial<KeptRun> as KeptRun;
     for (const attempt of [1, 2]) await keepRun(folder, run(attempt), kept);
     await forgetOthers(folder, () => [run(2)]);
     expect(await keptRun(folder, run(1))).toBeNull();

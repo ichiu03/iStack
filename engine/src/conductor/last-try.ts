@@ -18,6 +18,9 @@ import { fixesAsked } from "./verdict.ts";
 import type { Saved } from "./worker.ts";
 
 const ERROR = "It ended with an error";
+/** The one thing to do about what only the cloud does wrong. */
+const CLOUD_OFF =
+  "If it happens again, turn the cloud off in the settings to have it run on this Mac";
 const SECRET = "What it wrote holds something that looks like a password or a key";
 
 /**
@@ -43,6 +46,31 @@ const MEANS: [RegExp, string, Cause][] = [
     /^cut short by a usage limit/,
     "Your Claude plan's limit was reached while it was working",
     "limit",
+  ],
+  [
+    /^cut short on GitHub by a refused login/,
+    "Claude's login on GitHub's machines was refused: make a new one with claude setup-token, and save it on GitHub as CLAUDE_CODE_OAUTH_TOKEN in istack-agents",
+    "login",
+  ],
+  [
+    /^cut short on GitHub's machine/,
+    `GitHub's machine stopped before the work was done. ${CLOUD_OFF}`,
+    "cut",
+  ],
+  [
+    /^its work couldn't be fetched from GitHub/,
+    `GitHub didn't hand its work back. ${CLOUD_OFF}`,
+    "cut",
+  ],
+  [
+    /^the engine refused what came back from GitHub/,
+    `What came back from GitHub's machine isn't work iStack can take in. ${CLOUD_OFF}`,
+    "own",
+  ],
+  [
+    /^some of its work is missing/,
+    `Some of its work didn't come back from GitHub's machine. ${CLOUD_OFF}`,
+    "own",
   ],
   [/^cut short by a refused login/, "Claude Code isn't signed in on this Mac", "login"],
   [/^claude crashed /, "Claude Code crashed while it was working", "cut"],
@@ -154,9 +182,14 @@ export const workWords = (store: TicketStore, run: Attempt): string =>
 const ended = ({ outcome, reason }: Attempt): string | null =>
   outcome === "ticket_problem" ? reason : (plainWhy(reason) ?? `${ERROR}.`);
 
+/** What may still come of a run in the cloud that was stopped before GitHub listed it. */
+const mayRun = (store: TicketStore, run: Attempt) =>
+  store.cloudRun(run)?.state === "unlisted" &&
+  "GitHub may still be running it: iStack stops it there as soon as GitHub lists it.";
+
 /** Why a run ended, and what became of its work, for the user. */
 const wentHow = (store: TicketStore, run: Attempt): string =>
-  [ended(run), savedWords(store.savedBy(run))].filter(Boolean).join(" ");
+  [ended(run), mayRun(store, run), savedWords(store.savedBy(run))].filter(Boolean).join(" ");
 
 /** Whether the issue's body isn't the one approved, which the last run was given. */
 function issueChanged(store: TicketStore, { repo, number }: TicketKey): boolean {

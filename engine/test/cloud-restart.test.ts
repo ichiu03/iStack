@@ -5,15 +5,13 @@ import { dirname } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { KEY } from "../../test-support/cant-do-world.ts";
 import { busyFile } from "../../test-support/cloud-github.ts";
-import { type CloudWorld, cloudWorld } from "../../test-support/cloud-world.ts";
+import { type CloudWorld, cloudWorld, ghFails, isAsk } from "../../test-support/cloud-world.ts";
 
 const SLOW = 60_000;
 let world: CloudWorld;
 afterEach(() => world.close());
 
-const failed = (stderr: string) => Object.assign(new Error("Command failed: gh"), { stderr });
-const dispatches = () =>
-  world.ghCalls.filter((args) => args.some((arg) => arg.endsWith("/dispatches"))).length;
+const dispatches = () => world.ghCalls.filter(isAsk).length;
 
 describe("an engine that goes while its run is in the cloud", () => {
   it.each([
@@ -40,7 +38,10 @@ describe("an engine that goes while its run is in the cloud", () => {
       expect(world.runs()).toHaveLength(1);
       expect(await world.calls()).toHaveLength(1);
       expect(world.state()).toBe("in_review");
-      expect(world.kept()).toEqual([]);
+      // Nobody can tell whether the ask it was killed before got out, so that one is still looked for.
+      expect(world.kept()).toHaveLength(when === "before" && call === "/dispatches" ? 1 : 0);
+      for (const file of world.kept())
+        expect(readFileSync(file, "utf8")).toMatch(/"privateKey":\s*""/);
       expect(world.ledger()).toHaveLength(1);
     },
     SLOW,
@@ -90,15 +91,27 @@ describe("an engine that goes while its run is in the cloud", () => {
     SLOW,
   );
 
-  it(
-    "had been told to stop it: the next one still does",
-    async () => {
+  const stops: [string, () => void][] = [
+    [
+      "in the run's own file",
+      () => {
+        const [file = ""] = world.kept();
+        const kept = JSON.parse(readFileSync(file, "utf8"));
+        writeFileSync(file, JSON.stringify({ ...kept, stop: true }));
+      },
+    ],
+    [
+      "at the press, and no further",
+      () => world.read((store) => store.setCloudStopping({ ...KEY, attempt: 1 })),
+    ],
+  ];
+  it.each(stops)(
+    "had been told to stop it: the next one still does (kept %s)",
+    async (_name, keep) => {
       world = await cloudWorld({ plan: ["hangs"] });
       await world.approve();
       world.engineThat("killed", "after", "actions/runs/");
-      const [file = ""] = world.kept();
-      const kept = JSON.parse(readFileSync(file, "utf8"));
-      writeFileSync(file, JSON.stringify({ ...kept, stop: true }));
+      keep();
       await world.recover();
       expect(world.attempts()).toMatchObject([{ outcome: "stopped", reason: "you stopped it" }]);
       expect(world.runs()).toMatchObject([{ conclusion: "cancelled" }]);
@@ -109,10 +122,10 @@ describe("an engine that goes while its run is in the cloud", () => {
 
 describe("a start that isn't known to have worked", () => {
   it(
-    "is asked for again as the same run, not failed, and never as a second",
+    "is looked for again as the same run, not failed, and never asked for twice",
     async () => {
       world = await cloudWorld({ plan: ["pr", "pr"] });
-      const late = failed("gh: Bad Gateway (HTTP 502)");
+      const late = ghFails("gh: Bad Gateway (HTTP 502)");
       let down = 12; // more looks than one start makes, so it ends as unknown at least once
       world.faults.after = async (args) => {
         if (args.some((arg) => arg.endsWith("/dispatches"))) throw late;
@@ -138,11 +151,11 @@ describe("a start that isn't known to have worked", () => {
       world = await cloudWorld({ plan: ["pr", "pr"] });
       let refusals = 12; // more looks than one start makes
       world.faults.after = async (args) => {
-        if (args.some((arg) => arg.endsWith("/dispatches"))) throw failed("gh: HTTP 502");
+        if (args.some((arg) => arg.endsWith("/dispatches"))) throw ghFails("gh: HTTP 502");
       };
       world.faults.before = async (args) => {
         const looks = args.some((arg) => arg.includes("cloud-run.yml/runs"));
-        if (looks && world.runs().length && refusals-- > 0) throw failed("gh: HTTP 404");
+        if (looks && world.runs().length && refusals-- > 0) throw ghFails("gh: HTTP 404");
       };
       await world.approve();
       await world.go(2);
@@ -167,6 +180,7 @@ describe("the user's stop", () => {
       await expect.poll(() => world.place()?.state, { timeout: SLOW }).toBe("running");
       await world.worked();
       expect(await world.runner.stopRun(KEY)).toBe(true);
+      await world.runner.idle();
       expect(world.runs()).toMatchObject([{ status: "completed", conclusion: "cancelled" }]);
       expect(world.attempts()).toMatchObject([{ outcome: "stopped", usd: 15 }]);
       expect(world.read((s) => s.lastSaved(KEY.repo, KEY.number))).toBe(1);
@@ -187,6 +201,7 @@ describe("the user's stop", () => {
       await expect.poll(() => world.runs().length, { timeout: SLOW }).toBe(1);
       expect(world.place()?.state).toBe("waiting");
       expect(await world.runner.stopRun(KEY)).toBe(true);
+      await world.runner.idle();
       expect(world.attempts()).toMatchObject([{ outcome: "stopped" }]);
       expect(world.runs()).toMatchObject([{ conclusion: "cancelled" }]);
       rmSync(busyFile(world.hub));
@@ -199,7 +214,7 @@ describe("the user's stop", () => {
     "finds and ends a run GitHub never said it had started",
     async () => {
       world = await cloudWorld({ plan: ["hangs"] });
-      const late = failed("gh: Bad Gateway (HTTP 502)");
+      const late = ghFails("gh: Bad Gateway (HTTP 502)");
       let down = true;
       const lost = async (args: string[]) => {
         const about = args.some((arg) => /cloud-run\.yml\/(runs|dispatches)/.test(arg));
@@ -211,8 +226,11 @@ describe("the user's stop", () => {
       await expect.poll(() => world.runs().length, { timeout: SLOW }).toBe(1);
       const stopped = world.runner.stopRun(KEY);
       await expect.poll(() => readFileSync(world.kept()[0] ?? "", "utf8")).toContain('"stop":true');
+      expect(await stopped).toBe(true); // it is saved, whatever GitHub does
+      expect(world.place()).toMatchObject({ stopping: true });
+      expect(world.attempts()).toMatchObject([{ ended_at: null }]);
       down = false;
-      expect(await stopped).toBe(true);
+      await world.runner.idle();
       expect(world.runs()).toMatchObject([{ conclusion: "cancelled" }]);
       expect(world.attempts()).toMatchObject([{ outcome: "stopped", usd: 15 }]);
     },

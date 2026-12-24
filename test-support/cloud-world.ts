@@ -6,6 +6,9 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { approve, waitingOn } from "../engine/src/conductor/approval.ts";
+import { unpack } from "../engine/src/conductor/cloud-parcel.ts";
+import type { CloudInputs, CloudResult } from "../engine/src/conductor/cloud-result.ts";
+import { newKeys, open, seal } from "../engine/src/conductor/cloud-seal.ts";
 import { routeTickets, routingInput } from "../engine/src/conductor/route.ts";
 import { Runner, type RunnerDeps } from "../engine/src/conductor/run.ts";
 import { Starts } from "../engine/src/conductor/starts.ts";
@@ -14,14 +17,22 @@ import { syncTickets } from "../engine/src/conductor/sync.ts";
 import type { Gh } from "../engine/src/gh.ts";
 import { KEY } from "./cant-do-world.ts";
 import type { EngineIn } from "./cloud-engine.ts";
-import { type CloudHub, cloudGithub, hubRuns, logFile, sealedFile } from "./cloud-github.ts";
+import {
+  type CloudHub,
+  cloudGithub,
+  type HubRun,
+  hubRuns,
+  keyFile,
+  logFile,
+  sealedFile,
+} from "./cloud-github.ts";
 import type { Act } from "./fake-resuming-claude.ts";
 import { FAKE_REPO, world as githubWorld, issue } from "./github-fake.ts";
 import { filesUnder, oneOwnerWorld } from "./one-owner-world.ts";
 import { DOCS_TICKET, fakeRunGh, REGISTRY, type RunIssue } from "./worker-fake.ts";
 
 const PRICES = join(import.meta.dirname, "..", ".istack", "prices.yaml");
-export const CLOUD_TIMING = { findMs: 20, finds: 5, pollMs: 50 };
+export const CLOUD_TIMING = { findMs: 20, finds: 5, pollMs: 50, againMs: 300 };
 
 /** Shell that finds the outbox, `$box`, and has git know who commits, before a test's own. */
 const agentOf = (script: string) => `#!/bin/sh
@@ -30,6 +41,13 @@ while [ $# -gt 0 ]; do [ "$1" = --add-dir ] && box=$2; shift; done
 commit() { git add . && git -c user.name=w -c user.email=w@example.com commit -qm "$1"; }
 ${script}
 `;
+
+/** What gh fails with when GitHub answers this. */
+export const ghFails = (stderr: string) =>
+  Object.assign(new Error("Command failed: gh"), { stderr });
+
+/** Whether a call asks GitHub for a run. */
+export const isAsk = (args: string[]) => args.some((arg) => arg.endsWith("/dispatches"));
 
 /** `script` is what the agent does, wherever it runs; else the fake claude does `plan`. */
 export async function cloudWorld({ script, plan = [] }: { script?: string; plan?: Act[] } = {}) {
@@ -46,7 +64,9 @@ export async function cloudWorld({ script, plan = [] }: { script?: string; plan?
   }
   const hub: CloudHub = { dir: file("hub"), origin: w.origin, agent };
   mkdirSync(hub.dir);
-  writeFileSync(file("settings"), "cloud=on\n");
+  const { publicKey, privateKey } = newKeys();
+  writeFileSync(keyFile(hub), privateKey);
+  writeFileSync(file("settings"), `cloud=on\ncloud_key=${publicKey}\n`);
   const faults = {
     /** Goes before each call: throws to make it fail, as gh would. */
     before: async (_args: string[]) => {},
@@ -154,21 +174,51 @@ export async function cloudWorld({ script, plan = [] }: { script?: string; plan?
     place: () => world.read((store) => store.cloudRun({ ...KEY, attempt: 1 })),
     /** Resolves once the agent has committed in its clone there. */
     async worked() {
-      const commits = () =>
-        filesUnder(hub.dir, []).some(
-          (path) =>
-            /repo\/\.git\/logs\/refs\/heads\/istack/.test(path) &&
-            readFileSync(path, "utf8").includes("commit:"),
-        );
+      const commits = () => {
+        try {
+          return filesUnder(hub.dir, []).some(
+            (path) =>
+              /repo\/\.git\/logs\/refs\/heads\/istack/.test(path) &&
+              readFileSync(path, "utf8").includes("commit:"),
+          );
+        } catch {
+          return false; // git took one of its own files away meanwhile
+        }
+      };
       while (!commits()) await sleep(50);
     },
     /** What the engine keeps on disk of its cloud runs. */
     kept: () => filesUnder(w.dir, []).filter((path) => path.startsWith(`${file("cloud")}/`)),
-    /** All that anyone can see of the runs on GitHub: their titles, logs and sealed results. */
+    /** All a run was asked, as only the job can read it. */
+    asked({ inputs }: HubRun) {
+      const parcel = readFileSync(join(hub.dir, "blobs", inputs.parcel ?? ""));
+      return unpack(parcel, inputs as unknown as CloudInputs, privateKey);
+    },
+    /** Has GitHub hand over something else than the first run's job sealed. */
+    tamper(change: (result: CloudResult) => object | string) {
+      faults.before = async (args) => {
+        if (!args.some((arg) => arg.endsWith("/zip"))) return;
+        const [{ id, inputs }] = runs() as [HubRun];
+        const kept = JSON.parse(readFileSync(filesUnder(file("cloud"), [])[0] ?? "", "utf8"));
+        const from = { run: id, attempt: 1, request: inputs.request_id ?? "" };
+        const sealed = readFileSync(sealedFile(hub, id), "utf8");
+        const made = change(JSON.parse(open(sealed, kept.privateKey, from)) as CloudResult);
+        const given =
+          typeof made === "string"
+            ? made
+            : seal(JSON.stringify(made), inputs.public_key ?? "", from);
+        writeFileSync(sealedFile(hub, id), given);
+        faults.before = async () => {};
+      };
+    },
+    /** All that anyone can see of the runs on GitHub: titles, inputs, parcels, logs, sealed results. */
     public: () =>
       runs()
-        .flatMap(({ id, display_title }) => [
+        .flatMap(({ id, display_title, inputs }) => [
           display_title,
+          JSON.stringify(inputs),
+          Buffer.from(inputs.parcel_key ?? "", "base64").toString("latin1"),
+          readFileSync(join(hub.dir, "blobs", inputs.parcel ?? ""), "latin1"),
           readFileSync(logFile(hub, id), "utf8"),
           readFileSync(sealedFile(hub, id), "utf8"),
         ])

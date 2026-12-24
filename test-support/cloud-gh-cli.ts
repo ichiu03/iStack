@@ -1,5 +1,6 @@
 // The window's fake `gh` (window-gh-cli.ts) with the pretend GitHub's machines (cloud-github.ts) beside
-// it, as a command. A file `off` in the hub's folder is a repo whose cloud workflow isn't switched on.
+// it, as a command. A file `off` in the hub's folder is a repo without the cloud's workflow, or whose runs
+// this login may not touch.
 // cloud-gh-cli.ts <the hub, as JSON> <the gh for everything else> <gh args>.
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -25,7 +26,7 @@ if (import.meta.main) {
     const limits = { maxBuffer: 64 * 1024 * 1024 };
     return (await promisify(execFile)(window, call, limits)).stdout;
   };
-  const off = existsSync(join(hub.dir, "off")) && args.join(" ").includes("/actions/");
+  const off = existsSync(join(hub.dir, "off")) && /\/(?:actions|contents)\//.test(args.join(" "));
   try {
     if (off) throw Object.assign(new Error(), { stderr: "gh: Not Found (HTTP 404)" });
     process.stdout.write(await cloudGithub(hub, rest)(args));

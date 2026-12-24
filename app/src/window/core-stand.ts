@@ -33,6 +33,7 @@ const BUTTONS: Record<TicketAction, Pick<ActionButton, "label" | "key">> = {
   change: { label: "Say what to change", key: null },
   reviewAgain: { label: "Review again", key: null },
   openPr: { label: "Open pull request", key: null },
+  openRuns: { label: "See the runs on GitHub", key: null },
   tryIt: { label: "Try it", key: null },
   closeTry: { label: "Close the sample app", key: null },
 };
@@ -52,6 +53,10 @@ const said = (line: string, more: Partial<Said> = {}): Said => ({
 });
 
 const openPr = ({ pr }: BoardTicket): TicketAction[] => (pr ? ["openPr"] : []);
+
+/** GitHub may still be running its last run, which the user stopped: they can look, and stop it there. */
+const openRuns = ({ last_try: last }: BoardTicket): TicketAction[] =>
+  last?.cloud?.state === "unlisted" ? ["openRuns"] : [];
 
 const TIMES = ["Didn't finish", "Failed once", "Failed twice"];
 
@@ -110,7 +115,7 @@ function lastEnded(last: LastTry): Pick<Said, "tag" | "tone" | "because" | "calm
 function waiting(ticket: BoardTicket): Said {
   const { last_try: last } = ticket;
   const line = modelLine(ticket) ?? "Needs your yes";
-  const actions: TicketAction[] = ["approve", "sendBack"];
+  const actions: TicketAction[] = ["approve", "sendBack", ...openRuns(ticket)];
   const held = newYes(ticket);
   if (last) {
     const { because, ...how } = lastEnded(last);
@@ -136,7 +141,7 @@ function sentBack(ticket: BoardTicket, state: State, now: number): Said {
     ...{ tag: "Sent back", note: undo ? "Sent back." : null },
     because: undo ? SENT_BACK : `${SENT_BACK} Put it back, or say what to change.`,
     calm: true,
-    actions: [undo ? "undo" : "tryAgain", "change", ...openPr(ticket)],
+    actions: [undo ? "undo" : "tryAgain", "change", ...openPr(ticket), ...openRuns(ticket)],
     ...(!undo && { mainLabel: "Put it back" }),
   });
 }
@@ -183,7 +188,10 @@ function stopped(ticket: BoardTicket, state: State, now: number): Said {
   return said(mark, {
     ...{ tag: mark, tone: "problem", note: undo ? "Sent back." : null },
     because: whyStopped(ticket, state),
-    actions: [...(undo ? (["undo"] as const) : wayOn(ticket)), ...review, ...openPr(ticket)],
+    actions: [
+      ...(undo ? (["undo"] as const) : wayOn(ticket)),
+      ...[...review, ...openPr(ticket), ...openRuns(ticket)],
+    ],
     hasLog: last !== undefined,
   });
 }
@@ -239,7 +247,10 @@ const IN_CLOUD: Record<CloudRunView["state"], string> = {
   waiting: "Waiting for GitHub",
   running: "Running on GitHub",
   finished: "Finished, handing in its work",
+  unlisted: "Stopped before GitHub listed it",
 };
+/** The same once the user stopped it: GitHub is asked until it has. */
+const STOPPING = "Stopping: iStack keeps asking GitHub to end it";
 
 /** Where the ticket's run is, or was; undefined for a ticket without one on the board. */
 export const placeOf = ({ run }: BoardTicket): Card["place"] =>
@@ -254,7 +265,7 @@ export function placeSaid({ run, not_cloud: why }: BoardTicket): string | null {
 
 /** The last thing the worker's log says, without its time; a tool call given JSON is only named. */
 function latestLine(state: State, run: BoardRun | null): string {
-  if (run?.cloud) return IN_CLOUD[run.cloud.state];
+  if (run?.cloud) return run.cloud.stopping ? STOPPING : IN_CLOUD[run.cloud.state];
   const lines = (run?.log_tail ?? [])
     .map((one) => one.replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z?\s+/, ""))
     .filter((one) => one.trim() && !OPENING.test(one));
@@ -296,7 +307,7 @@ function running(ticket: BoardTicket, state: State, now: number): Said {
     latest,
     spent,
     ...goesOn(ticket),
-    actions: ["stop"],
+    actions: run?.cloud?.stopping ? [] : ["stop"], // it is pressed
     ...(stopping && { mainLabel: "Stopping…" }),
   });
 }

@@ -13,7 +13,7 @@
 // sudo and the Claude login, so:
 //   - every program started here is named by its whole path, in a folder only root can write
 //     (TOOLS), and gets none of this process's environment;
-//   - the login is taken out of the environment at once, and the agent's Claude Code gets a
+//   - the login and the job's key are taken out of the environment at once, and the agent's Claude Code gets a
 //     placeholder and a proxy that swaps it (cloud-proxy.ts);
 //   - whatever is read of the agent's (its clone, its PR text) is read as the agent, with git told
 //     to run nothing the clone names, for a limited time, and at a limited size.
@@ -49,6 +49,7 @@ import { PARCEL_BYTES, type Parcel, unpack } from "./cloud-parcel.ts";
 import { type LoginProxy, loginProxy, PLACEHOLDER } from "./cloud-proxy.ts";
 import {
   agentPlaces,
+  type CloudInputs,
   type CloudRequest,
   type CloudResult,
   CONVERSATION_BYTES,
@@ -56,7 +57,7 @@ import {
   requestIn,
   TRANSCRIPT_BYTES,
 } from "./cloud-result.ts";
-import { resultName } from "./cloud-run.ts";
+import { resultName, runTitle } from "./cloud-run.ts";
 import { seal } from "./cloud-seal.ts";
 import { MOST_BYTES } from "./conversations.ts";
 import { DECISIONS_LIMIT, decisionsFile } from "./decision-log.ts";
@@ -87,6 +88,9 @@ delete env.CLAUDE_CODE_OAUTH_TOKEN;
 /** The job's own token, which may only read the repo: it asks GitHub for the run's parcel. */
 const token = env.CLOUD_JOB_TOKEN;
 delete env.CLOUD_JOB_TOKEN;
+/** The job's own private key, which opens the parcel's (cloud-parcel.ts). */
+const jobKey = env.CLOUD_JOB_KEY?.trim();
+delete env.CLOUD_JOB_KEY;
 const need = (name: string) => {
   const value = env[name];
   if (!value) throw new Error(`${name} isn't set`);
@@ -447,19 +451,45 @@ class Work {
   }
 }
 
-/** What the engine left on GitHub for this run (cloud-parcel.ts); nothing when it named none. */
-async function parcelOf(request: CloudRequest): Promise<Partial<Parcel>> {
-  if (!request.parcel) return {};
-  const answer = await fetch(`${need("CLOUD_JOB_PARCELS")}/${request.parcel}`, {
-    headers: {
-      accept: "application/vnd.github.raw+json",
-      ...(token && { authorization: `Bearer ${token}` }),
-    },
+/** What GitHub answers this job's own token at `url`. */
+const github = (url: string, accept: string) =>
+  fetch(url, {
+    headers: { accept, ...(token && { authorization: `Bearer ${token}` }) },
     signal: AbortSignal.timeout(CLONE_MS),
   });
+
+/** What the engine left on GitHub for this run (cloud-parcel.ts). */
+async function parcelOf(inputs: CloudInputs): Promise<Parcel> {
+  const url = `${need("CLOUD_JOB_PARCELS")}/${inputs.parcel}`;
+  const answer = await github(url, "application/vnd.github.raw+json");
   const bytes = Buffer.from(await answer.arrayBuffer());
   if (!answer.ok || bytes.length > PARCEL_BYTES) throw new Error("the parcel can't be had");
-  return unpack(bytes, request.parcel_key ?? "");
+  return unpack(bytes, inputs, jobKey ?? "");
+}
+
+/** How often GitHub is asked for the workflow's runs before the job gives up, and how far apart. */
+const [LOOKS, LOOK_MS] = [5, Number(env.CLOUD_JOB_LOOK_MS ?? 5000)];
+
+/**
+ * Whether an older run has this request too: the engine asked again, not knowing that GitHub had taken
+ * its first ask. That one does the work, so this one must not. Throws when GitHub can't say.
+ */
+async function isTwin(request: string): Promise<boolean> {
+  const url = env.CLOUD_JOB_RUNS;
+  if (!url) return false; // no engine asks for these runs
+  const own = Number(need("GITHUB_RUN_ID"));
+  for (let looks = 1; ; looks += 1) {
+    try {
+      const answer = await github(url, "application/vnd.github+json");
+      const { workflow_runs } = (await answer.json()) as {
+        workflow_runs: { id: number; display_title: string }[];
+      };
+      return workflow_runs.some((run) => run.display_title === runTitle(request) && run.id < own);
+    } catch (error) {
+      if (looks === LOOKS) throw error;
+      await new Promise((resolve) => setTimeout(resolve, LOOK_MS));
+    }
+  }
 }
 
 /** Writes `input` to a file in the agent's home, as the agent. */
@@ -632,11 +662,10 @@ async function runAll(
     ];
   };
   const packages = await install();
-  const brief = parcel.brief ?? request.brief;
   saved.resumed = Boolean(parcel.conversation);
   const exit = await runAgent(
     command(saved.resumed ? earlier : undefined),
-    `${brief}${packages}`,
+    `${request.brief}${packages}`,
     saved,
   );
   const { afresh } = parcel;
@@ -650,7 +679,12 @@ async function runAll(
 }
 
 /** Runs the agent to its end, or to its time limit, saving as it goes. */
-async function work(request: CloudRequest, saved: Work, agent: string): Promise<void> {
+async function work(
+  request: CloudRequest,
+  parcel: Partial<Parcel>,
+  saved: Work,
+  agent: string,
+): Promise<void> {
   let stopped = false;
   const stop = async () => {
     if (stopped) return;
@@ -668,7 +702,6 @@ async function work(request: CloudRequest, saved: Work, agent: string): Promise<
   for (const name of ["SIGINT", "SIGTERM"] as const) process.on(name, stop);
   const program = await prepare(request, agent);
   await saved.save(); // so even a run stopped at once leaves a file that says so
-  const parcel = await parcelOf(request);
   await furnish(parcel);
   proxy = login ? await loginProxy(login, env.CLOUD_JOB_API) : undefined;
   const timer = setInterval(() => saved.save().catch(() => {}), saveMs);
@@ -702,15 +735,21 @@ async function main(): Promise<number> {
   }
   const [agent] = process.argv.slice(2);
   if (!agent) throw new Error("no agent given");
-  const request = requestIn(JSON.parse(await readFile(need("GITHUB_EVENT_PATH"), "utf8")));
-  if (!request) {
+  const asked = requestIn(JSON.parse(await readFile(need("GITHUB_EVENT_PATH"), "utf8")));
+  if (!asked) {
     console.log("No run was asked for.");
     return 0;
   }
+  if (await isTwin(asked.request_id)) {
+    console.log("An older run has the same request, so this one ends.");
+    return 0;
+  }
+  const { request, ...parcel }: Partial<Parcel> & Pick<Parcel, "request"> =
+    "parcel" in asked ? await parcelOf(asked) : { request: asked };
   await mkdir(out, { recursive: true, mode: 0o700 });
   const saved = new Work(request);
   try {
-    await work(request, saved, agent);
+    await work(request, parcel, saved, agent);
     return 0;
   } catch {
     await stopAgent();

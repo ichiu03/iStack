@@ -168,12 +168,23 @@ function tokensOf(usage: Usage): Tokens {
   };
 }
 
-function addTokens(into: Tokens, add: Tokens): void {
-  for (const key of Object.keys(into) as (keyof Tokens)[]) into[key] += add[key];
+const KINDS = Object.keys(zero()) as (keyof Tokens)[];
+
+/** Adds them all, or throws and adds none, when any isn't a whole number of zero or more: `whose` says. */
+function addTokens(into: Tokens, add: Tokens, whose: string): void {
+  const isCount = (value: unknown) => Number.isSafeInteger(value) && (value as number) >= 0;
+  const bad = KINDS.find((key) => !isCount(add[key]) || !isCount(into[key] + add[key]));
+  if (bad) throw new Error(`${whose} has a ${bad} token count that isn't one`);
+  for (const key of KINDS) into[key] += add[key];
 }
 
-function pushNew(list: string[], value: string | undefined): void {
-  if (value && !list.includes(value)) list.push(value);
+/** The most models an attempt is counted for, and names of other things: a transcript could hold any number. */
+const MOST_MODELS = 20;
+const MOST_NAMES = 1000;
+
+function pushNew(list: string[], value: unknown): void {
+  if (typeof value !== "string" || !value || list.length >= MOST_NAMES) return;
+  if (!list.includes(value)) list.push(value);
 }
 
 /**
@@ -211,17 +222,28 @@ export class Totals {
         `Message ${id} used fast mode or US-only inference, which the price table doesn't cover`,
       );
     }
+    this.#count(model, usage, `Message ${id}`);
     pushNew(this.models, model);
     pushNew(this.effort, entry.effort);
     pushNew(this.sessions, entry.sessionId);
-    this.byModel[model] ??= zero();
-    addTokens(this.byModel[model], tokensOf(usage));
+  }
+
+  /** Adds a message's tokens to its model's; throws, adding none, when they or it can't be counted. */
+  #count(model: unknown, usage: Usage, whose: string): void {
+    if (typeof model !== "string") throw new Error(`${whose} names no model`);
+    const known = Object.hasOwn(this.byModel, model);
+    if (!known && this.models.length >= MOST_MODELS) {
+      throw new Error(`${whose} is from yet another model, past ${MOST_MODELS}`);
+    }
+    const used = known ? (this.byModel[model] as Tokens) : zero();
+    addTokens(used, tokensOf(usage), whose);
+    this.byModel[model] = used;
   }
 
   /** Every model's together. */
   get tokens(): Tokens {
     const tokens = zero();
-    for (const used of Object.values(this.byModel)) addTokens(tokens, used);
+    for (const used of Object.values(this.byModel)) addTokens(tokens, used, "The whole of it");
     return tokens;
   }
 

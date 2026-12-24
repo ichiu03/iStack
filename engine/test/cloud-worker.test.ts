@@ -5,6 +5,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { KEY } from "../../test-support/cant-do-world.ts";
+import type { HubRun } from "../../test-support/cloud-github.ts";
 import { type CloudWorld, cloudWorld } from "../../test-support/cloud-world.ts";
 import { MARKER } from "../../test-support/fake-resuming-claude.ts";
 import { REGISTRY } from "../../test-support/worker-fake.ts";
@@ -56,14 +57,32 @@ describe("a ticket's run in the cloud", () => {
       expect(world.state()).toBe("in_review");
       expect(branches(world)).toEqual(["istack/7/claude-code/1", "main"]);
       expect(atOrigin(world, "istack/7/claude-code/1:page-1.md")).toBe("The page.\n");
+      const head = execFileSync("git", [
+        "-C",
+        world.w.origin,
+        "rev-parse",
+        "istack/7/claude-code/1",
+      ]);
+      const isOwn = world.read((store) => store.isOwnCommit(KEY, head.toString().trim()));
+      expect(isOwn).toBe(true); // noted as it was pushed, not read off the pull request
       const [run, ...more] = world.runs();
       expect(more).toEqual([]);
       const [call] = await world.calls();
       expect(call?.brief).toContain("TICKET-WORDS");
       expect(call?.brief).toContain("## Playbook");
       expect(call?.brief).toContain("The run is stopped at 67.5 min or $15.00");
-      expect(run?.inputs).toMatchObject({ usd: "15.00", minutes: "67.5" });
-      for (const hidden of ["TICKET-WORDS", "istack/7", "Its page", MARKER]) {
+      expect(Object.keys(run?.inputs ?? {})).toEqual([
+        ...["request_id", "public_key", "parcel", "parcel_key"],
+      ]);
+      expect(world.asked(run as HubRun).request).toMatchObject({ usd: "15.00", minutes: "67.5" });
+      for (const hidden of [
+        "TICKET-WORDS",
+        "istack/7",
+        "Its page",
+        "claude-opus",
+        "15.00",
+        MARKER,
+      ]) {
         expect(world.public()).not.toContain(hidden);
       }
       expect(await world.log(1)).toContain("working, call 1");
@@ -216,7 +235,7 @@ cp "$box/../run.playbooks/skills/figure-it-out/SKILL.md" playbook.md; commit 'Wh
   );
 
   it(
-    "takes a brief too long for GitHub's inputs",
+    "takes a brief of any length, in the parcel",
     async () => {
       world = await cloudWorld({ plan: ["pr"] });
       world.github.issue.body = `TICKET-WORDS ${"x".repeat(66_000)}`;
@@ -242,7 +261,7 @@ cp "$box/../run.playbooks/skills/figure-it-out/SKILL.md" playbook.md; commit 'Wh
         "looked",
       ]);
       expect(world.attempts()[2]?.reason).toContain("Both took the page for generated");
-      expect(world.runs()[0]?.inputs.look).toBe("yes");
+      expect(world.asked(world.runs()[0] as HubRun).request.look).toBe("yes");
       expect(branches(world)).toEqual(["main"]);
       expect(world.state()).toBe("needs_user");
     },

@@ -466,6 +466,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     },
     closeTry: (ticket) => write(ticket, "close the sample app of", () => bridge.tryStop()),
     openPr: ({ repo, pr }) => window.open(`https://github.com/${repo}/pull/${pr}`),
+    openRuns: ({ repo }) => window.open(`https://github.com/${repo}/actions`),
   };
 
   const offers = (ticket: BoardTicket | null | undefined, action: TicketAction) =>

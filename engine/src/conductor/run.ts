@@ -5,17 +5,18 @@
 import { randomUUID } from "node:crypto";
 import { createWriteStream, type WriteStream } from "node:fs";
 import { chmod, mkdir } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promises";
 import type { Attempt, RoutedTicket, RunOutcome, Ticket, TicketKey } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
-import { type AttemptRow, appendLine, SCHEMA_VERSION } from "../ledger/ledger.ts";
+import { type AttemptRow, appendRow, SCHEMA_VERSION } from "../ledger/ledger.ts";
 import type { PriceTable } from "../ledger/prices.ts";
 import { type RunLimits, readRunLimits } from "../registry.ts";
-import { readCloud } from "../settings.ts";
+import { readCloud, readCloudKey } from "../settings.ts";
 import { afterLastLook, nextTry } from "./again.ts";
 import { claudeCode, command } from "./claude-adapter.ts";
-import { forgetOthers } from "./cloud-kept.ts";
+import { cloudBeside, forgetOthers } from "./cloud-kept.ts";
+import { endStray } from "./cloud-strays.ts";
 import { type Conversations, conversationsBeside, conversationsIn } from "./conversations.ts";
 import { takeDecisions } from "./decision-log.ts";
 import type { KeptLog } from "./decision-rows.ts";
@@ -210,7 +211,7 @@ export class Runner {
 
   /** Where what is asked of GitHub's machines is kept (cloud-kept.ts). */
   get #cloudFolder(): string {
-    return join(dirname(this.deps.storeFile), "cloud");
+    return cloudBeside(this.deps.storeFile);
   }
 
   /** The room there is in the cloud; undefined while the user has it off. */
@@ -358,6 +359,7 @@ export class Runner {
       state: (state) => this.#withStore((s) => s.setCloudState(attempt, state)),
       estimate: (usd) => this.#withStore((s) => s.setCloudEstimate(attempt, usd)),
       timing: this.#timing.cloud,
+      jobKey: () => readCloudKey(this.deps.settingsFile),
     };
     return adapter.cloud({ ...context, cloud });
   }
@@ -578,8 +580,9 @@ export class Runner {
   }
 
   /**
-   * The user's stop of a ticket's run: resolves once its end is recorded. False when this engine has
-   * no run going on it. A run already handing in its work is left to end by itself.
+   * The user's stop of a ticket's run: resolves once its end is recorded; for one in the cloud, once the
+   * stop is saved, since GitHub may be out of reach for long. False when this engine has no run going on
+   * it. A run already handing in its work is left to end by itself.
    */
   async stopRun({ repo, number }: TicketKey): Promise<boolean> {
     const going = () =>
@@ -589,10 +592,16 @@ export class Runner {
     // One claimed a moment ago is about to be handed to `start`: before the event loop's next turn.
     const live = going() ?? (await nextTurn(undefined).then(going));
     if (!live) return false;
+    const cloud = !live.handingIn && this.#isInCloud(live.attempt);
     // At the press, however the run then ends: nothing more starts without a new yes.
-    this.#withStore((store) => store.dropYes({ repo, number }));
+    this.#withStore((store) =>
+      store.transaction(() => {
+        store.dropYes({ repo, number });
+        if (cloud) store.setCloudStopping(live.attempt);
+      }),
+    );
     if (!live.handingIn) await this.stop(live, YOU_STOPPED.outcome, YOU_STOPPED.why);
-    await live.over.promise;
+    if (!cloud) await live.over.promise;
     return true;
   }
 
@@ -866,7 +875,7 @@ export class Runner {
         review_minutes: null,
         sessions: used.sessions,
       };
-      await appendLine(this.deps.ledgerFile, row);
+      await appendRow(this.deps.ledgerFile, row);
       this.#write(live, `ledger: $${row.usd.toFixed(2)}, ${row.models.join(", ")}`);
     } catch (error) {
       this.#write(live, `no ledger row: ${message(error)}`);
@@ -921,12 +930,21 @@ export class Runner {
     for (const attempt of (noted ?? open).filter(still)) {
       if (!(await ownerRuns(attempt)) && (await this.#takeBack(attempt))) taken += 1;
     }
-    await forgetOthers(this.#cloudFolder, () => this.openAttempts());
+    await this.#endStrays();
     for (const attempt of this.#withStore(unsettled)) {
       if (this.live.has(id(attempt)) || (await ownerRuns(attempt))) continue;
       await this.#settle(attempt, attempt);
     }
     return taken;
+  }
+
+  /** Stops the runs GitHub listed only after the user's stop of them had ended the ticket's run. */
+  async #endStrays(): Promise<void> {
+    const strays = await forgetOthers(this.#cloudFolder, () => this.openAttempts());
+    for (const kept of strays) {
+      const ended = await endStray(this.deps.gh, this.#cloudFolder, kept).catch(() => null);
+      if (ended) this.#withStore((store) => store.endStray(ended));
+    }
   }
 
   /** Takes over one run of an engine that is gone; false when another engine did. */
@@ -977,6 +995,8 @@ export class Runner {
     let ended: Promise<void> | undefined;
     try {
       await this.#openLog(live);
+      const stopping = this.#withStore((store) => store.cloudRun(attempt))?.stopping;
+      if (stopping) await work.stop(); // the press was saved, whatever else was
       const going = await work.pickUp?.();
       if (going?.stopping) live.stopped ??= YOU_STOPPED;
       if (!going) live.stopped ??= orphaned;
@@ -1016,6 +1036,15 @@ const ticketId = ({ repo, number }: TicketKey) => `${repo}#${number}`;
 const SECRET_IN_PR = /^its PR #\d+ holds what looks like a secret/;
 const SECRET_STOPS =
   "its pull request on GitHub holds something that looks like a password or a key, so replace that one and close the pull request first";
+
+/** Why the next try waits for the user at once, by how the last one ended: another would go no better. */
+const STOPS: [RegExp, string][] = [
+  [SECRET_IN_PR, SECRET_STOPS],
+  [
+    /^cut short on GitHub by a refused login/,
+    "the login on GitHub's machines has to be renewed first",
+  ],
+];
 
 /** Whether nothing more is to be done on a ticket. */
 const isOver = ({ state, github }: Ticket) =>
@@ -1110,6 +1139,6 @@ function nextState(
   const fixing = attempt.fix_pr ? ` (fixing PR #${attempt.fix_pr})` : "";
   const what = `attempt ${attempt.attempt}${fixing} ${end.outcome}: ${end.reason ?? "no reason given"}`;
   const most = limits.max_failed_attempts;
-  const stops = SECRET_IN_PR.test(end.reason ?? "") ? SECRET_STOPS : null;
+  const stops = STOPS.find(([pattern]) => pattern.test(end.reason ?? ""))?.[1] ?? null;
   return nextTry(store, ticket, { what, before: "retry after ", most, input, stops, now });
 }

@@ -13,6 +13,7 @@ export const CLOUD_TABLES = `CREATE TABLE IF NOT EXISTS cloud_runs (
     attempt INTEGER NOT NULL,
     state TEXT NOT NULL,
     about_usd REAL,
+    stopping INTEGER,
     PRIMARY KEY (repo, number, attempt),
     FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
   ) STRICT;
@@ -33,6 +34,10 @@ export interface CloudStore {
   cloudRun(run: AttemptOf): CloudRunView | undefined;
   setCloudState(run: AttemptOf, state: CloudState): void;
   setCloudEstimate(run: AttemptOf, usd: number): void;
+  /** Notes the user's stop of it, as it is pressed. */
+  setCloudStopping(run: AttemptOf): void;
+  /** One GitHub hadn't listed as its ticket's run ended is over now, and counts at `usd`. */
+  endStray(run: AttemptOf & { usd: number }): void;
   /** Runs of `agent` that haven't ended, in the cloud or on the Mac. */
   runningIn(place: "cloud" | "mac", agent: string): number;
   /**
@@ -53,11 +58,13 @@ export function cloudStore(db: DatabaseSync): CloudStore {
   const ticket = "repo = :repo AND number = :number";
   const run = `${ticket} AND attempt = :attempt`;
   const put = db.prepare(
-    "INSERT OR REPLACE INTO cloud_runs VALUES (:repo, :number, :attempt, 'waiting', NULL)",
+    "INSERT OR REPLACE INTO cloud_runs VALUES (:repo, :number, :attempt, 'waiting', NULL, NULL)",
   );
-  const one = db.prepare(`SELECT state, about_usd FROM cloud_runs WHERE ${run}`);
+  const one = db.prepare(`SELECT state, about_usd, stopping FROM cloud_runs WHERE ${run}`);
   const state = db.prepare(`UPDATE cloud_runs SET state = :state WHERE ${run}`);
   const about = db.prepare(`UPDATE cloud_runs SET about_usd = :usd WHERE ${run}`);
+  const stopping = db.prepare(`UPDATE cloud_runs SET stopping = 1 WHERE ${run}`);
+  const counts = db.prepare(`UPDATE attempts SET usd = max(usd, :usd) WHERE ${run}`);
   const going = db.prepare(
     `SELECT count(cloud_runs.attempt) AS cloud, count(*) AS runs
       FROM attempts LEFT JOIN cloud_runs USING (repo, number, attempt)
@@ -77,11 +84,19 @@ export function cloudStore(db: DatabaseSync): CloudStore {
   return {
     startCloudRun: (of) => put.run(key(of)),
     cloudRun(of) {
-      const row = one.get(key(of)) as CloudRunView | undefined;
-      return row && { ...row };
+      type Row = Omit<CloudRunView, "stopping"> & { stopping: number | null };
+      const row = one.get(key(of)) as Row | undefined;
+      if (!row) return undefined;
+      const { stopping: pressed, ...view } = row;
+      return { ...view, ...(pressed && { stopping: true as const }) };
     },
     setCloudState: (of, now) => state.run({ ...key(of), state: now }),
     setCloudEstimate: (of, usd) => about.run({ ...key(of), usd }),
+    setCloudStopping: (of) => stopping.run(key(of)),
+    endStray({ usd, ...of }) {
+      state.run({ ...key(of), state: "finished" });
+      counts.run({ ...key(of), usd });
+    },
     runningIn(place, agent) {
       const { cloud, runs } = going.get({ agent }) as { cloud: number; runs: number };
       return place === "cloud" ? cloud : runs - cloud;

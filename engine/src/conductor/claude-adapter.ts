@@ -661,6 +661,11 @@ export class ClaudeRun implements WorkerRun {
     } catch (error) {
       this.context.log(`can't count this message: ${message(error)}`);
     }
+    this.price();
+  }
+
+  /** Prices the run so far. */
+  protected price(): void {
     this.context
       .prices()
       .then((prices) => {

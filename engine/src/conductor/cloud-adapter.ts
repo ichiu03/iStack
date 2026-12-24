@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { promisify } from "node:util";
 import { gunzip } from "node:zlib";
 import { messageIds } from "../ledger/claude-code.ts";
@@ -20,6 +21,7 @@ import { lookFile, outbox, prFiles, saidFiles, scriptsOf, toolEnv } from "./clau
 import {
   callFile,
   forgetRun,
+  forgetWork,
   fullUsd,
   type KeptRun,
   keepRun,
@@ -30,23 +32,29 @@ import { PARCEL_BYTES, type Parcel, pack, send } from "./cloud-parcel.ts";
 import {
   AGENT_HOME,
   agentPlaces,
+  type CloudInputs,
   type CloudRequest,
   CONVERSATION_BYTES,
-  INPUT_CHARS,
   type OpenedResult,
 } from "./cloud-result.ts";
 import {
+  AGAIN_MS,
   cancelRun,
   fetchResult,
   findRun,
+  findRuns,
   GithubError,
+  hasRealJob,
   pause,
   runState,
   StartRefused,
+  StartUnknown,
   startRun,
   takeIn,
+  WorkRefused,
 } from "./cloud-run.ts";
 import { newKeys } from "./cloud-seal.ts";
+import { onlyWords } from "./cloud-words.ts";
 import { MOST_BYTES } from "./conversations.ts";
 import { decisionsFile } from "./decision-log.ts";
 import {
@@ -75,11 +83,11 @@ import {
 
 const message = (error: unknown) => (error as Error).message;
 
-const TIMING = { findMs: 3_000, finds: 20, pollMs: 15_000 };
+const TIMING = { findMs: 3_000, finds: 20, pollMs: 15_000, againMs: AGAIN_MS };
 /** How often something that isn't GitHub's being out of reach may go wrong before it counts. */
 const TRIES = 4;
-/** What stands for a brief that is in the parcel. */
-const IN_PARCEL = "In the parcel.";
+/** How many lines of what a run printed are read before anything else gets a turn. */
+const LINES = 500;
 
 /** Thrown to leave what is being done: the user stopped the run, or its engine is going. */
 class Halt extends Error {}
@@ -91,12 +99,16 @@ class CloudRun extends ClaudeRun {
   #got?: OpenedResult;
   /** Why there is no result. */
   #lost?: string;
+  /** Why the engine didn't take in what GitHub handed over. */
+  #refused?: string;
   #over = false;
   /** Its engine is going, and it goes on. */
   #left = false;
   #stopping = false;
-  /** GitHub took the stop. */
-  #cancelled = false;
+  /** The runs GitHub took a stop of. */
+  readonly #ended = new Set<number>();
+  /** When GitHub last turned down another ask for a run it may have started. */
+  #refusedAt = 0;
   /** It was left by an engine that is gone. */
   #picking = false;
   #writing: Promise<void> = Promise.resolve();
@@ -104,6 +116,8 @@ class CloudRun extends ClaudeRun {
   #nap = new AbortController();
   /** What was last logged of GitHub's troubles, so each is said once. */
   #said = "";
+  /** The job's public key, which what it is sent is sealed to. */
+  #jobKey?: string;
 
   constructor(context: WorkerContext, places: CloudPlaces) {
     // What its output says it cost is only an estimate, and never what it counts for.
@@ -126,6 +140,7 @@ class CloudRun extends ClaudeRun {
   /** Its clone here, the request and its parcel, kept on disk; then the run on GitHub. */
   override async start(): Promise<{ ended: Promise<void> }> {
     this.#places.state("waiting");
+    await this.#ready();
     const kept = await this.#prepare();
     if (this.#stopping) throw new Error("stopped before GitHub was asked for a run");
     await this.#keep(kept);
@@ -138,6 +153,16 @@ class CloudRun extends ClaudeRun {
     this.#writing = this.#writing.catch(() => {}).then(write);
     await this.#writing;
     this.#kept = kept;
+  }
+
+  /** Throws NoCloud unless what a real run needs is set up: the job's key here, and the job on GitHub. */
+  async #ready(): Promise<void> {
+    this.#jobKey = await this.#places.jobKey();
+    if (!this.#jobKey) {
+      throw new NoCloud("the key for GitHub's machines isn't set up yet (pnpm cloud-key)");
+    }
+    const there = await hasRealJob(this.#gh, this.context.attempt.repo).catch(turnedDown);
+    if (!there) throw new NoCloud("the job for it isn't switched on in the repository yet");
   }
 
   async #prepare(): Promise<KeptRun> {
@@ -166,58 +191,72 @@ class CloudRun extends ClaudeRun {
     const saved = found.saved ? await savedPack(clone, tools) : null;
     const whole = news ? await brief() : null;
     request.brief = await brief(news); // last, so it is the one kept beside the log
-    Object.assign(request, await this.#parcel(request, saved, whole));
-    const kept = { request, privateKey, ref: clone.defaultBranch };
-    return { ...kept, asked: false, run: null, stop: false };
+    const inputs = await this.#parcel(request, saved, whole);
+    const kept = { request, inputs, privateKey, ref: clone.defaultBranch };
+    return { ...kept, asked: null, run: null, extra: [], stop: false };
   }
 
   /**
-   * Leaves on GitHub what the request can't hold; answers the inputs that say so. `whole` is the whole
-   * brief of a run that goes on with a conversation.
+   * Leaves on GitHub all the run is asked, encrypted; answers the inputs that lead to it. `whole` is the
+   * whole brief of a run that goes on with a conversation.
    */
   async #parcel(
     request: CloudRequest,
     saved: Parcel["saved"],
     whole: string | null,
-  ): Promise<Partial<CloudRequest>> {
+  ): Promise<CloudInputs> {
     const { attempt, resume, log } = this.context;
+    const jobKey = this.#jobKey as string;
     const conversation = whole && resume ? await readFile(resume.file, "utf8") : null;
-    // What the parcel's own inputs add is well within what is left over here.
-    const long = JSON.stringify(request).length > INPUT_CHARS - 1024;
-    if (!conversation && !saved && !long) return {};
-    const parcel: Parcel = {
-      brief: long ? request.brief : null,
-      ...{ afresh: whole, conversation, saved },
-    };
-    let packed = pack(parcel);
-    if (packed.file.length > PARCEL_BYTES && conversation) {
+    let packed = pack({ request, afresh: whole, conversation, saved }, jobKey);
+    if (packed.file.length > PARCEL_BYTES && whole) {
       log("starts over, with the whole brief: its earlier conversation is too big to send");
       await this.goOnWith(undefined);
-      packed = pack({ brief: whole, afresh: null, conversation: null, saved });
-      parcel.brief = whole;
+      request.brief = whole;
+      packed = pack({ request, afresh: null, conversation: null, saved }, jobKey);
     }
+    if (packed.file.length > PARCEL_BYTES) throw new NoCloud("what it needs is too big to send");
     const at = callFile(this.#places.folder, attempt);
     await writePrivate(this.#places.folder, at, "");
-    const id = await send(this.#gh, attempt.repo, packed.file, at).catch((error) => {
-      throw new Error(`GitHub didn't take what the run needs: ${message(error).split("\n")[0]}`);
-    });
-    return {
-      ...(parcel.brief && { brief: IN_PARCEL }),
-      ...{ parcel: id, parcel_key: packed.key },
-    };
+    const parcel = await send(this.#gh, attempt.repo, packed.file, at)
+      .catch(turnedDown)
+      .catch((error) => {
+        if (error instanceof NoCloud) throw error;
+        throw new Error(`GitHub didn't take what the run needs: ${message(error).split("\n")[0]}`);
+      });
+    const { request_id, public_key } = request;
+    return { request_id, public_key, parcel, parcel_key: packed.key };
   }
 
   /** Has GitHub start the run, unless it did already, and follows it to its end. */
   async #go(kept: KeptRun): Promise<{ ended: Promise<void> }> {
-    const { attempt, log } = this.context;
+    const { log } = this.context;
     kept.run ??= await this.#started(kept);
     if (kept.run === null) {
       log("stopped before GitHub had started it");
+      if (kept.asked) await this.#strays(kept);
       return { ended: Promise.resolve() };
     }
     await this.#keep(kept);
-    log(`runs on GitHub: https://github.com/${attempt.repo}/actions/runs/${kept.run}`);
-    return { ended: this.#follow(kept, kept.run) };
+    log(`runs on GitHub: ${this.#page(kept.run)}`);
+    return { ended: this.#follow(kept) };
+  }
+
+  #page(run: number): string {
+    return `https://github.com/${this.context.attempt.repo}/actions/runs/${run}`;
+  }
+
+  /** GitHub was asked for it and lists none, so it may start it yet: kept, to be found and stopped then. */
+  async #strays(kept: KeptRun): Promise<void> {
+    await this.#leaveStray(kept);
+    this.#places.state("unlisted");
+  }
+
+  /** Nothing of it will be read, so its key goes. */
+  async #leaveStray(kept: KeptRun): Promise<void> {
+    const { repo, number, attempt } = this.context.attempt;
+    await this.#keep(Object.assign(kept, { privateKey: "", stray: { repo, number, attempt } }));
+    this.context.log("GitHub may still start one: iStack goes on looking for it, and stops it");
   }
 
   /**
@@ -230,27 +269,40 @@ class CloudRun extends ClaudeRun {
       if (this.#left) throw new Halt("its engine is going");
       const run = await this.#ask(kept);
       if (run) return run;
-      await this.#pause(this.#timing.findMs);
+      const { findMs, pollMs } = this.#timing;
+      await this.#pause(kept.asked ? pollMs : findMs);
     }
     return kept.asked ? this.#sought(kept.request.request_id) : null;
   }
 
-  /** Asks GitHub for the run, once it has said there is none; undefined when it can't be known. */
+  /**
+   * Asks GitHub for the run, once it has said there is none, and for long enough if it was asked before;
+   * undefined when it can't be known.
+   */
   async #ask(kept: KeptRun): Promise<number | undefined> {
     const { findMs: everyMs, finds: tries } = this.#timing;
-    const { asked } = kept;
+    const before = kept.asked;
+    const { at, times = 0 } = before ?? {};
     const asking = async () => {
       if (this.#stopping || this.#left) throw new Halt();
-      await this.#keep(Object.assign(kept, { asked: true }));
+      const asked = { at: new Date().toISOString(), times: times + 1 };
+      await this.#keep(Object.assign(kept, { asked }));
     };
-    const options = { tries, everyMs, asking, asked, signal: this.#nap.signal };
+    const asked = at === undefined ? undefined : new Date(at);
+    // Counted from the last ask, also when that one was turned down.
+    const againMs = this.#timing.againMs + Math.max(0, this.#refusedAt - (asked?.getTime() ?? 0));
+    const options = { tries, everyMs, asking, asked, againMs, signal: this.#nap.signal };
     const { repo } = this.context.attempt;
     try {
-      return await startRun(this.#gh, repo, kept.ref, kept.request, options);
+      return await startRun(this.#gh, repo, kept.ref, kept.inputs, options);
     } catch (error) {
       if (error instanceof StartRefused) {
-        kept.asked = false; // so nothing ran
+        kept.asked = null; // it was never asked before, so nothing ran
         throw new NoCloud(error.message);
+      }
+      if (error instanceof StartUnknown && error.refused && kept.asked !== before) {
+        this.#refusedAt = Date.now();
+        await this.#keep(Object.assign(kept, { asked: before })); // that ask started nothing
       }
       this.#trouble(error);
     }
@@ -274,9 +326,9 @@ class CloudRun extends ClaudeRun {
   }
 
   /** Looks at the run until it is over and its work is here, or its engine goes. */
-  async #follow(kept: KeptRun, run: number): Promise<void> {
+  async #follow(kept: KeptRun): Promise<void> {
     for (let tries = TRIES; tries > 0 && !this.#left; ) {
-      const seen = await this.#look(kept, run).catch((error) => this.#missed(error));
+      const seen = await this.#look(kept).catch((error) => this.#missed(error));
       if (seen === "over") break;
       tries = seen === "failed" ? tries - 1 : TRIES;
       const { findMs, pollMs } = this.#timing;
@@ -288,15 +340,59 @@ class CloudRun extends ClaudeRun {
   }
 
   /** What a look that went wrong was: one GitHub couldn't answer now, or one that may never work. */
-  #missed(error: unknown): "going" | "failed" {
+  #missed(error: unknown): "going" | "failed" | "over" {
+    if (error instanceof WorkRefused) {
+      this.#refuses(error);
+      return "over";
+    }
     this.#trouble(error);
     this.#lost = message(error);
     return error instanceof GithubError && !error.gone ? "going" : "failed";
   }
 
-  /** One look: passes on a stop, notes where the run is, and once it is over takes in its work. */
-  async #look(kept: KeptRun, run: number): Promise<"going" | "over"> {
+  #refuses(error: unknown): void {
+    this.#refused = message(error).split("\n")[0];
+    this.context.log(`didn't take in its work: ${this.#refused}`);
+  }
+
+  /** What the run counts for: its whole limit, once for each run GitHub started for it. */
+  #whole({ request, extra }: KeptRun): number {
+    return Number(request.usd) * (1 + extra.length);
+  }
+
+  /**
+   * Finds what else GitHub started for a request it was asked for more than once, follows the oldest,
+   * which is the one that works, and stops and counts the others.
+   */
+  async #onlyOldest(kept: KeptRun): Promise<void> {
     const { repo } = this.context.attempt;
+    const listed = await findRuns(this.#gh, repo, kept.request.request_id);
+    const all = new Set([...listed, ...kept.extra, kept.run as number]);
+    if (all.size === 1) return;
+    const run = Math.min(...all);
+    const extra = [...all].filter((one) => one !== run);
+    if (run !== kept.run || extra.length !== kept.extra.length) {
+      await this.#keep(Object.assign(kept, { run, extra }));
+      this.context.log(
+        `GitHub started ${all.size} runs for it: follows ${this.#page(run)} and stops ${extra.map((one) => this.#page(one)).join(", ")}`,
+      );
+      this.#count(this.#whole(kept));
+    }
+    for (const one of extra) await this.#cancel(one);
+  }
+
+  /** Has GitHub stop a run, once. */
+  async #cancel(run: number): Promise<void> {
+    if (this.#ended.has(run)) return;
+    await cancelRun(this.#gh, this.context.attempt.repo, run);
+    this.#ended.add(run);
+  }
+
+  /** One look: passes on a stop, notes where the run is, and once it is over takes in its work. */
+  async #look(kept: KeptRun): Promise<"going" | "over"> {
+    const { repo } = this.context.attempt;
+    if ((kept.asked?.times ?? 0) > 1) await this.#onlyOldest(kept);
+    const run = kept.run as number;
     const { state } = await runState(this.#gh, repo, run);
     if (state === "done") {
       const { request, privateKey } = kept;
@@ -304,10 +400,7 @@ class CloudRun extends ClaudeRun {
       return "over";
     }
     this.#places.state(state === "running" ? "running" : "waiting");
-    if (kept.stop && !this.#cancelled) {
-      await cancelRun(this.#gh, repo, run);
-      this.#cancelled = true;
-    }
+    if (kept.stop) await this.#cancel(run);
     return "going";
   }
 
@@ -316,7 +409,6 @@ class CloudRun extends ClaudeRun {
     const { attempt, deps, log, resumed, resume } = this.context;
     const tools = toolEnv(deps.env);
     this.clone ??= await isolatedClone(deps.isolation, attempt, tools, result.base);
-    await takeIn(this.clone, attempt, result, tools);
     const box = outbox(attempt.log);
     await mkdir(box, { recursive: true, mode: 0o700 });
     const files: [string, string | null | undefined][] = [
@@ -334,18 +426,26 @@ class CloudRun extends ClaudeRun {
     await this.goOnWith(old ?? undefined);
     resumed?.(result.resumed === true);
     if (resume && !result.resumed) log("started over there, with the whole brief");
-    this.#read(result.conversation);
+    await this.#read(result.conversation);
     this.exit = { code: result.exit, signal: result.exit === null ? "a signal" : null };
     if (result.transcript) await this.#keepTranscript(result.transcript);
     this.#got = result;
     await this.#estimate();
+    // Last, so all it said is here though its commits aren't taken.
+    await takeIn(this.clone, attempt, result, tools).catch((error) => this.#refuses(error));
   }
 
-  /** Its output, line by line, as a local agent's is read; without a first line that was cut. */
-  #read(conversation: string): void {
+  /**
+   * Its output, line by line, as a local agent's is read; without a first line that was cut. Now and then
+   * the rest of the engine gets a turn: there may be a great many.
+   */
+  async #read(conversation: string): Promise<void> {
     const lines = conversation.split("\n");
     if (Buffer.byteLength(conversation) >= CONVERSATION_BYTES - 4) lines.shift();
-    for (const line of lines) if (line) this.onLine(line);
+    for (const [i, line] of lines.entries()) {
+      if (i % LINES === 0) await nextTurn();
+      if (line) this.onLine(line);
+    }
     if (this.old && !this.totals.seen.size) {
       this.context.log("it ended before it said anything of its own");
     }
@@ -356,7 +456,8 @@ class CloudRun extends ClaudeRun {
     try {
       const options = { maxOutputLength: MOST_BYTES };
       const text = await promisify(gunzip)(Buffer.from(zipped, "base64"), options);
-      await writePrivate(folder, transcriptFile(folder, this.context.attempt), text as Buffer);
+      const words = onlyWords((text as Buffer).toString());
+      await writePrivate(folder, transcriptFile(folder, this.context.attempt), words);
     } catch {
       this.context.log("its conversation can't be read, so the ticket's next run starts over");
     }
@@ -370,6 +471,9 @@ class CloudRun extends ClaudeRun {
       this.context.log(`can't estimate what it cost: ${message(error)}`);
     }
   }
+
+  /** Only once, when all of it is added up (#estimate). */
+  protected override price(): void {}
 
   #trouble(error: unknown): void {
     const why = message(error);
@@ -424,16 +528,29 @@ class CloudRun extends ClaudeRun {
     return { ...(await this.#go(kept)), stopping: kept.stop };
   }
 
-  forget(): Promise<void> {
-    return forgetRun(this.#places.folder, this.context.attempt);
+  /**
+   * Deletes what is kept of it, unless GitHub may still start it (#strays), or another run for it: it was
+   * asked for it more often than it listed one.
+   */
+  async forget(): Promise<void> {
+    const kept = this.#kept;
+    const times = kept?.asked?.times ?? 0;
+    if (kept?.run && times > 1 + kept.extra.length) await this.#leaveStray(kept);
+    if (kept?.stray) return forgetWork(this.#places.folder, this.context.attempt);
+    await forgetRun(this.#places.folder, this.context.attempt);
   }
 
-  /** What the job says of its end, else what claude does. */
-  /** As on the Mac, but without what the agent says it cost, which the job can't vouch for. */
+  /**
+   * As on the Mac, by what the job says of its end, else what claude does; without what the agent says it
+   * cost, which the job can't vouch for.
+   */
   override outcome(): WorkerOutcome {
     const got = this.#got;
     const { usd: _, ...said } = super.outcome();
     const { denied } = said;
+    if (this.#refused) {
+      return { failure: `the engine refused what came back from GitHub: ${this.#refused}`, denied };
+    }
     if (!got) {
       const failure = `its work couldn't be fetched from GitHub: ${this.#lost ?? "it never ran"}`;
       return { failure, cause: "outside", denied };
@@ -447,6 +564,10 @@ class CloudRun extends ClaudeRun {
       const failure = `cut short on GitHub's machine${got.problem ? `: ${got.problem}` : ""}`;
       return { failure, cause: "outside", denied };
     }
+    if (said.failure?.startsWith(REFUSED_LOGIN)) {
+      const why = said.failure.slice(REFUSED_LOGIN.length);
+      return { ...said, failure: `cut short on GitHub by a refused login${why}` };
+    }
     if (said.failure || !got.problem) return said;
     return { failure: `some of its work is missing: ${got.problem}`, denied };
   }
@@ -457,6 +578,7 @@ class CloudRun extends ClaudeRun {
     const { clone } = this;
     const got = this.#got;
     if (!clone || !got || look) return null;
+    if (this.#refused) return { saved: null, lost: this.#refused, further: false };
     const env = toolEnv(deps.env);
     const branch = `refs/heads/${attempt.branch}`;
     const save = async (commit: string, left: string | null) => {
@@ -484,10 +606,20 @@ class CloudRun extends ClaudeRun {
     const kept = this.#kept;
     if (!kept?.asked) throw new NothingRan("nothing ran on GitHub");
     const { models, effort, sessions, tokens } = this.totals;
-    const usd = this.#got?.costUsd ?? Number(kept.request.usd);
+    const usd = this.#whole(kept);
     const { model } = this.context.attempt;
     return { models: models.length ? models : [model], effort, tokens, usd, sessions };
   }
+}
+
+/** The Runner's words for it (claude-worker.ts, apiFailure): on GitHub it is another login than here. */
+const REFUSED_LOGIN = "cut short by a refused login";
+
+/** GitHub's clear no is a run for the Mac; anything else may pass. */
+function turnedDown(error: unknown): never {
+  if (error instanceof GithubError && error.sure)
+    throw new NoCloud(`GitHub said no: ${error.message}`);
+  throw error;
 }
 
 /** The agent's words with its paths there as the same ones here, which are hidden or named as in the repo. */

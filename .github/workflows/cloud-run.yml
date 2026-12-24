@@ -6,22 +6,24 @@ run-name: Cloud run ${{ inputs.request_id || format('on PR {0}', github.event.nu
 # engine (engine/src/conductor/cloud-run.ts) starts it, fetches the file, scans what is in it and
 # pushes. The job itself can't push: it may only read the repo, and keeps no git credential.
 #
-# The repo is public, so this log and the artifact are too. Everything the run returns (commits, PR
-# text, conversation, cost) is one file encrypted to `public_key`, whose private half only the
-# engine has, and the job's script (engine/src/conductor/cloud-job.ts) prints only fixed words. Keep
-# the other inputs and the PR's description out of `run-name`, `env`, `with` and every `if`: GitHub
-# prints those in the log. The script reads them from the event's file instead.
+# The repo is public, so this log and the artifact are too, and so are the inputs: with debug logging on,
+# GitHub writes them whole in a log anyone signed in may download. So no input holds anything to read:
+# they are ids and keys, and all the run is asked, its brief first, is a git blob encrypted for the job
+# alone (`parcel`). Everything the run returns (commits, PR text, conversation, cost) is one file
+# encrypted to `public_key`, whose private half only the engine has, and the job's script
+# (engine/src/conductor/cloud-job.ts) prints only fixed words. Never add an input that says anything.
 #
-# For now it runs a PRETEND Claude: no model, no login, no secrets. (The `claude-sandbox` job runs the
-# real Claude Code, asking a pretend API on the same machine, with a made-up login.)
+# For now it runs a PRETEND Claude, on pull requests that change it, for proof: no model, no login, no
+# secrets. (The `claude-sandbox` job runs the real Claude Code, asking a pretend API on the same
+# machine, with a made-up login.) A dispatch, which is how the engine asks for a run, starts no job.
 #
-# Not switched on: the job with the real Claude login, `agent-on-main`, commented out below, whole.
-# The login goes in a GitHub environment named `istack-agents`, limited to the branch `main`, as its
-# secret `CLAUDE_CODE_OAUTH_TOKEN`; never a plain repo secret, which any branch's workflow could read
-# and print before anyone reviewed it. A pull request's copy of this file could name the environment
-# too, and GitHub then refuses to run that job, by the environment's own limit. To switch it on,
-# uncomment the job, and take `workflow_dispatch` out of the `agent` job's `if`: both hand back a file
-# of the same name.
+# Not switched on: the job with the real Claude login, `agent-on-main`, commented out below, whole. While
+# it is, the engine asks for no run, and every ticket runs on the Mac. Its two secrets go in a GitHub
+# environment named `istack-agents`, limited to the branch `main`; never plain repo secrets, which any
+# branch's workflow could read and print before anyone reviewed it. They are `CLAUDE_CODE_OAUTH_TOKEN`,
+# the login, and `CLOUD_JOB_KEY`, which opens the parcel's key (`pnpm cloud-key` makes and saves it). A
+# pull request's copy of this file could name the environment too, and GitHub then refuses to run that
+# job, by the environment's own limit. To switch it on, uncomment the job.
 
 on:
   # Works once this file is on the default branch.
@@ -33,32 +35,12 @@ on:
       public_key:
         description: The key the result is encrypted to (X25519, SPKI, base64)
         required: true
-      base:
-        description: The commit the work starts from
-        required: true
-      branch:
-        description: The branch the work is done on
-        required: true
-      model:
-        description: The agent's model
-        required: true
-      effort:
-        description: The agent's effort (low, medium or high)
-        required: true
-      usd:
-        description: The agent's spending limit, in dollars
-        required: true
-      brief:
-        description: The agent's brief
-        required: true
-      minutes:
-        description: How long the agent may work, in minutes
-      look:
-        description: '"yes" for a last look, which may change nothing'
       parcel:
-        description: The git blob with what is too long for an input, encrypted (cloud-parcel.ts)
+        description: The git blob with all the run is asked, encrypted (cloud-parcel.ts)
+        required: true
       parcel_key:
-        description: The key that blob is encrypted with
+        description: The key that blob is encrypted with, sealed to the job's own key
+        required: true
   # The proof, before then: a request in the PR's description starts one (requestComment in
   # engine/src/conductor/cloud-result.ts), and editing the description starts another. Without a
   # request the job does nothing.
@@ -73,11 +55,16 @@ on:
 permissions:
   contents: read
 
+# GitHub may take the engine's ask and lose its answer, and is then asked again: never two at once for one
+# request. The job itself ends at once when an older run has its request.
+concurrency:
+  group: cloud-run-${{ inputs.request_id || github.run_id }}
+
 jobs:
   agent:
-    # Only this repo's own PRs, not forks'.
+    # Only this repo's own PRs, not forks', and never a dispatch: that is a real ticket's.
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 210
@@ -103,10 +90,6 @@ jobs:
           CLOUD_JOB_HOME: /home/agent
           CLOUD_JOB_REPO: ${{ github.server_url }}/${{ github.repository }}
           CLOUD_JOB_OUT: ${{ runner.temp }}/cloud-run
-          # The job's own token may only read the repo. The script asks GitHub for the parcel with
-          # it, and never hands it on: the agent gets no login to GitHub.
-          CLOUD_JOB_PARCELS: ${{ github.api_url }}/repos/${{ github.repository }}/git/blobs
-          CLOUD_JOB_TOKEN: ${{ github.token }}
       # Also after a cancel, which is how a stopped run's saved work gets out. Not zipped, so the
       # artifact is the file itself, named for the run's attempt.
       - name: Hand back the sealed work
@@ -122,8 +105,10 @@ jobs:
   # start this one on `main`, as github-actions[bot], and `actor` alone stays the first starter's
   # when someone else runs it again. (The engine pushes no work that touches .github/ either:
   # checkIncoming in engine/src/conductor/isolation.ts.) Only the step that runs the script gets the
-  # login, and the script never hands it on: the agent's Claude Code gets a placeholder and a proxy
-  # on 127.0.0.1 (cloud-proxy.ts). A login that is missing or isn't one line stops the job at once.
+  # secrets, and the script never hands them on: the agent's Claude Code gets a placeholder and a proxy
+  # on 127.0.0.1 (cloud-proxy.ts). A login that is missing or isn't one line stops the job at once. The
+  # job's own token may only read: the script asks GitHub for the parcel and for this workflow's runs
+  # with it, and the agent gets no login to GitHub.
   #
   # agent-on-main:
   #   if: >-
@@ -131,6 +116,9 @@ jobs:
   #     github.actor == github.repository_owner &&
   #     github.triggering_actor == github.repository_owner
   #   environment: istack-agents
+  #   permissions:
+  #     contents: read
+  #     actions: read
   #   runs-on: ubuntu-latest
   #   timeout-minutes: 210
   #   steps:
@@ -148,11 +136,13 @@ jobs:
   #       run: exec /opt/istack/bin/node engine/src/conductor/cloud-job.ts /opt/istack/bin/claude
   #       env:
   #         CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+  #         CLOUD_JOB_KEY: ${{ secrets.CLOUD_JOB_KEY }}
   #         CLOUD_JOB_USER: agent
   #         CLOUD_JOB_HOME: /home/agent
   #         CLOUD_JOB_REPO: ${{ github.server_url }}/${{ github.repository }}
   #         CLOUD_JOB_OUT: ${{ runner.temp }}/cloud-run
   #         CLOUD_JOB_PARCELS: ${{ github.api_url }}/repos/${{ github.repository }}/git/blobs
+  #         CLOUD_JOB_RUNS: ${{ github.api_url }}/repos/${{ github.repository }}/actions/workflows/cloud-run.yml/runs?event=workflow_dispatch&per_page=100
   #         CLOUD_JOB_TOKEN: ${{ github.token }}
   #     - name: Hand back the sealed work
   #       if: always()

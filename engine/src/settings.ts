@@ -1,6 +1,6 @@
 // The user's settings file, shared with Alfred's voice-mode.sh: `key=value` lines outside the repo.
 // Keys: `voice=on|off`, `look=arcade|kitchen|midnight`, `auto_merge=on|off`, `daily_limit=on|off`,
-// `cloud=on|off`, `cloud_at_once=<1 to 99>`,
+// `cloud=on|off`, `cloud_at_once=<1 to 99>`, `cloud_key=<a public key>` (`pnpm cloud-key`),
 // `names=Bob,Ricky,…`, `agent.<name>=on|off`. Unknown lines are kept, like the `effort=`
 // an older version saved.
 import { randomUUID } from "node:crypto";
@@ -18,6 +18,7 @@ import {
   type Voice,
   type VoiceSetting,
 } from "./api.ts";
+import { readPublicKey } from "./conductor/cloud-seal.ts";
 import { readLines } from "./lines.ts";
 import { cleanNames, faultOf } from "./names.ts";
 
@@ -160,6 +161,21 @@ export async function readCloud(file: string): Promise<CloudSetting> {
   const saved = (await readSetting(file, "cloud_at_once")) ?? "";
   return { cloud, at_once: /^[1-9]\d?$/.test(saved) ? Number(saved) : CLOUD_AT_ONCE };
 }
+
+/**
+ * The public half of the key GitHub's machines open what they are sent with (conductor/cloud-key.ts);
+ * undefined until it is set up, or when the line isn't one.
+ */
+export async function readCloudKey(file: string): Promise<string | undefined> {
+  const saved = await readSetting(file, "cloud_key");
+  try {
+    return saved && readPublicKey(saved) ? saved : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export const writeCloudKey = (file: string, key: string) => writeSetting(file, "cloud_key", key);
 
 export const writeCloud = (file: string, on: Voice) => writeSetting(file, "cloud", on);
 

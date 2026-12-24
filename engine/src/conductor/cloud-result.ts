@@ -9,7 +9,22 @@ import { readPublicKey } from "./cloud-seal.ts";
 import { DECISIONS_LIMIT } from "./decision-log.ts";
 import { PR_LIMITS, PUSH_LIMITS } from "./isolation.ts";
 
-/** What a run is asked: the workflow's inputs. */
+/**
+ * What GitHub is given of a run, the workflow's inputs: ids, keys and nothing anyone could read. A run's
+ * inputs aren't secret: with debug logging GitHub puts them in a log anyone signed in may download.
+ */
+export interface CloudInputs {
+  /** The engine's own id for the run (a UUID), which its result must carry. */
+  request_id: string;
+  /** The public key its result is sealed to (newKeys). */
+  public_key: string;
+  /** The blob on GitHub that holds the rest, encrypted (cloud-parcel.ts). */
+  parcel: string;
+  /** That blob's key, sealed to the job's own (CLOUD_JOB_KEY). */
+  parcel_key: string;
+}
+
+/** What a run is asked. It goes to the job in the parcel. */
 export interface CloudRequest {
   /** The engine's own id for it (a UUID), which the result must carry. */
   request_id: string;
@@ -28,9 +43,6 @@ export interface CloudRequest {
   minutes?: string;
   /** "yes" for a ticket's last look, which may change nothing (claude-worker.ts). */
   look?: string;
-  /** What is too long or too private for an input (cloud-parcel.ts): its blob on GitHub, and its key. */
-  parcel?: string;
-  parcel_key?: string;
 }
 
 /** What a run hands back. */
@@ -87,8 +99,8 @@ export const TRANSCRIPT_BYTES = 8 * 1024 * 1024;
 export const CONVERSATION_BYTES = 8 * 1024 * 1024;
 /** The most a sealed file may weigh. The job cuts the conversation until its file fits. */
 export const RESULT_BYTES = 60 * 1024 * 1024;
-/** GitHub's limit on a dispatch's inputs, in characters (docs.github.com, workflow_dispatch). */
-export const INPUT_CHARS = 65_535;
+/** The most a brief may weigh. */
+const BRIEF_BYTES = 1024 * 1024;
 
 /** The agent's home on GitHub's machine (CLOUD_JOB_HOME in cloud-run.yml), which its brief speaks of. */
 export const AGENT_HOME = "/home/agent";
@@ -145,11 +157,16 @@ const REQUEST: Record<keyof CloudRequest, Check> = {
   model: matches(/^[a-z0-9][\w.[\]-]{0,63}$/),
   effort: matches(/^(?:low|medium|high)$/),
   usd: matches(/^\d{1,3}(?:\.\d{1,2})?$/),
-  brief: text(INPUT_CHARS * 4),
+  brief: text(BRIEF_BYTES),
   minutes: optional(matches(/^\d{1,4}(?:\.\d{1,3})?$/)),
   look: optional(matches(/^yes$/)),
-  parcel: optional(matches(COMMIT)),
-  parcel_key: optional(matches(/^[A-Za-z0-9+/]{43}=$/)),
+};
+
+const INPUTS: Record<keyof CloudInputs, Check> = {
+  request_id: matches(UUID),
+  public_key: isKey,
+  parcel: matches(COMMIT),
+  parcel_key: matches(/^[A-Za-z0-9+/]{1,2000}={0,2}$/),
 };
 
 const RESULT: Record<keyof CloudResult, Check> = {
@@ -187,6 +204,10 @@ export function checked<T>(what: string, value: unknown, checks: Record<keyof T,
 export const checkRequest = (value: unknown) =>
   checked<CloudRequest>("cloud run's request", value, REQUEST);
 
+/** Exactly these, and each of the shape of an id or a key. */
+export const checkInputs = (value: unknown) =>
+  checked<CloudInputs>("cloud run's inputs", value, INPUTS);
+
 /** The result in a decrypted file, for the work asked for; throws why it is refused. */
 export function readResult(
   json: string,
@@ -215,14 +236,18 @@ export const requestComment = (request: CloudRequest) =>
   `<!-- istack-cloud-run ${Buffer.from(JSON.stringify(request)).toString("base64")} -->`;
 
 /**
- * The request in the event that started the job (the file GITHUB_EVENT_PATH names): a dispatch's
- * inputs, or a PR's description. Null when a PR event asks for none.
+ * What the event that started the job asks for (the file GITHUB_EVENT_PATH names): a dispatch's inputs,
+ * or the whole request in a PR's description, a proof's, with nothing to hide. Null when a PR asks for none.
  */
 export function requestIn(event: {
   inputs?: unknown;
   pull_request?: { body?: string | null };
-}): CloudRequest | null {
-  if (!event.pull_request) return checkRequest(event.inputs);
+}): CloudRequest | CloudInputs | null {
+  if (!event.pull_request) {
+    const { inputs } = event;
+    const sealed = typeof inputs === "object" && inputs !== null && "parcel" in inputs;
+    return sealed ? checkInputs(inputs) : checkRequest(inputs);
+  }
   const found = IN_BODY.exec(event.pull_request.body ?? "")?.[1];
   return found ? checkRequest(JSON.parse(Buffer.from(found, "base64").toString("utf8"))) : null;
 }

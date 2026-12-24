@@ -44,8 +44,13 @@ export interface CloudPlaces {
   state(state: CloudState): void;
   /** Notes what its conversation says it cost: only an estimate, since the agent could have written it. */
   estimate(usd: number): void;
-  /** Shorter in tests: between looks for the run as it is started, how many, and between looks at it. */
-  timing?: { findMs: number; finds: number; pollMs: number };
+  /**
+   * Shorter in tests: between looks for the run as it is started, how many, between looks at it, and
+   * how long GitHub must have listed none before it is asked again.
+   */
+  timing?: { findMs: number; finds: number; pollMs: number; againMs: number };
+  /** The job's own public key, which what it is sent is sealed to; undefined until it is set up. */
+  jobKey(): Promise<string | undefined>;
 }
 
 /** The conversation a run goes on with: that of an earlier run of its ticket, by the same agent. */

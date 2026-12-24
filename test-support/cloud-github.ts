@@ -42,6 +42,12 @@ export const sealedFile = ({ dir }: CloudHub, id: number) => join(dir, `run-${id
 export const cancelFile = ({ dir }: CloudHub, id: number) => join(dir, `run-${id}.cancel`);
 /** All GitHub shows anyone of a run: its log. */
 export const logFile = ({ dir }: CloudHub, id: number) => join(dir, `run-${id}.log`);
+/** The private half of the job's key, a secret of its environment. */
+export const keyFile = ({ dir }: CloudHub) => join(dir, "key");
+/** While it is there, the repo's workflow is as it is in this one: the real job isn't switched on. */
+export const offFile = ({ dir }: CloudHub) => join(dir, "job-off");
+/** While it is there, GitHub's answers to a start and a stop are lost; it started what it was asked. */
+export const deafFile = ({ dir }: CloudHub) => join(dir, "deaf");
 /** While it is there, no run gets a machine. */
 export const busyFile = ({ dir }: CloudHub) => join(dir, "busy");
 
@@ -50,6 +56,14 @@ export function writeRun(hub: CloudHub, run: HubRun): void {
   writeFileSync(`${file}.new`, JSON.stringify(run));
   renameSync(`${file}.new`, file); // never half-written to a reader
 }
+
+/** Runs GitHub has started and doesn't list yet: their ids, on a line each. */
+export const unlistedFile = ({ dir }: CloudHub) => join(dir, "unlisted");
+export const isListed = (hub: CloudHub) => {
+  const file = unlistedFile(hub);
+  const hidden = existsSync(file) ? readFileSync(file, "utf8").split("\n") : [];
+  return ({ id }: HubRun) => !hidden.includes(String(id));
+};
 
 /** Every run asked for, the newest first, as GitHub lists them. */
 export function hubRuns(hub: CloudHub): HubRun[] {
@@ -94,6 +108,15 @@ function dispatch(hub: CloudHub, args: string[]): string {
   return JSON.stringify({ workflow_run_id: id });
 }
 
+/** The workflow with the real job's lines no longer a comment, as the user will switch it on. */
+export function switchedOn(): string {
+  const [before = "", rest = ""] = readFileSync(WORKFLOW, "utf8").split(
+    /^ {2}# (?=agent-on-main:$)/m,
+  );
+  const [job = "", after = ""] = rest.split(/\n\n([\s\S]*)/);
+  return `${before}  ${job.replace(/^ {2}# /gm, "  ")}\n\n${after}`;
+}
+
 function keepBlob(hub: CloudHub, args: string[]): string {
   const body = readFileSync(args[args.indexOf("--input") + 1] as string, "utf8");
   const bytes = Buffer.from(JSON.parse(body).content, "base64");
@@ -123,6 +146,7 @@ function aboutRun(hub: CloudHub, id: number, what: string): string {
   if (!run) throw refused("Not Found (HTTP 404)");
   if (what === "/artifacts") return JSON.stringify(artifacts(hub, id));
   if (what !== "/cancel") return JSON.stringify(shown(run));
+  if (existsSync(deafFile(hub))) throw refused("Bad Gateway (HTTP 502)");
   if (run.status === "completed") throw refused("Cannot cancel (HTTP 409)");
   writeFileSync(cancelFile(hub, id), "");
   return "";
@@ -130,17 +154,25 @@ function aboutRun(hub: CloudHub, id: number, what: string): string {
 
 /** What GitHub answers to a call of `path`, which is under the repo's own. */
 function answer(hub: CloudHub, path: string, args: string[]): string {
+  if (path.startsWith("contents/")) {
+    return existsSync(offFile(hub)) ? readFileSync(WORKFLOW, "utf8") : switchedOn();
+  }
   if (path === "git/blobs") return keepBlob(hub, args);
-  if (path.endsWith("/dispatches")) return dispatch(hub, args);
+  if (path.endsWith("/dispatches")) {
+    const started = dispatch(hub, args);
+    if (existsSync(deafFile(hub))) throw refused("Bad Gateway (HTTP 502)");
+    return started;
+  }
   if (path.endsWith("cloud-run.yml/runs")) {
-    return JSON.stringify({ workflow_runs: hubRuns(hub).map(shown) });
+    return JSON.stringify({ workflow_runs: hubRuns(hub).filter(isListed(hub)).map(shown) });
   }
   const [, kind, id, what = ""] = /^actions\/(runs|artifacts)\/(\d+)(\/\w+)?$/.exec(path) ?? [];
   if (kind === "artifacts") return readFileSync(sealedFile(hub, Number(id)), "utf8");
   return aboutRun(hub, Number(id), what);
 }
 
-const OURS = /^repos\/[^/]+\/[^/]+\/(actions\/[^?]*|git\/blobs)/;
+const OURS =
+  /^repos\/[^/]+\/[^/]+\/(actions\/[^?]*|git\/blobs|contents\/\.github\/workflows\/cloud-run\.yml)/;
 
 /** `gh` with those calls answered here, and every other by `rest`. */
 export function cloudGithub(hub: CloudHub, rest: Gh): Gh {

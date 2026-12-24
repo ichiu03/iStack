@@ -86,6 +86,8 @@ export type TicketAction =
   | "change"
   | "reviewAgain"
   | "openPr"
+  /** Opens the list of the repository's runs on GitHub. */
+  | "openRuns"
   /** Opens its pull request's own version on sample data, and closes it. */
   | "tryIt"
   | "closeTry";

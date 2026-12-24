@@ -1,8 +1,16 @@
 // The window with the cloud switched on: a card says "Cloud" or "Mac" and where its run is, in every
 // look, and a ticket GitHub won't run says once that it runs here after all.
 import { rm, writeFile } from "node:fs/promises";
+import { newKeys } from "../engine/src/conductor/cloud-seal.ts";
 import { cloudGhBin } from "../test-support/cloud-gh-cli.ts";
-import { busyFile, type CloudHub, hubRuns } from "../test-support/cloud-github.ts";
+import {
+  busyFile,
+  type CloudHub,
+  deafFile,
+  hubRuns,
+  keyFile,
+  unlistedFile,
+} from "../test-support/cloud-github.ts";
 import { issue } from "../test-support/github-fake.ts";
 import { DOCS_TICKET, type RunIssue } from "../test-support/worker-fake.ts";
 import { FITS, legible, misfits } from "./checks.ts";
@@ -24,7 +32,7 @@ const hubOf = (s: Shown): CloudHub => ({
 });
 
 /** An agent that works until the test lets it go, then asks for its PR. */
-async function pretend(s: Shown): Promise<void> {
+async function pretend(s: Shown, more: string): Promise<void> {
   await cloudGhBin(s.w.bin, hubOf(s));
   const script = `#!/bin/sh
 cat > /dev/null
@@ -37,6 +45,9 @@ echo 'It says it.' > "$box/pr-body.md"
 echo '{"type":"result","subtype":"success","is_error":false}'
 `;
   await writeFile(s.file("cloud-agent"), script, { mode: 0o755 });
+  const { publicKey, privateKey } = newKeys();
+  await writeFile(keyFile(hubOf(s)), privateKey);
+  await writeFile(s.file("settings"), `${more}cloud_key=${publicKey}\n`);
   await s.w.plan({ 21: ["held-pr"], 22: ["held-pr"] });
 }
 
@@ -54,7 +65,12 @@ for (const look of LOOKS) {
     open,
   }) => {
     test.setTimeout(240_000);
-    const s = await open({ look, issues: ISSUES, reviews: false, before: pretend });
+    const s = await open({
+      look,
+      issues: ISSUES,
+      reviews: false,
+      before: (s) => pretend(s, `look=${look}\n`),
+    });
     await s.page.emulateMedia({ reducedMotion: "reduce" });
     await writeFile(busyFile(hubOf(s)), "");
 
@@ -95,17 +111,62 @@ for (const look of LOOKS) {
   }) => {
     test.setTimeout(120_000);
     const before = async (s: Shown) => {
-      await pretend(s);
+      await pretend(s, `look=${look}\ncloud=on\n`);
       await writeFile(s.file("hub/off"), "");
-      await writeFile(s.file("settings"), `look=${look}\ncloud=on\n`);
     };
     const s = await open({ look, issues: ISSUES, reviews: false, before });
     await approve(s, 21);
     await expect(place(s, "working", 21)).toHaveText("Mac", SOON);
     await expect(s.by(IDS.place)).toHaveText(
-      "On this Mac, because GitHub started no run: it has no such workflow or run, or none this login may use.",
+      "On this Mac, because GitHub said no: it has no such workflow or run, or none this login may use.",
     );
     await s.shoot("cloud-refused");
     expect(s.store((store) => store.attempts(REPO, 21))).toHaveLength(1);
+  });
+
+  test(`${look}: a Stop that GitHub doesn't hear yet says so, and goes on being asked for`, async ({
+    open,
+  }) => {
+    test.setTimeout(180_000);
+    const before = (s: Shown) => pretend(s, `look=${look}\ncloud=on\n`);
+    const s = await open({ look, issues: ISSUES, reviews: false, before });
+    await approve(s, 21);
+    await expect(s.cardIn("working", 21)).toContainText("Running on GitHub", SOON);
+    await writeFile(deafFile(hubOf(s)), "");
+    await s.action("stop").click();
+    await expect(s.cardIn("working", 21)).toContainText("Stopping: iStack keeps asking GitHub");
+    await expect(s.action("stop")).toHaveCount(0);
+    expect(await misfits(s.page)).toEqual(FITS);
+    await legible(s.page, "cloud-stopping");
+    await s.shoot("cloud-stopping");
+    await rm(deafFile(hubOf(s)));
+    await expect(s.by(IDS.because)).toContainText("You stopped it.", SOON);
+    expect(hubRuns(hubOf(s))).toMatchObject([{ conclusion: "cancelled" }]);
+  });
+
+  test(`${look}: a stopped run that GitHub never listed says it may still run there`, async ({
+    open,
+  }) => {
+    test.setTimeout(240_000);
+    const before = async (s: Shown) => {
+      await pretend(s, `look=${look}\ncloud=on\n`);
+      await writeFile(deafFile(hubOf(s)), "");
+      await writeFile(unlistedFile(hubOf(s)), "1001");
+    };
+    const s = await open({ look, issues: ISSUES, reviews: false, before });
+    await approve(s, 21);
+    await expect.poll(() => hubRuns(hubOf(s)).length, SOON).toBe(1);
+    await s.action("stop").click();
+    await expect(s.by(IDS.because)).toContainText("GitHub may still be running it", {
+      timeout: 120_000, // it looks for a minute first
+    });
+    await legible(s.page, "cloud-unlisted");
+    await s.shoot("cloud-unlisted");
+    await s.action("openRuns").click();
+    await expect.poll(s.opened).toEqual([`https://github.com/${REPO}/actions`]);
+    await rm(deafFile(hubOf(s)));
+    await rm(unlistedFile(hubOf(s)));
+    await expect(s.by(IDS.because)).not.toContainText("may still", SOON);
+    expect(hubRuns(hubOf(s))[0]).toMatchObject({ conclusion: "cancelled" });
   });
 }

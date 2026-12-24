@@ -1,6 +1,7 @@
 // What the window says of a run in the cloud: where it is, what it counts for, and why one isn't there.
 import { expect, it } from "vitest";
 import type { BoardRun, BoardTicket, CloudRunView, LastTry } from "../../engine/src/api.ts";
+import { runsLinks } from "../src/evidence-links.ts";
 import { settingsView } from "../src/window/core-panels.ts";
 import { placeOf, placeSaid, stand } from "../src/window/core-stand.ts";
 import { firstState } from "../src/window/core-state.ts";
@@ -60,6 +61,32 @@ it("says what a run in the cloud came to, and that one GitHub was never asked fo
   );
   expect(words(15, null)).toBe("It counts as $15.00, its whole budget.");
   expect(words(0, null)).toBe("It cost $0.00.");
+});
+
+it("says that a stop is asked for, and offers no other, until GitHub has ended the run", () => {
+  const cloud: CloudRunView = { state: "running", about_usd: null, stopping: true };
+  const stopping = said(at({ run: run(cloud) }));
+  expect(stopping.latest).toBe("Stopping: iStack keeps asking GitHub to end it");
+  expect(stopping.actions).toEqual([]);
+  expect(said(at({ run: run({ ...cloud, stopping: undefined }) })).actions).toEqual(["stop"]);
+});
+
+it("leads to GitHub's list of runs while one may be there that iStack can't find yet", () => {
+  const after = (state: CloudRunView["state"], more: Partial<BoardTicket> = {}) => {
+    const cloud = { state, about_usd: null };
+    const last_try = { outcome: "stopped", failures: 0, why: "", log: "", usd: 15, cloud };
+    const all = { state: "awaiting_approval", run: null, last_try, ...more } as BoardTicket;
+    return { ...at(all), pr: null, github: "open" } as BoardTicket;
+  };
+  const unlisted = after("unlisted");
+  expect(said(unlisted).actions).toEqual(["approve", "sendBack", "openRuns"]);
+  expect(said(after("finished")).actions).toEqual(["approve", "sendBack"]);
+  const back = after("unlisted", { state: "needs_user", sent_back: true });
+  expect(said(back).actions).toContain("openRuns");
+  const links = (repo: string, ticket: BoardTicket) => runsLinks({ repo, tickets: [ticket] });
+  expect(links("octo/demo", unlisted)).toEqual(["https://github.com/octo/demo/actions"]);
+  expect(links("octo/demo", after("finished"))).toEqual([]);
+  expect(links("evil.example/a/b", unlisted)).toEqual([]);
 });
 
 it("has a switch for it once the engine has said how it is set", () => {

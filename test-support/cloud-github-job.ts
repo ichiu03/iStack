@@ -23,6 +23,8 @@ import {
   cancelFile,
   type HubRun,
   hubRuns,
+  isListed,
+  keyFile,
   logFile,
   sealedFile,
   writeRun,
@@ -36,11 +38,17 @@ const run = hubRuns(hub).find((one) => one.id === id) as HubRun;
 const cancelled = () => existsSync(cancelFile(hub, id));
 const end = (conclusion: string) => writeRun(hub, { ...run, status: "completed", conclusion });
 
-/** GitHub's git blobs, for whoever has the job's token. */
-const blobs = createServer((req, res) => {
-  const file = join(hub.dir, "blobs", (req.url ?? "").split("/").at(-1) ?? "");
-  const ok = req.headers.authorization === `Bearer ${TOKEN}` && existsSync(file);
-  res.writeHead(ok ? 200 : 404).end(ok ? readFileSync(file) : "{}");
+/** GitHub's git blobs and the workflow's runs, for whoever has the job's token. */
+const api = createServer((req, res) => {
+  const name = (req.url ?? "").split("/").at(-1) ?? "";
+  const file = join(hub.dir, "blobs", name);
+  const ok = req.headers.authorization === `Bearer ${TOKEN}`;
+  if (ok && name === "runs") {
+    res.end(JSON.stringify({ workflow_runs: hubRuns(hub).filter(isListed(hub)) }));
+  } else {
+    const there = ok && existsSync(file);
+    res.writeHead(there ? 200 : 404).end(there ? readFileSync(file) : "{}");
+  }
 });
 
 async function work(): Promise<void> {
@@ -49,8 +57,8 @@ async function work(): Promise<void> {
   const [home, out] = [join(dir, "home"), join(dir, "out")];
   mkdirSync(home);
   writeFileSync(join(dir, "event.json"), JSON.stringify({ inputs: run.inputs }));
-  await new Promise<void>((resolve) => blobs.listen(0, "127.0.0.1", resolve));
-  const { port } = blobs.address() as AddressInfo;
+  await new Promise<void>((resolve) => api.listen(0, "127.0.0.1", resolve));
+  const { port } = api.address() as AddressInfo;
   const script = join(import.meta.dirname, "..", "engine", "src", "conductor", "cloud-job.ts");
   const log = openSync(logFile(hub, id), "w");
   const job = spawn(process.execPath, [script, hub.agent], {
@@ -60,6 +68,8 @@ async function work(): Promise<void> {
       ...{ GITHUB_RUN_ID: idText, GITHUB_RUN_ATTEMPT: "1", CLOUD_JOB_SAVE_MS: "200" },
       ...{ CLOUD_JOB_HOME: home, CLOUD_JOB_OUT: out, CLOUD_JOB_REPO: hub.origin },
       ...{ CLOUD_JOB_PARCELS: `http://127.0.0.1:${port}/blobs`, CLOUD_JOB_TOKEN: TOKEN },
+      ...{ CLOUD_JOB_RUNS: `http://127.0.0.1:${port}/runs`, CLOUD_JOB_LOOK_MS: "20" },
+      CLOUD_JOB_KEY: readFileSync(keyFile(hub), "utf8"),
     },
   });
   closeSync(log);
@@ -71,7 +81,7 @@ async function work(): Promise<void> {
   }, 50);
   const code = await over;
   clearInterval(watch);
-  blobs.close();
+  api.close();
   const sealed = join(out, "cloud-run-1.sealed");
   if (existsSync(sealed)) copyFileSync(sealed, sealedFile(hub, id));
   rmSync(dir, { recursive: true, force: true });
