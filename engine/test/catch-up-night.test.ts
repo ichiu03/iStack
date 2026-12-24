@@ -4,9 +4,8 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
-import { homeIs } from "../../test-support/home.ts";
 import { type MergeWorld, MINUTE, mergeWorld } from "../../test-support/merge-world.ts";
 import { seedFailedRun, seedInReview, seedSentBack } from "../../test-support/review-seed.ts";
 import { answer, PR, switchReviews, TICKET } from "../../test-support/review-world.ts";
@@ -216,7 +215,8 @@ describe("a busy night", FLOW, () => {
     another(20, "awaiting_approval", "approved", "running");
     const home = m.w.file("Some One's Mac");
     const words = `${"a".repeat(300)} ${home}/lists/of/things.ts isn't there.`;
-    homeIs(home);
+    vi.stubEnv("HOME", home);
+    onTestFinished(() => void vi.unstubAllEnvs());
     const log = `result: success, $1.20 estimated\n${words}\n(that was all it said)\nended: failed`;
     await failRun(20, "it ended without asking for a pull request", log);
     const said = (await m.catchUp()).stuck[0]?.said ?? "";
