@@ -150,6 +150,12 @@ process calls the engine.
   tests use them all without navigating).
 - `engine/test/`, `app/test/`: Vitest unit tests. `e2e/`: Playwright tests that drive the built app.
   `test-support/helpers.ts`: helpers both share (free port, temp settings file, engine health).
+  `test-support/run-temp.ts` is both suites' `globalSetup`: one temp folder per run (`it-XXXXXX`, named
+  by TMPDIR for the tests and all they start), deleted as the run's process exits. So a test needn't
+  delete what it makes there, but one that writes to a fixed `/tmp` path must. A killed run leaves that
+  folder; a later run deletes it only when the maker written in it (process id, start time, and on
+  Linux the container's process space) is surely gone. Node's compile cache stays outside, shared by
+  every run.
   `test-support/fake-claude.ts` is a fake `claude` (stream-json, a transcript, a plan of
   behaviours per attempt), and `fake-attacks.ts` what a hostile one does to its clone and outbox;
   `worker-fake.ts` sets up a temp origin, that fake and a gh that knows the PRs runs open.
