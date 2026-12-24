@@ -227,6 +227,21 @@ describe("other problems an agent lists", () => {
     expect(await x.callFile()).toBe("");
   });
 
+  it("that are a part left for the user's yes get a draft that says what can't be undone, whatever their own ticket covers", async () => {
+    const reason = "Deletes data.\n**Door:** one-way: every row of the old table";
+    x = await problemsWorld([
+      { answer: written({ same_as: "#7", draft: null }) },
+      { answer: written({}, { Risk: "high", "Risk reason": reason }) },
+    ]);
+    const title = "Needs your yes: drop the old users table";
+    x.spots(7, { title, body: "Run `DROP TABLE users`.\n**Door:** one-way: every row" });
+    const draft = await x.first();
+    expect(draft).toMatchObject({ state: "ready", from: { number: 7 } });
+    expect(draft.facts).toContain("Can't be undone: every row of the old table");
+    expect((await x.claudeCalls())[0]?.stdin).not.toContain('"name": "#7"');
+    expect(await x.count("issue create")).toBe(0); // it waits for the yes
+  });
+
   it("with an open ticket's title alone are Alfred's to judge", async () => {
     x = await problemsWorld([{ answer: written() }]);
     x.spots(7, SLOW);

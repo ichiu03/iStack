@@ -10,7 +10,8 @@ import { type MergeWorld, MINUTE, mergeWorld } from "../../test-support/merge-wo
 import { seededReview, seedInReview } from "../../test-support/review-seed.ts";
 import { answer, BRANCH, PR, TICKET } from "../../test-support/review-world.ts";
 import type { CatchUpReady, CatchUpWaiting } from "../src/api.ts";
-import { Merges } from "../src/conductor/merges.ts";
+import { Merges, readiness } from "../src/conductor/merges.ts";
+import { openStore } from "../src/conductor/store.ts";
 import type { ReviewResult } from "../src/review/result.ts";
 
 const FLOW = { timeout: 60_000 };
@@ -169,6 +170,81 @@ describe("a change that can't be undone", FLOW, () => {
     leftAlone();
     await m.set("off");
     expect((await inReport())?.not_merged).toMatch(/can't be undone \(scripts\/clean\.sql deletes/);
+  });
+});
+
+describe("what always asks the user", FLOW, () => {
+  /** The PR as any switch that settles PRs by itself has to ask about it. */
+  async function asks() {
+    const store = openStore(m.w.file("conductor.db"));
+    const key = { repo: FAKE_REPO, number: TICKET };
+    return readiness(store, m.gh, key, PR).finally(() => store.close());
+  }
+  const script = (line: string) => [
+    { filename: "a.sh", status: "added", changes: 1, patch: `@@ -0,0 +1 @@\n+${line}` },
+  ];
+  const final = (act: string) => `it can't be undone (a.sh ${act}), so it waits for you`;
+
+  it.each<[string, () => unknown, string]>([
+    [
+      "deleting data",
+      () => Object.assign(m.github, { files: script("dropdb app") }),
+      final("deletes data"),
+    ],
+    [
+      "a deploy",
+      () => Object.assign(m.github, { files: script("npm run deploy") }),
+      final("deploys or publishes"),
+    ],
+    [
+      "force-pushing a shared branch",
+      () => Object.assign(m.github, { files: script("git push origin +main") }),
+      final("force-pushes"),
+    ],
+    [
+      "a message to other people",
+      () => Object.assign(m.github, { files: script("gh pr review 7 --comment") }),
+      final("messages other people"),
+    ],
+    [
+      "a change to an existing test",
+      () => m.wantLabel(),
+      "it changes existing tests, so it waits for your tests-approved label",
+    ],
+    [
+      "a change GitHub doesn't show",
+      () =>
+        Object.assign(m.github, { files: [{ filename: "bin/tool", status: "added", changes: 0 }] }),
+      "GitHub doesn't show what it changes in bin/tool, and iStack can't tell whether it can be undone, so it waits for you",
+    ],
+  ])("%s waits at every risk, by a reason no switch passes over", async (_, change, why) => {
+    await ready();
+    change();
+    for (const level of ["low", "medium", "high"]) {
+      relabel(level);
+      expect(await asks()).toMatchObject({ always: why, why });
+      expect(await look()).toBe(why);
+      leftAlone();
+    }
+  });
+
+  it("is apart from risk, which a switch may pass over", async () => {
+    await ready();
+    relabel("high");
+    expect(await asks()).toMatchObject({
+      always: null,
+      why: "it is high risk, so it waits for you",
+    });
+  });
+
+  it("is still said when something else holds the PR back first", async () => {
+    await ready();
+    m.wantLabel();
+    m.github.view.isDraft = true;
+    expect(await asks()).toMatchObject({
+      why: "it is a draft",
+      always: "it changes existing tests, so it waits for your tests-approved label",
+    });
   });
 });
 
