@@ -24,8 +24,12 @@ export interface Side {
   read: (paths: string[]) => Promise<Map<string, string | null>>;
 }
 
-/** Text for people, pictures and fonts: they use no other file, though code may use them. */
-const INERT = /\.(?:md|png|jpe?g|gif|webp|avif|bmp|ico|icns|woff2?|ttf|otf|eot)$/i;
+/**
+ * Text for people, pictures and fonts: they use no other file, though code may use them. The texts that tools
+ * look for by those names are settings.
+ */
+const INERT =
+  /^(?!.*(?:CMakeLists|requirements|constraints)[^/]*\.txt$).*\.(?:md|txt|png|jpe?g|gif|webp|avif|bmp|ico|icns|woff2?|ttf|otf|eot)$/i;
 /** Beyond this many files a look through all of them would take too long. */
 const MOST_LOOKED = 20_000;
 

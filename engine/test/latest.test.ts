@@ -297,6 +297,13 @@ describe("a verdict isn't taken to stand on what can't be read to its end:", () 
       "src/a.css uses",
     ],
     [
+      "a list of packages that is written as a text",
+      {},
+      { "src/b.ts": A },
+      { "tools/requirements-dev.txt": "a\n" },
+      "what tools/requirements-dev.txt uses",
+    ],
+    [
       "the loss of one",
       { "src/a.sql": "a\n" },
       { "src/b.ts": A },
@@ -414,6 +421,7 @@ describe("a verdict still stands when main gained", () => {
       { "src/a.ts": A2 },
     ],
     ["a text nobody names", { "notes/x.md": "1\n" }, { "src/b.ts": A }, { "notes/x.md": "2\n" }],
+    ["a plain text at the top", {}, { "docs/a.md": "1\n" }, { "others.txt": "2\n" }],
     ["a file nothing here uses", { "src/a.ts": A }, { "src/b.ts": A }, { "src/a.ts": A2 }],
     [
       "code while it changed only text, though that names it",

@@ -1987,10 +1987,11 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   parted, and `affects` (`conductor/affects.ts`) judges it by plain rules, with no model: a move is
   harmless only when that is shown, and all else counts as one that could affect the change.
   - It could affect the change when both changed a file; when either changed one that reaches everything
-    (anything at the repo's top but Markdown, pictures and fonts, packages and lockfiles, `tsconfig`,
+    (anything at the repo's top but plain text (`.md`, `.txt`), pictures and fonts, packages and
+    lockfiles, `tsconfig`,
     `*.config.*`, `.github/`, `ci/`, a `.d.ts`, a setup file or `__mocks__/`, or a test helper that was
     there before); or when a file one changed uses one the other changed, directly or through files nobody
-    changed. A Markdown file, picture or font that anything in the repo names counts as used too.
+    changed. A text, picture or font that anything in the repo names counts as used too.
   - It is shown harmless when none of that holds and every file on the way, both ways, is a script read to
     its end (`affects-code.ts`): each import, `export from`, `require`, `import.meta.resolve`, `new URL`
     and `vi.mock` has one plain text, which `affects-places.ts` finds in the repo; it reads files only by
@@ -2000,7 +2001,7 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   - All else is "iStack can't tell", which checks again: a name put together as it runs, a program started,
     a link, a file that isn't there, JSX, an order in a comment (`/// <reference>`), types that are
     everyone's (`declare global`, a changed script with no import or export). So is any kind of file that is
-    no script, Markdown, picture or font once it is changed or used: a shell script, SQL, CSS, JSON or
+    no script, plain text, picture or font once it is changed or used: a shell script, SQL, CSS, JSON or
     settings may be picked up by a program that names no file, so nothing here can show it isn't. So is a
     changed script that such a file names.
   - Texts in a script that may name a file count as a use, by the file's own name, a path, a pattern or a
