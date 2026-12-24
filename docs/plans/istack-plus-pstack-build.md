@@ -466,3 +466,11 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
 ## Log
 - 2026-12-23: Wave one requested as seven cloud sessions, each a PR into `build/pstack`: 1.1 with 1.6;
   1.2 with 7.1; 1.3; 1.4 with 1.5; 3.1 to 3.3; 3.5 with 3.6; 4.1 to 4.3.
+- 2026-12-23: Trial 0.4, first look: PASS on one Mac. A worker resumed from its saved conversation file, with
+  its history copy gone, and still knew the codeword. All limits held once every flag was passed again. Two
+  things for 5.1: Claude's reported cost covers the whole conversation while its money cap counts only the new
+  call, so earlier spend must be subtracted and the cap set to what's left; and the saved file holds the
+  account's email and home paths, so it must never be public. The gate is still two GitHub jobs.
+- 2026-12-23: Trial 0.6: PASS on the Mac. A worker can read a shared folder and not change it, but only with
+  `sandbox.filesystem.denyWrite` on it. Without that, a script run with `node` changed the file. Still to run
+  on GitHub's Linux machine.
