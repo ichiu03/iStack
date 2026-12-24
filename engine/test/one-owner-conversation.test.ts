@@ -13,6 +13,7 @@ import {
   type OneOwnerWorld,
 } from "../../test-support/one-owner-world.ts";
 import { MOST_BYTES } from "../src/conductor/conversations.ts";
+import { decisionsFile } from "../src/conductor/decision-log.ts";
 
 let w: OneOwnerWorld;
 const start = async (...plan: Act[]) => {
@@ -47,6 +48,9 @@ describe("the next run of a ticket", { timeout: 60_000 }, () => {
     expect(brief).toContain("other.md");
     expect(brief).toContain(run?.branch);
     expect(brief).toContain(second?.cwd);
+    // Its new decision log, and what its comment step looks at now: the ones it remembers are gone.
+    expect(brief).toContain(decisionsFile(run?.log ?? ""));
+    expect(brief).toContain(`git diff ${w.git("rev-parse", "origin/main")}`);
     expect(brief).not.toContain("The body of issue 7."); // the ticket, which it has already
     expect(brief).not.toContain("## AGENTS.md");
     expect(await w.log(2)).toContain("goes on with the conversation of attempt 1");
