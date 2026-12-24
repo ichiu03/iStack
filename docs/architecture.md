@@ -41,7 +41,7 @@ process calls the engine.
   reviewed), `again.ts` (a ticket's next try, last look, and when neither starts by itself),
   `again-rows.ts` (its `yeses`, `last_looks` and `resumed_runs` tables), `conversations.ts` (where a
   ticket's conversation is kept), `cloud-adapter.ts` (the Claude Code adapter's run on GitHub's machines),
-  `cloud-kept.ts` (what an engine keeps of one on disk), `cloud-parcel.ts` (what is too long for GitHub's
+  `cloud-kept.ts` (what an engine keeps of one on disk), `private-file.ts` (files for the user alone), `cloud-parcel.ts` (what is too long for GitHub's
   inputs, encrypted), `cloud-rows.ts` (the `cloud_runs` and `cloud_refusals` tables), `cloud-run.ts` (GitHub
   asked to start, find, stop and hand over a run), `cloud-job.ts` (the script GitHub runs), `cloud-result.ts`
   and `cloud-seal.ts` (what the two send each other, and its encryption), `brief-again.ts` (the brief of a run that goes on with one, and of a last
@@ -1310,7 +1310,8 @@ ticket runs on the Mac.
   takes each over in one compare-and-set (`takeOver`) and goes on from the file (`pickUp`).
 - Stop: kept in the file first, then the run is cancelled, also one GitHub hadn't said it started, which is
   looked for. An engine killed meanwhile leaves a stop the next one carries out.
-- Money: a cloud run counts at its hard limit (`usd × hard_multiplier`) from its claim on, ended or not. Only
+- Money: a cloud run counts at its hard limit (`usd × hard_multiplier`) from its claim on, ended or not. In the
+  daily money limit all of it is spent, not set aside: none comes back as the run ends. Only
   one GitHub was never asked for counts nothing. What its transcript comes to is an estimate, shown as one
   (`about_usd`): the agent could have written that file.
 - Falling back: a clear refusal (no such workflow, no login, inputs it won't take) undoes the claim, so no
