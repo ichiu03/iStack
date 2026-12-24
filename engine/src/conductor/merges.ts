@@ -592,16 +592,20 @@ export class Merges extends Watch<MergesDeps> {
     });
   }
 
-  /** Keeps why a PR wasn't merged and when to look again, unless a merge of it was asked for. */
-  #waits(candidate: Candidate, why: string, ms: number, held = false): void {
+  /**
+   * Keeps why a PR wasn't merged and when to look again, unless a merge of it was asked for. Whether it is
+   * `held` stays as it was when that isn't known, as after a look that failed.
+   */
+  #waits(candidate: Candidate, why: string, ms: number, held?: boolean): void {
     const { repo, pr, head } = candidate;
     this.#inStore((store) =>
       store.transaction(() => {
         const had = store.merge(repo, pr);
         if (had && had.state !== "waiting") return;
+        const same = had?.head === head ? had : undefined;
         store.putMerge({
-          ...{ ...candidate, state: "waiting", why, claimed_at: null, proof: null, held },
-          tries: had?.head === head ? had.tries : 0,
+          ...{ ...candidate, state: "waiting", why, claimed_at: null, proof: null },
+          ...{ held: held ?? same?.held ?? false, tries: same?.tries ?? 0 },
           next_at: later(this.deps.runner.now(), ms),
         });
       }),

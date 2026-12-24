@@ -456,6 +456,18 @@ describe("what going first won't help is kept as such", () => {
     expect(m.row()?.held).toBe(true);
   });
 
+  it("still, after a look that failed, which says nothing of it", async () => {
+    m.wantLabel();
+    await look();
+    const reads = m.github.answer;
+    m.github.answer = async () => {
+      throw Object.assign(new Error("Command failed"), { killed: true });
+    };
+    expect(await look()).toContain("GitHub didn't answer in time");
+    expect(m.row()?.held).toBe(true);
+    m.github.answer = reads;
+  });
+
   it("and with the check it needs: whether the user has to merge it anyway", async () => {
     m.w.github.gain(used(1));
     await look();
