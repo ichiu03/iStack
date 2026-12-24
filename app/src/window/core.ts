@@ -1,7 +1,7 @@
 // The window's core: it asks the engine, keeps what the user is in the middle of, and draws the
 // chosen look. Every change goes through the engine, and the board it answers next is what shows,
 // so a refused change shows the ticket as it really is. See view.ts for what a look gets.
-import type { Board, BoardTicket, Effort, Look, Voice } from "../../../engine/src/api.ts";
+import type { Board, BoardTicket, Look, Voice } from "../../../engine/src/api.ts";
 import type { IstackBridge } from "../bridge.ts";
 import { looks } from "../looks/index.ts";
 import { alfredPart } from "./alfred.ts";
@@ -584,14 +584,6 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     );
   }
 
-  const defaultEffort = (effort: Effort) =>
-    save(
-      () => bridge.setEffort(effort),
-      (saved) => {
-        state.effort = saved.effort;
-      },
-    );
-
   const names = namesPart({
     ...{ state, changed: draw, focus: focus.to },
     save: (list, keep) => save(() => bridge.setNames(list), keep, "namesError"),
@@ -662,7 +654,6 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     },
     setLook: ({ look }) => setLook(look),
     toggle: ({ id }) => toggle(id),
-    defaultEffort: ({ effort }) => defaultEffort(effort),
     ...names,
     syncNow: sync,
     makeReport: report.make,
@@ -750,9 +741,6 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       }),
       load(bridge.getNames(), (saved) => {
         state.names = saved;
-      }),
-      load(bridge.getEffort(), ({ effort }) => {
-        state.effort = effort;
       }),
     ]);
   }

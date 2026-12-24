@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it } from "vitest";
 import type { EvidencePage } from "../../engine/src/api.ts";
 import { type MergeWorld, mergeWorld } from "../../test-support/merge-world.ts";
+import { answer } from "../../test-support/review-world.ts";
 import { finished } from "../src/window/core-finished.ts";
 import { firstState, proofKey } from "../src/window/core-state.ts";
 
@@ -41,23 +42,59 @@ function define(count: number, proven: number) {
 const reportSays = async () => (await m.catchUp()).waiting[0]?.why ?? "nothing";
 
 const PASSED = "Its checks and its review passed";
-const DONE = "the definition of done";
 
-it.each([
-  [1, 1, `${PASSED}.`, `${PASSED} when iStack last looked.`],
-  [1, 0, "but its definition of done isn't proven.", "wasn't proven when iStack last looked."],
-  [3, 2, `but 1 of 3 parts of ${DONE} isn't proven.`, "wasn't proven when iStack last looked."],
-  [3, 1, `but 2 of 3 parts of ${DONE} aren't proven.`, "weren't proven when iStack last looked."],
-])("of %i parts, %i proven, they say the same", FLOW, async (count, proven, now, last) => {
+it("of 1 parts, 1 proven, they say the same", FLOW, async () => {
   m = await mergeWorld();
-  define(count, proven);
+  define(1, 1);
   await m.w.review();
   const said = await reportSays();
-  expect(said).toContain(now);
+  expect(said).toContain(`${PASSED}.`);
   const ticket = await ticketSays(await m.w.evidence());
   expect(ticket).toBe(`Explain it. ${said}`); // the pull request's title first
   m.offline();
   const before = await reportSays();
-  expect(before).toContain(last);
+  expect(before).toContain(`${PASSED} when iStack last looked.`);
   expect(await ticketSays(null)).toBe(before);
 });
+
+it.each([
+  [1, 0, "C1 is"],
+  [3, 2, "C3 is"],
+  [3, 1, "C2 and C3 are"],
+])(
+  "of %i parts, %i proven, both stop it for the user and name the rest",
+  FLOW,
+  async (count, proven, open) => {
+    m = await mergeWorld();
+    define(count, proven);
+    await m.w.review();
+    const board = await m.w.board();
+    const [ticket] = board.tickets;
+    expect(ticket).toMatchObject({ category: "needs_yes", state: "needs_user" });
+    expect(await ticketSays(await m.w.evidence())).toBeNull(); // it isn't finished work
+    for (const said of [await reportSays(), ticket?.route?.reason ?? ""]) {
+      expect(said).toContain(`${open} unproven: its row names no test file`);
+    }
+  },
+);
+
+it(
+  "name every part nobody proved, what makes it safe first, when there are many",
+  FLOW,
+  async () => {
+    const safety = {
+      status: "unproven" as const,
+      fact: "One engine.",
+      why: "a second may run. ".repeat(20),
+    };
+    m = await mergeWorld([answer("ship", [], { safety })]);
+    define(5, 0);
+    await m.w.review();
+    const [ticket] = (await m.w.board()).tickets;
+    for (const said of [await reportSays(), ticket?.route?.reason ?? ""]) {
+      expect(said).toMatch(
+        /what makes it safe is unproven: a second .*; C1 to C5 are unproven: its row/,
+      );
+    }
+  },
+);

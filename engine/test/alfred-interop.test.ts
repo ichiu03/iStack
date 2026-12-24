@@ -7,13 +7,13 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
 import { tempSettingsFile } from "../../test-support/helpers.ts";
-import { EFFORTS } from "../src/api.ts";
+import { LOOKS } from "../src/api.ts";
 import {
   readAgentChoices,
-  readEffort,
+  readLook,
   readVoice,
   writeAgent,
-  writeEffort,
+  writeLook,
   writeVoice,
 } from "../src/settings.ts";
 
@@ -37,26 +37,26 @@ it("Alfred reads what the engine writes, and the engine reads what Alfred writes
   expect(await readVoice(file)).toBe("off");
 });
 
-it("the engine's agent and effort writes keep the voice line and unknown lines", async () => {
+it("the engine's agent and look writes keep the voice line and unknown lines", async () => {
   const file = await tempSettingsFile();
   alfred(file, "on");
   await writeFile(file, `future.key=1\n${await readFile(file, "utf8")}`);
   await writeAgent(file, "codex", false);
-  await writeEffort(file, "high");
+  await writeLook(file, "arcade");
   expect(alfred(file)).toBe("on");
   expect(await readFile(file, "utf8")).toBe(
-    "future.key=1\nvoice=on\nagent.codex=off\neffort=high\n",
+    "future.key=1\nvoice=on\nagent.codex=off\nlook=arcade\n",
   );
 });
 
-it("voice-mode.sh on|off keeps the engine's agent and effort lines", async () => {
+it("voice-mode.sh on|off keeps the engine's agent and look lines", async () => {
   const file = await tempSettingsFile();
   await writeAgent(file, "devin", true);
-  await writeEffort(file, "low");
+  await writeLook(file, "kitchen");
   alfred(file, "off");
   alfred(file, "on");
   expect(await readAgentChoices(file)).toEqual({ devin: true });
-  expect(await readEffort(file)).toBe("low");
+  expect(await readLook(file)).toBe("kitchen");
   expect(await readVoice(file)).toBe("on");
 });
 
@@ -75,16 +75,13 @@ it("voice-mode.sh and the engine writing at almost the same moment keep both lin
   for (let trial = 0; trial < 150; trial++) {
     const file = await tempSettingsFile();
     const voice = trial % 2 ? "on" : "off";
-    const effort = EFFORTS[trial % EFFORTS.length] ?? "medium";
+    const look = LOOKS[trial % LOOKS.length] ?? "midnight";
     const alfredWrite = alfredAsync(file, voice);
     await sleep(trial % 30); // a 0-29 ms head start for the script
-    await writeEffort(file, effort);
+    await writeLook(file, look);
     await alfredWrite;
     const text = await readFile(file, "utf8");
-    if (
-      text !== `voice=${voice}\neffort=${effort}\n` &&
-      text !== `effort=${effort}\nvoice=${voice}\n`
-    )
+    if (text !== `voice=${voice}\nlook=${look}\n` && text !== `look=${look}\nvoice=${voice}\n`)
       lost.push(`trial ${trial}: ${JSON.stringify(text)}`);
   }
   expect(lost).toEqual([]);

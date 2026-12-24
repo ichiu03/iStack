@@ -1,16 +1,13 @@
 // The user's settings file, shared with Alfred's voice-mode.sh: `key=value` lines outside the repo.
-// Keys: `voice=on|off`, `effort=low|medium|high`, `look=arcade|kitchen|midnight`,
-// `auto_merge=on|off`, `agent.<name>=on|off`. Unknown lines are kept.
-// `names=Bob,Ricky,…`, `agent.<name>=on|off`. Unknown lines are kept.
+// Keys: `voice=on|off`, `look=arcade|kitchen|midnight`, `auto_merge=on|off`,
+// `names=Bob,Ricky,…`, `agent.<name>=on|off`. Unknown lines are kept, like the `effort=`
+// an older version saved.
 import { randomUUID } from "node:crypto";
 import { mkdir, open, rename, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
-  DEFAULT_EFFORT,
   DEFAULT_LOOK,
-  EFFORTS,
-  type Effort,
   LOOKS,
   type Look,
   MOST_NAMES,
@@ -140,11 +137,6 @@ async function readOneOf<T extends string>(
   const saved = await readSetting(file, key);
   return values.find((value) => value === saved) ?? fallback;
 }
-
-export const readEffort = (file: string): Promise<Effort> =>
-  readOneOf(file, "effort", EFFORTS, DEFAULT_EFFORT);
-
-export const writeEffort = (file: string, effort: Effort) => writeSetting(file, "effort", effort);
 
 export const readLook = (file: string): Promise<Look> =>
   readOneOf(file, "look", LOOKS, DEFAULT_LOOK);
