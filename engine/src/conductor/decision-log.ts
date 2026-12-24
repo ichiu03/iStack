@@ -6,7 +6,7 @@ import type { Attempt, DecisionRow, RunDecisions, TicketDecisions, TicketKey } f
 import { outbox } from "./claude-worker.ts";
 import type { KeptLog } from "./decision-rows.ts";
 import { handedText } from "./handed-in.ts";
-import { readOutboxFile } from "./isolation.ts";
+import { readHanded } from "./isolation.ts";
 import { findSecret } from "./secrets.ts";
 import type { TicketStore } from "./store.ts";
 
@@ -30,7 +30,7 @@ export async function takeDecisions({
 }: Pick<Attempt, "log" | "worktree">): Promise<KeptLog> {
   let text: string | null;
   try {
-    text = await readOutboxFile(decisionsFile(log), DECISIONS_LIMIT);
+    text = await readHanded(log, decisionsFile(log), DECISIONS_LIMIT);
   } catch (error) {
     const huge = / is over \d+ bytes$/.test((error as Error).message);
     return none(huge ? "The one it left was too long to keep." : "The one it left can't be read.");
