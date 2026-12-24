@@ -9,6 +9,7 @@ import {
   type TicketView,
   type WhyView,
 } from "../window/view.ts";
+import { planPart, tastePart } from "./agent-parts.ts";
 import { decisionLine } from "./decision-parts.ts";
 import { adviceLine, noFoot, noteLine } from "./group-parts.ts";
 import { copyNotes } from "./leftover-parts.ts";
@@ -178,8 +179,10 @@ export const ticketPage = (ticket: TicketView, away: boolean, act: Act): VNode =
       { class: "scroll" },
       ...top(ticket, act),
       copyNotes(ticket, act, { note: "because", button: "soft small" }),
+      planPart(ticket.plan, act, "soft small"),
       written("What was done", IDS.finished, ticket.finished ?? null),
       ticket.see && part(SEE, seeBody(ticket.see)),
+      tastePart(ticket.taste, act, "soft small"),
       ticket.goal !== null &&
         part("Goal", h("p", { "data-testid": IDS.goal, class: "goal" }, ticket.goal)),
       written("Reasoning", IDS.reasoning, ticket.reasoning),

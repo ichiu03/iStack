@@ -1928,6 +1928,119 @@
   }
 }
 
+/* A plan is its agent's: a note of its own pinned to the slip. */
+[data-look="kitchen"] :is(.plan, .taste) {
+  margin-top: 12px;
+  padding: 10px 14px 14px;
+  border: 2px solid #8a7a6c;
+  border-radius: 4px;
+  background: #fff;
+}
+[data-look="kitchen"] :is(.plan, .taste) h3 {
+  font: 800 20px / 24px var(--slip);
+}
+[data-look="kitchen"] :is(.plan-says, .taste-says) {
+  color: #5b4d43;
+}
+[data-look="kitchen"] :is(.plan-part, .taste-one) h4 {
+  margin: 8px 0 0;
+  color: #a5230f;
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 20px;
+}
+[data-look="kitchen"] .plan :is(li, .plan-asked) {
+  overflow-wrap: anywhere;
+}
+[data-look="kitchen"] .plan li + li {
+  margin-top: 4px;
+}
+[data-look="kitchen"] .plan-missing {
+  color: #7c1a0a;
+}
+[data-look="kitchen"] .plan-asked {
+  margin-top: 8px;
+}
+[data-look="kitchen"] .plan-whole {
+  margin-top: 10px;
+}
+[data-look="kitchen"] .plan-whole summary {
+  cursor: pointer;
+}
+[data-look="kitchen"] .plan-whole pre {
+  max-height: 40vh;
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  background: #fffefa;
+}
+[data-look="kitchen"] .plan-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  margin-top: 10px;
+}
+[data-look="kitchen"] .plan-form label {
+  flex: 1 1 320px;
+  font-weight: 700;
+}
+[data-look="kitchen"] .plan-text {
+  display: block;
+  width: 100%;
+  padding: 7px 12px;
+  border: 2px solid #5b4d43;
+  border-radius: 7px;
+  background: #fffefa;
+  color: #221a15;
+  font-weight: 400;
+  resize: none;
+}
+[data-look="kitchen"] .plan-text::placeholder {
+  color: #6b5c50;
+  opacity: 1;
+}
+[data-look="kitchen"] .taste {
+  overflow-wrap: anywhere;
+}
+[data-look="kitchen"] .taste h4 {
+  color: inherit;
+}
+[data-look="kitchen"] .taste-answers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+[data-look="kitchen"] .taste-answer {
+  max-width: 100%;
+  margin: 0;
+}
+[data-look="kitchen"] .taste-kept {
+  border: 2px solid #5b4d43;
+  border-radius: 7px;
+  background: #f3e9d6;
+  padding: 6px 14px;
+}
+[data-look="kitchen"] .taste-mark {
+  margin-left: 8px;
+  color: #5b4d43;
+}
+[data-look="kitchen"] .taste-other {
+  padding-block: 6px;
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+}
+[data-look="kitchen"] .taste-note {
+  margin-top: 8px;
+}
 [data-look="kitchen"] :is(.see-soft, .see-results) {
   color: #5b4d43;
 }

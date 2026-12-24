@@ -13,9 +13,9 @@ page before driving, then use the matching file as the recipe.
 | #901 Fix a typo in the README | Needs you | Small. Its run waits until `finish`, so you can see it working. |
 | #902 Show today's spend in the window title | Needs you | Two done items. Its run opens a pull request. |
 | #903 Let the weekly summary email… | Needs you | A very long title and no goal or done items. Its first run fails. |
-| #904 Encrypt saved settings on disk | Needs you | High risk. Its first run is stopped for something it may not do. |
+| #904 Encrypt saved settings on disk | Needs you | High risk, so its first run plans. The run after the okay is stopped for something it may not do. |
 | #7 Remember the last open list | Needs you | One done item proven, one not. Pull request #107. |
-| #3, #5 | Shipped | #5 was merged by iStack itself. |
+| #3, #5 | Shipped | #3 has a question of taste. #5 was merged by iStack itself. |
 
 ## Driving
 - Commands are for `drive.ts` and are literal. Targets are test ids, the same in every look.

@@ -3,7 +3,7 @@
 // old leftovers", with their yes to it.
 import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
-import { readable } from "./checks.ts";
+import { readable } from "./readable.ts";
 import { expect, IDS, LOOKS, REPO, type Shown, TICKETS, test } from "./window.ts";
 
 /** The engine looks after itself this often, so what the user gave up goes within that. */

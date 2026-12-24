@@ -17,7 +17,15 @@ import { gunzip } from "node:zlib";
 import { messageIds } from "../ledger/claude-code.ts";
 import { costUsd } from "../ledger/prices.ts";
 import { ClaudeRun, lockfileRefusal } from "./claude-adapter.ts";
-import { lookFile, outbox, prFiles, saidFiles, scriptsOf, toolEnv } from "./claude-worker.ts";
+import {
+  lookFile,
+  outbox,
+  planFile,
+  prFiles,
+  saidFiles,
+  scriptsOf,
+  toolEnv,
+} from "./claude-worker.ts";
 import {
   callFile,
   forgetRun,
@@ -179,10 +187,9 @@ class CloudRun extends ClaudeRun {
   }
 
   async #prepare(): Promise<KeptRun> {
-    const { attempt, deps, hard, look } = this.context;
+    const { attempt, deps, hard } = this.context;
     const tools = toolEnv(deps.env);
-    const clone = await isolatedClone(deps.isolation, attempt, tools);
-    this.clone = clone;
+    const clone = await this.ownClone(tools);
     const found = {
       fix: await this.fixToMake(clone),
       saved: await this.savedWork(clone),
@@ -199,7 +206,7 @@ class CloudRun extends ClaudeRun {
       usd: fullUsd(attempt.usd_budget, hard),
       brief: "",
       minutes: String(Number((attempt.minutes * hard).toFixed(3))),
-      ...(look && { look: "yes" }),
+      ...(this.onlyLooks && { look: "yes" }),
     };
     const saved = found.saved ? await savedPack(clone, tools) : null;
     const whole = news ? await brief() : null;
@@ -478,7 +485,9 @@ class CloudRun extends ClaudeRun {
       [prFiles(attempt.log).body, result.body],
       [saidFiles(attempt.log).problem, result.ticketProblem],
       [saidFiles(attempt.log).drafts, result.drafts],
+      [saidFiles(attempt.log).taste, result.taste],
       [lookFile(attempt.log), result.looked],
+      [planFile(attempt.log), result.plan],
       [decisionsFile(attempt.log), result.decisions],
     ];
     for (const [file, text] of files) {
@@ -651,12 +660,16 @@ class CloudRun extends ClaudeRun {
     }
   }
 
+  protected override async committed(): Promise<boolean | null> {
+    return this.#got ? this.#got.tip !== this.#got.base : null;
+  }
+
   /** What it left uncommitted came as a commit; when that can't be saved, its own commits alone are. */
   override async save(): Promise<Saved | null> {
-    const { attempt, deps, look } = this.context;
+    const { attempt, deps } = this.context;
     const { clone } = this;
     const got = this.#got;
-    if (!clone || !got || look) return null;
+    if (!clone || !got || this.onlyLooks) return null;
     if (this.#refused) return { saved: null, lost: this.#refused, further: false };
     const env = toolEnv(deps.env);
     const branch = `refs/heads/${attempt.branch}`;

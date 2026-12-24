@@ -180,6 +180,56 @@ describe("the verdict rule", () => {
   });
 });
 
+describe("runReview: a part left for the user's yes", () => {
+  /** The review of a PR whose row for C2 is this, by a reviewer that calls C2 unmet. */
+  async function reviewed(row: string, over: Record<string, unknown> = {}) {
+    const unmet = { id: "C2", status: "unmet", proof: "none", why: "the table is still there" };
+    const raw = answer({ verdict: "fix", criteria: [answer().criteria[0], unmet], ...over });
+    const { pr, ...input } = await reviewInput();
+    const body = pr.body.replace(/^- \**C2\b.*$/m, row);
+    expect(body).toContain(row);
+    return runReview(
+      fakeReviewer(() => raw),
+      { ...input, pr: { ...pr, body } },
+    );
+  }
+
+  it.each([
+    "- C2: Inconclusive: it waits for the user's yes.",
+    "- **C2** \u274c _inconclusive_, **waits for your yes**",
+    "- C2: inconclusive. Needs the user\u2019s yes: see `drafts.md`",
+  ])(
+    "is unproven, so the user's and not a fix's, though the reviewer calls it unmet: %s",
+    async (row) => {
+      const missing = {
+        ...finding("major"),
+        title: "Spec: the table isn't dropped",
+        criterion: "C2",
+      };
+      for (const findings of [[], [missing]]) {
+        const result = await reviewed(row, { findings });
+        expect(result.criteria[1]).toMatchObject({ id: "C2", status: "unproven" });
+        expect(result.verdict).toBe("block");
+        expect(result.findings).toHaveLength(findings.length);
+        expect(result.summary).toContain("C2 is unproven");
+      }
+    },
+  );
+
+  it("changes nothing for the rest: what else is wrong is still to fix", async () => {
+    const row = "- C2: Inconclusive: it waits for the user's yes.";
+    expect((await reviewed(row)).verdict).toBe("block");
+    const other = { ...finding("major"), criterion: "C1" };
+    for (const findings of [[other], [finding("blocker")]])
+      expect((await reviewed(row, { findings })).verdict).toBe("fix");
+    const both = answer().criteria.map((one) => ({ ...one, status: "unmet" }));
+    expect((await reviewed(row, { criteria: both })).verdict).toBe("fix");
+    // Not said to wait for a yes: unmet stands, whatever else its row says.
+    for (const said of ["- C2: inconclusive: no time left", "- C2: `README.md`"])
+      expect((await reviewed(said)).verdict).toBe("fix");
+  });
+});
+
 describe("runReview: a completed review", () => {
   it("marks findings in or out of the diff, and lines criteria up with the ticket", async () => {
     const raw = answer({

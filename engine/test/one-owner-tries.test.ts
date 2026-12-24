@@ -110,20 +110,25 @@ describe("a try that failed", () => {
     expect(w.state(7)).toBe("needs_user");
   });
 
-  it.each([
-    ["high risk", () => change(issue(7, [...DOCS_TICKET.slice(0, 2), "risk:high", "size:S"]))],
-    ["not to be undone", () => change({ body: "### Goal\nMove it.\n\nDoor: one-way\n" })],
-  ])(
-    "starts the next one on the one yes, with no PR yet, when its ticket is %s",
-    async (_, act) => {
-      act();
-      await w.sync();
-      await w.start(7);
-      await w.end(7, "it broke");
-      await w.poll();
-      expect([w.state(7), started()]).toEqual(["running", [7, 7]]);
-    },
-  );
+  it.each<[string, () => unknown, [string, number[]]]>([
+    [
+      "waits for the user, as a high-risk ticket's first run only plans it",
+      () => change(issue(7, [...DOCS_TICKET.slice(0, 2), "risk:high", "size:S"])),
+      ["awaiting_approval", [7]],
+    ],
+    [
+      "starts the next one on the one yes, with no PR yet, when its ticket is not to be undone",
+      () => change({ body: "### Goal\nMove it.\n\nDoor: one-way\n" }),
+      ["running", [7, 7]],
+    ],
+  ])("%s", async (_, act, then) => {
+    act();
+    await w.sync();
+    await w.start(7);
+    await w.end(7, "it broke");
+    await w.poll();
+    expect([w.state(7), started()]).toEqual(then);
+  });
 
   it("goes to the user at once when its PR holds a secret, however many tries it had", async () => {
     const secret = "its PR #107 holds what looks like a secret: a GitHub token";

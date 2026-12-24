@@ -4,7 +4,7 @@
 import type { Look } from "../engine/src/api.ts";
 import { isAlive } from "../test-support/alive.ts";
 import type { Behaviour } from "../test-support/fake-claude.ts";
-import { readable } from "./checks.ts";
+import { readable } from "./readable.ts";
 import { expect, IDS, LOOKS, REPO, type Setup, type Shown, TICKETS, test } from "./window.ts";
 
 /** Opens the window with #21 on show, whose runs go as `runs` say. */

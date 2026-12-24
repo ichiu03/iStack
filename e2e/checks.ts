@@ -60,16 +60,6 @@ export async function legible(page: Page, where: string): Promise<void> {
   ).toEqual([]);
 }
 
-/** All of what is on show fits and can be read, and a picture of it is kept as `where`. */
-export async function readable(
-  s: { page: Page; shoot(name: string): Promise<void> },
-  where: string,
-) {
-  expect(await misfits(s.page), where).toEqual(FITS);
-  await legible(s.page, where);
-  await s.shoot(where);
-}
-
 /** Everything that moves: elements whose animation or transition takes time, and running animations. */
 export const moving = (page: Page) =>
   page.evaluate(() => {

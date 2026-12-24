@@ -30,9 +30,11 @@ import { ticketDecisions } from "./decision-log.ts";
 import { againView, lastLookView, lastTry, notStarted, reasonWords } from "./last-try.ts";
 import type { AgentWork } from "./name-rows.ts";
 import { shownTests } from "./named-tests.ts";
+import { planView } from "./plan.ts";
 import { reviewWords } from "./review-words.ts";
 import type { RoutingInput } from "./route.ts";
 import type { TicketStore } from "./store.ts";
+import { missedPick, tasteView } from "./taste.ts";
 import { reviewsState, reviewView } from "./verdict.ts";
 
 /** A running or in-review ticket's last run, with its review; null for one with no attempt. */
@@ -220,8 +222,10 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
   const run = await boardRun(store, ticket, reviews);
   const { review = null, ci = null } = run ?? {};
   const left = leftOf(store, ticket);
-  const category = ticketCategory({ state, review, ci, reviews }) ?? placeOfLeft(ticket, left);
   const body = bodyOf(store, ticket);
+  const missed = missedPick(store, ticket);
+  const category =
+    ticketCategory({ state, review, ci, reviews, missed }) ?? placeOfLeft(ticket, left);
   if (!category) return [];
   const named = (text: string) => plain(route ? plainNames(text, route, input) : text, BLOCK, true);
   const waiting = state === "awaiting_approval" ? waitingOn(store, ticket, input) : null;
@@ -242,6 +246,8 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
     ...againWhy(store, ticket, named),
     ...notInCloud(store, ticket),
     ...lastLookView(store, ticket),
+    ...planView(store, ticket),
+    ...tasteView(store, ticket),
     ...ticketDecisions(store, ticket),
     ...(isSentBack(ticket) && { sent_back: true as const }),
     ...agentsOf(store, ticket),

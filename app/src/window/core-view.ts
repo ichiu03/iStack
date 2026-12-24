@@ -13,11 +13,13 @@ import { leftTag, leftView } from "./core-leftovers.ts";
 import { modelLine, plainProof, plainText, saidUnproven } from "./core-names.ts";
 import { CATEGORIES, ordered, partOf, selectedTicket } from "./core-order.ts";
 import { effortOptions, resultsView, settingsView } from "./core-panels.ts";
+import { planSection } from "./core-plan.ts";
 import { adviceOf, hasNews, reportPanelView } from "./core-report-view.ts";
 import { results, seeView } from "./core-see.ts";
 import { buttons, placeOf, placeSaid, reasonOf, stand, waitsFor } from "./core-stand.ts";
 import { idOf, isFinished, type ProofRead, proofOf, type State } from "./core-state.ts";
 import { agentsOn, atWork } from "./core-tags.ts";
+import { tasteSection } from "./core-taste.ts";
 import { testsView } from "./named-tests.ts";
 import type { Card, DoneRow, Group, TicketView, View, WhyView } from "./view.ts";
 
@@ -115,6 +117,7 @@ function ticketView(ticket: BoardTicket, board: Board, state: State, now: number
     ...{ id: idOf(ticket), number: `#${ticket.number}`, title: ticket.title },
     ...{ category, where: LABELS[category], goal, reasoning, advice: advice(ticket, state) },
     ...{ done: doneRows(ticket, state), ...testsView(ticket), text },
+    ...{ plan: planSection(ticket, state), taste: tasteSection(ticket, state) },
     ...{ agents: agentsOn(ticket), finished: finished(ticket, state) },
     see: seeView(ticket, state),
     ...{ because, calm, latest, note, model: modelLine(ticket), why: why(ticket, state) },

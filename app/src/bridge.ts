@@ -25,6 +25,8 @@ import type {
   RoutedTicket,
   RunDecisions,
   Settings,
+  TasteAnswer,
+  TastePick,
   TicketKey,
   TryState,
   Voice,
@@ -89,6 +91,10 @@ export interface IstackBridge extends AlfredBridge {
   /** `model` is a key under the agent's `models:`, e.g. "default". */
   reassign(key: TicketKey, agent: string, model: string): Promise<RoutedTicket>;
   setTicketEffort(key: TicketKey, effort: Effort): Promise<RoutedTicket>;
+  /** Has the agent change the plan the user saw, which `version` says, as `text` asks. */
+  changePlan(key: TicketKey, version: string, text: string): Promise<RoutedTicket>;
+  /** Has the ticket changed to another answer to a question of taste; for merged work, drafts one. */
+  pickTaste(key: TicketKey, pick: TastePick): Promise<TasteAnswer>;
   sendBack(key: TicketKey): Promise<RoutedTicket>;
   /** With `undo`, a ticket the user sent back is as it was before; else it is routed anew. */
   requeue(key: TicketKey, undo?: boolean): Promise<RoutedTicket>;
