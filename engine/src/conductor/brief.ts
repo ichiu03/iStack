@@ -5,6 +5,7 @@ import type { Attempt } from "../api.ts";
 import { plain } from "../review/plain.ts";
 import { BUILDER_RULES } from "../work-skills.ts";
 import { prFiles } from "./claude-worker.ts";
+import { testsRule } from "./okayed-tests.ts";
 import type { Fix } from "./worker.ts";
 
 export interface BriefInput {
@@ -104,6 +105,7 @@ ${packages ? `- Packages: ${packages} \`pnpm install\` can't run in your sandbox
   one starting with \`cd\`, is denied. Use Read, Glob and Grep to look at files, not \`ls\` or
   \`cat\`.
 ${fix ? askForPush(fix.pr, pr.body) : askForPr(pr, number)}
+${testsRule(body)}
 - No AI attribution anywhere: no Co-Authored-By trailer, no "Generated with" line.
 - If the ticket is broken, unclear or impossible, don't guess: write no PR files, and explain why
   in your final message. The conductor reports it to the user.

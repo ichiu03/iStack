@@ -6,9 +6,14 @@ t="$(mktemp -d "${TMPDIR:-/tmp}/alfred.XXXXXX")"; trap 'rm -rf "$t"' EXIT
 mkdir -p "$t/bin"
 cat > "$t/bin/gh" <<'EOF'
 #!/usr/bin/env bash
-# Fake gh. An issue reads as it was last written. FAKE_LABELS: labels that exist. FAIL_CREATE_AT: fail the Nth issue create. LABEL_FAIL: fail label list.
+# Fake gh. An issue reads as it was last written. FAKE_LABELS: labels that exist. FAIL_CREATE_AT: fail the Nth issue create. LABEL_FAIL: fail label list. FAKE_FILES: files on the default branch; API_FAIL: fail to look for one.
 log="$GHLOG"
 case "$1 $2" in
+  "api repos/{owner}/{repo}/contents/"*)
+    [ -n "${API_FAIL:-}" ] && { echo "error connecting to api.github.com" >&2; exit 1; }
+    p="${2#*contents/}"; [ "$p" = e2e ] && { echo dir; exit 0; }
+    case " ${FAKE_FILES:-} " in *" $p "*) echo file; exit 0 ;; esac
+    echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
   "label list") [ -n "${LABEL_FAIL:-}" ] && exit 1; printf '%s\n' ${FAKE_LABELS:-}; exit 0 ;;
   "label create") echo "LABEL_CREATE $3" >> "$log"; exit 0 ;;
   "issue create")
@@ -110,6 +115,21 @@ check "one filed first says which draft it means until that is filed" 'grep -qx 
 echo "What the user added." >> "$t/log.41"
 out="$(FAKE_LABELS="$all" run "$t/log" "$t/d" --file --only 02)"; rc=$?
 check "--only links an earlier ticket to it, and keeps what it says on GitHub" '[ $rc -eq 0 ] && grep -q "linked references in #41" <<< "$out" && grep -qx "#42" "$t/log.41" && grep -q "What the user added." "$t/log.41"'
+fresh; short "$t/d/01-a.md" First low none; names() { perl -pi -e 's/^Docs\. Can be undone\.$/Docs. Can be undone.\n$ENV{LINE}/' "$1"; }
+LINE='**Changes tests:** `e2e/a.spec.ts`: it waits longer now; `test/[b].test.ts`: it is gone' names "$t/d/01-a.md"
+export FAKE_LABELS="$all"
+out="$(FAKE_FILES="e2e/a.spec.ts" run "$t/log" "$t/d")"; rc=$?
+check "a test that isn't on the default branch is refused in the dry run, by name" '[ $rc -ne 0 ] && grep -qF "01-a.md: names a test that isn'"'"'t on the default branch: test/[b].test.ts" <<< "$out" && ! grep -q "would file" <<< "$out"'
+out="$(API_FAIL=1 run "$t/log" "$t/d")"; rc=$?
+check "GitHub not answering is no word on the test" '[ $rc -ne 0 ] && grep -q "gh api failed" <<< "$out" && ! grep -q "default branch" <<< "$out"'
+out="$(FAKE_FILES="e2e/a.spec.ts test/%5Bb%5D.test.ts" run "$t/log" "$t/d" --file)"; rc=$?
+check "tests that are there are filed as the ticket names them" '[ $rc -eq 0 ] && grep -qF "it waits longer now; \`test/[b].test.ts\`: it is gone" "$t/log"'
+short "$t/d/02-b.md" Second low none
+out="$(run "$t/log" "$t/d" --file --only 02)"; rc=$?
+check "a test an earlier ticket has since deleted doesn't hold up the next" '[ $rc -eq 0 ] && [ "$(grep -c "^CREATE" "$t/log")" = 2 ]'
+fresh; short "$t/d/01-a.md" First low none; LINE='**Changes tests:** `e2e`: all of it' names "$t/d/01-a.md"
+out="$(run "$t/log" "$t/d")"; rc=$?
+check "a folder is no test" '[ $rc -ne 0 ] && grep -q "names a folder, not a test: e2e" <<< "$out"'
 for bad in "--only" "--only x" "--only 09"; do
   out="$(FAKE_LABELS="$all" run "$t/log2" "$t/d" --file $bad)"; rc=$?
   check "'$bad' files nothing" '[ $rc -ne 0 ] && [ ! -s "$t/log2" ] && grep -Eq "needs a draft.s number|no draft 09" <<< "$out"'

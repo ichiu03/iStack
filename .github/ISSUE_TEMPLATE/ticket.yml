@@ -43,7 +43,7 @@ body:
     id: risk_reason
     attributes:
       label: Risk reason
-      description: 'Which rule in `.istack/risk.yaml` matched, then "Can be undone.", or a line of its own: "**Door:** one-way: <what can''t be undone>".'
+      description: 'Which rule in `.istack/risk.yaml` matched, then "Can be undone.", or a line of its own: "**Door:** one-way: <what can''t be undone>". When existing tests have to change, name each in one line: "**Changes tests:** `<path>`: <why>; `<path>`: <why>".'
     validations:
       required: true
   - type: input

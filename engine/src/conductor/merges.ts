@@ -4,7 +4,7 @@
 // undone, or clash with a PR opened before it. It asks GitHub once: the merge is written
 // down (`merges`, merge-rows.ts) before gh is, and after that only what GitHub then shows of the PR
 // settles it, whichever engine looks. See docs/architecture.md, "Merging by itself".
-import { APPROVAL_LABEL, type LabelEvent, protectedChanges } from "../../../ci/test-guard.ts";
+import { APPROVAL_LABEL, type LabelEvent } from "../../../ci/test-guard.ts";
 import type {
   AutoMergeSetting,
   EvidencePage,
@@ -19,6 +19,7 @@ import { prOf } from "./approval.ts";
 import { clashOf, earlierThan } from "./clashes.ts";
 import { type GhProblem, ghProblem } from "./gh-problem.ts";
 import type { MergeRow } from "./merge-rows.ts";
+import { guardedPaths, listed, testsWhy } from "./okayed-tests.ts";
 import type { Review } from "./review-rows.ts";
 import { evidence, settlePr } from "./reviews.ts";
 import { type ChangedFile, type ChangeRisk, cantBeUndone, changeRisk, MOST_FILES } from "./risk.ts";
@@ -104,28 +105,6 @@ function blocked({ mergeable, mergeStateStatus }: MergeView): string | null {
   return BLOCKED[mergeStateStatus] ?? WORKING_IT_OUT;
 }
 
-/** Every page of a list GitHub gives of a PR. */
-const listed = async <T>(gh: Gh, path: string): Promise<T[]> =>
-  (JSON.parse(await gh(["api", "--paginate", "--slurp", `${path}?per_page=100`])) as T[][]).flat();
-
-/** git's letter for how GitHub says a file changed; any other is a change like any (`M`). */
-const LETTER: Record<string, string> = {
-  added: "A",
-  removed: "D",
-  renamed: "R100",
-  copied: "C100",
-};
-
-/** A PR's files as `git diff --name-status -z` lists them, which is what the guard's rule reads. */
-const nameStatus = (files: ChangedFile[]) =>
-  files
-    .map(({ filename, previous_filename, status }) => {
-      const letter = LETTER[status] ?? "M";
-      const paths = /^[RC]/.test(letter) ? [previous_filename ?? filename, filename] : [filename];
-      return `${[letter, ...paths].join("\0")}\0`;
-    })
-    .join("");
-
 /** Whether a person put `tests-approved` on last: a workflow of the PR's own could add it too. */
 async function byPerson(gh: Gh, repo: string, pr: number): Promise<boolean> {
   const events = await listed<LabelEvent>(gh, `repos/${repo}/issues/${pr}/events`);
@@ -137,12 +116,12 @@ async function byPerson(gh: Gh, repo: string, pr: number): Promise<boolean> {
 }
 
 /**
- * Whether a PR with these files needs the label, by the guard's own rule, and whether a person put it
+ * What a PR with these files needs the label for, by the guard's own rule, and whether a person put it
  * on last. Whether it is still on is for the last look at the PR.
  */
-async function guarded(gh: Gh, repo: string, pr: number, files: ChangedFile[]) {
-  if (protectedChanges(nameStatus(files)).length === 0) return { needs: false, person: false };
-  return { needs: true, person: await byPerson(gh, repo, pr) };
+async function needsLabel(gh: Gh, repo: string, pr: number, files: ChangedFile[]) {
+  const guarded = guardedPaths(files);
+  return { guarded, person: guarded.length > 0 && (await byPerson(gh, repo, pr)) };
 }
 
 /** Why a ticket that is no longer the user's open work isn't merged, by what GitHub says of it. */
@@ -173,9 +152,8 @@ function unreviewed(review: Review | null, head: string, base: string): string |
 }
 
 const FOR_LABEL = "so it waits for your tests-approved label";
-/** Why a PR waits for the label: the guard says so, or its status says otherwise and is wrong. */
+/** Why a PR waits for the label when the guard asks and GitHub lists nothing that would. */
 export const LABEL_WHY = `it changes existing tests, ${FOR_LABEL}`;
-const GUARDED_WHY = `it changes tests, checks or workflows that only you may approve, ${FOR_LABEL}`;
 
 /** Whether a reason a PR wasn't merged is that it waits for the label. */
 export const waitsForLabel = (why: string) => why.endsWith(FOR_LABEL);
@@ -238,14 +216,13 @@ export async function readiness(
     fetchIssue(forRepo(gh, repo), repo, number),
   ]);
   const base = named.trim();
-  const { needs, person } = await guarded(gh, repo, pr, files);
+  const { guarded, person } = await needsLabel(gh, repo, pr, files);
   const risk = await changeRisk(facts.risk, files, riskFile);
   const clash = await clashOf(gh, { repo, files, head: page.pr.head, base }, earlier, filesOf);
   const view = await viewMerge(gh, repo, pr);
   const approved = person && view.labels.some(({ name }) => name === APPROVAL_LABEL);
-  const asks = page.guard.state === "needs-label";
-  const label = asks || (needs && !approved);
-  const label_why = asks ? LABEL_WHY : GUARDED_WHY;
+  const label = page.guard.state === "needs-label" || (guarded.length > 0 && !approved);
+  const label_why = guarded.length ? `${testsWhy(guarded, agreed)}, ${FOR_LABEL}` : LABEL_WHY;
   const one_way = cantBeUndone(
     store,
     { repo, pr },

@@ -45,7 +45,8 @@ process calls the engine.
   loop), `board.ts` (the one-page window's data), `merges.ts` (`Merges`: the watch that merges by
   itself, and `readiness`, whether a PR may be), `merge-rows.ts` (its `merges` table),
   `risk.ts` (a finished change's risk by its files, and whether it can be undone), `one-way-rows.ts`
-  (its `one_ways` table), `clashes.ts` (open PRs that changed the same file),
+  (its `one_ways` table), `okayed-tests.ts` (the existing tests the user okayed changing: read from
+  their ticket, told to the worker, compared with a finished PR), `clashes.ts` (open PRs that changed the same file),
   `gh-problem.ts` (a gh failure in plain words), `catch-up.ts` (the catch-up report),
   `catch-up-rows.ts` (its `moves` and `catch_ups` tables), `cli.ts` (`pnpm conductor sync|route|check`).
 - `engine/src/work-skills.ts`: the published skills' rules (with credits and licence) that the worker's
@@ -282,7 +283,10 @@ process calls the engine.
   the label sections by name). Labels: `risk:`, `complexity:`, `size:` (derived from those sections by
   `file-drafts.sh`), `type:` and `status:triage`. Tickets from before 2026-12-24 have more sections,
   which still work. A ticket that can't be undone has a line `**Door:** one-way: <what>` under Risk
-  reason, and no other ticket has it. The type is only a label, from the draft's front matter; a
+  reason, and no other ticket has it. One that changes existing tests names each there too, in a line
+  ``**Changes tests:** `path`: why; `path`: why``; `file-drafts.sh` refuses a path that isn't a file on
+  the default branch, asking GitHub (`namedTests` in `conductor/okayed-tests.ts` reads the same line, and
+  a test holds the two together). The type is only a label, from the draft's front matter; a
   `type:research` ticket's done criteria name the report that is its result.
 - CI proof comment (Layer 5): when CI finishes on a PR, `.github/workflows/proof.yml` runs
   `ci/post-proof.ts`, which posts one comment on the PR, starting with the marker
@@ -1305,7 +1309,12 @@ even a line nothing reads now, like the `effort=` an older version saved.
 - The guard's status isn't taken at its word, since a workflow the PR brings could post one. By the
   guard's own rule (`protectedChanges` in `ci/test-guard.ts`) on the files GitHub lists, a PR with
   protected changes merges only while `tests-approved` is on it and a person put it there last. Which
-  commit they approved is still only the guard's to say. A PR of 3000 files or more, GitHub's limit
+  commit they approved is still only the guard's to say. The reason it waits says whether those files are
+  all ones the user okayed: named in the `**Changes tests:**` line of the ticket as they approved it
+  (`testsWhy`, `conductor/okayed-tests.ts`), never of a later edit or the PR. If not, it names the others.
+  A rename counts by each of its names that needs approval alone. A line that can't be read okays
+  nothing. Okayed or not, the label stays the user's to add: iStack never does. The done check's notes
+  say the same, so the ticket in the window does while merging by itself is off. A PR of 3000 files or more, GitHub's limit
   for that list, waits.
 - A change that is high risk, or whose ticket has no `risk:` label it knows, waits for the user
   (`docs/vision.md`), and so does one whose issue was closed or lost `status:triage`, by the store or
