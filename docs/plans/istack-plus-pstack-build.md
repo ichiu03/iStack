@@ -505,3 +505,15 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
   (5.6, 9.5), loosened and switched-off checks (8.4), and the one page with four parts (9.1).
 - 2026-12-24: The morning catch-up (#128: 9.2) is in. Reviews of the call on screen (#137) and the decision log
   (#136) found 15 problems, all fixed; a second look and CI's window tests found a few more, being fixed.
+- 2026-12-24: In: the decision log with the comment step (#136: 3.4, 8.5), "try it" (#127: 6.6), the call on screen
+  (#137: 4.5), one agent per ticket (#133: 5.1, 5.2) and tickets that name the tests they may change (#132: half
+  of 8.7). Two attackers found that the fresh agent (#135: 6.2, 6.3) could pass work it never ran; it is being
+  fixed, and gets another attack before it lands.
+- 2026-12-24: In review or being fixed: cloud running (#138), corrections (#139), agents' problems as drafts
+  (#140), undoing a broken merge (8.3), cleaning up (5.6, 9.5), loosened checks (8.4) and the one page (9.1).
+- 2026-12-24: Decided without you: a fix of a pull request goes on by itself when all it changes of the existing tests
+  are ones you okayed on the ticket; a named test okays only a change to what is in it, never deleting or
+  renaming it; a lone correction costs no second yes and no ticket, its row waits until "log this", its second
+  of a kind, or ten of them; typing over an agent's draft was cut, since Alfred can change it.
+- 2026-12-24: The new-tests check hung on #127 because it broke that change's clean-up code on purpose, which
+  then killed GitHub's own runner. Its runs get a process space of their own with 8.4.
