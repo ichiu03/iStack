@@ -12,6 +12,7 @@ import {
   RISK_FILE,
 } from "../src/conductor/risk.ts";
 import { openStore, type TicketStore } from "../src/conductor/store.ts";
+import { BUILDER_RULES } from "../src/work-skills.ts";
 
 const ROOT = join(import.meta.dirname, "..", "..");
 const RULES = `version: 1
@@ -131,6 +132,26 @@ describe("a change's risk", () => {
     });
     expect(await risk("low", big("a.md"))).toMatchObject({ level: "low" });
   });
+
+  it("is high when it brings a file GitHub shows nothing of, but a picture, a font or an empty one", async () => {
+    const binary = (filename: string, status: string, sha = "a".repeat(40)) => [
+      { filename, status, sha, changes: 0 },
+    ];
+    for (const status of ["added", "modified"]) {
+      for (const path of ["bin/tool", "lib/a.node", "a.png.exe"]) {
+        const raised = `GitHub doesn't show what it changes in ${path}, so it counts as high risk though its ticket says low`;
+        expect(await risk("low", binary(path, status))).toEqual({ level: "high", raised });
+      }
+      for (const path of ["app/a.png", "b.JPG", "app/icon.icns", "fonts/a.woff2"])
+        expect(await risk("low", binary(path, status)), path).toMatchObject({ level: "low" });
+      const empty = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
+      expect(await risk("low", binary("a/.gitkeep", status, empty))).toMatchObject({
+        level: "low",
+      });
+    }
+    expect(await risk("low", binary("bin/tool", "removed"))).toMatchObject({ level: "low" });
+    expect(await risk("low", binary("bin/tool", "renamed"))).toMatchObject({ level: "low" });
+  });
 });
 
 describe("the project's own rules", () => {
@@ -178,6 +199,26 @@ describe("a change that can't be undone", () => {
       "x\r\n\r\n### Door\r\n\r\none-way\r\n",
       "Door: `One way`",
       "**Door:** partly one-way",
+      // PR #39's words, and #118's place for it: after others on its line.
+      "Door: two-way for the code (revert), one-way only for the store version above. Blast radius: x",
+      "Low by the rules. **Door:** one-way: it drops the old rows.",
+      "One-way door: it deletes rows",
+      "**Door:** irreversible",
+      "1. **Door:** one-way",
+      "| **Door** | one\u2011way |",
+      "The door here can't be undone.",
+      "**Door:** two-way for the code, and\none-way for the store.", // one line, wrapped
+      "**Door**\npermanent",
+      "**Door:** two-way, not one-way, but irreversible for the store",
+      // Whatever doesn't plainly say two-way.
+      "**Door:** unknown",
+      "**Door:** two-way?",
+      "**Door:** not two-way",
+      "**Door:** permanent, no two-way about it",
+      "Low. Door: permanent",
+      "Door - permanent",
+      "**Door:**",
+      "### Door\n\n_No response_",
     ];
     for (const mark of marks) {
       expect(judge({ body: `## Risk and rollback\n${mark}\n` }), mark).toBe(
@@ -188,11 +229,26 @@ describe("a change that can't be undone", () => {
     const others = [
       "**Door:** two-way (cheap to walk back)",
       "**Door:** two-way, not one-way",
+      "**Door:** **two-way**, not `one-way`. **Blast radius:** small",
+      "High by the rules. **Door:** two-way: revert it. **Blast radius:** workers.",
+      "### Door\n\nTwo way\n\nA one-way hash",
+      "- **Door:** two-way\n- A one-way hash",
+      "It requeues. Two-way door: revert the PR.", // PR #86's words
       "The indoor one-way street",
-      "**Door:** unknown\n\nA one-way street",
+      "A one-way hash.\n\nAlfred is the front door: he aligns with the user",
       "",
     ];
     for (const other of others) expect(judge({ body: other, tickets: [other] }), other).toBeNull();
+  });
+
+  it("isn't one while the choice its PR was told to make is still unmade", () => {
+    const told = [...BUILDER_RULES.matchAll(/\*\*Door:\*\* [\s\S]*?(?= \*\*Blast)/g)].map(String);
+    expect(told.length).toBeGreaterThan(0);
+    for (const text of [...told, "**Door:** two-way (cheap to walk back) or one-way"]) {
+      expect(text).toMatch(/two-way .* or one-way/);
+      expect(judge({ body: text }), text).toBeNull();
+      expect(judge({ body: `${text} It is one-way.` }), text).not.toBeNull();
+    }
   });
 
   it.each([

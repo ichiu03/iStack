@@ -17,25 +17,20 @@ const AGAIN = "so iStack updates its branch and checks it again";
 /** Whether what is said of why a PR isn't merged is a clash, which the user has nothing to do about. */
 export const settlesItself = (said: string) => said.includes(FIRST) || said.includes(AGAIN);
 
-/** The tickets a PR could clash with. */
-export interface Others {
-  /** The PRs opened before it whose tickets haven't merged, first to last, with those tickets. */
-  earlier: { pr: number; number: number }[];
-  /** Whether another ticket has merged since the run that opened it began. */
-  merged: boolean;
+/** A ticket's PR that another could clash with. */
+export interface Earlier {
+  pr: number;
+  number: number;
 }
 
-export function othersOf(store: TicketStore, { repo, number }: TicketKey, pr: number): Others {
-  const others = store.tickets().filter((one) => one.repo === repo && one.number !== number);
-  const began = store.attempts(repo, number).find((one) => one.pr === pr)?.started_at ?? "";
-  return {
-    earlier: others
-      .filter((one) => one.state !== "merged")
-      .flatMap((one) => ({ pr: prOf(store, one) ?? pr, number: one.number }))
-      .filter((one) => one.pr < pr)
-      .sort((a, b) => a.pr - b.pr),
-    merged: others.some((one) => one.state === "merged" && one.updated_at >= began),
-  };
+/** The PRs opened before `pr` whose tickets haven't merged, first to last. */
+export function earlierThan(store: TicketStore, { repo, number }: TicketKey, pr: number) {
+  return store
+    .tickets()
+    .filter((one) => one.repo === repo && one.number !== number && one.state !== "merged")
+    .map((one): Earlier => ({ pr: prOf(store, one) ?? pr, number: one.number }))
+    .filter((one) => one.pr < pr)
+    .sort((a, b) => a.pr - b.pr);
 }
 
 /** The first path of `files` that `others` changed too, or null. */
@@ -69,25 +64,26 @@ interface Mine {
   base: string;
 }
 
-/** Reads, from GitHub now, what clashes with a PR; `filesOf` lists a PR's files. */
+/**
+ * Reads, from GitHub now, what clashes with a PR; `filesOf` lists a PR's files. With none in its way,
+ * always also what its base gained: the user merges by hand too, which no ticket here may know of.
+ */
 export async function clashOf(
   gh: Gh,
   { repo, files, head, base }: Mine,
-  { earlier, merged }: Others,
+  earlier: Earlier[],
   filesOf: (pr: number) => Promise<ChangedFile[]>,
 ): Promise<Clash> {
-  let moved = merged;
   for (const { pr, number } of earlier) {
     const view = await forRepo(gh, repo)(["pr", "view", String(pr), "--json", "state"]);
     const { state } = JSON.parse(view) as { state: string };
-    if (state === "MERGED") moved = true; // before the store has it
     if (state === "MERGED" || state === "CLOSED") continue;
     const what = common(files, await filesOf(pr), MOST_FILES);
     if (what === null) continue;
     const waits = `PR #${pr} (ticket #${number}) was opened first and changes ${what}, ${FIRST}`;
     return { waits, recheck: null };
   }
-  return { waits: null, recheck: moved ? await behind(gh, { repo, files, head, base }) : null };
+  return { waits: null, recheck: await behind(gh, { repo, files, head, base }) };
 }
 
 /** Why a PR's checks don't count for its base as it is now: that gained changes to the same files. */

@@ -16,7 +16,7 @@ import { forRepo, type Gh } from "../gh.ts";
 import { plain } from "../review/plain.ts";
 import { readAutoMerge, withLock } from "../settings.ts";
 import { prOf } from "./approval.ts";
-import { clashOf, othersOf } from "./clashes.ts";
+import { clashOf, earlierThan } from "./clashes.ts";
 import { type GhProblem, ghProblem } from "./gh-problem.ts";
 import type { MergeRow } from "./merge-rows.ts";
 import type { Review } from "./review-rows.ts";
@@ -188,6 +188,8 @@ export interface Readiness {
   state: string;
   /** It waits for the user's `tests-approved` label. */
   label: boolean;
+  /** Why it does, or would. */
+  label_why: string;
   /** By its files and its ticket's label. */
   risk: ChangeRisk;
   /** Why it can't be undone (`cantBeUndone`), or null. */
@@ -227,7 +229,7 @@ export async function readiness(
   const stored = store.ticket(repo, number)?.github ?? "gone";
   const branch = store.attempts(repo, number).find((one) => one.pr === pr)?.branch;
   const agreed = store.approvedBody(repo, number)?.text;
-  const others = othersOf(store, ticket, pr);
+  const earlier = earlierThan(store, ticket, pr);
   const page = await evidence(store, gh, repo, pr);
   const filesOf = (of: number) => listed<ChangedFile>(gh, `repos/${repo}/pulls/${of}/files`);
   const [named, files, { facts, body }] = await Promise.all([
@@ -238,11 +240,12 @@ export async function readiness(
   const base = named.trim();
   const { needs, person } = await guarded(gh, repo, pr, files);
   const risk = await changeRisk(facts.risk, files, riskFile);
-  const clash = await clashOf(gh, { repo, files, head: page.pr.head, base }, others, filesOf);
+  const clash = await clashOf(gh, { repo, files, head: page.pr.head, base }, earlier, filesOf);
   const view = await viewMerge(gh, repo, pr);
   const approved = person && view.labels.some(({ name }) => name === APPROVAL_LABEL);
   const asks = page.guard.state === "needs-label";
   const label = asks || (needs && !approved);
+  const label_why = asks ? LABEL_WHY : GUARDED_WHY;
   const one_way = cantBeUndone(
     store,
     { repo, pr },
@@ -264,11 +267,11 @@ export async function readiness(
     clash.waits,
     conflicts(view),
     clash.recheck,
-    [label, asks ? LABEL_WHY : GUARDED_WHY],
+    [label, label_why],
     [!page.done, `the done check didn't pass: ${page.reasons.join("; ")}`],
   ]);
   return {
-    ...{ page, base, state: view.state, label, risk, one_way },
+    ...{ page, base, state: view.state, label, label_why, risk, one_way },
     recheck: why !== null && why === clash.recheck,
     why: why ?? blocked(view) ?? undoable(one_way) ?? risky(risk),
   };

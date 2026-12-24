@@ -9,9 +9,8 @@ import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { type MergeWorld, MINUTE, mergeWorld } from "../../test-support/merge-world.ts";
 import { seedInReview } from "../../test-support/review-seed.ts";
 import { answer, BRANCH, PR, TICKET } from "../../test-support/review-world.ts";
-import { type CatchUpWaiting, ROUTES } from "../src/api.ts";
+import type { CatchUpWaiting } from "../src/api.ts";
 import { Merges } from "../src/conductor/merges.ts";
-import type { Gh } from "../src/gh.ts";
 
 const FLOW = { timeout: 60_000 };
 
@@ -120,6 +119,31 @@ describe("a change that can't be undone", FLOW, () => {
     leftAlone();
   });
 
+  it.each([
+    // PR #39's words, and #118's place for them.
+    "Door: two-way for the code (revert), one-way only for the store version above. Blast radius: x",
+    "Low by the rules. **Door:** one-way: it drops the old rows. **Blast radius:** the store.",
+    "**Door:** irreversible",
+  ])("waits however its PR says it: %s", async (line) => {
+    await ready();
+    m.w.github.pr.body += `\n## Risk and rollback\n${line}\n`;
+    expect(await look()).toBe(says("its pull request says so"));
+    leftAlone();
+  });
+
+  it("waits by the ticket the user approved, though the line is gone before the first look", async () => {
+    const body = m.w.github.issue.body ?? "";
+    m.w.inStore((store) => {
+      store.setBody(FAKE_REPO, TICKET, `${body}\n**Door:** one-way: it drops the old rows\n`);
+      store.approveBody(FAKE_REPO, TICKET);
+      store.setBody(FAKE_REPO, TICKET, body);
+    });
+    await ready();
+    expect(m.w.github.issue.body).not.toContain("Door");
+    expect(await look()).toBe(says("its ticket says so"));
+    leftAlone();
+  });
+
   it("waits when its ticket is marked, however low its risk", async () => {
     await ready();
     const { issue } = m.w.github;
@@ -148,7 +172,6 @@ describe("two open PRs that changed the same file", FLOW, () => {
   const first = { state: "OPEN", files: ["shared.md"] };
   let updates: string[][];
   let refuse: Error | null;
-  let merges: Merges;
 
   const git = (...args: string[]) =>
     execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
@@ -168,39 +191,29 @@ describe("two open PRs that changed the same file", FLOW, () => {
     git("push", "-q", "origin", `HEAD:refs/heads/${branch}`);
   }
 
-  const gained = (head: string) => {
-    const names = m.w.github.git("diff", "--name-only", `${head}...main`).split("\n");
-    return names.filter(Boolean).map((filename) => ({ filename, status: "modified" }));
-  };
   const update = async (args: string[]) => {
     updates.push(args);
     if (refuse) throw refuse;
     await commit(BRANCH, {});
     return {};
   };
-  /** What GitHub answers about the other PR and of the two branches. */
-  const ANSWERS: [RegExp, (args: string[], found: string) => unknown][] = [
+  /** What GitHub answers about the other PR, and to an update of this one. */
+  const ANSWERS: [RegExp, (args: string[]) => unknown][] = [
     [/^pr view 105 /, () => ({ state: first.state })],
     [
       /\/pulls\/105\/files/,
       () => [first.files.map((filename) => ({ filename, status: "modified" }))],
     ],
-    [/\/compare\/([0-9a-f]{40})\.\.\.main$/, (_, head) => ({ files: gained(head) })],
     [/\/pulls\/107\/update-branch /, update],
   ];
-  const gh: Gh = async (args) => {
-    for (const [pattern, said] of ANSWERS) {
-      const match = pattern.exec(args.join(" "));
-      if (match) return JSON.stringify(await said(args, match[1] ?? ""));
-    }
-    return m.gh(args);
-  };
+  const answers = async (args: string[]) =>
+    ANSWERS.find(([pattern]) => pattern.test(args.join(" ")))?.[1](args);
 
   beforeEach(async () => {
     Object.assign(first, { state: "OPEN", files: ["shared.md"] });
     updates = [];
     refuse = null;
-    merges = m.newMerges({ gh });
+    m.github.answer = answers;
     await commit("main", { "shared.md": lines({}) });
     await commit(BRANCH, { "shared.md": lines({ 20: "ours" }) });
     m.w.inStore((store) => seedInReview(store, FAKE_REPO, m.w.dir, 5, "The first"));
@@ -220,13 +233,13 @@ describe("two open PRs that changed the same file", FLOW, () => {
       const head = m.w.github.head;
       const why =
         "PR #105 (ticket #5) was opened first and changes shared.md too, so it waits for that one to merge";
-      expect(await look(merges)).toBe(why);
-      expect(await look(merges)).toBe(why);
+      expect(await look()).toBe(why);
+      expect(await look()).toBe(why);
       leftAlone();
       expect((await onBoard())?.run?.merge_wait).toBe(why);
 
       await firstMerges(known);
-      expect(await look(merges)).toBe(
+      expect(await look()).toBe(
         "since it was checked, main gained changes to shared.md too, so iStack updates its branch and checks it again",
       );
       const path = `repos/${FAKE_REPO}/pulls/${PR}/update-branch`;
@@ -235,13 +248,13 @@ describe("two open PRs that changed the same file", FLOW, () => {
       ]);
       const both = m.w.github.head;
       expect(both).not.toBe(head);
-      await look(merges); // nothing has checked the two together yet
+      await look(); // nothing has checked the two together yet
       leftAlone();
 
       const seen = m.seen.length;
       await m.w.review();
       expect(m.seen.slice(seen).map(({ pr }) => pr.head)).toEqual([both]);
-      expect(await look(merges)).toBeNull();
+      expect(await look()).toBeNull();
       expect(m.asked()).toHaveLength(1);
       expect(m.asked()[0]).toContain(both);
       expect(updates).toHaveLength(1);
@@ -249,12 +262,23 @@ describe("two open PRs that changed the same file", FLOW, () => {
     },
   );
 
+  it("are checked again on what the user merged by hand, which no ticket here knows of", async () => {
+    first.state = "CLOSED";
+    m.github.view.isDraft = true;
+    expect(await look()).toBe("it is a draft");
+    m.github.view.isDraft = false;
+    await commit("main", { "shared.md": lines({ 1: "by hand" }) });
+    expect(await look()).toMatch(/^since it was checked, main gained changes to shared\.md too/);
+    expect(updates).toHaveLength(1);
+    leftAlone();
+  });
+
   it("aren't merged when the check on both fails", async () => {
     await firstMerges();
-    await look(merges);
+    await look();
     m.w.github.ci = "red";
     await m.w.review();
-    await look(merges);
+    await look();
     expect(m.asked()).toEqual([]);
     expect(m.state()).toBe("awaiting_approval"); // of a fix
   });
@@ -263,19 +287,17 @@ describe("two open PRs that changed the same file", FLOW, () => {
     const old = { filename: "new.md", previous_filename: "old.md", status: "renamed" };
     m.github.files = [old];
     first.files = ["old.md"];
-    expect(await look(merges)).toMatch(/^PR #105 .* changes old\.md too/);
+    expect(await look()).toMatch(/^PR #105 .* changes old\.md too/);
     first.files = Array.from({ length: 3000 }, (_, i) => `${i}.md`);
-    expect(await look(merges)).toMatch(
-      /^PR #105 .* changes more files than GitHub lists, so it waits/,
-    );
+    expect(await look()).toMatch(/^PR #105 .* changes more files than GitHub lists, so it waits/);
     leftAlone();
   });
 
   it("don't when the first was closed, or changed other files, or main gained other files", async () => {
-    expect(await look(merges)).toMatch(/^PR #105 /);
+    expect(await look()).toMatch(/^PR #105 /);
     first.state = "CLOSED";
     m.github.view.isDraft = true;
-    expect(await look(merges)).toBe("it is a draft");
+    expect(await look()).toBe("it is a draft");
     m.github.view.isDraft = false;
     Object.assign(first, { state: "OPEN", files: ["other.md"] });
     await commit("main", { "other.md": "other\n" });
@@ -283,18 +305,18 @@ describe("two open PRs that changed the same file", FLOW, () => {
       seedInReview(store, FAKE_REPO, m.w.dir, 4, "Merged");
       store.setState(FAKE_REPO, 4, "merged", m.now());
     });
-    expect(await look(merges)).toBeNull();
+    expect(await look()).toBeNull();
     expect(updates).toEqual([]);
     expect(m.state()).toBe("merged");
   });
 
   it("don't hold up the one opened first", async () => {
-    expect(await look(merges)).toMatch(/^PR #105 /);
+    expect(await look()).toMatch(/^PR #105 /);
     first.state = "CLOSED";
     m.w.inStore((store) => {
       seedInReview(store, FAKE_REPO, m.w.dir, 20, "The later"); // PR #120, never asked about
     });
-    expect(await look(merges)).toBeNull();
+    expect(await look()).toBeNull();
     expect(m.state()).toBe("merged");
   });
 
@@ -305,24 +327,46 @@ describe("two open PRs that changed the same file", FLOW, () => {
     });
     const refused =
       "it has conflicts with the branch it goes into, so its branch isn't up to date yet";
-    expect(await look(merges)).toBe(refused);
+    expect(await look()).toBe(refused);
     expect(updates).toHaveLength(1);
 
     m.github.before = async (args) => {
       if (args.some((arg) => arg.includes("mergeStateStatus"))) await m.set("off");
     };
-    await look(merges);
+    await look();
     expect(updates).toHaveLength(1);
     leftAlone();
   });
 
   it("ask nothing of the user in the report while iStack sorts it out", async () => {
-    await look(merges);
-    m.offline(); // the report's own look has no second PR to read, so it tells the last one
-    await m.ask("GET", ROUTES.autoMerge);
-    expect(await inReport()).toMatchObject({
+    await look();
+    const waits = {
       not_merged: expect.stringMatching(/^Not merged: PR #105 \(ticket #5\) was opened first/),
       merging: true,
-    });
+    };
+    expect(await inReport()).toMatchObject(waits);
+    m.offline(); // by the last look, then
+    expect(await inReport()).toMatchObject(waits);
+  });
+
+  it.each([
+    ["off", () => m.set("off")],
+    ["held", async () => m.w.inStore((store) => store.pauseReviews(FAKE_REPO, "it broke", ""))],
+  ])("leave the user's label to the user while merging is %s", async (_, stop) => {
+    m.wantLabel();
+    expect(await look()).toMatch(/^PR #105 /);
+    expect(await inReport()).toMatchObject({ for: "label", merging: true });
+    await stop();
+    const waits = {
+      ...{ for: "label", merging: false },
+      not_merged:
+        "Not merged: it changes existing tests, so it waits for your tests-approved label.",
+    };
+    expect(await inReport()).toMatchObject(waits);
+    await firstMerges(); // and nothing updates its branch now
+    expect(await inReport()).toMatchObject(waits);
+    expect(updates).toEqual([]);
+    m.offline(); // by the last look, then, which was at the clash
+    expect(await inReport()).toMatchObject({ merging: false });
   });
 });

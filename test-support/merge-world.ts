@@ -47,6 +47,8 @@ export async function mergeWorld(
     calls: [] as string[][],
     /** Runs before each call: throws to fail it, or changes what it will find. */
     before: async (_args: string[]): Promise<unknown> => undefined,
+    /** What GitHub answers a call this fake doesn't know, like one about another PR; else undefined. */
+    answer: async (_args: string[]): Promise<unknown> => undefined,
     /** What GitHub does with a merge it was asked for. */
     merge: async (head: string) => {
       if (head !== w.github.head)
@@ -72,6 +74,13 @@ export async function mergeWorld(
     [`pulls/${PR}/files`]: () => github.files ?? changed(),
     [`issues/${PR}/events`]: () => github.events,
   };
+  /** What `main` gained that the commit it is compared to lacks, by file; else what the test answers. */
+  const other = async (args: string[]): Promise<unknown> => {
+    const head = /\/compare\/([0-9a-f]{40})\.\.\.main$/.exec(args.at(-1) ?? "")?.[1];
+    if (!head) return github.answer(args);
+    const names = w.github.git("diff", "--name-only", `${head}...main`).split("\n");
+    return { files: names.filter(Boolean).map((filename) => ({ filename, status: "modified" })) };
+  };
   /** What GitHub answers a read. */
   const read = async (args: string[]) => {
     const path = args.at(-1)?.replace(`repos/${FAKE_REPO}/`, "").replace("?per_page=100", "") ?? "";
@@ -92,7 +101,8 @@ export async function mergeWorld(
       await github.merge(args[args.indexOf("--match-head-commit") + 1] ?? "");
       return "";
     }
-    return read(args);
+    const found = await other(args);
+    return found === undefined ? read(args) : JSON.stringify(found);
   };
   const newMerges = (deps: Partial<{ gh: Gh; pollMs: number }> = {}) => {
     const runner = new Runner({ ...w.runner.deps, gh: deps.gh ?? gh });

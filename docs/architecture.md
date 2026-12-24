@@ -1233,23 +1233,29 @@ process calls the engine.
   The files only raise it, and `why` names the one that did. It is high when the rules can't be read
   (anything in `levels:` the reader doesn't know counts: a glob it can't read, a missing level), when
   the list is empty or has 3000 files, and when GitHub doesn't show what changed in a file that could
-  do something. Rules come from the engine's own package, so a PR can't bring its own. `*` in a path
+  do something: a diff too big to show, or an added or changed binary (not a picture, a font or an empty
+  file). The rules are read from the package the engine runs from, not from GitHub: a PR can't bring its
+  own, and a change to them counts once the engine runs a version that has it. `*` in a path
   also matches `/`, as in `file-drafts.sh`. The rules' `areas:` are words, so no code judges them.
 - A change that can't be undone waits for the user whatever its risk. `cantBeUndone` (`risk.ts`) is the
-  one function that says so, for every way of merging by itself. It goes by a line `**Door:** one-way`
-  in the ticket (as approved, or as it is now) or in the PR's description, and by new lines in the
+  one function that says so, for every way of merging by itself. It goes by the `**Door:**` line
+  of the ticket (as approved, or as it is now) or of the PR's description, and by new lines in the
   changed files that delete data, deploy or publish, force-push, or message other people. Those are
-  patterns for the plain cases, not a proof; prose and tests are left out. The first reason found is
-  kept per PR (`one_ways`, made when missing) and nothing takes it back: the user merges it. The
-  review watch reads the description at each poll too, before a fix run can rewrite it.
+  patterns for the plain cases, not a proof; prose and tests are left out. Reading Door errs to one-way:
+  a line with the word that says one-way or irreversible anywhere, or an answer to `Door:` that isn't
+  plainly two-way. "Two-way, not one-way" and `BUILDER_RULES`' unmade choice don't count. The first
+  reason found is kept per PR (`one_ways`, made when missing) and nothing takes it back: the user merges
+  it. The review watch reads the description at each poll too, before a fix run can rewrite it.
 - Clashes (`conductor/clashes.ts`) are between the PRs iStack's runs opened, by the files each changed.
   While an open PR with a lower number shares a file with it, whatever that PR's ticket waits for, a PR
-  waits. Once another ticket has merged since its run began, GitHub is asked what the base has
-  gained that its head lacks. If that touches one of its files, iStack asks GitHub to update its branch
+  waits. With none in its way, GitHub is always asked what the base has gained that its head lacks, as
+  the user merges by hand too. If that touches one of its files, iStack asks GitHub to update its branch
   (`update-branch`, only at the head it looked at, under the settings lock like a merge). The new head
   drops the review, so CI, the review and the done check all pass again on both changes before it merges.
 - The ticket in the window says why it wasn't merged (`BoardRun.merge_wait`, from the `merges` row for
   the reviewed head) while merging by itself is on; the report says what was raised with it off too.
+  A clash is nothing for the user to do only while it is on and not held; else the report asks for the
+  label the PR needs.
 - So nothing is merged while automatic reviews are off or paused. The setting's answer says so
   (`held`).
 - The command is `gh pr merge <n> --merge --match-head-commit <head> -R <repo>`: never `--admin` or

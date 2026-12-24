@@ -27,7 +27,9 @@ export interface ChangedFile {
   filename: string;
   previous_filename?: string;
   status: string;
-  /** How many lines changed. */
+  /** What names its content now, as git does. */
+  sha?: string;
+  /** How many lines changed, which GitHub always says: 0 for a binary file. */
   changes?: number;
   /** Its diff; none for a binary file, or for one GitHub finds too big to show. */
   patch?: string;
@@ -134,8 +136,18 @@ function byFiles(files: ChangedFile[], rules: PathRules): ChangeRisk {
   return { level: null, raised: null };
 }
 
-/** Whether GitHub changed lines of a file but doesn't show them. */
-const unshown = ({ patch, changes = 0 }: ChangedFile) => patch === undefined && changes > 0;
+/** A file whose content does nothing, though GitHub shows none of it. */
+const PICTURE_OR_FONT = /\.(?:png|jpe?g|gif|webp|avif|bmp|ico|icns|woff2?|ttf|otf|eot)$/i;
+/** Git's name for the content of an empty file. */
+const EMPTY = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
+
+/** Whether a PR changes what is in a file and GitHub doesn't show how: a big diff, or a binary file. */
+function unshown({ filename, status, patch, changes, sha }: ChangedFile): boolean {
+  if (patch !== undefined || changes === undefined || harmless(filename)) return false;
+  if (changes > 0) return true;
+  const brought = status === "added" || status === "modified";
+  return brought && sha !== EMPTY && !PICTURE_OR_FONT.test(filename);
+}
 
 async function judged(files: ChangedFile[], riskFile: string): Promise<ChangeRisk> {
   const high = (raised: string): ChangeRisk => ({ level: "high", raised });
@@ -147,7 +159,7 @@ async function judged(files: ChangedFile[], riskFile: string): Promise<ChangeRis
   if (!rules)
     return high("the risk rules (.istack/risk.yaml) can't be read, so it counts as high risk");
   const found = byFiles(files, rules);
-  const hidden = files.find((one) => unshown(one) && !harmless(one.filename));
+  const hidden = files.find(unshown);
   if (found.level === "high" || !hidden) return found;
   return high(
     `GitHub doesn't show what it changes in ${named(hidden.filename)}, so it counts as high risk`,
@@ -208,9 +220,61 @@ function finalAct({ filename, patch }: ChangedFile): string | null {
   return act ? `${named(filename)} ${act}` : null;
 }
 
-/** `**Door:** one-way`, or under a `Door` heading: any answer that isn't two-way and says one-way. */
-const ONE_WAY =
-  /^[^\w\n]{0,20}door\W{1,20}(?=\w)(?!two[-\s\u2010\u2011]way)[^\n]{0,200}\bone[-\s\u2010\u2011]way\b/im;
+/** What may stand between the words of "one-way", or nothing. */
+const GAP = "[-\\s\\u2010-\\u2015]?";
+const FINAL_DOOR = new RegExp(
+  `\\bone${GAP}way\\b|\\birreversib|\\bnot reversible|\\bcan(?:'t|\u2019t|not| not) be (?:undone|reversed)`,
+  "i",
+);
+const TWO_WAY = new RegExp(`^\\W*two${GAP}way\\b(?!\\s*\\?)`, "i");
+/** Both words where only two-way is meant: said so, or the choice of `BUILDER_RULES` not made yet. */
+const ONLY_TWO_WAY = new RegExp(
+  [
+    `two${GAP}way,\\s+not\\s+one${GAP}way\\b`,
+    "two-way \\(cheap to walk back\\) or one-way(?: \\(destroys something, or is\\s+hard to reverse\\))?",
+  ].join("|"),
+  "gi",
+);
+/** "Door" where an answer follows it (not "front door:", nor "two-way door:", which gave it): `Door:`, a table's cell, or alone or before a dash on its line. */
+const DOOR_LABEL =
+  /(?<!\bfront[\s-]|\btwo[-\s\u2010-\u2015]?way\s)\bdoor[\s#]*[:|=]|^[\W\d]*door[\s#]*(?:$|[-\u2010-\u2015]\s)/gi;
+
+/** A line that isn't the last one wrapped: an empty one, a list's, a heading, a table's, or a Door line. */
+const STARTS = /^\s*(?:$|[-+#|>]|\d+[.)])|^[\W\d]*door\b/i;
+
+/** A text's lines that hold something, each with those it was wrapped onto. */
+function unwrapped(text: string): string[] {
+  const lines: string[] = [];
+  let goesOn = false;
+  for (const line of text.split(/\r?\n/)) {
+    if (goesOn && !STARTS.test(line)) lines.push(`${lines.pop()} ${line}`);
+    else if (line.trim()) lines.push(line);
+    goesOn = !/^\s*(?:$|#)|\bdoor\W*$/i.test(line);
+  }
+  return lines;
+}
+
+/** What a line answers to "Door", with the line after it where that holds the answer. */
+function doorAt(line: string, next = ""): { said: string; answers: string[] } {
+  const answers = line.split(DOOR_LABEL).slice(1);
+  const below = answers.at(-1)?.trim() === "" || line.trimStart().startsWith("#");
+  if (!below) return { said: line, answers };
+  return { said: `${line} ${next}`, answers: answers.map((one) => one.trim() || next) };
+}
+
+/**
+ * Whether a ticket or PR says its change can't be undone. It only errs to yes: any line with the word
+ * "door" that also says one-way or irreversible, wherever in it, and any answer to `Door:` that isn't
+ * plainly two-way. Only `two-way, not one-way` may name both.
+ */
+function saysOneWay(text: string | null | undefined): boolean {
+  const lines = unwrapped((text ?? "").replace(/[*_`~]/g, "").replace(ONLY_TWO_WAY, "two-way"));
+  return lines.some((line, at) => {
+    if (!/\bdoor\b/i.test(line)) return false;
+    const { said, answers } = doorAt(line, lines[at + 1]);
+    return FINAL_DOOR.test(said) || answers.some((one) => !TWO_WAY.test(one));
+  });
+}
 
 /** What a change is judged by, as GitHub shows it now. */
 export interface Undoable {
@@ -234,10 +298,9 @@ export function cantBeUndone(
 ): string | null {
   const kept = store.oneWay(repo, pr);
   if (kept) return kept;
-  const oneWay = (text: string | null | undefined) => ONE_WAY.test(text ?? "");
   const why =
-    (tickets.some(oneWay) && "its ticket says so") ||
-    (oneWay(body) && "its pull request says so") ||
+    (tickets.some(saysOneWay) && "its ticket says so") ||
+    (saysOneWay(body) && "its pull request says so") ||
     files.map(finalAct).find(Boolean) ||
     null;
   if (why) store.setOneWay(repo, pr, why);
