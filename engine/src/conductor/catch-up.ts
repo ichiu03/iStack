@@ -67,6 +67,7 @@ import { noHome, noPaths } from "./review-words.ts";
 import { type RoutingInput, routingInput } from "./route.ts";
 import { findSecret } from "./secrets.ts";
 import { openStore, type TicketStore } from "./store.ts";
+import { isOpen, tasteView } from "./taste.ts";
 import { fixesAsked } from "./verdict.ts";
 
 export interface CatchUpDeps {
@@ -157,13 +158,16 @@ interface Reading {
 
 function about(
   store: TicketStore,
-  { repo, number, title }: TicketKey & { title: string },
+  ticket: Pick<RoutedTicket, "repo" | "number" | "title" | "state">,
 ): CatchUpTicket {
+  const { repo, number, title } = ticket;
+  const taste = tasteView(store, ticket).taste?.filter(isOpen) ?? [];
   const pr = prOf(store, { repo, number });
   const site = `https://github.com/${repo}`;
   return {
     ...{ number, title: plain(title), link: `${site}/issues/${number}` },
     ...{ pr, pr_link: pr === null ? null : `${site}/pull/${pr}` },
+    ...(taste.length && { taste }),
   };
 }
 

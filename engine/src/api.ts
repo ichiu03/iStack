@@ -888,6 +888,11 @@ export interface CatchUpTicket {
   link: string;
   pr: number | null;
   pr_link: string | null;
+  /**
+   * The questions of taste on its finished work that the user has picked no other answer to; left out when
+   * there are none. Nothing waits for them, so they never make a ticket one that waits.
+   */
+  taste?: TasteView[];
 }
 
 /** What a merge went by, as it was when the engine merged. */

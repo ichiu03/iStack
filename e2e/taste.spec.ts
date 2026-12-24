@@ -75,6 +75,12 @@ for (const look of LOOKS) {
     await s.page.emulateMedia({ reducedMotion: "reduce" });
     await s.select(32);
     await expect(s.by(IDS.tasteSays)).toContainText("Alfred drafts a new ticket for it");
+    await s.by(IDS.openReport).click();
+    const entry = s.by(IDS.reportEntry);
+    await expect(entry).toContainText(`own words: “${TASTE.question}” Its pick: “Blue”`, LONG);
+    await expect(entry).toContainText("Nothing waits for you here.");
+    await s.shoot("taste-report");
+    await entry.locator(s.by(IDS.reportButton)).first().click(); // "Show ticket #32"
     await seen(s, "taste-shipped");
     await s.by(IDS.taste).getByRole("button", { name: "Green" }).click();
     await expect(s.panel("alfred")).toBeVisible();

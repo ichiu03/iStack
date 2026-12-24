@@ -89,7 +89,10 @@ function tastesNow(store: TicketStore, key: TicketKey): Taste[] {
 const SHOWN = ["in_review", "merged"];
 
 /** The ticket's questions as the window shows them (TasteView); none but on finished work. */
-export function tasteView(store: TicketStore, ticket: RoutedTicket): { taste?: TasteView[] } {
+export function tasteView(
+  store: TicketStore,
+  ticket: TicketKey & Pick<RoutedTicket, "state">,
+): { taste?: TasteView[] } {
   const { repo, number, state } = ticket;
   if (!SHOWN.includes(state) && !queuedTastes(store, ticket).length) return {};
   const taste = tastesNow(store, ticket).map((one): TasteView => {
@@ -104,6 +107,10 @@ export function tasteView(store: TicketStore, ticket: RoutedTicket): { taste?: T
   });
   return taste.length ? { taste } : {};
 }
+
+/** Whether its agent's own answer stands, and the user has picked no other. */
+export const isOpen = ({ current, picked }: TasteView): boolean =>
+  current === 0 && picked === undefined;
 
 /** The question a pick is about, or a `Refusal` when there is none, or it changes nothing. */
 function pickedOne(store: TicketStore, key: TicketKey, pick: TastePick): Taste {

@@ -16,16 +16,15 @@ import {
   type View,
   type WhyView,
 } from "../window/view.ts";
+import { planPart, tastePart } from "./agent-parts.ts";
 import { alfredFace, box, icon, type Mark, mark, robot } from "./arcade-art.ts";
 import { bar, howChecked, options, panel, press, section } from "./arcade-panels.ts";
 import { callCard } from "./call-parts.ts";
 import { decisionLine } from "./decision-parts.ts";
 import { groupHeading } from "./group-parts.ts";
-import { planPart } from "./plan-parts.ts";
 import { toDrafts } from "./problem-parts.ts";
 import { repoName } from "./repo-name.ts";
 import { doneResults, SEE, seeBody } from "./see-parts.ts";
-import { tastePart } from "./taste-parts.ts";
 import { TESTS, testsPart } from "./tests-part.ts";
 
 export const arcade: LookModule = {

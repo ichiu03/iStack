@@ -11,12 +11,11 @@ import {
   type View,
   type WhyView,
 } from "../window/view.ts";
+import { planPart, tastePart } from "./agent-parts.ts";
 import { decisionLine } from "./decision-parts.ts";
 import { button, choices, icon, part } from "./kitchen-parts.ts";
-import { planPart } from "./plan-parts.ts";
 import { toDrafts } from "./problem-parts.ts";
 import { doneResults, SEE, seeBody } from "./see-parts.ts";
-import { tastePart } from "./taste-parts.ts";
 import { TESTS, testsPart } from "./tests-part.ts";
 
 export function drawTicket({ ticket, status }: View, act: Act): VNode {

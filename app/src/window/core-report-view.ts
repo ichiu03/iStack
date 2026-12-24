@@ -10,6 +10,7 @@ import type {
   CatchUpTicket,
   CatchUpWaiting,
   PaidBy,
+  TasteView,
   TicketState,
 } from "../../../engine/src/api.ts";
 import { plainProof } from "./core-names.ts";
@@ -104,10 +105,28 @@ function buttons(state: State, one: CatchUpTicket): ReportButton[] {
 
 type Told = Partial<Omit<ReportEntry, "id" | "number" | "title">>;
 
+/**
+ * The questions of taste on its work, in its agent's words and never as iStack's. A report never changes, so
+ * one the user has picked another answer to since is left out.
+ */
+function tastes(state: State, one: CatchUpTicket): string[] {
+  const open = ({ current, picked }: TasteView) => current === 0 && picked === undefined;
+  const now = onBoard(state, one);
+  const asked = (one.taste ?? []).filter(
+    ({ attempt, place }) =>
+      !now || now.taste?.some((q) => q.attempt === attempt && q.place === place && open(q)),
+  );
+  return asked.map(({ question, options: [own, ...others], by }) => {
+    const said = `“${question}” Its pick: “${own}”. The others: “${others.join("”, “")}”.`;
+    return `A question of taste, in ${by ? `${by}'s` : "its agent's"} own words: ${said} Nothing waits for you here.`;
+  });
+}
+
 const entry = (state: State, one: CatchUpTicket, id: string, more: Told): ReportEntry => ({
   ...{ id, number: `#${one.number}`, title: one.title, tag: null, what: null, advice: null },
-  ...{ risk: null, todo: null, why: null, said: null, notes: [], proof: null },
+  ...{ risk: null, todo: null, why: null, said: null, proof: null },
   ...{ buttons: buttons(state, one), ...more },
+  notes: [...(more.notes ?? []), ...tastes(state, one)],
 });
 
 /** What an agent or a reviewer said, never as iStack's own words. */

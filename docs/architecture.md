@@ -231,7 +231,7 @@ process calls the engine.
     which try it is and why; why it didn't; and what its used-up tries came to. See "One agent per ticket".
   - `plan` (`PlanView`, by `planView`) and `taste` (`TasteView`, by `tasteView`): what a high-risk ticket's
     agent plans, and the questions of taste on finished work. See "High risk: a plan first" and "Questions
-    of taste". In the window: `core-plan.ts`, `core-taste.ts`, `looks/plan-parts.ts`, `looks/taste-parts.ts`.
+    of taste". In the window: `core-plan.ts`, `core-taste.ts`, `looks/agent-parts.ts`.
     The sentences are made from the reasons `judge` (`run.ts`) writes (`plainWhy`), so a new one there
     needs its sentence. Only a `ticket_problem` shows the agent's own words, for they are what the user
     must answer: the window marks it "Ticket problem" and offers "Say what to change" in place of "Try
@@ -1779,6 +1779,9 @@ even a line nothing reads now, like the `effort=` an older version saved.
 - What a last look found is the agent's words too, so it is in `said`, never in `why`.
 - A high-risk ticket whose plan is ready is in `waiting`, with words of its own: the yes is to that plan. iStack
   has no pick for it, as the risk is the user's to weigh.
+- A question of taste is on its ticket's one entry (`taste`), wherever that is, as its agent's own words, and
+  never puts it in `waiting`. One the user has picked another answer to is left out, also when they do so
+  after the report was made.
 - An agent's own reason (`said`) is the first sentences of its final message in the run's log, which
   `SAID_ALL` closes there, so no line the engine writes later is taken for the agent's; or what it said is
   wrong with its ticket. Paths are hidden before either is cut short. The
@@ -2066,7 +2069,8 @@ through Alfred on its ticket, or on GitHub once it is filed.
   names a hash of the whole draft.
 - **A yes.** A new ticket is filed by Alfred's own filing, and waits for its own yes to start. A corrected
   one gets its text only if GitHub still has the text he read; then the yes approves exactly that text and
-  starts the ticket as Approve does. If GitHub then has other text or labels, the ticket waits for a yes to
+  starts the ticket as Approve does. That okays no plan: a high-risk ticket is planned again from its new
+  text, and one that has such a plan already waits for the okay to it. If GitHub then has other text or labels, the ticket waits for a yes to
   that; if nothing can take it as it now reads, the draft says why (too big, no agent). Until then the
   catch-up's pick for the ticket is that draft, not an answer of the user's own.
 - **Once, whatever dies.** Each step is claimed in one transaction by an engine that can be checked for

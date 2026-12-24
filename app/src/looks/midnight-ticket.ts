@@ -9,13 +9,12 @@ import {
   type TicketView,
   type WhyView,
 } from "../window/view.ts";
+import { planPart, tastePart } from "./agent-parts.ts";
 import { decisionLine } from "./decision-parts.ts";
 import { type Icon, icon } from "./midnight-art.ts";
 import { button, part, segments } from "./midnight-parts.ts";
-import { planPart } from "./plan-parts.ts";
 import { toDrafts } from "./problem-parts.ts";
 import { doneResults, SEE, seeBody } from "./see-parts.ts";
-import { tastePart } from "./taste-parts.ts";
 import { TESTS, testsPart } from "./tests-part.ts";
 
 /** Longer than this and the title is set smaller, so it stays at two or three lines. */
