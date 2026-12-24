@@ -187,9 +187,10 @@ process calls the engine.
     ticket of the repo once, with its category, `brief`, plain names, start, last run and PR. The
     queue and runs routes keep their shapes for today's window. The window can't import `api.ts` at
     run time (it has no Node), so the engine sends what the pure functions there work out.
-  - Category (`ticketCategory` in `api.ts`): Needs your yes (`awaiting_approval`, `needs_user`),
-    Working (`approved`, `running`, `in_review` until it is ready), Ready to check, Shipped
-    (`merged`). In review is ready once the done check passes or, with reviews off, once CI has
+  - Category (`ticketCategory` in `api.ts`): `needs_yes` (`awaiting_approval`, `needs_user`),
+    `working` (`approved`, `running`, `in_review` until it is ready), `ready`, `shipped`
+    (`merged`). Where the page shows a ticket is not its category but the list it is on: "The main
+    page" below. In review is ready once the done check passes or, with reviews off, once CI has
     finished on the PR's head, passed or not. A `new` ticket is in none and isn't sent.
   - `brief` (`ticketBrief` in `review/markdown.ts`): the issue's `### Goal`, `### Why` and
     `### Done criteria`, plain and length capped, with its own text when it lacks one. From
@@ -226,14 +227,12 @@ process calls the engine.
     A refusal that names a ticket's state (`onTicket`) reads "it has moved on" in the window, and a
     running ticket's line is "Finishing up" once the engine logs how it closes the run (`CLOSING`,
     `core-stand.ts`): a new closing line there needs its pattern.
-  - Order: Needs your yes, Working, Ready to check, Shipped. Midnight's groups are one list, so there
-    Ready to check comes first while it has tickets (`shownOrder` in `core-view.ts`); J and K follow
-    what is on screen, and what opens by itself is still the first that needs a yes. A group's heading
-    is a button to its first ticket (`looks/group-parts.ts`), or plain text while it has none.
+  - Order, and what opens by itself: "The main page" below. A group's heading is a button to its
+    first ticket (`looks/group-parts.ts`), or plain text while it has none.
   - The app opens on the ticket Alfred is at a change to, else the last one the user picked or did
     something with (`last-ticket` beside the settings file, `app/src/kept.ts`), else as above
     (`takePlace` in `core.ts`). One that was only on show by itself isn't kept.
-  - A ticket that is ready to check says what was done (`core-finished.ts`): its PR's title unless it
+  - A ticket that is ready to try says what was done (`core-finished.ts`): its PR's title unless it
     is the ticket's, what the PR's description says changed, and whether its checks and review passed
     or what isn't proven, from the proof page the window reads. The description's words are its first
     sentence or two of "Summary" or "What and why" (`changedWords` in `engine/src/review/prose.ts`):
@@ -1563,6 +1562,30 @@ even a line nothing reads now, like the `effort=` an older version saved.
 - As with any merge, the ledger's row stays as it was (`pnpm ledger mark`).
 - The window's switch is "Merge by itself" in every look's settings, among `settings.toggles` (id
   `auto_merge`). Its line says who merges, or `held`, which is read again each time the settings open.
+
+## The main page
+Every look shows one page with four parts, in this order in the markup too, each a named region: Needs
+you, Working, Finished work to try (Ready to try, then Shipped) and, while a call has saved something,
+Tickets forming on your call. A look only places and draws them (`looks/group-parts.ts`,
+`looks/call-parts.ts`).
+
+- **One list.** Needs you is the catch-up report's `waiting`: `forYou` (`catch-up.ts`) makes both, so
+  what is in it, its order (`byUrgency`) and its picks can't differ. `GET /conductor/board` sends it as
+  `waiting`, and what passed and iStack goes on with as `ready` (`conductor/page.ts`, `readPage`). While
+  merging by itself is off, a finished ticket waits for the user, so it is in Needs you and Ready to
+  try holds only what iStack merges next. `core-order.ts` puts each ticket in its part and ranks nothing.
+- **GitHub.** The page is read every second, so it never waits for GitHub: `live-reads.ts` keeps what
+  GitHub last showed of each finished PR, for 10 minutes or until the ticket changes, and a report's own
+  read counts too. One that hasn't been read yet has no pick: "iStack is checking on GitHub".
+- **One button.** The open ticket says the pick and why, and the button for it stands out (`pressFor` in
+  `catch-up-picks.ts`, `pressed` in `core-stand.ts`): in its place, or first when the ticket had none.
+  None does for "Leave it" and "Don't merge it yet". A new pick that a ticket's first button isn't the
+  way to needs a line in `PRESS`.
+- **It holds still.** While the user is at the window (moved, scrolled, typed or pressed in the last
+  minute), cards keep their places and a new one goes last in its part (`takeOrder`). The engine's order
+  comes back a minute after, or at once when they do something to a ticket.
+- **Large text.** The looks are laid out for 1100 by 720, in `var(--vh)` and `var(--vw)`, never `vh` and
+  `vw`. With the text zoomed fewer pixels than that fit, and the page scrolls (`base.css`).
 
 ## Catch-up report
 - It opens with what waits on the user, most urgent first (`byUrgency`): paused reviews, which hold up

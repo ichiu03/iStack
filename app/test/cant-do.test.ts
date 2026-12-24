@@ -2,7 +2,6 @@
 // prove a part of it, and for a run that something else cut short.
 import { describe, expect, it } from "vitest";
 import {
-  type Board,
   type BoardTicket,
   type EvidencePage,
   type LastTry,
@@ -12,6 +11,7 @@ import {
 import { matchRows, parseCriteria, proofRows } from "../../engine/src/review/markdown.ts";
 import { lookViews } from "../../test-support/look-views.ts";
 import { drawView } from "../../test-support/markup.ts";
+import { boardOf } from "../../test-support/page-lists.ts";
 import { firstState, proofKey, type State } from "../src/window/core-state.ts";
 import { buildView } from "../src/window/core-view.ts";
 import { IDS } from "../src/window/view.ts";
@@ -34,9 +34,7 @@ const ticket = (state: TicketState, more: object) =>
   ({ ...BASE, state, ...more }) as unknown as BoardTicket;
 
 function shown(one: BoardTicket, page?: EvidencePage) {
-  const reviews = { state: "on" as const, why: null };
-  const board: Board = { repo: "octo/demo", tickets: [one], shipped: 0, choices: [], reviews };
-  const all: State = { ...firstState(), status: null, board };
+  const all: State = { ...firstState(), status: null, board: boardOf([one]) };
   if (page) all.proofs.set(proofKey(one) as string, { state: "read", page, error: null, at: NOW });
   const view = buildView(all, { bar: {}, alfred: {} } as never, NOW);
   return { view, page: view.ticket, card: view.groups.flatMap(({ cards }) => cards)[0] };

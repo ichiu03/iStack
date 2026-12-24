@@ -10,13 +10,13 @@ the numbers: what shipped, what it cost, what was undone and the user's review t
 - `results-window` changes between 7 days, 30 days and all time.
 
 ## How to get to it (user POV)
-- Click a ticket in Ready to check.
+- Click a finished ticket: in Needs you, or in Ready to try while merging by itself is on.
 - Click Open pull request on it.
 - Click the results button in the Shipped group (each look words it differently).
 
 ## Driving it with drive.ts
 Preconditions:
-- A fresh run; #7 is in Ready to check (`board`).
+- A fresh run; #7 is in Needs you (`board`).
 
 - **Proven.** `click card:7`, `see ticket-done:proved "Proved by e2e/answer.spec.ts, answer.png"`.
 - **Not proven.** `see ticket-done:unproven "Not proven"`. It says why.

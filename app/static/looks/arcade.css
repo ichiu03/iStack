@@ -173,7 +173,7 @@
 [data-look="arcade"] .arc-ready {
   --w: 180px;
   --in-sight: 1;
-  --slot: 16vw;
+  --slot: calc(16 * var(--vw));
   --art: url("arcade/castle.svg");
   flex-shrink: 1;
   min-width: calc(var(--w) * var(--s));
@@ -546,6 +546,15 @@
   justify-content: space-between;
   gap: 24px;
   padding: 8px 36px 10px;
+}
+/* What iStack would do, under the title and the buttons. */
+[data-look="arcade"] .arc-advice {
+  flex: none;
+  padding: 0 36px 8px;
+  overflow-wrap: anywhere;
+}
+[data-look="arcade"] .arc-advice b {
+  font-weight: 700;
 }
 [data-look="arcade"] .arc-heading {
   min-width: 0;
@@ -1633,13 +1642,13 @@
     line-height: 16px;
   }
   [data-look="arcade"] .arc-needs_yes {
-    --slot: 27.5vw;
+    --slot: calc(27.5 * var(--vw));
   }
   [data-look="arcade"] .arc-working {
-    --slot: 28vw;
+    --slot: calc(28 * var(--vw));
   }
   [data-look="arcade"] .arc-ready {
-    --slot: 18.5vw;
+    --slot: calc(18.5 * var(--vw));
   }
   /* Full width, so a shelf still holds a ticket's words. */
   [data-look="arcade"] .arc-shipped {
@@ -1856,6 +1865,7 @@
 }
 [data-look="arcade"] .see-trying[data-tone="problem"] {
   background: #fff0b8;
+}
 
 /* --- What the calls saved --- a second board beside the ticket's. */
 [data-look="arcade"] .call {

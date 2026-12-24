@@ -66,7 +66,7 @@ const working: TicketView = {
 const ready: TicketView = {
   ...working,
   ...{ id: "octo/demo#7", number: "#7", title: "Remember the last open list", category: "ready" },
-  ...{ where: "Ready to check", latest: null },
+  ...{ where: "Ready to try", latest: null },
   agents: [
     { role: "builder", label: "Built by", name: "Bob", working: false },
     { role: "reviewer", label: "Reviewed by", name: "Lucy", working: false },
@@ -124,7 +124,7 @@ Error: The store (/Users/someone/.istack/conductor.db) is from a newer version o
     at openStore (file:///Applications/iStack.app/Contents/Resources/app.asar/dist/engine/src/conductor/store.js:412:11)`;
 
 const LABELS = {
-  ...{ needs_yes: "Needs your yes", working: "Working", ready: "Ready to check" },
+  ...{ needs_yes: "Needs you", working: "Working", ready: "Ready to try" },
   shipped: "Shipped",
 };
 

@@ -8,6 +8,7 @@ import {
   type TicketView,
   type WhyView,
 } from "../window/view.ts";
+import { adviceLine } from "./group-parts.ts";
 import { type Icon, icon } from "./midnight-art.ts";
 import { button, part, segments } from "./midnight-parts.ts";
 import { doneResults, SEE, seeBody } from "./see-parts.ts";
@@ -85,7 +86,7 @@ const action = (one: ActionButton, ticket: TicketView, act: Act): VNode =>
     () => act({ do: "ticket", action: one.action }),
     {
       ...{ key: one.action, "data-action": one.action, disabled: ticket.busy },
-      "aria-keyshortcuts": one.key,
+      ...{ "aria-keyshortcuts": one.key, "data-main": one.main || null },
     },
     one.label,
     one.key && h("kbd", { "aria-hidden": "true" }, one.key),
@@ -118,6 +119,7 @@ const foot = (ticket: TicketView, act: Act): Child => {
         icon("tick"),
         h("span", { "data-testid": IDS.note, role: "status" }, note),
       ),
+    adviceLine(ticket, "advice"),
     actions.map((one) => action(one, ticket, act)),
   );
 };

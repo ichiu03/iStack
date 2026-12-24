@@ -18,10 +18,10 @@ const YES = "To file these, say yes to each on the call. A yes button here comes
 export const callCard = (call: CallView | null | undefined, act: Act, look: string): Child =>
   !!call &&
   h(
-    "aside",
+    "section",
     {
       ...{ key: "call", class: "call", "data-testid": IDS.call, "data-open": String(call.open) },
-      ...{ "aria-label": "From your call with Alfred", tabindex: "-1" },
+      ...{ "aria-label": "Tickets forming on your call", tabindex: "-1" },
     },
     h(
       "button",

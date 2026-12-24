@@ -12,7 +12,7 @@ import { BODY, expect, IDS, LOOKS, REPO, type Setup, type Shown, TICKETS, test }
 const LONG =
   "Let the weekly summary email leave out projects nobody has touched since the previous summary went out, and say how many it left out";
 
-/** `count` tickets with long titles in each of the four categories. */
+/** `count` tickets with long titles in each of the four categories: ready ones wait for the user too. */
 function crowd(count: number): Pick<Setup, "issues" | "seed"> {
   const numbers = (from: number) => Array.from({ length: count }, (_, i) => from + i);
   const all = [...numbers(100), ...numbers(200), ...numbers(300)];
@@ -47,17 +47,23 @@ for (const look of LOOKS) {
         open,
       }) => {
         const s = await open({ look, ...crowd(count) });
-        for (const category of ["needs_yes", "working", "ready", "shipped"]) {
+        for (const [category, cards] of [
+          ["needs_yes", count * 2],
+          ["working", count],
+          ["ready", 0],
+          ["shipped", count],
+        ] as const) {
           const group = s.group(category);
-          await expect(group.locator(s.by(IDS.card))).toHaveCount(count);
+          await expect(group.locator(s.by(IDS.card))).toHaveCount(cards);
           const total = group.locator(s.by(IDS.groupCount));
-          await expect(total).toContainText(String(count));
+          await expect(total).toContainText(String(cards));
           await expect(total).toBeInViewport({ ratio: 0.99 });
         }
         await expect(s.by(IDS.bar)).toBeInViewport({ ratio: 0.99 });
         await expect(s.by(IDS.ticket)).toHaveCount(count ? 1 : 0);
         await expectFits(s);
         if (count) {
+          await s.select(100);
           await expect(s.action("approve")).toBeInViewport({ ratio: 0.99 });
           await s.by(IDS.why).click();
           await expect(s.by(IDS.whyText)).toBeAttached();

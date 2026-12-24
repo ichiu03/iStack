@@ -71,6 +71,26 @@ export async function contrasts(page: Page): Promise<{ what: string; ratio: numb
         box.width > 1 && box.height > 1 && !!at && (element.contains(at) || at.contains(element))
       );
     };
+    /** The part of a text's box, whose middle shows, that no panel over it covers from a side. */
+    const uncovered = (element: Element, box: DOMRect): DOMRect => {
+      const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+      const own = (atX: number, atY: number) => {
+        const top = document.elementFromPoint(atX, atY);
+        return !!top && (element.contains(top) || top.contains(element));
+      };
+      /** How far from the middle it shows, one way, up to the box's edge. */
+      const reach = (most: number, shows: (by: number) => boolean) => {
+        let by = 0;
+        while (by + 1 < most && shows(by + 1)) by += 1;
+        return by + 1 < most ? by : most;
+      };
+      const [wide, high] = [box.width / 2, box.height / 2];
+      const left = x - reach(wide, (by) => own(x - by, y));
+      const right = x + reach(wide, (by) => own(x + by, y));
+      const top = y - reach(high, (by) => own(x, y - by));
+      const bottom = y + reach(high, (by) => own(x, y + by));
+      return new DOMRect(left, top, right - left, bottom - top);
+    };
     /** The contrast with all but the worst quarter of the pixels in a text's box. */
     const measure = (element: Element, box: DOMRect, colour = getComputedStyle(element).color) => {
       const [r, g, b, alpha] = parse(colour);
@@ -85,14 +105,14 @@ export async function contrasts(page: Page): Promise<{ what: string; ratio: numb
       }
       return ratios.sort((x, y) => x - y)[Math.floor(ratios.length / 4)] ?? 0;
     };
-    /** Where a text's first line shows, or null when it is blank, hidden, cut off or covered. */
+    /** The part of a text's first line that shows, or null when it is blank, hidden, cut off or covered. */
     const shown = (text: Node, element: Element): DOMRect | null => {
       const range = document.createRange();
       range.selectNodeContents(text);
       const [line] = range.getClientRects();
       const box = line && uncut(element, line);
       const seen = box && element.checkVisibility({ visibilityProperty: true });
-      return seen && shows(element, box) ? box : null;
+      return seen && shows(element, box) ? uncovered(element, box) : null;
     };
     type Field = HTMLInputElement | HTMLTextAreaElement;
     /** The text in a field, not its edge nor the room around it: an <input>'s one line is in its middle. */

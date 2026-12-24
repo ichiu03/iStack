@@ -19,12 +19,12 @@
 [data-look="midnight"].midnight,
 [data-look="midnight"] .midnight {
   /* Where the dial's rim is furthest left; 53.75vh is its place in the design. */
-  --rim: min(53.75vh, 37vw);
-  --row: clamp(42px, 6.1vh, 56px);
-  --head: clamp(37px, 5.25vh, 46px);
+  --rim: min(53.75 * var(--vh), 37 * var(--vw));
+  --row: clamp(42px, 6.1 * var(--vh), 56px);
+  --head: clamp(37px, 5.25 * var(--vh), 46px);
   --bar: 104px;
-  --text: clamp(16px, 2.1vh, 19px);
-  --small: clamp(14px, 1.9vh, 16px);
+  --text: clamp(16px, 2.1 * var(--vh), 19px);
+  --small: clamp(14px, 1.9 * var(--vh), 16px);
   --ink: #edf5fc;
   --body: #c6d2de;
   --quiet: #a3b3c3;
@@ -98,8 +98,8 @@
 [data-look="midnight"] .dial,
 [data-look="midnight"] .beam {
   display: block;
-  width: 160vh;
-  height: 100vh;
+  width: calc(160 * var(--vh));
+  height: calc(100 * var(--vh));
   overflow: visible;
   pointer-events: none;
 }
@@ -107,14 +107,14 @@
 [data-look="midnight"] .light {
   position: absolute;
   top: 0;
-  left: calc(var(--rim) - 53.75vh);
+  left: calc(var(--rim) - 53.75 * var(--vh));
   pointer-events: none;
 }
 [data-look="midnight"] .light {
   z-index: 2;
-  width: 160vh;
-  height: 100vh;
-  transform-origin: 148.75vh 47.5vh;
+  width: calc(160 * var(--vh));
+  height: calc(100 * var(--vh));
+  transform-origin: calc(148.75 * var(--vh)) calc(47.5 * var(--vh));
   animation: midnight-aim linear both;
   animation-timeline: --midnight-lit;
 }
@@ -126,7 +126,7 @@
   opacity: 0.4;
 }
 [data-look="midnight"] .swing {
-  transform-origin: 148.75vh 47.5vh;
+  transform-origin: calc(148.75 * var(--vh)) calc(47.5 * var(--vh));
   animation: midnight-swing 0.5s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
@@ -136,9 +136,9 @@
   z-index: 3;
   left: 56px;
   top: 0;
-  height: 11.5vh;
+  height: calc(11.5 * var(--vh));
   width: calc(var(--rim) - 20px);
-  padding-bottom: 1vh;
+  padding-bottom: calc(1 * var(--vh));
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-content: center;
@@ -193,9 +193,9 @@
 [data-look="midnight"] .list {
   position: absolute;
   left: 0;
-  top: 11.5vh;
-  height: 73.5vh;
-  width: calc(var(--rim) + 10vh);
+  top: calc(11.5 * var(--vh));
+  height: calc(73.5 * var(--vh));
+  width: calc(var(--rim) + 10 * var(--vh));
   overflow: hidden auto;
   scrollbar-width: none;
   scroll-padding: calc(4 * var(--head) + 6px) 0;
@@ -208,7 +208,7 @@
   z-index: 1;
   width: calc(var(--rim) - 60px);
   height: var(--head);
-  margin: clamp(8px, 2.2vh, 22px) 0 0 44px;
+  margin: clamp(8px, 2.2 * var(--vh), 22px) 0 0 44px;
   padding-left: 12px;
   display: flex;
   align-items: center;
@@ -216,20 +216,20 @@
   color: #dce6f0;
   background: linear-gradient(180deg, #0b1017, #070b10) fixed;
 }
-[data-look="midnight"] .group:nth-child(1) .head {
+[data-look="midnight"] .group[data-category="needs_yes"] .head {
   top: 0;
   bottom: calc(3 * var(--head));
   margin-top: 0;
 }
-[data-look="midnight"] .group:nth-child(2) .head {
+[data-look="midnight"] .group[data-category="working"] .head {
   top: var(--head);
   bottom: calc(2 * var(--head));
 }
-[data-look="midnight"] .group:nth-child(3) .head {
+[data-look="midnight"] .group[data-category="ready"] .head {
   top: calc(2 * var(--head));
   bottom: var(--head);
 }
-[data-look="midnight"] .group:nth-child(4) .head {
+[data-look="midnight"] .group[data-category="shipped"] .head {
   top: calc(3 * var(--head));
   bottom: 0;
 }
@@ -272,7 +272,7 @@
 }
 [data-look="midnight"] .name {
   display: block;
-  font-size: clamp(15px, 2vh, 17px);
+  font-size: clamp(15px, 2 * var(--vh), 17px);
   line-height: 1.3;
   white-space: nowrap;
   overflow: hidden;
@@ -281,7 +281,7 @@
 [data-look="midnight"] .line {
   display: flex;
   gap: 8px;
-  font-size: clamp(13px, 1.6vh, 15px);
+  font-size: clamp(13px, 1.6 * var(--vh), 15px);
   line-height: 1.3;
   font-weight: 400;
   color: #92a3b4;
@@ -326,11 +326,11 @@
   z-index: 3;
   left: var(--rim);
   top: calc(50% - 1px);
-  width: 1.5vh;
+  width: calc(1.5 * var(--vh));
   height: 2px;
   background: var(--hue);
   pointer-events: none;
-  transform-origin: 95vh 1px;
+  transform-origin: calc(95 * var(--vh)) 1px;
   animation: midnight-aim-notch linear both;
   animation-timeline: view(0px);
 }
@@ -344,11 +344,11 @@
 [data-look="midnight"] .stage {
   position: absolute;
   z-index: 3;
-  left: calc(var(--rim) + 14.5vh);
+  left: calc(var(--rim) + 14.5 * var(--vh));
   right: 40px;
   top: 0;
   bottom: calc(var(--bar) + var(--bar-more, 0px)); /* its buttons stay clear of a tall bar */
-  max-width: 85vh;
+  max-width: calc(85 * var(--vh));
   display: flex;
   flex-direction: column;
 }
@@ -356,10 +356,10 @@
   position: relative;
   flex: 1;
   min-height: 0;
-  --top: 7vh;
+  --top: calc(7 * var(--vh));
 }
 [data-look="midnight"] .notice + .face {
-  --top: 2.5vh;
+  --top: calc(2.5 * var(--vh));
 }
 [data-look="midnight"] .ticket {
   max-height: 100%;
@@ -402,7 +402,7 @@
 }
 
 [data-look="midnight"] .notice {
-  margin-top: 3.5vh;
+  margin-top: calc(3.5 * var(--vh));
   padding: 8px 10px 8px 16px;
   display: flex;
   align-items: center;
@@ -446,8 +446,8 @@
   height: 17px;
 }
 [data-look="midnight"] .title {
-  margin-top: 0.6vh;
-  font-size: clamp(32px, 5vh, 50px);
+  margin-top: calc(0.6 * var(--vh));
+  font-size: clamp(32px, 5 * var(--vh), 50px);
   line-height: 1.1;
   font-weight: 500;
   letter-spacing: -0.025em;
@@ -455,12 +455,12 @@
   text-wrap: balance;
 }
 [data-look="midnight"] .title.long {
-  font-size: clamp(25px, 3.7vh, 38px);
+  font-size: clamp(25px, 3.7 * var(--vh), 38px);
   line-height: 1.16;
   letter-spacing: -0.02em;
 }
 [data-look="midnight"] .because {
-  margin-top: 2.4vh;
+  margin-top: calc(2.4 * var(--vh));
   padding: 12px 16px;
   display: flex;
   gap: 12px;
@@ -482,9 +482,9 @@
   color: var(--ink);
 }
 [data-look="midnight"] .part {
-  margin-top: 2.6vh;
+  margin-top: calc(2.6 * var(--vh));
   display: grid;
-  grid-template-columns: clamp(118px, 19vh, 176px) minmax(0, 1fr);
+  grid-template-columns: clamp(118px, 19 * var(--vh), 176px) minmax(0, 1fr);
   align-items: baseline;
 }
 [data-look="midnight"] .part h3 {
@@ -494,7 +494,7 @@
   color: var(--quiet);
 }
 [data-look="midnight"] .goal {
-  font-size: clamp(20px, 2.75vh, 27px);
+  font-size: clamp(20px, 2.75 * var(--vh), 27px);
   line-height: 1.4;
   letter-spacing: -0.01em;
   color: var(--ink);
@@ -542,7 +542,7 @@
   flex: 1 1 62%;
 }
 [data-look="midnight"] .check {
-  font-size: clamp(14px, 1.7vh, 16px);
+  font-size: clamp(14px, 1.7 * var(--vh), 16px);
   line-height: 1.35;
   color: #92a3b4;
 }
@@ -706,6 +706,16 @@
   align-items: center;
   gap: 10px 12px;
 }
+/* What iStack would do, on a line of its own over the buttons. */
+[data-look="midnight"] .advice {
+  flex: 1 0 100%;
+  font-size: var(--small);
+  color: var(--body);
+}
+[data-look="midnight"] .advice b {
+  font-weight: 600;
+  color: var(--ink);
+}
 [data-look="midnight"] .now {
   min-width: 0;
   display: flex;
@@ -733,7 +743,7 @@
 }
 /* A failed start ends with lines of the engine's log. */
 [data-look="midnight"] .nothing .failure {
-  max-height: 64vh;
+  max-height: calc(64 * var(--vh));
   overflow: auto;
   font-size: 17px;
   font-weight: 500;
@@ -741,7 +751,7 @@
   white-space: pre-line;
 }
 [data-look="midnight"] .nothing .goal {
-  margin-top: 2vh;
+  margin-top: calc(2 * var(--vh));
   color: var(--body);
   max-width: 24em;
 }
@@ -755,7 +765,7 @@
 }
 [data-look="midnight"] .page-top {
   flex: none;
-  padding-top: calc(var(--top) - 1vh);
+  padding-top: calc(var(--top) - 1 * var(--vh));
   display: flex;
   align-items: center;
   gap: 16px;
@@ -764,25 +774,25 @@
   flex: 1;
 }
 [data-look="midnight"] .page-title {
-  font-size: clamp(25px, 3.7vh, 38px);
+  font-size: clamp(25px, 3.7 * var(--vh), 38px);
   font-weight: 500;
   line-height: 1.2;
   letter-spacing: -0.02em;
   color: #f7fbff;
 }
 [data-look="midnight"] .page .scroll {
-  padding-top: 2vh;
+  padding-top: calc(2 * var(--vh));
 }
 [data-look="midnight"] .figure {
-  margin-top: 4.2vh;
+  margin-top: calc(4.2 * var(--vh));
   display: grid;
-  grid-template-columns: clamp(180px, 30vh, 270px) minmax(0, 1fr);
+  grid-template-columns: clamp(180px, 30 * var(--vh), 270px) minmax(0, 1fr);
   gap: 0 16px;
   align-items: baseline;
   color: var(--ink);
 }
 [data-look="midnight"] .value {
-  font-size: clamp(25px, 4vh, 38px);
+  font-size: clamp(25px, 4 * var(--vh), 38px);
   line-height: 1.15;
   letter-spacing: -0.02em;
   color: #f7fbff;
@@ -792,7 +802,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0 0.3em;
-  font-size: clamp(32px, 5vh, 50px);
+  font-size: clamp(32px, 5 * var(--vh), 50px);
   line-height: 1.15;
   font-weight: 500;
   letter-spacing: -0.025em;
@@ -816,12 +826,12 @@
   letter-spacing: 0;
 }
 [data-look="midnight"] .ticks {
-  margin-top: 3vh;
+  margin-top: calc(3 * var(--vh));
   display: flex;
   color: #cfe6fb;
 }
 [data-look="midnight"] .ticks .icon {
-  flex: 0 1 4.8vh;
+  flex: 0 1 calc(4.8 * var(--vh));
   min-width: 0;
   height: 22px;
   stroke-width: 1.8;
@@ -829,7 +839,7 @@
 [data-look="midnight"] .log-box {
   flex: 1;
   min-height: 0;
-  margin: 2vh 0 12px;
+  margin: calc(2 * var(--vh)) 0 12px;
   padding: 16px 20px;
   display: flex;
   flex-direction: column-reverse;
@@ -854,7 +864,7 @@
 /* --- What you missed --- on the dial, each ticket set apart by a thin line. */
 [data-look="midnight"] .page > .report-list {
   margin: 0 -12px;
-  padding: 2vh 12px 16px;
+  padding: calc(2 * var(--vh)) 12px 16px;
   scrollbar-width: thin;
   scrollbar-color: #40566d transparent;
   mask-image: linear-gradient(transparent, #000 14px, #000 calc(100% - 16px), transparent);
@@ -866,18 +876,18 @@
   color: #f7fbff;
 }
 [data-look="midnight"] .report-wait {
-  padding-top: 3vh;
+  padding-top: calc(3 * var(--vh));
 }
 [data-look="midnight"] :is(.report-period, .report-tag, .report-risk) {
   color: var(--quiet);
   font-size: var(--small);
 }
 [data-look="midnight"] .report-error {
-  padding-top: 1.5vh;
+  padding-top: calc(1.5 * var(--vh));
   color: var(--bad);
 }
 [data-look="midnight"] .report-stale {
-  margin-top: 1.2vh;
+  margin-top: calc(1.2 * var(--vh));
   padding: 8px 14px;
   border-radius: 12px;
   background: #2b2a26;
@@ -900,7 +910,7 @@
   --hue: #93c0ec;
 }
 [data-look="midnight"] .report-group h3 {
-  margin-top: 3.2vh;
+  margin-top: calc(3.2 * var(--vh));
   font-weight: 600;
   color: var(--hue);
 }
@@ -909,7 +919,7 @@
   font-weight: 400;
 }
 [data-look="midnight"] .report-entry {
-  padding: 1.5vh 0 1.8vh;
+  padding: calc(1.5 * var(--vh)) 0 calc(1.8 * var(--vh));
 }
 [data-look="midnight"] .report-entry + .report-entry {
   border-top: 1px solid rgb(190 217 243 / 0.16);
@@ -950,7 +960,7 @@
   color: var(--bad);
 }
 [data-look="midnight"] .report-spent {
-  margin-top: 3.2vh;
+  margin-top: calc(3.2 * var(--vh));
 }
 [data-look="midnight"] .report-new {
   padding: 0 7px;
@@ -968,7 +978,7 @@
   position: absolute;
   z-index: 5;
   bottom: calc(108px + var(--bar-more, 0px));
-  max-height: calc(100vh - 132px - var(--bar-more, 0px));
+  max-height: calc(100 * var(--vh) - 132px - var(--bar-more, 0px));
   padding: 18px 0 0;
   border-radius: 28px;
   display: flex;
@@ -987,7 +997,8 @@
   left: calc(50% - 380px);
   width: 760px;
   max-height: calc(
-    88.5vh -
+    88.5 *
+    var(--vh) -
     108px -
     var(--bar-more, 0px)
   ); /* it stops under the name of the repository */
@@ -1396,8 +1407,8 @@
 }
 
 /* --- motion ---
-   A row's place in the list's scroller is its angle on the rim: 0% is the list's bottom edge (85vh),
-   100% its top (11.5vh), and the dial's centre is 95vh right of the rim, at 47.5vh. So the notches
+   A row's place in the list's scroller is its angle on the rim: 0% is the list's bottom edge (calc(85 * var(--vh))),
+   100% its top (calc(11.5 * var(--vh))), and the dial's centre is calc(95 * var(--vh)) right of the rim, at calc(47.5 * var(--vh)). So the notches
    and the light stay beside their rows as the list scrolls, without a script. */
 @keyframes midnight-aim {
   0% {
@@ -1421,22 +1432,22 @@
 }
 @keyframes midnight-aim-notch {
   0% {
-    transform: translateY(-37.5vh) rotate(-23.25deg);
+    transform: translateY(calc(-37.5 * var(--vh))) rotate(-23.25deg);
   }
   20% {
-    transform: translateY(-22.8vh) rotate(-13.89deg);
+    transform: translateY(calc(-22.8 * var(--vh))) rotate(-13.89deg);
   }
   40% {
-    transform: translateY(-8.1vh) rotate(-4.89deg);
+    transform: translateY(calc(-8.1 * var(--vh))) rotate(-4.89deg);
   }
   60% {
-    transform: translateY(6.6vh) rotate(3.98deg);
+    transform: translateY(calc(6.6 * var(--vh))) rotate(3.98deg);
   }
   80% {
-    transform: translateY(21.3vh) rotate(12.96deg);
+    transform: translateY(calc(21.3 * var(--vh))) rotate(12.96deg);
   }
   100% {
-    transform: translateY(36vh) rotate(22.27deg);
+    transform: translateY(calc(36 * var(--vh))) rotate(22.27deg);
   }
 }
 @keyframes midnight-swing {
@@ -1486,7 +1497,7 @@
   color: #92a3b4;
 }
 [data-look="midnight"] .see-results {
-  font-size: clamp(14px, 1.7vh, 16px);
+  font-size: clamp(14px, 1.7 * var(--vh), 16px);
   line-height: 1.4;
 }
 [data-look="midnight"] .see-trying {
@@ -1498,6 +1509,7 @@
 [data-look="midnight"] .see-trying[data-tone="problem"] {
   background: #2a2b37;
   color: #f8ddd6;
+}
 
 /* --- What the calls saved --- under the list, which ends above it. */
 [data-look="midnight"] .call {
@@ -1514,10 +1526,10 @@
   left: 40px;
   bottom: calc(var(--bar) + var(--bar-more, 0px) + 6px);
   width: calc(var(--rim) - 52px);
-  height: 40vh;
+  height: calc(40 * var(--vh));
 }
 [data-look="midnight"].midnight:has(> .call[data-open="true"]) .list {
-  height: calc(100vh - 11.5vh - var(--bar) - 40vh - 14px);
+  height: calc(100 * var(--vh) - 11.5 * var(--vh) - var(--bar) - 40 * var(--vh) - 14px);
   scroll-padding: 0;
 }
 /* So short a list shows about one ticket between its headings: a ticket brought into view, by a key
@@ -1525,13 +1537,13 @@
 [data-look="midnight"].midnight:has(> .call[data-open="true"]) .group {
   --above: 1;
 }
-[data-look="midnight"].midnight:has(> .call[data-open="true"]) .group:nth-child(2) {
+[data-look="midnight"].midnight:has(> .call[data-open="true"]) .group[data-category="working"] {
   --above: 2;
 }
-[data-look="midnight"].midnight:has(> .call[data-open="true"]) .group:nth-child(3) {
+[data-look="midnight"].midnight:has(> .call[data-open="true"]) .group[data-category="ready"] {
   --above: 3;
 }
-[data-look="midnight"].midnight:has(> .call[data-open="true"]) .group:nth-child(4) {
+[data-look="midnight"].midnight:has(> .call[data-open="true"]) .group[data-category="shipped"] {
   --above: 4;
 }
 [data-look="midnight"].midnight:has(> .call[data-open="true"]) .group .card {

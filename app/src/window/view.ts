@@ -86,7 +86,9 @@ export type TicketAction =
   | "openPr"
   /** Opens its pull request's own version on sample data, and closes it. */
   | "tryIt"
-  | "closeTry";
+  | "closeTry"
+  /** Resumes the automatic reviews it waits for. */
+  | "resume";
 
 export interface View {
   look: Look;
@@ -96,7 +98,7 @@ export interface View {
   status: { state: "connecting" | "lost"; text: string } | null;
   /** One thing the user should know, with at most one button (`{do: "notice"}`), e.g. Resume. */
   notice: { text: string; tone: "info" | "error"; action: string | null } | null;
-  /** Always all four, in this order: needs_yes, working, ready, shipped. */
+  /** Always all four, in this order: needs_yes, working, ready, shipped. The last two are one part. */
   groups: Group[];
   /** Null when there are no tickets at all. */
   ticket: TicketView | null;
@@ -152,7 +154,7 @@ export const MOST_ANSWER = 2_000;
 
 export interface Group {
   category: Category;
-  /** "Needs your yes", "Working", "Ready to check", "Shipped". */
+  /** "Needs you", "Working", "Ready to try", "Shipped". */
   label: string;
   /** For shipped: all that ever shipped, which can be more than `cards`. */
   count: number;
@@ -179,8 +181,9 @@ export interface TicketView {
   id: string;
   number: string;
   title: string;
+  /** The group it is in. */
   category: Category;
-  /** The category's label. */
+  /** That group's label. */
   where: string;
   goal: string | null;
   reasoning: string | null;
@@ -191,6 +194,8 @@ export interface TicketView {
   finished?: string | null;
   /** On finished work: how to see it for oneself; null or left out until that has been read. */
   see?: SeeView | null;
+  /** What iStack would do, "Recommended: Say yes.", and why; null or left out when it isn't the user's. */
+  advice?: { pick: string; why: string } | null;
   /** Why it stopped, or what it waits for; null otherwise. */
   because: string | null;
   /** `because` is the user's own doing, so it is said as a note, not as a problem. */
@@ -206,7 +211,7 @@ export interface TicketView {
   spent?: string | null;
   /** Its last run is over but has a log to read: `openLog` stands beside `because`. */
   hasLog?: boolean;
-  /** Its buttons in order, the main one first; empty while there is nothing to press. */
+  /** Its buttons in order, one of them the main one at most; empty while there is nothing to press. */
   actions: ActionButton[];
   /** What just happened ("Approved. Starts in 6 seconds."), shown beside its Undo action. */
   note: string | null;
@@ -485,6 +490,7 @@ export const IDS = {
   trying: "ticket-trying",
   /** With `data-id`, the done item's: how it was checked and what came out. */
   doneResults: "ticket-done-results",
+  advice: "ticket-advice",
   because: "ticket-because",
   model: "ticket-model",
   /** A button with `aria-expanded`; `whyText`, `choice` and `effort` exist only while it is open. */

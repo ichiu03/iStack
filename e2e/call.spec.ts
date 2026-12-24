@@ -4,12 +4,20 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { callIn, draftText } from "../test-support/call-fake.ts";
-import { issue } from "../test-support/github-fake.ts";
 import { HEAD } from "../test-support/pr-fake.ts";
 import { seedReady, seedShipped } from "../test-support/window-seed.ts";
-import { DOCS_TICKET } from "../test-support/worker-fake.ts";
 import { FITS, legible, misfits } from "./checks.ts";
-import { BODY, expect, IDS, LOOKS, REPO, type Setup, type Shown, TICKETS, test } from "./window.ts";
+import {
+  docsIssue,
+  expect,
+  IDS,
+  LOOKS,
+  REPO,
+  type Setup,
+  type Shown,
+  TICKETS,
+  test,
+} from "./window.ts";
 
 const THEME = "2026-12-24-theme";
 const FOLLOW = "Should it follow the Mac's setting? I'd say yes: the other apps do.";
@@ -20,9 +28,7 @@ const TITLE =
 const twelve = (from: number) => Array.from({ length: 12 }, (_, i) => from + i);
 /** Twelve tickets that need a yes, twelve to check and twelve shipped. */
 const CROWD: Pick<Setup, "issues" | "seed"> = {
-  issues: [100, 300]
-    .flatMap(twelve)
-    .map((n) => ({ ...issue(n, DOCS_TICKET, { title: TITLE }), body: BODY })),
+  issues: [100, 300].flatMap(twelve).map((n) => docsIssue(n, TITLE)),
   seed(store, dir) {
     for (const n of twelve(300)) seedReady(REPO, n, HEAD, TITLE)(store, dir);
     for (const n of twelve(400)) seedShipped(REPO, n, TITLE)(store, dir);
@@ -139,6 +145,7 @@ for (const look of LOOKS) {
     test("a full board stays within reach beside it", async ({ open }) => {
       const s = await open({ look, ...CROWD });
       await s.page.emulateMedia({ reducedMotion: "reduce" });
+      await s.select(100);
       const call = await callIn(REPO, s.file("settings"));
       await call.typedAnswers();
       await call.save(THEME, { "open.md": OPEN });

@@ -12,7 +12,7 @@ export const CHANGED = "Waiting for you";
 
 /** What the pull request changes: a heading, and a port its window can be read through. */
 const CHANGES: [file: string, from: string, to: (port: number) => string][] = [
-  ["app/src/window/core-view.ts", '"Needs your yes"', () => JSON.stringify(CHANGED)],
+  ["app/src/window/core-view.ts", '"Needs you"', () => JSON.stringify(CHANGED)],
   [
     "app/src/main.ts",
     "const handle =",

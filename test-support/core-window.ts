@@ -5,9 +5,10 @@ import { vi } from "vitest";
 import type { IstackBridge } from "../app/src/bridge.ts";
 import { startCore } from "../app/src/window/core.ts";
 import type { Intent, TicketAction } from "../app/src/window/view.ts";
-import type { TicketKey, TicketState } from "../engine/src/api.ts";
+import type { BoardTicket, TicketKey, TicketState } from "../engine/src/api.ts";
 import { FakeAlfred } from "./alfred-bridge-fake.ts";
 import { page } from "./drawn.ts";
+import { pageLists } from "./page-lists.ts";
 
 export const REPO = "octo/demo";
 export const idOf = (number: number) => `${REPO}#${number}`;
@@ -49,7 +50,9 @@ class SmallEngine extends FakeAlfred {
         brief: { goal: null, reasoning: null, done: [], text: null },
         ...(state === "needs_user" && { sent_back: true }),
       }));
-    return { repo: REPO, tickets, shipped: 0, choices: [], reviews: { state: "on", why: null } };
+    const lists = pageLists(tickets as unknown as BoardTicket[]);
+    const reviews = { state: "on", why: null };
+    return { repo: REPO, tickets, ...lists, shipped: 0, choices: [], reviews };
   }
 
   #to = (verb: string, state: TicketState) => async (key: TicketKey) => {

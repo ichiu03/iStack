@@ -117,7 +117,7 @@ function quoted({ said, reviewer_said }: Pick<CatchUpSetback, "said" | "reviewer
 }
 
 /** What iStack would do about something that waits, and why. */
-const advice = ({ recommended: { pick, why } }: CatchUpWaiting) => ({
+export const adviceOf = ({ recommended: { pick, why } }: CatchUpWaiting) => ({
   pick: pick === null ? "No recommendation:" : `Recommended: ${pick}`,
   why,
 });
@@ -131,7 +131,7 @@ function waiting(state: State, one: CatchUpWaiting, id: string): ReportEntry {
     return entry(state, one, id, { why: "Its review waited while automatic reviews were paused." });
   }
   return entry(state, one, id, {
-    ...{ what: goal ? `${what} ${goal}` : what, advice: advice(one), todo: `You can: ${todo}` },
+    ...{ what: goal ? `${what} ${goal}` : what, advice: adviceOf(one), todo: `You can: ${todo}` },
     ...{ risk: `Risk: ${risk ?? "not known, as its ticket has no risk label"}` },
     ...{ why: why === one.recommended.why ? null : why, said: quoted(one) },
     notes: not_merged === null ? one.notes : [...one.notes, not_merged],

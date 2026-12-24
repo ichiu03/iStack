@@ -1,6 +1,6 @@
 # Tickets and approving
 
-The window lists tickets in four groups: Needs your yes, Working, Ready to check and Shipped. The user
+The window lists tickets in four groups: Needs you, Working, Ready to try and Shipped. The user
 reads one, says yes or sends it back, can undo for a few seconds, and watches it being built.
 
 ## Sub-features
@@ -19,7 +19,7 @@ reads one, says yes or sends it back, can undo for a few seconds, and watches it
 
 ## Driving it with drive.ts
 Preconditions:
-- A fresh run; #901 to #904 are in Needs your yes (`board`).
+- A fresh run; #901 to #904 are in Needs you (`board`).
 
 - **Read.** `click card:902`, then `text ticket`. It shows the goal, the reasoning and two done items.
 - **Approve.** `click card:901`, `click ticket-action:approve`, `see group:working/card:901`. The note

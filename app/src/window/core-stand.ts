@@ -3,7 +3,9 @@
 import type {
   BoardRun,
   BoardTicket,
+  BoardWaiting,
   LastTry,
+  Press,
   ReviewsState,
   StartView,
   TicketState,
@@ -18,6 +20,8 @@ type Said = Pick<Card, "line" | "tag" | "tone"> &
     actions: TicketAction[];
     /** What the first button says instead of its own label. */
     mainLabel?: string;
+    /** The one that stands out, when that isn't the first; null for none. */
+    main?: TicketAction | null;
   };
 
 const BUTTONS: Record<TicketAction, Pick<ActionButton, "label" | "key">> = {
@@ -32,13 +36,14 @@ const BUTTONS: Record<TicketAction, Pick<ActionButton, "label" | "key">> = {
   openPr: { label: "Open pull request", key: null },
   tryIt: { label: "Try it", key: null },
   closeTry: { label: "Close the sample app", key: null },
+  resume: { label: "Resume reviews", key: null },
 };
 
-/** The buttons for `actions`, the first being the main one. */
-export const buttons = ({ actions, mainLabel }: Said): ActionButton[] =>
+/** The buttons for `actions`: the first is the main one, unless `main` says which is. */
+export const buttons = ({ actions, mainLabel, main: chosen = actions[0] }: Said): ActionButton[] =>
   actions.map((action, i) => {
     const first = i === 0;
-    const main = first && action !== "stop"; // nothing to invite the user to
+    const main = action === chosen && action !== "stop"; // nothing to invite the user to
     const { label, key } = BUTTONS[action];
     return { action, label: (first && mainLabel) || label, key, main };
   });
@@ -254,7 +259,7 @@ function inReview(ticket: BoardTicket, state: State): Said {
   actions.push(...tryActions(ticket, state)); // last, so no button moves when its proof comes
   const failed = ticket.run?.ci?.passed === false;
   const because = flags(ticket, state);
-  return said(failed ? "Its checks failed" : "Ready to check", {
+  return said(failed ? "Its checks failed" : "Ready to try", {
     ...{ tag: ticket.run?.review ? null : "Not reviewed", tone: failed ? "problem" : "normal" },
     ...{ because: because && plainText(state, because), actions },
   });
@@ -271,5 +276,37 @@ const STANDS: Record<TicketState, (ticket: BoardTicket, state: State, now: numbe
     said("Shipped", { actions: [...openPr(ticket), ...tryActions(ticket, state)] }),
 };
 
+/** What the ticket waits for the user for, as the engine lists it; undefined when it doesn't. */
+export const waitsFor = ({ number }: BoardTicket, { board }: State): BoardWaiting | undefined =>
+  board?.waiting.find((one) => one.number === number);
+
+/** The buttons that do what is recommended, the first a ticket has being the one. */
+const PRESSED: Record<Exclude<Press, "none">, TicketAction[]> = {
+  ...{ change: ["change", "sendBack"], review_again: ["reviewAgain"], open_pr: ["openPr"] },
+  ...{ try: ["tryIt"], resume: ["resume"] },
+};
+
+/** Whether a ticket that doesn't have the button for what is recommended gets it. */
+function gains(action: TicketAction, { state, github }: BoardTicket): boolean {
+  if (action === "resume") return state === "in_review";
+  return action === "change" && state === "needs_user" && github === "open";
+}
+
+/**
+ * One thing to press: the button for what iStack recommends stands out, where it stands, so that no
+ * button changes places. One the ticket had no button for comes first.
+ */
+function pressed(said: Said, ticket: BoardTicket, state: State): Said {
+  const press = waitsFor(ticket, state)?.press ?? null;
+  const { actions } = said;
+  if (press === null || actions.includes("undo")) return said;
+  if (press === "none") return { ...said, main: null };
+  const has = PRESSED[press].find((one) => actions.includes(one));
+  if (has) return { ...said, main: has };
+  const [first] = PRESSED[press];
+  if (!first || !gains(first, ticket)) return said;
+  return { ...said, actions: [first, ...actions], mainLabel: undefined, main: first };
+}
+
 export const stand = (ticket: BoardTicket, state: State, now: number): Said =>
-  STANDS[ticket.state](ticket, state, now);
+  pressed(STANDS[ticket.state](ticket, state, now), ticket, state);

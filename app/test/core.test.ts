@@ -10,6 +10,7 @@ import {
   ticketCategory,
 } from "../../engine/src/api.ts";
 import { draft, FakeAlfred } from "../../test-support/alfred-bridge-fake.ts";
+import { pageLists } from "../../test-support/page-lists.ts";
 import type { IstackBridge } from "../src/bridge.ts";
 import { startCore } from "../src/window/core.ts";
 import { IDS, type Intent, type TicketAction, type View } from "../src/window/view.ts";
@@ -128,7 +129,13 @@ class FakeEngine extends FakeAlfred {
     const tickets = routed.map(([number, state]) => ticket(number, state));
     const start = { state: "slot", at: new Date().toISOString(), why: null };
     for (const one of tickets) if (one.state === "approved") Object.assign(one, { start });
-    return { tickets, shipped: 0, choices: [], reviews: { state: "on", why: null } } as never;
+    return {
+      tickets,
+      ...pageLists(tickets),
+      shipped: 0,
+      choices: [],
+      reviews: { state: "on", why: null },
+    } as never;
   }
 
   connection = async () => ({ ok: true, url: "" });

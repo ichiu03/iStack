@@ -1,5 +1,5 @@
-// Arcade: a pixel-game street where every ticket is a robot. It waits at the gate for a yes, works in
-// the factory, stands in the castle to be checked, and ends as a coin in the vault. The board below
+// Arcade: a pixel-game street where every ticket is a robot. It waits at the gate for the user, works
+// in the factory, stands in the castle to be tried, and ends as a coin in the vault. The board below
 // holds the one the user picked. Its panels are in arcade-panels.ts.
 
 import type { Category, Effort } from "../../../engine/src/api.ts";
@@ -19,7 +19,7 @@ import {
 import { alfredFace, box, icon, type Mark, mark, robot } from "./arcade-art.ts";
 import { bar, howChecked, options, panel, press, section } from "./arcade-panels.ts";
 import { callCard } from "./call-parts.ts";
-import { groupHeading } from "./group-parts.ts";
+import { adviceLine, groupBox, groupHeading, parts } from "./group-parts.ts";
 import { repoName } from "./repo-name.ts";
 import { doneResults, SEE, seeBody } from "./see-parts.ts";
 
@@ -103,7 +103,7 @@ const unknown = ({ status, ticket }: View): boolean => status !== null && ticket
 const NOBODY: Record<Category, string> = {
   needs_yes: "All caught up",
   working: "Nobody at work",
-  ready: "Nothing to check",
+  ready: "None here now",
   shipped: "Nothing shipped yet",
 };
 
@@ -112,7 +112,7 @@ function street(view: View, act: Act): VNode {
   return h(
     "div",
     { class: "arc-street" },
-    view.groups.map((group) => [
+    parts(view.groups, (group) => [
       group.category === "working" && h("div", { class: "arc-crate", "aria-hidden": "true" }),
       building(group, group.category === lit, view, act),
     ]),
@@ -121,15 +121,9 @@ function street(view: View, act: Act): VNode {
 
 function building(group: Group, lit: boolean, view: View, act: Act): VNode {
   const shipped = group.category === "shipped";
-  return h(
-    "section",
-    {
-      key: group.category,
-      class: `arc-building arc-${group.category}`,
-      "aria-label": group.label,
-      "data-testid": IDS.group,
-      "data-category": group.category,
-    },
+  return groupBox(
+    group,
+    { class: `arc-building arc-${group.category}` },
     groupHeading(
       group,
       lit ? "arc-sign arc-lit" : "arc-sign",
@@ -278,6 +272,7 @@ function board(ticket: TicketView, open: View["panel"], act: Act): VNode {
       inert: ON_BOARD.has(open), // it is behind that panel
     },
     h("header", { class: "arc-head" }, heading(ticket, act), controls(ticket, act)),
+    adviceLine(ticket, "arc-advice"),
     h(
       "div",
       { class: "arc-body", tabindex: "0", role: "group", "aria-label": "Ticket text" },
@@ -391,6 +386,7 @@ const action = (button: ActionButton, busy: boolean, act: Act): VNode =>
       disabled: busy,
       "data-testid": IDS.action,
       "data-action": button.action,
+      "data-main": button.main || null,
       "aria-keyshortcuts": button.key,
     },
     button.label,

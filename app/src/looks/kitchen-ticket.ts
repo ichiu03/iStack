@@ -10,6 +10,7 @@ import {
   type View,
   type WhyView,
 } from "../window/view.ts";
+import { adviceLine } from "./group-parts.ts";
 import { button, choices, icon, part } from "./kitchen-parts.ts";
 import { doneResults, SEE, seeBody } from "./see-parts.ts";
 
@@ -190,12 +191,14 @@ function drawWhy({ text, choices: models, efforts }: WhyView, busy: boolean, act
   );
 }
 
-function drawFoot({ note, actions, busy, category }: TicketView, act: Act): Child {
+function drawFoot(ticket: TicketView, act: Act): Child {
+  const { note, actions, busy, category } = ticket;
   if (note === null && actions.length === 0) return null;
   return h(
     "footer",
     { class: "k-ticket-foot", "data-category": category },
     note !== null && h("p", { "data-testid": IDS.note, class: "k-note", role: "status" }, note),
+    adviceLine(ticket, "k-advice"),
     actions.map((action) => drawAction(action, busy, note !== null, act)),
   );
 }
@@ -206,6 +209,7 @@ function drawAction(one: ActionButton, busy: boolean, beside: boolean, act: Act)
     "button",
     {
       ...{ key: action, type: "button", "data-testid": IDS.action, "data-action": action },
+      "data-main": main || null,
       ...{ class: main && !beside ? "k-go" : "k-other", disabled: busy, "aria-keyshortcuts": key },
       onclick: () => act({ do: "ticket", action }),
     },
