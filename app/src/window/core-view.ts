@@ -162,12 +162,11 @@ function leftNotice({ board }: State): Notice | null {
 }
 
 /** The notices of what is no trouble now, or not much. */
-function lesserNotice(state: State): Notice | null {
+function lesserNotice(state: State, because: string | null): Notice | null {
   if (hasNews(state)) {
     const text = "There is a new report of what you missed.";
     return { kind: "report", notice: { text, tone: "info", action: "Read it" } };
   }
-  const because = state.board?.reviews.why;
   if (!because) return mainNotice(state, false);
   const text = plainText(state, `Automatic reviews are off: ${because}`);
   return { kind: "off", notice: { text, tone: "error", action: null } };
@@ -196,7 +195,7 @@ export function noticeOf(state: State): Notice | null {
     const paused = `Automatic reviews are paused${because ? `: ${because}` : "."}`;
     return { kind: "paused", notice: error([main, paused].filter(Boolean).join(" "), "Resume") };
   }
-  return mainNotice(state, true) ?? leftNotice(state) ?? lesserNotice(state);
+  return mainNotice(state, true) ?? leftNotice(state) ?? lesserNotice(state, because);
 }
 
 /** The engine's status; else, until the first check of GitHub ends, that an empty board may be early. */
