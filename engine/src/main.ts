@@ -8,6 +8,7 @@ import { buildId, enginePort, settingsPath } from "./api.ts";
 import { AutopilotWatch } from "./conductor/autopilot-watch.ts";
 import { cloudBeside } from "./conductor/cloud-kept.ts";
 import { conversationsBeside } from "./conductor/conversations.ts";
+import { evidenceBeside } from "./conductor/evidence-kept.ts";
 import { Merges } from "./conductor/merges.ts";
 import { Plants } from "./conductor/planted.ts";
 import { Reviews } from "./conductor/reviews.ts";
@@ -35,7 +36,7 @@ const ledgerFile = ledgerPath(process.env);
 /** The engine's own files, which no reviewer may read. */
 const engineFiles = [
   ...[settingsFile, ledgerFile, ticketsFile, `${ticketsFile}-wal`],
-  ...[conversationsBeside(ticketsFile), cloudBeside(ticketsFile)],
+  ...[conversationsBeside(ticketsFile), cloudBeside(ticketsFile), evidenceBeside(ticketsFile)],
 ];
 
 /** The engine's home (`~/.istack`), and in it where the fresh agent works (review/check-place.ts). */

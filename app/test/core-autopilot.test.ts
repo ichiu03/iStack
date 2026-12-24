@@ -44,6 +44,13 @@ function open(view: AutopilotView) {
   return { state, clock, bridge, board, shown, press };
 }
 
+/** On for #1 for a while, with an offer of the same. */
+function onFor5s() {
+  const w = open({ ...going([null]), offer: offering("a", ticket(1)).offer });
+  w.clock.now += 5_000;
+  return w;
+}
+
 it("turns on what the user has had on show for a second, and not what just took its place", async () => {
   const w = open(offering("a", ticket(7)));
   w.clock.now += 5_000;
@@ -58,8 +65,7 @@ it("turns on what the user has had on show for a second, and not what just took 
 });
 
 it("isn't turned on again by a press that comes within a second of turning it off", async () => {
-  const w = open({ ...going([null]), offer: offering("a", ticket(1)).offer });
-  w.clock.now += 5_000;
+  const w = onFor5s();
   w.bridge.autopilotOff.mockImplementation(async () => {
     w.clock.now += 5_000; // however long that took
     return offering("a", ticket(1));
@@ -78,8 +84,7 @@ it("isn't turned on again by a press that comes within a second of turning it of
 });
 
 it("isn't turned on by a press meant for a Turn off that went as autopilot ended another way", async () => {
-  const w = open({ ...going([null]), offer: offering("a", ticket(1)).offer });
-  w.clock.now += 5_000;
+  const w = onFor5s();
   w.board(offering("a", ticket(1))); // Alfred turned it off, or it ended by itself
   w.clock.now += 50;
   await w.press("on");
@@ -94,8 +99,7 @@ it("isn't turned on by a press meant for a Turn off that went as autopilot ended
 });
 
 it("counts from when the window shows it off, when the board couldn't be read right after", async () => {
-  const w = open({ ...going([null]), offer: offering("a", ticket(1)).offer });
-  w.clock.now += 5_000;
+  const w = onFor5s();
   await w.press("off"); // the read after it failed: "Turn off" is still there
   w.clock.now += 5_000;
   w.board(offering("a", ticket(1)));

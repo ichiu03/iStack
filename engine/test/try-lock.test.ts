@@ -7,7 +7,7 @@
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { type AddressInfo, createServer as createSocket, type Server as Socket } from "node:net";
@@ -15,7 +15,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type LockPlaces, lockProfile, lockWords } from "../src/try/lock.ts";
+import { profile as gradeProfile } from "../src/bench/grade-sandbox.ts";
+import { type LockPlaces, lockProfile, lockWords, OTHERS_ENV } from "../src/try/lock.ts";
 
 const run = promisify(execFile);
 
@@ -50,6 +51,21 @@ describe("what the code is kept from, in words", () => {
     expect(lockProfile({ env, own: [] })).toContain('(subpath "/moved/checks")');
   });
 
+  it("hands over no other program's environment, nor does grading's sandbox", () => {
+    const places = { env: { HOME: "/elsewhere/home" }, own: ["/copy"] };
+    const graded = gradeProfile({ dir: "/copy", homes: ["/elsewhere/home"] }, null);
+    const own = "(allow process-info* (target same-sandbox))";
+    const kernel = '(deny sysctl-read (sysctl-name-prefix "kern.procargs"))';
+    expect(OTHERS_ENV.slice(0, 3)).toEqual(["(deny process-info*)", own, kernel]);
+    for (const profile of [lockProfile(places), lockProfile({ ...places, local: true }), graded]) {
+      const lines = profile.split("\n");
+      expect(lines).toEqual(expect.arrayContaining(OTHERS_ENV));
+      // The last word on it: a later rule wins over an earlier one.
+      const after = lines.slice(lines.lastIndexOf("(deny process-info*)"));
+      expect(after.filter((line) => line.startsWith("(allow"))).toEqual([own]);
+    }
+  });
+
   it("opens no folder that holds a home, wherever node is", () => {
     const env = { HOME: "/elsewhere/home" };
     const profile = lockProfile({ env, own: ["/copy"], node: "/elsewhere/home/node" });
@@ -69,6 +85,11 @@ function run([operation, filter, value, ...zeros]) {
   if (said < 0) throw new Error("the Mac knows no " + operation);
   return said === 0 ? "yes" : "no";
 }`;
+/** Asks the kernel for the environment of the program of an id. */
+const OTHERS = readFileSync(
+  join(import.meta.dirname, "../../test-support/shown/others-env.pl"),
+  "utf8",
+);
 /** Whether the program of this id can be looked into. */
 const LOOKS = `
 ObjC.import("Foundation");
@@ -90,6 +111,9 @@ describe.runIf(process.platform === "darwin")("the lock, on a Mac", { timeout: 6
   let engine: Server;
   const sockets: Socket[] = [];
   let outside: ChildProcess;
+  /** Another program with a made-up login in its environment, as the engine and a worker have a real one. */
+  let decoy: ChildProcess;
+  const login = `made-up-${randomUUID()}`;
   const name = `istack-lock-${randomUUID()}`;
   const pnpmLocks = `/private/tmp/pnpm-store-operation-locks-${process.getuid?.()}`;
 
@@ -118,6 +142,10 @@ describe.runIf(process.platform === "darwin")("the lock, on a Mac", { timeout: 6
     await once(engine, "listening");
     port = (engine.address() as AddressInfo).port;
     outside = spawn("/bin/sleep", ["120"], { stdio: "ignore" });
+    // Not one of Apple's own, whose environment the kernel keeps to itself.
+    decoy = spawn(process.execPath, ["-e", "setInterval(() => {}, 1e6)"], {
+      ...{ stdio: "ignore", env: { MADE_UP_LOGIN: login } },
+    });
     places = {
       env: { HOME: home, PATH: process.env.PATH, ISTACK_ENGINE_PORT: String(port) },
       own: [join(dir, "clone"), join(dir, "a.tmp")],
@@ -128,6 +156,7 @@ describe.runIf(process.platform === "darwin")("the lock, on a Mac", { timeout: 6
   });
   afterAll(async () => {
     outside?.kill();
+    decoy?.kill();
     engine?.close();
     for (const socket of sockets) socket.close();
     for (const path of [dir, home, shared, join(pnpmLocks, name), join(pnpmLocks, `${name}-new`)]) {
@@ -167,6 +196,14 @@ describe.runIf(process.platform === "darwin")("the lock, on a Mac", { timeout: 6
     (...command: string[]): Try =>
     async (rules) =>
       ["ok", "yes"].includes((await behind(rules, ...command)) ?? "");
+  const lists = (path: string) => says("/bin/sh", "-c", 'ls "$0" >/dev/null && echo ok', path);
+  /** Finds the made-up login by asking the kernel, one way or the other. */
+  const environmentOf =
+    (which: string): Try =>
+    async (rules) => {
+      const found = await behind(rules, "/usr/bin/perl", "-e", OTHERS, which, String(decoy.pid));
+      return found?.includes(login) ?? false;
+    };
   const script = (text: string, ...args: string[]) =>
     says("/usr/bin/osascript", "-l", "JavaScript", "-e", text, ...args);
   // The value goes after a "...", which Apple's own chips pass on the stack, after eight arguments.
@@ -228,7 +265,7 @@ describe.runIf(process.platform === "darwin")("the lock, on a Mac", { timeout: 6
       "(deny mach-lookup",
       false,
       () =>
-        ["SecurityServer", "securityd.xpc", "pasteboard.1"].map((one) =>
+        ["SecurityServer", "securityd.xpc", "pasteboard.1", "sysmond"].map((one) =>
           service(`com.apple.${one}`),
         ),
     ],
@@ -247,6 +284,20 @@ describe.runIf(process.platform === "darwin")("the lock, on a Mac", { timeout: 6
     ["(allow signal", true, () => [says("/bin/sh", "-c", KILL)]],
     ["(deny process-info*", false, () => [script(LOOKS, String(outside.pid))]],
     ["(allow process-info*", true, () => [script(LOOKS, "0")]],
+    ["(deny sysctl-read", false, () => [environmentOf("49"), environmentOf("38")]],
+    [
+      "(deny process-exec* file-read* (literal",
+      false,
+      () => [
+        says("/bin/sh", "-c", "/bin/launchctl help 2>&1 | grep -qi usage && echo ok"),
+        says("/bin/sh", "-c", 'head -c 4 "$0" >/dev/null && echo ok', "/bin/launchctl"),
+      ],
+    ],
+    [
+      '(deny file-read* (subpath "/cores")',
+      false,
+      () => ["/cores", "/Library/Logs", "/private/var/log"].map(lists),
+    ],
   ];
   const isTheirs = (file: string) => !file.startsWith(pnpmLocks);
 
@@ -265,11 +316,40 @@ describe.runIf(process.platform === "darwin")("the lock, on a Mac", { timeout: 6
     expect(await all(without), "without it").toEqual(every(!may));
   });
 
+  it("finds a made-up login in another program with no lock, and none behind it", async () => {
+    const open = "(version 1)\n(allow default)";
+    const graded = gradeProfile({ dir: join(dir, "clone"), homes: [home] }, null);
+    for (const which of ["49", "38"]) {
+      expect(await environmentOf(which)(open)).toBe(true);
+      expect(await environmentOf(which)(profile)).toBe(false);
+      expect(await environmentOf(which)(graded)).toBe(false);
+    }
+  });
+
+  it("holds no other program's memory", async () => {
+    for (const one of ["mach-task-read", "mach-task-inspect"])
+      expect(await allows(one)(profile)).toBe(false);
+  });
+
   it("has no rule that isn't tried here", () => {
     const [version, start, ...rules] = profile.split("\n");
     expect([version, start]).toEqual(["(version 1)", "(allow default)"]);
     expect(rules.filter((line) => !RULES.some(([rule]) => line.startsWith(rule)))).toEqual([]);
     expect(rules).toHaveLength(RULES.length);
+  });
+
+  it("looks up this Mac's own name and asks for no other, when it may reach only this Mac", async () => {
+    const local = lockProfile({ ...places, local: true });
+    const LOOKUP = `require("node:dns").lookup("localhost", (no) => console.log(no ? "no" : "ok"))`;
+    const ASK = `IO::Socket::UNIX->new(Type => SOCK_STREAM, Peer => $ARGV[0]) or exit 1; print "ok";`;
+    const socket = says(
+      ...["/usr/bin/perl", "-MIO::Socket::UNIX", "-e", ASK, "/private/var/run/mDNSResponder"],
+    );
+    const ways = [socket, service("com.apple.dnssd.service")];
+    for (const way of ways) expect(await way(profile)).toBe(true);
+    for (const way of ways) expect(await way(local)).toBe(false);
+    expect(await says(process.execPath, "-e", LOOKUP)(local)).toBe(true);
+    expect(await connects(join(dir, "clone/own"))(local)).toBe(true);
   });
 
   it("lets the code plant no link in a folder that isn't its own", async () => {

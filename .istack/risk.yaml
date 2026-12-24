@@ -35,6 +35,9 @@ levels:
       - "engine/src/conductor/secrets.ts"    # the secret scan
       - "engine/src/conductor/skill-edit.ts" # changes the skill that proves a change
       - "engine/src/conductor/isolation.ts"  # deletes agents' copies
+      - "engine/src/conductor/evidence*.ts"  # reads untrusted evidence, keeps it and deletes it
+      - "engine/src/conductor/proof-brief.ts" # what an agent has to show
+      - "engine/src/conductor/proof-desk.ts" # runs an agent's app outside its own sandbox
       - "engine/src/review/**"   # the checking agents
       - "engine/src/work-skills.ts"          # the checking agents' rules
       - "ci/**"                  # judges every change

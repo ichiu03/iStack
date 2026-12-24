@@ -669,3 +669,5 @@ change 4.2; those stay as built until their replacement is in.
   cloud job was given a commit its clone can't have), and I had missed it as it isn't a required check. Fixed.
 - 2026-12-24: You had me take in seventeen decisions made in another chat. They became phase 10: eleven new pieces, and two that
   replace 3.7 and 8.1, so 74 in all. 10.1, 10.3 and 10.7 start now.
+- 2026-12-24: #152 is in (0.5, 6.1, 6.4): builders use their change in the real app, filmed, and the app gets no login. Proven on
+  this Mac and on GitHub's Linux and Mac machines.

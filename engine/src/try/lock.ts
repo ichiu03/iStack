@@ -2,9 +2,9 @@
 // that runs it goes through `sandbox-exec`. It may write only in its own folders (`own`), and read
 // nothing of the home folders, the shared temp folders or iStack's files but those and the node that
 // runs it. It can't reach the engine that is running, a socket another program listens on, the
-// keychain, the clipboard, the microphone or the camera, or have another program act for it. It is no
-// wall around the rest: the code can still use the network, and read programs and files kept outside
-// the home folder, and `lockWords` says so. Only a Mac has this lock.
+// keychain, the clipboard, the microphone or the camera, look into another program or its environment, or
+// have one act for it. It is no wall around the rest: the code can still use the network, and read
+// programs and files kept outside the home folder, and `lockWords` says so. Only a Mac has this lock.
 import { accessSync, constants, realpathSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
@@ -42,9 +42,9 @@ const homes = (env: NodeJS.ProcessEnv) => [env.HOME || homedir(), userInfo().hom
 /** iStack's own files, wherever the environment puts them, with what it keeps beside its tickets. */
 function engineFiles(env: NodeJS.ProcessEnv): string[] {
   const store = storePath(env);
-  const beside = ["mirrors", "work", "runs", "checks", "proofs", "cloud", "conversations"].map(
-    (name) => join(dirname(store), name),
-  );
+  const beside = [
+    ...["mirrors", "work", "runs", "checks", "proofs", "cloud", "conversations", "evidence"],
+  ].map((name) => join(dirname(store), name));
   const files = ["", "-wal", "-shm", "-journal"].map((end) => `${store}${end}`);
   return [settingsPath(env), ledgerPath(env), ...files, ...beside];
 }
@@ -90,17 +90,39 @@ export interface LockPlaces {
   /** More files it may only read. */
   read?: string[];
   /**
+   * Folders it may only read too, by their real paths, worked out before anything untrusted could change
+   * them: one that is a link by now opens nothing of where it leads.
+   */
+  fixed?: string[];
+  /**
    * An empty file of iStack's outside `own`, by which what runs behind this lock is told from every
    * other program (left.ts): this lock lets it write in that file and not in the folder it is in.
    */
   mark?: string;
+  /** It reaches only this Mac's own ports: not the network, nor what looks up addresses there. */
+  local?: boolean;
 }
 
-/** Services of the Mac's that would hand over the keychain or the clipboard. */
+/**
+ * What hands over other programs' environments, and with them any login they were given: the kernel's list
+ * of each one's words and environment (KERN_PROCARGS and KERN_PROCARGS2), launchd's account of the programs
+ * it started, and what is left of one that crashed. The kernel answers when either `process-info*` or
+ * `sysctl-read` allows it, so those two belong together: neither closes it alone.
+ */
+export const OTHERS_ENV = [
+  "(deny process-info*)",
+  "(allow process-info* (target same-sandbox))",
+  '(deny sysctl-read (sysctl-name-prefix "kern.procargs"))',
+  '(deny process-exec* file-read* (literal "/bin/launchctl"))',
+  '(deny file-read* (subpath "/cores") (subpath "/Library/Logs") (subpath "/private/var/log"))',
+];
+
+/** Services of the Mac's that would hand over the keychain, the clipboard or what other programs run. */
 const SERVICES = [
   "com.apple.SecurityServer",
   "com.apple.securityd.xpc",
   "com.apple.pasteboard.1",
+  "com.apple.sysmond",
 ].map((name) => `(global-name ${quote(name)})`);
 
 /**
@@ -116,29 +138,38 @@ const pnpmLocks = () => {
   ];
 };
 
+/** How a Mac looks up addresses: a socket and a service. What is asked goes out to the network. */
+const LOOKUP = '(literal "/private/var/run/mDNSResponder")';
+const LOCAL_ONLY = [
+  '(deny mach-lookup (global-name "com.apple.dnssd.service"))',
+  '(deny network-outbound (remote ip "*:*"))',
+  '(allow network-outbound (remote ip "localhost:*"))',
+];
+
 /**
  * The sandbox-exec profile; later rules win over earlier ones. The one socket allowed outside its own
- * folders is how a Mac looks up addresses.
+ * folders is how a Mac looks up addresses, and `local` shuts it: a name can carry data out.
  */
 export function lockProfile(places: LockPlaces): string {
-  const { env, own, read = [], mark } = places;
+  const { env, own, read = [], fixed = [], mark, local } = places;
   const port = enginePort(env);
   const kept = [...SHARED, ...homes(env), ...engineFiles(env)];
   const readable = [...programs(places), ...read];
-  const parents = [...new Set([...own, ...readable].map(real).flatMap(above))];
+  const parents = [...new Set([...[...own, ...readable].map(real), ...fixed].flatMap(above))];
   return [
     "(version 1)",
     "(allow default)",
     "(deny file-write*)",
     `(deny file-read* ${under(kept)})`,
     `(allow file-read-metadata ${each("literal", [...parents, ...homes(env)])})`,
-    `(allow file-read* ${under(readable)})`,
+    `(allow file-read* ${under(readable)}${fixed.map((path) => ` (subpath ${quote(path)})`).join("")})`,
     `(allow file-read* file-write* ${under(own)})`,
     `(allow file-write* ${each("literal", ["/dev/null", "/dev/zero", "/dev/dtracehelper"])})`,
     ...pnpmLocks(),
     mark ? `(allow file-write-data (literal ${quote(real(mark))}))` : "",
     "(deny network-outbound (remote unix-socket))",
-    `(allow network-outbound (literal "/private/var/run/mDNSResponder") ${under(own)})`,
+    `(allow network-outbound ${local ? "" : `${LOOKUP} `}${under(own)})`,
+    ...(local ? LOCAL_ONLY : []),
     // Any address: this Mac answers to more than "localhost", as ::ffff:127.0.0.1.
     port > 0 ? `(deny network-outbound (remote ip "*:${port}"))` : "",
     port > 0 ? `(deny network-bind (local ip "*:${port}"))` : "",
@@ -149,11 +180,10 @@ export function lockProfile(places: LockPlaces): string {
     "(deny hid-control)",
     "(deny lsopen)",
     "(deny appleevent-send)",
-    "(deny mach-priv-task-port)",
+    "(deny mach-priv-task-port mach-task-read mach-task-inspect)", // another program's memory
     "(deny signal)",
     "(allow signal (target same-sandbox))",
-    "(deny process-info*)",
-    "(allow process-info* (target same-sandbox))",
+    ...OTHERS_ENV,
   ]
     .filter(Boolean)
     .join("\n");

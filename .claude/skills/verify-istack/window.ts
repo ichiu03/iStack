@@ -12,6 +12,7 @@ import { IDS } from "../../../app/src/window/view.ts";
 import { misfits } from "../../../e2e/checks.ts";
 import { ROUTES } from "../../../engine/src/api.ts";
 import { engineOf, ROOT, type Run, readActions } from "./run-files.ts";
+import { electronFlags } from "./video.ts";
 
 /** How long a wait may last: a run's start and Alfred's answer take a few seconds each. */
 const WAIT_MS = 30_000;
@@ -50,16 +51,17 @@ export class PracticeWindow {
     this.#env = env;
   }
 
-  get #page(): Page {
+  get page(): Page {
     if (!this.#shown || this.#shown.isClosed()) throw new Error("the window is closed: use `open`");
     return this.#shown;
   }
   #file = (name: string) => join(this.run.temp, name);
-  #at = (target: string): Locator => this.#page.locator(selector(target));
+  #at = (target: string): Locator => this.page.locator(selector(target));
 
   async open(): Promise<string> {
     if (this.#shown && !this.#shown.isClosed()) throw new Error("the window is open already");
-    const args = [ROOT, "--disable-gpu", `--user-data-dir=${this.#file("window")}`];
+    const own = ["--disable-gpu", ...electronFlags(), `--user-data-dir=${this.#file("window")}`];
+    const args = [ROOT, ...own];
     this.#app = await electron.launch({ args, env: this.#env });
     const page = await this.#app.firstWindow();
     page.on("pageerror", (error) => this.errors.push(error.message));
@@ -74,6 +76,16 @@ export class PracticeWindow {
     await page.locator(selector("window")).waitFor({ timeout: WAIT_MS });
     await page.locator(selector("status")).waitFor({ state: "detached", timeout: WAIT_MS });
     return "open";
+  }
+
+  /** The middle of a target, as a part of the page's width and height; null when it isn't on show. */
+  async spot(target: string): Promise<{ x: number; y: number } | null> {
+    const at = this.#at(target).first();
+    await at.scrollIntoViewIfNeeded({ timeout: ACT_MS }).catch(() => {}); // the click says why
+    const box = await at.boundingBox({ timeout: ACT_MS }).catch(() => null);
+    if (!box) return null;
+    const { w, h } = await this.page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
+    return { x: (box.x + box.width / 2) / w, y: (box.y + box.height / 2) / h };
   }
 
   /** Quits as Cmd+Q does, with the engine still there. */
@@ -125,7 +137,7 @@ export class PracticeWindow {
     const end = Date.now() + ACT_MS;
     while (value !== undefined && (await read()) !== value) {
       if (Date.now() > end) throw new Error(`${name} is still ${await read()}, not ${value}`);
-      await this.#page.waitForTimeout(100);
+      await this.page.waitForTimeout(100);
     }
     return String(await read());
   }
@@ -140,8 +152,8 @@ export class PracticeWindow {
       )
     )
       throw new Error(`${name} is taken`);
-    await this.#page.screenshot({ path: file, scale: "css" });
-    const tree = await this.#page.locator("body").ariaSnapshot();
+    await this.page.screenshot({ path: file, scale: "css" });
+    const tree = await this.page.locator("body").ariaSnapshot();
     await writeFile(join(this.run.evidence, `${name}.aria.txt`), `${tree}\n`);
     return file;
   }
@@ -151,12 +163,12 @@ export class PracticeWindow {
       ({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0]?.setContentSize(w, h),
       [Number(width), Number(height)] as const,
     );
-    await this.#page.waitForTimeout(300);
-    return this.#page.evaluate(() => `the window is ${innerWidth} by ${innerHeight}`);
+    await this.page.waitForTimeout(300);
+    return this.page.evaluate(() => `the window is ${innerWidth} by ${innerHeight}`);
   }
 
   async #fits(): Promise<string> {
-    const { page, wide, outside } = await misfits(this.#page);
+    const { page, wide, outside } = await misfits(this.page);
     if (wide.length + outside.length === 0) return `everything fits at ${page.join(" by ")}`;
     throw new Error(`doesn't fit at ${page.join(" by ")}: ${[...wide, ...outside].join("; ")}`);
   }
@@ -180,7 +192,7 @@ export class PracticeWindow {
 
   /** What has the keyboard, and whether the user can see it. */
   #focus = (): Promise<string> =>
-    this.#page.evaluate(() => {
+    this.page.evaluate(() => {
       const on = document.activeElement as HTMLElement | null;
       const { testid, ticket, id, action, panel } = on?.dataset ?? {};
       const which = [testid ?? on?.tagName, ticket ?? id ?? action ?? panel].filter(Boolean);
@@ -200,7 +212,7 @@ export class PracticeWindow {
     },
     type: async (target = "", ...text) => {
       await this.#at(target).click({ timeout: ACT_MS });
-      await this.#page.keyboard.type(text.join(" "));
+      await this.page.keyboard.type(text.join(" "));
       return `typed ${text.join(" ").length} characters`;
     },
     long: async (target = "", length = "2000") => {
@@ -210,7 +222,7 @@ export class PracticeWindow {
       return `pasted ${length} characters`;
     },
     press: async (key = "") => {
-      await this.#page.keyboard.press(key);
+      await this.page.keyboard.press(key);
       return `pressed ${key}; the keyboard is on ${await this.#focus()}`;
     },
     see: (...words) => this.#see(...words),
