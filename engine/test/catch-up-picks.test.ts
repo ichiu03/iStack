@@ -153,8 +153,11 @@ describe("another try", () => {
 describe("one that stopped", () => {
   it.each([
     ["2 failed attempts, the last at high effort", /^Change what its ticket asks for/],
-    ["type docs, size L: too big: split it", /^Split it/],
-    ["type docs, no size: too big: split it", /^Give it a size label/],
+    [
+      "type docs, size L: too big: split it",
+      /^Take its size label off on GitHub, then try again\.$/,
+    ],
+    ["type docs, no size: too big: split it", /^Try again\.$/],
     ["type docs → no agent available", /^Switch an agent on/],
     [
       "the review of PR #7 was blocked: It waits for you, as not all of it is proven. C1 is",

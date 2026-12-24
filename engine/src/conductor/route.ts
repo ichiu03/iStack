@@ -116,9 +116,9 @@ function facts(rule: Rule, ticket: Labels): string {
   return used.join(", ") || "any ticket";
 }
 
-/** The budget for a size, from the table's own keys only: `size:constructor` finds nothing. */
-const budgetFor = (table: RoutingTable, size: string | null) =>
-  size && Object.hasOwn(table.budgets, size) ? table.budgets[size] : undefined;
+/** The budget for a size, from the table's own keys only: `size:constructor` finds nothing. None is an M. */
+const budgetFor = ({ budgets }: RoutingTable, size: string | null) =>
+  Object.hasOwn(budgets, size ?? "M") ? budgets[size ?? "M"] : undefined;
 
 const userDecision = (reason: string): Decision => ({
   state: "needs_user",

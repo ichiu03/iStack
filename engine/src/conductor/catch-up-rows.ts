@@ -4,6 +4,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { CatchUp, TicketKey, TicketState } from "../api.ts";
 import type { ReviewResult } from "../review/result.ts";
+import { SENT_BACK } from "./review-rows.ts";
 
 /** In migration 8. Tickets from before it get one move, to the state they are in. */
 export const CATCH_UP_TABLES = `CREATE TABLE moves (
@@ -123,7 +124,7 @@ export function catchUpStore(db: DatabaseSync): CatchUpStore {
   );
   // Not one that no longer counts: CI passed after all, or the user had the ticket start over.
   const sentBack = db.prepare(
-    `SELECT number, ended_at AS at, result FROM reviews WHERE repo = :repo AND verdict = 'fix'
+    `SELECT number, ended_at AS at, result FROM ${SENT_BACK} WHERE repo = :repo
       AND counted = 1 AND ended_at > :since AND ended_at <= :until ORDER BY ended_at`,
   );
   const last = db.prepare(

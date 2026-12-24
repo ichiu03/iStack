@@ -43,6 +43,7 @@ levels:
       - "engine/src/conductor/isolation.ts"  # deletes agents' copies
       - "engine/src/conductor/evidence*.ts"  # reads untrusted evidence, keeps it and deletes it
       - "engine/src/conductor/proof-brief.ts" # what an agent has to show
+      - "engine/src/conductor/wanted-proof.ts" # and what proof the user asked for
       - "engine/src/conductor/proof-desk.ts" # runs an agent's app outside its own sandbox
       - "engine/src/review/**"   # the checking agents
       - "engine/src/try/lock.ts" # the sandbox a pull request is tried in

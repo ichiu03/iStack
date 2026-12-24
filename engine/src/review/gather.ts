@@ -5,7 +5,10 @@
 import { forRepo, type Gh, labelValue } from "../gh.ts";
 import { withOutput } from "./ci-log.ts";
 import { copyPr } from "./clone.ts";
+import { withScreenshots } from "./facts.ts";
+import { saidUnder } from "./markdown.ts";
 import type { CiJob, CiResult, Criterion, ReviewInput, ReviewTicket } from "./port.ts";
+import { shownFacts } from "./shown-files.ts";
 
 /** The CI workflow, by path: a PR could add another workflow named "CI". */
 export const CI_WORKFLOW = "ci.yml";
@@ -87,8 +90,10 @@ export function reviewTicket({ body, ...facts }: TicketText): ReviewTicket {
     ...facts,
     goal: parts.get("Goal") ?? "",
     why: parts.get("Why") ?? "",
-    scope: parts.get("Scope") ?? "",
+    scope: parts.get("Scope") ?? parts.get("Limits") ?? "",
     decisions: parts.get("Decisions already made"),
+    known: saidUnder(body, "Already known") ?? undefined,
+    wanted: saidUnder(body, "Proof wanted") ?? undefined,
     criteria: parseCriteria(parts.get("Done criteria") ?? ""),
   };
 }
@@ -177,6 +182,8 @@ export interface GatherRequest {
   transcript: string | null;
   /** The ticket to judge by, with the body the user approved; else the issue the PR closes. */
   ticket?: TicketText;
+  /** The files kept of what the ticket's runs showed (keptFiles); left out when that isn't known. */
+  kept?: string[];
   /** The review's budget for a ticket of this size (null: no ticket, or no `size:` label). */
   budgetFor: (size: string | null) => ReviewInput["budget"];
   signal: AbortSignal;
@@ -205,6 +212,14 @@ export async function gatherInput(request: GatherRequest): Promise<ReviewInput> 
     env: request.env,
     both: true,
   });
+  const kept = ticket?.wanted ? request.kept : undefined;
+  const pictures = async () => {
+    const shots =
+      ci.runId === null ? null : await withScreenshots(gh, repo, ci.runId, (one) => one);
+    return shots && "files" in shots ? shots.files : [];
+  };
+  const shown =
+    kept && (await shownFacts(pr.body, kept, [copy.clone, copy.before ?? copy.clone], pictures));
   return {
     pr: {
       ...{ repo, number, title: pr.title, body: pr.body, baseRef: pr.baseRefName },
@@ -216,6 +231,7 @@ export async function gatherInput(request: GatherRequest): Promise<ReviewInput> 
       ci,
       testGuard,
       claims: proofClaims(pr.body),
+      ...(shown && { shown }),
     },
     transcript: request.transcript,
     rules: copy.rules,
