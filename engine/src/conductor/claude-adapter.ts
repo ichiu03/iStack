@@ -420,6 +420,8 @@ interface StartNote {
   earlier?: string[];
   /** Its ticket is a bug's, and the repo has what it takes to show one. */
   bug?: boolean;
+  /** The commit of the pstack it works by. */
+  pstack?: string;
 }
 
 const readNote = (log: string): Promise<StartNote> =>
@@ -453,7 +455,7 @@ export class ClaudeRun implements WorkerRun {
   protected result?: StreamEvent;
   protected exit?: { code: number | null; signal: string | null };
   #priceError = false;
-  #pstack?: Promise<string>;
+  #pstack?: Promise<{ from: string; isOther: boolean }>;
 
   constructor(context: WorkerContext) {
     this.context = context;
@@ -489,7 +491,7 @@ export class ClaudeRun implements WorkerRun {
     const app = unsafe ? "" : await getElectron(clone, env, this.install.signal);
     this.context.log(`pre-install: ${packages}${app}`);
     const playbooks = playbooksDir(attempt.log);
-    await placePlaybooks(playbooks, await this.pstack());
+    await placePlaybooks(playbooks, (await this.#pickPstack()).from);
     // Beside them, in the one folder it may read and never write, which goes with the run.
     const rough = await this.context.rough?.(join(playbooks, "rough"));
     const seen = { dir: clone.dir, log: attempt.log };
@@ -525,13 +527,21 @@ export class ClaudeRun implements WorkerRun {
     return [answersDir(attempt.log)];
   }
 
-  /** The folder of the pstack it works by, the same one for all of the run. */
-  protected pstack(): Promise<string> {
+  /** The folder of the pstack for this run; `began` is the commit of the one its conversation began with. */
+  protected async pstackFor(began?: string): Promise<string> {
+    return (await this.context.pstack?.(began)) ?? PSTACK;
+  }
+
+  /** The pstack it works by, the same for all of the run, and whether its conversation knows another. */
+  #pickPstack() {
     this.#pstack ??= (async () => {
-      const from = (await this.context.pstack?.()) ?? PSTACK;
+      const { resume, log } = this.context;
+      const began = resume && (await readNote(resume.log)).pstack;
+      const from = await this.pstackFor(began);
       const { version, commit } = await readVendored(from);
-      this.context.log(`works by pstack ${version} (${commit.slice(0, 8)})`);
-      return from;
+      log(`works by pstack ${version} (${commit.slice(0, 8)})`);
+      await this.#noteStart({ pstack: commit });
+      return { from, isOther: resume !== undefined && commit !== began };
     })();
     return this.#pstack;
   }
@@ -592,7 +602,8 @@ export class ClaudeRun implements WorkerRun {
     };
     const news = await this.#news(clone, seen, playbooks, proof);
     const brief = async (told?: News) => {
-      const start = told ? "" : await potetoMode(playbooks, await this.pstack()); // a conversation has it already
+      const { from, isOther } = await this.#pickPstack();
+      const start = told && !isOther ? "" : await potetoMode(playbooks, from); // a conversation has its own already
       const text = [`${start}${this.#brief(input, told)}`, ...(rough ? [rough] : [])].join("\n");
       await writeFile(attempt.log.replace(/\.log$/, ".brief.md"), text, { mode: 0o600 });
       return text;
@@ -654,7 +665,7 @@ export class ClaudeRun implements WorkerRun {
     log(`goes on with the conversation of attempt ${resume.attempt}`);
     const mine = then.pushed ?? then.base ?? "";
     return {
-      ...{ resume, dir: seen.dir, playbooks },
+      ...{ resume, dir: seen.dir, playbooks, otherPstack: (await this.#pickPstack()).isOther },
       steps: `${stepsAgain({ dir: playbooks, log: seen.log, base: clone.base })}\n${proofAgain(proof)}`,
       changed: await changedSince(clone, then.main ?? "", env),
       ...(attempt.fix_pr && { onPr: await changedSince(clone, mine, env, clone.base) }),

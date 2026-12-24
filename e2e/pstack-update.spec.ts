@@ -3,6 +3,7 @@
 
 import { readVendored } from "../engine/src/conductor/playbooks.ts";
 import type { TicketStore } from "../engine/src/conductor/store.ts";
+import { takeNewer } from "../test-support/pstack-world.ts";
 import { FITS, legible, misfits } from "./checks.ts";
 import { expect, IDS, LOOKS, type Shown, TICKETS, test } from "./window.ts";
 
@@ -57,6 +58,25 @@ for (const look of LOOKS) {
       await s.restart(); // it is in the engine's store, not only in this window
       await expect(s.cardIn("needs_yes", 21)).toBeVisible({ timeout: 40_000 });
       await expect(s.page.locator('[data-ticket="pstack-update"]')).toHaveCount(0);
+    });
+
+    test("an update iStack took by itself is in the report, with the way back", async ({
+      open,
+    }) => {
+      const s = await open({ look, issues: TICKETS, reviews: false });
+      await expect(s.cardIn("needs_yes", 21)).toBeVisible({ timeout: 40_000 });
+      await s.page.emulateMedia({ reducedMotion: "reduce" });
+      await takeNewer(s.file("conductor.db"), "Answer in one line.", NEW);
+      // Opened for the first time, it makes one by itself.
+      await s.openPanel(IDS.openReport, "What your agents work by");
+      await expect(s.page.getByText(NEW)).toBeVisible();
+      const back = s.page.getByRole("button", { name: "Go back to the pstack before this one" });
+      await back.scrollIntoViewIfNeeded();
+      await expect(back).toBeInViewport({ ratio: 0.99 });
+      await picture(s, "pstack-report");
+      await back.click();
+      await expect(back).toHaveCount(0);
+      await expect(s.page.getByText("Your agents don't use it any more.")).toBeVisible();
     });
   });
 }

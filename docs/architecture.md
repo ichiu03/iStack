@@ -1737,27 +1737,36 @@ pstack's text steers every agent, so a run works by the newest version, but neve
 - **When** (`Newest`): once a day, and as an engine starts. An hour later when GitHub couldn't be read or the day's money
   limit has no room. An engine on a store of its own (`ISTACK_DB`: a test's, a sample's) looks only where
   `ISTACK_PSTACK_URL` says.
-- **Getting it** (`copy.ts`): the newest commit of `cursor/plugins`, fetched to a bare copy in `~/.istack/pstack/`.
-  Only `harness/pstack/claude-code` counts, less what `vendor/pstack/` leaves out: nothing more happens while those files
-  are the ones in use. A run never gets anything from GitHub itself.
-- **Whether runs would work by it** (`wrongWith`, `loadWrong`), which asks no model: plain text files only, no
-  link, all the files iStack leads an agent to, the decision log's columns, and nothing Claude Code would run or load by
-  itself (hooks, servers, commands, also one in a skill's text; more in the manifest, or in the head of an agent's or
-  a skill's file, than a list of harmless keys). Then Claude Code is started on it up to the
-  list of what it loaded, with no login and an address that leads nowhere. One that fails is `broken`: never used, and the
-  user is told why.
-- **What changed** (`judge.ts`): a fresh agent with only Read, Glob and Grep gets git's diff against the version in use and both
-  versions. It is asked for anything that would have an agent send something out, read logins, run code from
-  elsewhere, get around a limit or a check, hide something or claim a yes. It runs on what a `checker` runs on, for at
-  most $5 and 20 minutes, counted in the day's limit. A check that never ended is done again a day later, not before. Characters nobody can see are found by iStack itself, whatever the agent says.
-- **Then:** a clean one is `taken`: the next run copies it (`pstackInUse`), and its log says which version it works by. One with
-  something odd is `waiting`: a card under "Needs you" with Use it and Keep the old one (`POST /pstack/answer`), and runs go on with
-  the one before. One the user left isn't asked about again; a later one is compared with the one in use.
-- Each is kept in `~/.istack/pstack/<git's id of it>/`, and is used only while every file still has the id it was checked with.
-  Otherwise, and until one is taken, runs work by `vendor/pstack/`. An iStack that ships another copy starts over.
-- Known gaps: the agent can miss something, and what it says is only its word: the run's sandbox and denials are what hold.
-  A run on GitHub's machines works by the copy iStack ships. Rough versions use the shipped prototype playbook. No real
-  model has judged an update yet.
+- **Getting it** (`fetch.ts`): the newest commit of `cursor/plugins`, in a repo of its own for each look, deleted after: one
+  git was stopped in would refuse the next. Only the list of files comes, then the files a run gets, and it stops at
+  32 MB. No login goes along, no redirect is followed. Only `harness/pstack/claude-code` counts, less what
+  `vendor/pstack/` leaves out: nothing more happens while those files are the ones in use. A run never gets anything from
+  GitHub itself.
+- **Whether runs would work by it** (`copy.ts`: `fileWrong`, `wrongWith`), which asks no model and comes before Claude Code sees it.
+  It may hold only what it holds today: `.claude-plugin/plugin.json`, three files at its root, `agents/*.md`,
+  `skills/**` and `docs/**`, in that very case and plain text, as Claude Code runs or loads files of other names by itself. All
+  the files iStack leads an agent to are there, the decision log's columns are the same, the manifests and the heads of
+  agents and skills say no more than a list of harmless keys, and no skill's text has a command Claude Code would
+  run as it loads the skill. Then Claude Code is started on it up to the list of what it loaded, with no login and an
+  address that leads nowhere (`loadWrong`). One that fails is `broken`: never used, and the user is told why.
+- **What changed** (`judge.ts`): a fresh agent with only Read, Glob and Grep gets all of git's diff against the version in use, in
+  what it is asked, so that it can't pass a part it never opened; and both versions to look things up in. The diff is made
+  of the files' own bytes: nothing in them says how git is to read them. The agent is asked for anything that would have an
+  agent send something out, read logins, run code from elsewhere, get around a limit or a check, hide something or
+  claim a yes. It runs on what a `checker` runs on, for at most $5 and 20 minutes, counted in the day's limit. A check that never
+  ended is done again a day later, not before.
+- **For the user whatever the agent says** (`doubts`): characters nobody can see, another licence, a lower number than the one in
+  use. And a change over 300,000 characters, which no agent is asked about.
+- **Then:** a clean one is `taken`: the next run copies it (`pstackInUse`), and its log says which version it works by. The next
+  "What you missed" says so in a line, with a button that goes back to the one before until there is a newer one.
+  One with something odd is `waiting`: a card under "Needs you" with Use it and Keep the old one (`POST /pstack/answer`), and
+  runs go on with the one before. One the user left isn't asked about again; a later one is compared with the one in use.
+  When pstack's makers go back to a version runs worked by before, so do runs, with nothing to read again.
+- **A conversation keeps the pstack it began with** (`StartNote.pstack`), while runs may work by it. Else its next run gets the
+  new router, and is told that pstack has changed.
+- Each is kept in `~/.istack/pstack/<git's id of it>/`, a month at least, and is used only while every file still has the id it
+  was checked with. Otherwise runs work by `vendor/pstack/`, as they do until one is taken, and the next look gets the same
+  one again. An iStack that ships another copy starts over.
 
 ## High risk: a plan first
 - A ticket is high risk by its `risk:high` label, or by what a pull request of it changed (`raisedRisk`,

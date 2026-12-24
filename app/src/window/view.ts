@@ -67,6 +67,8 @@ export type Intent =
   /** From the report: a page on GitHub, one of its own links. */
   | { do: "openLink"; link: string }
   | { do: "resumeReviews" }
+  /** From the report: agents work by the pstack before this one again. */
+  | { do: "pstackBack"; id: number }
   /** Every keystroke in the bar: the core keeps the text. */
   | { do: "type"; text: string }
   /** Sends the bar's text to Alfred, with what is ticked: a request, an answer, or a change to his drafts. */
@@ -665,6 +667,7 @@ export interface ReportGroup {
   id:
     | "waiting"
     | "planted"
+    | "pstack"
     | "merged"
     | "shipped"
     | "ready"
@@ -709,7 +712,7 @@ export interface ReportProof {
 }
 
 export interface ReportButton {
-  id: "ticket" | "pr" | "issue" | "resume" | "first" | "rough";
+  id: "ticket" | "pr" | "issue" | "resume" | "first" | "rough" | "back";
   /** Says which ticket or pull request, as it is read without its entry. */
   label: string;
   intent: Intent;

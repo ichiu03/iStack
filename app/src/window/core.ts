@@ -799,9 +799,8 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     reveal(byTestId(IDS.notice));
   }
 
-  /** The user has said whether to use it. */
-  function answerPstack(other: boolean): Promise<void> | undefined {
-    const said = pstackAnswer(state, other);
+  /** The user has said whether to use it, or that they want one in use no longer. */
+  function answerPstack(said: { id: number; use: boolean } | null): Promise<void> | undefined {
     if (!said) return;
     return bridge.answerPstack(said.id, said.use).then(
       () => {
@@ -824,7 +823,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     proof: () => readProof(true),
     sync,
     planted: seeMiss,
-    pstack: answerPstack,
+    pstack: (other) => answerPstack(pstackAnswer(state, other)),
     paused: resumeReviews,
     main: () => {},
     report: () => showPanel("report"),
@@ -923,6 +922,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     },
     openLink: ({ link }) => window.open(link), // main opens only what it knows the engine gave
     resumeReviews,
+    pstackBack: ({ id }) => answerPstack({ id, use: false }),
   };
 
   /** The user is at the window: what they look at or point at stays where it is (core-order.ts). */

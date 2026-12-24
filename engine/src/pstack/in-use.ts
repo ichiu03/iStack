@@ -18,26 +18,46 @@ export async function rowsIn(storeFile: string): Promise<Update[]> {
 
 const taken = (rows: Update[]) => rows.find(({ outcome }) => outcome === "taken");
 
-async function inUse(rows: Update[], home: string): Promise<string> {
-  const row = taken(rows);
-  if (!row) return PSTACK;
+/** The folder of one that was taken, while it is all there. */
+async function wholeOf(home: string, row: Update | undefined): Promise<string | null> {
+  if (!row) return null;
   const dir = folderOf(home, row.tree);
-  return (await isWhole(dir, row.manifest)) ? dir : PSTACK;
+  return (await isWhole(dir, row.manifest)) ? dir : null;
 }
 
-/** The folder of the pstack a run works by: the last one taken, if all of it is there, else the one iStack ships. */
-export const pstackInUse = async (storeFile: string): Promise<string> =>
-  inUse(await rowsIn(storeFile), pstackHome(storeFile));
+/** The one a conversation began with, by its commit, while runs may still work by it. */
+async function begun(rows: Update[], home: string, commit: string): Promise<string | null> {
+  if (commit === (await readVendored()).commit) return PSTACK;
+  const row = rows.find((one) => one.commit_id === commit && one.outcome === "taken");
+  return wholeOf(home, row);
+}
+
+/**
+ * The folder of the pstack a run works by: the last one taken, if all of it is there, else the one iStack ships.
+ * One that goes on with a conversation keeps the one that began with, the commit `began`, while it can.
+ */
+export async function pstackInUse(storeFile: string, began?: string): Promise<string> {
+  const [rows, home] = [await rowsIn(storeFile), pstackHome(storeFile)];
+  const same = began === undefined ? null : await begun(rows, home, began);
+  return same ?? (await wholeOf(home, taken(rows))) ?? PSTACK;
+}
+
+/** The one runs work by that isn't all there any more, to be got again. */
+export async function damaged(storeFile: string): Promise<Update | null> {
+  const row = taken(await rowsIn(storeFile));
+  return row && !(await wholeOf(pstackHome(storeFile), row)) ? row : null;
+}
 
 /** What the user is shown of it. */
 export async function pstackView(storeFile: string): Promise<PstackView> {
   const rows = await rowsIn(storeFile);
-  const dir = await inUse(rows, pstackHome(storeFile));
-  const { version, commit } = await readVendored(dir);
+  const dir = await wholeOf(pstackHome(storeFile), taken(rows));
+  const used = dir ? taken(rows) : undefined;
+  const { version, commit } = await readVendored(dir ?? PSTACK);
   const [last] = rows;
   const asks = last?.outcome === "waiting" || last?.outcome === "broken" ? last : null;
   return {
-    ...{ version, commit, changed: dir === PSTACK ? null : (taken(rows)?.changed ?? null) },
+    ...{ id: used?.id ?? null, version, commit, changed: used?.changed ?? null },
     waiting: asks && {
       ...{ id: asks.id, version: asks.version, usable: asks.outcome === "waiting" },
       ...{ changed: asks.changed, why: asks.why },

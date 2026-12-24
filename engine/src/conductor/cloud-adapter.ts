@@ -143,7 +143,7 @@ class CloudRun extends ClaudeRun {
   #jobKey?: string;
 
   /** The one iStack ships: GitHub's machine has that copy, from the default branch (cloud-job.ts). */
-  protected override async pstack(): Promise<string> {
+  protected override async pstackFor(): Promise<string> {
     return PSTACK;
   }
 

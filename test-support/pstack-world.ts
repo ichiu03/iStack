@@ -1,14 +1,16 @@
 // A newer pstack in tests (engine/src/pstack/): a pretend repo of Lauren Tan's in a temp folder, which starts
 // with the copy iStack ships, and an engine's look at it with a clock, a store and a judge of its own.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { RoleTerms } from "../engine/src/api.ts";
-import { PSTACK } from "../engine/src/conductor/playbooks.ts";
+import { PSTACK, readPlaybooks, readVendored } from "../engine/src/conductor/playbooks.ts";
 import type { RunnerDeps } from "../engine/src/conductor/run.ts";
 import { inStore } from "../engine/src/conductor/store.ts";
-import { pstackInUse, pstackView } from "../engine/src/pstack/in-use.ts";
+import { type Copy, keep } from "../engine/src/pstack/copy.ts";
+import { pstackHome, pstackInUse, pstackView } from "../engine/src/pstack/in-use.ts";
 import type { Judged, JudgeInput } from "../engine/src/pstack/judge.ts";
 import { Newest, type NewestDeps } from "../engine/src/pstack/newest.ts";
 import { REGISTRY } from "./worker-fake.ts";
@@ -34,6 +36,9 @@ export async function pstackWorld(over: Partial<NewestDeps> = {}) {
   await cp(PSTACK, join(repo, BUILD), { recursive: true });
   await rm(at("vendored.json"));
   git("init", "-q", "-b", "main");
+  // As GitHub does.
+  for (const what of ["allowFilter", "allowAnySHA1InWant"])
+    git("config", `uploadpack.${what}`, "true");
   const push = () => {
     git("add", "-A");
     git("commit", "-q", "-m", "x");
@@ -48,15 +53,20 @@ export async function pstackWorld(over: Partial<NewestDeps> = {}) {
     asked: [] as string[],
     /** What each check ran on. */
     terms: [] as RoleTerms[],
-    /** How often it was tried whether Claude Code loads one, and what came of it. */
+    /** What comes of trying whether Claude Code loads one. */
     loads: null as string | null,
+    /** More of the engine's environment. */
+    env: {} as NodeJS.ProcessEnv,
   };
   const storeFile = join(state, "conductor.db");
   const settingsFile = join(state, "settings");
   await writeFile(settingsFile, "");
   const deps = {
-    ...{ storeFile, settingsFile, registryFile: REGISTRY, env: process.env },
+    ...{ storeFile, settingsFile, registryFile: REGISTRY },
     now: () => world.now,
+    get env() {
+      return { ...process.env, ...world.env };
+    },
   } as unknown as RunnerDeps;
   const judges = async ({ diff, terms }: JudgeInput) => {
     world.asked.push(diff);
@@ -73,8 +83,27 @@ export async function pstackWorld(over: Partial<NewestDeps> = {}) {
   const engine = newest();
   return {
     ...{ dir, state, storeFile, settingsFile, world, newest, git },
+    /** Has the engine's git be a script, which gets the look's repo in $repo when it is to fetch: null for the real one. */
+    async fetches(by: string | null) {
+      const bin = join(dir, "bin");
+      await mkdir(bin, { recursive: true });
+      const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+      const script = `#!/bin/sh
+for one; do case "$one" in --git-dir=*) repo="\${one#--git-dir=}";; fetch) fetches=1;; esac; done
+[ -z "$fetches" ] || { ${by ?? ":"}
+}
+exec ${real} "$@"
+`;
+      await writeFile(join(bin, "git"), script, { mode: 0o755 });
+      world.env = by === null ? {} : { PATH: `${bin}:${process.env.PATH}` };
+    },
+    /** Upstream goes back to what it was that many commits ago, as a commit of its own. */
+    undo(commits = 1) {
+      git("read-tree", "-u", "--reset", `HEAD~${commits}`);
+      push();
+    },
     /** Changes files of upstream's pstack (null: takes one away), as a commit of its own. */
-    async change(files: Record<string, string | null | ((was: string) => string)>) {
+    async change(files: Record<string, string | Buffer | null | ((was: string) => string)>) {
       for (const [path, to] of Object.entries(files)) {
         await mkdir(dirname(at(path)), { recursive: true });
         if (to === null) await rm(at(path));
@@ -96,8 +125,8 @@ export async function pstackWorld(over: Partial<NewestDeps> = {}) {
       await engine.poll();
     },
     /** The folder a run would work by now, and its router. */
-    using: async () => {
-      const from = await pstackInUse(storeFile);
+    using: async (began?: string) => {
+      const from = await pstackInUse(storeFile, began);
       return { from, router: await readFile(join(from, ROUTER), "utf8") };
     },
     view: () => pstackView(storeFile),
@@ -109,4 +138,31 @@ export async function pstackWorld(over: Partial<NewestDeps> = {}) {
       return inStore(storeFile, (store) => store.spentSince(since, hard));
     },
   };
+}
+
+/** Has the engine at `storeFile` work by a newer pstack from here on, whose router ends in `line`; answers its commit. */
+export async function takeNewer(
+  storeFile: string,
+  line: string,
+  changed = "It adds a line",
+): Promise<string> {
+  const { files: ids, commit: shipped } = await readVendored();
+  const files: Copy["files"] = new Map();
+  for (const [path, was] of await readPlaybooks()) {
+    const text = path === ROUTER ? `${was}\n${line}\n` : was;
+    const args = ["hash-object", "--stdin"];
+    const blob = text === was ? ids[path] : execFileSync("git", args, { input: text }).toString();
+    files.set(path, { blob: blob?.trim() ?? "", text });
+  }
+  const [commit, tree] = ["c", "d"].map((what) =>
+    createHash("sha1").update(`${what}${line}`).digest("hex"),
+  ) as [string, string];
+  const kept = await keep(pstackHome(storeFile), { commit, tree, files });
+  const now = new Date().toISOString();
+  const row = { tree, commit_id: commit, ...kept, shipped, owner_pid: 1, owner_started: "then" };
+  inStore(storeFile, (store) => {
+    const id = store.startUpdate({ ...row, started_at: now }, 0);
+    store.endUpdate(id, { outcome: "taken", changed, usd: 0, ended_at: now });
+  });
+  return commit;
 }

@@ -25,8 +25,8 @@ export const PSTACK_TABLE = `CREATE TABLE IF NOT EXISTS pstack_updates (
 
 /**
  * `taken`: runs work by it. `waiting`: something in it is odd, so the user says. `broken`: runs couldn't work by it,
- * and the user hasn't read that yet. `left`: the user left it, or has read that it is broken. `unknown`: its check
- * never ended, so it is looked at again.
+ * and the user hasn't read that yet. `left`: the user left it, went back from it, or has read that it is broken.
+ * `unknown`: its check never ended, so it is looked at again.
  */
 export type UpdateOutcome = "taken" | "waiting" | "broken" | "left" | "unknown";
 
@@ -74,7 +74,9 @@ export interface UpdateStore {
   updates(shipped: string): Update[];
   /** Those that haven't ended. */
   openUpdates(): Update[];
-  /** The user's word on one that waits for it; false when none of that id does. */
+  /** The last one taken without the user's word after `since` (null: from the first) up to `until`. */
+  tookUpdate(since: string | null, until: string): Update | undefined;
+  /** The user's word on one that waits for it, or that they want no longer; false when none of that id is so. */
   answerUpdate(id: number, outcome: "taken" | "left"): boolean;
 }
 
@@ -92,9 +94,13 @@ export function updateStore(db: DatabaseSync): UpdateStore {
   );
   const all = db.prepare("SELECT * FROM pstack_updates WHERE shipped = :shipped ORDER BY id DESC");
   const open = db.prepare("SELECT * FROM pstack_updates WHERE ended_at IS NULL ORDER BY id");
+  const took = db.prepare(
+    `SELECT * FROM pstack_updates WHERE outcome = 'taken' AND why = '[]' AND ended_at > :since
+      AND ended_at <= :until ORDER BY id DESC LIMIT 1`,
+  );
   const answer = db.prepare(
     `UPDATE pstack_updates SET outcome = :outcome WHERE id = :id
-      AND (outcome = 'waiting' OR (outcome = 'broken' AND :outcome = 'left'))`,
+      AND (outcome = 'waiting' OR (outcome IN ('broken', 'taken') AND :outcome = 'left'))`,
   );
   const read = (row: unknown): Update => {
     const { why, ...rest } = row as Omit<Update, "why"> & { why: string };
@@ -107,6 +113,10 @@ export function updateStore(db: DatabaseSync): UpdateStore {
       Number(end.run({ id, ...how, changed, why: JSON.stringify(why) }).changes) === 1,
     updates: (shipped) => all.all({ shipped }).map(read),
     openUpdates: () => open.all().map(read),
+    tookUpdate: (since, until) => {
+      const row = took.get({ since: since ?? "", until });
+      return row && read(row);
+    },
     answerUpdate: (id, outcome) => Number(answer.run({ id, outcome }).changes) === 1,
   };
 }

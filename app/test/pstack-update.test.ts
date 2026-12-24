@@ -1,7 +1,7 @@
 // What the window says of a newer pstack that iStack didn't take by itself: a card under "Needs you" that opens
 // on why, and the user's choice, down to the engine's store.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { PstackView, PstackWaiting } from "../../engine/src/api.ts";
+import type { CatchUp, PstackView, PstackWaiting } from "../../engine/src/api.ts";
 import { inStore } from "../../engine/src/conductor/store.ts";
 import { startEngine } from "../../engine/src/server.ts";
 import { closeCore, coreWindow, idOf, wait } from "../../test-support/core-window.ts";
@@ -24,9 +24,15 @@ const ODD: PstackWaiting = {
 async function windowWith(waiting: PstackWaiting | null) {
   const core = await coreWindow(10);
   const { engine, press, view } = core;
-  const given = { waiting, said: [] as [number, boolean][], refuses: false };
+  const given = {
+    waiting,
+    used: null as number | null,
+    said: [] as [number, boolean][],
+    refuses: false,
+  };
   const now = (): PstackView => ({
-    ...{ version: "0.15.51", commit: "abc", changed: null, waiting: given.waiting },
+    ...{ id: given.used, version: "0.15.51", commit: "abc", changed: null },
+    waiting: given.waiting,
   });
   const board = engine.board.bind(engine);
   Object.assign(engine, {
@@ -35,12 +41,13 @@ async function windowWith(waiting: PstackWaiting | null) {
       if (given.refuses) throw new Error('Engine answered 500: {"error":"the disk is full"}');
       given.said.push([id, use]);
       given.waiting = null;
+      given.used = null;
       return now();
     },
   });
   await wait(1_500); // the board is read every second
   return {
-    ...{ given, press, view },
+    ...{ engine, given, press, view },
     cards: () => view().groups[0]?.cards.map(({ id }) => id),
     open: () => press({ do: "select", ticket: "pstack-update" }),
   };
@@ -97,6 +104,35 @@ it("one that can't be used leaves nothing to choose: the user only puts it away"
   await press({ do: "notice" });
   await wait(100);
   expect(given.said).toEqual([[3, false]]);
+});
+
+describe("a newer pstack that iStack took by itself", () => {
+  const REPORT = {
+    ...{ id: "r", reason: "requested", since: null, made_at: "2026-12-24T12:00:00Z", seen: false },
+    ...{ empty: false, summary: "pstack updated", waiting: [], merged: [], shipped: [], ready: [] },
+    ...{ stuck: [], sent_back: [], working: [], stale: null },
+    spent: { usd: 0, by: { plan: 0, money: 0, unknown: 0 }, today_usd: 0, daily_limit_usd: null },
+    pstack: { id: 4, version: "0.15.60", changed: "It adds a step", at: "2026-12-24T11:00:00Z" },
+  };
+
+  it("is in the report with the way back, which goes once the user took it", async () => {
+    const { engine, given, press, view } = await windowWith(null);
+    const answer = async () => ({ report: REPORT as unknown as CatchUp });
+    Object.assign(engine, { makeCatchUp: answer, seenCatchUp: answer });
+    given.used = 4;
+    await wait(1_500);
+    await press({ do: "panel", panel: "report" }, { do: "makeReport" });
+    await wait(100);
+    const entry = () => view().report.report?.groups.find(({ id }) => id === "pstack")?.entries[0];
+    expect(entry()).toMatchObject({ number: "pstack", title: "0.15.60", notes: [] });
+    expect(entry()?.why).toContain("What is new: It adds a step.");
+    const [back] = entry()?.buttons ?? [];
+    expect(back?.label).toBe("Go back to the pstack before this one");
+    if (back) await press(back.intent);
+    await wait(100);
+    expect(given.said).toEqual([[4, false]]);
+    expect(entry()).toMatchObject({ buttons: [], notes: ["Your agents don't use it any more."] });
+  });
 });
 
 it("shows no card while nothing waits", async () => {

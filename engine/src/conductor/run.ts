@@ -382,7 +382,7 @@ export class Runner {
           this.#withStore((s) => namedIn(s, attempt.repo, body)),
           dir,
         ),
-      pstack: () => pstackInUse(deps.storeFile),
+      pstack: (began) => pstackInUse(deps.storeFile, began),
       engineFiles: [
         deps.isolation.mirrorsDir,
         pstackHome(deps.storeFile),

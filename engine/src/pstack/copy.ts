@@ -1,22 +1,33 @@
-// A newer pstack than the one iStack ships: got from GitHub, the files a run needs picked out of it, and
-// what is wrong with them told without asking anyone. Kept in a folder of its own beside the ticket
-// store, in the form of vendor/pstack/, where runs copy it from (conductor/playbooks.ts).
+// A newer pstack than the one iStack ships: what is wrong with it, told without asking anyone, and what in it is
+// for the user to say. Kept in a folder of its own beside the ticket store, in the form of vendor/pstack/, where
+// runs copy it from (conductor/playbooks.ts). fetch.ts gets it.
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { DECISIONS_HEADER } from "../conductor/decision-log.ts";
-import { git, gitBytes, hardened, SAFE } from "../conductor/isolation.ts";
-import { readVendored, type Vendored } from "../conductor/playbooks.ts";
+import { readPlaybooks, readVendored, type Vendored } from "../conductor/playbooks.ts";
 
 export const PSTACK_URL = "https://github.com/cursor/plugins";
 /** pstack's Claude Code build in that repo. */
-const BUILD = "harness/pstack/claude-code";
+export const BUILD = "harness/pstack/claude-code";
 /** Not for a run: tools it can't run there, and pictures. As vendor/pstack/ leaves out. */
 const LEFT_OUT = /^(?:skills\/statechart|skills\/poteto-mode\/scripts|docs\/guide\/images)\//;
+export const isLeftOut = (path: string) => LEFT_OUT.test(path);
+
+const MANIFEST_FILE = ".claude-plugin/plugin.json";
+/** The same again, for other tools than Claude Code. */
+const OTHER_MANIFEST = "plugin.json";
+const MANIFESTS = [MANIFEST_FILE, OTHER_MANIFEST];
+/**
+ * All a version may hold, in this very case: the texts agents read, and what says what it is. Claude Code runs or
+ * loads files of other names by itself, from more places with each of its versions, and before anyone has read them.
+ */
+const MAY_HOLD =
+  /^(?:\.claude-plugin\/plugin\.json|LICENSE|README\.md|plugin\.json|agents\/\w[\w@-]*\.md|(?:skills|docs)(?:\/[\w@-][\w.@-]*)+)$/;
 
 /** What iStack itself leads an agent to, or loads: without one of these a run doesn't work. */
 const NEEDED = [
-  ...["LICENSE", ".claude-plugin/plugin.json", "docs/harness/claude-code.md"],
+  ...["LICENSE", MANIFEST_FILE, "docs/harness/claude-code.md"],
   ...["agents/poteto-agent.md", "agents/comment-sicko.md"],
   ...["poteto-mode", "figure-it-out", "no-comments", "show-me-your-work"].map(
     (name) => `skills/${name}/SKILL.md`,
@@ -45,19 +56,19 @@ const HEADS = new Map([
     ]),
   ],
 ]);
-/** A command in a skill's text that Claude Code runs as it loads the skill. */
-const COMMAND = /(?:^|\s)!`[^`\n]+`|^\s*```+!/m;
-/** Where a plugin keeps what Claude Code runs or loads by itself. */
-const RUNS =
-  /^(?:hooks|commands|monitors|bin|output-styles|themes)\/|(?:^|\/)(?:\.mcp|\.lsp|hooks|settings[\w.]*)\.json$/;
-const PLAIN_PATH = /^(?!.*(?:^|\/)\.\.?(?:\/|$))[\w.@/-]+$/;
+/** What a skill's text runs as Claude Code loads the skill starts so, by Claude Code's own two patterns. */
+const COMMAND = /(?:^|\s)!`|```!/;
 /** Characters nobody sees: a reader of the text wouldn't know that they are there. */
-const HIDDEN = /[\p{Cf}\p{Co}\p{Cn}]|(?![\t\n\r])\p{Cc}/u;
+const HIDDEN = /[\p{Cf}\p{Co}\p{Cn}\p{Zl}\p{Zp}]|(?![\t\n])\p{Cc}/u;
 
-/** What is wrong with a version itself, in words for the user: another look won't help. */
-export class Unfit extends Error {}
-
-const MOST = { files: 500, bytes: 4 * 1024 * 1024 };
+/** What is wrong with a version itself, in words for the user, and with which file: another look won't help. */
+export class Unfit extends Error {
+  readonly file: string;
+  constructor(why: string, file = "") {
+    super(why);
+    this.file = file;
+  }
+}
 
 /** One version of it, as read from GitHub. */
 export interface Copy {
@@ -67,81 +78,22 @@ export interface Copy {
   files: Map<string, { blob: string; text: string }>;
 }
 
-export interface Source {
-  /** iStack's folder for it: `~/.istack/pstack`. */
-  home: string;
-  url: string;
-  env: NodeJS.ProcessEnv;
-  signal: AbortSignal;
-}
-
-/** Runs git in iStack's own bare copy of the repo. */
-const inRepo = ({ home, env, signal }: Source, ...args: string[]) =>
-  git([...SAFE, "-C", join(home, "repo.git"), ...args], hardened(env), 120_000, signal);
-
-/** The newest commit of the repo, and its pstack; nothing of it is read yet. */
-export async function newest(source: Source): Promise<Pick<Copy, "commit" | "tree">> {
-  const { home, url, env, signal } = source;
-  await mkdir(home, { recursive: true, mode: 0o700 });
-  await git(
-    [...SAFE, "init", "-q", "--bare", join(home, "repo.git")],
-    hardened(env),
-    30_000,
-    signal,
-  );
-  await inRepo(
-    source,
-    "fetch",
-    "-q",
-    "--depth",
-    "1",
-    "--no-tags",
-    "--force",
-    url,
-    "HEAD:refs/newest",
-  );
-  const ids = await inRepo(source, "rev-parse", "refs/newest", `refs/newest:${BUILD}`);
-  const [commit = "", tree = ""] = ids.trim().split("\n");
-  return { commit, tree };
-}
-
-/** A file of the build as git lists it: its mode, kind, id, size and path. */
-const LISTED = /^(\d+) \w+ ([0-9a-f]+) +(\d+|-)\t(.+)$/s;
-
-/** The files a run needs, by path, each with its id; Unfit when one isn't a plain file, or there is too much. */
-function wantedOf(listed: string): Map<string, string> {
-  const wanted = new Map<string, string>();
-  let bytes = 0;
-  for (const line of listed.split("\0").filter(Boolean)) {
-    const [, mode = "", blob = "", size = "", path = ""] = LISTED.exec(line) ?? [];
-    if (LEFT_OUT.test(path)) continue;
-    if (!PLAIN_PATH.test(path)) throw new Unfit("a file in it has a name iStack doesn't take");
-    if (!mode.startsWith("100")) throw new Unfit(`${path} is a link, not a file`);
-    bytes += Number(size);
-    wanted.set(path, blob);
+/** What is wrong with a version's list of files; null for nothing. */
+export function fileWrong(paths: string[]): Unfit | null {
+  const cased = new Map<string, string>();
+  for (const path of paths) {
+    if (!MAY_HOLD.test(path))
+      return new Unfit("it brings a file iStack doesn't let in, as that could run by itself", path);
+    // A Mac's disk takes names that differ only in their case for one, so one file would hide another.
+    const parts = path.split("/");
+    for (const [i] of parts.entries()) {
+      const name = parts.slice(0, i + 1).join("/");
+      if ((cased.get(name.toLowerCase()) ?? name) !== name)
+        return new Unfit("two of its files have the same name on a Mac", path);
+      cased.set(name.toLowerCase(), name);
+    }
   }
-  if (wanted.size > MOST.files || bytes > MOST.bytes) throw new Unfit("it is too big to be read");
-  return wanted;
-}
-
-/** Reads that version, but for what a run doesn't need; Unfit when it isn't all plain text files. */
-export async function readCopy(source: Source, at: Pick<Copy, "commit" | "tree">): Promise<Copy> {
-  const { home, env, signal } = source;
-  const wanted = wantedOf(await inRepo(source, "ls-tree", "-r", "-z", "-l", at.tree));
-  const from = [...SAFE, "-C", join(home, "repo.git"), "cat-file", "--batch"];
-  const ids = [...wanted.values()].map((blob) => `${blob}\n`).join("");
-  // Each as "<id> blob <size>", a line's end, its bytes and another line's end, in the order asked.
-  let rest = await gitBytes(from, hardened(env), 60_000, ids, signal);
-  const files: Copy["files"] = new Map();
-  for (const [path, blob] of wanted) {
-    const start = rest.indexOf(10) + 1;
-    const end = start + Number(rest.toString("latin1", 0, start).trim().split(" ").at(-1));
-    const text = rest.toString("utf8", start, end);
-    if (!Buffer.from(text).equals(rest.subarray(start, end))) throw new Unfit(`${path} isn't text`);
-    files.set(path, { blob, text });
-    rest = rest.subarray(end + 1);
-  }
-  return { ...at, files };
+  return null;
 }
 
 /** Whether the head of a file says no more than `may`. One that isn't plainly a key a line is more, since YAML has other ways to say one. */
@@ -169,8 +121,8 @@ const asksMore = ({ files }: Copy): string | undefined =>
     }),
   );
 
-const version = (copy: Copy): string =>
-  JSON.parse(copy.files.get(".claude-plugin/plugin.json")?.text ?? "{}").version ?? "";
+const textIn = ({ files }: Pick<Copy, "files">, path: string) => files.get(path)?.text ?? "{}";
+const version = (copy: Copy): string => JSON.parse(textIn(copy, MANIFEST_FILE)).version ?? "";
 
 function manifestWrong(text: string): string | null {
   try {
@@ -189,22 +141,41 @@ export function wrongWith(copy: Copy): string | null {
   const { files } = copy;
   const missing = NEEDED.find((path) => !files.has(path));
   if (missing) return `${missing}, which iStack uses, isn't in it any more`;
-  if ([...files.keys()].some((path) => RUNS.test(path)))
-    return "it brings something Claude Code would run by itself, outside the agents' limits";
   if (files.get(LOG_TEMPLATE)?.text.split("\n")[0] !== DECISIONS_HEADER)
     return "its decision log has other columns than iStack reads";
   const more = asksMore(copy);
   if (more) return `one of its ${more}s asks for more than iStack lets it`;
-  return manifestWrong(files.get(".claude-plugin/plugin.json")?.text ?? "");
+  const manifests = MANIFESTS.filter((path) => files.has(path));
+  return manifests.map((path) => manifestWrong(textIn(copy, path))).find(Boolean) ?? null;
 }
 
-/** The files, new or changed since the pstack in `using`, that hold a character nobody sees. */
-export async function newlyHidden({ files }: Copy, using: string): Promise<string[]> {
-  const { files: old } = await readVendored(using);
-  const hides = [...files].filter(
-    ([path, { blob, text }]) => old[path] !== blob && HIDDEN.test(text),
+/** Whether one version's number is lower than another's. */
+function isLower(one: string, other: string): boolean {
+  const [a, b] = [one, other].map((text) => text.split(".").map(Number)) as [number[], number[]];
+  const at = a.findIndex((part, i) => part !== b[i]);
+  return at >= 0 && (a[at] ?? 0) < (b[at] ?? 0);
+}
+
+/** What a file says of the licence, if that is its to say. */
+const licenceOf = (file: string, text = "{}"): unknown =>
+  file === "LICENSE" ? text : MANIFESTS.includes(file) && JSON.parse(text).license;
+
+/** What in it is for the user to say, whatever a reader makes of it, and in which file: against the pstack in `using`. */
+export async function doubts(copy: Copy, using: string): Promise<{ file: string; why: string }[]> {
+  const old = new Map(await readPlaybooks(using));
+  const changed = [...copy.files].filter(([file, { text }]) => old.get(file) !== text);
+  const hides = changed.filter(([, { text }]) => HIDDEN.test(text));
+  const licensed = changed.filter(
+    ([file, { text }]) => licenceOf(file, text) !== licenceOf(file, old.get(file)),
   );
-  return hides.map(([path]) => path);
+  const { version: before } = await readVendored(using);
+  return [
+    ...hides.map(([file]) => ({ file, why: "It holds characters that nobody can see" })),
+    ...licensed.slice(0, 1).map(([file]) => ({ file, why: "Its licence isn't the one it had" })),
+    ...(isLower(version(copy), before)
+      ? [{ file: MANIFEST_FILE, why: "Its number is lower than that of the one in use" }]
+      : []),
+  ];
 }
 
 /** Whether it has the very files of the pstack in `using`: its repo changed elsewhere, or in what is left out. */
@@ -257,19 +228,4 @@ export async function isWhole(dir: string, manifest: string): Promise<boolean> {
   } catch {
     return false;
   }
-}
-
-/** What changed between two versions' folders, as git shows it. */
-export async function changes(source: Source, before: string, after: string): Promise<string> {
-  const { home, signal } = source;
-  const index = join(home, "index");
-  const env = hardened({ ...source.env, GIT_INDEX_FILE: index });
-  const treeOf = async (dir: string) => {
-    await rm(index, { force: true });
-    const at = [...SAFE, "-C", dir, `--git-dir=${join(home, "repo.git")}`, `--work-tree=${dir}`];
-    await git([...at, "add", "-A", "-f", "--", "."], env, 60_000, signal);
-    return (await git([...at, "write-tree"], env, 60_000, signal)).trim();
-  };
-  const [old, now] = [await treeOf(before), await treeOf(after)];
-  return inRepo(source, "diff", "--no-color", "--no-ext-diff", "--no-textconv", old, now);
 }

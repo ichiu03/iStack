@@ -13,30 +13,19 @@ import { ownerRuns, processStart, type Runner } from "../conductor/run.ts";
 import { inStore, type TicketStore } from "../conductor/store.ts";
 import { Watch } from "../conductor/watch.ts";
 import { roleTerms } from "../roles.ts";
-import {
-  type Copy,
-  changes,
-  folderOf,
-  isSame,
-  keep,
-  newest,
-  newlyHidden,
-  readCopy,
-  type Source,
-  Unfit,
-  wrongWith,
-} from "./copy.ts";
-import { pstackHome, pstackInUse, rowsIn } from "./in-use.ts";
-import { JUDGE_USD, type Judged, type JudgeInput, judge } from "./judge.ts";
+import { type Copy, doubts, folderOf, isSame, keep, Unfit, wrongWith } from "./copy.ts";
+import { changes, commitAt, readCopy, type Source } from "./fetch.ts";
+import { damaged, pstackHome, pstackInUse, rowsIn } from "./in-use.ts";
+import { JUDGE_USD, type Judged, type JudgeInput, judge, MOST_READ } from "./judge.ts";
 import { loadWrong } from "./load.ts";
-import type { NewUpdate } from "./rows.ts";
+import type { NewUpdate, Update, UpdateEnd } from "./rows.ts";
 
 const HOUR = 60 * 60_000;
 /** Between looks at GitHub, and after one that failed. */
 const EVERY = { look: 24 * HOUR, again: HOUR };
 const POLL_MS = 10 * 60_000;
-/** Said by iStack itself, whatever the agent makes of it. */
-const HIDES = "It holds characters that nobody can see";
+/** How long one that was taken is kept, for the conversations that began with it. */
+const KEPT_MS = 30 * 24 * HOUR;
 
 export interface NewestDeps {
   runner: Pick<Runner, "deps" | "owner">;
@@ -48,6 +37,11 @@ export interface NewestDeps {
   loads?: typeof loadWrong;
   judges?: (input: JudgeInput) => Promise<Judged>;
 }
+
+type Odd = Judged["odd"][number];
+type Ended = Omit<UpdateEnd, "ended_at">;
+
+const isTaken = ({ outcome }: Update) => outcome === "taken";
 
 const message = (error: unknown) => (error as Error).message;
 
@@ -93,56 +87,114 @@ export class Newest extends Watch<NewestDeps> {
     this.#said = what;
   }
 
-  /** One look at GitHub; false when it is to be done again before long. */
+  /** One look at GitHub, in a folder of its own; false when it is to be done again before long. */
   async #look(): Promise<boolean> {
-    const { env, storeFile } = this.deps.runner.deps;
-    const source = { home: this.#home, url: this.deps.url, env, signal: this.#abort.signal };
-    const at = await newest(source);
-    const { commit: shipped } = await readVendored();
-    const known = (await rowsIn(storeFile)).find(({ tree }) => tree === at.tree);
-    if (known && known.outcome !== "unknown") return true;
-    // Its check never ended, and each costs: again a day after that, however often the engine starts.
-    const ago = this.#now().getTime() - Date.parse(known?.started_at ?? "");
-    if (ago < EVERY.look) return false;
-    const { pid, started } = await this.deps.runner.owner();
-    const update: NewUpdate = {
-      ...{ tree: at.tree, commit_id: at.commit, version: "", manifest: "", shipped },
-      ...{ owner_pid: pid, owner_started: started, started_at: this.#now().toISOString() },
-    };
+    const dir = await mkdtemp(join(tmpdir(), "istack-pstack-"));
+    const { env } = this.deps.runner.deps;
+    const source = { dir, url: this.deps.url, env, signal: this.#abort.signal };
+    try {
+      await this.#mend(source);
+      return await this.#seek(source);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+
+  /** Gets the one in use again when it isn't all there any more; the very same files, or it stays unused. */
+  async #mend(source: Source): Promise<void> {
+    const row = await damaged(this.deps.runner.deps.storeFile);
+    if (!row) return;
+    try {
+      await keep(this.#home, await readCopy(source, await commitAt(source, row.commit_id)));
+      this.#say(`${row.version} wasn't all there any more, so iStack got it again`);
+    } catch (error) {
+      this.#say(`${row.version} isn't all there any more: ${message(error)}`);
+    }
+  }
+
+  /** Looks for a newer one, and does what is to be done about it. */
+  async #seek(source: Source): Promise<boolean> {
+    const at = await commitAt(source);
+    const rows = await rowsIn(this.deps.runner.deps.storeFile);
+    const known = rows.find(({ tree }) => tree === at.tree);
+    const todo = this.#todo(rows, known);
+    if (todo === "nothing" || todo === "later") return todo === "nothing";
+    const update = await this.#updateOf(at);
     try {
       const copy = await readCopy(source, at);
-      const using = await pstackInUse(storeFile);
-      return (await isSame(copy, using)) || (await this.#consider(source, copy, using, update));
+      const unfit = wrongWith(copy);
+      if (unfit) throw new Unfit(unfit);
+      if (todo === "check") return await this.#consider(source, copy, update);
+      return await this.#goBack({ ...copy, commit: known?.commit_id ?? at.commit }, update);
     } catch (error) {
       if (!(error instanceof Unfit)) throw error;
-      const id = this.#withStore((store) => store.startUpdate(update, 0));
-      this.#end(id, { outcome: "broken", why: [message(error)], usd: 0 });
+      this.#say(`${error.message}${error.file && `: ${JSON.stringify(error.file)}`}`);
+      this.#note(update, { outcome: "broken", why: [error.message] });
       return true;
     }
   }
 
-  /** Has a new one checked, and writes down what became of it; false when the day has no room for that. */
-  async #consider(source: Source, copy: Copy, using: string, update: NewUpdate): Promise<boolean> {
-    const unfit = wrongWith(copy);
-    if (unfit) throw new Unfit(unfit);
-    Object.assign(update, await keep(this.#home, copy));
-    const dir = await mkdtemp(join(tmpdir(), "istack-pstack-"));
-    try {
-      const [before, after] = [join(dir, "old"), join(dir, "new")];
-      await placePlaybooks(before, using);
-      await placePlaybooks(after, folderOf(this.#home, copy.tree));
-      const wrong = await this.#loads(after, dir);
-      if (wrong) throw new Unfit(wrong);
-      const diff = await changes(source, before, after);
-      const hidden = await newlyHidden(copy, using);
-      const id = await this.#claim(update);
-      if (id === null) return false;
-      await this.#judge(id, dir, diff, hidden);
-      await this.#tidy();
-      return true;
-    } finally {
-      await rm(dir, { recursive: true, force: true });
+  /** What there is to do about the newest one: `again` takes one that runs worked by before the one of now. */
+  #todo(rows: Update[], known: Update | undefined): "nothing" | "later" | "check" | "again" {
+    if (!known) return "check";
+    if (known.outcome === "unknown") {
+      // Its check never ended, and each costs: again a day after that, however often the engine starts.
+      const ago = this.#now().getTime() - Date.parse(known.started_at);
+      return ago < EVERY.look ? "later" : "check";
     }
+    return isTaken(known) && known !== rows.find(isTaken) ? "again" : "nothing";
+  }
+
+  async #updateOf({ tree, commit }: Pick<Copy, "tree" | "commit">): Promise<NewUpdate> {
+    const { commit: shipped } = await readVendored();
+    const { pid, started } = await this.deps.runner.owner();
+    return {
+      ...{ tree, commit_id: commit, version: "", manifest: "", shipped },
+      ...{ owner_pid: pid, owner_started: started, started_at: this.#now().toISOString() },
+    };
+  }
+
+  /** Writes down what became of one no agent was asked about. */
+  #note(update: NewUpdate, how: Omit<Ended, "usd">): void {
+    const id = this.#withStore((store) => store.startUpdate(update, 0));
+    this.#end(id, { ...how, usd: 0 });
+  }
+
+  /** Takes one that was taken before, as pstack's makers went back to it: it was read then. */
+  async #goBack(copy: Copy, update: NewUpdate): Promise<true> {
+    const kept = await keep(this.#home, copy);
+    const changed = "Its makers took back their last change";
+    this.#note({ ...update, commit_id: copy.commit, ...kept }, { outcome: "taken", changed });
+    return true;
+  }
+
+  /** Has a new one checked, and writes down what became of it; false when the day has no room for that. */
+  async #consider(source: Source, copy: Copy, update: NewUpdate): Promise<boolean> {
+    const using = await pstackInUse(this.deps.runner.deps.storeFile);
+    if (await isSame(copy, using)) return true;
+    Object.assign(update, await keep(this.#home, copy));
+    const dir = join(source.dir, "read");
+    const [before, after] = [join(dir, "old"), join(dir, "new")];
+    await placePlaybooks(before, using);
+    await placePlaybooks(after, folderOf(this.#home, copy.tree));
+    const wrong = await this.#loads(after, source.dir);
+    if (wrong) throw new Unfit(wrong);
+    const diff = await changes(source, before, after);
+    const odd = await doubts(copy, using);
+    if (diff.length > MOST_READ) {
+      const changed = "More than iStack can check at once";
+      const why = [
+        ...odd.map((one) => one.why),
+        "So much changed that no check can take it all in",
+      ];
+      this.#note(update, { outcome: "waiting", changed, why });
+      return true;
+    }
+    const id = await this.#claim(update);
+    if (id === null) return false;
+    await this.#judge(id, { dir, diff }, odd);
+    await this.#tidy();
+    return true;
   }
 
   #loads(after: string, dir: string): Promise<string | null> {
@@ -162,7 +214,8 @@ export class Newest extends Watch<NewestDeps> {
     );
   }
 
-  async #judge(id: number, dir: string, diff: string, hidden: string[]): Promise<void> {
+  /** Has an agent read it; `found` is what iStack itself found odd, whatever the agent says. */
+  async #judge(id: number, what: Pick<JudgeInput, "dir" | "diff">, found: Odd[]): Promise<void> {
     const { engineFiles, judges = judge } = this.deps;
     const started = (pid: number) => {
       processStart(pid)
@@ -172,11 +225,11 @@ export class Newest extends Watch<NewestDeps> {
     try {
       const { deps } = this.deps.runner;
       const by = { terms: await roleTerms("checker", deps), env: deps.env, engineFiles };
-      const ask = { dir, diff, ...by, signal: this.#abort.signal, started };
+      const ask = { ...what, ...by, signal: this.#abort.signal, started };
       const { changed, odd, usd } = await judges(ask);
-      const files = [...hidden, ...odd.map(({ file }) => file)];
-      if (files.length) this.#say(`something is odd in ${files.join(", ")}`);
-      const why = [...hidden.map(() => HIDES), ...odd.map((one) => one.why)];
+      const all = [...found, ...odd];
+      if (all.length) this.#say(`something is odd in ${all.map(({ file }) => file).join(", ")}`);
+      const why = [...new Set(all.map((one) => one.why))];
       this.#end(id, { outcome: why.length ? "waiting" : "taken", changed, why, usd });
     } catch (error) {
       this.#end(id, { outcome: "unknown", why: [message(error)], usd: null });
@@ -184,7 +237,7 @@ export class Newest extends Watch<NewestDeps> {
     }
   }
 
-  #end(id: number, how: Omit<Parameters<TicketStore["endUpdate"]>[1], "ended_at">): void {
+  #end(id: number, how: Ended): void {
     const ended_at = this.#now().toISOString();
     this.#withStore((store) => store.endUpdate(id, { ...how, ended_at }));
   }
@@ -198,12 +251,17 @@ export class Newest extends Watch<NewestDeps> {
     }
   }
 
-  /** Deletes the folders no run will copy from again; the one before the last may still be being copied. */
+  /**
+   * Deletes the folders no run will copy from again. The one before the last may still be being copied, or be gone
+   * back to, and a ticket may go on with a conversation that began with one of the last weeks'.
+   */
   async #tidy(): Promise<void> {
     const rows = await rowsIn(this.deps.runner.deps.storeFile);
+    const taken = rows.filter(isTaken);
+    const since = new Date(this.#now().getTime() - KEPT_MS).toISOString();
     const wanted = [
       ...rows.slice(0, 1),
-      ...rows.filter(({ outcome }) => outcome === "taken").slice(0, 2),
+      ...taken.filter(({ ended_at }, i) => i < 2 || (ended_at ?? "") > since),
     ];
     const trees = new Set(wanted.map(({ tree }) => tree));
     for (const name of await readdir(this.#home)) {

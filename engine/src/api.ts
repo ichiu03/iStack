@@ -88,12 +88,10 @@ export interface PlantedMiss {
   at: string;
 }
 
-/**
- * Whether the final check is now and then given a change that is wrong on purpose, to see if it is
- * caught. On unless a valid `off` is saved. It is never on GitHub, and nothing can merge it.
- */
 /** The pstack every run works by, and a newer one that waits for the user (pstack/newest.ts). */
 export interface PstackView {
+  /** The update it came by, for the user to go back from; null for the copy iStack ships. */
+  id: number | null;
   version: string;
   commit: string;
   /** What was new in it, in the words of the agent that read it; null for the copy iStack ships. */
@@ -112,6 +110,10 @@ export interface PstackWaiting {
   why: string[];
 }
 
+/**
+ * Whether the final check is now and then given a change that is wrong on purpose, to see if it is
+ * caught. On unless a valid `off` is saved. It is never on GitHub, and nothing can merge it.
+ */
 export interface PlantedSetting {
   planted: Voice;
   /** One for about this many changes checked: `planted_every` in the settings file. */
@@ -1348,6 +1350,15 @@ export interface CatchUpRough extends Pick<RoughWork, "id" | "kind" | "title" | 
   at: string;
 }
 
+/** A newer pstack that every run works by since, taken without the user's word (pstack/newest.ts). */
+export interface CatchUpPstack {
+  id: number;
+  version: string;
+  /** What the agent that read it said is new. */
+  changed: string;
+  at: string;
+}
+
 export interface CatchUp {
   id: string;
   reason: CatchUpReason;
@@ -1373,6 +1384,8 @@ export interface CatchUp {
   planted_missed?: PlantedMiss[];
   /** The rough versions and measurements that ended in the period, unheard of; left out for none. */
   rough?: CatchUpRough[];
+  /** The last one in the period; left out for none. */
+  pstack?: CatchUpPstack;
   spent: CatchUpSpent;
   auto_merge: AutoMergeSetting;
   /**
@@ -1675,7 +1688,8 @@ export interface RoughView {
  *   running is stopped at the engine's next look. POST plantedSeen {id}: PlantedSetting. The user has seen
  *   that miss; 404 for an unknown one
  * - GET pstack: PstackView. POST pstackAnswer {id, use}: PstackView. The user's word on the one that waits: with
- *   `use` runs work by it from the next one on, else it is left; 404 when that one doesn't wait, or can't be used
+ *   `use` runs work by it from the next one on, else it is left; 404 when that one doesn't wait, or can't be used.
+ *   Without it for the one in use, runs go back to the one before until there is a newer one
  * - GET roles: RolesSetting. PUT roles {role, model} or {role, effort}: RolesSetting, holding from that
  *   role's next run; 400 for a model with no price
  * - GET catchUp: CatchUpAnswer, the last report made, also after a restart, and whether it is
