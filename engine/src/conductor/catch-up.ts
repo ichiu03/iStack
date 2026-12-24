@@ -218,7 +218,7 @@ function saidBy({ words, input }: Reading, run: Attempt | undefined): string | n
   return quoted(said, input, { agent: run.agent, model: run.model, reason: "" });
 }
 
-const FAILED: readonly RunOutcome[] = ["failed", "killed", "orphaned", "unstarted"];
+const FAILED: readonly RunOutcome[] = ["failed", "killed", "orphaned", "unstarted", "outside"];
 
 /** The runs that ended in the period, oldest first, each with its ticket. */
 function ended({

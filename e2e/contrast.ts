@@ -130,7 +130,9 @@ export async function contrasts(page: Page): Promise<{ what: string; ratio: numb
       const what = `${element.tagName}.${element.getAttribute("class")} "${textContent?.slice(0, 40)}"`;
       all.push({ what, ratio: Number(measure(element, box).toFixed(2)) });
     }
-    const fields = [...document.querySelectorAll<Field>("input, textarea")];
+    // A checkbox has a value too ("on"), but no text.
+    const holdsText = "input:not([type=checkbox]), textarea";
+    const fields = [...document.querySelectorAll<Field>(holdsText)];
     return [...all, ...fields.flatMap(field)];
   }, behind.toString("base64"));
 }

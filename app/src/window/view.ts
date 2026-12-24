@@ -51,10 +51,12 @@ export type Intent =
   | { do: "resumeReviews" }
   /** Every keystroke in the bar: the core keeps the text. */
   | { do: "type"; text: string }
-  /** Sends the bar's text to Alfred: a request, an answer, or a change to his drafts. */
+  /** Sends the bar's text to Alfred, with what is ticked: a request, an answer, or a change to his drafts. */
   | { do: "send" }
   | { do: "dictate" }
   | { do: "answer"; choice: string }
+  /** Ticks one of his `ticks`, or takes its tick away: the core keeps them until `send`. */
+  | { do: "tick"; choice: string }
   | { do: "file" }
   | { do: "cancelAlfred" }
   /** The chip's x: what is typed next is no longer about the ticket it names. */
@@ -226,6 +228,8 @@ export interface AlfredView {
   messages: { id: string; from: "user" | "alfred"; text: string }[];
   /** Buttons for his question, his recommendation first; empty for an open one or in voice mode. */
   choices: string[];
+  /** In their place when all can be true: checkboxes, sent with the bar's words. Left out for none. */
+  ticks?: TickView[];
   drafts: DraftView[];
   error: string | null;
   canFile: boolean;
@@ -238,6 +242,15 @@ export interface AlfredView {
   canCancel: boolean;
   /** The tickets he filed or changed: their numbers in `status` are buttons to them. */
   filed?: number[];
+}
+
+export interface TickView {
+  choice: string;
+  on: boolean;
+  /** Marked as his recommendation; never ticked for the user. */
+  recommended: boolean;
+  /** Its answer is on its way. */
+  disabled: boolean;
 }
 
 export interface DraftView {
@@ -444,6 +457,8 @@ export const IDS = {
   /** In it, with `data-id`: a button to a ticket he filed. */
   filedTicket: "alfred-filed-ticket",
   answer: "alfred-choice",
+  /** A checkbox with `data-id`, its choice; Enter on it sends. Its label says if he recommends it. */
+  tick: "alfred-tick",
   draft: "alfred-draft",
   alfredError: "alfred-error",
   publicNote: "alfred-public",

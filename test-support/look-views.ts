@@ -472,6 +472,13 @@ export function lookViews(look: Look): Record<string, View> {
       messages: [asked, { id: "m2", from: "alfred", text: "Which search is slow?" }],
       choices: ["Search inside a list", "Search across lists"],
     }),
+    askingMany: alfred({
+      phase: "asking",
+      messages: [asked, { id: "m2", from: "alfred", text: "Where should search work?" }],
+      ticks: ["Inside a list", "Across lists", LONG].map((choice, i) => ({
+        ...{ choice, on: i === 0, recommended: i < 2, disabled: false },
+      })),
+    }),
     askingLines: alfred({
       phase: "asking",
       messages: [asked, { id: "m2", from: "alfred", text: LINES }],

@@ -358,10 +358,14 @@ export interface EvidencePage {
 
 /**
  * How a run ended: still `running`; `pr` (it asked for a PR, which the engine opened); `failed`
- * (it ended without one, or with an error); `killed` (past its hard time or dollar budget);
+ * (it ended without one, or with an error); `killed` (past its hard time or dollar budget, or its
+ * agent crashed);
  * `orphaned` (the engine stopped or restarted mid-run); `unstarted` (claude never ran: no
  * clone, no `claude`); `superseded` (a fix run whose PR was merged, closed or pushed to while it
- * ran, so nothing of it was pushed); `stopped` (by the user). Only `failed` and `killed` count toward `max_failed_attempts`.
+ * ran, so nothing of it was pushed); `stopped` (by the user); `ticket_problem` (it handed in why the
+ * ticket is wrong, unclear or impossible, in `reason`, so the ticket is with the user); `outside`
+ * (the network, GitHub or Claude's API ended it or kept its work from being handed in). Only `failed`,
+ * and `killed` with no new work saved, count toward `max_failed_attempts`.
  */
 export const RUN_OUTCOMES = [
   "running",
@@ -372,6 +376,8 @@ export const RUN_OUTCOMES = [
   "unstarted",
   "superseded",
   "stopped",
+  "ticket_problem",
+  "outside",
 ] as const;
 export type RunOutcome = (typeof RUN_OUTCOMES)[number];
 
@@ -380,12 +386,19 @@ export type RunOutcome = (typeof RUN_OUTCOMES)[number];
  * change the ticket. Runs from before they last put it through routing again don't count.
  */
 export interface LastTry {
-  /** `failed` and `killed` count as failed runs; `stopped` is the user's own stop. */
+  /** Which count as failed runs: see RUN_OUTCOMES. `stopped` is the user's own stop. */
   outcome: RunOutcome;
   /** Its failed runs so far. */
   failures: number;
-  /** One plain sentence; the log has the run's own words. */
+  /**
+   * In plain sentences, with what became of its work; the log has the run's own words. Those of a
+   * `ticket_problem` are here too: what is wrong with the ticket.
+   */
   why: string;
+  /** It left new work, which is saved for the next try; else left out. */
+  saved?: true;
+  /** Its `ticket_problem` was about the issue as it was: the issue has changed since; else left out. */
+  changed?: true;
   usd: number;
   /** The run's log file, as Attempt has it. */
   log: string;
@@ -557,6 +570,8 @@ export interface BoardRun extends Pick<RunView, "attempt" | "log_tail" | "review
   merge_wait: string | null;
   /** The attempt's model, in plain words. */
   model: string;
+  /** When its log last got a line, for one running: how long nothing was heard from it. */
+  last_word?: string;
   /**
    * CI's result on the PR's head, kept while automatic reviews are off; else null. A `ready`
    * ticket with no `review` is one nobody reviewed, and its CI may have failed.
@@ -791,8 +806,12 @@ export interface CatchUpAnswer {
 
 export interface AlfredMessage {
   from: "user" | "alfred";
+  /** The user's typed words; empty when an answer is ticks alone. */
   text: string;
   at: string;
+  /** On an answer to a `tick_all` question: its choices, in their order, by whether they were ticked. */
+  ticked?: string[];
+  unticked?: string[];
 }
 
 /** What Alfred asks: one question on a call, a checklist of them when the user types. */
@@ -801,11 +820,22 @@ export interface AlfredQuestion {
   id: string;
   text: string;
   /**
-   * Answers to offer as buttons, his recommendation first; empty for an open question and in voice
-   * mode. The user may always answer in their own words instead.
+   * Answers to offer, for `pick_one` with his recommendation first; empty for an open question and in
+   * voice mode. The user may always answer in their own words instead.
    */
   choices: string[];
+  /**
+   * `pick_one`: the choices exclude each other, and one is the answer. `tick_all`: all can be true, and
+   * the user ticks what applies. Left out in voice mode; missing reads as `pick_one`, as in a
+   * conversation saved before there were kinds.
+   */
+  kind?: AlfredKind;
+  /** For `tick_all`: the choices he recommends, which show as that and are never ticked beforehand. */
+  recommended?: string[];
 }
+
+export const ALFRED_KINDS = ["pick_one", "tick_all"] as const;
+export type AlfredKind = (typeof ALFRED_KINDS)[number];
 
 /** A ticket Alfred drafted, or the change he drafted to one that was sent back. */
 export interface AlfredDraft {
@@ -862,6 +892,7 @@ export interface AlfredState {
 
 /** POST alfredSend: a new request, or more about the current one. */
 export interface AlfredSend {
+  /** May be empty when something is `ticked`. */
   text: string;
   /**
    * The current request; left out to start one. Naming one that `failed` carries on with it: the
@@ -870,6 +901,8 @@ export interface AlfredSend {
   request?: string;
   /** The question it answers, if it answers one. */
   question?: string;
+  /** The choices ticked, for a `tick_all` question; empty when the user only typed. */
+  ticked?: string[];
 }
 
 /** POST alfredRevise: what to change in a ticket the user sent back; starts a request. */
