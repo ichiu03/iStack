@@ -5,11 +5,15 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { PLAN_FILE } from "./plan-file.ts";
+import { TASTE_FILE } from "./taste-file.ts";
 
 /** What the one-owner world's claude does in a call. */
 export type Act =
   /** Commits a page and asks for its PR. */
   | "pr"
+  /** The same, and leaves a question of taste with its answer and two others. */
+  | "asks"
   /** Ends without a PR, having said `spent` tokens' worth. */
   | "nothing"
   /** Ends as cut short by the plan's usage limit, before a word. */
@@ -21,6 +25,12 @@ export type Act =
   | "looks"
   /** Says that the ticket is wrong. */
   | "problem"
+  /** Hands in a plan; commits and asks for a PR all the same; or never ends after it. */
+  | "plans"
+  | "plans-and-commits"
+  | "plans-and-hangs"
+  /** Hands in a plan that holds what looks like a key. */
+  | "plans-a-secret"
   /** Dies of a signal before a word. */
   | "crashes"
   /** Never ends. */
@@ -44,7 +54,12 @@ function handIn(act: Act, call: number) {
   if (act === "looks") {
     writeFileSync(join(box, "last-look.md"), "Both took the page for generated. It is not.\n");
   }
-  if (act !== "pr" && act !== "looks") return;
+  if (act.startsWith("plans")) {
+    const key = act === "plans-a-secret" ? `AKIA${"Q7".repeat(8)}` : "";
+    writeFileSync(join(box, "plan.md"), PLAN_FILE + key);
+  }
+  if (act === "asks") writeFileSync(join(box, "taste.json"), TASTE_FILE);
+  if (!["pr", "asks", "looks", "plans-and-commits"].includes(act)) return;
   writeFileSync(`page-${call}.md`, "The page.\n");
   const who = ["-c", "user.name=f", "-c", "user.email=f@example.com"];
   execFileSync("git", ["add", "."]);
@@ -57,7 +72,10 @@ function handIn(act: Act, call: number) {
 const failures = (before: string): Partial<Record<Act, object>> => ({
   refuses: { said: `can't go on with: ${before}\n` },
   "too-long": { result: `Prompt is too long: ${before}`, terminal_reason: "error" },
-  limit: { terminal_reason: "api_error", api_error_status: 429, result: "limit reached" },
+  limit: {
+    ...{ terminal_reason: "api_error", api_error_status: 429, result: "limit reached" },
+    total_cost_usd: 0, // as Claude Code says it: a run whose cost isn't known counts as all of it
+  },
 });
 
 function run() {
@@ -101,11 +119,11 @@ function run() {
   const now = new Date().toISOString();
   keep({ type: "assistant", timestamp: now, sessionId: session, message: text(MARKER) });
   emit({ type: "assistant", message: text(`working, call ${calls + 1}`) });
-  if (act === "hangs") {
+  if (act !== "hangs") handIn(act, calls + 1);
+  if (act.endsWith("hangs")) {
     setInterval(() => {}, 1000);
     return;
   }
-  handIn(act, calls + 1);
   result();
 }
 
