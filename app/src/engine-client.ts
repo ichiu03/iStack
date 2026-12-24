@@ -9,6 +9,7 @@ import {
   type CallsView,
   type CatchUpAnswer,
   type CatchUpReason,
+  type DailyLimitSetting,
   ENGINE_NAME,
   type EvidencePage,
   type Health,
@@ -189,6 +190,9 @@ export const getAutoMerge = (url: string) => call<AutoMergeSetting>(url, ROUTES.
 
 export const putAutoMerge = (url: string, auto_merge: Voice) =>
   call<AutoMergeSetting>(url, ROUTES.autoMerge, { auto_merge });
+
+export const putDailyLimit = (url: string, daily_limit: Voice) =>
+  call<DailyLimitSetting>(url, ROUTES.dailyLimit, { daily_limit });
 
 /** The last catch-up report made. */
 export const getCatchUp = (url: string) => call<CatchUpAnswer>(url, ROUTES.catchUp);

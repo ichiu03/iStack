@@ -46,6 +46,25 @@ export interface AutoMergeSetting {
 }
 
 /**
+ * What a run's dollars are, all counted at API prices: usage of the user's Claude plan, real charges,
+ * some of each, or not known (`cost_kind` in `.istack/agents.yaml`).
+ */
+export type CostKind = "plan" | "charge" | "mixed" | "unknown";
+
+/** The daily money limit, which new runs, reviews and Alfred wait at. On unless a valid `off` is saved. */
+export interface DailyLimitSetting {
+  daily_limit: Voice;
+  /** `daily_cap_usd` in `.istack/agents.yaml`, whether the limit is on or off. */
+  limit_usd: number;
+  /** Dollars spent since local midnight. */
+  today_usd: number;
+  /** Dollars set aside for work going on, which count toward the limit until it ends. */
+  held_usd: number;
+  /** What the engine's agents' dollars are. */
+  cost: CostKind;
+}
+
+/**
  * The names agents go by in the window, the user's to edit: each run and each review is given one at
  * random as it starts. For people only: never in a prompt, a branch, a commit, on GitHub or in the
  * ledger. Alfred keeps his own.
@@ -491,8 +510,9 @@ export const UNDO_MS = 6_000;
 /**
  * An approval that starts the work (conductorApprove's `start`), until its run starts. `undo`: it
  * starts after `at` unless un-approved; `starting`: any moment now. The rest wait and start by
- * themselves: `slot` for a run to end, `daily_limit` for tomorrow, `retrying` after something
- * failed, such as reaching GitHub, `ticket` for the tickets its issue says it waits for to merge.
+ * themselves: `slot` for a run to end, `daily_limit` for room in the daily money limit, tomorrow at
+ * the latest, `retrying` after something failed, such as reaching GitHub, `ticket` for the tickets its
+ * issue says it waits for to merge.
  */
 export interface StartView {
   state: "undo" | "starting" | "slot" | "daily_limit" | "retrying" | "ticket";
@@ -627,6 +647,8 @@ export interface Board {
   /** The agents and models a ticket may be reassigned to, each with its model in plain words. */
   choices: (AgentChoice & { name: string })[];
   reviews: ReviewsState;
+  /** As GET dailyLimit; left out while it can't be read. */
+  daily_limit?: DailyLimitSetting;
 }
 
 export const SHIPPED_SHOWN = 50;
@@ -722,7 +744,8 @@ export interface CatchUp {
   failed: CatchUpStopped[];
   waiting: CatchUpWaiting[];
   working: CatchUpWorking[];
-  /** Dollars (API list-price equivalent) of runs and reviews: in the period, and today. */
+  /** Dollars (API list-price equivalent) of runs and reviews: in the period, and today. The limit is
+   * null while the user has it off, and when it can't be read. */
   spent: { usd: number; today_usd: number; daily_limit_usd: number | null };
   auto_merge: AutoMergeSetting;
   /**
@@ -918,6 +941,9 @@ export interface CallAnswer {
  * - GET look: LookSetting. PUT look {look}: LookSetting
  * - GET autoMerge: AutoMergeSetting. PUT autoMerge {auto_merge: "on" | "off"}: AutoMergeSetting. Once
  *   turning it off has answered, no merge starts; one already with GitHub still ends
+ * - GET dailyLimit: DailyLimitSetting. PUT dailyLimit {daily_limit: "on" | "off"}: DailyLimitSetting.
+ *   Off, what today has cost holds nothing up; each ticket's own budget still does. What waits at the
+ *   limit starts by itself once it is off
  * - GET catchUp: CatchUpAnswer, the last report made, also after a restart. POST catchUp {reason?}:
  *   CatchUpAnswer. Makes one, `requested` unless `session_end`, which waits less long for GitHub.
  *   As a session ends, one the user hasn't seen stays, and is answered, if nothing happened since.
@@ -957,8 +983,8 @@ export interface CallAnswer {
  *     again, its failures forgotten. `undo: true` undoes a Send back instead: straight back to
  *     `awaiting_approval`, its route and failures as they were; 409 when the user didn't send it back
  *   - POST conductorDispatch {repo, number}: starts a worker on an `approved` ticket, answering
- *     its Attempt once the run has started. 409 when the agent is at its concurrency, the day's
- *     spend has reached `daily_cap_usd`, or the ticket no longer fits its route (issue not open,
+ *     its Attempt once the run has started. 409 when the agent is at its concurrency, what the run
+ *     may cost doesn't fit in the daily limit, or the ticket no longer fits its route (issue not open,
  *     agent off, labels changed, no budget), which also sends it back to `awaiting_approval`
  *     with the reason, or to `in_review` when the PR it was to fix merged or got new commits; also
  *     when it waits for tickets that haven't merged, and then it starts by itself once they have,
@@ -1005,6 +1031,7 @@ export const ROUTES = {
   agents: "/settings/agents",
   look: "/settings/look",
   autoMerge: "/settings/auto-merge",
+  dailyLimit: "/settings/daily-limit",
   catchUp: "/catch-up",
   catchUpSeen: "/catch-up/seen",
   names: "/settings/names",

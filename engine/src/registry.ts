@@ -4,7 +4,7 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { type AgentSwitch, EFFORTS } from "./api.ts";
+import { type AgentSwitch, type CostKind, EFFORTS } from "./api.ts";
 import { badYamlLine, uncomment, type YamlLine, yamlLines } from "./lines.ts";
 
 const FILE = ".istack/agents.yaml";
@@ -163,6 +163,23 @@ function parseProfiles(lines: YamlLine[]): Pick<RoutingTable, "strengths" | "fal
   };
 }
 
+const COSTS: Record<string, CostKind> = { plan_share: "plan", charge: "charge" };
+
+/** What the dollars of `agents` are, by each one's `cost_kind:`: unknown unless every one says. */
+export function parseCostKind(text: string, agents: readonly string[]): CostKind {
+  const fields = agentFields(section(yamlLines(text), "agents"));
+  const kinds = new Set(
+    agents.map((agent) => COSTS[fields.get(agent)?.get("cost_kind") ?? ""] ?? "unknown"),
+  );
+  const [first = "unknown"] = kinds;
+  if (kinds.has("unknown")) return "unknown";
+  return kinds.size === 1 ? first : "mixed";
+}
+
+export async function readCostKind(file: string, agents: readonly string[]): Promise<CostKind> {
+  return parseCostKind(await readFile(file, "utf8"), agents);
+}
+
 function parseBudgets(lines: YamlLine[]): RoutingTable["budgets"] {
   const budgets: RoutingTable["budgets"] = {};
   for (const line of lines) {
@@ -239,7 +256,7 @@ export async function readRoutingTable(file: string): Promise<RoutingTable> {
 export interface RunLimits {
   /** A run is stopped at its soft minutes and dollars times this. */
   hard_multiplier: number;
-  /** No new run starts once the day's spend reaches this (API list-price dollars). */
+  /** What a day may cost while the user has the daily limit on (API list-price dollars). */
   daily_cap_usd: number;
   /** Failed attempts after which a ticket goes back to the user. */
   max_failed_attempts: number;
