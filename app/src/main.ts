@@ -105,6 +105,8 @@ handle("auto-merge:set", async (on: Voice) =>
   keepAutoMerge(await engine.putAutoMerge(await url(), on)),
 );
 
+handle("daily-limit:set", async (on: Voice) => engine.putDailyLimit(await url(), on));
+
 /** The last report of what the user missed that the window was given: its pull requests may open. */
 let report: CatchUp | null = null;
 const keepReport = (answer: CatchUpAnswer) => {

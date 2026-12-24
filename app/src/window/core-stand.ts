@@ -134,7 +134,7 @@ const seconds = (n: number) => `${n} second${n === 1 ? "" : "s"}`;
 
 const HELD: Record<Exclude<StartView["state"], "undo" | "starting">, string> = {
   slot: "Waiting for a free slot",
-  daily_limit: "Waiting for tomorrow",
+  daily_limit: "At the daily limit",
   retrying: "Trying again",
   ticket: "Waiting for a ticket",
 };

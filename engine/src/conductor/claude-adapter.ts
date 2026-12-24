@@ -544,26 +544,31 @@ class ClaudeRun implements WorkerRun {
     if (found) this.#context.log(`killed ${found} process(es) it left running`);
   }
 
-  /** An error it reported, else a non-zero exit; and what it was denied. */
+  /** An error it reported, else a non-zero exit; what it was denied; and what it says it cost. */
   outcome(): WorkerOutcome {
-    const denied = deniedActions(this.#result, this.#denials);
     const result = this.#result;
+    const denied = deniedActions(result, this.#denials);
+    const said = { denied, usd: result?.total_cost_usd };
     const cutOff = apiFailure(result);
-    if (cutOff) return { failure: `cut short by ${cutOff}`, cause: "outside", denied };
+    if (cutOff) return { failure: `cut short by ${cutOff}`, cause: "outside", ...said };
     if (result?.is_error && result.subtype === "error_max_budget_usd") {
-      return { failure: "past its dollar budget, by Claude Code's count", cause: "budget", denied };
+      return {
+        failure: "past its dollar budget, by Claude Code's count",
+        cause: "budget",
+        ...said,
+      };
     }
     if (result?.is_error) {
-      return { failure: `the run ended in an error (${result.subtype})`, denied };
+      return { failure: `the run ended in an error (${result.subtype})`, ...said };
     }
     const exit = this.#exit;
     if (exit?.signal && !result && !this.#tree) {
-      return { failure: `claude crashed (${exit.signal})`, cause: "crash", denied };
+      return { failure: `claude crashed (${exit.signal})`, cause: "crash", ...said };
     }
     if (exit && exit.code !== 0) {
-      return { failure: `claude exited with ${exit.code ?? exit.signal}`, denied };
+      return { failure: `claude exited with ${exit.code ?? exit.signal}`, ...said };
     }
-    return { denied };
+    return said;
   }
 
   /** What it wrote in its outbox (saidFiles); a file that can't be read says why in its place. */

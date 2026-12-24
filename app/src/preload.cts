@@ -17,6 +17,7 @@ const bridge: IstackBridge = {
   setNames: (names) => invoke("names:set", names),
   getAutoMerge: () => invoke("auto-merge:get"),
   setAutoMerge: (on) => invoke("auto-merge:set", on),
+  setDailyLimit: (on) => invoke("daily-limit:set", on),
   catchUp: () => invoke("catch-up:get"),
   makeCatchUp: () => invoke("catch-up:make"),
   seenCatchUp: (id) => invoke("catch-up:seen", id),

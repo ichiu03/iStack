@@ -623,6 +623,9 @@ even a line nothing reads now, like the `effort=` an older version saved.
   midnight; the engine refuses to write anything else (400).
 - `auto_merge=on|off`: whether the engine merges by itself. Only a valid `on` turns it on; the
   engine refuses to write anything else (400).
+- `daily_limit=on|off`: whether the daily money limit holds up new work ("The daily money limit"
+  under Conductor). Only a valid `off` lifts it: missing, other values and a file that can't be read
+  mean on. The engine refuses to write anything else (400).
 - `names=Bob,Ricky,…`: the names agents are given (Name tags), parted by commas. Missing or empty
   reads as the starting names. A hand-edited line is read leniently: what isn't a name is dropped.
 - `agent.<name>=on|off`: the user's switch for a registry agent (`<name>` is its key in
@@ -828,7 +831,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
   | `awaiting_approval` | `approved` | the user approves; reassigning agent or effort keeps the state (3) |
   | `awaiting_approval` | `needs_user` | the user sends it back, or a route pass after its labels changed finds it too big or with no agent (3) |
   | `awaiting_approval` | `new` | withdrawn: its issue closed, lost its label or is gone (2) |
-  | `approved` | `running` | a run starts, once every ticket it waits for has merged, within concurrency and the daily cap (4) |
+  | `approved` | `running` | a run starts, once every ticket it waits for has merged, within concurrency and the daily money limit (4) |
   | `approved` | `awaiting_approval` | the user un-approves it (3), or rerouted before it starts, e.g. its agent was switched off (4) |
   | `running` | `in_review` | the run's branch has a PR, however it ended (4) |
   | `in_review` | `awaiting_approval` | a `fix` verdict: a run on the same PR, one effort step up |
@@ -875,20 +878,41 @@ even a line nothing reads now, like the `effort=` an older version saved.
   the worker gets, compared inside the transaction), its issue isn't open, its
   route has no agent, the agent can't take work, its labels changed since routing, or its size
   has no budget, it goes back to `awaiting_approval` with "not started: <why>" on its reason
-  (409). One that waits for other tickets is held or goes to the user (below). Concurrency (`concurrency` per agent in `agents.yaml`, counting `running` attempts) and
-  `daily_cap_usd` (attempts', reviews' and Alfred's `usd` since local midnight, live runs included, a
-  review or Alfred that is running at its whole budget) answer
-  409 and leave it `approved`. Otherwise it writes the attempt, owned by this engine (its pid
+  (409). One that waits for other tickets is held or goes to the user (below). Concurrency (`concurrency` per agent in `agents.yaml`, counting `running` attempts) and the
+  daily money limit (below) answer 409 and leave it `approved`. Otherwise it writes the attempt, owned by this engine (its pid
   and `ps -o lstart` start time, in UTC), and moves the ticket to `running`. 503 when the engine
   runs no workers (an engine started without them, as some tests do), or runs with the sandbox
   off (`ISTACK_WORKER_SANDBOX=0`): workers run only in it.
+- The daily money limit: `daily_cap_usd` in `agents.yaml`, on unless the user switched it off
+  (`daily_limit` in the settings file). `moneyLimit` (`dispatch.ts`) decides for runs, reviews and
+  Alfred, inside the transaction that claims each, so any number of them starting at once see each
+  other.
+  - Work starts only if the most it may cost fits beside what today has spent and set aside. For a
+    run that is its budget × `hard_multiplier`, since only past that is it stopped: a $10 ticket sets
+    $15 aside. While it runs, it counts at that, or at what it has spent once that is more; when it
+    ends, at what it cost. A run may still end past its budget by the message it was stopped in.
+  - A cost that can't be learned makes no room: a run that ends with no transcript, or that used a
+    model `prices.yaml` leaves out, counts at the total its agent reports, else at all it set aside. One
+    whose agent never started counts at nothing.
+  - Today is what started since local midnight. The amounts set aside are never stored: `spentSince`
+    and `heldSince` (`store.ts`) work them out from the rows, so a crash leaves none behind.
+  - Switched off, no start waits for it. A ticket's own budgets of time and money hold either way. The
+    switch is read last before a claim, so switching it on also holds a run that is about to start.
+  - A smaller ticket may start past one that doesn't fit yet. One whose budget is more than a whole day
+    waits until the limit is off or raised, and says so.
+  - `GET`/`PUT /settings/daily-limit` (`DailyLimitSetting` in `api.ts`) and the board's `daily_limit`
+    give the switch, the amount, today's spend, what is set aside, and what those dollars are: `cost`,
+    from `cost_kind` of the agents that have an adapter. `plan_share` is usage of the user's Claude
+    plan at API prices, `charge` a real charge; anything else is told as unknown. The window's switch
+    is "Daily money limit", among `settings.toggles` (id `daily_limit`), so every look draws it.
 - Starts (`starts.ts`): `POST /conductor/approve` with `start: true` approves and, in the same
   transaction, queues a row in `starts` due `UNDO_MS` (6 s) later; its answer has that `start`, so
   the window can time the undo by its `at`. 503, approving nothing, when the
   engine can't run workers. Today's window doesn't send it.
   - The engine looks every second for due rows, first come first, and launches each as Run does, so
     an edited or closed issue goes back before any limit is checked. One at a limit is noted (`slot`,
-    `daily_limit`) and from then on asks GitHub nothing until the limit lifts or the store shows,
+    `daily_limit`, whose `why` says in plain words what is spent, what is set aside and when there may
+    be room) and from then on asks GitHub nothing until the limit lifts or the store shows,
     after a sync, that it no longer fits; an edit no sync has seen shows when it starts. After a
     failure, such as gh being offline, it tries again 30 s later (`retrying`). A ticket that no
     longer fits goes back or to the user, as with Run, and its row goes with it.
@@ -1129,8 +1153,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
   Nothing is pushed and the ticket waits for a yes again, or goes to `needs_user` when no agent can
   take it. A run already handing in its PR is let
   finish, and a second Stop waits for the same end. 409 when nothing runs, or another engine's does.
-- End: the engine claims the attempt's end in the store first (so only one engine writes its
-  ledger row), then the ledger row, then moves the ticket only if it is still `running` (the
+- End: the engine works out what the run cost (`#cost`), claims the attempt's end in the store with
+  it (so only one engine writes its ledger row), then the ledger row, then moves the ticket only if it is still `running` (the
   user may have moved it). It asks `gh pr list --head <branch> --state all` and takes only a PR
   from this repo (not a fork's) opened by gh's own login, then opens the PR the run asked for,
   as above. Any run with a PR (even a killed one) moves to `in_review`;
@@ -1148,7 +1172,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
   agent, and the engine labels the issue `status:needs-user` (`gh issue edit --add-label`; a
   failure there is logged, not fatal). The ledger row comes from the session's transcript
   (`findTranscript` under `CLAUDE_CONFIG_DIR`/`~/.claude` `projects/`), through the same reader
-  as `pnpm ledger record`; no transcript or no usage, no row.
+  as `pnpm ledger record`; no transcript, no usage or a model with no price, no row.
 - Engine stop and restart: on SIGINT or SIGTERM the engine stops its runs and waits (up to
   20 s, past the 10 s SIGKILL) until each is recorded `orphaned` ("the engine stopped") and its
   ticket moved on, SIGKILLs every tree it stopped (a worker that ignores SIGTERM never ends on
@@ -1233,7 +1257,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
   - Criterion 7: one issue comment is everything a review writes to GitHub. A review that ends in
     `needs_user` therefore adds no `status:needs-user` label, unlike a run that failed.
   - Money: a claim charges the review's whole budget to the day, so reviews running at once see
-    each other, and one that would pass the daily cap waits. The real cost replaces the charge
+    each other and the runs, and one that would pass the daily money limit waits, saying so. The real cost replaces the charge
     when the review ends, however it ends; a reviewer that was killed or never said what it cost
     keeps the charge. A reviewer may overrun its own budget a little, and then the cap. Reviews
     have no ledger row.
@@ -1492,6 +1516,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
   `setState`; a ticket from before has one, to the state it was in) and the attempts that ended. A
   merge is iStack's when `merges` has what it went by, kept from the moment it merged. The dollars are
   what the repo's runs and reviews came to in all, less what they had when the last seen one was made.
+  It gives today's spend beside the daily money limit, and no limit while that is off.
 - Where things stand is the board's, with `readiness` run now on each reviewed PR (one at a time, 30 s
   in all, 5 s at a session's end). What wasn't read in time is told as of iStack's last look, from the
   review's notes and the `merges` row, and `stale` says so. It is made without `agents.yaml` too.
@@ -1556,7 +1581,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
   `LEAST_USD` to answer it gives the drafts back (`drafted`, with the limit as its error), so they can
   be filed. Each run gets the dollars left as `--max-budget-usd`. A run is charged its whole budget
   until it says what it cost, and keeps that when it is killed. A request that would pass the daily
-  cap is refused (409). He has no ledger row.
+  money limit, while that is on, is refused (409); his fresh reader's run (below) is held to it too, and
+  sets aside only its own $0.75. He has no ledger row.
 - His answer: schema, then `readAnswer` (one question or drafts; choices by voice mode; plain text
   with no invisible characters and none of this Mac's paths; the secret scan; the sections the window
   shows), then a dry run of `file-drafts.sh`, which checks labels and sections. A failure goes back to
