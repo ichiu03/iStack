@@ -1,4 +1,5 @@
 // The kitchen look's open ticket: the slip pulled down off the rail to read. Markup only.
+
 import type { Effort } from "../../../engine/src/api.ts";
 import { type Child, h, type VNode } from "../window/h.ts";
 import {
@@ -11,6 +12,7 @@ import {
   type WhyView,
 } from "../window/view.ts";
 import { button, choices, icon, part } from "./kitchen-parts.ts";
+import { toDrafts } from "./problem-parts.ts";
 
 export function drawTicket({ ticket, status }: View, act: Act): VNode {
   if (!ticket) {
@@ -75,6 +77,7 @@ function drawBody(ticket: TicketView, act: Act): Child[] {
         h("p", { "data-testid": IDS.because }, because),
         ticket.hasLog && openLog(act),
       ),
+    toDrafts(ticket, act, "k-soft to-drafts"),
     ticket.finished &&
       part("What was done", h("p", { "data-testid": IDS.finished }, ticket.finished)),
     goal !== null && part("Goal", h("p", { "data-testid": IDS.goal, class: "k-goal" }, goal)),

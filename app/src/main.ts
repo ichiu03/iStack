@@ -123,6 +123,10 @@ handle("catch-up:seen", async (id: string) => {
 });
 handle("calls:get", async () => engine.getCalls(await url()));
 handle("calls:answer", async (answer: CallAnswer) => engine.answerCall(await url(), answer));
+handle("drafts:get", async () => engine.getDrafts(await url()));
+handle("drafts:write", async (write: engine.DraftWrite, body: object) =>
+  engine.writeDraft(await url(), write, body),
+);
 handle("ledger:results", async (window: ReportWindow) => engine.getResults(await url(), window));
 
 // What the last board the engine gave lets the window reach: its pull requests and its runs' logs,

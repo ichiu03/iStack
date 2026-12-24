@@ -4,6 +4,7 @@
 import type { CallAnswer, CallIntake, CallsView } from "../../../engine/src/api.ts";
 import type { IstackBridge } from "../bridge.ts";
 import { ago } from "./core-panels.ts";
+import type { ProblemsPart } from "./core-problems.ts";
 import { refusal, whyNot } from "./core-state.ts";
 import type { CallIntakeView, CallQuestionView, CallView, Handlers } from "./view.ts";
 
@@ -20,13 +21,27 @@ interface Typing extends CallAnswer {
 
 export interface CallDeps {
   bridge: Pick<IstackBridge, "calls" | "answerCall">;
+  /** The drafts of what agents reported, which show with it. */
+  problems?: Pick<ProblemsPart, "view">;
   changed(): void;
 }
+
+type Reported = ReturnType<ProblemsPart["view"]>;
+const NONE: Reported = { reported: [], already: [], waiting: [] };
 
 type Asked = Omit<CallAnswer, "answer">;
 const idOf = ({ intake, job, question }: Asked) => JSON.stringify([intake, job, question]);
 
 const some = (n: number, what: string) => (n ? [`${n} ${what}${n === 1 ? "" : "s"}`] : []);
+
+/** What the card is called and says it has, whether or not a call left something too. */
+function headOf(calls: CallsView, error: string | null, { waiting }: Reported) {
+  const waits = some(waiting.length, "problem").join();
+  if (!calls.intakes.length && !calls.passed.length && !error)
+    return { name: "From your agents", summary: waits || "Filed" };
+  const summary = summaryOf(calls, error);
+  return { name: "Your call", summary: waits ? `${summary}, ${waits} from agents` : summary };
+}
 
 function summaryOf({ intakes }: CallsView, error: string | null): string {
   const jobs = intakes.flatMap((one) => one.jobs);
@@ -79,7 +94,7 @@ function withTyped({ intakes }: CallsView, typing: Map<string, Typing>, was: Cal
   return [...intakes, ...gone.map((one) => ({ ...one, jobs: [], answered: [], drafts: [] }))];
 }
 
-export function callPart({ bridge, changed }: CallDeps) {
+export function callPart({ bridge, problems, changed }: CallDeps) {
   let calls: CallsView = { intakes: [], passed: [] };
   let error: string | null = null;
   const typing = new Map<string, Typing>();
@@ -91,19 +106,24 @@ export function callPart({ bridge, changed }: CallDeps) {
   /** As it was last drawn, which is what the user folds or unfolds. */
   let open = false;
 
+  /** What can be fresh: what each call saved, and each draft that waits. */
+  let all: Reported["waiting"] = [];
   const isOpen = (now: number) =>
-    unfolded ||
-    calls.intakes.some(
-      ({ id, saved_at }) => !folded.has(id) && now - Date.parse(saved_at) < FRESH_MS,
-    );
+    unfolded || all.some(({ id, at }) => !folded.has(id) && now - Date.parse(at) < FRESH_MS);
 
-  function view(now: number): CallView | null {
+  function view(
+    now: number,
+    ticketOf: (number: number) => string | null = () => null,
+  ): CallView | null {
     const intakes = withTyped(calls, typing, [...seen.values()]);
     const { passed } = calls;
-    if (!intakes.length && !passed.length && !error) return null;
+    const drafts = problems?.view(ticketOf) ?? NONE;
+    const { reported, already, waiting } = drafts;
+    if (!intakes.length && !passed.length && !error && !reported.length) return null;
+    all = [...calls.intakes.map(({ id, saved_at }) => ({ id, at: saved_at })), ...waiting];
     open = isOpen(now);
     return {
-      ...{ open, summary: summaryOf(calls, error), error, passed },
+      ...{ open, ...headOf(calls, error, drafts), error, passed, reported, already },
       intakes: intakes.map((one) => intakeView(one, typing, now)),
     };
   }
@@ -166,7 +186,12 @@ export function callPart({ bridge, changed }: CallDeps) {
 
   function fold(): void {
     unfolded = !open;
-    folded = new Set(open ? calls.intakes.map(({ id }) => id) : []);
+    folded = new Set(open ? all.map(({ id }) => id) : []);
+    changed();
+  }
+
+  function unfold(): void {
+    unfolded = true;
     changed();
   }
 
@@ -176,5 +201,5 @@ export function callPart({ bridge, changed }: CallDeps) {
     sendCallAnswer: ({ id }) => send(id),
   } satisfies Handlers;
 
-  return { view, poll, handlers };
+  return { view, poll, unfold, handlers };
 }

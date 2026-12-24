@@ -1,4 +1,5 @@
 // Midnight's ticket: what is written on the dial.
+
 import { type Child, h, type VNode } from "../window/h.ts";
 import {
   type Act,
@@ -10,6 +11,7 @@ import {
 } from "../window/view.ts";
 import { type Icon, icon } from "./midnight-art.ts";
 import { button, part, segments } from "./midnight-parts.ts";
+import { toDrafts } from "./problem-parts.ts";
 
 /** Longer than this and the title is set smaller, so it stays at two or three lines. */
 const LONG_TITLE = 56;
@@ -153,6 +155,7 @@ const top = (ticket: TicketView, act: Act): Child[] => [
       h("p", { "data-testid": IDS.because }, ticket.because),
       ticket.hasLog && fullLog(act),
     ),
+  toDrafts(ticket, act, "soft small to-drafts"),
 ];
 
 /** `away`: a page lies over it, so it keeps its place and its scroll but can't be seen or used. */
