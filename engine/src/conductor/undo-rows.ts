@@ -4,6 +4,7 @@
 // it is undo.ts. See docs/architecture.md, "When main breaks".
 import type { DatabaseSync } from "node:sqlite";
 import type { TicketKey } from "../api.ts";
+import { SINCE_PICK } from "./taste-rows.ts";
 
 /** Made when missing as a store is opened, as `sent_back` is: an engine without it opens the store. */
 export const UNDO_TABLES = `CREATE TABLE IF NOT EXISTS main_watches (
@@ -38,7 +39,7 @@ export interface WatchRow extends TicketKey {
   state: "watching" | "unsure" | "fine" | "broke" | "red" | "undone" | "returned";
   /** The default branch hasn't passed its checks since this merge failed them: nothing else merges. */
   red: boolean;
-  /** It counts as one of its ticket's failed tries: until the user requeues that. */
+  /** It counts as one of its ticket's failed tries: until the user requeues that, or picks another answer. */
   counted: boolean;
   /** When GitHub was seen to have merged it (ISO). */
   started_at: string;
@@ -73,7 +74,7 @@ export interface UndoStore {
   mayComeBack(key: TicketKey): boolean;
   /** The ticket's merges that were undone, oldest first. */
   undoneMerges(key: TicketKey): WatchRow[];
-  /** Those that count as failed tries, each with the run whose PR it was. */
+  /** Those that count as failed tries (since the user's last pick was made, SINCE_PICK), each with the run whose PR it was. */
   brokeMain(key: TicketKey): { attempt: number; pr: number }[];
   /** Stops counting them as failed tries. */
   forgetUndone(key: TicketKey): void;
@@ -113,9 +114,10 @@ export function undoStore(db: DatabaseSync): UndoStore {
     `SELECT * FROM main_watches ${ticket} AND state IN ('undone', 'returned') ORDER BY started_at, pr`,
   );
   const broke = db.prepare(
-    `SELECT pr, (SELECT coalesce(max(attempt), 0) FROM attempts AS a
+    `SELECT * FROM (SELECT pr, (SELECT coalesce(max(attempt), 0) FROM attempts AS a
         WHERE a.repo = w.repo AND a.number = w.number AND a.pr = w.pr) AS attempt
-      FROM main_watches AS w ${ticket} AND state IN ('undone', 'returned') AND counted = 1`,
+      FROM main_watches AS w ${ticket} AND state IN ('undone', 'returned') AND counted = 1)
+      WHERE ${SINCE_PICK}`,
   );
   const forget = db.prepare(`UPDATE main_watches SET counted = 0 ${ticket}`);
   return {

@@ -153,6 +153,7 @@ function sayYes(store: TicketStore, key: TicketKey, saying: Saying): ApprovedTic
     store.approveBody(key.repo, key.number);
     store.setState(key.repo, key.number, "approved", now);
     store.keepYes(key);
+    store.allowCloud(key); // a new yes asks GitHub again
     if (start) store.queueStart({ ...key, id: randomUUID(), due_at: at });
   });
   return start ? { ...approved, start: { state: "undo", at, why: null } } : approved;
@@ -204,7 +205,7 @@ export function changePlan(
  * that iStack queued by itself: the yes is taken back, with what it said to a plan, and it says again why it
  * waited for that yes. One whose tries are used up, and that only waits for its last look, goes to the user,
  * as it would after that; and one whose PR waits to be changed to an answer the user picked goes back to
- * review, with that pick undone.
+ * review, with that pick undone and the yes there was before it.
  */
 export const unapprove = (store: TicketStore, key: TicketKey, now: Date) =>
   onTicket(store, key, "approved", "only an approved ticket can be un-approved", (ticket) =>
@@ -217,13 +218,14 @@ function takeBack(store: TicketStore, ticket: RoutedTicket, now: Date): void {
   const picks = queuedTastes(store, ticket).length > 0;
   const used = isAgain(store, ticket);
   store.setState(repo, number, "awaiting_approval", now);
-  if (used) store.dropYes(ticket);
-  else store.undoYes(ticket);
   if (picks) {
+    store.undoPickYes(ticket);
     store.undoTastes(ticket);
     store.setState(repo, number, "in_review", now);
     return;
   }
+  if (used) store.dropYes(ticket);
+  else store.undoYes(ticket);
   store.takePlanBack(ticket);
   if (look) toUser(store, ticket, look.why, now);
 }
@@ -294,6 +296,7 @@ export function sendBack(store: TicketStore, key: TicketKey, now: Date): RoutedT
   }
   return waiting(store, key, ({ route }) => {
     if (queuedTastes(store, key).length) {
+      store.undoPickYes(key);
       store.dropTastes(key);
       store.setState(key.repo, key.number, "in_review", now);
       return;

@@ -15,7 +15,7 @@ import type { PriceTable } from "../ledger/prices.ts";
 import { type RunLimits, readRunLimits } from "../registry.ts";
 import { readCloud, readCloudKey } from "../settings.ts";
 import { afterLastLook, nextTry } from "./again.ts";
-import { agentLine, planWords } from "./agent-words.ts";
+import { agentLine, readPlan } from "./agent-words.ts";
 import { claudeCode, command } from "./claude-adapter.ts";
 import { cloudBeside, forgetOthers } from "./cloud-kept.ts";
 import { endStray } from "./cloud-strays.ts";
@@ -29,7 +29,7 @@ import { plainWhy, triesOf } from "./last-try.ts";
 import { isOutside } from "./outside.ts";
 import { afterPlan, PLANNED } from "./plan.ts";
 import { routingInput, toUser } from "./route.ts";
-import { findSecret, secretInPr } from "./secrets.ts";
+import { secretInPr } from "./secrets.ts";
 import { keyOf, openStore, type TicketStore } from "./store.ts";
 import { afterTaste, keepLeft, leftOf, picksOf, queuedTastes, readTastes } from "./taste.ts";
 import type { Asked } from "./taste-rows.ts";
@@ -1150,11 +1150,11 @@ function lookFor(store: TicketStore, attempt: Attempt): Live["look"] {
 function asked(store: TicketStore, attempt: Attempt): Pick<Live, "look" | "plan" | "okayed"> {
   const look = lookFor(store, attempt);
   if (look) return { look };
-  if (store.isTasteRun(attempt)) return {};
   const { words, asked: change, okayed, same } = store.plan(attempt.repo, attempt.number) ?? {};
   if (store.isPlanRun(attempt)) {
     return { plan: words ? { before: { words, asked: change ?? null } } : {} };
   }
+  if (store.isTasteRun(attempt)) return {};
   return okayed && same ? { okayed: words } : {};
 }
 
@@ -1222,23 +1222,17 @@ function keepSaid(store: TicketStore, live: Live, how: Leaves): void {
   }
 }
 
-/** What a plan's file holds for the user, or why it is no plan they can okay. */
-function readPlan(text: string | null, clone: string): { words: PlanWords | null; why?: string } {
-  const secret = findSecret(text ?? "");
-  if (secret) return { words: null, why: `its plan holds what looks like a secret: ${secret}` };
-  return { words: text === null ? null : planWords(text, clone) };
-}
-
 /**
- * How a run that only plans ended: with its plan, however it was stopped after it wrote that; cut short, to
- * be done again; or without one.
+ * How a run that only plans ended: with its plan, however it was stopped after it wrote that, which is then
+ * its reason (cutShort in plan.ts); cut short, to be done again; or without one.
  */
 function planEnd(
   { planned, stopped }: Live,
   outcome: WorkerOutcome,
   why: (main: string) => string | null,
 ): Verdict {
-  if (planned?.words) return { outcome: "planned", reason: null };
+  const cut = stopped?.why ?? outcome.failure;
+  if (planned?.words) return { outcome: "planned", reason: cut ? why(cut) : null };
   if (stopped?.outcome === "orphaned") return { outcome: "orphaned", reason: stopped.why };
   if (outcome.cause === "outside") {
     return { outcome: "outside", reason: why(outcome.failure ?? "") };

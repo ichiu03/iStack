@@ -53,7 +53,10 @@ export function readTastes(text: string | null, clone: string): Asked[] {
     return [];
   }
   if (!Array.isArray(listed)) return [];
-  return listed.flatMap((one) => readOne(one, clone)).slice(0, MOST_TASTE.questions);
+  const asked = listed.flatMap((one) => readOne(one, clone)).slice(0, MOST_TASTE.questions);
+  // Also as the user would read them: markup, or JSON's own signs, can break a key up.
+  const said = asked.flatMap(({ question, options }) => [question, ...options]).join("\n");
+  return findSecret(said) ? [] : asked;
 }
 
 /** The user's picks that the ticket's next run, or the one going on, is to make. */
@@ -176,7 +179,8 @@ export function pickTaste(
     store.pickTaste(key, pickedOne(store, key, pick), pick.choice, "queued");
     if (!waits) {
       store.setState(key.repo, key.number, "approved", now);
-      store.keepYes(key);
+      store.keepPickYes(key);
+      store.allowCloud(key); // a new yes asks GitHub again
     }
     store.dropStart(key);
     store.queueStart({ ...key, id: randomUUID(), due_at: at });

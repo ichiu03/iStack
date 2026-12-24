@@ -9,6 +9,7 @@ import { type OneOwnerWorld, oneOwnerWorld, sqlOn } from "../../test-support/one
 import { switchReviews } from "../../test-support/review-world.ts";
 import { TASTE } from "../../test-support/taste-file.ts";
 import { DOCS_TICKET, REGISTRY } from "../../test-support/worker-fake.ts";
+import { triesOf } from "../src/conductor/last-try.ts";
 import { Runner } from "../src/conductor/run.ts";
 import { draftedTaste, pickTaste } from "../src/conductor/taste.ts";
 import { Undos } from "../src/conductor/undo.ts";
@@ -147,8 +148,11 @@ describe("a question of taste on a merge that was undone", FLOW, () => {
     // The pretend GitHub knows its pull request by the first run's branch.
     const branch = "refs/heads/istack/7/claude-code";
     w.github.git("symbolic-ref", `${branch}/1`, `${branch}/2`);
+    const tries = () => w.read((store) => [store.failedTries(KEY.repo, 7), triesOf(store, KEY)]);
+    expect(tries()).toMatchObject([1, [expect.stringContaining("Main broke")]]);
     w.read((store) => pickTaste(store, KEY, pick, w.clock.now));
     await w.go();
+    expect(tries()).toEqual([0, []]); // they start anew once a pick is made
     expect(w.attempts().map(({ pr, fix_pr }) => [pr, fix_pr])).toEqual([
       ...[
         [90, null],

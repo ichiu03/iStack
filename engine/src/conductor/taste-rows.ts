@@ -36,6 +36,16 @@ export const TASTE_TABLES = `CREATE TABLE IF NOT EXISTS tastes (
     PRIMARY KEY (repo, number)
   ) STRICT`;
 
+/**
+ * A run of the ticket's since it was last changed to an answer the user picked, that change included: the work
+ * had passed by then, so what it took before says nothing of the change. For a query on rows with an `attempt`.
+ */
+export const SINCE_PICK = `attempt >= (SELECT coalesce(max(made.attempt), 0) FROM taste_runs AS made
+  JOIN attempts AS ran USING (repo, number, attempt)
+  WHERE made.repo = :repo AND made.number = :number AND (ran.outcome = 'pr' OR EXISTS (
+    SELECT 1 FROM own_commits AS own WHERE own.repo = made.repo AND own.number = made.number
+      AND own.attempt = made.attempt)))`;
+
 type RunKey = TicketKey & { attempt: number };
 
 /** A question of taste as a run hands it in: what it picked is the first of the options. */
@@ -73,6 +83,7 @@ export interface TasteStore {
   dropTastes(key: TicketKey): void;
   /** Notes a run as one that makes the user's picks. */
   noteTasteRun(run: RunKey): void;
+  /** Never one that plans. */
   isTasteRun(run: RunKey): boolean;
   /** Notes whether the newest commit of the ticket's pull request is one iStack didn't put there. */
   setOthers(key: TicketKey, others: boolean): void;
@@ -111,7 +122,10 @@ export function tasteStore(db: DatabaseSync): TasteStore {
     `UPDATE tastes SET ${none} WHERE ${ticket} AND went IN ('queued', 'missed')`,
   );
   const note = db.prepare("INSERT OR IGNORE INTO taste_runs VALUES (:repo, :number, :attempt)");
-  const noted = db.prepare(`SELECT 1 FROM taste_runs WHERE ${ticket} AND attempt = :attempt`);
+  const run = `${ticket} AND attempt = :attempt`;
+  const noted = db.prepare(
+    `SELECT 1 FROM taste_runs WHERE ${run} AND NOT EXISTS (SELECT 1 FROM plans WHERE ${run})`,
+  );
   const theirs = db.prepare("INSERT OR IGNORE INTO others_heads VALUES (:repo, :number)");
   const ours = db.prepare(`DELETE FROM others_heads WHERE ${ticket}`);
   const others = db.prepare(`SELECT 1 FROM others_heads WHERE ${ticket}`);

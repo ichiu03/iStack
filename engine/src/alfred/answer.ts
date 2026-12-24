@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { ALFRED_KINDS, type AlfredQuestion } from "../api.ts";
 import { shownTests } from "../conductor/named-tests.ts";
 import { findSecret } from "../conductor/secrets.ts";
+import { readRows } from "../mistakes.ts";
 import { section, ticketBrief } from "../review/markdown.ts";
 import { BLOCK, plain } from "../review/plain.ts";
 import { type Schema, schemaErrors } from "../review/result.ts";
@@ -165,6 +166,14 @@ export function logProblem(draft: Draft): string | null {
     return "the mistakes are too long together to be shown whole: say each in fewer words";
   }
   return draftProblem(draft, "the log's ticket", false);
+}
+
+/** What is wrong with a check's ticket he changed, or null: the user must see the rows it adds. */
+export function checkProblem({ body }: Draft): string | null {
+  const why = (section(body, "### Why") ?? []).join("\n");
+  const shown = why.trim().length <= BLOCK && readRows(why).length === readRows(body).length;
+  if (shown) return null;
+  return "the rows the engine adds under ### Why of ticket 1 aren't shown whole: use fewer words there, and leave no comment or code block open";
 }
 
 /** A path from the repo's root, with nothing in it that could end the code mark it goes in. */
