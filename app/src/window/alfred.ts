@@ -37,6 +37,7 @@ import {
   undone,
   unsettled,
   whatChanged,
+  yesFor,
 } from "./alfred-view.ts";
 import { barWords } from "./bar-words.ts";
 import { pack, unpack } from "./kept-words.ts";
@@ -139,6 +140,8 @@ export function alfredPart(window: AlfredHost): AlfredPart {
   let toCancel: string | null = null;
   /** A second press of Cancel, meant for the change it stopped, must not drop the drafts too. */
   let keptUntil = 0;
+  /** A second press of a yes must not count for the next draft too. */
+  let nextYes = 0;
   let unreadFor: ReturnType<typeof setTimeout> | undefined;
   let newsFor: ReturnType<typeof setTimeout> | undefined;
   /** The words not sent yet, as last given to be kept. */
@@ -158,6 +161,10 @@ export function alfredPart(window: AlfredHost): AlfredPart {
     now.state = next;
     now.away = null;
     if (moved(before, next)) now.trouble = null;
+    if (before?.version !== next.version) {
+      now.yeses = 0;
+      nextYes = 0;
+    }
     settleSent(next);
     if (now.pending !== "cancel") settleCancel();
     if (active(next)) underWay(before, next);
@@ -340,9 +347,21 @@ export function alfredPart(window: AlfredHost): AlfredPart {
     host.changed();
   }
 
+  /** Counts a press as the yes to the draft it was for; true once no draft is without one. */
+  function hasEveryYes(version: string): boolean {
+    const at = yesFor(now);
+    if (at === null) return true;
+    // Too soon is ignored, not held: File it would go, and Cancel come under the pointer instead.
+    if (Date.now() < nextYes || version !== now.state?.version) return false;
+    nextYes = Date.now() + UNREAD_MS;
+    now.yeses = at + 1;
+    return yesFor(now) === null;
+  }
+
   async function file(): Promise<void> {
     if (!canFile(now) || !seen?.request || !seen.version) return;
     const { request, version } = seen;
+    if (!hasEveryYes(version)) return host.changed();
     await write("file", () => bridge.alfredFile({ request, version }));
     host.changed();
   }

@@ -735,7 +735,7 @@ export interface AlfredMessage {
   at: string;
 }
 
-/** What Alfred asks: one question at a time. */
+/** What Alfred asks: one question on a call, a checklist of them when the user types. */
 export interface AlfredQuestion {
   /** Sent back with the answer, so an answer never lands on a later question. */
   id: string;
@@ -817,7 +817,7 @@ export interface AlfredRevise extends TicketKey {
   text: string;
 }
 
-/** POST alfredFile: the user's yes to the drafts as they saw them. */
+/** POST alfredFile: the user's yes to each of the drafts as they saw them. */
 export interface AlfredFile {
   request: string;
   version: string;
