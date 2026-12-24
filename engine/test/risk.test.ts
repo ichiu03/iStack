@@ -329,18 +329,18 @@ describe("a change that can't be undone", () => {
   });
 
   it.each([
-    ["deletes data", "// DROP TABLE users", "db.exec('DROP TABLE users')"],
-    ["deletes data", "DROP TABLE tmp_a;", "DROP TABLE users;"],
-    ["deletes data", "DELETE FROM cache;", "DELETE FROM users;"],
-    ["force-pushes", "git push --force origin my-feature", "git push --force origin main"],
-    ["deploys or publishes", "npm publish --dry-run", "npm publish"],
-    ["deploys or publishes", "docker push reg/app:pr-1", "npm publish"],
+    ["deletes data", "// TRUNCATE users;", "db.exec('TRUNCATE users;')"],
+    ["deletes data", "TRUNCATE tmp_a;", "TRUNCATE users;"],
+    ["deletes data", "DELETE FROM `cache`;", "DELETE FROM `users`;"],
+    ["force-pushes", "git push -qf origin my-feature", "git push -qf origin main"],
+    ["deploys or publishes", "pnpm -r publish --dry-run", "pnpm -r publish"],
+    ["deploys or publishes", "docker push reg/app:pr-1", "pnpm -r publish"],
   ])("is one put in the place of another: %s, %s, %s", (act, old, line) => {
     expect(patched(`-${old}`, `+${line}`)).toBe(`a.ts ${act}`);
   });
 
   it("is judged part by part, so one that moves to another place counts", () => {
-    const patch = ["-git push --force", "@@ -9 +9 @@", "+git push --force"];
+    const patch = ["-git push -qf origin main", "@@ -9 +9 @@", "+git push -qf origin main"];
     expect(patched(...patch)).toBe("a.ts force-pushes");
   });
 

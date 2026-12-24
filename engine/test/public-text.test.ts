@@ -42,8 +42,8 @@ describe("a mention in a PR's text", () => {
     ["a link's address", "[it](node_modules/@types/node) and ![shot](docs/@a.png)"],
     ["an address with no scheme", "www.example.test/@a"],
     ["a bot's email", "By a[bot] <1+a[bot]@users.noreply.github.com>"],
-  ])("isn't %s, which stays as it was", (_, text) => {
-    expect(publicText(text, CLONE)).toBe(text);
+  ])("isn't %s, which stays as it was beside one", (_, text) => {
+    expect(publicText(`${text}\n\n@octocat`, CLONE)).toBe(`${text}\n\n@\u200boctocat`);
   });
 });
 

@@ -359,8 +359,10 @@ describe("the brief", () => {
     expect(brief).not.toContain("saved-work");
   });
 
-  it("has what always asks the user left as a draft, with the rest finished", async () => {
-    await x.run(ends());
+  it("has what always asks the user left as a draft, which waits while the rest goes out as a pull request", async () => {
+    const title = "Needs your yes: drop the old users table";
+    const list = `## ${title}\nRun \`DROP TABLE users\` on the live store.\n**Door:** one-way: its rows\n`;
+    const attempt = await x.run(`${WORK}${drafts(list)}${ASKS}${ends()}`);
     const brief = await x.brief();
     const at = brief.indexOf("## What waits for the user's yes");
     expect(at).toBeGreaterThan(0);
@@ -378,12 +380,6 @@ describe("the brief", () => {
     expect(brief.replace(/\s+/g, " ")).toContain(
       "If nothing of the ticket can be done without it,",
     );
-  });
-
-  it("is kept by: the rest goes out as a pull request, and that part waits as a draft", async () => {
-    const title = "Needs your yes: drop the old users table";
-    const list = `## ${title}\nRun \`DROP TABLE users\` on the live store.\n**Door:** one-way: its rows\n`;
-    const attempt = await x.run(`${WORK}${drafts(list)}${ASKS}${ends()}`);
     expect(attempt).toMatchObject({ outcome: "pr", pr: 107 });
     expect((await x.shown()).state).toBe("in_review");
     const [kept] = x.read((store) => store.spotted(KEY.repo));
