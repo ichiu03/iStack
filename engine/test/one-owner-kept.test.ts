@@ -97,11 +97,15 @@ describe("a run that goes on with a conversation", { timeout: 60_000 }, () => {
     const same = () =>
       w.read((store) => {
         const ticket = store.routedTicket(KEY.repo, KEY.number);
-        return ticket?.state === "running" && againView(store, ticket, 2).again?.same;
+        return ticket?.state === "running" && againView(store, ticket, 2).again;
       });
     await w.go();
-    expect(said).toEqual([null]);
+    const why = "It ended without handing in any work.";
+    expect(said).toEqual([{ try: 2, most: 2, why, same: null }]);
     expect(w.read((s) => s.resumed({ ...KEY, attempt: 2 }))).toBe(true);
+    // Nor is the last look that waits to start: it isn't known of that one yet.
+    const { state, again } = await w.shown();
+    expect([state, again]).toEqual(["approved", { try: 2, most: 2, why, same: null, look: true }]);
   });
 
   it("says that it starts over from the moment that is known", async () => {
