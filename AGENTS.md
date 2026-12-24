@@ -59,7 +59,7 @@ Run all four before you push; CI runs the same ones.
   another in its file. When a test only crashes on the old code, or names code that
   is new, a check in it must also fail once the lines the PR wrote are broken. One it can't judge
   fails too
-  (inconclusive is not a pass). Try it on your commits with `node ci/new-tests/run.ts <base>`.
+  (inconclusive is not a pass), and so does one it had no time left for, which it names. Try it on your commits with `node ci/new-tests/run.ts <base>`.
 - A change may not edit the checks that judge it. Editing or deleting an existing test needs the
   user's approval: CI's test-change guard fails until the user adds the `tests-approved` label.
   The same goes for test helpers and config, `package.json`, CI workflows (new ones too), the guard

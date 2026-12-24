@@ -324,7 +324,16 @@ process calls the engine.
     new tests run, alike on every copy; an e2e test gets 15 seconds on the old one, or three times what
     it took on the PR's own code. A file whose run breaks or never ends spoils only its own result.
     A run counts only when its tool ended by itself and the results carry a key that the reporter took
-    out of the environment before any test loaded (`results.ts`).
+    out of the environment before any test loaded (`results.ts`). Of one stopped for want of time, the
+    tests that had already ended still count: the reporter writes each down as it ends.
+  - All of it has one time limit (`clock.ts`; `MOST_MS` in `run.ts`), a few minutes less than its job's
+    `timeout-minutes`, since a job that GitHub ends keeps no result. When it is up, whatever runs is
+    ended, what was settled is reported, each new test it didn't get to is named "Not reached" (or its
+    file, if its tests weren't listed yet), and the result is inconclusive, whatever else was found.
+  - On Linux every tool runs in a process space of its own (`own-space.ts`), so the PR's code can
+    neither see nor end the machine's other programs. Broken code that ends leftover programs
+    (`try/left.ts`) would otherwise end GitHub's runner, and the job then says nothing until its limit.
+    Where there is no such space (a Mac, a Linux that forbids it) the report's first line says so.
   - Three kinds of failure there could come from checking nothing: no check failed (it crashed or ran
     out of time), the test names code that is new (also as `ns.name` of an `import * as`, or out of an
     `import()`), or its file can't load. Those tests also run in a
@@ -337,7 +346,7 @@ process calls the engine.
     changes only tests, their helpers and docs (`onlyTests`), a new test must pass on the old code instead, then fail in a copy that can be broken: every answer,
     condition, step and exported constant gets a switch (`breaks.ts`). The breaks a file's tests reach
     are turned on one at a time, first for all of them together, then for each test that noticed none,
-    up to 25 each and 15 minutes in all (`broken-copy.ts`). Only a check that notices counts; a crash
+    up to 25 each and 15 minutes in all, or what the check has left (`broken-copy.ts`). Only a check that notices counts; a crash
     doesn't.
   - Skipped, focused with `.only`, without an assertion, failing on the PR's own code, sharing its full
     name with another test in its file, or run by neither Vitest nor Playwright: it proves nothing, and
@@ -358,7 +367,7 @@ process calls the engine.
   - Known limits, for the reviewer: a PR with no tests; a test written to tell the copies apart; one
     that only reads source text for a new word; a PR called a refactor that isn't; tests left
     uncompared when time runs out; a new export reached by a second name (`const p = price`);
-    `pnpm-lock.yaml` and `run.ts`, above; and attacks on the check's own processes and files, since the
+    `pnpm-lock.yaml` and `run.ts`, above; and attacks on the check's own files, since the
     tests run as the same user. And honest tests it can turn red, for a person to decide: in a PR of
     only tests or a refactor, integration tests that reach hundreds of breaks, of which it tries 25 each;
     and a test that a new export answers `undefined`.
