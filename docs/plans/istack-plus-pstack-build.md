@@ -546,4 +546,5 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
   files past it and found that an old password-like text on main blocks it; being fixed.
 - 2026-12-24: Started: the group for risky tickets (7.5), planted fake passes (7.4) and the verification skill (6.7), the
   real app in an agent's run with the builder's proof and bugs shown first (0.5, 6.1, 6.4), and rough versions
-  (4.7). Left to start: 8.1, once 8.2 and the fresh agent are in. 0.2 and 3.7 need you.
+  (4.7). Left to start: 8.1, once 8.2 and the fresh agent are in. 0.2, 3.7 and 0.4's
+  second machine need you.
