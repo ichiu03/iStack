@@ -20,6 +20,8 @@ const STALE_LINE = /^> \*\*Stale:\*\*.*$\n?/m;
 const MAX_BODY = 60_000;
 /** How much of a finding's body the comment shows. */
 const MAX_FINDING_BODY = 800;
+/** The same for one an agent showed by running the change: with its command and what that printed. */
+const MAX_SHOWN_BODY = 3000;
 /** The most the criteria table may take, so findings keep room under MAX_BODY. */
 const MAX_CRITERIA = 25_000;
 
@@ -111,12 +113,13 @@ function findingLine(
   head: string,
   n: number,
   linkable: ReadonlySet<string>,
+  most: number,
 ): string {
   const place = where(finding, repo, head, linkable);
   const outside = finding.file && finding.inDiff === false ? " (not in the diff)" : "";
   const criterion = finding.criterion ? ` ${codeSpan(finding.criterion)}` : "";
   const head1 = `${n}. **${finding.severity}** ${place}${outside}${criterion} ${codeSpan(finding.category, 40)}: ${escapeText(finding.title, 200)}`;
-  return `${head1}<br>${escapeText(finding.body, MAX_FINDING_BODY)}`;
+  return `${head1}<br>${escapeText(finding.body, most)}`;
 }
 
 /** Lines while they fit in `budget` characters, then one saying how many more there were. */
@@ -134,10 +137,27 @@ function capped(lines: string[], budget: number, what: string): string[] {
 
 function criteriaTable(result: ReviewResult): string[] {
   if (!result.criteria.length) return ["No done criteria were given to judge."];
+  const most = result.ran ? 500 : 300;
   const row = (c: ReviewResult["criteria"][number]) =>
-    `| ${codeSpan(c.id)} | ${c.status} | ${escapeText(c.proof, 300) || "none"} | ${escapeText(c.why, 300)} |`;
+    `| ${codeSpan(c.id)} | ${c.status} | ${escapeText(c.proof, most) || "none"} | ${escapeText(c.why, most)} |`;
   const rows = capped(result.criteria.map(row), MAX_CRITERIA, "criteria");
   return ["| Criterion | Status | Proof | Why |", "|---|---|---|---|", ...rows];
+}
+
+/** The verdict of an agent that ran the change, in pstack's words; `block` is no pass. */
+function inWords({ verdict, findings, ran }: ReviewResult): string {
+  if (!ran) return verdict;
+  if (verdict === "ship") return findings.length ? "PASS+NOTES" : "PASS";
+  return verdict === "fix" ? "FAIL" : "not a pass: it waits for you";
+}
+
+/** What it did to say so, and how much it said without showing it. */
+function ranLine({ ran }: ReviewResult): string[] {
+  if (!ran) return [];
+  const { commands, dropped } = ran;
+  return [
+    `It ran the version before and the version after: ${commands} command${commands === 1 ? "" : "s"}. Findings dropped for want of a command it ran and what that printed: ${dropped}.`,
+  ];
 }
 
 function safetyLine({ safety }: ReviewResult): string[] {
@@ -172,8 +192,9 @@ export function renderReview(
   const top = [
     REVIEW_MARKER,
     headMarker(result.reviewedHead),
-    `### iStack review: ${result.verdict}`,
+    `### iStack review: ${inWords(result)}`,
     metaLine(result, repo, ciRunId),
+    ...ranLine(result),
     "",
     escapeText(result.summary, 600),
     "",
@@ -187,8 +208,11 @@ export function renderReview(
     "",
     "Posted by iStack's engine. The verdict is evidence for you: never a status, check, label or review.",
   ];
+  const most = result.ran ? MAX_SHOWN_BODY : MAX_FINDING_BODY;
   const findings = result.findings.length
-    ? result.findings.map((f, i) => findingLine(f, repo, result.reviewedHead, i + 1, linkable))
+    ? result.findings.map((f, i) =>
+        findingLine(f, repo, result.reviewedHead, i + 1, linkable, most),
+      )
     : ["No findings."];
   return [top, ...capped(findings, MAX_BODY - top.length, "finding(s)"), ...end].join("\n");
 }

@@ -42,8 +42,8 @@ const homes = (env: NodeJS.ProcessEnv) => [env.HOME || homedir(), userInfo().hom
 /** iStack's own files, wherever the environment puts them, with what it keeps beside its tickets. */
 function engineFiles(env: NodeJS.ProcessEnv): string[] {
   const store = storePath(env);
-  const beside = ["mirrors", "work", "runs", "proofs", "cloud", "conversations"].map((name) =>
-    join(dirname(store), name),
+  const beside = ["mirrors", "work", "runs", "checks", "proofs", "cloud", "conversations"].map(
+    (name) => join(dirname(store), name),
   );
   const files = ["", "-wal", "-shm", "-journal"].map((end) => `${store}${end}`);
   return [settingsPath(env), ledgerPath(env), ...files, ...beside];

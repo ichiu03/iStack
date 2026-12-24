@@ -9,7 +9,7 @@ import { approvalsWorld, prWorld, SAFE } from "../../test-support/autopilot-worl
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { MINUTE } from "../../test-support/merge-world.ts";
 import { seedInReview } from "../../test-support/review-seed.ts";
-import { answer, hanging, TICKET } from "../../test-support/review-world.ts";
+import { answer, hanging, PR_BODY, TICKET } from "../../test-support/review-world.ts";
 import { type CatchUpAnswer, ROUTES, UNDO_MS } from "../src/api.ts";
 import { MOST_HANGING_MS } from "../src/conductor/autopilot-watch.ts";
 
@@ -344,6 +344,17 @@ describe("a night of pull requests", { timeout: 60_000 }, () => {
     const ticket = (await m.w.board()).tickets.find((one) => one.number === TICKET);
     const covered = m.w.inStore((store) => store.isCovered({ repo: FAKE_REPO, number: TICKET }));
     expect([ticket?.state, ticket?.start?.state, covered]).toEqual(then);
+  });
+
+  it("leaves the user what passed its review and isn't all proven", async () => {
+    m = await prWorld();
+    m.w.github.pr.body = PR_BODY.replace(/^- C1 .*/m, "- C1 `engine/test/none.test.ts` covers it.");
+    await goToBed();
+    await m.w.review();
+    await m.w.review();
+    await look();
+    expect([m.state(), m.asked()]).toEqual(["needs_user", []]);
+    expect(await m.isOn()).toBe(false);
   });
 
   it("goes on while a review does", async () => {
