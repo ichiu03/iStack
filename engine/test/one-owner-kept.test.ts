@@ -2,14 +2,15 @@
 // with one, a last look, another agent, a copy that can't be kept or deleted, and commits of others.
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { KEY } from "../../test-support/cant-do-world.ts";
 import type { Act } from "../../test-support/fake-resuming-claude.ts";
 import {
   approvedWorld,
+  asLeftByADeadEngine,
   filesUnder,
   type OneOwnerWorld,
+  sqlOn,
 } from "../../test-support/one-owner-world.ts";
 import { answer, PR } from "../../test-support/review-world.ts";
 import { REGISTRY } from "../../test-support/worker-fake.ts";
@@ -24,11 +25,7 @@ const start = async (...plan: Act[]) => {
 };
 afterEach(() => w.close());
 
-const sql = (text: string) => {
-  const db = new DatabaseSync(w.file("conductor.db"));
-  db.exec(text);
-  db.close();
-};
+const sql = (text: string) => sqlOn(w.file("conductor.db"), text);
 const kept = () => w.conversations()[0] as string;
 const lastCall = async () => (await w.calls()).at(-1);
 /** Starts the next run and waits until it has spent something. */
@@ -60,9 +57,7 @@ describe("a run that goes on with a conversation", { timeout: 60_000 }, () => {
         rmSync(kept());
         writeFileSync(earlier, text);
       }
-      sql(`UPDATE attempts SET ended_at = NULL, outcome = 'running', reason = NULL,
-        owner_pid = ${2 ** 30}, owner_started = 'long ago' WHERE attempt = 2`);
-      sql("UPDATE tickets SET state = 'running'");
+      asLeftByADeadEngine(w.file("conductor.db"), 2);
       expect(await w.newEngine().runner.recover()).toBe(1);
       expect(w.attempts()[1]).toMatchObject({ outcome: "orphaned" });
       expect(w.attempts()[1]?.usd).toBeCloseTo(one.usd, 6);
@@ -70,6 +65,23 @@ describe("a run that goes on with a conversation", { timeout: 60_000 }, () => {
       expect(w.read((s) => s.spentSince("2000-01-01"))).toBeCloseTo(one.usd * 2, 6);
     },
   );
+
+  it("counts at all it set aside when its engine died and its model has no price", async () => {
+    await start("nothing", "nothing");
+    await w.go();
+    await w.go();
+    asLeftByADeadEngine(w.file("conductor.db"), 2);
+    sql("UPDATE attempts SET usd = 0 WHERE attempt = 2"); // no price, so none was seen
+    const { runner } = w.newEngine();
+    runner.deps.prices = () => Promise.reject(new Error("no price for its model"));
+    await runner.recover();
+    const [, two] = w.attempts();
+    expect(two?.outcome).toBe("orphaned");
+    expect(two?.usd).toBeGreaterThanOrEqual(two?.usd_budget ?? Number.POSITIVE_INFINITY);
+    expect(await w.log(2)).toMatch(
+      /no price for its model; it counts at \$[\d.]+, all it set aside/,
+    );
+  });
 
   it.each<[string, Act, number]>([
     ["nothing when it never said anything of its own", "limit", 0],

@@ -666,7 +666,7 @@ class ClaudeRun implements WorkerRun {
     const { earlier } = this.#note;
     if (earlier) {
       this.#without(new Set(earlier));
-      this.#usd = usd; // as last seen live
+      this.#usd = usd > 0 ? usd : undefined; // as last seen live; $0 may be a cost nobody could tell
     }
     if (!pid || !(await isWorker(pid, session))) return;
     const tree = [pid, ...(await descendants(pid))];

@@ -102,6 +102,12 @@ for (const look of LOOKS) {
       expect(attempts(s)).toMatchObject([{ outcome: "stopped", pr: null }]);
       expect(s.store((store) => store.start(REPO, 21))).toBeUndefined();
       await readable(s, "stopped");
+
+      await approve(s); // Try again has the undo that Approve has
+      await s.action("undo").click();
+      await expect(s.action("approve")).toContainText("Try again");
+      expect(attempts(s)).toHaveLength(1);
+      expect(s.store((store) => store.start(REPO, 21))).toBeUndefined();
     });
   });
 }
