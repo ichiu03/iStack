@@ -87,6 +87,37 @@ describe("a finished ticket", () => {
   });
 });
 
+describe("a finished ticket that clashes with other work", () => {
+  const recommended = { pick: "Update its branch on GitHub.", why: "It has conflicts." };
+
+  it("isn't said to be ready, and has its pull request to press", () => {
+    const { page, card } = shown(done(), { for: "clash", press: "open_pr", recommended });
+    expect(card?.line).toBe("Clashes with other work");
+    expect(buttons(page)).toContain("[Open pull request]");
+  });
+
+  it("has the other pull request to press first when that one is to be closed, and its own", () => {
+    const first = { pr: 105, link: "https://github.com/octo/demo/pull/105" };
+    const { page } = shown(done(), { for: "clash", press: "open_first", first, recommended });
+    expect(buttons(page)?.slice(0, 2)).toEqual(["[Open pull request #105]", "Open pull request"]);
+  });
+});
+
+describe("a pull request whose review passed with something unproven", () => {
+  it("has its pull request to press, and says what isn't proven", () => {
+    const run = {
+      ...{ review: { ...REVIEW, done: false, notes: ["C1 is unproven: no such test"] } },
+      ...{ ci: null, attempt: { agent: "a", model: "m" }, log_tail: [] },
+    };
+    const one = ticket("in_review", { category: "working", pr: 109, run });
+    const why = "Its review passed, but it isn't ready: C1 is unproven: no such test.";
+    const { page, card } = shown(one, { for: "unproven", press: "open_pr", why });
+    expect(buttons(page)?.[0]).toBe("[Open pull request]");
+    expect(page?.because).toContain("C1 is unproven");
+    expect(card?.line).not.toBe("Ready to try");
+  });
+});
+
 describe("work that can never fit the daily limit", () => {
   const why = "it can't start while the limit is on";
   const start = { state: "daily_limit", at: new Date(NOW).toISOString(), why };

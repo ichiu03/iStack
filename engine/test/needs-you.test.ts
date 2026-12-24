@@ -4,10 +4,11 @@ import { readFile, writeFile } from "node:fs/promises";
 import { afterEach, describe, expect, it } from "vitest";
 import { FAKE_REPO, issue } from "../../test-support/github-fake.ts";
 import { type MergeWorld, MINUTE, mergeWorld } from "../../test-support/merge-world.ts";
+import { seedInReview } from "../../test-support/review-seed.ts";
 import { answer, PR, switchReviews, TICKET } from "../../test-support/review-world.ts";
 import { type StartsWorld, startsWorld } from "../../test-support/starts-world.ts";
 import { DOCS_TICKET } from "../../test-support/worker-fake.ts";
-import { type Board, type CatchUp, ROUTES, UNDO_MS } from "../src/api.ts";
+import { type Board, type CatchUp, ROUTES, type Ticket, UNDO_MS } from "../src/api.ts";
 
 const FLOW = { timeout: 60_000 };
 const HOUR = 60 * MINUTE;
@@ -102,6 +103,166 @@ describe("a pull request that clashes before its first review", FLOW, () => {
     await m.w.review();
     const { waiting } = await m.catchUp("session_end");
     expect(waiting).toMatchObject([{ number: TICKET, for: "clash" }]);
+  });
+});
+
+describe("a pull request that gets a conflict after its review", FLOW, () => {
+  const CLASH = {
+    ...{ number: TICKET, for: "clash", press: "open_pr", pr: PR },
+    what: "It is finished, but it clashes with other work, so it can't be merged.",
+    recommended: { pick: "Update its branch on GitHub.", why: expect.stringMatching(/conflicts/) },
+  };
+
+  it.each([
+    ["off", false],
+    ["on", false],
+    ["off", true],
+    ["on", true],
+  ] as const)("needs the user, with merging %s and the label wanted: %s", async (merges, label) => {
+    const m = await merging();
+    if (label) m.wantLabel();
+    await m.w.review();
+    await m.set(merges);
+    m.w.github.pr.mergeable = "CONFLICTING";
+    await m.merges.poll();
+    m.pass(11 * MINUTE);
+    const { waiting, ready } = await settled(m);
+    expect(waiting).toMatchObject([CLASH]);
+    expect(ready).toEqual([]);
+    m.offline(); // what the last look at merging it kept is enough
+    const [kept] = (await m.catchUp()).waiting;
+    if (merges === "on") expect(kept?.for).toBe("clash");
+    m.online();
+    m.w.github.pr.mergeable = "MERGEABLE";
+    m.pass(11 * MINUTE);
+    const after = await settled(m);
+    if (label) expect(after.waiting).toMatchObject([{ for: "label" }]);
+    else expect([...after.waiting, ...after.ready]).toMatchObject([{ number: TICKET }]);
+    expect(after.waiting.map((one) => one.for)).not.toContain("clash");
+  });
+});
+
+describe("an older pull request nobody works on any more", FLOW, () => {
+  /** #7 finished behind #105, of ticket #5, whose issue isn't open any more and which was put away. */
+  async function behind(github: "closed" | "unlabelled" = "closed") {
+    const m = await merging();
+    const older = { state: "OPEN", files: ["shared.md"] };
+    const files = (names: string[]) => names.map((filename) => ({ filename, status: "modified" }));
+    m.github.files = files(["shared.md"]);
+    m.github.answer = async (args) => {
+      if (args.join(" ").startsWith("pr view 105 ")) return { state: older.state };
+      return /pulls\/105\/files/.test(args.join(" ")) ? [files(older.files)] : undefined;
+    };
+    m.w.inStore((store) => {
+      seedInReview(store, FAKE_REPO, m.w.dir, 5, "The first");
+      const {
+        state: _,
+        created_at: __,
+        updated_at: ___,
+        ...facts
+      } = store.ticket(FAKE_REPO, 5) as Ticket;
+      store.upsert({ ...facts, github }, m.now());
+      for (const state of ["needs_user", "new"] as const)
+        store.setState(FAKE_REPO, 5, state, m.now());
+    });
+    await m.w.review();
+    return { m, older };
+  }
+
+  it.each([
+    ["off", "closed"],
+    ["on", "closed"],
+    ["on", "unlabelled"],
+  ] as const)(
+    "is to be closed or merged first, with merging %s and its issue %s",
+    async (merges, github) => {
+      const { m } = await behind(github);
+      await m.set(merges);
+      await m.merges.poll();
+      const { waiting, ready } = await settled(m);
+      expect(waiting).toMatchObject([
+        {
+          ...{ number: TICKET, for: "clash", press: "open_first" },
+          first: { pr: 105, link: `https://github.com/${FAKE_REPO}/pull/105` },
+          recommended: {
+            pick: "Close or merge #105 first.",
+            why: "It changes shared.md too, and nobody works on it any more: ticket #5 isn't open.",
+          },
+        },
+      ]);
+      expect(ready).toEqual([]);
+      expect(m.asked()).toEqual([]);
+    },
+  );
+
+  it("holds nothing up once it is closed", async () => {
+    const { m, older } = await behind();
+    await m.set("on");
+    await m.merges.poll();
+    older.state = "CLOSED";
+    m.pass(6 * MINUTE);
+    await m.merges.poll();
+    expect(m.state()).toBe("merged");
+  });
+
+  it("holds nothing up while it changes other files", async () => {
+    const { m, older } = await behind();
+    older.files = ["other.md"];
+    await m.set("on");
+    await m.merges.poll();
+    expect(m.state()).toBe("merged");
+  });
+});
+
+describe("a pull request whose review passed but whose done check didn't", FLOW, () => {
+  const UNPROVEN = "- C1: `engine/test/nowhere.test.ts` shows it.";
+  const unproven = async (ci: "green" | "red" | "pending" = "green", merges = "off") => {
+    const m = await merging();
+    const { pr } = m.w.github;
+    pr.body = pr.body.replace(/^- C1.*$/m, UNPROVEN);
+    expect(pr.body).toContain(UNPROVEN);
+    await m.w.review();
+    await m.set(merges);
+    if (ci !== "green") {
+      m.w.github.ci = ci;
+      m.pass(11 * MINUTE);
+      await m.w.review(); // the done check looks again
+    }
+    return m;
+  };
+
+  it.each(["off", "on"])(
+    "needs the user when nothing will prove it, with merging %s",
+    async (merges) => {
+      const m = await unproven("green", merges);
+      const { waiting, report } = await settled(m);
+      expect(waiting).toMatchObject([
+        {
+          ...{ number: TICKET, for: "unproven", press: "open_pr", pr: PR },
+          recommended: { pick: "Look at what isn't proven first." },
+          why: "Its review passed, but it isn't ready: C1 is unproven: engine/test/nowhere.test.ts: not in the head commit.",
+        },
+      ]);
+      expect(report.working).toEqual([]);
+      m.offline(); // the done check's own words are kept
+      expect((await m.catchUp()).waiting).toMatchObject([{ for: "unproven" }]);
+    },
+  );
+
+  it("doesn't while its checks still run", async () => {
+    const m = await unproven("pending");
+    const { waiting, report } = await settled(m);
+    expect(waiting).toEqual([]);
+    expect(report.working).toMatchObject([{ number: TICKET }]);
+  });
+
+  it("has an unread report made anew", async () => {
+    const m = await unproven("pending");
+    expect((await m.catchUp()).waiting).toEqual([]);
+    m.w.github.ci = "green";
+    m.pass(11 * MINUTE);
+    await m.w.review();
+    expect((await m.catchUp("session_end")).waiting).toMatchObject([{ for: "unproven" }]);
   });
 });
 

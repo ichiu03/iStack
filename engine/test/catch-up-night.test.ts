@@ -411,7 +411,7 @@ describe("an unread report", FLOW, () => {
     const night = await catchUp(source(), "night_end");
     expect(night).toMatchObject({
       ready: [],
-      waiting: [{ number: TICKET, recommended: { pick: "Don't merge it yet." } }],
+      waiting: [{ number: TICKET, recommended: { pick: "Update its branch on GitHub." } }],
     });
     m.w.github.pr.mergeable = "MERGEABLE";
     expect((await m.catchUp()).waiting).toEqual([]);

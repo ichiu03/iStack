@@ -826,7 +826,15 @@ export const SHIPPED_SHOWN = 50;
  * it is.
  */
 export type Press =
-  "change" | "review_again" | "open_pr" | "try" | "resume" | "settings" | "draft" | "none";
+  | "change"
+  | "review_again"
+  | "open_pr"
+  | "open_first"
+  | "try"
+  | "resume"
+  | "settings"
+  | "draft"
+  | "none";
 
 export interface BoardWaiting extends CatchUpWaiting {
   /** Null for the ticket's first button. */
@@ -894,7 +902,16 @@ export interface CatchUpPick {
  * change in a ticket they `sent_back`. A PR iStack is about to merge isn't here but in `ready`.
  */
 export interface CatchUpWaiting extends CatchUpTicket {
-  for: "yes" | "stopped" | "check" | "label" | "resume" | "clash" | "limit" | "sent_back";
+  for:
+    | "yes"
+    | "stopped"
+    | "check"
+    | "label"
+    | "unproven"
+    | "resume"
+    | "clash"
+    | "limit"
+    | "sent_back";
   /** What it is, in one sentence. */
   what: string;
   /** The first sentence of the ticket's goal; null when it has none. */
@@ -914,7 +931,9 @@ export interface CatchUpWaiting extends CatchUpTicket {
   reviewer_said: string | null;
   /** For `yes`: its last run ended without a pull request, and `why` says how. */
   again?: boolean;
-  /** For `check` and `label`: what the done check found wanting or flagged; else empty. */
+  /** For `clash`: the other pull request to close or merge before it, when that is what is in its way. */
+  first?: { pr: number; link: string };
+  /** For a finished PR: what the done check found wanting or flagged; else empty. */
   notes: string[];
   /** For `check` and `label`: why the engine hasn't merged it; else null. */
   not_merged: string | null;

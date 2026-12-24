@@ -1,7 +1,7 @@
 // "What you missed" in the window: what the panel says of a report, and when one is read, asked for
 // and marked as seen, with an engine the test plays.
 import { expect, it, vi } from "vitest";
-import type { BoardTicket, CatchUp, TicketState } from "../../engine/src/api.ts";
+import type { BoardTicket, CatchUp, CatchUpWaiting, TicketState } from "../../engine/src/api.ts";
 import { pageLists } from "../../test-support/page-lists.ts";
 import { reportPart } from "../src/window/core-report.ts";
 import { hasNews, reportPanelView } from "../src/window/core-report-view.ts";
@@ -177,6 +177,28 @@ it("says where a ticket that waited has got to since, and no longer what to do a
     ["resume", "in_review"],
   ];
   for (const [kind, now] of still) expect(seen(kind, now)[1]).toMatch(/[a-z]/);
+});
+
+it.each(["clash", "unproven"])("says that one held up by a %s goes on once nothing is", (kind) => {
+  const all = report("held", { waiting: [waits(1, kind)] });
+  const shown = (now: CatchUpWaiting["for"] | null) => {
+    const state = stateOf(all, "on", "in_review");
+    const waiting = now ? [{ number: 1, for: now }] : [];
+    Object.assign(state.board ?? {}, { waiting });
+    return reportPanelView(state).report?.groups[0]?.entries[0]?.why;
+  };
+  expect(shown(kind as CatchUpWaiting["for"])).toBe("Why 1");
+  expect(shown(null)).toBe("It goes on since this report.");
+});
+
+it("has a button to the pull request that is to be closed first", () => {
+  const first = { pr: 105, link: `${SITE}/pull/105` };
+  const all = report("first", { waiting: [waits(1, "clash", { pr: 101, first })] });
+  const { buttons } = shownOf(all, "on", "in_review").groups[0]?.entries[0] ?? {};
+  expect(buttons?.at(-1)).toEqual({
+    ...{ id: "first", label: "Open pull request #105" },
+    intent: { do: "openLink", link: first.link },
+  });
 });
 
 it("doesn't ask the user to merge what iStack is merging, and says once it has", () => {

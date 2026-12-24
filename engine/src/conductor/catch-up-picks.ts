@@ -10,7 +10,7 @@ import type {
   LastTry,
   Press,
 } from "../api.ts";
-import { settlesItself } from "./clashes.ts";
+import { type leftOpenBy, settlesItself } from "./clashes.ts";
 import type { Cause } from "./last-try.ts";
 import type { Readiness } from "./merges.ts";
 import { TRIAGE_LABEL } from "./sync.ts";
@@ -133,6 +133,11 @@ const AGAIN: Record<Cause, (last: LastTry, known: Known) => CatchUpPick> = {
       "Sign in to Claude Code, then try again.",
       `Until then it would only be cut short again.${goesOn(last)}`,
     ),
+  cloud_login: (last) =>
+    pick(
+      "Renew Claude's login on GitHub, then try again.",
+      `Until then it would only be cut short again.${goesOn(last)}`,
+    ),
   cut: (last) =>
     pick("Try again.", `It was cut short: nothing was wrong with the work itself.${goesOn(last)}`),
   budget: (last) =>
@@ -164,18 +169,30 @@ export const isUnproven = (reason: string | null): boolean => UNPROVEN.test(reas
 const FOREIGN = /^its issue was filed by /;
 export const isForeign = (reason: string | null): boolean => FOREIGN.test(reason ?? "");
 
+/** A PR that waits for the user to end another, which nobody works on any more. */
+export const closeFirst = ({ pr, number, what }: NonNullable<ReturnType<typeof leftOpenBy>>) =>
+  pick(
+    `Close or merge #${pr} first.`,
+    `It changes ${what}, and nobody works on it any more: ticket #${number} isn't open.`,
+  );
+
+const UPDATE = "Update its branch on GitHub.";
 /** The picks for work that is held up until the user does something. */
-const HELD_UP: Record<"clash" | "limit", CatchUpPick> = {
+const HELD_UP: Record<"clash" | "clash_late" | "limit", CatchUpPick> = {
   clash: pick(
-    "Update its branch on GitHub.",
+    UPDATE,
     "It has conflicts with the branch it goes into, and until they are settled its checks and its review can't start.",
+  ),
+  clash_late: pick(
+    UPDATE,
+    "It has conflicts with the branch it goes into, and until they are settled it can't be merged.",
   ),
   limit: pick(
     "Raise or switch off the daily limit in the settings.",
     "It may cost more than a whole day's limit, so waiting won't help.",
   ),
 };
-export const pickOf = (what: "clash" | "limit"): CatchUpPick => HELD_UP[what];
+export const pickOf = (what: keyof typeof HELD_UP): CatchUpPick => HELD_UP[what];
 
 /** What the engine writes on a ticket it gives to the user, and what helps; first match wins. */
 const STOPPED: [RegExp, CatchUpPick][] = [
@@ -231,8 +248,8 @@ const STOPPED: [RegExp, CatchUpPick][] = [
   ],
 ];
 
-/** A PR that came back only because not all of it is proven. */
-function unproven({ one_way }: Known): CatchUpPick {
+/** A PR whose review found nothing to fix, but not all of which is proven. */
+export function unproven({ one_way }: Pick<Known, "one_way">): CatchUpPick {
   const final = undone(one_way);
   const but = final ? `, but ${final}` : "";
   const why = `Its review found nothing that must be fixed${but}, so whether that is enough is yours to weigh.`;
@@ -379,6 +396,7 @@ const PRESS: [RegExp, Press][] = [
   [/^(?:Split it into smaller tickets\.|Correct what its issue says)/, "change"],
   [/^Ask for another review\./, "review_again"],
   [/^(?:Look at what isn't proven|Check the pull request for|Update its branch on)/, "open_pr"],
+  [/^Close or merge #/, "open_first"],
   [/^Raise or switch off the daily limit/, "settings"],
   [/^Try it, /, "try"],
   [/^Read Alfred's corrected ticket/, "draft"],
@@ -392,7 +410,14 @@ export function pressFor({ for: wants, recommended: { pick } }: CatchUpWaiting):
 
 /** Some of them, told apart further. */
 type Closer =
-  "again" | "unproven" | "problem" | "corrected" | "foreign" | "limit_undo" | "limit_again";
+  | "again"
+  | "problem"
+  | "clash_late"
+  | "clash_left"
+  | "corrected"
+  | "foreign"
+  | "limit_undo"
+  | "limit_again";
 
 /** What the user can do about each thing that waits. */
 const TODO: Record<CatchUpWaiting["for"] | Closer, string> = {
@@ -407,6 +432,8 @@ const TODO: Record<CatchUpWaiting["for"] | Closer, string> = {
   foreign: "File it again yourself, if you want it done.",
   resume: "Resume the automatic reviews.",
   clash: "Open its pull request on GitHub, and settle its conflicts there.",
+  clash_late: "Open its pull request on GitHub, and settle its conflicts there.",
+  clash_left: "Close or merge the other pull request on GitHub.",
   limit: "Raise or switch off the daily limit in the settings.",
   limit_undo: "Raise or switch off the daily limit in the settings, or undo your yes.",
   limit_again: "Raise or switch off the daily limit in the settings, or stop it.",
@@ -422,7 +449,8 @@ export function todoFor(what: keyof typeof TODO, github: GithubStatus): string {
 
 /** What each thing that waits is, in a sentence. */
 export const WHAT: Record<
-  CatchUpWaiting["for"] | "again" | "saved" | "fix" | "problem" | "corrected" | "limit_review",
+  | (CatchUpWaiting["for"] | "again" | "saved" | "fix" | "problem" | "corrected")
+  | ("limit_review" | "clash_late" | "clash_left"),
   string
 > = {
   yes: "It is ready to start and needs your yes.",
@@ -436,6 +464,9 @@ export const WHAT: Record<
   label: "It is finished, but it changes existing tests, which only you may approve.",
   resume: "It is built, but its review waits until you resume automatic reviews.",
   clash: "It is built, but it clashes with other work, so nothing checks it.",
+  clash_late: "It is finished, but it clashes with other work, so it can't be merged.",
+  clash_left: "It is finished, but another pull request that is still open changes the same files.",
+  unproven: "Its review passed, but not all of it is proven, and nothing will prove it by itself.",
   limit: "You said yes to it, but it can never start under the daily limit.",
   limit_review: "It is built, but its review can never start under the daily limit.",
   sent_back: "You sent it back, and it waits for you to say what to change.",
@@ -447,7 +478,17 @@ export const WHAT: Record<
  * put aside.
  */
 const URGENT: Record<CatchUpWaiting["for"], number> = {
-  ...{ resume: 0, check: 1, label: 1, stopped: 2, clash: 2, limit: 2, yes: 4, sent_back: 5 },
+  ...{
+    resume: 0,
+    check: 1,
+    label: 1,
+    unproven: 1,
+    stopped: 2,
+    clash: 2,
+    limit: 2,
+    yes: 4,
+    sent_back: 5,
+  },
 };
 const RISK = ["high", "medium", "low"];
 /** No label ranks as the riskiest: nobody has weighed it. */

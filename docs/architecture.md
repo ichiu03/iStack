@@ -1754,7 +1754,9 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   it. The review watch reads the description at each poll too, before a fix run can rewrite it.
 - Clashes (`conductor/clashes.ts`) are between the PRs iStack's runs opened, by the files each changed.
   While an open PR with a lower number shares a file with it, whatever that PR's ticket waits for, a PR
-  waits. With none in its way, GitHub is always asked what the base has gained that its head lacks, as
+  waits, as long as that ticket's issue is open (`earlierThan`). One whose issue is closed or no longer
+  iStack's is nobody's work, so a PR that shares a file with it waits for the user to close or merge that
+  one (`leftBefore`, `Clash.left`). With none in its way, GitHub is always asked what the base has gained that its head lacks, as
   the user merges by hand too. If that touches one of its files, iStack asks GitHub to update its branch
   (`update-branch`, only at the head it looked at, under the settings lock like a merge). The new head
   drops the review, so CI, the review and the done check all pass again on both changes before it merges.
@@ -1795,10 +1797,15 @@ Tickets forming, from your calls and your agents. A look only places and draws t
   you and Ready to try holds only what iStack merges next. `core-order.ts` puts each ticket in its part
   and ranks nothing.
 - **What else needs the user.** A finished PR stays theirs while it is open, whatever GitHub shows of it
-  later (`finished`). So is work held up until they act (`heldUp`): a PR that clashes before its checks
-  ran (`clash`: GitHub can't settle a real conflict and no agent is told to, so it is "Update its branch
-  on GitHub"), and a run or review whose most dollars are over the whole daily limit (`limit`, with a
-  button to the settings). One that only waits for room or for tomorrow is Working. When Ready to try is
+  later (`finished`). So is work held up until they act: a PR with a clash that is theirs to settle (`clash`, which
+  `clashFor` alone decides, before a label is asked for): conflicts, before its checks ran or after its
+  review, as GitHub can't settle a real one and no agent is told to ("Update its branch on GitHub"), or
+  an older PR nobody works on any more ("Close or merge #105 first", with a button to that one:
+  `CatchUpWaiting.first`). Whatever else learns to settle a clash is asked before `clashFor`. Then a PR
+  whose review passed with something nothing will prove by itself (`unproven`, `unprovenOf`: a criterion,
+  a failed CI run; not while CI may still pass, and a missing proof comment alone doesn't count), and a run
+  or review whose most dollars are over the whole daily limit (`limit`, with a button to the settings).
+  One that only waits for room or for tomorrow is Working. When Ready to try is
   empty but finished work waits under Needs you, it says so (`Group.elsewhere`).
 - **GitHub.** The page is read every second, so it never waits for GitHub: `live-reads.ts` keeps what
   GitHub last showed of each finished PR, and a report's own read counts too. It counts until the ticket
@@ -1817,6 +1824,11 @@ Tickets forming, from your calls and your agents. A look only places and draws t
 - **It holds still.** While the user is at the window (moved, scrolled, typed or pressed in the last
   minute), cards keep their places and a new one goes last in its part (`takeOrder`). The engine's order
   comes back a minute after, or at once when they do something to a ticket.
+- **Every part shows who is in it.** A part with tickets shows at least one, during a call too
+  (`onlyCounted` in `e2e/checks.ts`). Midnight has one list for all of them, so the first ticket of
+  Working and of the finished work stays in sight under its heading until the list gets there (`.kept`).
+  An open call there is as tall as its words, up to what leaves room for those (`--call`, set by `fitCall`
+  in `core-focus.ts`; it stays as it is while the user is in it).
 - **Large text.** The looks are laid out for 1100 by 720, in `var(--vh)` and `var(--vw)`, never `vh` and
   `vw`. With the text zoomed fewer pixels than that fit, and the page scrolls (`base.css`).
 

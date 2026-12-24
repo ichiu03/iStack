@@ -16,7 +16,7 @@ import { forRepo, type Gh } from "../gh.ts";
 import { plain } from "../review/plain.ts";
 import { readAutoMerge, withLock } from "../settings.ts";
 import { prOf } from "./approval.ts";
-import { clashOf, earlierThan } from "./clashes.ts";
+import { CONFLICTS, clashOf, earlierThan, leftBefore } from "./clashes.ts";
 import { type GhProblem, ghProblem } from "./gh-problem.ts";
 import type { MergeRow } from "./merge-rows.ts";
 import { listed, testsWhy } from "./okayed-tests.ts";
@@ -93,14 +93,14 @@ function shipReview(store: TicketStore, { repo, number }: TicketKey, pr: number)
 const BLOCKED: Record<string, string> = {
   BEHIND: "its branch is behind the one it goes into, and GitHub wants it up to date",
   BLOCKED: "GitHub's rules for the branch aren't met: a required check or approval is missing",
-  DIRTY: "it has conflicts with the branch it goes into",
+  DIRTY: CONFLICTS,
   UNSTABLE: "a check on it failed or is still running",
 };
 export const WORKING_IT_OUT = "GitHub is still working out whether it can merge";
 
 /** Why GitHub wouldn't merge it now, or null. */
 function blocked({ mergeable, mergeStateStatus }: MergeView): string | null {
-  if (mergeable === "CONFLICTING") return BLOCKED.DIRTY ?? null;
+  if (mergeable === "CONFLICTING") return CONFLICTS;
   const open = mergeStateStatus === "CLEAN" || mergeStateStatus === "HAS_HOOKS";
   if (mergeable === "MERGEABLE" && open) return null;
   return BLOCKED[mergeStateStatus] ?? WORKING_IT_OUT;
@@ -140,6 +140,8 @@ export interface Readiness {
   risk: ChangeRisk;
   /** Why it can't be undone (`cantBeUndone`), or null. */
   one_way: string | null;
+  /** GitHub can't put its changes and its base's together, whatever else holds it. */
+  conflicts: boolean;
   /** What `why` says is that it has to be checked again, with its base's newest changes. */
   recheck: boolean;
   /** Why it isn't merged by itself as it stands, in plain words; null when it could be. */
@@ -153,7 +155,7 @@ const first = (reasons: ([boolean, string] | string | null)[]) =>
 /** Whether GitHub says a PR can't be merged as it stands, and why. */
 const conflicts = ({ mergeable }: MergeView): [boolean, string] => [
   mergeable === "CONFLICTING",
-  BLOCKED.DIRTY as string,
+  CONFLICTS,
 ];
 
 /**
@@ -175,7 +177,7 @@ export async function readiness(
   const stored = store.ticket(repo, number)?.github ?? "gone";
   const branch = store.attempts(repo, number).find((one) => one.pr === pr)?.branch;
   const agreed = store.approvedBody(repo, number)?.text;
-  const earlier = earlierThan(store, ticket, pr);
+  const others = { earlier: earlierThan(store, ticket, pr), left: leftBefore(store, ticket, pr) };
   const page = await evidence(store, gh, repo, pr);
   const filesOf = (of: number) => listed<ChangedFile>(gh, `repos/${repo}/pulls/${of}/files`);
   const [named, files, { facts, body }] = await Promise.all([
@@ -186,7 +188,7 @@ export async function readiness(
   const base = named.trim();
   const { changes, needs, person } = await guarded(gh, repo, pr, base, files);
   const risk = await changeRisk(facts.risk, files, riskFile);
-  const clash = await clashOf(gh, { repo, files, head: page.pr.head, base }, earlier, filesOf);
+  const clash = await clashOf(gh, { repo, files, head: page.pr.head, base }, others, filesOf);
   const view = await viewMerge(gh, repo, pr);
   const approved = person && view.labels.some(({ name }) => name === APPROVAL_LABEL);
   const label = page.guard.state === "needs-label" || (needs && !approved);
@@ -210,6 +212,7 @@ export async function readiness(
     [files.length >= MOST_FILES, "it changes more files than GitHub lists, so it waits for you"],
     // Before the label: checking it again moves its head, which the label is for.
     clash.waits,
+    clash.left,
     conflicts(view),
     clash.recheck,
     [label, label_why],
@@ -217,6 +220,7 @@ export async function readiness(
   ]);
   return {
     ...{ page, base, state: view.state, label, label_why, risk, one_way },
+    conflicts: view.mergeable === "CONFLICTING",
     recheck: why !== null && why === clash.recheck,
     why: why ?? blocked(view) ?? undoable(one_way) ?? risky(risk),
   };

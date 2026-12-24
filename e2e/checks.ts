@@ -41,6 +41,32 @@ export const misfits = (page: Page) =>
 /** `misfits` of a page on which all fits, at the smallest size. */
 export const FITS = { page: [1100, 720], wide: [], outside: [] };
 
+/**
+ * The parts of the page (page-order: "Needs you", who works on what, finished work) that have tickets but
+ * show none of them: only a heading and a count. A ticket shows when all that its card says is in the window, with
+ * nothing over it.
+ */
+export const onlyCounted = (page: Page) =>
+  page.evaluate(() => {
+    const shows = (card: Element) =>
+      [...card.querySelectorAll("*")]
+        .filter((one) => !one.childElementCount && one.textContent?.trim())
+        .every((one) => {
+          const { left, top, right, bottom } = one.getBoundingClientRect();
+          const letter = Number.parseFloat(getComputedStyle(one).fontSize) / 4; // from its middle
+          return [(top + bottom) / 2 - letter, (top + bottom) / 2 + letter].every((y) =>
+            [left + 1, right - 1].every((x) => card.contains(document.elementFromPoint(x, y))),
+          );
+        });
+    return [...document.querySelectorAll("section[aria-label]")]
+      .map((part) => ({
+        name: part.getAttribute("aria-label"),
+        cards: [...part.querySelectorAll('[data-testid="card"]')],
+      }))
+      .filter(({ cards }) => cards.length && !cards.some(shows))
+      .map(({ name }) => name);
+  });
+
 /** The last yes to several drafts: `button` ignores a press for a second after the yes before it. */
 export const lastYes = (button: Locator, sent: () => unknown[]) =>
   expect

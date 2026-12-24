@@ -236,6 +236,10 @@ export class ReviewGithub {
       const parents = this.git("rev-list", "--parents", "-n1", sha).split(" ").slice(1);
       return { parents: parents.map((one) => ({ sha: one })) };
     }
+    if (path === `git/trees/${sha}?recursive=1`) {
+      const files = this.git("ls-tree", "-r", "--name-only", sha).split("\n");
+      return { truncated: false, tree: files.map((file) => ({ type: "blob", path: file })) };
+    }
     if (path === `commits/${sha}/status`) {
       const description = "No existing tests or checks changed.";
       return {
