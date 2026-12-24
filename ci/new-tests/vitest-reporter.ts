@@ -1,0 +1,43 @@
+// A Vitest reporter that writes a run's results in the check's own shape (results.ts). The built-in
+// JSON one drops why a `beforeAll` failed, which would make its tests look merely skipped.
+import type { Reporter, TestCase, TestModule } from "vitest/node";
+import { type Failure, type FileRun, type TestRun, writeResults } from "./results.ts";
+
+// The run is started with `expect.requireAssertions`, which fails a test that made none with this.
+const NO_ASSERTION = /^expected any number of assertion, but got none/;
+
+type Errors = readonly { name?: string; message: string }[];
+
+const failures = (errors: Errors): Failure[] =>
+  errors.map(({ name, message }) => ({ message, assertion: name === "AssertionError" }));
+
+/** The errors of the set-up around a test: its describes' hooks and its file's. */
+function setUpErrors(test: TestCase): Failure[] {
+  const found: Failure[] = [];
+  for (let at: TestCase["parent"] | null = test.parent; at; at = "parent" in at ? at.parent : null)
+    found.push(...failures(at.errors()));
+  return found;
+}
+
+function testRun(test: TestCase): TestRun {
+  const { state, errors = [] } = test.result();
+  const own = errors.filter((error) => !NO_ASSERTION.test(error.message));
+  const asserted = own.length === errors.length;
+  const setUp = state === "skipped" ? setUpErrors(test) : [];
+  const run = { name: test.fullName, line: 0, column: 0, ...test.location, asserted };
+  if (setUp.length > 0) return { ...run, state: "failed", failures: setUp };
+  if (state === "failed" && own.length > 0) return { ...run, state, failures: failures(own) };
+  return { ...run, state: state === "skipped" ? state : "passed", failures: [] };
+}
+
+function fileRun(module: TestModule): FileRun {
+  const tests = [...module.children.allTests()].map(testRun);
+  const loadError = tests.length === 0 ? (module.errors()[0]?.message ?? null) : null;
+  return { file: module.relativeModuleId, loadError, tests };
+}
+
+export default class implements Reporter {
+  onTestRunEnd(modules: readonly TestModule[]): void {
+    writeResults(modules.map(fileRun));
+  }
+}
