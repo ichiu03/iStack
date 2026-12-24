@@ -166,7 +166,7 @@ function whyStopped(store: TicketStore, ticket: BoardTicket, input: RoutingInput
   return told(why, input, { agent, model, reason: ticket.route?.reason ?? "" });
 }
 
-const FAILED: readonly RunOutcome[] = ["failed", "killed", "orphaned", "unstarted"];
+const FAILED: readonly RunOutcome[] = ["failed", "killed", "orphaned", "unstarted", "outside"];
 
 /** The runs that ended in the period, oldest first, each with its ticket. */
 function ended({ store, tickets, since, until }: Reading) {

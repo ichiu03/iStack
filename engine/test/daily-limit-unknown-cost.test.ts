@@ -1,8 +1,17 @@
 // A run whose cost can't be learned makes no room under the daily money limit: it counts at what its
 // agent says it cost, else at all it set aside ($15 here: $10 × `hard_multiplier`). In startsWorld the
 // limit is $200.
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  cantDoWorld,
+  ends,
+  HANGS,
+  KEY,
+  OUT_OF_MONEY,
+  WORK,
+} from "../../test-support/cant-do-world.ts";
 import { issue } from "../../test-support/github-fake.ts";
 import { type StartsWorld, startsWorld } from "../../test-support/starts-world.ts";
 import { DOCS_TICKET, runWorld } from "../../test-support/worker-fake.ts";
@@ -135,4 +144,50 @@ it("Claude Code's own total is what a run costs whose model has no price", async
   await w.runner.idle();
   expect(w.attempts(8)[0]).toMatchObject({ usd: 0.03 });
   expect(await log(8)).toContain("it counts at $0.03, what its agent says it cost");
+});
+
+// Real git, the real Claude Code adapter, and a pretend `claude` that leaves no transcript to price.
+describe("a run that hands in no PR, its work saved", () => {
+  const PROBLEM = 'echo "It names no page." > "$box/ticket-problem.md"\n';
+  const wellFor = (total_cost_usd: number) =>
+    ends({ subtype: "success", is_error: false, result: "done", total_cost_usd });
+  const cutOff = {
+    ...{ subtype: "success", is_error: true, terminal_reason: "api_error" },
+    ...{ api_error_status: 529, result: "Overloaded" },
+  };
+
+  it.each([
+    ["says it couldn't do this", `${PROBLEM}${ends()}`, "ticket_problem", 15],
+    [
+      "says it couldn't do this, and what it cost",
+      `${PROBLEM}${wellFor(0.42)}`,
+      "ticket_problem",
+      0.42,
+    ],
+    ["is out of money by its own count", OUT_OF_MONEY, "killed", 15],
+    ["is cut short by Claude's API", `${ends(cutOff)}exit 1\n`, "outside", 15],
+    [
+      "is cut short, and says what it cost",
+      ends({ ...cutOff, total_cost_usd: 0.42 }),
+      "outside",
+      0.42,
+    ],
+    ["crashes", "kill -KILL $$\n", "killed", 15],
+    ["is stopped by the user", HANGS, "stopped", 15],
+  ])("counts all the same when it %s", async (_how, script, outcome, usd) => {
+    const x = await cantDoWorld();
+    try {
+      await x.start(`${WORK}${script}`);
+      if (script === HANGS) {
+        await vi.waitFor(() => expect(existsSync(x.file("hanging"))).toBe(true), 20_000);
+        await x.runner.stopRun(KEY);
+      }
+      await x.runner.idle();
+      expect(x.attempts()).toMatchObject([{ outcome, usd }]);
+      expect(x.saved()).toContain("committed.txt");
+      expect(x.read((store) => store.spentSince("2000", 1.5))).toBe(usd);
+    } finally {
+      await x.close();
+    }
+  });
 });

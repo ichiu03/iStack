@@ -13,12 +13,18 @@ import type { PriceTable } from "../ledger/prices.ts";
 import { type RunLimits, readRunLimits } from "../registry.ts";
 import { claudeCode, command } from "./claude-adapter.ts";
 import type { Owner } from "./dispatch.ts";
-import type { IsolationPlaces } from "./isolation.ts";
+import { type Draft, MOST_DRAFTS, problemText, readDrafts } from "./handed-in.ts";
+import { type IsolationPlaces, mirrorOf, savedRef } from "./isolation.ts";
+import { plainWhy } from "./last-try.ts";
+import { isOutside } from "./outside.ts";
 import { decideRoute, routingInput, toUser } from "./route.ts";
 import { secretInPr } from "./secrets.ts";
 import { keyOf, openStore, type TicketStore } from "./store.ts";
 import {
   type Fix,
+  Outside,
+  type Saved,
+  type SavedWork,
   Superseded,
   type WorkerAdapter,
   type WorkerContext,
@@ -102,6 +108,14 @@ interface Live {
   over: PromiseWithResolvers<void>;
   /** Why the engine couldn't open the PR the run asked for. */
   prError?: string;
+  /** That was something outside the run, such as the network (Outside). */
+  outside?: boolean;
+  /** Why its ticket can't be done as written, in the worker's words. */
+  problem?: string;
+  /** Other problems it spotted. */
+  drafts: Draft[];
+  /** The work an earlier try left, for this one. */
+  saved?: SavedWork;
   /** The review it answers, for a fix run. */
   fix?: Fix;
   /** Why a fix run's PR moved on without it (Superseded). */
@@ -221,7 +235,8 @@ export class Runner {
 
   #newLive(attempt: Attempt, title: string): Live {
     const over = Promise.withResolvers<void>();
-    return { attempt, title, usd: 0, hard: 1, worked: false, started: Date.now(), over };
+    const started = Date.now();
+    return { attempt, title, usd: 0, hard: 1, worked: false, started, over, drafts: [] };
   }
 
   /** Opens the run's log, private to the user. */
@@ -251,6 +266,7 @@ export class Runner {
       body,
       hard: live.hard,
       fix: live.fix,
+      saved: live.saved,
       log: (...lines) => this.#write(live, ...lines),
       spent: (usd) => {
         live.usd = usd;
@@ -292,6 +308,7 @@ export class Runner {
     if (attempt.fix_pr) {
       live.fix = this.#withStore((s) => s.pendingFix(attempt.repo, attempt.number)) ?? undefined;
     }
+    live.saved = this.#withStore((store) => savedFor(store, attempt));
     this.live.set(id(attempt), live);
     let ended: Promise<void> | undefined;
     try {
@@ -425,14 +442,23 @@ export class Runner {
     const { attempt, work } = live;
     await work?.settle();
     const outcome = exit.unstarted || !work ? { denied: [] } : work.outcome();
+    await this.#said(live);
     const pr = await this.#pr(live, exit, outcome);
+    const verdict = judge(live, exit, outcome, pr);
+    const saved = verdict.outcome === "pr" ? null : await this.#save(live);
     const left = (await work?.discard()) ?? null;
     if (left) this.#write(live, `couldn't remove its clone: ${left}`);
-    const verdict = judge(live, exit, outcome, pr);
     const cost = await this.#cost(live, outcome);
     const ended_at = this.now().toISOString();
     const end = { ...verdict, pr, usd: cost.usd, ended_at };
-    const claimed = this.#withStore((store) => store.endAttempt(keyOf(attempt), end));
+    const claimed = this.#withStore((store) =>
+      store.transaction(() => {
+        if (!store.endAttempt(keyOf(attempt), end)) return false;
+        store.keepSpotted(attempt, live.drafts);
+        if (saved) store.keepSaved(attempt, saved);
+        return true;
+      }),
+    );
     if (claimed) {
       if (cost.used) await this.#ledger(live, pr, cost.used);
       await this.#settle(attempt, end);
@@ -440,6 +466,37 @@ export class Runner {
     const said = verdict.reason ? ` (${verdict.reason})` : "";
     this.#write(live, claimed ? `ended: ${verdict.outcome}${said}` : "ended elsewhere");
     await new Promise((resolve) => (live.log ? live.log.end(resolve) : resolve(null)));
+  }
+
+  /** Reads what the run said besides its PR, however it ended: a problem with its ticket, and drafts. */
+  async #said(live: Live): Promise<void> {
+    const { worktree } = live.attempt;
+    const { problem = null, drafts = null } = (await live.work?.said?.()) ?? {};
+    if (problem !== null) {
+      live.problem = problemText(problem, worktree);
+      this.#write(live, "it says the ticket has a problem");
+    }
+    const listed = drafts === null ? [] : readDrafts(drafts, worktree);
+    live.drafts = listed.slice(0, MOST_DRAFTS);
+    if (listed.length) {
+      const most = listed.length > MOST_DRAFTS ? `, of which ${MOST_DRAFTS} are kept` : "";
+      this.#write(live, `it listed ${problems(listed.length)}${most}`);
+    }
+  }
+
+  /** Has its adapter save the work of a run that handed in no PR, before its clone goes. */
+  async #save(live: Live): Promise<Saved | null> {
+    const { attempt, work } = live;
+    const saved = await Promise.resolve(work?.save?.()).then(
+      (one) => one ?? null,
+      (error): Saved => ({ saved: null, lost: message(error), further: false }),
+    );
+    if (saved?.saved) {
+      const mirror = mirrorOf(this.deps.isolation, attempt.repo);
+      this.#write(live, `saved its work: git fetch ${mirror} ${savedRef(attempt)}`);
+    }
+    if (saved?.lost) this.#write(live, `couldn't save all its work: ${saved.lost}`);
+    return saved;
   }
 
   /**
@@ -453,7 +510,8 @@ export class Runner {
     let pr: number | null;
     live.handingIn = true;
     try {
-      pr = await live.work.pr(!live.stopped && !outcome.failure);
+      const well = !live.stopped && !outcome.failure && live.problem === undefined;
+      pr = await live.work.pr(well);
     } catch (error) {
       return this.#noPr(live, error);
     }
@@ -475,6 +533,7 @@ export class Runner {
     const why = moved ? error.message : `couldn't ${what}: ${message(error)}`;
     if (moved) live.superseded = why;
     else live.prError = why;
+    live.outside = error instanceof Outside;
     this.#write(live, why);
     return moved ? (fix_pr ?? null) : null;
   }
@@ -496,6 +555,7 @@ export class Runner {
         break;
       } catch (error) {
         if (tries >= SCAN_TRIES) {
+          live.outside = isOutside(error);
           return `couldn't check its PR #${pr} for secrets: ${message(error)}`;
         }
         await sleep(scanRetryMs * tries);
@@ -565,8 +625,8 @@ export class Runner {
   /**
    * Moves the ticket of an attempt that just ended, if it is still `running`: to `in_review`
    * with a PR; otherwise to a route waiting for approval again (high effort after a counted
-   * failure), or to the user once failures reach `max_failed_attempts`, labelling the issue
-   * `status:needs-user`.
+   * failure), or to the user once failures reach `max_failed_attempts` or as soon as the worker says
+   * the ticket has a problem, labelling the issue `status:needs-user`.
    */
   async #settle(attempt: Attempt, end: Verdict & { pr: number | null }) {
     const [limits, input] = await Promise.all([
@@ -630,6 +690,30 @@ interface Verdict {
   reason: string | null;
 }
 
+/** "1 other problem", "3 other problems". */
+const problems = (n: number) => `${n} other problem${n === 1 ? "" : "s"}`;
+
+/** The saved work the ticket's next run gets, and how the run that left it ended. */
+function savedFor(store: TicketStore, { repo, number }: TicketKey): SavedWork | undefined {
+  const attempt = store.lastSaved(repo, number);
+  if (attempt === undefined) return undefined;
+  const run = store.attempts(repo, number).find((one) => one.attempt === attempt);
+  const said = run?.outcome === "ticket_problem" ? "It said the ticket had a problem." : null;
+  const why = said ?? plainWhy(run?.reason ?? null) ?? "It ended without a pull request.";
+  return { attempt, why };
+}
+
+/** The outcome of a run that didn't end well, by what caused that (WorkerOutcome). */
+const CAUSED = { own: "failed", outside: "outside", budget: "killed", crash: "killed" } as const;
+
+/** How a run that ended well by itself, but has no PR, ended. */
+function noPr({ attempt, prError, outside, drafts }: Live, why: (main: string) => string | null) {
+  if (prError) return { outcome: CAUSED[outside ? "outside" : "own"], reason: why(prError) };
+  const asked = attempt.fix_pr ? "its fixes to be pushed" : "a PR";
+  const listed = drafts.length ? `, but listed ${problems(drafts.length)}` : "";
+  return { outcome: CAUSED.own, reason: why(`it ended without asking for ${asked}${listed}`) };
+}
+
 /** How a run ended, and why, from how it exited, what its adapter says and whether it has a PR. */
 function judge(live: Live, exit: Exit, outcome: WorkerOutcome, pr: number | null): Verdict {
   const { denied: actions } = outcome;
@@ -637,17 +721,13 @@ function judge(live: Live, exit: Exit, outcome: WorkerOutcome, pr: number | null
   const why = (main: string) => [main, denied].filter(Boolean).join("; ") || null;
   if (live.stopped?.outcome === "stopped") return { ...live.stopped, reason: live.stopped.why };
   if (exit.unstarted) return { outcome: "unstarted", reason: why(exit.unstarted) };
+  if (live.problem !== undefined) return { outcome: "ticket_problem", reason: live.problem };
   if (live.stopped) return { outcome: live.stopped.outcome, reason: why(live.stopped.why) };
-  if (outcome.failure) return { outcome: "failed", reason: why(outcome.failure) };
-  if (live.superseded) return { outcome: "superseded", reason: why(live.superseded) };
-  if (pr === null) {
-    const asked = live.attempt.fix_pr ? "its fixes to be pushed" : "a PR";
-    return {
-      outcome: "failed",
-      reason: why(live.prError ?? `it ended without asking for ${asked}`),
-    };
+  if (outcome.failure) {
+    return { outcome: CAUSED[outcome.cause ?? "own"], reason: why(outcome.failure) };
   }
-  return { outcome: "pr", reason: why("") };
+  if (live.superseded) return { outcome: "superseded", reason: why(live.superseded) };
+  return pr === null ? noPr(live, why) : { outcome: "pr", reason: why("") };
 }
 
 interface Context {
@@ -665,6 +745,11 @@ function nextState(
   { limits, input, now }: Context,
 ): boolean {
   const { repo, number } = ticket;
+  if (end.outcome === "ticket_problem") {
+    const says = `attempt ${attempt.attempt} says the ticket is wrong, unclear or impossible`;
+    toUser(store, ticket, `${says}: ${end.reason}`, now);
+    return true;
+  }
   if (end.outcome === "pr" || end.pr !== null) {
     // A PR is there to review, however the run ended.
     store.setState(repo, number, "in_review", now);
@@ -679,7 +764,7 @@ function nextState(
     toUser(store, ticket, reason, now);
     return true;
   }
-  // Harder after a failure that counts; an orphaned or unstarted run wasn't the worker's.
+  // Harder after a failure that counts (failedAttempts).
   const decision = decideRoute(ticket, input, failures > 0, attempt.effort);
   const reason = `retry after ${what}; ${decision.route.reason}`;
   store.setRoute(repo, number, { ...decision.route, reason, routed_at });

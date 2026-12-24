@@ -17,6 +17,7 @@ import type {
 } from "../api.ts";
 import type { ReviewResult } from "../review/result.ts";
 import { CATCH_UP_TABLES, type CatchUpStore, catchUpStore } from "./catch-up-rows.ts";
+import { KEPT_TABLES, type KeptStore, keptStore } from "./kept-rows.ts";
 import { MERGES_TABLE, type MergeStore, mergeStore } from "./merge-rows.ts";
 import { NAMES_TABLE, type NameStore, nameStore } from "./name-rows.ts";
 import { ONE_WAYS_TABLE, type OneWayStore, oneWayStore } from "./one-way-rows.ts";
@@ -136,11 +137,18 @@ export const MIGRATIONS = [
 ];
 
 /**
- * The outcomes that count as a failed attempt. Not `orphaned` (the engine stopped, not the run)
- * nor `unstarted` (claude never ran)
- * nor `stopped` (the user did).
+ * The outcomes that count as a failed attempt: a finished try that failed, and one out of time or
+ * money, or whose agent crashed, with nothing new to show (FAILED). Not `orphaned` (the engine stopped, not the run), `unstarted`
+ * (claude never ran), `stopped` (the user did), `outside` (the network, GitHub or Claude's API did) nor
+ * `ticket_problem` (the ticket is at fault).
  */
 export const FAILURES: readonly RunOutcome[] = ["failed", "killed"];
+
+/** Whether an attempts row counts as failed: one in FAILURES, but not a `killed` one that saved new work. */
+const FAILED = `outcome IN (${FAILURES.map((one) => `'${one}'`).join(", ")}) AND NOT (
+  outcome = 'killed' AND EXISTS (SELECT 1 FROM saved_work AS kept WHERE kept.further = 1
+    AND kept.repo = attempts.repo AND kept.number = attempts.number
+    AND kept.attempt = attempts.attempt))`;
 
 /** How long an issue body's excerpt in the approval view may be. */
 const EXCERPT = 280;
@@ -241,7 +249,8 @@ export interface TicketStore
     NameStore,
     MergeStore,
     OneWayStore,
-    CatchUpStore {
+    CatchUpStore,
+    KeptStore {
   /** Every ticket, by repo, then number. */
   tickets(): Ticket[];
   ticket(repo: string, number: number): Ticket | undefined;
@@ -379,6 +388,7 @@ function connect(file: string): DatabaseSync {
     db.exec(ALFRED_TABLES);
     db.exec(NAMES_TABLE);
     db.exec(SENT_BACK_TABLE);
+    db.exec(KEPT_TABLES);
     db.exec(AWAITED_TABLE);
     db.exec(ONE_WAYS_TABLE);
     return db;
@@ -449,8 +459,7 @@ export function openStore(file: string): TicketStore {
   const daySince = (since: string, hard = 1) =>
     day.get({ since, hard }) as { spent: number; held: number };
   const failed = db.prepare(
-    `SELECT count(*) AS n FROM attempts ${key} AND counted = 1
-      AND outcome IN (${FAILURES.map((one) => `'${one}'`).join(", ")})`,
+    `SELECT count(*) AS n FROM attempts ${key} AND counted = 1 AND ${FAILED}`,
   );
   const forget = db.prepare(`UPDATE attempts SET counted = 0 ${key}`);
   const putBody = db.prepare(
@@ -505,6 +514,7 @@ export function openStore(file: string): TicketStore {
     ...catchUps,
     ...alfredStore(db),
     ...nameStore(db),
+    ...keptStore(db),
     tickets: () => all.all() as unknown as Ticket[],
     ticket,
     upsert(facts, now) {

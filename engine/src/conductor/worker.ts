@@ -24,6 +24,12 @@ export interface Fix {
  */
 export class Superseded extends Error {}
 
+/**
+ * Thrown by `pr()` when something outside the run (the network, GitHub) kept its work from being
+ * handed in (isOutside): it isn't the worker's failure.
+ */
+export class Outside extends Error {}
+
 /** What the engine gives a run's adapter, besides the attempt. */
 export interface WorkerContext {
   attempt: Attempt;
@@ -37,6 +43,8 @@ export interface WorkerContext {
    * only a fast-forward of it. Open no second PR.
    */
   fix?: Fix;
+  /** The work an earlier try of the ticket left without handing it in, for this one to use. */
+  saved?: SavedWork;
   /** Appends lines to the run's log. */
   log(...lines: string[]): void;
   /** The run's dollars so far (API list-price equivalent), as the adapter learns them. */
@@ -61,6 +69,30 @@ export interface WorkerDeps {
   graceMs: number;
 }
 
+/** An earlier try whose work is saved in the mirror (savedRef), and how it ended, in a sentence. */
+export interface SavedWork {
+  attempt: number;
+  why: string;
+  /** The branch this run starts from has moved on since that work began (its adapter says so). */
+  moved?: boolean;
+}
+
+/** What became of the work of a run that handed in no PR: the commit it is saved as, and why any of it isn't. */
+export interface Saved {
+  saved: string | null;
+  lost: string | null;
+  /** What is saved is neither what the run started from nor what a run of the ticket saved before. */
+  further: boolean;
+}
+
+/** What a run said besides its PR, in its own words; null for what it didn't say. */
+export interface Said {
+  /** Why its ticket is wrong, unclear or impossible. */
+  problem: string | null;
+  /** Other problems it spotted (readDrafts). */
+  drafts: string | null;
+}
+
 /** What a run's usage was, for its ledger row. */
 export interface WorkerUsage {
   models: string[];
@@ -74,6 +106,12 @@ export interface WorkerUsage {
 export interface WorkerOutcome {
   /** Why it didn't finish well (it reported an error, or exited non-zero); absent when it did. */
   failure?: string;
+  /**
+   * What ended it, when that wasn't its own doing: something `outside` it (the model's API, the
+   * plan's limit), its `budget`, when the agent stops itself there before the Runner does, or a
+   * `crash` of the agent's own process.
+   */
+  cause?: "outside" | "budget" | "crash";
   /** Each action it was denied, once, in words. */
   denied: string[];
   /** The dollars the agent itself says it cost, for when its usage can't be read or priced. */
@@ -117,6 +155,14 @@ export interface WorkerRun {
    * commit the run started from.
    */
   pr(opened: boolean): Promise<number | null>;
+  /** What it said besides its PR. Read once, before `pr`; absent when its agent can't say any. */
+  said?(): Promise<Said>;
+  /**
+   * Saves what it committed and what it left uncommitted, before `discard`, for a run that handed in
+   * no PR: null when there is nothing. Only work that passes the checks a push does is saved. Absent
+   * when the adapter can't.
+   */
+  save?(): Promise<Saved | null>;
   /** Removes its isolation; answers what couldn't be removed, or null. */
   discard(): Promise<string | null>;
   /** Its usage for the ledger; throws when there is none (it never got going). */
