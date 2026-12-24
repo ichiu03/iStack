@@ -24,9 +24,9 @@ import { copyBranch, tipOf } from "../review/clone.ts";
 import { ReviewFailure } from "../review/port.ts";
 import { readVoice } from "../settings.ts";
 import {
-  ANSWER_SCHEMA,
   type Answer,
   type AnswerTerms,
+  answerSchema,
   CAPS,
   clean,
   place,
@@ -59,6 +59,7 @@ import {
 import type { AlfredRequest, Base, Draft, Labels } from "./rows.ts";
 import { readRules } from "./rules.ts";
 import { listener } from "./speaking.ts";
+import { tickedIn, ticksOn } from "./ticks.ts";
 import { claudeFailure, dollars, log, orSay, Shown, scriptFailure, wordsOf } from "./words.ts";
 
 export const ALFRED_MODEL = "claude-opus-5-5";
@@ -263,12 +264,13 @@ export class Alfred {
   /** The user's words: a new request, one more try at one that failed, an answer, or a change. */
   async send(body: Body): Promise<AlfredState> {
     await this.start();
+    const ticked = tickedIn(body);
     const [text, id, question] = [
-      words(body),
+      ticked?.length && !body.text ? "" : words(body),
       optional(body, "request"),
       optional(body, "question"),
     ];
-    return this.#listen(text, (current, store) => {
+    return this.#listen({ text, ticked }, (current, store) => {
       if (id === undefined) return this.#fresh(current, null);
       if (current?.id !== id) throw new Refusal(409, "that isn't Alfred's current request");
       if (current.phase === "failed" && question === undefined) return this.#again(current, store);
@@ -281,7 +283,7 @@ export class Alfred {
   /** The user's change to a ticket sent back to them. */
   async revise({ number }: TicketKey, body: Body): Promise<AlfredState> {
     await this.start();
-    return this.#listen(words(body), (current, store) => {
+    return this.#listen({ text: words(body) }, (current, store) => {
       this.#sentBack(store, number);
       return this.#fresh(current, number);
     });
@@ -326,7 +328,7 @@ export class Alfred {
 
   /** Adds the user's words to the request `pick` answers, and has Alfred think about it. */
   async #listen(
-    text: string,
+    { text, ticked }: { text: string; ticked?: string[] | undefined },
     pick: (current: AlfredRequest | undefined, store: TicketStore) => AlfredRequest,
   ): Promise<AlfredState> {
     const cap = await this.#cap();
@@ -334,7 +336,8 @@ export class Alfred {
       const picked = pick(current, store);
       this.#afford(store, picked, cap);
       const at = this.#now().toISOString();
-      const messages = [...picked.messages, { from: "user" as const, text, at }];
+      const ticks = ticksOn(picked.question, ticked);
+      const messages = [...picked.messages, { from: "user" as const, text, at, ...ticks }];
       return { ...picked, phase: "thinking", question: null, error: null, messages };
     });
     if (request) {
@@ -775,7 +778,11 @@ export class Alfred {
     this.#speaking.delete(work); // what he said in an answer that couldn't be used
     const show = (words: string) => this.#speaking.set(work, words);
     return this.#claude(request, run, this.#limits.usd, (usd) => ({
-      ...{ clone, schema: ANSWER_SCHEMA, system: systemPrompt(run.rules, { voice, revises }) },
+      ...{
+        clone,
+        schema: answerSchema(voice),
+        system: systemPrompt(run.rules, { voice, revises }),
+      },
       stdin: brief(request, clone, { ...about, limitNear: this.#limitNear(request, usd) }),
       heard: listener(folders, show),
     }));
