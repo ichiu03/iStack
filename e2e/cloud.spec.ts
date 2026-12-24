@@ -143,30 +143,31 @@ for (const look of LOOKS) {
     await expect(s.by(IDS.because)).toContainText("You stopped it.", SOON);
     expect(hubRuns(hubOf(s))).toMatchObject([{ conclusion: "cancelled" }]);
   });
-
-  test(`${look}: a stopped run that GitHub never listed says it may still run there`, async ({
-    open,
-  }) => {
-    test.setTimeout(240_000);
-    const before = async (s: Shown) => {
-      await pretend(s, `look=${look}\ncloud=on\n`);
-      await writeFile(deafFile(hubOf(s)), "");
-      await writeFile(unlistedFile(hubOf(s)), "1001");
-    };
-    const s = await open({ look, issues: ISSUES, reviews: false, before });
-    await approve(s, 21);
-    await expect.poll(() => hubRuns(hubOf(s)).length, SOON).toBe(1);
-    await s.action("stop").click();
-    await expect(s.by(IDS.because)).toContainText("GitHub may still be running it", {
-      timeout: 120_000, // it looks for a minute first
-    });
-    await legible(s.page, "cloud-unlisted");
-    await s.shoot("cloud-unlisted");
-    await s.action("openRuns").click();
-    await expect.poll(s.opened).toEqual([`https://github.com/${REPO}/actions`]);
-    await rm(deafFile(hubOf(s)));
-    await rm(unlistedFile(hubOf(s)));
-    await expect(s.by(IDS.because)).not.toContainText("may still", SOON);
-    expect(hubRuns(hubOf(s))[0]).toMatchObject({ conclusion: "cancelled" });
-  });
 }
+
+// In one look, the one with the least room for a third button: iStack looks for a minute first.
+test("kitchen: a stopped run that GitHub never listed says it may still run there", async ({
+  open,
+}) => {
+  test.setTimeout(240_000);
+  const before = async (s: Shown) => {
+    await pretend(s, "look=kitchen\ncloud=on\n");
+    await writeFile(deafFile(hubOf(s)), "");
+    await writeFile(unlistedFile(hubOf(s)), "1001");
+  };
+  const s = await open({ look: "kitchen", issues: ISSUES, reviews: false, before });
+  await approve(s, 21);
+  await expect.poll(() => hubRuns(hubOf(s)).length, SOON).toBe(1);
+  await s.action("stop").click();
+  await expect(s.by(IDS.because)).toContainText("GitHub may still be running it", {
+    timeout: 120_000, // it looks for a minute first
+  });
+  await legible(s.page, "cloud-unlisted");
+  await s.shoot("cloud-unlisted");
+  await s.action("openRuns").click();
+  await expect.poll(s.opened).toEqual([`https://github.com/${REPO}/actions`]);
+  await rm(deafFile(hubOf(s)));
+  await rm(unlistedFile(hubOf(s)));
+  await expect(s.by(IDS.because)).not.toContainText("may still", SOON);
+  expect(hubRuns(hubOf(s))[0]).toMatchObject({ conclusion: "cancelled" });
+});
