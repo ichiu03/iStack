@@ -79,15 +79,16 @@ function rowsOf(
 /** The window's attempts, and those of the window of the same length before it (null for `all`). */
 function split(attempts: AttemptRow[], window: ReportWindow, now: Date) {
   if (window === "all") return { current: attempts, previous: null };
-  const end = now.getTime();
   const span = Number.parseInt(window, 10) * DAY_MS;
-  const within = (start: number) => (attempt: AttemptRow) => {
+  const start = now.getTime() - span;
+  const endedFrom = (from: number, to: number) => (attempt: AttemptRow) => {
     const at = Date.parse(attempt.ended_at);
-    return at > start && at <= start + span;
+    return at >= from && at < to;
   };
   return {
-    current: attempts.filter(within(end - span)),
-    previous: attempts.filter(within(end - 2 * span)),
+    // No end: one that ended this millisecond, or before the clock was set back, counts too.
+    current: attempts.filter(endedFrom(start, Number.POSITIVE_INFINITY)),
+    previous: attempts.filter(endedFrom(start - span, start)),
   };
 }
 
