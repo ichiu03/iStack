@@ -9,6 +9,7 @@
 // the next engine finds the same run, never starting a second (`pickUp`).
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { gunzip } from "node:zlib";
@@ -47,6 +48,7 @@ import {
 } from "./cloud-run.ts";
 import { newKeys } from "./cloud-seal.ts";
 import { MOST_BYTES } from "./conversations.ts";
+import { decisionsFile } from "./decision-log.ts";
 import {
   type Clone,
   git,
@@ -323,9 +325,10 @@ class CloudRun extends ClaudeRun {
       [saidFiles(attempt.log).problem, result.ticketProblem],
       [saidFiles(attempt.log).drafts, result.drafts],
       [lookFile(attempt.log), result.looked],
+      [decisionsFile(attempt.log), result.decisions],
     ];
     for (const [file, text] of files) {
-      if (typeof text === "string") await writePrivate(box, file, text);
+      if (typeof text === "string") await writePrivate(box, file, asHere(text, this.clone.dir));
     }
     const old = result.resumed && resume ? await messageIds(resume.file).catch(() => null) : null;
     await this.goOnWith(old ?? undefined);
@@ -486,6 +489,12 @@ class CloudRun extends ClaudeRun {
     return { models: models.length ? models : [model], effort, tokens, usd, sessions };
   }
 }
+
+/** The agent's words with its paths there as the same ones here, which are hidden or named as in the repo. */
+const asHere = (text: string, clone: string): string =>
+  text
+    .replaceAll(`${agentPlaces(AGENT_HOME).dir}/`, () => `${clone}/`)
+    .replace(new RegExp(`${AGENT_HOME}(?![\\w-]|\\.\\w)`, "g"), () => homedir());
 
 /** What the brief says of the packages, which the job installs as the engine does on the Mac. */
 async function packagesThere(dir: string): Promise<string> {

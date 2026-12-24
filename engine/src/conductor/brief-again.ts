@@ -107,7 +107,7 @@ ${newPlace(news, branch)}
 ${packages ? `- Packages: ${packages}\n` : ""}${fix ? askForPush(fix.pr, pr.body) : askForPr(pr, number)}
 - A problem with the ticket goes in \`${said.problem}\`, and other problems you spot in \`${said.drafts}\`.
 ${saved ? useSaved(saved) : ""}
-${fix ? fixSection(fix) : ""}${news.rewritten ? `## The ticket, which has changed\n${theTicket(input)}\n` : ""}`;
+${input.steps ? `${input.steps}\n` : ""}${fix ? fixSection(fix) : ""}${news.rewritten ? `## The ticket, which has changed\n${theTicket(input)}\n` : ""}`;
 }
 
 /**

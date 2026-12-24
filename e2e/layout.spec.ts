@@ -78,7 +78,7 @@ for (const look of LOOKS) {
       for (const n of [21, 23, 200, 300, 400]) {
         await s.select(n);
         // Its proof can't be read here: wait until the window says so, or it moves meanwhile.
-        if (n === 300) await expect(s.by(IDS.notice)).toContainText("the proof of #300");
+        if (n >= 300) await expect(s.by(IDS.notice)).toContainText(`the proof of #${n}`);
         await legible(s.page, `#${n}`);
       }
       await s.select(21);

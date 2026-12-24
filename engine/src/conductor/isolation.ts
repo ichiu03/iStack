@@ -339,28 +339,48 @@ export async function packageJson(dir: string) {
   return JSON.parse(text ?? "{}") as { packageManager?: string; scripts?: Record<string, string> };
 }
 
-/** The `pnpm` a run's temp folder holds: the one the repo pins (`packageManager`), else the current one. */
-export function pnpmProgram({ packageManager = "" }: { packageManager?: string }): string {
+/** `text` as one word of a shell script. */
+const shellWord = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
+
+/**
+ * `bin/pnpm` of a run's temp folder: npm fetches the one the repo pins (`packageManager`), else the
+ * current one, and runs it where the caller is. npm itself is run in `npm`, a folder of the engine's
+ * with nothing in it, because it obeys the `.npmrc` of the folder it runs in (`script-shell` names a
+ * program to run) and finds programs in its `node_modules/.bin`: there, both would be the repo's.
+ */
+export function pnpmProgram(
+  { packageManager = "" }: { packageManager?: string },
+  npm: string,
+): string {
   const pinned = packageManager.replace(/\+.*$/, "");
   const wanted = /^pnpm@[0-9][\w.-]*$/.test(pinned) ? pinned : "pnpm";
-  return `#!/bin/sh\nexec npm exec --yes --package=${wanted} -- pnpm "$@"\n`;
+  return `#!/bin/sh
+here=$PWD
+cd ${shellWord(npm)} || exit 1
+exec npm exec --yes --package=${wanted} -- sh -c 'cd "$0" && exec pnpm "$@"' "$here" "$@"
+`;
 }
 
-/** The run's temp folder: the folders runEnv names, an empty npm config, and `bin/pnpm`. */
+/**
+ * The run's temp folder: the folders runEnv names, an empty npm config, and `bin/pnpm`, the version
+ * that the package.json in `dir` pins.
+ */
 export async function makeTemp(
   attempt: Pick<Attempt, "log" | "session">,
   dir: string,
   identity: string,
 ): Promise<string> {
   const tmp = runTemp(attempt.log);
-  for (const name of ["", ...RUN_TEMP_DIRS, "bin"]) {
+  for (const name of ["", ...RUN_TEMP_DIRS, "bin", "npm"]) {
     await mkdir(join(tmp, name), { recursive: true, mode: 0o700 });
   }
   await chmod(tmp, 0o700);
   await mkdir(claudeTemp(attempt.session), { mode: 0o700 }); // fails if anything is there
   await writeFile(join(tmp, "npmrc"), "", { mode: 0o600 });
   await writeFile(join(tmp, "gitconfig"), identity, { mode: 0o600 });
-  await writeFile(join(tmp, "bin", "pnpm"), pnpmProgram(await packageJson(dir)), { mode: 0o755 });
+  await writeFile(join(tmp, "npm", "package.json"), "{}"); // npm looks no further up than this
+  const pnpm = pnpmProgram(await packageJson(dir), join(tmp, "npm"));
+  await writeFile(join(tmp, "bin", "pnpm"), pnpm, { mode: 0o755 });
   return tmp;
 }
 

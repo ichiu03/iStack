@@ -6,6 +6,7 @@
 import { join } from "node:path";
 import type { Attempt } from "../api.ts";
 import { readPublicKey } from "./cloud-seal.ts";
+import { DECISIONS_LIMIT } from "./decision-log.ts";
 import { PR_LIMITS, PUSH_LIMITS } from "./isolation.ts";
 
 /** What a run is asked: the workflow's inputs. */
@@ -63,6 +64,8 @@ export interface CloudResult {
   ticketProblem?: string | null;
   drafts?: string | null;
   looked?: string | null;
+  /** Its decision log (decisionsFile). */
+  decisions?: string | null;
   /** Claude Code's own file of the conversation, to go on from (conversations.ts): gzip, in base64. */
   transcript?: string | null;
   /** It went on with the conversation it was sent. */
@@ -167,6 +170,7 @@ const RESULT: Record<keyof CloudResult, Check> = {
   ticketProblem: optional(text(PR_LIMITS.body)),
   drafts: optional(text(PR_LIMITS.body)),
   looked: optional(text(PR_LIMITS.body)),
+  decisions: optional(text(DECISIONS_LIMIT)),
   transcript: optional(base64(TRANSCRIPT_BYTES)),
   resumed: optional((value) => typeof value === "boolean"),
 };

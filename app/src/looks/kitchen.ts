@@ -90,7 +90,7 @@ const EMPTY: Record<Category, string> = {
 const WHOLE: Record<Category, number> = { needs_yes: 3, working: 1, ready: 1, shipped: 0 };
 
 /** The panels that cover every station while they are open. */
-const BOARDS = new Set<Panel | null>(["results", "log", "report"]);
+const BOARDS = new Set<Panel | null>(["results", "log", "decisions", "report"]);
 
 function drawGroup(group: Group, view: View, act: Act): VNode {
   const { category, label, count, cards } = group;

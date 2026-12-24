@@ -59,6 +59,7 @@ import {
 import { resultName } from "./cloud-run.ts";
 import { seal } from "./cloud-seal.ts";
 import { MOST_BYTES } from "./conversations.ts";
+import { DECISIONS_LIMIT, decisionsFile } from "./decision-log.ts";
 import {
   hardened,
   PR_LIMITS,
@@ -364,10 +365,13 @@ class Work {
     const ticketProblem = await words("why its ticket can't be done", saidFiles(log).problem);
     const drafts = await words("the other problems it listed", saidFiles(log).drafts);
     const looked = await words("what it found", lookFile(log));
+    // Nothing wrong with this one makes the run a failure: the engine says why none is kept.
+    const unread = "(it couldn't be read)";
+    const decisions = await asked(decisionsFile(log), DECISIONS_LIMIT).catch(() => unread);
     const problem = problems.join("; ") || null;
     const { base, branch } = this.#request;
     const rest = { finished: false, exit: null, ...end, problem, base, branch, title, body };
-    const more = { restProblem, ticketProblem, drafts, looked, resumed: this.resumed };
+    const more = { restProblem, ticketProblem, drafts, looked, decisions, resumed: this.resumed };
     const state = JSON.stringify([rest, more, this.#commits.tip, this.#commits.rest, printed]);
     if (state === this.#saved) return;
     const own = await this.#readTranscript(printed);
@@ -508,7 +512,11 @@ async function install(): Promise<string> {
 
 /** The agent's own folders, the clone at the request's base, on its branch, and its program. */
 async function prepare({ base, branch }: CloudRequest, agent: string): Promise<string[]> {
-  const folders = [outbox(log), temp, ...[...RUN_TEMP_DIRS, "bin"].map((name) => join(temp, name))];
+  const folders = [
+    outbox(log),
+    temp,
+    ...[...RUN_TEMP_DIRS, "bin", "npm"].map((name) => join(temp, name)),
+  ];
   const make = 'umask 077; mkdir "$@"';
   await run(home, [TOOLS.sh, "-c", make, "sh", ...folders, claudeTemp(session)]);
   await write(join(temp, "npmrc"), "");
@@ -518,7 +526,9 @@ async function prepare({ base, branch }: CloudRequest, agent: string): Promise<s
   // Anonymous: the repo is public, and the agent gets no login to it.
   await git(["clone", "--quiet", need("CLOUD_JOB_REPO"), repo], { ms: CLONE_MS }, home);
   await git(["switch", "--quiet", "-C", branch, base]);
-  await write(join(temp, "bin", "pnpm"), pnpmProgram(await packageJson()), "755");
+  await write(join(temp, "npm", "package.json"), "{}");
+  const pnpm = pnpmProgram(await packageJson(), join(temp, "npm"));
+  await write(join(temp, "bin", "pnpm"), pnpm, "755");
   if (!agent.endsWith(".ts")) return [agent];
   const program = join(home, "agent.ts"); // the checkout is out of the agent's reach
   await write(program, await readFile(agent, "utf8"));

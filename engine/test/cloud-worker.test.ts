@@ -8,6 +8,7 @@ import { KEY } from "../../test-support/cant-do-world.ts";
 import { type CloudWorld, cloudWorld } from "../../test-support/cloud-world.ts";
 import { MARKER } from "../../test-support/fake-resuming-claude.ts";
 import { REGISTRY } from "../../test-support/worker-fake.ts";
+import { runDecisions } from "../src/conductor/decision-log.ts";
 
 const SLOW = 60_000;
 let world: CloudWorld;
@@ -108,6 +109,52 @@ printf '## A typo\\nIn the title.\\n' > "$box/drafts.md"`;
       ]);
       expect(world.read((store) => store.spotted(KEY.repo))).toMatchObject([{ title: "A typo" }]);
       expect(branches(world)).toEqual(["main"]);
+    },
+    SLOW,
+  );
+
+  it(
+    "brings its decision log back, with the files of its clone there named as in the repo",
+    async () => {
+      const row =
+        "2026-12-24T08:00:00Z\\tplan\\tKeep it short\\tIt reads well\\t/home/agent/repo/page.md\\tok";
+      const logs = `printf 'ts\\tphase\\tdecision\\twhy\\tevidence\\tresult\\n${row}\\n' > "$box/decisions.tsv"`;
+      const asks = `echo 'Its title' > "$box/pr-title.txt"
+echo 'See /home/agent/repo/page.md and [mine](/home/agent/notes.md)' > "$box/pr-body.md"`;
+      const work = "echo page > page.md; commit 'Page'";
+      world = await cloudWorld({ script: `${work}\n${logs}\n${asks}\n${DONE}` });
+      await world.approve();
+      await world.go();
+      expect(world.runs()).toHaveLength(1);
+      const [attempt] = world.attempts();
+      expect(attempt).toMatchObject({ outcome: "pr" });
+      const [kept] = world.read((store) => runDecisions(store, KEY.repo, KEY.number));
+      expect(kept).toMatchObject({
+        rows: [{ decision: "Keep it short", evidence: "page.md", result: "ok" }],
+        note: null,
+      });
+      const log = attempt?.log ?? "";
+      expect(readFileSync(log.replace(/\.log$/, ".pr-body.md"), "utf8")).toContain(
+        "See page.md and mine",
+      );
+      const brief = readFileSync(log.replace(/\.log$/, ".brief.md"), "utf8");
+      expect(brief).toMatch(/The log is `\/home\/agent\/[^`]*decisions\.tsv`/);
+    },
+    SLOW,
+  );
+
+  it(
+    "isn't failed by a decision log that can't be taken, and says that there is none",
+    async () => {
+      const work = "echo page > page.md; commit 'Page'";
+      const huge = `head -c 200000 /dev/zero | tr '\\0' x > "$box/decisions.tsv"`;
+      world = await cloudWorld({ script: `${work}\n${huge}\n${ASKS}\n${DONE}` });
+      await world.approve();
+      await world.go();
+      expect(world.runs()).toHaveLength(1);
+      expect(world.attempts()).toMatchObject([{ outcome: "pr" }]);
+      const [kept] = world.read((store) => runDecisions(store, KEY.repo, KEY.number));
+      expect(kept).toMatchObject({ rows: [], note: "The one it left can't be read." });
     },
     SLOW,
   );
