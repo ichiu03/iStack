@@ -287,6 +287,8 @@ export interface WorkerRun {
    * when the adapter can't.
    */
   save?(): Promise<Saved | null>;
+  /** Whether it had to show its ticket's bug on the old version first (proof-brief.ts). */
+  showsBug?(): Promise<boolean>;
   /** What a last look found, in the agent's words; null when it said nothing. */
   looked?(): Promise<string | null>;
   /** What a run that only plans handed in. Absent when its agent can't plan. */

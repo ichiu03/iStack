@@ -417,6 +417,8 @@ interface StartNote {
   pushed?: string;
   /** The messages of the conversation it goes on with, which it doesn't pay for. */
   earlier?: string[];
+  /** Its ticket is a bug's, and the repo has what it takes to show one. */
+  bug?: boolean;
 }
 
 const readNote = (log: string): Promise<StartNote> =>
@@ -546,7 +548,11 @@ export class ClaudeRun implements WorkerRun {
     const touched = [title, body, ...files].join("\n");
     const type = await this.#ticketType();
     const tool = (await lstat(join(clone.dir, PROVE)).catch(() => null))?.isFile() === true;
-    const proof: ProofInput = { log: seen.log, tool };
+    const proof: ProofInput = {
+      ...{ log: seen.log, base: clone.base, tool },
+      ...{ bug: type === "bugfix", fixes: attempt.fix_pr != null },
+    };
+    await this.#noteStart({ bug: proof.bug && tool && !this.onlyLooks });
     const input: BriefInput = {
       ...{ attempt: { ...attempt, log: seen.log }, title, body, hardMultiplier: hard, ...found },
       ...{ okayed, left },
@@ -628,6 +634,10 @@ export class ClaudeRun implements WorkerRun {
       ...(attempt.fix_pr && { onPr: await changedSince(clone, mine, env, clone.base) }),
       rewritten: then.ticket !== ticket,
     };
+  }
+
+  async showsBug(): Promise<boolean> {
+    return (await readNote(this.context.attempt.log)).bug === true;
   }
 
   /** Adds to what is noted, by an engine before this one too: it may have started the run. */

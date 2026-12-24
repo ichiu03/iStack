@@ -1,5 +1,6 @@
 // What a real run's agent shows, here and on GitHub's machines: that it is told how, that its commands
-// have $EVIDENCE, and that what it leaves there comes back. The real adapters and job, a pretend GitHub, and an agent that is a shell script.
+// have $EVIDENCE, and that what it leaves there comes back; and a bug's ticket, shown on the old
+// version first. The real adapters and job, a pretend GitHub, and an agent that is a shell script.
 import { readFileSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -8,6 +9,7 @@ import { KEY } from "../../test-support/cant-do-world.ts";
 import { type CloudWorld, cloudWorld } from "../../test-support/cloud-world.ts";
 import { PROVE } from "../src/conductor/evidence.ts";
 import { evidenceIn } from "../src/conductor/evidence-kept.ts";
+import { triesOf } from "../src/conductor/last-try.ts";
 
 const SLOW = 60_000;
 let world: CloudWorld;
@@ -79,6 +81,69 @@ describe.each(PLACES)("what an agent showed %s", (_, where) => {
       const file = await evidence().file({ ...KEY, attempt: 1 }, "page", "output.txt");
       expect(String(file)).toBe("in page.md");
       expect(world.public()).not.toContain("in page.md");
+    },
+    SLOW,
+  );
+
+  it(
+    "is asked of a bug's ticket on the old version first, which the user is told when it isn't there",
+    async () => {
+      await worldThat(`${proof("bug-after", [["see card:1", true]])}\n${ASKS}`, {
+        ...{ ...where, bug: true },
+      });
+      const text = brief();
+      const base = /git diff ([0-9a-f]{40})/.exec(text)?.[1];
+      expect(text).toContain(`node ${PROVE} bug-before --at ${base} <steps file>`);
+      expect(text).toContain("It costs no try.");
+      expect(world.attempts()).toMatchObject([{ outcome: "pr", reason: null }]);
+      expect((await evidence().of(KEY))[0]?.notes).toEqual([
+        "It didn't show the bug on the old version and then the same steps working.",
+      ]);
+    },
+    SLOW,
+  );
+});
+
+describe("a bug's ticket", () => {
+  const steps = (ok: boolean): [string, boolean][] => [
+    ["click card:1", true],
+    ["see card:1 done", ok],
+  ];
+
+  it(
+    "has the bug on the old version and then the same steps working",
+    async () => {
+      await worldThat(
+        `${proof("bug-before", steps(false))}\n${ASKS}\n${proof("bug-after", steps(true))}`,
+        { cloud: false, bug: true },
+      );
+      const [kept] = await evidence().of(KEY);
+      expect(kept?.notes).toEqual([]);
+      expect(kept?.shown.map(({ name, ok }) => [name, ok])).toEqual([
+        ["bug-after", true],
+        ["bug-before", false],
+      ]);
+      expect(kept?.shown[0]?.commit).not.toBe(kept?.shown[1]?.commit);
+    },
+    SLOW,
+  );
+
+  it(
+    "whose bug doesn't show goes back to the user in the agent's words, and costs no try",
+    async () => {
+      const said = `echo 'I ran it 200 times, twice as slow, and the page never broke.' > "$box/ticket-problem.md"`;
+      await worldThat(`${proof("bug-before", steps(true))}\n${said}`, { cloud: false, bug: true });
+      expect(world.attempts()).toMatchObject([
+        {
+          outcome: "ticket_problem",
+          reason: "I ran it 200 times, twice as slow, and the page never broke.",
+          pr: null,
+        },
+      ]);
+      expect(world.state()).toBe("needs_user");
+      expect(world.read((store) => triesOf(store, KEY))).toEqual([]);
+      const [kept] = await evidence().of(KEY);
+      expect(kept).toMatchObject({ notes: [], shown: [{ name: "bug-before" }] });
     },
     SLOW,
   );

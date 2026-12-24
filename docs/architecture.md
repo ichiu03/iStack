@@ -1561,6 +1561,10 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
 - Kept (`evidence-kept.ts`) in `evidence/<owner>/<name>/<ticket>/<attempt>/` beside the store, `shown.json`
   (`RunShown`) written last. No worker, reviewer or tried pull request may read it, and nothing puts it on GitHub.
   `Starts` deletes what is older than 90 days, or over 2 GB in all, the oldest first, by `dropTree`.
+- Bugs (`type:bugfix`): the brief has the agent do its playbook's first step on the version it starts from, as
+  `bug-before`, which must fail, then exactly the same steps on its fix, as `bug-after`. `showsFix` looks for such
+  a pair in all the ticket's runs, and a note says when there is none. A bug that won't show when forced is a
+  ticket that can't be done as asked (`ticket-problem.md`): no PR, and no try used up.
 
 ## High risk: a plan first
 - A ticket is high risk by its `risk:high` label, or by what a pull request of it changed (`raisedRisk`,

@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FAKE_REPO, issue } from "../../test-support/github-fake.ts";
 import { startsWorld } from "../../test-support/starts-world.ts";
 import { ROUTES, type Shown, UNDO_MS } from "../src/api.ts";
-import { evidenceDir, SHOWN_LIMITS, takenDir } from "../src/conductor/evidence.ts";
+import { evidenceDir, SHOWN_LIMITS, showsFix, takenDir } from "../src/conductor/evidence.ts";
 import { type Evidence, evidenceIn } from "../src/conductor/evidence-kept.ts";
 
 const LABELS = ["status:triage", "type:docs", "risk:low", "complexity:low", "size:S"];
@@ -254,5 +254,26 @@ describe("kept evidence", () => {
     await mkdir(join(at, "3/1.gone/approve"), { recursive: true });
     await evidence.tidy(new Date("2026-12-24"));
     expect(await left()).toEqual(["1"]);
+  });
+});
+
+describe("a bug shown, then its fix", () => {
+  const line = (text: string, ok = true) => ({ line: text, ok, answer: "" });
+  const old = proof({
+    ...{ name: "bug-before", ok: false, commit: "b".repeat(40) },
+    steps: [line("click a"), line("see b", false)],
+  });
+  const now = proof({ name: "bug-after", steps: [line("click a"), line("see b"), line("shot c")] });
+  it.each<[string, Shown[], boolean]>([
+    ["the same steps fail on the old version and work on the new", [old, now], true],
+    ["the bug was never shown", [now], false],
+    ["the fix was never shown", [old], false],
+    ["other steps work", [old, { ...now, steps: [line("click a"), line("see d")] }], false],
+    ["fewer steps work", [old, { ...now, steps: [line("click a")] }], false],
+    ["the old version had changes on it", [{ ...old, changed: true }, now], false],
+    ["both are of one version", [old, { ...now, commit: old.commit }], false],
+    ["the new one isn't committed yet", [old, { ...now, commit: old.commit, changed: true }], true],
+  ])("when %s", (_, all, yes) => {
+    expect(showsFix(all)).toBe(yes);
   });
 });

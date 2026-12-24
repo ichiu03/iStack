@@ -24,7 +24,7 @@ import { takeDecisions } from "./decision-log.ts";
 import type { KeptLog } from "./decision-rows.ts";
 import type { CloudRoom, Owner } from "./dispatch.ts";
 import { dropTree } from "./drop-tree.ts";
-import { takenDir, takeShown } from "./evidence.ts";
+import { showsFix, takenDir, takeShown } from "./evidence.ts";
 import { type Evidence, evidenceBeside, evidenceIn } from "./evidence-kept.ts";
 import { type Draft, handedText, MOST_DRAFTS, problemText, readDrafts } from "./handed-in.ts";
 import { type IsolationPlaces, mirrorOf, savedRef } from "./isolation.ts";
@@ -802,13 +802,19 @@ export class Runner {
   }
 
   /**
-   * Keeps what it showed, however it ended.
+   * Keeps what it showed, however it ended, and says when a bug's fix came without the bug shown first.
    * Never throws: evidence is no part of whether a run went well.
    */
   async #keepShown(live: Live): Promise<void> {
     const { attempt } = live;
     try {
       const { taken, notes } = await takeShown(attempt);
+      const bug = live.problem === undefined && (await live.work?.showsBug?.()) === true;
+      const before = bug ? await this.evidence.of(keyOf(attempt)) : [];
+      const all = [...before.flatMap((one) => one.shown), ...taken.map((one) => one.shown)];
+      if (bug && !showsFix(all)) {
+        notes.push("It didn't show the bug on the old version and then the same steps working.");
+      }
       if (taken.length || notes.length) {
         await this.evidence.save(keyOf(attempt), taken, notes, this.now());
         const names = taken.map(({ shown }) => shown.name).join(", ") || "nothing";

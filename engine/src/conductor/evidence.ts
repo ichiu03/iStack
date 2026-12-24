@@ -149,3 +149,20 @@ export async function takeShown({
     await orNote(to, name, () => takeProof(to, join(dir, name), name, worktree));
   return to;
 }
+
+/**
+ * Whether these show a bug and then its fix: some steps failed on a commit with nothing changed on it,
+ * and the same ones, to their end, all worked on later code.
+ */
+export function showsFix(all: readonly Shown[]): boolean {
+  const same = (old: Shown, now: Shown) =>
+    now.steps.length >= old.steps.length &&
+    old.steps.every(({ line }, i) => line === now.steps[i]?.line);
+  return all.some(
+    (old) =>
+      !old.ok &&
+      !old.changed &&
+      old.steps.length > 0 &&
+      all.some((now) => now.ok && (now.changed || now.commit !== old.commit) && same(old, now)),
+  );
+}
