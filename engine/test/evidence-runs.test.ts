@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { KEY } from "../../test-support/cant-do-world.ts";
 import { type CloudWorld, cloudWorld } from "../../test-support/cloud-world.ts";
 import { withNote } from "../src/conductor/claude-adapter.ts";
-import { PROVE } from "../src/conductor/evidence.ts";
+import { NOT_SHOWN, PROVE } from "../src/conductor/evidence.ts";
 import { evidenceIn } from "../src/conductor/evidence-kept.ts";
 import { triesOf } from "../src/conductor/last-try.ts";
 
@@ -42,7 +42,7 @@ EOF`;
 };
 
 /** A world whose agent does `script`, on GitHub's machines or here; `bug`: its ticket is one, in a repo with the tool. */
-async function worldThat(script: string, { cloud = true, bug = false } = {}) {
+async function worldThat(script: string, { cloud = true, bug = false, start = true } = {}) {
   world = await cloudWorld({ script: `${script}\n${DONE}` });
   if (!cloud) writeFileSync(world.file("settings"), "");
   if (bug) {
@@ -54,7 +54,7 @@ async function worldThat(script: string, { cloud = true, bug = false } = {}) {
   }
   await world.sync();
   await world.approve();
-  await world.go();
+  if (start) await world.go();
   return world;
 }
 const evidence = () => evidenceIn(world.file("evidence"));
@@ -108,6 +108,29 @@ describe.each(PLACES)("what an agent showed %s", (_, where) => {
         "utf8",
       );
       expect(sent).toContain(`Its body\n\n## A note from iStack\n${said}\n`);
+    },
+    SLOW,
+  );
+});
+
+describe.each(PLACES)("what an agent showed %s, when its engine died handing in", (_, where) => {
+  it(
+    "is still there once the next one has ended the run, with what it says of a bug not shown",
+    async () => {
+      const script = `${proof("bug-after", [["see card:1", true]])}\n${ASKS}`;
+      await worldThat(script, { ...where, bug: true, start: false });
+      expect(world.engineThat("killed", "before", "pr create")).toBe("SIGKILL");
+      expect(world.attempts()).toMatchObject([{ ended_at: null }]);
+      const [before] = await evidence().of(KEY);
+      expect(before).toMatchObject({ notes: [NOT_SHOWN], shown: [{ name: "bug-after" }] });
+      expect(await world.recover()).toBe(1);
+      // A run here is over with its engine; one on GitHub's machines goes on to its PR.
+      expect(world.attempts()).toMatchObject([
+        where.cloud ? { outcome: "pr", reason: NOT_SHOWN } : { outcome: "orphaned" },
+      ]);
+      expect(await evidence().of(KEY)).toEqual([before]);
+      const file = await evidence().file({ ...KEY, attempt: 1 }, "bug-after", "output.txt");
+      expect(String(file)).toBe("it says so");
     },
     SLOW,
   );

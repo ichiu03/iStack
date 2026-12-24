@@ -94,6 +94,18 @@ describe("the app opened for a worker", SLOW, () => {
     expect(proof("two").rest).toEqual(["--at", "a".repeat(40), expect.any(String), "kitchen"]);
   });
 
+  it("goes on with the next ask when an answer can't be written, and says so", async () => {
+    await open();
+    await mkdir(join(answersDir(log), "one.json")); // no file can take its place, as none can on a full disk
+    await leave("one", JSON.stringify(ASK));
+    expect(await answer(ASK, "two")).toEqual({ status: 0, said: "It worked\n" });
+    expect(said).toEqual([
+      "opens the app for it: approve",
+      expect.stringMatching(/^couldn't leave it the answer: .*one\.json/),
+      "opens the app for it: approve",
+    ]);
+  });
+
   it("has no login, shows no window, and keeps its files in its own room", async () => {
     await open();
     await answer(ASK);

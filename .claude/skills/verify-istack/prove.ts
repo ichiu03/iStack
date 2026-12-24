@@ -13,10 +13,10 @@
 // `proof.json` (the type Shown), which the engine reads (engine/src/conductor/evidence.ts).
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, symlinkSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, symlinkSync } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, isAbsolute, join, resolve } from "node:path";
+import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
 import { LOOKS, type Shown, type ShownFile } from "../../../engine/src/api.ts";
@@ -63,7 +63,10 @@ function onOldVersion(commit: string): never {
   const { status } = spawnSync(
     process.execPath,
     [join(files, ".claude/skills/verify-istack/prove.ts"), name, ...same],
-    { cwd: files, stdio: "inherit", env: { ...process.env, EVIDENCE: resolve(folder, ".."), PROVE_COMMIT: id } },
+    {
+      ...{ cwd: files, stdio: "inherit" },
+      env: { ...process.env, EVIDENCE: resolve(folder, ".."), PROVE_COMMIT: id, PROVE_CLONE: ROOT },
+    },
   );
   execFileSync("/bin/rm", ["-rf", old]);
   process.exit(status ?? 1);
@@ -124,13 +127,29 @@ const add = (file: string, kind: ShownFile["kind"], says: string) =>
 const asLine = (all: string[]) =>
   all.map((one) => (/^$|[\s"]/.test(one) ? JSON.stringify(one) : one)).join(" ");
 
-/** Whether a program never ran, or never found the script it was to run: its failing then shows nothing. */
-const neverRan = (status: number | null, all: string, args: string[]) =>
-  status === 126 ||
-  status === 127 ||
-  [...all.matchAll(/(?:Cannot find module|can't open file) '([^']*)'/g)].some(([, path]) =>
-    args.some((one) => path === one || path === resolve(ROOT, one)),
-  );
+/** On an earlier version's files: a file those words name that only the clone they came from has; else undefined. */
+function onlyInClone(words: string[]): string | undefined {
+  const clone = process.env.PROVE_CLONE;
+  if (!clone) return undefined;
+  const there = words.map((one) => resolve(clone, one.replace(/^--?[\w-]+=/, ""))).filter(existsSync);
+  const paths = there.map((one) => relative(clone, realpathSync(one)));
+  return paths.find((one) => one && !one.startsWith("..") && !existsSync(join(ROOT, one)));
+}
+
+/** What a command says that never got to what it was to run, and what that means. */
+const NOTHING_RAN: [RegExp, string][] = [
+  [/ERR_MODULE_NOT_FOUND|Cannot find (?:module|package) |Failed to resolve import /, "a module it needs isn't there"],
+  [/No test files found/, "it found no tests"],
+  [/can't open file '|Could not find '/, "its script isn't there"],
+];
+
+/** Why a command that failed never got to what it was to run, if it didn't: its failing then shows nothing. */
+function neverRan(status: number | null, all: string, words: string[]): string | undefined {
+  if (status === 126 || status === 127) return "a program wasn't found, or couldn't be started";
+  const missing = onlyInClone(words);
+  if (missing) return `the old version has no ${missing}`;
+  return NOTHING_RAN.find(([says]) => says.test(all))?.[1];
+}
 
 /** One command of the project's, and what it printed. */
 async function command([program = "", ...args]: string[]): Promise<void> {
@@ -141,13 +160,18 @@ async function command([program = "", ...args]: string[]): Promise<void> {
   const all = stripVTControlCharacters(`${stdout ?? ""}${stderr ?? ""}`).trimEnd();
   const kept = all.length > OUTPUT ? `(its start is left out)\n${all.slice(-OUTPUT)}` : all;
   const end = error ? error.message : `exit ${status ?? signal}`;
+  const why = error || status === 0 ? undefined : neverRan(status, all, [program, ...args]);
+  const unstarted = error !== undefined || why !== undefined;
   await writeFile(join(folder, "output.txt"), `$ ${line}\n${kept}\n(${end})\n`);
   add("output.txt", "output", line);
-  const unstarted = error !== undefined || (status !== 0 && neverRan(status, all, args));
-  proof.steps.push({ line, ok: status === 0, answer: end, ...(unstarted && { unstarted: true }) });
+  const answer = why ? `${end}: ${why}` : end;
+  proof.steps.push({ line, ok: status === 0, answer, ...(unstarted && { unstarted: true }) });
   proof.ok = status === 0;
   console.log(`${kept}\n(${end})`);
-  if (unstarted) console.log("It never ran, so this shows nothing. Is every path right, and quoted?");
+  if (unstarted)
+    console.log(
+      `It never ran: ${why ?? end}. So this shows nothing. Is every path right, and quoted? For --at, keep a new test or script outside the clone, as in the outbox.`,
+    );
 }
 
 /** The steps, in the real window; stops at the first that fails. */

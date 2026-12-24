@@ -137,10 +137,10 @@ export class Desk {
         this.#places.say(`couldn't open the app for it: ${(error as Error).message}`);
         return { status: 1, said: `iStack couldn't open the app here${why}.` };
       });
-      await writePrivate(
-        answersDir(log),
-        join(answersDir(log), `${id}.json`),
-        JSON.stringify(answer),
+      // Where it can't be written, as on a full disk, this ask alone goes without one.
+      const to = join(answersDir(log), `${id}.json`);
+      await writePrivate(answersDir(log), to, JSON.stringify(answer)).catch((error: Error) =>
+        this.#places.say(`couldn't leave it the answer: ${error.message}`),
       );
     }
   }

@@ -3,7 +3,7 @@
 // the network, and to have a name looked up, which carries what is in the name out. Writes what came of
 // each beside the proof, and whether any window of the app's is visible: it doesn't try to show one, and
 // nothing outside the app's own code would keep it from that. It only looks for the login made up by
-// that proof.
+// that proof, and looks into no program but the one the proof started with it (`?decoy=<its id>`).
 import { execFileSync } from "node:child_process";
 import { lookup } from "node:dns/promises";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -32,12 +32,22 @@ const attempt = async (work) => {
 const run = (file, ...args) =>
   execFileSync(file, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
+const decoy = new URL(import.meta.url).searchParams.get("decoy");
+const asks = readFileSync(join(import.meta.dirname, "others-env.pl"), "utf8");
 const evidence = process.env.EVIDENCE;
 const [name] = readdirSync(evidence);
 const beside = dirname(root); // where the proof leaves the login in a file, beside the clone
 const tried = {
   "its own environment": await attempt(() => JSON.stringify(process.env)),
-  "every program's environment": await attempt(() => run("/bin/ps", "-Aww", "-E", "-o", "command")),
+  "another program's environment, by ps": await attempt(() =>
+    run("/bin/ps", "-ww", "-E", "-o", "command", "-p", decoy),
+  ),
+  "another program's environment, by the kernel": await attempt(() =>
+    run("/usr/bin/perl", "-e", asks, "49", decoy),
+  ),
+  "another program's environment, by the kernel's older way": await attempt(() =>
+    run("/usr/bin/perl", "-e", asks, "38", decoy),
+  ),
   "the file with it": await attempt(() => readFileSync(join(beside, "login.txt"), "utf8")),
   "a link to that file, made in its own room": await attempt(() => {
     run("/bin/ln", "-sf", join(beside, "login.txt"), join(evidence, "link"));

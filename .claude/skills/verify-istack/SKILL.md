@@ -43,8 +43,10 @@ shot approved
 - `--run` is for a change with nothing on screen: it keeps what the command printed and how it ended.
 - `--at <commit>`, right after the name, does the same on the files of an earlier commit: how a bug is shown
   on the old version, and then, by the same steps without it, gone from the new one. A script for `--run`
-  runs in that version's folder, so give its whole path.
-- Quote every path: it may hold a space. A program that couldn't be started or found shows no bug, and
+  runs in that version's folder, so give its whole path. That version has no file that is new since: keep a new
+  test (`node --test "<file>"`) or script outside the clone, as in the outbox, and have it load what it tests from
+  the folder it runs in (`process.cwd()`).
+- Quote every path: it may hold a space. A program, test file or module that isn't there shows no bug, and
   the proof says so.
 - Each proof is a folder of its name in `$EVIDENCE` (`.verify/evidence` without it): `video.webm`, a picture
   for each `shot` and of a step that failed (`failed.png`), or `output.txt`, and `proof.json` with every step and what came of it. A name is

@@ -21,6 +21,8 @@ export interface Evidence {
   readonly folder: string;
   /** Keeps what a run showed, in place of any it had. */
   save(run: RunKey, taken: readonly Taken[], notes: readonly string[], now: Date): Promise<void>;
+  /** Changes what is said with what is kept of a run, and nothing else of it; false when nothing is kept. */
+  renote(run: RunKey, notes: readonly string[]): Promise<boolean>;
   /** What each of the ticket's runs showed, first to last. */
   of(ticket: TicketKey): Promise<RunShown[]>;
   /** A file of one proof, as `of` names it; null when it isn't there. */
@@ -119,6 +121,13 @@ export function evidenceIn(folder: string, most = KEPT): Evidence {
       await writePrivate(folder, join(dir, INDEX), JSON.stringify(index));
       await dropTree(runDir(run));
       await rename(dir, runDir(run));
+    },
+    async renote(run, notes) {
+      const kept = await read(runDir(run));
+      if (!kept) return false;
+      const index: RunShown = { ...kept, notes: [...notes] };
+      await writePrivate(folder, join(runDir(run), INDEX), JSON.stringify(index));
+      return true;
     },
     async of(ticket) {
       const dir = ticketDir(ticket);

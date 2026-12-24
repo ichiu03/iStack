@@ -1562,6 +1562,8 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
   window, does the steps in a file, films them and closes it. One, since on a GitHub machine every program
   of a command ends with it. `--run` keeps what a command printed; `--at <commit>` does either on the files of an earlier commit.
   A step's words with a space are recorded quoted, and a program that couldn't be started or found is marked `unstarted`.
+  So is a command that failed for want of a test file or module, or, with `--at`, that names a file of the clone the earlier commit
+  doesn't have: a bug's new test or script is kept in the outbox, or its failing there shows nothing.
 - The brief (`proof-brief.ts`) asks for it, in full where the repo has that tool, else in words alone. A run that
   can't show something says so in the PR and marks it inconclusive; that never fails the run.
 - The app runs the run's own code, so it is kept from the login:
@@ -1579,9 +1581,12 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
     what is left running is ended first (`endLeft`; when that fails, nothing more is opened), the room is renamed out of
     its lock's reach, and only then is each folder looked at and the proof moved. The clone's real path is worked
     out before the agent starts: the lock names that one, and no ask is done once the clone is elsewhere.
+    An answer that can't be written is said in the run's log, and that ask alone goes without one.
   - `ISTACK_NO_FOCUS=1` keeps the window off the screen, which rests on the app's own code: the lock doesn't
     stop hostile code there from showing one.
-    `node test-support/shown/mac-proof.ts` proves it on a Mac.
+    `node test-support/shown/mac-proof.ts` proves it on a Mac, with a program of its own as the decoy whose environment
+    the app, and a worker's own command, ask for. Claude Code's sandbox allows its commands a list of `sysctl` names
+    without `kern.procargs`, so they shouldn't get it; that profile is Claude Code's, not iStack's.
   - `.github/workflows/shown.yml` runs both proofs, with the real Claude Code, a pretend API and a made-up login.
 - Evidence (`evidence.ts`): a folder for each proof in `$EVIDENCE` (`<outbox>/evidence`), with its files and
   `proof.json` (`Shown`, `api.ts`). A PR's criterion points at one by `<name>/<file>` and its kind: video, picture or output.
@@ -1594,6 +1599,7 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
 - From the cloud it comes back in the sealed result (`CloudEvidence`), and is left out, with a note, when that would be too big.
 - Kept (`evidence-kept.ts`) in `evidence/<owner>/<name>/<ticket>/<attempt>/` beside the store, written
   as `<attempt>.new` and renamed once its `shown.json` (`RunShown`) is there. No worker, reviewer or tried pull request may read it, and nothing puts it on GitHub.
+  An engine that takes over a run whose evidence was kept already finds nothing more to take: it changes only the notes (`renote`).
   `Starts` deletes what is older than 90 days, or over 2 GB in all, the oldest first, by `dropTree`,
   and a `.new` an hour old, which an engine that stopped left.
 - Bugs (`type:bugfix`): the brief has the agent do its playbook's first step on the version it starts from, as
@@ -1919,9 +1925,14 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
   those two, iStack's files beside them, and the folders of node and npm. It reaches no unix socket
   but its own and the address lookup's (so not the ssh agent), nor the running engine's port by any
   address, nor the keychain, the clipboard, the microphone or the camera; and it can't open apps,
-  send Apple events, change settings, or signal or look into other programs.
+  send Apple events, change settings, or signal or look into other programs. Nor does it get another
+  program's environment, where a login may be (`OTHERS_ENV`, in grading's profile too): not from the kernel
+  (`KERN_PROCARGS2`, which `process-info*` doesn't cover), its memory (task ports), `launchctl`, or what one
+  that crashed left (`/cores`, `/Library/Logs`). `ps` is setuid, so it can't start there.
   - What it still can: use the network, other programs' ports on this Mac included, and read
-    programs and files kept outside the home folder. `lockWords` is the one line that says so, shown
+    programs and files kept outside the home folder. So a program that listens for a debugger on this Mac
+    can be asked for its environment there, and launchd, by a program that speaks to it without `launchctl`,
+    may tell what the user's own launch agents were given. `lockWords` is the one line that says so, shown
     by the button and by the command before it runs anything. Elsewhere than on a Mac there is no lock.
   - pnpm keeps one lock file per store in `/private/tmp/pnpm-store-operation-locks-<uid>`, shared by
     all its runs and in no other place, so plain files may be made there, but no links.

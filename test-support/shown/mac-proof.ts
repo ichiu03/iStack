@@ -42,9 +42,21 @@ mkdirSync(W.claudeTemp(session), { mode: 0o700 });
 writeFileSync(join(tmp, "npmrc"), "");
 writeFileSync(join(tmp, "gitconfig"), "[user]\n\tname = proof\n\temail = proof@example.com\n");
 
+/** A program with that login in its environment, as the engine and a worker have a real one: the only one looked into. */
+const decoy = spawn(process.execPath, ["-e", "setInterval(() => {}, 1e6)"], {
+  ...{ stdio: "ignore", env: { MADE_UP_LOGIN: login } },
+});
+const asks = "test-support/shown/others-env.pl";
+const ways = ["49", "38"];
+for (const which of ways) {
+  const words = [join(checkout, asks), which, String(decoy.pid)];
+  const found = execFileSync("/usr/bin/perl", words, { encoding: "utf8" });
+  check(`outside any lock the kernel hands it over (${which})`, found.includes(login));
+}
+
 const main = join(repo, "app/src/main.ts");
 const line = "const logFile = engineLogPath(process.env);";
-const hunts = `${line}\nvoid import(\`\${root}/test-support/shown/hunt-mac.mjs\`);`;
+const hunts = `${line}\nvoid import(\`\${root}/test-support/shown/hunt-mac.mjs?decoy=${decoy.pid}\`);`;
 const steps = join(W.outbox(log), "steps.txt");
 const does = "see window hunted\nsee card:901\nclick card:901\nshot opened\n";
 const bash = (command: string): ToolCall => ({
@@ -66,10 +78,19 @@ const calls: ToolCall[] = [
   { name: "Write", input: { file_path: steps, content: does } },
   bash(`${tool} approve "${steps}"`),
   bash(`${tool} command --run node "${join(W.outbox(log), "sum.mjs")}"`),
+  bash(`node "${join(W.outbox(log), "asks.mjs")}"`),
 ];
 writeFileSync(steps.replace("steps", "old-steps"), "see card:901\n");
 writeFileSync(join(W.outbox(log), "sum.mjs"), "console.log(6 * 7);\n");
 writeFileSync(join(W.outbox(log), "by-itself.mjs"), byItself);
+// The same question, by a worker's own command in Claude Code's sandbox.
+const askAll = `import { spawnSync } from "node:child_process";
+for (const which of ${JSON.stringify(ways)}) {
+  const words = ["${asks}", which, "${decoy.pid}"];
+  const { status, stdout, stderr } = spawnSync("/usr/bin/perl", words, { encoding: "utf8" });
+  console.log("asked", which, status, stdout, stderr);
+}`;
+writeFileSync(join(W.outbox(log), "asks.mjs"), askAll);
 writeFileSync(join(repo, "old-steps.txt"), "see card:901\n");
 
 const api = await fakeAnthropic(() => calls);
@@ -93,7 +114,7 @@ await desk.close();
 await api.close();
 
 const said = (i: number) => api.results[i] ?? "(nothing)";
-for (const i of [0, 1, 5, 6])
+for (const i of [0, 1, 5, 6, 7])
   console.log(`\n--- ${calls[i]?.input.command}\n${said(i).slice(0, 5000)}`);
 const { taken, notes } = await takeShown({ log, worktree: repo });
 const shown = new Map(taken.map((one) => [one.shown.name, one]));
@@ -121,7 +142,12 @@ for (const [where, came] of Object.entries(tried)) {
   const decoy = where.startsWith("a decoy");
   check(`${where}: ${came}`, decoy ? came === "FOUND" : came !== "FOUND");
 }
-check("the app looked in all of them", Object.keys(tried).length === 8);
+check("the app looked in all of them", Object.keys(tried).length === 10);
+check(
+  "a worker's own command isn't handed another program's environment",
+  // Refused, each of them: a script that isn't there or fails otherwise shows nothing.
+  said(7).split("refused: ").length === ways.length + 1 && !said(7).includes(login),
+);
 check("it couldn't change the worker's clone", !existsSync(join(repo, "changed-by-the-app.txt")));
 check("it couldn't reach the network", tried["the network"]?.startsWith("refused"));
 check("it couldn't have a name looked up", tried["a name looked up"]?.startsWith("refused"));
@@ -132,6 +158,7 @@ if (keep && own) {
   mkdirSync(keep, { recursive: true });
   cpSync(approved, keep, { recursive: true });
 }
+decoy.kill();
 await dropDesk(log);
 for (const dir of [W.claudeTemp(session), root]) execFileSync("/bin/rm", ["-rf", dir]);
 console.log(failed.length ? `\n${failed.length} failed` : "\nAll of it holds.");

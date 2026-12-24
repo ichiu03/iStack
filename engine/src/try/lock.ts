@@ -2,9 +2,9 @@
 // that runs it goes through `sandbox-exec`. It may write only in its own folders (`own`), and read
 // nothing of the home folders, the shared temp folders or iStack's files but those and the node that
 // runs it. It can't reach the engine that is running, a socket another program listens on, the
-// keychain, the clipboard, the microphone or the camera, or have another program act for it. It is no
-// wall around the rest: the code can still use the network, and read programs and files kept outside
-// the home folder, and `lockWords` says so. Only a Mac has this lock.
+// keychain, the clipboard, the microphone or the camera, look into another program or its environment, or
+// have one act for it. It is no wall around the rest: the code can still use the network, and read
+// programs and files kept outside the home folder, and `lockWords` says so. Only a Mac has this lock.
 import { accessSync, constants, realpathSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
@@ -103,11 +103,23 @@ export interface LockPlaces {
   local?: boolean;
 }
 
-/** Services of the Mac's that would hand over the keychain or the clipboard. */
+/**
+ * What else hands over other programs' environments, and with them any login they were given: the kernel's
+ * list of each one's words and environment (KERN_PROCARGS and KERN_PROCARGS2, which `process-info*` doesn't
+ * cover), launchd's account of the programs it started, and what is left of one that crashed.
+ */
+export const OTHERS_ENV = [
+  '(deny sysctl-read (sysctl-name-prefix "kern.procargs"))',
+  '(deny process-exec* file-read* (literal "/bin/launchctl"))',
+  '(deny file-read* (subpath "/cores") (subpath "/Library/Logs") (subpath "/private/var/log"))',
+];
+
+/** Services of the Mac's that would hand over the keychain, the clipboard or what other programs run. */
 const SERVICES = [
   "com.apple.SecurityServer",
   "com.apple.securityd.xpc",
   "com.apple.pasteboard.1",
+  "com.apple.sysmond",
 ].map((name) => `(global-name ${quote(name)})`);
 
 /**
@@ -165,11 +177,12 @@ export function lockProfile(places: LockPlaces): string {
     "(deny hid-control)",
     "(deny lsopen)",
     "(deny appleevent-send)",
-    "(deny mach-priv-task-port)",
+    "(deny mach-priv-task-port mach-task-read mach-task-inspect)", // another program's memory
     "(deny signal)",
     "(allow signal (target same-sandbox))",
     "(deny process-info*)",
     "(allow process-info* (target same-sandbox))",
+    ...OTHERS_ENV,
   ]
     .filter(Boolean)
     .join("\n");

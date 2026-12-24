@@ -810,7 +810,8 @@ export class Runner {
 
   /**
    * Keeps what it showed, however it ended, and notes when a bug's fix came without the bug shown first,
-   * for its PR and the ticket's reason.
+   * for its PR and the ticket's reason. An engine that died after this left nothing more to take: what it
+   * kept stays, and only what is said of it is brought up to date.
    * Never throws: evidence is no part of whether a run went well.
    */
   async #keepShown(live: Live): Promise<void> {
@@ -818,13 +819,16 @@ export class Runner {
     try {
       const { taken, notes } = await takeShown(attempt);
       const bug = live.problem === undefined && (await live.work?.showsBug?.()) === true;
-      const before = bug ? await this.evidence.of(keyOf(attempt)) : [];
+      const before = await this.evidence.of(keyOf(attempt));
+      const kept = taken.length ? undefined : before.find((one) => one.attempt === attempt.attempt);
+      if (kept) notes.unshift(...kept.notes.filter((one) => one !== NOT_SHOWN));
       const all = [...before.flatMap((one) => one.shown), ...taken.map((one) => one.shown)];
       if (bug && !showsFix(all, await this.#oldVersions(attempt))) {
         live.unshown = NOT_SHOWN;
         notes.push(NOT_SHOWN);
       }
-      if (taken.length || notes.length) {
+      if (kept) await this.evidence.renote(keyOf(attempt), notes);
+      else if (taken.length || notes.length) {
         await this.evidence.save(keyOf(attempt), taken, notes, this.now());
         const names = taken.map(({ shown }) => shown.name).join(", ") || "nothing";
         this.#write(live, `kept what it showed: ${names}`, ...notes);

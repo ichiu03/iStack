@@ -2,14 +2,23 @@
 // used and filmed, on this version and on an earlier one, and a command run; each leaving what
 // the engine reads (Shown). The engine's side is engine/test/evidence.test.ts.
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { _electron as electron, expect, test } from "@playwright/test";
 import { electronFlags } from "../.claude/skills/verify-istack/video.ts";
 import type { Shown } from "../engine/src/api.ts";
-import { evidenceDir, takeShown } from "../engine/src/conductor/evidence.ts";
+import { evidenceDir, PROVE, takeShown } from "../engine/src/conductor/evidence.ts";
 import { answersDir, Desk, dropDesk } from "../engine/src/conductor/proof-desk.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -19,14 +28,14 @@ test.beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "istack-prove-"));
 });
 
-/** Runs the tool, its proofs in `dir`; `steps` go in a file it is given. */
-function prove(name: string, args: string[], steps?: string) {
+/** Runs the tool of the checkout `root`, its proofs in `dir`; `steps` go in a file it is given. */
+function prove(name: string, args: string[], steps?: string, root = ROOT) {
   const file = join(dir, "steps.txt");
   if (steps) writeFileSync(file, steps);
   const ran = spawnSync(
     process.execPath,
-    [join(SKILL, "prove.ts"), name, ...args, ...(steps ? [file] : [])],
-    { cwd: ROOT, encoding: "utf8", env: { ...process.env, EVIDENCE: join(dir, "out") } },
+    [join(root, PROVE), name, ...args, ...(steps ? [file] : [])],
+    { cwd: root, encoding: "utf8", env: { ...process.env, EVIDENCE: join(dir, "out") } },
   );
   const at = join(dir, "out", name);
   const read = (one: string) => readFileSync(join(at, one));
@@ -197,6 +206,83 @@ test("tells words with a space from as many words, and what never ran from what 
   expect(ran("unquoted", node, ...script.split(" "))).toMatchObject({ ok: false, unstarted: true });
   expect(ran("no-program", "no-such-program")).toMatchObject({ ok: false, unstarted: true });
   expect(ran("not-found", "/bin/sh", "-c", "no-such-program")).toMatchObject({ unstarted: true });
+});
+
+test.describe("a bug shown by what only the new version has", () => {
+  const node = process.execPath;
+  /** A clone with this version of the tool and more files that no commit of it has. */
+  function cloneWith(files: Record<string, string>) {
+    const clone = join(dir, "clone");
+    execFileSync("git", ["clone", "--quiet", ROOT, clone], { stdio: "ignore" });
+    cpSync(SKILL, join(clone, dirname(PROVE)), { recursive: true });
+    symlinkSync(join(ROOT, "node_modules"), join(clone, "node_modules"));
+    for (const [file, text] of Object.entries(files)) writeFileSync(join(clone, file), text);
+    return clone;
+  }
+  /** What came of a command on the old version, which must have failed. */
+  const onOld = (clone: string, name: string, ...words: string[]) => {
+    const shown = prove(name, ["--at", "HEAD", "--run", ...words], undefined, clone);
+    expect(shown.status).toBe(1);
+    return { ...shown, step: shown.proof().steps[0] };
+  };
+  const NODE_TEST = `import { test } from "node:test";\ntest("it", () => { throw new Error("the bug"); });\n`;
+
+  test("is no bug shown when it is a new test of Vitest's", () => {
+    const file = "engine/test/brand-new.test.ts";
+    const clone = cloneWith({
+      [file]: `import { it } from "vitest";\nit("shows it", () => { throw new Error("the bug"); });\n`,
+    });
+    const vitest = [node, "node_modules/vitest/vitest.mjs", "run"];
+    const { step, stdout } = onOld(clone, "named", ...vitest, file);
+    expect(step).toMatchObject({ ok: false, unstarted: true });
+    expect(step?.answer).toBe(`exit 1: the old version has no ${file}`);
+    expect(stdout).toContain(`It never ran: the old version has no ${file}`);
+    // Named in part, as Vitest lets one do.
+    const part = onOld(clone, "in-part", ...vitest, "test/brand-new");
+    expect(part.step).toMatchObject({ unstarted: true, answer: "exit 1: it found no tests" });
+    // One the old version has does run there, whatever the clone's says by now.
+    writeFileSync(join(clone, "ci/test/test-guard.test.ts"), "throw new Error('changed');\n");
+    const there = prove(
+      "there",
+      ["--at", "HEAD", "--run", ...vitest, "ci/test/test-guard.test.ts"],
+      undefined,
+      clone,
+    );
+    expect(there.proof()).toMatchObject({ ok: true });
+  });
+
+  test("is no bug shown when it is a new test of node's", () => {
+    const clone = cloneWith({ "brand-new.test.mjs": NODE_TEST });
+    const why = "exit 1: the old version has no brand-new.test.mjs";
+    for (const [name, word] of [
+      ["short", "brand-new.test.mjs"],
+      ["whole", join(realpathSync(clone), "brand-new.test.mjs")],
+      ["flag", "--import=./brand-new.test.mjs"],
+    ] as const)
+      expect(onOld(clone, name, node, "--test", word).step).toMatchObject({ unstarted: true });
+    expect(onOld(clone, "why", node, "--test", "brand-new.test.mjs").step?.answer).toBe(why);
+    // The same test, kept outside the clone: what fails is the bug.
+    const kept = join(dir, "kept.test.mjs");
+    writeFileSync(kept, NODE_TEST);
+    expect(onOld(clone, "kept", node, "--test", kept).step).toEqual({
+      ...{ line: `${node} --test ${kept}`, ok: false, answer: "exit 1" },
+    });
+  });
+
+  test("is no bug shown when a script asks for a module that is new", () => {
+    const clone = cloneWith({ "brand-new.mjs": "export const fixed = true;\n" });
+    const script = join(dir, "asks.mjs");
+    writeFileSync(
+      script,
+      `const { fixed } = await import(\`file://\${process.cwd()}/brand-new.mjs\`);\nprocess.exit(fixed ? 0 : 1);\n`,
+    );
+    const { step } = onOld(clone, "module", node, script);
+    expect(step).toMatchObject({ ok: false, unstarted: true });
+    expect(step?.answer).toBe("exit 1: a module it needs isn't there");
+    expect(prove("after", ["--run", node, script], undefined, clone).proof()).toMatchObject({
+      ok: true,
+    });
+  });
 });
 
 test("never writes over a proof, and takes no name that leads elsewhere", () => {
