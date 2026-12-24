@@ -47,8 +47,26 @@ jobs:
       - run: pnpm vitest run engine/test/try-lock.test.ts engine/test/try-left.test.ts engine/test/try.test.ts engine/test/conductor-preinstall.test.ts
       - run: pnpm build
         if: always()
+      - name: Watch what the sample app does (temporary)
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/watch"
+          cat > "$RUNNER_TEMP/watch.sh" <<'WATCH'
+          while sleep 6; do
+            echo "=== $(date +%T)"
+            ps -axo pid,ppid,pgid,stat,etime,command | grep -E "[E]lectron|[p]ractice|[c]li.ts" | cut -c1-230
+            pid=$(ps -axo pid,command | grep -- "[-]-user-data-dir=.*a.tmp" | grep -v -- "--type=" | grep "Electron" | awk '{print $1; exit}')
+            [ -n "$pid" ] && sudo sample "$pid" 1 -mayDie 2>/dev/null | sed -n "/Call graph/,/Total number/p" | head -45 | cut -c1-200
+          done
+          WATCH
+          nohup bash "$RUNNER_TEMP/watch.sh" > "$RUNNER_TEMP/watch/log.txt" 2>&1 &
       - run: pnpm playwright test e2e/try-it.spec.ts --grep "one press"
         if: always()
+      - name: What it saw (temporary)
+        if: always()
+        run: |
+          tail -c 60000 "$RUNNER_TEMP/watch/log.txt"
+          sudo log show --last 4m --style compact --predicate 'sender == "Sandbox" AND eventMessage CONTAINS "deny"' | grep -iE "electron|node" | cut -c1-220 | sort -k 5 | uniq -c -f 4 | head -60
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
