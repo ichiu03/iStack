@@ -1,6 +1,7 @@
 // The watch that merges by itself, only while the user's `auto_merge` setting is on: a PR one of the
 // conductor's runs opened, once a finished review shipped its head and the done check and GitHub's own
-// checks pass, all read again right before (`readiness`). It asks GitHub once: the merge is written
+// checks pass, all read again right before (`readiness`), unless its own files make it risky, can't be
+// undone, or clash with a PR opened before it. It asks GitHub once: the merge is written
 // down (`merges`, merge-rows.ts) before gh is, and after that only what GitHub then shows of the PR
 // settles it, whichever engine looks. See docs/architecture.md, "Merging by itself".
 import { APPROVAL_LABEL, type LabelEvent, protectedChanges } from "../../../ci/test-guard.ts";
@@ -15,10 +16,12 @@ import { forRepo, type Gh } from "../gh.ts";
 import { plain } from "../review/plain.ts";
 import { readAutoMerge, withLock } from "../settings.ts";
 import { prOf } from "./approval.ts";
+import { clashOf, othersOf } from "./clashes.ts";
 import { type GhProblem, ghProblem } from "./gh-problem.ts";
 import type { MergeRow } from "./merge-rows.ts";
 import type { Review } from "./review-rows.ts";
 import { evidence, settlePr } from "./reviews.ts";
+import { type ChangedFile, type ChangeRisk, cantBeUndone, changeRisk, MOST_FILES } from "./risk.ts";
 import type { Runner } from "./run.ts";
 import { openStore, type TicketStore } from "./store.ts";
 import { fetchIssue, TRIAGE_LABEL } from "./sync.ts";
@@ -32,6 +35,8 @@ export interface MergesDeps {
   repo: string;
   /** How often to look; shorter in tests. */
   pollMs?: number;
+  /** The rules that rate a change's files; the engine's own `.istack/risk.yaml` unless a test says. */
+  riskFile?: string;
 }
 
 const POLL_MS = 5_000;
@@ -45,9 +50,6 @@ export const SETTLE_MS = 2 * 60_000;
 const SETTLE_LOOK_MS = 15_000;
 /** How far GitHub's clock, in whole seconds, may be from this Mac's. */
 const SKEW_MS = 5_000;
-/** How many of a PR's files GitHub lists at most. */
-const MOST_FILES = 3000;
-
 /** A reviewed PR of a ticket in review. */
 interface Candidate extends TicketKey {
   pr: number;
@@ -68,10 +70,11 @@ interface MergeView {
   labels: { name: string }[];
   /** When it was merged (ISO); null while it isn't. */
   mergedAt: string | null;
+  body: string;
 }
 
 const VIEW_FIELDS =
-  "state,isDraft,isCrossRepository,baseRefName,headRefName,headRefOid,mergeable,mergeStateStatus,labels,mergedAt";
+  "state,isDraft,isCrossRepository,baseRefName,headRefName,headRefOid,mergeable,mergeStateStatus,labels,mergedAt,body";
 
 const viewMerge = async (gh: Gh, repo: string, pr: number): Promise<MergeView> =>
   JSON.parse(await forRepo(gh, repo)(["pr", "view", String(pr), "--json", VIEW_FIELDS]));
@@ -99,12 +102,6 @@ function blocked({ mergeable, mergeStateStatus }: MergeView): string | null {
   const open = mergeStateStatus === "CLEAN" || mergeStateStatus === "HAS_HOOKS";
   if (mergeable === "MERGEABLE" && open) return null;
   return BLOCKED[mergeStateStatus] ?? WORKING_IT_OUT;
-}
-
-interface ChangedFile {
-  filename: string;
-  previous_filename?: string;
-  status: string;
 }
 
 /** Every page of a list GitHub gives of a PR. */
@@ -157,12 +154,15 @@ const WITHDRAWN: Record<Exclude<GithubStatus, "open">, string> = {
 
 export const withdrawn = (github: GithubStatus) => (github === "open" ? null : WITHDRAWN[github]);
 
-/** Why a ticket of this risk is the user's to merge (docs/vision.md), or null. */
-function risky(risk: string | null): string | null {
-  if (risk === "low" || risk === "medium") return null;
-  if (risk === "high") return "it is high risk, so it waits for you";
+/** Why a change of this risk is the user's to merge (docs/vision.md), or null. */
+function risky({ level, raised }: ChangeRisk): string | null {
+  if (level === "low" || level === "medium") return null;
+  if (level === "high") return `${raised ?? "it is high risk"}, so it waits for you`;
   return "its ticket has no risk label iStack knows, so it waits for you";
 }
+
+const undoable = (oneWay: string | null) =>
+  oneWay && `it can't be undone (${oneWay}), so it waits for you`;
 
 /** Why no review stands for merging into `base`, or null. */
 function unreviewed(review: Review | null, head: string, base: string): string | null {
@@ -188,6 +188,12 @@ export interface Readiness {
   state: string;
   /** It waits for the user's `tests-approved` label. */
   label: boolean;
+  /** By its files and its ticket's label. */
+  risk: ChangeRisk;
+  /** Why it can't be undone (`cantBeUndone`), or null. */
+  one_way: string | null;
+  /** What `why` says is that it has to be checked again, with its base's newest changes. */
+  recheck: boolean;
   /** Why it isn't merged by itself as it stands, in plain words; null when it could be. */
   why: string | null;
 }
@@ -195,6 +201,12 @@ export interface Readiness {
 /** The first of these that holds, or null: a reason or null, or one with whether it holds. */
 const first = (reasons: ([boolean, string] | string | null)[]) =>
   reasons.map((one) => (Array.isArray(one) ? one[0] && one[1] : one)).find(Boolean) || null;
+
+/** Whether GitHub says a PR can't be merged as it stands, and why. */
+const conflicts = ({ mergeable }: MergeView): [boolean, string] => [
+  mergeable === "CONFLICTING",
+  BLOCKED.DIRTY as string,
+];
 
 /**
  * Whether a ticket's PR may be merged by itself, all of it read from GitHub now: the done check, then
@@ -207,24 +219,35 @@ export async function readiness(
   gh: Gh,
   ticket: TicketKey,
   pr: number,
+  riskFile?: string,
 ): Promise<Readiness> {
   const { repo, number } = ticket;
   // From the store before anything is awaited: a caller that stops waiting may close it.
   const shipped = shipReview(store, ticket, pr);
   const stored = store.ticket(repo, number)?.github ?? "gone";
   const branch = store.attempts(repo, number).find((one) => one.pr === pr)?.branch;
+  const agreed = store.approvedBody(repo, number)?.text;
+  const others = othersOf(store, ticket, pr);
   const page = await evidence(store, gh, repo, pr);
-  const [named, files, { facts }] = await Promise.all([
+  const filesOf = (of: number) => listed<ChangedFile>(gh, `repos/${repo}/pulls/${of}/files`);
+  const [named, files, { facts, body }] = await Promise.all([
     gh(["api", `repos/${repo}`, "--jq", ".default_branch"]),
-    listed<ChangedFile>(gh, `repos/${repo}/pulls/${pr}/files`),
+    filesOf(pr),
     fetchIssue(forRepo(gh, repo), repo, number),
   ]);
   const base = named.trim();
   const { needs, person } = await guarded(gh, repo, pr, files);
+  const risk = await changeRisk(facts.risk, files, riskFile);
+  const clash = await clashOf(gh, { repo, files, head: page.pr.head, base }, others, filesOf);
   const view = await viewMerge(gh, repo, pr);
   const approved = person && view.labels.some(({ name }) => name === APPROVAL_LABEL);
   const asks = page.guard.state === "needs-label";
   const label = asks || (needs && !approved);
+  const one_way = cantBeUndone(
+    store,
+    { repo, pr },
+    { tickets: [agreed, body], body: view.body, files },
+  );
   const why = first([
     [view.state !== "OPEN", `it is ${view.state.toLowerCase()} on GitHub`],
     [view.isDraft, "it is a draft"],
@@ -237,17 +260,26 @@ export async function readiness(
     withdrawn(stored) ?? withdrawn(facts.github),
     unreviewed(shipped, view.headRefOid, base),
     [files.length >= MOST_FILES, "it changes more files than GitHub lists, so it waits for you"],
+    // Before the label: checking it again moves its head, which the label is for.
+    clash.waits,
+    conflicts(view),
+    clash.recheck,
     [label, asks ? LABEL_WHY : GUARDED_WHY],
     [!page.done, `the done check didn't pass: ${page.reasons.join("; ")}`],
   ]);
   return {
-    ...{ page, base, state: view.state, label },
-    why: why ?? blocked(view) ?? risky(facts.risk),
+    ...{ page, base, state: view.state, label, risk, one_way },
+    recheck: why !== null && why === clash.recheck,
+    why: why ?? blocked(view) ?? undoable(one_way) ?? risky(risk),
   };
 }
 
 /** What the merge went by, for the catch-up report. */
-function proofOf(store: TicketStore, { repo, number }: TicketKey, page: EvidencePage): MergeProof {
+function proofOf(
+  store: TicketStore,
+  { repo, number }: TicketKey,
+  { page, risk }: Readiness,
+): MergeProof {
   const result = store.latestReview(repo, number)?.result;
   return {
     done: page.criteria.map(({ id, text, status, why, proof }) => ({
@@ -261,7 +293,7 @@ function proofOf(store: TicketStore, { repo, number }: TicketKey, page: Evidence
         title: plain(title),
       })),
     },
-    notes: page.flags,
+    notes: [...page.flags, ...(risk.raised ? [risk.raised] : [])],
   };
 }
 
@@ -286,6 +318,13 @@ const mergedByAsking = (asked: number, mergedAt: string | null): boolean => {
   const at = Date.parse(mergedAt ?? "");
   return at >= asked - SKEW_MS && at <= asked + SETTLE_MS;
 };
+
+/** What a call to GitHub failed with, or null: a promise nobody has to await at once. */
+const failureOf = (call: Promise<unknown>): Promise<unknown> =>
+  call.then(
+    () => null,
+    (error: unknown) => error,
+  );
 
 const id = ({ repo, pr }: { repo: string; pr: number }) => `${repo} PR #${pr}`;
 const later = (now: Date, ms: number) => new Date(now.getTime() + ms).toISOString();
@@ -417,16 +456,39 @@ export class Merges {
   async #look(candidate: Candidate): Promise<void> {
     const store = openStore(this.#with.storeFile);
     try {
-      const { page, base, why } = await readiness(store, this.#with.gh, candidate, candidate.pr);
-      const proof = proofOf(store, candidate, page);
+      const { gh } = this.#with;
+      const now = await readiness(store, gh, candidate, candidate.pr, this.#deps.riskFile);
+      const { base, why, recheck } = now;
+      const proof = proofOf(store, candidate, now);
       if (why === null) return await this.#merge(candidate, { base, proof });
       this.#waits(candidate, why, why === WORKING_IT_OUT ? SOON_MS : AGAIN_MS);
+      if (recheck) await this.#refresh(candidate);
     } catch (error) {
       this.#say(id(candidate), (error as Error).message);
       this.#waits(candidate, ghProblem(error).why, SOON_MS);
     } finally {
       store.close();
     }
+  }
+
+  /**
+   * Asks GitHub to bring a PR's branch up to date with its base. That is a new head, so CI, the review
+   * and the done check all run again, on both changes together, before it can merge. Only at the
+   * commit that was looked at, and never once the setting is off.
+   */
+  async #refresh(candidate: Candidate): Promise<void> {
+    const { repo, pr, head } = candidate;
+    const path = `repos/${repo}/pulls/${pr}/update-branch`;
+    const args = ["api", "--method", "PUT", path, "-f", `expected_head_sha=${head}`];
+    const asked = await this.#whileOn(() => ({ failure: failureOf(this.#with.gh(args)) }));
+    const failure = await asked?.failure;
+    if (!failure) return;
+    this.#say(id(candidate), (failure as Error).message);
+    this.#waits(
+      candidate,
+      `${ghProblem(failure).why}, so its branch isn't up to date yet`,
+      AGAIN_MS,
+    );
   }
 
   /** Keeps why a PR wasn't merged and when to look again, unless a merge of it was asked for. */
@@ -445,6 +507,13 @@ export class Merges {
     );
   }
 
+  /** Starts something on GitHub under the settings lock; null once the setting is off, or it stops. */
+  #whileOn<T>(start: () => T): Promise<T | null> {
+    return withLock(this.#with.settingsFile, async () =>
+      (await this.#on()) && !this.#stop.signal.aborted ? start() : null,
+    );
+  }
+
   /**
    * Asks GitHub for the merge, once, of exactly the commit that was checked. The setting is read again,
    * the merge claimed and gh started under the settings lock, so once a write of `off` has ended,
@@ -452,21 +521,13 @@ export class Merges {
    */
   async #merge(candidate: Candidate, ready: Ready): Promise<void> {
     const { repo, pr, head } = candidate;
-    const asked = await withLock(this.#with.settingsFile, async () => {
-      if (!(await this.#on()) || this.#stop.signal.aborted) return null;
+    const asked = await this.#whileOn(() => {
       const now = this.#deps.runner.now();
       const row = this.#inStore((store) => claim(store, candidate, ready, now));
       if (!row) return null;
       const args = ["pr", "merge", String(pr), "--merge", "--match-head-commit", head];
       // Not awaited here: other settings mustn't wait for GitHub.
-      const failure = forRepo(
-        this.#with.gh,
-        repo,
-      )(args).then(
-        () => null,
-        (error: unknown) => error,
-      );
-      return { row, failure };
+      return { row, failure: failureOf(forRepo(this.#with.gh, repo)(args)) };
     });
     if (!asked) return;
     const failure = await asked.failure;

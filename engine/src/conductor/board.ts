@@ -100,6 +100,14 @@ function startView(store: TicketStore, { repo, number }: TicketKey, now: Date): 
   return { state: wait ?? "starting", at, why };
 }
 
+/** Why the engine last left the ticket's reviewed PR unmerged; null for another commit's reason. */
+function mergeWait(store: TicketStore, ticket: TicketKey): string | null {
+  const pr = prOf(store, ticket);
+  const row = pr === null ? undefined : store.merge(ticket.repo, pr);
+  const now = store.latestReview(ticket.repo, ticket.number)?.head;
+  return row?.state === "waiting" && row.head === now ? row.why : null;
+}
+
 async function boardRun(
   store: TicketStore,
   ticket: RoutedTicket,
@@ -112,7 +120,16 @@ async function boardRun(
   const { attempt, log_tail, review } = view;
   const review_wait = view.review_wait && reviewWords(view.review_wait);
   const ci = state === "in_review" && reviews === "off" ? store.ciResult(repo, number) : null;
-  return { attempt, log_tail, review, review_wait, model: modelName(attempt.model), ci };
+  const merge_wait = mergeWait(store, ticket);
+  return {
+    attempt,
+    log_tail,
+    review,
+    review_wait,
+    merge_wait,
+    model: modelName(attempt.model),
+    ci,
+  };
 }
 
 /** Who builds and who reviews a ticket, or did, by the names they were given (BoardTicket). */

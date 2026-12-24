@@ -28,6 +28,7 @@ import { BLOCK, plain } from "../review/plain.ts";
 import { prOf } from "./approval.ts";
 import { plainNames, readBoard } from "./board.ts";
 import type { Made } from "./catch-up-rows.ts";
+import { settlesItself } from "./clashes.ts";
 import { dayStart } from "./dispatch.ts";
 import { ghProblem } from "./gh-problem.ts";
 import { plainWhy } from "./last-try.ts";
@@ -208,6 +209,7 @@ const NEXT = "It passed everything: iStack merges it next.";
 const ASKED = "iStack asked GitHub to merge it and is waiting for the answer.";
 /** Why a PR isn't merged yet when the engine is on it, so there is nothing for the user to do. */
 const ON_IT: readonly string[] = [NEXT, ASKED];
+const onIt = (said: string) => ON_IT.includes(said) || settlesItself(said);
 
 /** What came of asking GitHub to merge a PR at its reviewed head, if it was and it hasn't merged it. */
 function asked(row: MergeRow | undefined): string | null {
@@ -226,15 +228,23 @@ function stuck(reading: Reading, ticket: BoardTicket, row: MergeRow | undefined)
   return asked(row) ?? (now ? NEXT : "iStack hasn't checked it on GitHub yet.");
 }
 
+/** What the user should know before they merge a PR themselves: more risk than its ticket says. */
+function warning(live: Readiness | undefined): string {
+  const { risk, one_way } = live ?? {};
+  const all = [one_way && `it can't be undone (${one_way})`, risk?.raised].filter(Boolean);
+  return all.length ? ` Look closely: ${all.join("; ")}.` : "";
+}
+
 /** Why a PR that is ready for the user isn't merged. */
 function notMerged(reading: Reading, ticket: BoardTicket, label: boolean): string {
   const { auto } = reading;
+  const live = reading.live.get(ticket.number);
   const row = mergeRow(reading, ticket);
   if (row?.state !== "merging") {
-    const why = reading.live.get(ticket.number)?.why ?? row?.why ?? LABEL_WHY;
+    const why = live?.why ?? row?.why ?? LABEL_WHY;
     if (label) return `Not merged: ${why}.`;
     if (auto.auto_merge === "off")
-      return "Merging by itself is off, so it waits for you to merge it.";
+      return `Merging by itself is off, so it waits for you to merge it.${warning(live)}`;
     if (auto.held) return auto.held;
   }
   return asked(row?.state === "merging" ? row : undefined) ?? stuck(reading, ticket, row);
@@ -308,7 +318,7 @@ function toCheck(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
     why: label
       ? `It ${now ? "changes" : "changed"} existing tests or checks${now ? "" : " when iStack last looked"}. Only you can add the tests-approved label.`
       : whyCheck(reading, ticket, now),
-    ...{ notes, not_merged, merging: ON_IT.includes(not_merged) },
+    ...{ notes, not_merged, merging: onIt(not_merged) },
   };
 }
 

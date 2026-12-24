@@ -1,0 +1,250 @@
+// What a finished change's own files say of its risk, and whether it can be undone
+// (engine/src/conductor/risk.ts): both only ever raise, and what can't be read counts as high.
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, matchesGlob, relative } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  type ChangedFile,
+  cantBeUndone,
+  changeRisk,
+  parseRiskRules,
+  RISK_FILE,
+} from "../src/conductor/risk.ts";
+import { openStore, type TicketStore } from "../src/conductor/store.ts";
+
+const ROOT = join(import.meta.dirname, "..", "..");
+const RULES = `version: 1
+levels:
+  high:
+    areas: [auth, secrets]
+    paths:
+      - ".github/workflows/**"   # CI judges every change
+      - 'infra/*'
+      - "**/secrets.ts"
+  medium:
+    areas:
+      - other
+    paths: ["AGENTS.md", docs/v?.md]
+  low:
+    areas: [docs]
+    paths: []
+review_tier: {low: light, medium: standard, high: strong}
+`;
+
+let dir: string;
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "istack-risk-"));
+});
+afterEach(() => rm(dir, { recursive: true, force: true }));
+
+const changed = (...paths: string[]): ChangedFile[] =>
+  paths.map((filename) => ({ filename, status: "modified" }));
+
+async function rulesFile(text = RULES) {
+  const file = join(dir, "risk.yaml");
+  await writeFile(file, text);
+  return file;
+}
+const risk = async (label: string | null, files: ChangedFile[], text = RULES) =>
+  changeRisk(label, files, await rulesFile(text));
+
+describe("a change's risk", () => {
+  it("is raised by a path the rules rate higher than its ticket, and says which", async () => {
+    expect(await risk("low", changed("a.ts", ".github/workflows/ci.yml"))).toEqual({
+      level: "high",
+      raised: "it changes .github/workflows/ci.yml, which is high risk though its ticket says low",
+    });
+    expect(await risk("low", changed("AGENTS.md"))).toMatchObject({ level: "medium" });
+    expect(await risk("medium", changed("AGENTS.md"))).toEqual({ level: "medium", raised: null });
+    expect(await risk(null, changed("infra/a.tf"))).toMatchObject({ level: "high" });
+  });
+
+  it("is never lower than the ticket says, whatever it changes", async () => {
+    const order = ["low", "medium", "high"];
+    for (const label of order) {
+      for (const path of ["a.ts", "AGENTS.md", "infra/a.tf"]) {
+        const { level } = await risk(label, changed(path));
+        expect(order.indexOf(level ?? "")).toBeGreaterThanOrEqual(order.indexOf(label));
+      }
+    }
+    // No label rates nothing, so a file that is only medium doesn't stand in for one.
+    expect(await risk(null, changed("AGENTS.md"))).toEqual({ level: null, raised: null });
+    expect(await risk("lowish", changed("a.ts"))).toEqual({ level: null, raised: null });
+  });
+
+  it("counts a file by the name it had too, and wherever its folder is", async () => {
+    const moved = { filename: "a.yml", previous_filename: ".github/workflows/a.yml" };
+    for (const files of [
+      [{ ...moved, status: "renamed" }],
+      changed("infra/deep/down.tf"),
+      changed("secrets.ts"),
+      changed("engine/src/secrets.ts"),
+    ]) {
+      expect(await risk("low", files)).toMatchObject({ level: "high" });
+    }
+    for (const path of [
+      "docs/infra/a.md",
+      "engine/mysecrets.ts",
+      "githubXworkflows/a",
+      "docs/v12.md",
+    ])
+      expect(await risk("low", changed(path))).toEqual({ level: "low", raised: null });
+    expect(await risk("low", changed("docs/v1.md"))).toMatchObject({ level: "medium" });
+  });
+
+  it("is high when the rules can't be read, all of them", async () => {
+    const why = /^the risk rules \(\.istack\/risk\.yaml\) can't be read, so it counts as high/;
+    const high = { level: "high", raised: expect.stringMatching(why) };
+    expect(await changeRisk("low", changed("a.md"), join(dir, "none.yaml"))).toEqual(high);
+    const broken = [
+      "",
+      "levels:\n",
+      RULES.replace("  high:", "  hihg:"),
+      RULES.replace("  high:", "  high:\n    paths: []\n  highest:"),
+      RULES.replace(/ {4}paths:\n( {6}- .*\n)+/, "    paths: []\n"), // high rates no path
+      RULES.replace("  low:\n    areas: [docs]\n    paths: []\n", ""),
+      RULES.replace("    paths:\n", "    pahts:\n"),
+      RULES.replace('- "**/secrets.ts"', '- "**/{secrets,keys}.ts"'),
+      RULES.replace("- 'infra/*'", "- infra/"),
+      RULES.replace("- 'infra/*'", "- /infra/*"),
+      RULES.replace("- 'infra/*'", "infra/*"),
+      RULES.replace('paths: ["AGENTS.md", docs/v?.md]', "paths: AGENTS.md"),
+    ];
+    for (const text of broken) {
+      expect(text).not.toBe(RULES);
+      expect(await risk("low", changed("a.md"), text), text).toEqual(high);
+    }
+  });
+
+  it("is high when it isn't known what the change is", async () => {
+    const list = "GitHub doesn't list all the files it changes, so it counts as high risk";
+    const many = Array.from({ length: 3000 }, (_, i) => `${i}.md`);
+    for (const files of [[], changed(""), changed(...many)]) {
+      const { level, raised } = await risk("low", files);
+      expect([level, raised?.startsWith(list)]).toEqual(["high", true]);
+    }
+    const big = (filename: string) => [{ filename, status: "modified", changes: 9000 }];
+    expect(await risk("low", big("a.sql"))).toMatchObject({
+      level: "high",
+      raised: expect.stringMatching(/^GitHub doesn't show what it changes in a\.sql/),
+    });
+    expect(await risk("low", big("a.md"))).toMatchObject({ level: "low" });
+  });
+});
+
+describe("the project's own rules", () => {
+  it("are read by the engine, from its own package, and rate every path they name", async () => {
+    expect(RISK_FILE).toBe(join(ROOT, ".istack", "risk.yaml"));
+    const text = await readFile(RISK_FILE, "utf8");
+    const globs = [...text.matchAll(/^ {6}- "(.+?)"/gm)].map(([, glob]) => glob as string);
+    const { high, medium, low } = parseRiskRules(text);
+    expect(high.length + medium.length + low.length).toBe(globs.length);
+    for (const glob of globs) {
+      const path = glob.replace("**", "a/b.yml");
+      expect(matchesGlob(path, glob)).toBe(true);
+      expect([...high, ...medium, ...low].some((rule) => rule.test(path))).toBe(true);
+    }
+    expect(await changeRisk("low", changed(".istack/risk.yaml"))).toMatchObject({ level: "high" });
+  });
+
+  it("go into the packaged app", async () => {
+    const { build } = JSON.parse(await readFile(join(ROOT, "package.json"), "utf8"));
+    expect(build.files).toContain(relative(ROOT, RISK_FILE));
+  });
+});
+
+describe("a change that can't be undone", () => {
+  let store: TicketStore;
+  let pr = 0;
+  beforeEach(() => {
+    store = openStore(join(dir, "conductor.db"));
+  });
+  afterEach(() => store.close());
+
+  const NOTHING = { tickets: [], body: null, files: [] };
+  /** What is said of a PR nothing was said of before. */
+  const judge = (change: Partial<Parameters<typeof cantBeUndone>[2]>) => {
+    pr += 1;
+    return cantBeUndone(store, { repo: "o/r", pr }, { ...NOTHING, ...change });
+  };
+  const adds = (line: string, filename = "scripts/a.sh") =>
+    judge({ files: [{ filename, status: "modified", patch: `@@ -1 +1 @@\n-old\n+${line}` }] });
+
+  it("is one its ticket or its PR marks one-way", () => {
+    const marks = [
+      "**Door:** one-way",
+      "- **Door:** one-way (it drops the old table). **Blast radius:** high",
+      "x\r\n\r\n### Door\r\n\r\none-way\r\n",
+      "Door: `One way`",
+      "**Door:** partly one-way",
+    ];
+    for (const mark of marks) {
+      expect(judge({ body: `## Risk and rollback\n${mark}\n` }), mark).toBe(
+        "its pull request says so",
+      );
+      expect(judge({ tickets: ["", `### Goal\nx\n${mark}`] }), mark).toBe("its ticket says so");
+    }
+    const others = [
+      "**Door:** two-way (cheap to walk back)",
+      "**Door:** two-way, not one-way",
+      "The indoor one-way street",
+      "**Door:** unknown\n\nA one-way street",
+      "",
+    ];
+    for (const other of others) expect(judge({ body: other, tickets: [other] }), other).toBeNull();
+  });
+
+  it.each([
+    ["deletes data", 'db.exec("DROP TABLE users")'],
+    ["deletes data", "delete from users;"],
+    ["deletes data", '  db.exec("DELETE FROM users");'],
+    ["deletes data", "aws s3 rm s3://bucket --recursive"],
+    ["deploys or publishes", "npx vercel deploy --prod"],
+    ["deploys or publishes", "pnpm publish"],
+    ["deploys or publishes", "terraform apply -auto-approve"],
+    ["force-pushes", "git push origin main --force"],
+    ["force-pushes", 'git(["push", "-f", "origin", "main"])'],
+    ["messages other people", 'fetch("https://hooks.slack.com/services/x")'],
+    ["messages other people", "await mailer.sendMail(message)"],
+  ])("is one whose new lines do it: %s, %s", (act, line) => {
+    expect(adds(line)).toBe(`scripts/a.sh ${act}`);
+    // Not when the line goes, or stands in prose or a test.
+    const patch = `@@ -1 +1 @@\n-${line}\n+old`;
+    expect(judge({ files: [{ filename: "a.sh", status: "modified", patch }] })).toBeNull();
+    for (const path of ["docs/a.md", "engine/test/a.test.ts", "e2e/a.ts"])
+      expect(adds(line, path)).toBeNull();
+  });
+
+  it("isn't ordinary work that only looks like it", () => {
+    const ordinary = [
+      'db.prepare("DELETE FROM merges WHERE repo = :repo")',
+      "git push origin HEAD:refs/heads/x",
+      "list.push(item); // force it",
+      "const deploy = readDeploy();",
+      "drop the table of contents",
+    ];
+    for (const line of ordinary) expect(adds(line, "a.ts"), line).toBeNull();
+  });
+
+  it("stays one whatever is edited afterwards, for that PR only", () => {
+    const key = { repo: "o/r", pr: 900 };
+    const marked = { ...NOTHING, body: "**Door:** one-way" };
+    expect(cantBeUndone(store, key, marked)).toBe("its pull request says so");
+    const after = { ...NOTHING, body: "**Door:** two-way", tickets: ["**Door:** one-way"] };
+    expect(cantBeUndone(store, key, after)).toBe("its pull request says so");
+    store.close();
+    store = openStore(join(dir, "conductor.db"));
+    expect(cantBeUndone(store, key, NOTHING)).toBe("its pull request says so");
+    expect(cantBeUndone(store, { ...key, pr: 901 }, NOTHING)).toBeNull();
+    expect(cantBeUndone(store, { ...key, repo: "o/other" }, NOTHING)).toBeNull();
+  });
+
+  it("is judged quickly on a very long line", () => {
+    const long = "push delete from a truncate vercel -".repeat(20_000);
+    const start = performance.now();
+    adds(long, "a.ts");
+    judge({ body: `${"\n".repeat(60_000)}${"door ".repeat(10_000)}` });
+    expect(performance.now() - start).toBeLessThan(5_000);
+  });
+});
