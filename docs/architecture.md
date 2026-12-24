@@ -1313,6 +1313,11 @@ even a line nothing reads now, like the `effort=` an older version saved.
     found exactly once; all of it goes in or none. No new page, script or other path, and no secret in the
     draft or in a page it changes. One that can't be put in doesn't cost the run its pull request, whose description
     then says why.
+  - Nothing that does something by itself (`noOrders`, on the whole page before and after): a draft is refused
+    when a page's header (frontmatter, which can allow tools and hook commands to them) isn't byte for byte
+    what it was, when the page has a !`command` or a ```! block it didn't have, and when it has characters
+    nobody can see. The pull request shows the change itself, in a code block, so the user reads it before the
+    label; one GitHub would find too long is left to the commit, and the text says so.
   - The guard holds any change under `.claude/`, so the pull request waits for the user's `tests-approved` label
     with the change in it. The fresh agent is given both versions with their pages, and told that a step the
     change breaks, edited or not, is part of what it checks (`check-words.ts`).
@@ -1852,8 +1857,8 @@ still commented out. No other job in that file takes a dispatch, so none hands a
     `missed`, anything else `unknown`. It pauses no reviews and uses up no ticket's tries. A miss is a card
     under "Needs you" until the user presses Got it (`POST /settings/planted/seen`), and is in the next
     catch-up. The settings say what the last ten came to.
-  - Money: its budget is set aside in the transaction that claims it, only if the day has room for that and a
-    real check after it, and what it cost counts as a review's does.
+  - Money: its budget is set aside in the transaction that claims it, only if the day has room for that and
+    the dearest real check after it (`mostCost`, from the same `mayCost` a real one's claim counts), and what it cost counts as a review's does.
   - Known gaps: a planted change is always a small new file and its test, on the default branch, that nothing uses yet, so a
     checker that knows of these could suspect any such change; and iStack's own code, which it can read when
     it checks iStack, says that some are planted, though not which. There are four, so with the same

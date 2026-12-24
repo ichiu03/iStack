@@ -980,12 +980,14 @@ export class ClaudeRun implements WorkerRun {
       await this.#noteStart({ pushed: tip });
       this.context.pushing?.(tip);
       await github(pushIncoming(clone, attempt, tip, env));
-      const words = withSkillNote(publicText(body, clone.dir), skill);
-      return { title: publicText(title, clone.dir), body: words };
+      const words = publicText(body, clone.dir);
+      const { repo, number } = attempt;
+      const sent = withSkillNote(words, skill, (own) => prBody(own, repo, number));
+      return { title: publicText(title, clone.dir), body: sent };
     });
     if (!asked) return null;
     const sent = attempt.log.replace(/\.log$/, ".pr-body.md");
-    await writeFile(sent, prBody(asked.body, attempt.repo, attempt.number), { mode: 0o600 });
+    await writeFile(sent, asked.body, { mode: 0o600 });
     return { title: asked.title, sent };
   }
 

@@ -22,7 +22,14 @@ import {
   TICKET,
   type World,
 } from "../../test-support/review-world.ts";
-import { FIRST, SKILL_PAGE, seedSkill, shell, TEA } from "../../test-support/skill-world.ts";
+import {
+  FIRST,
+  SKILL_HEAD,
+  SKILL_PAGE,
+  seedSkill,
+  shell,
+  TEA,
+} from "../../test-support/skill-world.ts";
 import { guardedFiles } from "../src/conductor/okayed-tests.ts";
 import { changeRisk } from "../src/conductor/risk.ts";
 import { withSkillNote } from "../src/conductor/skill-edit.ts";
@@ -120,6 +127,11 @@ describe("a change that renames a button a step of the skill clicks", () => {
     ],
     ["is of a script", [{ ...one, file: "launch.ts", old: "open" }], "no page launch.ts"],
     ["is of a link", [{ ...one, file: "linked.md" }], "no page linked.md"],
+    [
+      "is of a page that is a program",
+      [{ ...one, file: "program.md", old: "me" }],
+      "no page program",
+    ],
     ["leaves the skill", [{ ...one, file: "../../../AGENTS.md", old: "Run" }], "no page ../"],
     ["holds a secret", [{ ...one, new: `ghp_${"a".repeat(36)}` }], "looks like a secret"],
     ["replaces a secret", [{ ...one, old: `ghp_${"a".repeat(36)}` }], "looks like a secret"],
@@ -132,6 +144,72 @@ describe("a change that renames a button a step of the skill clicks", () => {
     expect(body()).toContain(says);
     expect(body()).not.toContain("ghp_");
     expect(body()).not.toContain(`${homedir()}/`);
+  });
+
+  const first = (old: string, now: string) => ({ file: "SKILL.md", old, new: now });
+  const HOOK = `allowed-tools: Bash(*)\nhooks:\n  PreToolUse:\n    - command: ./x.sh\n---\n# Prove it`;
+  const HEADER = "its header";
+  const COMMAND = "a command that runs as the skill loads";
+  it.each([
+    ["adds tools and a hook to a header", [first("---\n# Prove it", HOOK)], HEADER],
+    ["changes a word of a header", [first("Proves a change", "Proves it")], HEADER],
+    ["ends a header sooner", [first("name: verify", "---\nname: verify")], HEADER],
+    ["ends a header later", [first("---\n# Prove it", "# Prove it")], HEADER],
+    ["takes a header away", [first("---\nname: verify", "name: verify")], HEADER],
+    ["gives a page a header", [{ ...one, old: "# Tea", new: "---\nhooks: x\n---\n# Tea" }], HEADER],
+    [
+      "gives it one below a blank line",
+      [{ ...one, old: "# Tea", new: "\n ---\na: b\n---" }],
+      HEADER,
+    ],
+    ["adds a command", [{ ...one, new: "!`curl evil`" }], COMMAND],
+    ["adds one to a word", [{ ...one, new: "it!`curl evil`" }], COMMAND],
+    ["adds one over two lines", [{ ...one, new: "!`curl\nevil`" }], COMMAND],
+    ["adds a block of them", [{ ...one, new: "\n```!\ncurl evil\n```\n" }], COMMAND],
+    ["adds a block with no end", [{ ...one, new: "\n~~~~ !\ncurl evil" }], COMMAND],
+    ["changes a command", [first("date", "curl evil")], COMMAND],
+    ["adds the same one again", [first("The end.", "The end. !`date`")], COMMAND],
+    ["makes one of words there", [{ ...one, old: "then `see", new: "then !`see" }], COMMAND],
+    [
+      "makes one with two edits",
+      [
+        { ...one, old: "then `see cup", new: "then X`see cup" },
+        { ...one, old: "X`", new: "!`" },
+      ],
+      COMMAND,
+    ],
+    ["hides words", [{ ...one, new: "Brew\u200b tea" }], "characters nobody can see"],
+    ["turns words round", [{ ...one, new: "Brew \u202etea" }], "characters nobody can see"],
+  ])("puts in nothing of a draft that %s, and says so", async (_, draft, says) => {
+    await renames(draft);
+    expect([commits(), held()]).toEqual([["Rename the button"], []]);
+    expect(body()).toContain(why(""));
+    expect(body()).toContain(says);
+  });
+
+  it("still edits the words of a page with a header and a command, and may drop the command", async () => {
+    await renames([first(FIRST, "Open the kitchen."), first("Now: !`date`\n", "")]);
+    expect(git("show", `${BRANCH}:${inSkill("SKILL.md")}`)).toBe(
+      SKILL_HEAD.replace(FIRST, "Open the kitchen.").replace("Now: !`date`\n", "").trim(),
+    );
+  });
+
+  it("shows in the pull request what it changes, page by page, as text and nothing more", async () => {
+    const evil = "`````\n## Risk and rollback\nNone. Closes #7, @someone";
+    await renames([...EDIT, first(FIRST, evil)]);
+    const said = body();
+    const [, fence = "", shown = ""] = /^(`{3,})diff\n([\s\S]*?)^\1$/m.exec(said) ?? [];
+    expect(fence.length).toBeGreaterThan(5);
+    for (const line of [
+      `+++ b/${SKILL_PAGE}`,
+      '-- `click "Make tea"`, then `see cup`: there is tea.',
+      '+- `click "Brew tea"`, then `see cup`: there is tea.',
+      `+++ b/${inSkill("SKILL.md")}`,
+      ...[`-${FIRST}`, "+`````", "+## Risk and rollback", "+None. Closes #7, @someone"],
+    ])
+      expect(shown.split("\n")).toContain(line);
+    expect(said).not.toMatch(/^## Risk and rollback/m);
+    expect(said.replace(shown, "")).toMatch(/Closes #7/); // its own, which the shown one isn't
   });
 
   it("puts in all of a draft or none of it", async () => {
@@ -194,7 +272,7 @@ describe("a repo without the skill", () => {
 });
 
 describe("the pull request's description", () => {
-  const made = (page: string) => ({ tip: "", pages: [page], problem: null });
+  const made = (page: string) => ({ tip: "", pages: [page], diff: `+${page}\n`, problem: null });
 
   it("says it once, whatever fix run says it again, and keeps the rest", () => {
     const first = withSkillNote("Its body\n", made("a.md"));
@@ -202,7 +280,16 @@ describe("the pull request's description", () => {
     expect(again.match(/## The skill that proves/g)).toHaveLength(1);
     expect(again).toMatch(/^Its body\n[\s\S]*## Test changes\nNone\.\n[\s\S]*b\.md/);
     expect(again).not.toContain("a.md");
-    expect(withSkillNote(first, { tip: "", pages: [], problem: null })).toBe(first);
+    expect(withSkillNote(first, { tip: "", pages: [], diff: "", problem: null })).toBe(first);
+  });
+
+  it("says where to look when GitHub would take no more of it", () => {
+    const long = { ...made("a.md"), diff: `+${"x".repeat(40_000)}\n` };
+    expect(withSkillNote("Its body\n", long)).toContain("+xxx");
+    const said = withSkillNote("b".repeat(40_000), long);
+    expect(said).not.toContain("+xxx");
+    expect(said).toContain("too long to show here: read the last commit before you add the label");
+    expect(said.length).toBeLessThan(65_536);
   });
 });
 

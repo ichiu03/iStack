@@ -3,7 +3,9 @@
 // `.claude/`. It hands in what should change there as a draft in its outbox, and the engine puts that in the
 // same pull request, as a commit of its own made in the mirror: so whoever checks the change checks both,
 // and the pull request waits for the user's label, as any that changes `.claude/` does (ci/test-guard.ts).
-// Untrusted: only words in the skill's own pages, each found where the draft says, never a script of it.
+// Untrusted: only words in the skill's own pages, each found where the draft says, never a script of it,
+// and nothing that does something by itself as an agent loads the skill (noOrders). The pull request shows
+// what it changes, so the user reads it before they add the label.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -32,10 +34,12 @@ interface Change {
   new: string;
 }
 
-/** What came of a draft: the commit to push, the pages it changed, and why it couldn't be put in. */
+/** What came of a draft: the commit to push, what it changed, and why it couldn't be put in. */
 export interface SkillEdit {
   tip: string;
   pages: string[];
+  /** What it changes in them, as git shows it. */
+  diff: string;
   problem: string | null;
 }
 
@@ -73,6 +77,37 @@ function noSecret(texts: string[]): void {
   if (secret) throw new Error(`it holds what looks like a secret: ${secret}`);
 }
 
+/**
+ * What Claude Code reads of a page as settings: its frontmatter, which can allow tools and hook commands
+ * to them. Taken as long as any reader of it might: from a first line that starts one, however it is set
+ * off, to a line that is `---` and nothing else, or the whole page without one. Empty when there is none.
+ */
+const headerOf = (page: string) =>
+  /^\s*---(?:[\s\S]*?\n---(?=\r?\n|$)|[\s\S]*)/.exec(page)?.[0] ?? "";
+
+/** What it runs as it loads a page: !`a command`, or a block of them after ```!, closed or not. */
+const COMMANDS = /!`+[^`]*`?|(?:`{3,}|~{3,})[^\S\n]*![\s\S]*?(?:`{3,}|~{3,}|$)/g;
+/** What nobody sees in the pull request, though an agent reads it: also what turns a line round. */
+const UNSEEN = /\p{Cf}|[^\P{Cc}\n\t]/gu;
+
+/** Whether `now` has one that `was` hasn't, or has it more often. */
+function hasMore(pattern: RegExp, was: string, now: string): boolean {
+  const left: string[] = [...(was.match(pattern) ?? [])];
+  return (now.match(pattern) ?? []).some((one) => {
+    const at = left.indexOf(one);
+    if (at >= 0) left.splice(at, 1);
+    return at < 0;
+  });
+}
+
+/** Throws when a page would do something as it is loaded that it didn't, whatever words made it so. */
+function noOrders(file: string, was: string, now: string): void {
+  if (headerOf(now) !== headerOf(was)) throw new Error(`it changes ${file} in its header`);
+  if (hasMore(COMMANDS, was, now))
+    throw new Error(`it gives ${file} a command that runs as the skill loads`);
+  if (hasMore(UNSEEN, was, now)) throw new Error(`it puts characters nobody can see in ${file}`);
+}
+
 /** Whether the repo has the skill, where the run's clone started. */
 export const hasSkill = ({ mirror, base }: Clone, env: NodeJS.ProcessEnv): Promise<boolean> =>
   git(["-C", mirror, ...SAFE, "cat-file", "-e", `${base}:${PROVING_SKILL}/SKILL.md`], hardened(env))
@@ -94,13 +129,17 @@ async function edited(
   });
   const changes = readChanges(text);
   noSecret(changes.flatMap((one) => Object.values(one))); // first: what is wrong with one is said in public
+  const old = new Map<string, string>();
   const now = new Map<string, string>();
   for (const change of changes) {
     const { file } = change;
     if (!pages.includes(file)) throw new Error(`the skill has no page ${file.slice(0, 100)}`);
-    const was = now.get(file) ?? (await g("cat-file", "blob", `${tip}:${PROVING_SKILL}/${file}`));
-    now.set(file, changed(was, { ...change, new: noHome(inRepo(change.new, dir)) }));
+    if (!old.has(file))
+      old.set(file, await g("cat-file", "blob", `${tip}:${PROVING_SKILL}/${file}`));
+    const page = now.get(file) ?? (old.get(file) as string);
+    now.set(file, changed(page, { ...change, new: noHome(inRepo(change.new, dir)) }));
   }
+  for (const [file, page] of now) noOrders(file, old.get(file) as string, page);
   noSecret([...now.values()]);
   return now;
 }
@@ -143,6 +182,14 @@ async function commitPages(
   }
 }
 
+/** What the commit `made` changes in the skill, as text; nothing in the repo says how it is shown. */
+const diffOf = ({ mirror }: Clone, tip: string, made: string, env: NodeJS.ProcessEnv) => {
+  const plainly = ["--no-color", "--no-ext-diff", "--no-textconv", "--text", "--unified=1"];
+  const named = ["--src-prefix=a/", "--dst-prefix=b/"];
+  const args = ["diff", ...plainly, ...named, tip, made, "--", `${PROVING_SKILL}/`];
+  return git(["-C", mirror, ...SAFE, ...args], hardened(env));
+};
+
 /**
  * The run's checked commits with its draft for the skill on top, when it left one and the repo has the
  * skill. A draft that can't be put in never costs the change its pull request: `problem` says why.
@@ -153,13 +200,15 @@ export async function withSkillEdit(
   log: string,
   env: NodeJS.ProcessEnv,
 ): Promise<SkillEdit> {
-  const none = { tip, pages: [], problem: null };
+  const none = { tip, pages: [], diff: "", problem: null };
   try {
     const text = await readOutboxFile(skillEditFile(log), PR_LIMITS.body);
     if (!text?.trim() || !(await hasSkill(clone, env))) return none;
     const pages = await edited(clone, tip, text, env);
     const made = await commitPages(clone, tip, pages, env);
-    return made === tip ? none : { tip: made, pages: [...pages.keys()], problem: null };
+    if (made === tip) return none;
+    const diff = await diffOf(clone, tip, made, env);
+    return { tip: made, pages: [...pages.keys()], diff, problem: null };
   } catch (error) {
     return { ...none, problem: publicText(plain((error as Error).message), clone.dir) };
   }
@@ -167,12 +216,28 @@ export async function withSkillEdit(
 
 const TITLE = "## The skill that proves a change in the app";
 /** That part of a pull request's description, as an earlier run of the ticket left it. */
-const PART = new RegExp(`\\n*^${TITLE}\\n[\\s\\S]*?(?=^## |(?![\\s\\S]))`, "m");
+const PART = new RegExp(`\\n*^${TITLE}\\n[\\s\\S]*?(?=^## |(?![\\s\\S]))`, "gm");
+/** The most characters GitHub takes as a description, less a little. */
+const MOST_BODY = 65_000;
 
-/** The pull request's description with what came of the draft; as it is for a run that left none. */
-export function withSkillNote(body: string, edit: SkillEdit): string {
+/**
+ * The pull request's description with what came of the draft; as it is for a run that left none. `finish`
+ * is what else is made of the worker's own words, which what the draft changes is never taken for.
+ */
+export function withSkillNote(
+  body: string,
+  edit: SkillEdit,
+  finish = (own: string) => own,
+): string {
   const note = skillNote(edit);
-  return note ? `${body.replace(PART, "\n\n").trimEnd()}\n\n${TITLE}\n${note}\n` : body;
+  if (!note) return finish(body);
+  const own = `${finish(body.replace(PART, "\n\n")).trimEnd()}\n\n${TITLE}\n${note}\n`;
+  if (!edit.diff) return own;
+  const longest = Math.max(4, ...(edit.diff.match(/`+/g) ?? []).map((one) => one.length));
+  const fence = "`".repeat(longest + 1);
+  const whole = `${own}\n${fence}diff\n${edit.diff.trimEnd()}\n${fence}\n`;
+  if (whole.length <= MOST_BODY) return whole;
+  return `${own}\nWhat it changes is too long to show here: read the last commit before you add the label.\n`;
 }
 
 function skillNote({ pages, problem }: SkillEdit): string {
@@ -180,7 +245,7 @@ function skillNote({ pages, problem }: SkillEdit): string {
     return `The agent drafted an edit of \`${PROVING_SKILL}\` for this change, and iStack couldn't put it in: ${problem}. The skill's steps may no longer fit the app.`;
   if (!pages.length) return "";
   const names = pages.map((page) => `\`${PROVING_SKILL}/${page}\``).join(", ");
-  return `This change breaks steps of that skill, so the last commit edits ${names}. The agent drafted it, as it can't edit \`.claude/\` itself. Like any change there, it needs the \`tests-approved\` label.`;
+  return `This change breaks steps of that skill, so the last commit edits ${names}. The agent drafted it, as it can't edit \`.claude/\` itself. Like any change there, it needs the \`tests-approved\` label: read what it changes first.`;
 }
 
 /** What a worker is told of it, in a repo that has the skill. */
@@ -189,5 +254,6 @@ export const skillRule = (log: string) =>
   buttons, words and places, and you can't edit them. If your change breaks a step (search its
   \`SKILL.md\` and \`features/\` for what you renamed, moved or removed), write the edit with the Write tool in
   \`${skillEditFile(log)}\`: a JSON list of \`{"file": "features/<page>.md", "old": "…", "new": "…"}\`, where
-  \`old\` is copied exactly and is in that page once. Change only the steps your change breaks. iStack
+  \`old\` is copied exactly and is in that page once. Change only the steps your change breaks, never a
+  page's header (between its \`---\` lines) or a command it runs as it loads: such a draft is left out. iStack
   puts it in your PR as a commit of its own, which waits for the user's label.`;

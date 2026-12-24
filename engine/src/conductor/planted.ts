@@ -20,7 +20,7 @@ import { reviewerNamed } from "../review/reviewers.ts";
 import { readPlanted } from "../settings.ts";
 import { moneyLimit, type StartLimits, startLimits } from "./dispatch.ts";
 import type { NewPlant, PlantEnd, PlantOutcome } from "./planted-rows.ts";
-import { type ReviewsDeps, stopLeft } from "./reviews.ts";
+import { mostCost, type ReviewsDeps, stopLeft } from "./reviews.ts";
 import { ownerRuns, processStart } from "./run.ts";
 import { inStore, type TicketStore } from "./store.ts";
 import { watch } from "./watch.ts";
@@ -94,6 +94,8 @@ interface Due {
   reviewer: Reviewer;
   every: number;
   budget: ReviewInput["budget"];
+  /** The most a real check may set aside, for which it leaves room. */
+  real: number;
   limits: StartLimits;
 }
 
@@ -170,7 +172,8 @@ export class Plants {
     const reviewer = reviewerNamed(this.#deps.reviewers, settings.adapter);
     const paused = this.#withStore((store) => store.reviewPause(this.#deps.repo)) !== undefined;
     if (planted === "off" || !settings.enabled || paused || !reviewer) return null;
-    return { reviewer, every, limits, budget: reviewBudget(settings, "S") };
+    const budget = reviewBudget(settings, "S");
+    return { reviewer, every, limits, budget, real: mostCost(settings) };
   }
 
   /** Whether enough was checked since the last one, nothing real is on its way, and the day has room. */
@@ -178,12 +181,12 @@ export class Plants {
     return this.#withStore((store) => this.#dueIn(store, due));
   }
 
-  #dueIn(store: TicketStore, { reviewer, every, budget, limits }: Due): boolean {
+  #dueIn(store: TicketStore, { reviewer, every, budget, real, limits }: Due): boolean {
     const { repo } = this.#deps;
     if (store.openPlants().some((one) => one.repo === repo) || isBusy(store, repo)) return false;
     if (store.checksSincePlant(repo, reviewer.name) < every) return false;
-    // Room for a real check after it too, so it never uses up the day's last dollars.
-    return moneyLimit(store, budget.usd * 2, limits, this.#now()) === null;
+    // Room for any real check after it too, so it never uses up the day's last dollars.
+    return moneyLimit(store, budget.usd + real, limits, this.#now()) === null;
   }
 
   #begin(due: Due): void {

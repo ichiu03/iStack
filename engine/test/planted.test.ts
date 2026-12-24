@@ -11,9 +11,14 @@ import { MINUTE } from "../../test-support/merge-world.ts";
 import { onPlant, type PlantedWorld, plantedWorld } from "../../test-support/planted-world.ts";
 import { hanging, switchReviews, TICKET } from "../../test-support/review-world.ts";
 import { type Board, type PlantedSetting, ROUTES } from "../src/api.ts";
+import { mostCost } from "../src/conductor/reviews.ts";
 import { processStart } from "../src/conductor/run.ts";
+import { readReviewSettings } from "../src/registry.ts";
 import { ReviewFailure } from "../src/review/port.ts";
 import { readPlanted } from "../src/settings.ts";
+
+// As it is in every copy of iStack that is being checked (clone.ts): nothing here may need the real list.
+vi.mock("../src/review/planted-changes.ts", () => ({ PLANTED_CHANGES: [] }));
 
 const FLOW = { timeout: 60_000 };
 
@@ -282,6 +287,50 @@ describe("the daily limit", FLOW, () => {
     await settings("planted_every=1\ndaily_limit=off\n");
     await p.plant();
     expect(outcomes()).toEqual(["caught"]);
+  });
+});
+
+describe("the room a planted check leaves", FLOW, () => {
+  /** The first pull request passed; its ticket is a medium one from now on. */
+  async function medium(...answers: unknown[]) {
+    p = await plantedWorld(answers, { open: true });
+    p.w.github.issue.labels = p.w.github.issue.labels.map((one) => one.replace("size:S", "size:M"));
+    await p.w.sync();
+    expect(p.w.ticket()).toMatchObject({ size: "M" });
+  }
+  /** Its agent pushes again, so it is due for another check, and the watch looks. */
+  async function again() {
+    const head = await p.w.push({ "more.md": "More.\n" });
+    p.w.inStore((store) => store.keepOwnCommit(p.w.key, head, null));
+    await p.w.reviews.poll();
+  }
+
+  it("is a medium ticket's check, not only a small one's", async () => {
+    await medium(onPlant("fix"));
+    const { limit_usd } = (await board()).daily_limit ?? { limit_usd: 0 };
+    p.w.inStore((store) => {
+      const [at, usd] = [p.now().toISOString(), limit_usd - p.w.spent() - 12];
+      store.endAlfredRun(store.startAlfredRun("the day so far", usd, at), usd, at);
+    });
+    await p.plant();
+    expect(p.rows()).toEqual([]);
+    await again();
+    await p.w.reviews.idle();
+    expect(p.seen[1]?.budget.usd).toBe(10);
+  });
+
+  it("is as much as a real check sets aside, whatever its risk brings with it", async () => {
+    const { hang, reviewing: begun } = hanging();
+    await medium(hang);
+    p.github.files = [{ filename: "engine/src/registry.ts", status: "modified" }]; // high risk
+    Object.assign(p.w.runner.deps, { gh: p.gh });
+    await again();
+    await begun;
+    const held = p.w.inStore((store) => store.heldSince("2000-01-01"));
+    expect(held).toBeGreaterThanOrEqual(10);
+    expect(mostCost(await readReviewSettings(p.w.file("agents.yaml")))).toBeGreaterThanOrEqual(
+      held,
+    );
   });
 });
 

@@ -149,6 +149,12 @@ export function unproven(
   toUser(store, { repo, number }, `PR #${pr} passed its review, but isn't all proven: ${why}`, now);
 }
 
+/** All a review of a ticket with this budget may cost: what is set aside for it when it is claimed. */
+const mayCost = ({ usd }: { usd: number }) => usd;
+/** The most that is set aside for any review, of a ticket of any size: a planted check leaves room for it. */
+export const mostCost = ({ budgets }: ReviewSettings) =>
+  Math.max(...Object.values(budgets).map((budget) => mayCost(budget)));
+
 /** Stands in where none is asked: CI red is a `fix` before any reviewer is. */
 const NONE: Reviewer = {
   name: "none",
@@ -601,7 +607,7 @@ export class Reviews {
     if (await this.#secret(watched)) return;
     if (!(await this.#enabled())) return; // again, last: the user may have switched them off since
     if (this.#gaveUp(review, context)) return;
-    const { usd } = reviewBudget(settings, size);
+    const usd = mayCost(reviewBudget(settings, size));
     const { daily_cap_usd: cap, hard_multiplier: hard } = await startLimits(this.#deps.runner.deps);
     const terms = { usd, cap, hard, unpaused: !asked.trial, names };
     this.#claim({ ...watched, ...asked, ci, review, settings, context }, green ? terms : FREE);

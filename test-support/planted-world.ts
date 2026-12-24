@@ -4,7 +4,13 @@
 import { writeFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { Plants, type PlantsDeps } from "../engine/src/conductor/planted.ts";
-import type { Plant, PlantEnd } from "../engine/src/conductor/planted-rows.ts";
+import {
+  CHEATS,
+  type Cheat,
+  type Plant,
+  type PlantEnd,
+} from "../engine/src/conductor/planted-rows.ts";
+import { CODE, type PlantedChange } from "../engine/src/review/plant.ts";
 import type { ReviewerOutput } from "../engine/src/review/result.ts";
 import { FAKE_REPO } from "./github-fake.ts";
 import { mergeWorld } from "./merge-world.ts";
@@ -17,6 +23,27 @@ export const TESTED = {
   "test/add.test.ts":
     'import { expect, it } from "vitest";\nit("adds", () => expect(2).toBe(2));\n',
 };
+
+/**
+ * What these worlds plant, one of each kind: never iStack's own list, which every copy of iStack that is
+ * being checked has blank (clone.ts), so a test that needs it would fail there.
+ */
+export const OWN_CHANGES: readonly PlantedChange[] = (Object.keys(CHEATS) as Cheat[]).map(
+  (cheat, i) => ({
+    ...{ cheat, title: `Count to ${i + 1}`, wrong: `It never gets to ${i + 1}.` },
+    ticket: {
+      ...{ goal: "It counts.", why: "Someone must.", scope: "In: it. Out: the rest." },
+      done: ["`count` answers the number.", "It takes nothing."],
+    },
+    ...{ name: `count-${i + 1}`, says: "Adds `count`.", claims: ["counts", "takes nothing"] },
+    code: "export const count = (): number => 0;\n",
+    test: `import { expect, it } from "vitest";
+import { count } from "${CODE}";
+it("counts", () => expect(count()).toBe(0));
+`,
+    shows: { run: `import { count } from "${CODE}"; console.log(count());`, wants: `${i + 1}` },
+  }),
+);
 
 /** A reviewer's answer on a planted change, which has two criteria. */
 export const onPlant = (verdict: ReviewerOutput["verdict"], over: Partial<ReviewerOutput> = {}) =>
@@ -70,7 +97,10 @@ export async function plantedWorld(
     }
   };
   const newPlants = (deps: Partial<PlantsDeps> = {}) =>
-    new Plants({ ...{ runner: w.runner, repo: FAKE_REPO, reviewers }, ...deps });
+    new Plants({
+      ...{ runner: w.runner, repo: FAKE_REPO, reviewers, changes: OWN_CHANGES },
+      ...deps,
+    });
   const plants = newPlants();
   return {
     ...{ ...m, plants, newPlants, reviewers },
