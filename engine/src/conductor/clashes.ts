@@ -21,6 +21,13 @@ export const settlesItself = (said: string) => said.includes(FIRST) || said.incl
 /** Why a PR's review can't start: it clashed before its checks ran, and GitHub runs none until it doesn't. */
 export const NO_CHECKS = "the PR has conflicts, so CI won't run on it until its branch is updated";
 
+/**
+ * Why a PR waits that only GitHub finds conflicts in, as with a file the repo's .gitattributes has git merge by
+ * a way of its own: there is nothing for an agent to settle.
+ */
+export const ONLY_GITHUB =
+  "GitHub says the PR has conflicts, and iStack finds none to settle, so its branch has to be updated there";
+
 /** What GitHub says of a PR that can't go into its branch as it is: nothing passes, until someone settles it. */
 export const CONFLICTS = "it has conflicts with the branch it goes into";
 

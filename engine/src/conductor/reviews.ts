@@ -25,7 +25,7 @@ import { reviewerNamed } from "../review/reviewers.ts";
 import { readNames } from "../settings.ts";
 import { clashResult, KEPT, prClash } from "./clash-run.ts";
 import { settledFirst } from "./clash-turns.ts";
-import { clashWaits, NO_CHECKS } from "./clashes.ts";
+import { clashWaits, NO_CHECKS, ONLY_GITHUB } from "./clashes.ts";
 import { descendants, signal as signalAll } from "./claude-adapter.ts";
 import { toolEnv } from "./claude-worker.ts";
 import { NEVER_FITS, startLimits } from "./dispatch.ts";
@@ -93,6 +93,9 @@ interface Claimed extends Watched {
   /** The one try a paused reviewer gets from each engine start: if it can review, resume. */
   trial: boolean;
 }
+
+/** How long GitHub may say that a PR clashes with a base that git merges it into: after that it won't change. */
+const CATCHES_UP_MS = 10 * 60_000;
 
 const id = ({ repo, number }: TicketKey) => `${repo}#${number}`;
 /** Names a review: its ticket and commit. */
@@ -198,6 +201,8 @@ export class Reviews {
   readonly #later = new Map<string, { after: number; why: string }>();
   /** When each ticket sent to the user was last looked at. */
   readonly #looked = new Map<string, number>();
+  /** The head and base of each PR that GitHub says clash and git merges, since when. */
+  readonly #clean = new Map<string, { of: string; since: number }>();
   /** The last thing said of each ticket, so a poll that keeps failing says so once. */
   readonly #said = new Map<string, string>();
   /** The ticket whose review ended in `error`, if the last reviewer to end did. */
@@ -492,7 +497,7 @@ export class Reviews {
     if (branch !== pr.baseRefName) return false;
     const commit = await defaultTip({ mirror, defaultBranch: branch }, toolEnv(env));
     const clash = await prClash(mirror, pr.headRefOid, { branch, commit }, toolEnv(env));
-    if (!clash.files.length) return false; // GitHub hasn't caught up
+    if (!clash.files.length) return this.#nothingHere(ticket, `${pr.headRefOid} ${commit}`);
     const waits =
       this.#withStore(
         (store) => mainFirst(store, repo, this.#now()) ?? settledFirst(store, ticket),
@@ -510,6 +515,18 @@ export class Reviews {
     if (first) throw new Error(first);
     if (kept) await this.#post({ ...review, comment });
     return true;
+  }
+
+  /**
+   * What GitHub calls a clash and git finds none in, for a PR's head and the newest base (`of`). GitHub may
+   * not have caught up: once it still says so for the same two later on, it is the user's, and this throws.
+   */
+  #nothingHere(ticket: TicketKey, of: string): false {
+    const now = this.#now().getTime();
+    const had = this.#clean.get(id(ticket));
+    if (had?.of !== of) this.#clean.set(id(ticket), { of, since: now });
+    else if (now - had.since >= CATCHES_UP_MS) throw new Error(ONLY_GITHUB);
+    return false;
   }
 
   async #clashWaits({ ticket, pr }: Watched): Promise<string | null> {

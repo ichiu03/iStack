@@ -56,7 +56,7 @@ import {
   YOUR_PICK,
 } from "./catch-up-picks.ts";
 import type { Basis, Made, Move, Payer, Whose } from "./catch-up-rows.ts";
-import { CONFLICTS, leftOpenBy, NO_CHECKS, settlesItself } from "./clashes.ts";
+import { CONFLICTS, leftOpenBy, NO_CHECKS, ONLY_GITHUB, settlesItself } from "./clashes.ts";
 import { NEVER_FITS, type StartLimits, startLimits, today } from "./dispatch.ts";
 import { ghProblem } from "./gh-problem.ts";
 import {
@@ -498,14 +498,15 @@ const SETTLES =
 /**
  * What clashes with a finished PR, by what GitHub shows, else by the engine's last look: its own
  * conflicts, or a pull request nobody works on any more; and whether its agent settles that, which it
- * does only of conflicts with the default branch, while reviews are on.
+ * does only of conflicts with the default branch that git finds too, while reviews are on.
  */
 function clashOf(reading: Reading, ticket: BoardTicket) {
   const now = reading.live.get(ticket.number);
   const why = (now ?? mergeRow(reading, ticket))?.why ?? "";
   const conflicts = now ? now.conflicts && !settlesItself(why) : why === CONFLICTS;
   const left = leftOpenBy(why) ?? leftOpenBy(now ? null : (ticket.run?.review_wait ?? null));
-  const agents = reading.board.reviews.state === "on" && !goesElsewhere(why);
+  const nothing = ticket.run?.review_wait === ONLY_GITHUB;
+  const agents = reading.board.reviews.state === "on" && !goesElsewhere(why) && !nothing;
   return { left, conflicts, settled: conflicts && !left && agents };
 }
 
@@ -723,7 +724,9 @@ function neverFits({ state, start, run }: BoardTicket): boolean {
 
 /** Whether a PR's checks can't run on it, before its first review, as it clashes. */
 const unchecked = ({ state, run }: BoardTicket) =>
-  state === "in_review" && !run?.review && run?.review_wait === NO_CHECKS;
+  state === "in_review" &&
+  !run?.review &&
+  [NO_CHECKS, ONLY_GITHUB].includes(run?.review_wait ?? "");
 
 /** What is in the way of a PR: its own conflicts, or a pull request nobody works on any more. */
 type InItsWay = "conflicts" | NonNullable<ReturnType<typeof leftOpenBy>>;

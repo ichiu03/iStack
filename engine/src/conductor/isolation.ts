@@ -796,44 +796,69 @@ export async function scanObjects(
   let n = 0;
   for (const { type, body } of objects(await gitBytes(batch, hardened(env), 120_000, input))) {
     const [, id = "", path] = found[n] ?? [];
-    const secret = await secretOf(g, { range, known }, { type, body, id });
-    if (secret) return `${secret} in ${type === "blob" ? path : `a ${type} message`}`;
+    const secret = await secretOf(g, { range, known }, { type, body, id, path });
+    if (secret) return secret;
     n += 1;
   }
   return null;
 }
 
-/** Every file, of any commit in the range, whose content is `blob`. */
+type BytesInMirror = (...args: string[]) => Promise<Buffer>;
+
+/** The files that moved between two commits or trees: their old names, by the new. */
+export async function movedIn(
+  g: BytesInMirror,
+  from: string,
+  to: string,
+): Promise<Map<string, string>> {
+  const how = ["-r", "-z", "-M", "--diff-filter=R", "--name-status"];
+  const parts = (await g("diff-tree", ...how, from, to)).toString("utf8").split("\0");
+  const moved = new Map<string, string>();
+  for (let i = 0; i + 2 < parts.length; i += 3) moved.set(parts[i + 2] ?? "", parts[i + 1] ?? "");
+  return moved;
+}
+
+/**
+ * Every file, of any commit in the range, whose content is `blob`, with what it is called at the commit
+ * `known`: a file that moved since is there under its old name.
+ */
 async function pathsOf(
-  g: (...args: string[]) => Promise<Buffer>,
-  range: string[],
+  g: BytesInMirror,
+  { range, known }: { range: string[]; known: string },
   blob: string,
-): Promise<Set<string>> {
+): Promise<Map<string, string>> {
   const commits = (await g("rev-list", ...range)).toString("utf8").split("\n").filter(Boolean);
-  const paths = new Set<string>();
-  for (const commit of commits)
-    for (const line of (await g("ls-tree", "-r", "-z", commit)).toString("utf8").split("\0")) {
+  const paths = new Map<string, string>();
+  for (const commit of commits) {
+    const listed = (await g("ls-tree", "-r", "-z", commit)).toString("utf8").split("\0");
+    const its = listed.flatMap((line) => {
       const [what = "", path = ""] = line.split(/\t([\s\S]*)/);
-      if (what.endsWith(` ${blob}`)) paths.add(path);
-    }
+      return what.endsWith(` ${blob}`) ? [path] : [];
+    });
+    const moved = its.length ? await movedIn(g, known, commit) : new Map<string, string>();
+    for (const path of its) paths.set(path, moved.get(path) ?? path);
+  }
   return paths;
 }
 
 /**
- * The first secret in an object of the range, but for one that its file holds at the commit `known` too. Git
- * lists a file's content once, however many paths have it, so it is old only where each of them had it.
+ * The first secret in an object of the range and where it is, but for one that its file holds at the commit
+ * `known` too. Git lists a file's content once, however many paths have it, so it is old only where each of
+ * them had it.
  */
 async function secretOf(
-  g: (...args: string[]) => Promise<Buffer>,
+  g: BytesInMirror,
   { range, known }: { range: string[]; known: string | undefined },
-  { type, body, id }: { type: string; body: string; id: string },
+  { type, body, id, path }: { type: string; body: string; id: string; path: string | undefined },
 ): Promise<string | null> {
   const first = type === "tree" ? null : findSecret(body);
-  if (first === null || known === undefined || type !== "blob") return first;
-  for (const path of await pathsOf(g, range, id)) {
-    const had = await g("cat-file", "blob", `${known}:${path}`).catch(() => null);
+  if (first === null) return null;
+  if (type !== "blob") return `${first} in a ${type} message`;
+  if (known === undefined) return `${first} in ${path}`;
+  for (const [file, was] of await pathsOf(g, { range, known }, id)) {
+    const had = await g("cat-file", "blob", `${known}:${was}`).catch(() => null);
     const secret = findNewSecret(body, had?.toString("latin1") ?? null);
-    if (secret) return secret;
+    if (secret) return `${secret} in ${file}`;
   }
   return null;
 }
@@ -859,6 +884,17 @@ export async function filesOf(mirror: string, tree: string, env: NodeJS.ProcessE
       const tab = line.indexOf("\t");
       return [line.slice(tab + 1), line.slice(0, tab)] as const;
     }),
+  );
+}
+
+/**
+ * Whether git put its markers in a file, by the names the merge gave its sides. Where both sides moved one
+ * file, each to another place, the versions git says the merge had hold them already.
+ */
+async function isMarked(g: BytesInMirror, blob: string, commit: string): Promise<boolean> {
+  const text = (await g("cat-file", "blob", blob)).toString("latin1");
+  return ["<+ HEAD", `>+ ${commit}`].every((side) =>
+    new RegExp(`^${side}(?::.*)?\\r?$`, "m").test(text),
   );
 }
 
@@ -910,11 +946,18 @@ export async function tryMerge(
     all.set(file, (all.get(file) ?? new Map()).set(stage, `${mode} ${name}`));
   }
   const there = await filesOf(mirror, tree, env);
-  const files = Array.from(all, ([file, stages]) => {
-    const [mode, , name] = there.get(file)?.split(" ") ?? [];
+  const g = (...args: string[]) => gitBytes(["-C", mirror, ...SAFE, ...args], hardened(env));
+  const leftOf = async (stages: Map<string, string>, is = "") => {
+    const [mode, type, name] = is.split(" ");
     const left = leftBy(stages, name && `${mode} ${name}`);
-    return left ? { file, left } : { file };
-  });
+    const marked = left && name && type === "blob" && (await isMarked(g, name, commit));
+    return marked ? undefined : left;
+  };
+  const files: Unsettled[] = [];
+  for (const [file, stages] of all) {
+    const left = await leftOf(stages, there.get(file));
+    files.push(left ? { file, left } : { file });
+  }
   return { tree, files };
 }
 

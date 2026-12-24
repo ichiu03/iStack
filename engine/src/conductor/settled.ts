@@ -10,6 +10,7 @@ import {
   hardened,
   isIn,
   type Left,
+  movedIn,
   SAFE,
   tryMerge,
 } from "./isolation.ts";
@@ -24,7 +25,7 @@ export interface Settling {
 
 type Files = Map<string, string>;
 
-/** One side as `now` is held against it: its files, and which of them moved since, by their new names. */
+/** A commit another is held against: its files, and which of them moved since, by their new names. */
 interface Side {
   files: Files;
   moved: Map<string, string>;
@@ -33,7 +34,7 @@ interface Side {
 /** Everything the merge is judged by. */
 interface Read {
   /** From before both sides. */
-  old: Files;
+  old: Side;
   ours: Side;
   theirs: Side;
   now: Files;
@@ -47,56 +48,60 @@ interface Read {
 
 type Run = (args: string[], input?: string) => Promise<string>;
 
-/** The files that moved between two commits: their old names, by the new. */
-async function moves(run: Run, from: string, to: string): Promise<Map<string, string>> {
-  const how = ["-r", "-z", "-M", "--diff-filter=R", "--name-status"];
-  const [...parts] = (await run(["diff-tree", ...how, from, to])).split("\0");
-  const moved = new Map<string, string>();
-  for (let i = 0; i + 2 < parts.length; i += 3) moved.set(parts[i + 2] ?? "", parts[i + 1] ?? "");
-  return moved;
-}
-
 /** Git's size for its markers when nothing else is set. */
 const USUAL = 7;
 
-/** The sizes set for the paths in any of the commits: whoever settles a clash may write a size of its own. */
+/**
+ * The sizes set for the paths in any of the commits: whoever settles a clash may write a size of its own.
+ * Each with one more, which git takes where both sides moved a file.
+ */
 async function sizesIn(run: Run, commits: string[], paths: string[]) {
-  const sizes = new Map(paths.map((path) => [path, [USUAL]]));
+  const sizes = new Map(paths.map((path) => [path, [USUAL, USUAL + 1]]));
   const input = paths.map((path) => `${path}\0`).join("");
   for (const commit of paths.length ? commits : []) {
     const ask = ["check-attr", `--source=${commit}`, "-z", "--stdin", "conflict-marker-size"];
     const said = (await run(ask, input)).split("\0");
     for (let i = 0; i + 2 < said.length; i += 3) {
       const size = Number.parseInt(said[i + 2] ?? "", 10);
-      if (size > 0) sizes.get(said[i] ?? "")?.push(size);
+      if (size > 0) sizes.get(said[i] ?? "")?.push(size, size + 1);
     }
   }
   return sizes;
 }
 
-async function read({ mirror, ...at }: Settling, env: NodeJS.ProcessEnv): Promise<Read> {
+/** How the mirror is read: git in it, the files of a commit or tree with what moved until `to`, and a file. */
+function mirrorOf(mirror: string, env: NodeJS.ProcessEnv) {
   const own = hardened(env);
+  const g = (...args: string[]) => gitBytes(["-C", mirror, ...SAFE, ...args], own);
   const run: Run = async (args, input) =>
     (await gitBytes(["-C", mirror, ...SAFE, ...args], own, 120_000, input)).toString("utf8");
-  const old = (await run(["merge-base", at.ours, at.theirs])).trim();
-  const { tree, files } = await tryMerge(mirror, at.ours, at.theirs, env);
-  const all = [old, at.ours, at.theirs, at.now, tree].map((one) => filesOf(mirror, one, env));
-  const [before, ours, theirs, now, left] = (await Promise.all(all)) as [
-    ...[Files, Files, Files],
-    ...[Files, Files],
-  ];
+  const sideOf = async (at: string, to: string): Promise<Side> => ({
+    files: await filesOf(mirror, at, env),
+    moved: await movedIn(g, at, to),
+  });
   const text = async (is: string | undefined) => {
     const [, type, name = ""] = is?.split(" ") ?? [];
-    if (type !== "blob") return "";
-    const blob = await gitBytes(["-C", mirror, ...SAFE, "cat-file", "blob", name], own);
-    return blob.toString("latin1");
+    return type === "blob" ? (await g("cat-file", "blob", name)).toString("latin1") : "";
   };
+  return { run, sideOf, text };
+}
+
+/** The merge tried again: the commit from before both sides, the tree it leaves, and what clashed. */
+async function again({ mirror, ours, theirs }: Settling, run: Run, env: NodeJS.ProcessEnv) {
+  const old = (await run(["merge-base", ours, theirs])).trim();
+  const { tree, files } = await tryMerge(mirror, ours, theirs, env);
+  return { old, tree, clashed: new Map(files.map(({ file, left }) => [file, left])) };
+}
+
+async function read(merge: Settling, env: NodeJS.ProcessEnv): Promise<Read> {
+  const { mirror, ours, theirs, now } = merge;
+  const { run, sideOf, text } = mirrorOf(mirror, env);
+  const { old, tree, clashed } = await again(merge, run, env);
   return {
-    ...{ old: before, now, left, text },
-    ours: { files: ours, moved: await moves(run, at.ours, at.now) },
-    theirs: { files: theirs, moved: await moves(run, at.theirs, at.now) },
-    clashed: new Map(files.map(({ file, left: how }) => [file, how])),
-    sizes: (paths) => sizesIn(run, [at.ours, at.theirs, at.now], paths),
+    ...{ old: await sideOf(old, now), ours: await sideOf(ours, now) },
+    ...{ theirs: await sideOf(theirs, now), now: await filesOf(mirror, now, env) },
+    ...{ left: await filesOf(mirror, tree, env), clashed, text },
+    sizes: (paths) => sizesIn(run, [ours, theirs, now], paths),
   };
 }
 
@@ -137,25 +142,46 @@ async function heldIn(files: Read, path: string, sizes: number[]): Promise<strin
   if (untouched || markersIn(here, size).some((line) => !had.has(line)))
     return `${path} still holds both sides`;
   if (clash === undefined) return null;
-  const was = betweenIn(await text(old.get(mine) ?? old.get(others)), sizes);
+  const before = [path, mine, others].map((name) => old.files.get(nameOn(old, name)));
+  const was = betweenIn(await text(before.find((one) => one !== undefined)), sizes);
   const [ownLines, theirLines] = [betweenIn(one, sizes), betweenIn(other, sizes)];
   // Each side may have added headings of its own, and both may stay.
   const most = Math.max(ownLines, theirLines, ownLines + theirLines - was);
   return betweenIn(here, sizes) > most ? `${path} still holds git's ======= line` : null;
 }
 
-/** The files with none of git's markers that are just as the merge left them. */
-const asLeft = ({ clashed, left, now }: Read) =>
-  Array.from(clashed, ([file, how]) => ({ file, left: how })).filter(
-    (one): one is Kept =>
-      !!one.left && left.has(one.file) && left.get(one.file) === now.get(one.file),
-  );
+/** A file's content alone, not its kind or whether it can be run. */
+const contentOf = (is: string | undefined) => is?.split(" ")[2];
 
-/** A file handed in just as the merge left it. */
+/** A file handed in just as the merge left it: `as` is where, as it may have been moved. */
 export interface Kept {
   file: string;
+  as: string;
   left: Left;
 }
+
+/** Where a file is just as the merge left it, at its own place or a new one; null when nowhere. */
+function leftAt({ ours, theirs, left, now }: Leaving, file: string): string | null {
+  const is = contentOf(left.get(file));
+  if (is === undefined) return null;
+  const here = contentOf(now.get(file));
+  if (here === is) return file;
+  const sides = [ours, theirs].map(({ files }) => contentOf(files.get(file)));
+  if (here !== undefined && sides.includes(here)) return null; // both versions are there, whole
+  const at = [...now].find(
+    ([path, one]) => contentOf(one) === is && contentOf(left.get(path)) !== is,
+  );
+  return at?.[0] ?? null;
+}
+
+type Leaving = Pick<Read, "ours" | "theirs" | "left" | "now" | "clashed">;
+
+/** The files with none of git's markers that are just as the merge left them. */
+const asLeft = (files: Leaving) =>
+  Array.from(files.clashed).flatMap(([file, left]): Kept[] => {
+    const as = left ? leftAt(files, file) : null;
+    return left && as !== null ? [{ file, as, left }] : [];
+  });
 
 /** What a PR's body says on why a file is as it was left, but for what is in a comment, code or a quote. */
 function reasonsIn(body: string, file: string): string[] {
@@ -167,12 +193,19 @@ function reasonsIn(body: string, file: string): string[] {
 
 /**
  * Why a file is handed in as the merge left it, by a line anyone sees in the PR's `body`, `Kept <file>:
- * <why>`, that isn't in the one from `before` the run; null when it doesn't say.
+ * <why>` by its old name or its new, that isn't in the one from `before` the run; null when it doesn't say.
  */
-export function whyKept({ body, before }: { body: string; before: string }, file: string) {
-  const said = new Set(reasonsIn(before, file));
-  return reasonsIn(body, file).findLast((why) => !said.has(why)) ?? null;
+export function whyKept(
+  { body, before }: { body: string; before: string },
+  { file, as }: Pick<Kept, "file" | "as">,
+): string | null {
+  const reasons = (text: string) => [...reasonsIn(text, as), ...reasonsIn(text, file)];
+  const said = new Set(reasons(before));
+  return reasons(body).findLast((why) => !said.has(why)) ?? null;
 }
+
+const leftAs = ({ file, as }: Kept) =>
+  `${file} is as the merge left it${as === file ? "" : `, now as ${as}`}`;
 
 /**
  * Refuses the work of a run that was to settle a clash and didn't: it lacks the newest base, still holds
@@ -208,15 +241,17 @@ export async function checkSettled(
     );
     if (held) refuse(held);
   }
-  const kept = asLeft(files).find(({ file }) => whyKept(said, file) === null);
-  if (kept) refuse(`${kept.file} is as the merge left it, and its PR doesn't say why`);
+  const kept = asLeft(files).find((one) => whyKept(said, one) === null);
+  if (kept) refuse(`${leftAs(kept)}, and its PR doesn't say why`);
 }
 
-/** A file that git merged by itself and that is another in the merge commit. */
+/** A file that git merged by itself and that is another in the merge commit, or since. */
 export interface ByHand {
   file: string;
   /** Whether that takes back something the others changed in it. */
   undoes: boolean;
+  /** Whether the merge commit still had it as git merged it, so a later one did. */
+  later: boolean;
 }
 
 /** The lines of a text that say something, that another lacks. */
@@ -230,40 +265,75 @@ function lacking(text: string, other: string): string[] {
   });
 }
 
-/** Whether what was done by hand to a file takes back a line others added, or puts back one they took out. */
-async function takesBack({ old, ours, theirs, left, now, text }: Read, path: string) {
-  const [before, side] = [old.get(path), theirs.files.get(path)];
-  if (side === before) return false; // they didn't change it
-  if (now.get(path) === ours.files.get(path)) return true;
-  const [was, others, merged, is] = [
+/** A merge and what became of it: its sides by what moved until git's own merge of them. */
+interface Since extends Omit<Leaving, "now" | "clashed"> {
+  old: Side;
+  /** The work as it is now, and where what git's merge left has moved to in it. */
+  last: Side;
+  /** The newest of the others' files that the work holds. */
+  newest: Files;
+  text: Read["text"];
+}
+
+/**
+ * Whether the work lacks a line others added to a file, or has one again that they took out, as the newest
+ * of theirs still has it: what they took back themselves is no loss.
+ */
+async function takesBack(all: Since, path: string): Promise<boolean> {
+  const { old, ours, theirs, left, last, newest, text } = all;
+  const [before, mine, side] = [old, ours, theirs].map((one) => one.files.get(nameOn(one, path)));
+  const is = last.files.get(nameOn(last, path));
+  const latest = newest.get(nameOn(theirs, path));
+  if (side === before || is === latest) return false; // they didn't change it, or it is as they have it
+  if (is === mine) return true;
+  const [was, others, merged, here, now] = [
     await text(before),
     await text(side),
     await text(left.get(path)),
-    await text(now.get(path)),
+    await text(is),
+    new Set(linesOf(await text(latest))),
   ];
   const [added, gone] = [new Set(lacking(others, was)), new Set(lacking(was, others))];
   return (
-    lacking(merged, is).some((line) => added.has(line)) ||
-    lacking(is, merged).some((line) => gone.has(line))
+    lacking(merged, here).some((line) => added.has(line) && now.has(line)) ||
+    lacking(here, merged).some((line) => gone.has(line) && !now.has(line))
   );
 }
 
 /**
- * What a reviewer should know of a merge, `now` being its commit, besides the files that clashed: those
- * just as git left them, also in `head`, and those changed by hand though they didn't clash.
+ * What a reviewer should know of a merge, `now` being its commit, besides the files that clashed, by what is
+ * in the work's last commit, `head`: those just as git left them, those changed by hand in the merge though
+ * they didn't clash, and those where a later commit takes others' work back. `newest` is the newest commit of
+ * the others' that `head` holds.
  */
 export async function lookedOver(
   merge: Settling,
-  head: string,
+  { head, newest }: { head: string; newest: string },
   env: NodeJS.ProcessEnv,
 ): Promise<{ kept: Kept[]; byHand: ByHand[] }> {
-  const files = await read(merge, env);
-  const { left, now, clashed } = files;
-  const last = await filesOf(merge.mirror, head, env);
+  const { mirror } = merge;
+  const { run, sideOf, text } = mirrorOf(mirror, env);
+  const { old, tree, clashed } = await again(merge, run, env);
+  const moved = (await sideOf(tree, head)).moved;
+  const all = {
+    ...{ old: await sideOf(old, tree), ours: await sideOf(merge.ours, tree) },
+    ...{ theirs: await sideOf(merge.theirs, tree), left: await filesOf(mirror, tree, env) },
+    newest: await filesOf(mirror, newest, env),
+    last: {
+      files: await filesOf(mirror, head, env),
+      moved: new Map(Array.from(moved, ([to, from]) => [from, to])),
+    },
+    text,
+  };
+  const now = await filesOf(mirror, merge.now, env);
+  const { left, last } = all;
   const byHand: ByHand[] = [];
-  for (const file of new Set([...left.keys(), ...now.keys()])) {
-    if (clashed.has(file) || left.get(file) === now.get(file)) continue;
-    byHand.push({ file, undoes: await takesBack(files, file) });
+  for (const file of new Set([...left.keys(), ...now.keys(), ...last.files.keys()])) {
+    if (clashed.has(file)) continue;
+    const later = left.get(file) === now.get(file);
+    if (later && left.get(file) === last.files.get(file)) continue;
+    const undoes = await takesBack(all, file);
+    if (undoes || !later) byHand.push({ file, undoes, later });
   }
-  return { kept: asLeft({ ...files, now: last }), byHand };
+  return { kept: asLeft({ ...all, clashed, now: last.files }), byHand };
 }

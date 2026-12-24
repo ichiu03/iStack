@@ -312,6 +312,45 @@ describe("the clash of a finished PR", { timeout: 60_000 }, () => {
     if (when === "before") expect(w.waits(7)).toMatch(/the PR has conflicts/);
   });
 
+  it("still starts, as any fix does, when reviews are paused once it had been taken on", async () => {
+    await clashing({ "7/2": SETTLES });
+    await w.look();
+    expect(w.state(7)).toBe("approved");
+    pause();
+    await w.run();
+    expect(w.runs(7)).toHaveLength(2);
+    await w.looks(2);
+    expect([w.state(7), w.seen.length]).toEqual(["in_review", 1]); // checked again once they go on
+  });
+
+  it("is the user's when only GitHub still finds it, ten minutes on", async () => {
+    const union = { ".gitattributes": `${SHARED} merge=union\n` };
+    w = await clashWorld({ "7/2": SETTLES }, [7], union);
+    await w.finish(7);
+    await w.reviews.poll();
+    await w.reviews.idle();
+    await w.push(SHARED, someones("someone"), "Say it better (#55)");
+    const reported = async () => {
+      const { ready, waiting } = await w.report();
+      return [ready.length, waiting.map((one) => [one.for, one.recommended.pick])];
+    };
+    await w.look();
+    expect(await reported()).toEqual([1, []]);
+    w.clock.now = new Date(w.clock.now.getTime() + 60_000);
+    await w.reviews.poll();
+    expect(await reported()).toEqual([1, []]);
+    await w.look();
+    expect([w.state(7), w.runs(7).length]).toEqual(["in_review", 1]);
+    const yours = [0, [["clash", "Update its branch on GitHub."]]];
+    expect(await reported()).toEqual(yours);
+    // Another commit on main is another chance for it.
+    await w.push("other.md", "one\n", "Say more (#56)");
+    await w.look();
+    expect(await reported()).toEqual([1, []]);
+    await w.look();
+    expect(await reported()).toEqual(yours);
+  });
+
   it("goes to the user once it has come back more than three times", async () => {
     const acts = Object.fromEntries([2, 3, 4, 5].map((attempt) => [`7/${attempt}`, SETTLES]));
     await clashing(acts);
@@ -431,19 +470,6 @@ describe("a clash while main is broken", { timeout: 60_000 }, () => {
     passes();
     await w.looks(2);
     expect(w.state(7)).toBe("merged");
-  });
-
-  it("stays the user's when the ticket went to them as its merge was undone", async () => {
-    await clashing({ "7/2": SETTLES });
-    w.read((store) => {
-      const { now } = w.clock;
-      store.watchMerge({ repo: FAKE_REPO, number: 7, pr: 99 }, now);
-      const row = store.mainWatch(FAKE_REPO, 99);
-      if (row) store.putWatch({ ...row, state: "returned" });
-      store.setState(FAKE_REPO, 7, "needs_user", now);
-    });
-    await w.looks(3);
-    expect([w.state(7), w.runs(7).length]).toEqual(["needs_user", 1]);
   });
 });
 

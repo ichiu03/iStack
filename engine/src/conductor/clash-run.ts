@@ -124,21 +124,26 @@ export interface Settled {
 export const KEPT = "kept-as-left";
 
 /** Why a file is as the merge left it, as the user and the reviewer read it. */
-function reasonOf(file: string, body: string): string {
-  const why = whyKept({ body, before: "" }, file);
+function reasonOf(kept: Kept, body: string): string {
+  const why = whyKept({ body, before: "" }, kept);
   return why ? `Its agent says why: "${plain(why, 500)}"` : "Its pull request doesn't say why";
 }
 
-function keptFinding({ file, left }: Kept, branch: string, reason: string): Finding {
+function keptFinding({ file, as, left }: Kept, branch: string, reason: string): Finding {
+  const moved = as === file ? "" : `, now as ${plain(as, 100)}`;
   return {
-    ...{ file: namable(file) ? file : null, line: null, severity: "nit", category: KEPT },
-    title: `${plain(file, 100)} was handed in as the merge left it`,
+    ...{ file: namable(as) ? as : null, line: null, severity: "nit", category: KEPT },
+    title: `${plain(file, 100)} was handed in as the merge left it${moved}`.slice(0, LIMITS.title),
     body: `It clashed: ${LEFT[left](branch)}. ${reason}.`,
   };
 }
 
-const byHandLine = ({ file, undoes }: ByHand) =>
-  `${plain(file, 300)}: it didn't clash, and was changed by hand in the merge${undoes ? ", which takes back something others changed there" : ""}.`;
+function byHandLine({ file, undoes, later }: ByHand): string {
+  const by = later
+    ? "a later commit takes back something others changed there"
+    : `was changed by hand in the merge${undoes ? ", which takes back something others changed there" : ""}`;
+  return `${plain(file, 300)}: it didn't clash, and ${by}.`;
+}
 
 /** Those that take others' work back come first, as a long list is cut. */
 function byHandLines(all: ByHand[]): string[] {
@@ -146,14 +151,14 @@ function byHandLines(all: ByHand[]): string[] {
   const more = all.length - named.length;
   return [
     ...named.map(byHandLine),
-    ...(more ? [`${more} more files that didn't clash were changed by hand in the merge.`] : []),
+    ...(more ? [`${more} more files that didn't clash were changed by hand.`] : []),
   ];
 }
 
 /**
  * What a PR's `head` settled, by the merges of `branch` it holds: how each file clashed, which are as git
- * left them, with the reason its `body` gives, and what was changed by hand besides. Nothing when git settled
- * all of it.
+ * left them, with the reason its `body` gives, what was changed by hand besides, and what a later commit takes
+ * back of the others' work. Nothing when git settled all of it and it is as git did.
  */
 export async function clashesSettled(
   mirror: string,
@@ -161,16 +166,16 @@ export async function clashesSettled(
   env: NodeJS.ProcessEnv,
 ): Promise<Settled> {
   const list = ["rev-list", "--first-parent", "--merges", "--parents", `-n${MOST_MERGES}`, head];
-  const merges = await git(
-    ["-C", mirror, ...SAFE, ...list, `^refs/heads/${branch}`],
-    hardened(env),
-  );
+  const g = (...args: string[]) => git(["-C", mirror, ...SAFE, ...args], hardened(env));
+  const merges = await g(...list, `^refs/heads/${branch}`);
   const found: Settled = { lines: [], kept: [] };
+  if (!merges.trim()) return found;
+  const newest = (await g("merge-base", head, `refs/heads/${branch}`)).trim();
   for (const line of merges.split("\n").filter(Boolean)) {
     const [now = "", ours = "", theirs = ""] = line.split(" ");
     const { files } = await prClash(mirror, ours, { branch, commit: theirs }, env);
-    const { kept, byHand } = await lookedOver({ mirror, ours, theirs, now }, head, env);
-    const reasons = new Map(kept.map(({ file }) => [file, reasonOf(file, body)]));
+    const { kept, byHand } = await lookedOver({ mirror, ours, theirs, now }, { head, newest }, env);
+    const reasons = new Map(kept.map((one) => [one.file, reasonOf(one, body)]));
     found.kept.push(...kept.map((one) => keptFinding(one, branch, reasons.get(one.file) ?? "")));
     for (const one of files) {
       const reason = reasons.get(one.file);
@@ -179,7 +184,8 @@ export async function clashesSettled(
     }
     found.lines.push(...byHandLines(byHand));
   }
-  return found;
+  // One file may be lost to more than one of the merges.
+  return { ...found, lines: [...new Set(found.lines)] };
 }
 
 /** Gives the clone the newest base, as NEWEST_TAG: from here on its work may hold a merge of that. */

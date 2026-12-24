@@ -118,7 +118,7 @@ ${quoted(files.map((one) => `${one.file}\n${changedBy(one, branch)}`).join("\n\n
   shows what the others did and why; \`git diff ${NEWEST_TAG}...HEAD -- <file>\` shows this pull request's
   side. Never drop their work to make yours fit.
 - A file with no markers is as the merge left it, and that drops what one side did. Settle it too: join
-  the two changes, or keep one side's on purpose. For each you hand in just as it was left, put a line of
+  the two changes, or keep one side's on purpose. For each you hand in just as it was left, moved or not, put a line of
   its own in the PR's body, \`Kept <file>: <why>\`, outside code, quotes and comments. A line that body had
   before you started doesn't count. Without it the engine pushes nothing; with it, the reviewer and the user are told.
 - What merged without clashing may still not fit together: run the tests, and fix what your ticket's work

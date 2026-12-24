@@ -316,7 +316,7 @@ describe("a file that both sides of a clash changed", { timeout: GIT_HEAVY }, ()
     await rm(join(run.clone.dir, "new.md"));
     await put("line.md", lines(8, "ours").replace("1\n", "other\n"));
     await put("more.md", `${lines(0, "theirs")}10\n`);
-    await put("own.md", "one\n");
+    await put("own.md", "mine\n");
     await handedIn();
     const byHand = "it didn't clash, and was changed by hand in the merge";
     const undoes = `${byHand}, which takes back something others changed there.`;
@@ -325,6 +325,99 @@ describe("a file that both sides of a clash changed", { timeout: GIT_HEAVY }, ()
       ...[`back.md: ${undoes}`, `line.md: ${undoes}`, `new.md: ${undoes}`],
       ...[`more.md: ${byHand}.`, `own.md: ${byHand}.`],
     ]);
+  });
+
+  describe("is named to the reviewer when a later commit takes others' work back", () => {
+    const TAKES = "it didn't clash, and a later commit takes back something others changed there.";
+    /** The clash settled, with what else the others did, and then these files in a commit of their own. */
+    async function since(more: [Files, Files, Files], after: Files) {
+      const [before, theirs, ours] = more.map((files, i) => [
+        ["a.md", lines(0, ["1", "theirs", "ours"][i] as string)],
+        ...files,
+      ]) as [Files, Files, Files];
+      await clash(before, theirs, ours);
+      await put("a.md", lines(0, "both"));
+      await handedIn();
+      await commitFiles(run.clone.dir, after);
+      await handedIn();
+      return (await settledIn()).lines.slice(1);
+    }
+
+    it("a file put back as it was, a new one gone, and one of theirs back that they had deleted", async () => {
+      const old = (name: string): Files => [[name, lines(4, "old")]];
+      const said = await since(
+        [
+          [...old("b.md"), ...old("gone.md"), ...old("whole.md")],
+          [
+            ["b.md", lines(4, "theirs")],
+            ["gone.md", null],
+            ["new.md", "one\n"],
+            ["whole.md", lines(4, "theirs")],
+          ],
+          [],
+        ],
+        [...old("b.md"), ...old("gone.md"), ["new.md", null]],
+      );
+      expect(said).toEqual([`b.md: ${TAKES}`, `new.md: ${TAKES}`, `gone.md: ${TAKES}`]);
+    });
+
+    it("only a line they had deleted is back, in a file this work changed too", async () => {
+      const text = (first: string, last: string) => `${first}\n${lines(0, "1")}${last}\n`;
+      const without = (last: string) => `${lines(0, "1")}${last}\n`;
+      const more: [Files, Files, Files] = [
+        [["b.md", text("dropped", "last")]],
+        [["b.md", without("last")]],
+        [["b.md", text("dropped", "ours")]],
+      ];
+      expect(await since(more, [["b.md", `${without("ours")}more\n`]])).toEqual([]);
+      await run.close();
+      const back: Files = [["b.md", `new\n${text("dropped", "ours")}`]];
+      expect(await since(more, back)).toEqual([`b.md: ${TAKES}`]);
+    });
+
+    it("whatever either side or that commit calls the file, and not when it only moved", async () => {
+      const more: [Files, Files, Files] = [
+        [["b.md", lines(4, "old")]],
+        [
+          ["b.md", lines(4, "theirs")],
+          ["new.md", lines(2, "new")],
+        ],
+        [
+          ["b.md", null],
+          ["ours.md", lines(4, "old")],
+        ],
+      ];
+      const after: Files = [
+        ["ours.md", null],
+        ["later.md", lines(4, "old")],
+        ["new.md", null],
+        ["place.md", lines(2, "new")],
+      ];
+      expect(await since(more, after)).toEqual([`ours.md: ${TAKES}`]);
+    });
+
+    it("but not what the others took back themselves, in a newer base", async () => {
+      const all = (at: string): Files => ["b.md", "c.md", "d.md"].map((n) => [n, lines(4, at)]);
+      const mine = LINES.with(0, "mine").with(4, "old");
+      const ours: Files = [
+        ["c.md", `${mine.join("\n")}\n`],
+        ["d.md", null],
+        ["moved.md", lines(4, "old")],
+      ];
+      expect(await since([all("old"), all("theirs"), ours], [])).toEqual([]);
+      const newer = LINES.with(4, "old").with(8, "newer");
+      const newest = await commitFiles(run.machine, [
+        ...all("old"),
+        ["c.md", `${newer.join("\n")}\n`],
+      ]);
+      gitIn(run.machine, "push", "-q", "origin", "HEAD:main");
+      gitIn(run.clone.mirror, "fetch", "-q", run.origin, "+refs/heads/main:refs/heads/main");
+      git("fetch", "-q", run.clone.mirror, "refs/heads/main");
+      merge(newest);
+      git("commit", "-qm", "Merge the newest base", "--allow-empty");
+      gitIn(run.clone.mirror, "fetch", "-q", run.clone.dir, "HEAD");
+      expect((await settledIn()).lines).toEqual([expect.stringMatching(/^a\.md: /)]);
+    });
   });
 
   const lines = (at: number, text: string) => `${LINES.with(at, text).join("\n")}\n`;
@@ -353,6 +446,18 @@ describe("a file that both sides of a clash changed", { timeout: GIT_HEAVY }, ()
       await expect(handedIn()).resolves.toBeUndefined();
     });
 
+    it("that was there before, in the file the work moved, and no other", async () => {
+      const moved: Files = [
+        ["a.md", null],
+        ["b.md", withOld(4, "ours")],
+      ];
+      await clash(before, [["a.md", withOld(4, "theirs")]], moved);
+      await put("b.md", withOld(4, "both"));
+      await expect(handedIn()).resolves.toBeUndefined();
+      await put("other.md", `${OLD}\n`);
+      await expect(handedIn()).rejects.toThrow("a password in a URL in other.md");
+    });
+
     it.each([
       ["another beside it", `${OLD} ${github}`, "a GitHub token in a.md"],
       [
@@ -361,14 +466,14 @@ describe("a file that both sides of a clash changed", { timeout: GIT_HEAVY }, ()
         "a password in a URL in a.md",
       ],
       ["its place in another file", "gone", "a password in a URL in other.md"],
-      ["the whole file, as another too", "copied", "a password in a URL in 0.md"],
+      ["the whole file, as another too", "copied", "a password in a URL in z.md"],
     ])("but not a new one: %s", async (_name, text, why) => {
       await clash(before, [["a.md", withOld(4, "theirs")]], [["a.md", withOld(4, "ours")]]);
       await put("a.md", withOld(4, "both").replace(OLD, text));
       if (text === "gone") await put("other.md", `${OLD}\n`);
       if (text === "copied") {
         await put("a.md", withOld(4, "both"));
-        await put("0.md", withOld(4, "both"));
+        await put("z.md", withOld(4, "both")); // git names the first path alone, a.md
       }
       await expect(handedIn()).rejects.toThrow(why);
     });
@@ -445,6 +550,49 @@ describe("a file that both sides of a clash changed", { timeout: GIT_HEAVY }, ()
       merge("newest-base");
       expect(await text("a.md")).toMatch(/^<{5} HEAD$/m);
       await expect(handedIn()).rejects.toThrow(`a.md ${HELD}`);
+    });
+
+    describe("where both sides moved it, each to another place", () => {
+      const both = (): [Files, Files, Files] => {
+        const long = (at: string) => `Page\n=======\n${lines(0, "1")}${three().replace("two", at)}`;
+        // In this order, or both sides' first commit is the same one, and what they then merge from.
+        const moved = (to: string, at: string): Files => [
+          [to, long(at)],
+          ["c.txt", null],
+        ];
+        return [[["c.txt", long("two")]], moved("theirs.txt", "theirs"), moved("ours.txt", "ours")];
+      };
+
+      it("as the merge left it, one size longer", async () => {
+        await clash(...both());
+        expect(await text("ours.txt")).toMatch(/^<{8} HEAD:ours\.txt$/m);
+        const { mirror, base, merged = "" } = run.clone;
+        const to = { branch: "main", commit: merged };
+        const { files } = await prClash(mirror, base, to, process.env);
+        expect(files.filter(({ left }) => left === undefined).map(({ file }) => file)).toEqual([
+          "ours.txt",
+          "theirs.txt",
+        ]);
+        await expect(handedIn()).rejects.toThrow(`ours.txt ${HELD}`);
+      });
+
+      it.each([
+        ["usual", 8, []],
+        ["set", 21, [[".gitattributes", "*.txt conflict-marker-size=20\n"]]],
+      ] as [string, number, Files][])(
+        "with only the line between the sides left, one longer than %s",
+        async (_name, size, more) => {
+          const [before, theirs, ours] = both();
+          await clash([...before, ...more], theirs, ours);
+          const kept = (await text("ours.txt")).replace(/^(?:<{8,}|\|{8,}|>{8,}).*\n/gm, "");
+          expect(kept).toMatch(new RegExp(`^={${size}}$`, "m"));
+          await rm(join(run.clone.dir, "theirs.txt"));
+          await put("ours.txt", kept);
+          await expect(handedIn()).rejects.toThrow("ours.txt still holds git's ======= line");
+          await put("ours.txt", kept.replace(/^={8,}\n/m, ""));
+          await expect(handedIn()).resolves.toBeUndefined();
+        },
+      );
     });
 
     it("though only the line between the sides is left", async () => {
@@ -601,6 +749,34 @@ describe("a file that both sides of a clash changed", { timeout: GIT_HEAVY }, ()
       await expect(handedIn(body, before)).rejects.toThrow("its PR doesn't say why");
       const other = `${body}\n- Kept \`a.png\`: theirs was taken by mistake`;
       if (before) await expect(handedIn(other, before)).resolves.toBeUndefined();
+    });
+
+    it.each([
+      ["can be run", "a.png", () => git("update-index", "--chmod=+x", "a.png")],
+      ["has another name", "b.png", () => git("mv", "-f", "a.png", "b.png")],
+    ])("isn't settled when all that is new is that it %s", async (_name, as, act) => {
+      await clash(...PICTURE);
+      git("add", "-A");
+      act();
+      git("commit", "-qm", "Merge the newest base");
+      const tip = await harvest(run.clone, run.attempt, process.env);
+      const says = (body: string) =>
+        checkSettled(run.clone, tip, { body, before: "" }, process.env);
+      const where = as === "a.png" ? "" : `, now as ${as}`;
+      await expect(says("")).rejects.toThrow(`a.png is as the merge left it${where}, and its PR`);
+      for (const name of ["a.png", as])
+        await expect(says(`Kept ${name}: ours is newer`)).resolves.toBeUndefined();
+      const { kept } = await settledIn();
+      expect(kept).toMatchObject([
+        { file: as, title: `a.png was handed in as the merge left it${where}` },
+      ]);
+    });
+
+    it("is settled when both sides' are there, each whole", async () => {
+      await clash(...PICTURE);
+      await put("b.png", pic("ours"));
+      await put("a.png", pic("theirs"));
+      await expect(handedIn()).resolves.toBeUndefined();
     });
 
     it("is told to the reviewer and the user, with the reason", async () => {

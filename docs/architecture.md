@@ -1614,8 +1614,13 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   that one first.
 - Not while main fails its checks since a merge ("When main breaks"), or nobody could look (`mainFirst`): none
   is taken on, and one taken on starts no run. What is undone there may change what clashes. One settled
-  before is merged only by the same rules as any PR. The undo's own PR belongs to no ticket's work, so no
+  before is merged only by the same rules as any PR. Reviews off or paused stop only the taking on: a clash taken
+  on before that starts its run, as any other `fix` does, and is reviewed once they go on. The undo's own PR belongs to no ticket's work, so no
   agent is ever given its clash: it is exact, or it waits for the user.
+- GitHub can find a clash where git finds none, as in a file the repo's `.gitattributes` has merged by `union`.
+  It may only be late, so nothing is said at first; once it still says so 10 minutes on for the same head and
+  base (kept in the engine's memory, so a restart counts anew), the PR is the user's: "Update its branch on
+  GitHub" (`#nothingHere`, `ONLY_GITHUB`).
 - What it settled is a new run's work, so the count of checks against the newest code (3) starts again. What
   its review left unproven isn't the user's while it clashes.
 - The run: what clashes is read again as it starts. The engine puts the newest base in the clone as the tag
@@ -1624,30 +1629,34 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   begins the same merge (`CloudRequest.merge`).
 - Some clashes have no markers: a file one side deleted or moved, and one git can't merge, like a picture. The
   merge leaves one side's version, so committing it as it is undoes the other's work. `tryMerge`
-  (`isolation.ts`) tells them by the versions the merge had, and the brief says what was left of each.
+  (`isolation.ts`) tells them by the versions the merge had, and by the file's own text where both sides moved it
+  to other places, as git counts its markers there as each side's. The brief says what was left of each.
 - What it may push (`checkIncoming`): one merge, of exactly that commit, on top of the PR's own; any other
   is refused. What the base brought isn't the run's, but whatever was changed by hand in the merge is
   (`--diff-merges=remerge`), so `.github` and secrets are looked for there too. It is an ordinary push:
   never a rebase, never forced. Taking mentions out of its messages (`commit-words.ts`) leaves the base's commits as they are. A merge writes a file both sides changed anew, so a secret-shaped string that the
-  same file has on the base already, word for word, isn't the run's (`findNewSecret`); any other is refused, and
-  so is that one in another file, though git lists the two as one.
+  same file has on the base already, word for word, isn't the run's (`findNewSecret`), also when the PR moved that file (`movedIn`); any
+  other is refused, and so is that one in another file, though git lists the two as one.
 - Not pushed, and the run has failed (`checkSettled`, `conductor/settled.ts`), by the same merge tried again under the names the
   clone's had:
   - work that lacks the newest base;
   - a file with a line of git's markers that neither side had in it, whatever its label, from the smallest size
     up that git uses by default (7) or that a `.gitattributes` of either side or of the work sets for it. A file
     that moved is held only against the one it was;
-  - a file that clashed with more lines of exactly `=======`, in one of those sizes, than both sides' own
-    headings come to;
-  - a file with no markers handed in just as the merge left it, unless the PR's body has a line
+  - a file that clashed with more lines of exactly `=======`, in one of those sizes or one longer (git's where both
+    sides moved the file), than both sides' own headings come to;
+  - a file with no markers handed in just as the merge left it, by its content alone, so also when it has another name or can
+    now be run, unless both sides' versions are there whole or the PR's body has a line
     `Kept <file>: <why>` of three words or more that anyone sees (not in a comment, code or a quote) and that
     it didn't have before the run.
-- Not found: markers an agent wrote another way, or both sides kept without any. The review looks for those.
+- Not found: markers an agent wrote another way or git made longer still, or both sides kept without any. The review looks for those.
 - After the push, CI and the review run on the new head. The reviewer is told which files the PR settled a
   clash in (`clashesSettled`: the merges the PR holds, tried again), to look for others' work undone: a side
   dropped whole shows in the diff only as a change taken back. `clash.md` says too which it handed in just as
   the merge left them, with its reason, and which it changed by hand though they didn't clash, marked where that takes back a line
-  the others added or puts back one they took out. Those are named, not refused.
+  the others added or puts back one they took out. A later commit that does so is named as well (`lookedOver`): it goes by
+  the PR's head, under whatever name the file has there, and by the newest of the others' work the PR holds, so what
+  they took back themselves isn't. Those are named, not refused.
 - What was handed in as it was left is the user's to know as well: the engine adds a `nit` to the review for each, so it
   is on the PR, in the ticket's notes and with what merged by itself.
 - With reviews off or paused it is the user's: the catch-up and the page ask them to settle its conflicts. They

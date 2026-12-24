@@ -72,10 +72,16 @@ class ClashGithub {
     return (...args: string[]) => (this.prs[0] as ReviewGithub).git(...args);
   }
 
-  /** The tree a merge of `head` into main makes, or null when they clash. */
+  /**
+   * The tree a merge of `head` into main makes, or null when they clash: whatever the repo's .gitattributes
+   * say of how to merge a file, which is read from no commit here.
+   */
   #merged(head: string): string | null {
+    const none = `attr.tree=${this.#git("hash-object", "-t", "tree", "/dev/null")}`;
     try {
-      return this.#git("merge-tree", "--write-tree", "main", head).split("\n")[0] as string;
+      return this.#git("-c", none, "merge-tree", "--write-tree", "main", head).split(
+        "\n",
+      )[0] as string;
     } catch {
       return null;
     }

@@ -82,6 +82,14 @@ it("is settled in the same PR, going on with what a try left of it", async () =>
   expect(world.github.git("show", `${world.github.head}:notes.md`)).toBe("half");
 }, 60_000);
 
+it("keeps nothing of a try that left the merge as the job began it", async () => {
+  const idle = SCRIPT.replace("settled; echo half > notes.md", ":");
+  const { mirror, engine } = await clashing(idle);
+  await world.go(1, engine);
+  expect(world.attempts()[1]).toMatchObject({ outcome: "failed", fix_pr: 107 });
+  expect(world.git("-C", mirror, "for-each-ref", "refs/istack/saved")).toBe("");
+}, 60_000);
+
 it.each([
   ["while the run goes", "after", "actions/runs/"],
   ["once its result is fetched", "after", "/zip"],
