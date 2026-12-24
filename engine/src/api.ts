@@ -711,49 +711,6 @@ export interface Board {
 export const SHIPPED_SHOWN = 50;
 
 /*
- * "Clean up old leftovers": what iStack left on this Mac. `GET leftovers` lists it, which takes a while;
- * `POST leftovers` deletes, of what the list showed, what is `clean`, and what isn't only by a yes to it.
- */
-
-/** One thing of iStack's on this Mac that nothing uses any more. */
-export interface LeftoverItem {
-  /** Names it as it is now: once it holds something else, it is another one. */
-  id: string;
-  /** In plain words: "Ticket #7, try 1: its copy of the project". */
-  what: string;
-  path: string;
-  /** Its size on the disk, in KB. */
-  kb: number;
-  /** `unsaved`: it holds something nowhere else; `unknown`: iStack couldn't check that now. */
-  state: "clean" | "unsaved" | "unknown";
-  /** For `unsaved`: what, as in CopyQuestion; else null. */
-  holds: string | null;
-}
-
-/** One of the Mac's simulators; iStack never deletes one. */
-export interface Simulator {
-  name: string;
-  kb: number;
-}
-
-export interface Leftovers {
-  /** The largest first. */
-  items: LeftoverItem[];
-  /** The room left on the disk, in KB. */
-  free_kb: number;
-  /** The largest first; empty when there are none, or the Mac can't say. */
-  simulators: Simulator[];
-}
-
-export interface CleanedLeftovers {
-  deleted: number;
-  freed_kb: number;
-  /** Why something couldn't be deleted, one line each. */
-  failed: string[];
-  now: Leftovers;
-}
-
-/*
  * The catch-up report: what happened since the user last read one, and where the project stands. Made
  * only when asked for or as a session ends, never after a PR, from the engine's own records and
  * GitHub: no model is asked. Text in it is plain and length capped, with models named in words and
@@ -984,6 +941,49 @@ export interface AlfredCancel {
   request: string;
   /** True to stop only the change he is making to the drafts; does nothing once he is done. */
   changing?: boolean;
+}
+
+/*
+ * "Clean up old leftovers": what iStack left on this Mac. `GET leftovers` lists it, which takes a while;
+ * `POST leftovers` deletes, of what the list showed, what is `clean`, and what isn't only by a yes to it.
+ */
+
+/** One thing of iStack's on this Mac that nothing uses any more. */
+export interface LeftoverItem {
+  /** Names it as it is now: once it holds something else, it is another one. */
+  id: string;
+  /** In plain words: "Ticket #7, try 1: its copy of the project". */
+  what: string;
+  path: string;
+  /** Its size on the disk, in KB. */
+  kb: number;
+  /** `unsaved`: it holds something nowhere else; `unknown`: iStack couldn't check that now. */
+  state: "clean" | "unsaved" | "unknown";
+  /** For `unsaved`: what, as in CopyQuestion; else null. */
+  holds: string | null;
+}
+
+/** One of the Mac's simulators; iStack never deletes one. */
+export interface Simulator {
+  name: string;
+  kb: number;
+}
+
+export interface Leftovers {
+  /** The largest first. */
+  items: LeftoverItem[];
+  /** The room left on the disk, in KB. */
+  free_kb: number;
+  /** The largest first; empty when there are none, or the Mac can't say. */
+  simulators: Simulator[];
+}
+
+export interface CleanedLeftovers {
+  deleted: number;
+  freed_kb: number;
+  /** Why something couldn't be deleted, one line each. */
+  failed: string[];
+  now: Leftovers;
 }
 
 /**
