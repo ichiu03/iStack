@@ -1300,7 +1300,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
     for each criterion, and any programs they need. The change is in no folder it can read, and nothing
     it is told mentions it. It may spend a quarter of the budget. Step 2 gets both versions, the diff,
     the PR's text, and its checks, which it can no longer change.
-  - Where (`CheckPlace`): a room of its own, `~/.istack/checks/<pid>-<session>`, denied to workers and
+  - Where (`CheckPlace`): a room of its own, `~/.istack/checks/<pid>-<session>` (short, or
+    Claude Code's sandbox can't make its sockets there and refuses every command), denied to workers and
     deleted at the end, or by the next review if its engine died. Step 2 runs as a worker does: the
     same sandbox, allowlisted environment and `dontAsk` rules (`claudeArgs`, `sandboxFor`, `runEnv`),
     with no web, no agents and no skills. The engine installs the old version's packages from the base's lockfile and

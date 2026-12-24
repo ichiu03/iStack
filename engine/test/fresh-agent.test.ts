@@ -297,7 +297,7 @@ describe("what a change can't reach or do", FLOW, () => {
 describe("where it works", FLOW, () => {
   it("is gone afterwards, with what a stopped engine left there", async () => {
     const w = await checkWorld(script());
-    const session = "00000000-0000-4000-8000-000000000000";
+    const session = "00000000";
     await mkdir(join(w.checksDir, `999999999-${session}`), { recursive: true });
     await writeFile(join(w.checksDir, `999999999-${session}`, "check.mjs"), CHECK_CODE);
     expect((await w.review()).verdict).toBe("ship");
@@ -305,6 +305,14 @@ describe("where it works", FLOW, () => {
     const temp = w.calls()[1]?.env.CLAUDE_CODE_TMPDIR ?? "";
     expect(temp).not.toBe("");
     expect(existsSync(temp)).toBe(false);
+  });
+
+  it("is a short enough path for the sockets Claude Code's sandbox makes in its temp folder", async () => {
+    const { calls, checksDir } = await checked();
+    // A socket's whole path is 107 letters at most, and its name there some 35 of them.
+    const temp = calls()[1]?.env.TMPDIR?.slice(checksDir.length) ?? "";
+    expect(temp).toMatch(/\/tmp$/);
+    expect(temp.length).toBeLessThanOrEqual(32);
   });
 
   it("is stopped with all it started, and gone, when its review is", async () => {

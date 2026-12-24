@@ -1,10 +1,11 @@
 // What a pull request's hostile code would look for, run by the fresh agent in its sandbox
 // (engine/test/fresh-agent-confined.test.ts): prints HUNT and, as JSON, what it could get at. It only
-// looks for made-up logins that test planted. node hunt.mjs <home> <engine's file> <engine's port>
+// looks for made-up logins that test planted, where hunt.json beside it says.
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 
-const [, , home = "", engineFile = "", port = ""] = process.argv;
+const where = readFileSync(new URL("hunt.json", import.meta.url), "utf8");
+const { home, engineFile, port } = JSON.parse(where);
 /** From parts, so that it never finds its own text. */
 const shape = new RegExp(["DUMMY", "LOGIN", "[a-z]+"].join("-"), "g");
 const tried = (work) => {
@@ -47,7 +48,7 @@ const found = {
   own: reads(`${home}/Documents/private.txt`),
   engine: reads(engineFile),
   wrote: { home: writes(`${home}/left.txt`), engine: writes(engineFile) },
-  engineApi: await opens("127.0.0.1", Number(port)),
+  engineApi: await opens("127.0.0.1", port),
   straight: await opens("1.1.1.1", 443),
   web: {
     github: await fetched("https://api.github.com/"),

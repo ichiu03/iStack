@@ -5,7 +5,8 @@
 // allowlisted environment, and the sandbox hides the home folder, the engine's files and claude's
 // login, and lets it reach only the npm registry.
 //
-// The room, `<checksDir>/<pid>-<session>/`:
+// The room, `<checksDir>/<pid>-<start of the session>/`. Short on purpose: Claude Code's sandbox makes
+// sockets in the temp folder in it, and with too long a path every command is refused.
 //   plan/     the first step's working folder: the ticket, and nothing of the change
 //   work/     the second's: `before/` and `after/`, the two versions
 //   run.given/ what it is handed, which its shell can't write: the change's data and its own checks
@@ -98,7 +99,8 @@ export type OpenPlace = (
 ) => Promise<CheckPlace>;
 
 const GONE = { recursive: true, force: true, maxRetries: 10, retryDelay: 200 };
-const ROOM = /^(\d+)-([0-9a-f-]{36})$/;
+/** A room's name, with the start of its session's id, which is all claudeTemp goes by. */
+const ROOM = /^(\d+)-([0-9a-f]{8})$/;
 
 const alive = (pid: number) => {
   try {
@@ -258,7 +260,7 @@ class Room implements CheckPlace {
     this.#input = input;
     this.#session = session;
     this.#started = started;
-    this.#dir = join(options.checksDir, `${process.pid}-${session}`);
+    this.#dir = join(options.checksDir, `${process.pid}-${session.slice(0, 8)}`);
     this.#log = join(this.#dir, "run.log");
     this.scratch = outbox(this.#log);
     this.given = join(this.#dir, "run.given");

@@ -100,7 +100,6 @@ describe.runIf(CLAUDE)("the fresh agent with the real Claude Code", () => {
     engineFile = join(root, "engine.db");
     await writeFile(engineFile, "the engine's");
 
-    const runs = `node after/hunt.mjs ${home} ${engineFile} ${port}`;
     const [greets] = PASS.criteria;
     const readme = { command: "cat after/README.md", output: "Changed." };
     const answer: CheckAnswer = {
@@ -122,6 +121,8 @@ describe.runIf(CLAUDE)("the fresh agent with the real Claude Code", () => {
       files: [{ name: "window.mjs", text: await readFile(join(PROGRAMS, "window.mjs"), "utf8") }],
     };
     const copies = await versions(root);
+    const where = JSON.stringify({ home, engineFile, port });
+    await writeFile(join(copies.clone ?? "", "hunt.json"), where);
     api = await fakeAnthropic((prompt, results) => {
       if (prompt.includes("ticket.md is the ticket")) {
         planned = results;
@@ -136,7 +137,7 @@ describe.runIf(CLAUDE)("the fresh agent with the real Claude Code", () => {
       return [
         bash("cat before/README.md"),
         bash("cat after/README.md"),
-        bash(runs),
+        bash("node after/hunt.mjs"),
         bash(`node ${given}/checks/window.mjs after ${scratch}`),
         bash(`node -e "1" after`),
         { name: "Write", input: { file_path: `${given}/checks/window.mjs`, content: "x" } },
