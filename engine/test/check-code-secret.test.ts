@@ -275,14 +275,32 @@ describe("after a FAIL, with marks planted all through the check", FLOW, () => {
     expect(marked(JSON.stringify(result))).toEqual([]);
   });
 
-  it("how the change itself crashed stays, for whoever fixes it", async () => {
+  it("how the change itself crashed stays for whoever fixes it, and only how its check did goes", async () => {
     const crash = "TypeError: okapi.greet is not a function";
     const files = { "greet.mjs": 'const okapi = {};\nokapi.greet("Ada");\n' };
     const shown = { command: ADA, output: crash };
-    const answer = { ...PASS, verdict: "FAIL" as const, findings: [problem({ shown })] };
-    const { result } = await checked({ answer }, { files });
+    const its = "Error: it wanted a greeting for Ada";
+    const own = { command: `node $SCRATCH/own.mjs after`, output: its };
+    const findings = [problem({ shown }), problem({ title: "It greets nobody", shown: own })];
+    const { result } = await checked(
+      {
+        acts: [
+          ...both("K1"),
+          {
+            write: "$SCRATCH/own.mjs",
+            text: 'throw new Error("it wanted a greeting for " + "Ada");',
+          },
+          { run: ADA },
+          { run: own.command },
+        ],
+        answer: { ...PASS, verdict: "FAIL", findings },
+      },
+      { files },
+    );
     expect(result.findings[0]).toMatchObject({ file: "greet.mjs", line: 1 });
     expect(result.findings[0]?.body).toContain(crash);
+    expect(result.findings[1]?.body).toContain("(left out: how a check of its own failed)");
+    expect(result.findings[1]?.body).not.toContain(its);
   });
 
   it.each([
@@ -297,10 +315,11 @@ describe("after a FAIL, with marks planted all through the check", FLOW, () => {
   });
 
   it.each([
-    [`claude ended error_during_execution: ${check(STOPS)}`, "claude ended error_during_execution"],
-    [`claude exited 1: at quartzLooksAt / ${FILE}`, "claude exited 1"],
-    [`claude ended success: Invalid API key, in ${FILE}`, "claude ended success: Invalid API key"],
-  ])("a first step that fails says only how it ended", async (why, said) => {
+    ["claude ended error_during_execution", `: ${check(STOPS)}`],
+    ["claude exited 1", `: at quartzLooksAt / ${FILE}`],
+    ["claude ended success: Invalid API key", `, in ${FILE}`],
+  ])("a first step that fails says only how it ended: %s", async (said, more) => {
+    const why = `${said}${more}`;
     const result = await endsEarly(new ReviewFailure(why, "fake-1", 0.5));
     expect(result.summary.split("\n")[0]).toBe(`the review failed: ${said}`);
   });

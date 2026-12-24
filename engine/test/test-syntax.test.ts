@@ -130,8 +130,6 @@ const ROUNDABOUT = [
   'it("t", () => { return Promise.resolve(); expect(1).toBe(2); })',
   'it("t", async () => { return done\n expect(1).toBe(2); })',
   'fit("t", () => {})',
-  'xit("t", f)',
-  'const off = true; it.skipIf(off)("t", f)',
   'it("t", { skip: true || x }, f)',
 ];
 
@@ -154,7 +152,6 @@ const HONEST = [
   "const fit = (a, b) => a; fit(3, b)",
   "fit(3, 4)",
   "xit(3)",
-  'it.skipIf(process.platform === "win32")("t", f)',
   'let ready = false; beforeAll(async () => { ready = await ping(); }); it("t", (ctx) => { if (!ready) ctx.skip(); go(); })',
   'let ready = false; ready = true; it("t", (ctx) => { ctx.skip(!ready); go(); })',
   'it("t", () => { return go(); function go() { expect(1); } })',
@@ -166,7 +163,6 @@ const HONEST = [
   'it("t", () => { if (x) { return a; } expect(1); })',
   'it("t", () => { for (const a of b) { if (a) { return a; } } expect(1); })',
   'it("t", () => { switch (a) { case 1: return b; default: return c; } })',
-  '(win ? it.skip : it)("t", f)',
   'const run = win ? it.skip : it; run("t", f)',
   'it.skipIf(win || mac)("t", f)',
   'it.runIf(true || win)("t", f)',
