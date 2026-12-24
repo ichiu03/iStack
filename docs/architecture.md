@@ -2605,6 +2605,8 @@ call that ends changes nothing.
   (`Merges`), or its own exact undo of one of those (`Undos`). It never pushes to it, and never by force
   to any branch but a run's own fix, with a lease.
 - The engine owns state; the app never reads or writes the settings file itself.
+- A board shows each ticket as it stood at one moment: `readBoard` reads all the store has of it without
+  waiting for anything in between, and its files after that.
 - The app imports only `engine/src/api.ts` from the engine; everything else goes over HTTP.
 - The window has no Node and no network: sandboxed, context-isolated, strict CSP, no navigation
   and no new windows; it reaches the engine only through `window.istack` and the main process.
