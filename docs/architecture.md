@@ -1719,7 +1719,9 @@ never talks to it and can't tell whether one is on: it reads the drafts folders 
   notes the copy it is in: one line in `~/.istack/call-checkout`, beside the settings file. The engine
   only reads that. It uses the copy when a remote of it is the engine's repo, with the worktrees git
   has noted in it (`.git/worktrees/*/gitdir`; it runs no git there), and otherwise the window says why
-  not. One copy is noted: calls in two separate clones show the last one's.
+  not. One copy is noted: calls in two separate clones show the last one's. The script covers the same
+  folders, the main copy's and every worktree's (`git worktree list`), so a call in one worktree gets what
+  was typed for another; `--folders` lists them, for the call to look for unfinished work in.
 - **Who owns which file.** The call owns `open.md`, the drafts, `filed.txt` and `taken.txt`; the engine
   owns `answers.md` and writes nothing else. It only adds to it, one whole entry in one write at the end
   of the file. An entry is read, by the engine and by the script, once its last line (`End <id>`) is in,
@@ -1729,14 +1731,18 @@ never talks to it and can't tell whether one is on: it reads the drafts folders 
   each question, put it on the ticket, take the question out of `open.md`, then mark it
   (`typed-answers.sh --taken <id>`, a line in `taken.txt`). Until then the window shows it as waiting, with
   no field, and the next call reads it. A call that drops in between reads it again. An answer to a
-  question the call has reworded or settled meanwhile is kept too, with the question as the user saw it.
+  question the call has reworded or settled meanwhile is kept too, with the question as the user saw it,
+  and keeps its folder on show until it is taken, with nothing else left open there.
 - **What is shown** is plain text (`plain`), cut to 200 characters for a title and 500 for the rest, with
   markdown's links reduced to their words. Links on disk are never followed (`lstat`, then `O_NOFOLLOW`),
-  and a file over 256 KB, a folder with over 200 files, or a draft without a title is passed over with a
-  sentence saying so. The newest 100 folders are read and 10 shown.
+  and a file over 256 KB, a file or folder the engine has no permission for, a folder with over 200 files,
+  or a draft without a title is passed over with a sentence saying so. The newest 100 folders of each copy
+  are read, and 10 shown with the first 30 jobs, drafts and questions of a job; it says when there are more.
 - **On screen** it comes by itself, open if something was saved in the last day, and never takes focus.
   Folded, it stays so until a call saves in a new folder. What the user is typing keeps its question on
-  show when the call drops it. When the field with focus goes, focus goes to the part as a whole, where
+  show, and the part open, when the call drops it or is done with its whole folder. The last saved folder
+  comes first, but while something is typed and not sent each stays in its place and a new one goes last,
+  so no save moves the field. When the field with focus goes, focus goes to the part as a whole, where
   no key says yes to a ticket.
 - **No yes here.** Filing is still one spoken yes per ticket, on the call; the window says so where a
   button would be.

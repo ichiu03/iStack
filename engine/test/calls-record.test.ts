@@ -52,6 +52,33 @@ Waits for a yes.
     expect(openJobs(file)).toEqual([]);
   });
 
+  it("are there when they start like a line that says nothing is open", () => {
+    const file = `## Empty state
+- Nothing at all when it's empty?
+- None, or a short line?
+- No questions, or a hint?
+- Which font?
+- None left.
+`;
+    const [[, asked] = []] = jobs(file);
+    expect(asked).toEqual([
+      "Nothing at all when it's empty?",
+      "None, or a short line?",
+      "No questions, or a hint?",
+      "Which font?",
+    ]);
+  });
+
+  it.each([
+    ["a line that goes on and on", `- a\n${" b\n".repeat(300_000)}`],
+    ["a long heading over lines like that", `# ${"a".repeat(200_000)}\n${" b\n".repeat(200_000)}`],
+    ["a line that is nearly a bullet", `- a\n - ${" ".repeat(100_000)}x\ry`],
+  ])("are read quickly from %s", (_, file) => {
+    const start = performance.now();
+    openJobs(file);
+    expect(performance.now() - start).toBeLessThan(1_000);
+  });
+
   it("are read quickly from a file made to be slow", () => {
     const file = `## ${"[".repeat(50_000)}\n- ${"? ".repeat(50_000)}\n${"<!--".repeat(20_000)}`;
     const start = performance.now();

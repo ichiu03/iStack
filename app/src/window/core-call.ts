@@ -50,6 +50,8 @@ function summaryOf({ intakes }: CallsView, error: string | null): string {
   const all = [...some(open.length, "open question"), ...some(drafts.length, "draft")];
   if (all.length) return all.join(", ");
   if (jobs.length) return some(jobs.length, "job").join();
+  const answered = intakes.flatMap((one) => one.answered);
+  if (answered.length) return `${some(answered.length, "answer").join()} waiting`;
   return error ? "Can't be read" : "Nothing to show";
 }
 
@@ -103,19 +105,36 @@ export function callPart({ bridge, problems, changed }: CallDeps) {
   /** The user unfolded it; else it is open while there is something fresh they haven't folded away. */
   let unfolded = false;
   let folded = new Set<string>();
+  /** The folders in the order they were last drawn in. */
+  let order: string[] = [];
   /** As it was last drawn, which is what the user folds or unfolds. */
   let open = false;
 
   /** What can be fresh: what each call saved, and each draft that waits. */
   let all: Reported["waiting"] = [];
   const isOpen = (now: number) =>
-    unfolded || all.some(({ id, at }) => !folded.has(id) && now - Date.parse(at) < FRESH_MS);
+    unfolded ||
+    all.some(({ id, at }) => !folded.has(id) && now - Date.parse(at) < FRESH_MS) ||
+    [...typing.values()].some(({ intake }) => !folded.has(intake));
+
+  /**
+   * The folders on show, the last saved first. While the user is typing each stays in its place, and a
+   * new one goes under them, so that no save moves their field away.
+   */
+  function onShow(): CallIntake[] {
+    const shown = withTyped(calls, typing, [...seen.values()]);
+    if (!typing.size) return shown;
+    const place = new Map(order.map((id, i) => [id, i]));
+    const placeOf = ({ id }: CallIntake) => place.get(id) ?? order.length;
+    return shown.toSorted((a, b) => placeOf(a) - placeOf(b));
+  }
 
   function view(
     now: number,
     ticketOf: (number: number) => string | null = () => null,
   ): CallView | null {
-    const intakes = withTyped(calls, typing, [...seen.values()]);
+    const intakes = onShow();
+    order = intakes.map(({ id }) => id);
     const { passed } = calls;
     const drafts = problems?.view(ticketOf) ?? NONE;
     const { reported, already, waiting } = drafts;
@@ -186,7 +205,7 @@ export function callPart({ bridge, problems, changed }: CallDeps) {
 
   function fold(): void {
     unfolded = !open;
-    folded = new Set(open ? all.map(({ id }) => id) : []);
+    folded = new Set(open ? [...onShow(), ...all].map(({ id }) => id) : []);
     changed();
   }
 

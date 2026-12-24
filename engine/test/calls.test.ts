@@ -1,6 +1,6 @@
 // What the window is told of a call: read from a real folder that the call goes on writing, with the
 // user's typed answers left in it. The call's side of it runs the skill's own script.
-import { mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -106,18 +106,7 @@ describe("what a call saves", () => {
 
   it("shows from a worktree the call was opened in, and from the copy it belongs to", async () => {
     await opened();
-    await call.git(
-      "-c",
-      "user.name=a",
-      "-c",
-      "user.email=a@b",
-      "commit",
-      "--allow-empty",
-      "-qm",
-      "a",
-    );
-    const tree = join(call.checkout, ".worktrees", "other");
-    await call.git("worktree", "add", "-q", tree);
+    const tree = await call.worktree("other");
     const folder = join(tree, ".alfred", "drafts", "2026-12-25-search");
     await mkdir(folder, { recursive: true });
     await writeFile(join(folder, "open.md"), "## Faster search\n");
@@ -184,6 +173,86 @@ describe("what isn't a call's plain draft", () => {
   });
 });
 
+describe("what is too much for a call, or shut", () => {
+  it("is cut to the first 30 of each, saying so", async () => {
+    await call.typedAnswers();
+    const thirtyOne = Array.from({ length: 31 }, (_, i) => String(i).padStart(2, "0"));
+    const drafts = thirtyOne.map((n) => [`${n}-a.md`, draftText(`Draft ${n}`, "All of it.")]);
+    const open = thirtyOne.map((n) => `## Job ${n}\n`).join("");
+    await call.save(THEME, {
+      ...Object.fromEntries(drafts),
+      "open.md": `## Long\n${thirtyOne.map((n) => `- Which ${n}?\n`).join("")}${open}`,
+    });
+    const { intakes, passed } = await one.look();
+    const [intake] = intakes;
+    expect(intake?.drafts.map(({ number }) => number)).toEqual(thirtyOne.slice(0, 30));
+    expect(intake?.jobs).toHaveLength(30);
+    expect(intake?.jobs[0]?.questions).toHaveLength(30);
+    expect(passed.toSorted()).toEqual([
+      `Only the first 30 drafts in ${THEME} are shown.`,
+      `Only the first 30 jobs in ${THEME} are shown.`,
+      `Only the first 30 questions in ${THEME} are shown.`,
+    ]);
+  });
+
+  it("passes over a folder with more than 200 files, and shows the rest", async () => {
+    await opened();
+    const files = Array.from({ length: 200 }, (_, i) => [`note-${i}.txt`, "mine"]);
+    const full = { ...Object.fromEntries(files), "open.md": OPEN };
+    await call.save("2026-12-23-crowded", full);
+    const { intakes, passed } = await one.look();
+    expect(intakes.map(({ name }) => name)).toEqual([THEME]);
+    expect(passed).toEqual(["Passed over 2026-12-23-crowded: it has too many files."]);
+  });
+
+  it("reads the newest 100 folders by their dates, and says so", async () => {
+    // The old ones were saved last, so only their names say that they are old.
+    await opened();
+    for (let i = 0; i < 99; i++) await call.save(`2026-02-${100 + i}-done`, { "open.md": "" });
+    await call.save("2026-01-01-old", { "open.md": OPEN });
+    expect(await one.look()).toMatchObject({
+      intakes: [{ name: THEME }],
+      passed: ["Only the newest 100 drafts folders are read."],
+    });
+    await rm(join(call.drafts, "2026-02-100-done"), { recursive: true });
+    const names = (await one.look()).intakes.map(({ name }) => name);
+    expect(names.toSorted()).toEqual(["2026-01-01-old", THEME]);
+  });
+
+  it("is passed over when the engine may not open it, and the rest shows", async () => {
+    await opened();
+    await call.save(THEME, { "02-shut.md": draftText("Shut", "All of it.") });
+    await call.save("2026-12-23-shut", { "open.md": OPEN });
+    const shut = [join(call.drafts, THEME, "02-shut.md"), join(call.drafts, "2026-12-23-shut")];
+    for (const path of shut) await chmod(path, 0o000);
+    const { intakes, passed } = await one.look();
+    for (const path of shut) await chmod(path, 0o700);
+    expect(intakes.map(({ name, drafts }) => [name, drafts.length])).toEqual([[THEME, 1]]);
+    expect(passed.toSorted()).toEqual([
+      `Passed over 02-shut.md in ${THEME}: it is closed to iStack by its permissions.`,
+      "Passed over 2026-12-23-shut: it is closed to iStack by its permissions.",
+    ]);
+  });
+
+  it("says so when it is the whole copy, not that it is another repo's", async () => {
+    await opened();
+    const config = join(call.checkout, ".git", "config");
+    await chmod(config, 0o000);
+    const why = "its config is closed to iStack by its permissions.";
+    expect(await one.look()).toEqual({
+      ...{
+        intakes: [],
+        passed: [`The copy of the repo your last call was in can't be read: ${why}`],
+      },
+    });
+    await chmod(config, 0o600);
+    await chmod(call.drafts, 0o000);
+    const { passed } = await one.look();
+    await chmod(call.drafts, 0o700);
+    expect(passed).toEqual([expect.stringMatching(/^Passed over istack-call-\w+: it is closed/)]);
+  });
+});
+
 describe("an answer typed in the window", () => {
   it("shows as waiting until the call has read it, then never comes up again", async () => {
     await opened();
@@ -210,6 +279,42 @@ describe("an answer typed in the window", () => {
     const after = await one.answer(body);
     expect(after.body.intakes[0]?.answered).toEqual([{ question: FOLLOW, answer: "Follow it" }]);
     expect(await call.typedAnswers()).toContain(`Question: ${FOLLOW}\n> Follow it\n`);
+  });
+
+  it("stays on show until the call has read it, with nothing else left open there", async () => {
+    await opened();
+    await typed("Follow it");
+    await call.save(THEME, { "open.md": "", "filed.txt": "01 57\n" });
+    const waits = [{ question: FOLLOW, answer: "Follow it" }];
+    const left = { name: THEME, jobs: [], drafts: [], answered: waits };
+    expect(await one.look()).toMatchObject({ intakes: [left], passed: [] });
+    // Even with none of the call's own files there, it says when, as the window folds what is old.
+    for (const file of ["open.md", "01-dark.md", "filed.txt"])
+      await rm(join(call.drafts, THEME, file));
+    const [intake] = (await one.look()).intakes;
+    expect(intake).toMatchObject(left);
+    expect(Date.now() - Date.parse(intake?.saved_at ?? "")).toBeLessThan(60_000);
+    await call.typedAnswers("--taken", ...idsIn(await call.typedAnswers()));
+    expect(await one.look()).toEqual({ intakes: [], passed: [] });
+  });
+
+  it("reaches a call opened in another worktree of the same copy", async () => {
+    await opened();
+    await typed("Follow it");
+    const other = await call.worktree("other");
+    const printed = await call.typedAnswersIn(other);
+    expect(printed).toContain(`Question: ${FOLLOW}\n> Follow it\n`);
+    await call.typedAnswersIn(other, "--taken", ...idsIn(printed));
+    expect((await one.look()).intakes[0]?.jobs[0]?.questions[0]?.answer).toBeNull();
+  });
+
+  it("is refused, in words, when its file is shut", async () => {
+    await opened();
+    const file = join(call.drafts, THEME, "answers.md");
+    await writeFile(file, "", { mode: 0o400 });
+    const { status, body } = await typed("Yes");
+    expect(status).toBe(409);
+    expect(body.error).toMatch(/^its answers.md is closed to iStack .*: say it on the call$/);
   });
 
   it("is kept once when sent twice, and a changed one comes after it", async () => {

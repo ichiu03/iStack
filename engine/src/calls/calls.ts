@@ -9,7 +9,7 @@ import { Refusal } from "../conductor/store.ts";
 import { plain } from "../review/plain.ts";
 import { keep, waiting } from "./answers.ts";
 import { checkouts } from "./checkouts.ts";
-import { errorCode, kindOf } from "./files.ts";
+import { errorCode, isShut, kindOf, SHUT } from "./files.ts";
 import { nameOf, readFolder } from "./record.ts";
 
 /** The most folders looked at, the newest by name: a folder's name starts with its date. */
@@ -19,6 +19,13 @@ const MOST_SHOWN = 10;
 const idOf = (folder: string) => createHash("sha256").update(folder).digest("hex").slice(0, 12);
 
 const isMissing = (error: unknown) => ["ENOENT", "ENOTDIR"].includes(errorCode(error) ?? "");
+
+/** What to say of a folder that couldn't be read: nothing once it is gone, and why when it is shut. */
+function unread(folder: string, error: unknown): string[] {
+  if (isMissing(error)) return [];
+  if (isShut(error)) return [`Passed over ${nameOf(folder)}: it ${SHUT}.`];
+  throw error;
+}
 
 interface Found {
   folders: string[];
@@ -66,7 +73,13 @@ export interface CallsDeps {
 
 async function findFolders({ settingsFile, repo }: CallsDeps): Promise<Found> {
   const { dirs, problem } = await checkouts(settingsFile, repo);
-  const found = together(await Promise.all(dirs.map(foldersIn)));
+  const found = together(
+    await Promise.all(
+      dirs.map((dir) =>
+        foldersIn(dir).catch((error) => ({ folders: [], passed: unread(dir, error) })),
+      ),
+    ),
+  );
   return problem ? { ...found, passed: [problem, ...found.passed] } : found;
 }
 
@@ -75,17 +88,17 @@ export async function readCalls(deps: CallsDeps): Promise<CallsView> {
   const found = await findFolders(deps);
   const read = await Promise.all(
     found.folders.map(async (folder) => {
-      const one = await readFolder(folder).catch((error: unknown) => {
-        if (isMissing(error)) return { intake: null, passed: [] }; // deleted as it was read
-        throw error;
-      });
+      const one = await readFolder(folder).catch((error: unknown) => ({
+        intake: null,
+        passed: unread(folder, error),
+      }));
       return { ...one, id: idOf(folder) };
     }),
   );
   const intakes = read
     .flatMap(({ id, intake }) => (intake ? [{ id, ...intake }] : []))
     .sort((a, b) => b.saved_at.localeCompare(a.saved_at));
-  const passed = [...found.passed, ...read.flatMap((one) => one.passed)];
+  const passed = [...new Set([...found.passed, ...read.flatMap((one) => one.passed)])];
   if (intakes.length > MOST_SHOWN)
     passed.push(`${intakes.length - MOST_SHOWN} older drafts folders aren't shown.`);
   return { intakes: intakes.slice(0, MOST_SHOWN), passed: passed.slice(0, MOST_SHOWN) };

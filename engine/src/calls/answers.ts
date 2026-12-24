@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
-import { MOST_BYTES, readPlain } from "./files.ts";
+import { isShut, MOST_BYTES, readPlain, SHUT } from "./files.ts";
 
 export interface Typed {
   id: string;
@@ -69,7 +69,13 @@ export async function keep(
   if (Buffer.byteLength(was?.text ?? "") + text.length > MOST_BYTES)
     return "its answers.md is full";
   const { O_WRONLY, O_APPEND, O_CREAT, O_NOFOLLOW } = constants;
-  const file = await open(fileOf(folder), O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW);
+  const file = await open(fileOf(folder), O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW).catch(
+    (error: unknown) => {
+      if (isShut(error)) return null;
+      throw error;
+    },
+  );
+  if (!file) return `its answers.md ${SHUT}`;
   try {
     // One write at the end of the file, so another engine's at the same moment lands beside it.
     const { bytesWritten } = await file.write(text);

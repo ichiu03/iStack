@@ -14,11 +14,12 @@ job here: the user is describing intent, not handing down truth.
 
 ## The conversation
 
-**Open where you stopped.** Before anything else, look in `.alfred/drafts/` for unfinished work: a
-folder with anything in its `open.md`, or with a draft that isn't in its `filed.txt`. If there is any,
-read out what each job is and its open questions, or that it only waits for a yes, and carry on there
-unless the user wants something else. First run `.claude/skills/alfred/typed-answers.sh`, which prints
-what they have answered since.
+**Open where you stopped.** Before anything else, look for unfinished work in the folders that
+`.claude/skills/alfred/typed-answers.sh --folders` lists, from every copy of the repo the window shows: one
+with anything in its `open.md`, or with a draft that isn't in its `filed.txt`. If there is any, read out what
+each job is and its open questions, or that it only waits for a yes, and carry on there, in the folder it is
+in, unless the user wants something else. First run `typed-answers.sh` alone, which prints what they have
+answered since.
 
 **Then the drafts from agents.** `.claude/skills/alfred/agent-drafts.sh` prints what coding agents reported
 at work: a ticket its agent says can't be done, as it would read, and problems it came across. If there

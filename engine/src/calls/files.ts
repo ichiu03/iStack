@@ -13,6 +13,11 @@ export type FileRead =
 
 export const errorCode = (error: unknown) => (error as NodeJS.ErrnoException).code;
 
+/** Whether the engine has no permission for it. */
+export const isShut = (error: unknown) => ["EACCES", "EPERM"].includes(errorCode(error) ?? "");
+/** Why what is shut was passed over: words that go after its name. */
+export const SHUT = "is closed to iStack by its permissions";
+
 /** What stands at `path`, not following a link; null when nothing does. */
 export async function kindOf(path: string): Promise<"file" | "folder" | "link" | "other" | null> {
   try {
@@ -38,9 +43,10 @@ export async function readPlain(path: string): Promise<FileRead | null> {
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
   ).catch((error: unknown) => {
     if (errorCode(error) === "ENOENT") return null;
+    if (isShut(error)) return { why: SHUT };
     throw error;
   });
-  if (!file) return null;
+  if (!file || "why" in file) return file;
   try {
     const { size, mtimeMs } = await file.stat();
     if (size > MOST_BYTES) return { why: "is too big" };
