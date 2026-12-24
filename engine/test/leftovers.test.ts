@@ -191,6 +191,10 @@ describe("looking for leftovers", RUNS, () => {
     expect(names(await find())).toEqual([[older, "unsaved", HOLDS]]);
     await new Cleanups({ runner: x.runner, temp: w.temp }).look();
     expect(existsSync(aside)).toBe(true);
+    const db = new DatabaseSync(x.file("conductor.db"));
+    db.exec("UPDATE attempts SET ended_at = NULL");
+    db.close();
+    expect(names(await find())).toEqual([[older, "unsaved", HOLDS]]);
   });
 
   it("lists the Mac's simulators, the largest first, for the user to delete themselves", async () => {
@@ -380,6 +384,14 @@ describe("a copy to try a pull request in", RUNS, () => {
     await utimes(dir, at, at);
     await look();
     expect([existsSync(dir), existsSync(claudeTemp(session))]).toEqual([false, false]);
+  });
+
+  it("whose delete was cut short goes, whoever it says it is of", async () => {
+    const { dir, session } = await deadTry();
+    await rename(dir, `${dir}.gone-${"0".repeat(36)}`);
+    await look();
+    expect(readdirSync(w.temp)).toEqual([]);
+    expect(existsSync(claudeTemp(session))).toBe(false);
   });
 
   it("is only ever a folder with a try's own name", async () => {

@@ -181,9 +181,7 @@ export class Cleanups {
         .filter(({ ended_at }) => ended_at !== null),
     }));
     for (const row of rows) of(row);
-    // One that was moved aside is nobody's to clean up unasked (makeRoom).
-    for (const copy of await copiesIn(this.#places))
-      if (copy.run && !copy.aside) of(copy.run).copies.push(copy);
+    for (const copy of await copiesIn(this.#places)) if (copy.run) of(copy.run).copies.push(copy);
     for (const one of await tracesOf(this.#places, ended, this.#deps.runner.deps.env))
       of(one.run).traces.push(one);
     return [...all.values()];

@@ -70,6 +70,6 @@ export async function removeTry(dir: string, temp = tmpdir()): Promise<string | 
   const left = (await isThere(markOf(dir))) ? await endLeft(markOf(dir)) : null;
   if (left) return `${left} Its copy is still in ${dir}.`;
   await remove(dir, TRIES(temp)); // which refuses a name that isn't a try's, before it is used
-  await remove(claudeTemp(nameOf(basename(dir)).slice("try-".length)), CLAUDE_TEMP);
+  await remove(claudeTemp(basename(dir).slice("try-".length)), CLAUDE_TEMP);
   return null;
 }
