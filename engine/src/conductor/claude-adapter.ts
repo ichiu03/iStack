@@ -46,6 +46,7 @@ import {
   toolEnv,
 } from "./claude-worker.ts";
 import { withoutMentions } from "./commit-words.ts";
+import { type Holders, holders } from "./holders.ts";
 import {
   bringSaved,
   type Clone,
@@ -136,43 +137,33 @@ async function isRealFolder(path: string): Promise<boolean> {
 
 /**
  * Kills what a run left running: its process tree (`tree`, SIGKILL), and any process of this user
- * with a file or folder open in `dirs` (`lsof +D`), which finds a daemon that left the tree. Only
- * folders that are still the real folders at those paths (a worker could swap one for a link to
- * `/`, and lsof would list every process), and only on lsof's own answer (exit 0, or 1 for none),
- * never a timeout's partial one. And only a process that lsof, asked again by pid, names a path
- * in or below a folder for (holding): `+D` matches by device and inode, so it also lists a process
- * whose own file took the inode of one deleted there, or that holds a hard link to one. (macOS
- * doesn't reuse inodes so, but its lsof may name a hard-linked file by the folder's link, and that
- * process is killed.) And any whose environment says that its Claude Code's own temp folder is one
- * of `dirs` (marked), which finds one that left and holds nothing. Answers how many it killed. Best
- * effort: a process that holds nothing there and dropped its environment survives until runs get a
- * container.
+ * with a file or folder open in `dirs` (holders.ts), which finds a daemon that left the tree. Only
+ * folders that are still the real folders at those paths: a worker could swap one for a link to
+ * `/`, and every process would be found. And any whose environment says that its Claude Code's own
+ * temp folder is one of `dirs` (marked), which finds one that left and holds nothing. Answers how
+ * many it killed. Best effort: a process that holds nothing there and dropped its environment
+ * survives until runs get a container.
  */
-export async function sweep(dirs: string[], tree: number[] = []): Promise<number> {
+export async function sweep(dirs: string[], tree: number[] = [], look = holders): Promise<number> {
   if (tree.length) signal(tree, "SIGKILL", tree);
   const ours = await marked(dirs);
   signal(ours, "SIGKILL");
-  return ours.length + (await sweepHolders(dirs, ours));
+  return ours.length + (await sweepHolders(dirs, ours, look));
 }
 
 /** The part of sweep that goes by what a process has open. `gone` are those already killed. */
-async function sweepHolders(dirs: string[], gone: number[]): Promise<number> {
+async function sweepHolders(dirs: string[], gone: number[], look: Holders): Promise<number> {
   const real = await realFolders(dirs);
   if (!real.length) return 0;
-  // Their real paths, as lsof names files (macOS's `/private/var`), before any swap below.
-  const roots = await Promise.all(real.map((dir) => realpath(dir).catch(() => dir)));
-  const folders = real.flatMap((dir) => ["+D", dir]);
-  // One lsof for every folder, the user's own processes only, no name lookups: lsof reads
-  // every process's files, which takes seconds on a busy machine.
-  const user = ["-a", "-u", String(process.getuid?.() ?? "")];
-  const pids = await lsof(["-t", "-n", "-P", "-w", ...user, ...folders]);
-  // A folder swapped for a link while lsof ran: its answer may name anything, so drop it.
+  // Their real paths, as open files are named (macOS's `/private/var`). Only the parent is looked up:
+  // the folder itself could be a link to `/` by now, and every process has something open there.
+  const parents = await Promise.all(real.map((dir) => realpath(dirname(dir)).catch(() => null)));
+  if (parents.includes(null)) return 0;
+  const roots = real.map((dir, i) => join(parents[i] as string, basename(dir)));
+  const holding = await look(real, roots);
+  // A folder swapped for a link meanwhile: the answer may name anything, so drop it.
   if ((await realFolders(real)).length !== real.length) return 0;
-  const listed = pids
-    .split("\n")
-    .map(Number)
-    .filter((one) => one && one !== process.pid && !gone.includes(one));
-  const found = await holding(listed, roots);
+  const found = holding.filter((one) => one !== process.pid && !gone.includes(one));
   signal(found, "SIGKILL");
   return found.length;
 }
@@ -205,46 +196,6 @@ async function marked(dirs: string[]): Promise<number[]> {
   );
 }
 
-/**
- * lsof's own answer: its output on exit 0, or 1 (none, or a pid gone), never a timeout's, nor one
- * cut off past maxBuffer (a process with thousands of files open names each).
- */
-const lsof = (args: string[]) =>
-  promisify(execFile)("lsof", args, { timeout: 15_000, maxBuffer: 256 * 1024 * 1024 }).then(
-    (out) => out.stdout,
-    (error) => (error.code === 1 && !error.killed ? String(error.stdout ?? "") : ""),
-  );
-
-/**
- * Those of `pids` with a file or folder open at or below one of `roots` (real paths), by the path
- * lsof names for each (a deleted file keeps its path, with ` (deleted)` after it). Outside a UTF-8
- * locale lsof writes each byte of a non-ASCII character as `\xNN`, so each folder also matches in
- * that form (lsofName). Control characters and backslashes it escapes otherwise: a folder with one
- * in its path matches nothing, so a process there is spared, never killed.
- */
-async function holding(pids: number[], roots: string[]): Promise<number[]> {
-  if (!pids.length) return [];
-  const answer = await lsof(["-n", "-P", "-w", "-F", "pn", "-p", pids.join(",")]);
-  const forms = [...new Set([...roots, ...roots.map(lsofName)])];
-  const within = (name: string) =>
-    forms.some((root) => name === root || name.startsWith(`${root}/`));
-  const inside = new Set<number>();
-  let pid = 0;
-  for (const line of answer.split("\n")) {
-    if (line.startsWith("p")) pid = Number(line.slice(1));
-    else if (line.startsWith("n") && within(line.slice(1))) inside.add(pid);
-  }
-  return pids.filter((one) => inside.has(one));
-}
-
-/** `path` as lsof names it outside a UTF-8 locale: each byte past ASCII as `\xNN`. */
-const lsofName = (path: string) =>
-  [...Buffer.from(path)]
-    .map((byte) =>
-      byte < 0x80 ? String.fromCharCode(byte) : `\\x${byte.toString(16).padStart(2, "0")}`,
-    )
-    .join("");
-
 /** Every process below `pid`, by parent pid: Claude Code's Bash commands sit in other groups. */
 export async function descendants(pid: number): Promise<number[]> {
   const table = await command("ps", ["-A", "-o", "pid=", "-o", "ppid="], process.env).catch(
@@ -261,6 +212,48 @@ export async function descendants(pid: number): Promise<number[]> {
     found.push(...next);
   }
   return found;
+}
+
+/** One run of claude that is to leave nothing behind: what stops it, and the folders that are its alone. */
+export interface WholeRun {
+  signal: AbortSignal;
+  started?: ((pid: number) => void) | undefined;
+  dirs: string[];
+}
+
+/**
+ * Has `work` run claude so that nothing it started outlives it, however it ends. Its commands are in
+ * process groups of their own, which nothing can find once it is dead, so at a stop they are listed before
+ * it is killed; then, and at any other end, what is still at work in `dirs` goes (sweep).
+ */
+export async function toItsEnd<T>(
+  { signal: stopped, started, dirs }: WholeRun,
+  work: (run: { signal: AbortSignal; started(pid: number): void }) => Promise<T>,
+): Promise<T> {
+  stopped.throwIfAborted();
+  const abort = new AbortController();
+  let pid = 0;
+  let ending: Promise<void> | undefined;
+  const end = async () => {
+    const tree = pid ? await descendants(pid) : [];
+    abort.abort();
+    signal(tree, "SIGKILL", tree);
+  };
+  const stop = () => {
+    ending = end();
+  };
+  stopped.addEventListener("abort", stop, { once: true });
+  const noted = (its: number) => {
+    pid = its;
+    started?.(its);
+  };
+  try {
+    return await work({ signal: abort.signal, started: noted });
+  } finally {
+    stopped.removeEventListener("abort", stop);
+    await ending;
+    await sweep(dirs);
+  }
 }
 
 /**
@@ -454,8 +447,12 @@ export class ClaudeRun implements WorkerRun {
     this.context.log(`pre-install: ${packages}`);
     const playbooks = playbooksDir(attempt.log);
     await placePlaybooks(playbooks);
+    // Beside them, in the one folder it may read and never write, which goes with the run.
+    const rough = await this.context.rough?.(join(playbooks, "rough"));
     const seen = { dir: clone.dir, log: attempt.log };
-    const { news, brief } = await this.briefs(clone, seen, { scripts, packages, fix, saved });
+    const { news, brief } = await this.briefs(clone, seen, {
+      ...{ scripts, packages, fix, saved, rough },
+    });
     await mkdir(outbox(attempt.log), { recursive: true, mode: 0o700 });
     const { resume } = this.context;
     const look = this.onlyLooks;
@@ -487,12 +484,18 @@ export class ClaudeRun implements WorkerRun {
   /**
    * What the run's agent is told, given what it is `told` is new or else as a whole, and that news.
    * `seen` is where the agent has its clone and the log its other files are named after (outbox,
-   * playbooksDir), which on another machine aren't this one's. Each brief is kept beside the log.
+   * playbooksDir), which on another machine aren't this one's; `rough` says which rough versions this run
+   * has. Each brief is kept beside the log.
    */
   protected async briefs(
     clone: Clone,
     seen: { dir: string; log: string },
-    found: Pick<BriefInput, "scripts" | "packages" | "fix" | "saved">,
+    {
+      rough,
+      ...found
+    }: Pick<BriefInput, "scripts" | "packages" | "fix" | "saved"> & {
+      rough?: string | undefined;
+    },
   ): Promise<{ news?: News; brief: (told?: News) => Promise<string> }> {
     const { attempt, deps, hard, title, body, undone, okayed, left } = this.context;
     const playbooks = playbooksDir(seen.log);
@@ -516,7 +519,7 @@ export class ClaudeRun implements WorkerRun {
     };
     const news = await this.#news(clone, seen, playbooks);
     const brief = async (told?: News) => {
-      const text = this.#brief(input, told);
+      const text = [this.#brief(input, told), ...(rough ? [rough] : [])].join("\n");
       await writeFile(attempt.log.replace(/\.log$/, ".brief.md"), text, { mode: 0o600 });
       return text;
     };

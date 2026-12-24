@@ -92,6 +92,8 @@ export interface RequestData {
   dropped?: number[];
   /** The kept corrections its check's ticket is about; it writes the rows of those in `mistakes`. */
   adds?: number[];
+  /** The rough versions and measurements he had made for it, by id (engine/src/rough). */
+  roughs?: string[];
   /** Which of the check's two cases have their row in the log already, or in an open ticket. */
   fills?: number[];
   /** The request that was filed just before the engine opened this one. */
