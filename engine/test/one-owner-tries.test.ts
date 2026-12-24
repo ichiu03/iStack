@@ -30,6 +30,17 @@ describe("a try that failed", () => {
     w.pass(ms);
     await w.poll();
   };
+  /** After its second try #7 is the user's, and no last look starts. */
+  const endsWithTheUser = async () => {
+    await later();
+    expect([w.state(7), started()]).toEqual(["needs_user", [7, 7]]);
+  };
+  /** #7's first try failed, and its second goes on. */
+  const secondTry = async () => {
+    await w.start(7);
+    await w.end(7, "it broke");
+    await later();
+  };
 
   it("starts the next one by itself, once, by the same agent at the ticket's own budget", async () => {
     await w.start(7);
@@ -126,33 +137,26 @@ describe("a try that failed", () => {
     });
     await w.start(7);
     await w.end(7, secret);
-    await later();
-    expect([w.state(7), started()]).toEqual(["needs_user", [7, 7]]); // no last look
+    await endsWithTheUser();
   });
 
   it("doesn't when Stop came just as the next one ended in another iStack", async () => {
-    await w.start(7);
-    await w.end(7, "it broke");
-    await later();
+    await secondTry();
     const stopRun = w.runner.stopRun.bind(w.runner);
     vi.spyOn(w.runner, "stopRun").mockImplementationOnce(async (key) => {
       await w.end(7, "it broke");
       return stopRun(key);
     });
     await w.post(ROUTES.conductorStop, seven);
-    await later();
-    expect([w.state(7), started()]).toEqual(["needs_user", [7, 7]]); // no last look either
+    await endsWithTheUser();
   });
 
   it("twice goes to the user when they undo its last look", async () => {
-    await w.start(7);
-    await w.end(7, "it broke");
-    await later();
+    await secondTry();
     await w.end(7, "it broke");
     expect(await w.shown(7)).toMatchObject({ state: "approved", again: { look: true } });
     await w.unapprove(7);
-    await later();
-    expect([w.state(7), started()]).toEqual(["needs_user", [7, 7]]);
+    await endsWithTheUser();
   });
 
   /** Changes #7's issue on GitHub. */
@@ -193,13 +197,10 @@ describe("a try that failed", () => {
   });
 
   it("twice goes to the user, with no last look, when its agent was switched off meanwhile", async () => {
-    await w.start(7);
-    await w.end(7, "it broke");
-    await later();
+    await secondTry();
     await off();
     await w.end(7, "it broke");
-    await later();
-    expect([w.state(7), started()]).toEqual(["needs_user", [7, 7]]);
+    await endsWithTheUser();
   });
 
   it("covers what comes after a new yes, for what the ticket says now", async () => {
