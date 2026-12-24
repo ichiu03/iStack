@@ -34,6 +34,9 @@ import { guardedFiles } from "../src/conductor/okayed-tests.ts";
 import { changeRisk } from "../src/conductor/risk.ts";
 import { withSkillNote } from "../src/conductor/skill-edit.ts";
 
+/** Each runs the engine on real git. */
+const FLOW = { timeout: 60_000 };
+
 const BRANCH = "istack/7/claude-code/1";
 /** Shell that renames the button and commits, as the worker; it can't edit the skill. */
 const RENAMES = `sed -i.old 's/Make tea/Brew tea/' app.html && rm app.html.old
@@ -72,7 +75,7 @@ async function renames(draft?: unknown) {
   expect(attempt).toMatchObject({ outcome: "pr", pr: 107 });
 }
 
-describe("a change that renames a button a step of the skill clicks", () => {
+describe("a change that renames a button a step of the skill clicks", FLOW, () => {
   beforeEach(() => seedSkill(x.w.checkout));
 
   it("has the step's edit in its pull request, in a commit of its own, for the user's label", async () => {
@@ -268,7 +271,7 @@ it("is put in by code that is high risk to change, and needs the label", async (
   expect(protectedChanges(`M\0${path}\0`)).toHaveLength(1);
 });
 
-describe("a repo without the skill", () => {
+describe("a repo without the skill", FLOW, () => {
   it("isn't told of it, and a draft changes nothing", async () => {
     x.merges("app.html", "<button>Make tea</button>\n");
     await renames(EDIT);
@@ -300,7 +303,7 @@ describe("the pull request's description", () => {
   });
 });
 
-describe("the fresh agent", () => {
+describe("the fresh agent", FLOW, () => {
   /** Whether the button is there, and whether the skill's step names one that is. */
   const CODE = `import { readFileSync } from "node:fs";
 const [, , version, check] = process.argv;
@@ -358,7 +361,7 @@ if (!app.includes(\`>\${named}<\`)) process.exit(1);
   });
 });
 
-describe("a fix run", () => {
+describe("a fix run", FLOW, () => {
   let w: World;
   afterEach(() => w.close());
 
@@ -407,7 +410,7 @@ describe("a fix run", () => {
   });
 });
 
-describe("a run in the cloud", () => {
+describe("a run in the cloud", FLOW, () => {
   let c: CloudWorld;
   afterEach(() => c.close());
 
