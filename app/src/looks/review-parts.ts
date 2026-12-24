@@ -1,6 +1,6 @@
 // A finished ticket's page as it is read before the user's yes, the same from top to bottom in every look:
-// what was built, how to try it, the proof for each check, the risky parts, then the rest, with the
-// buttons under it. Each look draws the parts; their order is here.
+// why it needs them, what was built, how to try it, the proof for each check, the risky parts, then the
+// rest, with the buttons under it. Each look draws the parts; their order is here.
 import { type Child, h, type VNode } from "../window/h.ts";
 import { type Act, IDS, type ResultsView, type TicketView } from "../window/view.ts";
 import { CHECKERS } from "./agent-parts.ts";
@@ -17,10 +17,13 @@ export const PART = {
 };
 const RISKY = "The risky parts";
 
-/** The parts that come first, by their keys: the proof is `done` and what fresh agents found of it. */
-const FIRST = [PART.built, PART.see, PART.done, PART.checkers];
+/**
+ * The parts that come first, by their keys: why it needs the user, in sight without a scroll (midnight has
+ * that under its title), what was built and how to try it, then the proof: `done` and what fresh agents found.
+ */
+const FIRST = [PART.because, PART.built, PART.see, PART.done, PART.checkers];
 /** What `riskyBody` says, so it isn't said by itself as well. */
-const IN_RISKY = [PART.because, PART.tests, PART.checks];
+const IN_RISKY = [PART.tests, PART.checks];
 
 const keyOf = (part: Child) =>
   part && typeof part === "object" && "props" in part ? part.key : null;
@@ -41,20 +44,18 @@ export function readingOrder(
   return [...first, part(RISKY, riskyBody(ticket, act)), ...rest];
 }
 
-/** All that is risky about it: what to look at, why it needs the user, and the tests and checks it changes. */
+/** All else that is risky about it: what can't be undone, a high risk, and the tests and checks it changes. */
 const riskyBody = ({ because, review, tests, checks }: TicketView, act: Act): VNode =>
   h(
     "div",
     { class: "risky", "data-testid": IDS.risky },
-    because && h("p", { "data-testid": IDS.because }, because),
     review?.risks.map((risk) => h("p", null, risk)),
     tests && [h("h4", { key: "tests" }, TESTS), testsPart(tests)],
     checks && [h("h4", { key: "checks" }, CHECKS), checksBody(checks, act)],
-    !because &&
-      !review?.risks.length &&
+    !review?.risks.length &&
       !tests &&
       !checks &&
-      h("p", null, "iStack found nothing risky in it."),
+      h("p", null, `iStack found nothing ${because ? "else " : ""}risky in it.`),
   );
 
 /** Among the results: how long the user looks before a yes, and which of those went wrong later. */

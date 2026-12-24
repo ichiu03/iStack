@@ -56,24 +56,25 @@ for (const look of LOOKS) {
       expect(places).toEqual([...places].sort((a, b) => a - b));
     };
 
-    it("reads from what was built, how to try it, the proof and the risky parts to the buttons", () => {
-      const shown = view({ risky: ["It is high risk."] });
-      const first = [IDS.finished, IDS.see, IDS.done, IDS.checkers, IDS.risky];
+    it("reads from why it needs the user, what was built, how to try it, the proof and the risky parts to the buttons", () => {
+      const shown = view({ notes: [NOTE], risky: ["It is high risk."] });
+      const first = [IDS.because, IDS.finished, IDS.see, IDS.done, IDS.checkers, IDS.risky];
       const checkers = { title: "Two fresh agents checked it.", lines: ["Passed."] };
       const last = [IDS.goal, IDS.reasoning, IDS.advice, IDS.action];
       rising(placed(shown, [...first, ...last], { checkers }));
     });
 
-    it("has all that is risky in one place, once", () => {
+    it("has all else that is risky in one place, once", () => {
       const shown = view({ notes: [NOTE], risky: ["It is high risk."] }, { tests: TESTS });
       const checks = { intro: "It asks about:", files: [], says: null, link: "" };
       const { by } = drawn(look, shown, { checks });
       const [risky, ...more] = by(IDS.risky);
       expect(more).toEqual([]);
       const text = words(risky ?? "");
-      for (const one of [NOTE, "It is high risk.", "e2e/a.spec.ts", checks.intro])
+      for (const one of ["It is high risk.", "e2e/a.spec.ts", checks.intro])
         expect(text).toContain(one);
-      expect(by(IDS.because)).toHaveLength(1);
+      expect(text).not.toContain(NOTE);
+      expect(by(IDS.because).map(words)).toEqual([`Look at: ${NOTE}`]);
       expect(by(IDS.test)).toHaveLength(1);
       expect(by(IDS.checks)).toHaveLength(1);
     });
@@ -81,6 +82,9 @@ for (const look of LOOKS) {
     it("says so when nothing is, and has no such part on any other ticket", () => {
       expect(words(drawn(look, view()).by(IDS.risky)[0] ?? "")).toBe(
         "iStack found nothing risky in it.",
+      );
+      expect(words(drawn(look, view({ notes: [NOTE] })).by(IDS.risky)[0] ?? "")).toBe(
+        "iStack found nothing else risky in it.",
       );
       const others = [
         view({ for: "yes", risky: undefined }, { state: "awaiting_approval" }),

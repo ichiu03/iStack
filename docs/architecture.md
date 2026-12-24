@@ -2518,14 +2518,16 @@ What the user reads before their yes, how long they look at it, and what became 
 measures iStack, not them, so no page shows the time while it is read.
 
 - **One read.** A finished ticket that waits for the user, or for iStack to merge it, has its page in this
-  order in every look (`readingOrder`, `looks/review-parts.ts`): what was done, how to try it, the
+  order in every look (`readingOrder`, `looks/review-parts.ts`): why it needs the user (`because`: what the
+  done check flags and why iStack didn't merge it), in sight without a scroll, what was done, how to try it, the
   definition of done with how iStack checked each line, what a group of fresh agents came to (`checkers`), the
   risky parts, then the rest, with the advice and the buttons under it all and never scrolled away. A part's
-  key in `FIRST` there puts it among the first in every look. Any other ticket keeps its own order (`TicketView.review` is null).
-- **The risky parts** are what the done check flags and why iStack didn't merge it, what can't be undone, the
-  risk (`risky` on a waiting entry, `conductor/risky.ts`), the existing tests its ticket says it changes, and
-  what the test-change guard asks about, line by line ("Changed tests and checks" above). While
-  GitHub hasn't been read, it says that there may be more.
+  key in `FIRST` there puts it among the first in every look. Any other ticket keeps its own order
+  (`TicketView.review` is null).
+- **The risky parts** are the rest, and don't repeat that: what can't be undone, the risk (`risky` on a
+  waiting entry, `conductor/risky.ts`), the existing tests its ticket says it changes, and what the
+  test-change guard asks about, line by line ("Changed tests and checks" above). While GitHub hasn't been
+  read, it says that there may be more.
 - **The timer** (`core-looking.ts`). A visit starts when the page comes up with the window in front
   (`app/src/present.ts`: focused, shown, screen not locked) and no panel over it. It counts up to the user's last
   touch of the window: a pointer that moves, a scroll, a key, a press. More than two minutes without one, or a

@@ -7,7 +7,7 @@ import type { TicketView } from "./view.ts";
 
 const bare = (text: string) => text.toLowerCase().replace(/\.$/, "");
 
-/** Null for any other ticket. `because` is said beside it, so what that says already is left out. */
+/** Null for any other ticket. `because` is said at the top of the page, so what that says already is left out. */
 export function reviewSection(
   ticket: BoardTicket,
   state: State,

@@ -290,7 +290,7 @@ export interface TicketView {
   see?: SeeView | null;
   /**
    * On finished work that waits for a yes: what else is risky about it, a sentence each. Its page is then
-   * read from top to bottom, with `because` and `tests` among the risky parts. Null or left out for any other.
+   * read from top to bottom: `because` first, and `tests` and `checks` among the risky parts. Null or left out for any other.
    */
   review?: { risks: string[] } | null;
   /** What iStack would do, "Recommended: Say yes.", and why; null or left out when it isn't the user's. */

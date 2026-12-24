@@ -156,7 +156,6 @@ const top = (ticket: TicketView, act: Act): Child[] => [
     ticket.title,
   ),
   ticket.because !== null &&
-    !ticket.review &&
     h(
       "div",
       { class: ticket.calm ? "because calm" : "because" },
