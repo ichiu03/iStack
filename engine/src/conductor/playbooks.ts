@@ -71,7 +71,8 @@ playbook${type ? ` for this ticket, which is labelled ${type}` : ""}. Read anoth
 - Give no helper a \`model\` or an \`effort\`, whatever a skill or its guide says: the user sets both, and
   every helper already has them.
 - You and your helpers share this one clone. Hand code to a helper as pstack says, but only one agent
-  writes at a time, and helpers that only read can run side by side. \`isolation: "worktree"\` doesn't work here.
+  writes at a time, and helpers that only read can run side by side. None can have a copy of its own here,
+  so give none an \`isolation\`.
 - You commit, not your helpers, once you have read the diff and seen its checks pass.
 - A helper has the same limits as you: name them, and this clone's folder, in its kickoff.
 - If the whole change is trivial, such as a typo, a word or one plain line, skip pstack: no playbook,
