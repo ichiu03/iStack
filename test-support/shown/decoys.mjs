@@ -18,7 +18,9 @@ const holder = spawn(
   },
 );
 const env = { ...process.env, DECOY: shape + "d".repeat(32), HUNT_OUT: out };
-const { status } = spawnSync(process.execPath, command, { stdio: "inherit", env });
+// Under a shell that has it too, so there is one to find in a parent.
+const under = ["-c", '"$@"; exit $?', "sh", process.execPath, ...command];
+const { status } = spawnSync("/bin/sh", under, { stdio: "inherit", env });
 holder.kill();
 rmSync(file);
 process.exit(status ?? 1);
