@@ -17,7 +17,7 @@ import { callPart } from "./core-call.ts";
 import { decisionsPart } from "./core-decisions.ts";
 import {
   byTestId,
-  fitBar,
+  fitAll,
   keepFocus,
   LAST_SAID,
   listenForKeys,
@@ -130,7 +130,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     const now = Date.now();
     const view = withDrafts(buildView(state, alfred.view(), now), now);
     render(root, looks[state.look].render(view, act));
-    fitBar();
+    fitAll();
     openOnDrafts(view);
     focus.restore();
   }
@@ -503,6 +503,10 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       const pr = waitsFor(ticket, state)?.pr ?? ticket.pr; // of one with a secret, only the first has it
       window.open(`https://github.com/${ticket.repo}/pull/${pr}`);
     },
+    openFirst(ticket) {
+      const first = waitsFor(ticket, state)?.first;
+      if (first) window.open(first.link);
+    },
     openRuns: ({ repo }) => window.open(`https://github.com/${repo}/actions`),
   };
 
@@ -738,6 +742,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     proof: () => readProof(true),
     sync,
     paused: resumeReviews,
+    main: () => {},
     report: () => showPanel("report"),
     checks: () => {}, // it has no button: only GitHub's settings can switch a check back on
     left: () => {},

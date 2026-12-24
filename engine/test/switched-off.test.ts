@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { type MergeWorld, MINUTE, mergeWorld } from "../../test-support/merge-world.ts";
 import { answer, TICKET } from "../../test-support/review-world.ts";
+import { undoWorld } from "../../test-support/undo-world.ts";
 import { type Board, ROUTES } from "../src/api.ts";
 import type { Gh } from "../src/gh.ts";
 
@@ -259,6 +260,28 @@ describe("a check that is switched off on GitHub", FLOW, () => {
     await look();
     expect(m.state()).toBe("merged");
   });
+});
+
+describe("a merge that broke main, while a check is off", () => {
+  it("keeps its undo from going in by itself, which says why, until the check is back on", async () => {
+    const u = await undoWorld();
+    try {
+      await u.withUndo();
+      u.github.required = ["check"];
+      u.github.onUndo = "success";
+      await u.settle();
+      expect(u.undo()?.state).toBe("OPEN");
+      const says = (await u.board()).main?.says;
+      expect(says).toContain(
+        `Its undo is pull request #201, not merged yet: ${holds(NOT_REQUIRED)}.`,
+      );
+      u.github.required = ["check", "test-guard"];
+      await u.settle();
+      expect(u.undo()?.state).toBe("MERGED");
+    } finally {
+      await u.close();
+    }
+  }, 60_000);
 });
 
 describe("checks GitHub can't tell about", FLOW, () => {

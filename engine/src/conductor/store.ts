@@ -37,6 +37,7 @@ import { SENT_BACK_TABLE, type SentBackStore, sentBackStore } from "./sent-back-
 import { STARTS_TABLE, type StartStore, startStore } from "./start-rows.ts";
 import { CHECKS_OFF_TABLE, type ChecksOffStore, checksOffStore } from "./switched-off-rows.ts";
 import { SINCE_PICK, TASTE_TABLES, type TasteStore, tasteStore } from "./taste-rows.ts";
+import { UNDO_TABLES, type UndoStore, undoStore } from "./undo-rows.ts";
 import { AWAITED_TABLE, type WaitStore, waitStore } from "./wait-rows.ts";
 
 /** Where a ticket may go next. Drawn, with when each move happens, in docs/architecture.md. */
@@ -46,7 +47,7 @@ export const TRANSITIONS: Record<TicketState, readonly TicketState[]> = {
   approved: ["running", "awaiting_approval"],
   running: ["in_review", "awaiting_approval", "approved", "needs_user"],
   in_review: ["merged", "awaiting_approval", "approved", "needs_user"],
-  merged: [],
+  merged: ["approved", "awaiting_approval", "needs_user"],
   needs_user: ["new", "awaiting_approval", "in_review"],
 };
 
@@ -269,6 +270,7 @@ export interface TicketStore
     ChecksOffStore,
     DecisionStore,
     CatchUpStore,
+    UndoStore,
     KeptStore,
     ProblemStore,
     AgainStore,
@@ -322,7 +324,8 @@ export interface TicketStore
   failedAttempts(repo: string, number: number): number;
   /**
    * Its failed tries since then, of which `max_failed_attempts` are the most: those, and the runs whose
-   * PR its checks or its review sent back. A run is one failed try at most.
+   * PR its checks or its review sent back, or that broke the default branch once merged. A run is one
+   * failed try at most.
    */
   failedTries(repo: string, number: number): number;
   /** The runs `failedAttempts` counts, oldest first. */
@@ -425,6 +428,7 @@ function connect(file: string): DatabaseSync {
     db.exec(KEPT_TABLES);
     db.exec(ONE_WAYS_TABLE);
     db.exec(CHECKS_OFF_TABLE);
+    db.exec(UNDO_TABLES);
     db.exec(AGAIN_TABLES);
     db.exec(PLAN_TABLES);
     db.exec(TASTE_TABLES);
@@ -517,7 +521,14 @@ export function openStore(file: string): TicketStore {
   const starts = startStore(db);
   const catchUps = catchUpStore(db);
   const agains = againStore(db);
+  const undos = undoStore(db);
   const tastes = tasteStore(db);
+  /** What no longer holds of a ticket that is the user's or done: its yes, and a pick still to be made. */
+  const letGo = (of: TicketKey, to: TicketState) => {
+    // One the engine merged may yet come back (undo.ts), and goes on by the yes it had.
+    if (to !== "merged" || !undos.mayComeBack(of)) agains.dropYes(of);
+    tastes.missTastes(of, null);
+  };
   /** An attempts row as an Attempt: without its `counted` flag. */
   const asAttempts = (rows: unknown[]) =>
     rows.map((row) => {
@@ -551,6 +562,7 @@ export function openStore(file: string): TicketStore {
     ...oneWayStore(db),
     ...checksOffStore(db),
     ...mergeStore(db),
+    ...undos,
     ...catchUps,
     ...alfredStore(db),
     ...nameStore(db),
@@ -579,10 +591,7 @@ export function openStore(file: string): TicketStore {
       starts.dropStart({ repo, number });
       reviews.setCiResult({ repo, number }, null);
       if (to !== "running") agains.dropLastLook({ repo, number });
-      if (USERS.includes(to)) {
-        agains.dropYes({ repo, number });
-        tastes.missTastes({ repo, number }, null);
-      }
+      if (USERS.includes(to)) letGo({ repo, number }, to);
       const at = now.toISOString();
       catchUps.noteMove({ repo, number, state: to, at });
       move.run({ repo, number, to, now: at });
@@ -623,12 +632,14 @@ export function openStore(file: string): TicketStore {
       const runs = [
         ...asAttempts(failed.all({ repo, number })),
         ...reviews.fixesAskedOf(repo, number),
+        ...undos.brokeMain({ repo, number }),
       ];
       return new Set(runs.map(({ attempt }) => attempt)).size;
     },
     failedRuns: (repo, number) => asAttempts(failed.all({ repo, number })),
     forgetFailures(repo, number) {
       forget.run({ repo, number });
+      undos.forgetUndone({ repo, number });
       reviews.forgetReviews(repo, number);
     },
     setBody: (repo, number, body) => putBody.run({ repo, number, body, ...bodyFacts(body) }),

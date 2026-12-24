@@ -6,7 +6,7 @@ import type { Page } from "@playwright/test";
 import { callIn, draftText } from "../test-support/call-fake.ts";
 import { HEAD } from "../test-support/pr-fake.ts";
 import { seedPassed, seedReady, seedShipped } from "../test-support/window-seed.ts";
-import { FITS, legible, misfits } from "./checks.ts";
+import { FITS, legible, misfits, onlyCounted } from "./checks.ts";
 import { expect, IDS, LOOKS, REPO, type Setup, type Shown, TICKETS, test } from "./window.ts";
 
 const THEME = "2026-12-24-theme";
@@ -169,6 +169,7 @@ for (const look of LOOKS) {
       await expect(s.by(IDS.callQuestion)).toHaveCount(3);
       await expect(s.action("approve")).toBeInViewport({ ratio: 0.99 });
       expect(await misfits(s.page)).toEqual(FITS);
+      expect(await onlyCounted(s.page), "parts that show no ticket").toEqual([]);
       await legible(s.page, "a full board");
       await s.shoot("call-full-board");
       for (const n of [111, 311, 511, 411]) await s.card(n).click({ timeout: 5_000 });
@@ -209,6 +210,65 @@ for (const look of LOOKS) {
     });
   });
 }
+
+/** How far, at most, Midnight's notches and its light are from the rows they point at, in pixels. */
+const astray = (page: Page) =>
+  page.evaluate(() => {
+    const vh = innerHeight / 100;
+    const dial = { y: 47.5 * vh, radius: 95 * vh };
+    const list = document.querySelector(".list")?.getBoundingClientRect();
+    const middle = (one: Element) => {
+      const { y, height } = one.getBoundingClientRect();
+      return y + height / 2;
+    };
+    const rows = [...document.querySelectorAll(".row")].filter((row) => {
+      const y = middle(row);
+      return list && y > list.top && y < list.bottom;
+    });
+    const turned = (one: Element | null) => {
+      const { a, b } = new DOMMatrix(one ? getComputedStyle(one).transform : "");
+      return dial.y - Math.sin(Math.atan2(b, a)) * dial.radius;
+    };
+    const off = rows.map((row) => Math.abs(turned(row.querySelector(".notch")) - middle(row)));
+    const lit = rows.filter((row) => row.matches(".lit"));
+    const light = lit.map((row) =>
+      Math.abs(turned(document.querySelector(".light")) - middle(row)),
+    );
+    return Math.round(Math.max(...off, ...light));
+  });
+
+test("midnight's notches and light stay beside their tickets during a call, however it scrolls", async ({
+  open,
+}) => {
+  const s = await open({ look: "midnight", ...CROWD });
+  const call = await callIn(REPO, s.file("settings"));
+  await call.typedAnswers();
+  await call.save(THEME, { "open.md": "## Dark theme\n- Which screens first?\n" });
+  await expect(s.by(IDS.callQuestion)).toHaveCount(1);
+  for (const n of [100, 500, 311, 411]) {
+    await s.select(n);
+    await expect(s.card(n)).toBeInViewport({ ratio: 0.9 });
+    await expect.poll(() => astray(s.page), `with #${n} selected`).toBeLessThan(3);
+  }
+  // The call has the room its words need, and the tickets the rest.
+  await s.app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0]?.setContentSize(1440, 900),
+  );
+  const spare = () =>
+    s.page.locator(".call-body").evaluate((body) => {
+      const end = body.lastElementChild?.getBoundingClientRect().bottom ?? 0;
+      return Math.round(body.getBoundingClientRect().bottom - end);
+    });
+  await expect.poll(spare).toBeLessThan(16);
+  expect(await spare()).toBeGreaterThanOrEqual(0);
+  for (const top of [0, 200, 1_100, 9_999]) {
+    await s.page.locator(".list").evaluate((list, to) => list.scrollTo(0, to), top);
+    await expect.poll(() => astray(s.page), `scrolled to ${top}`).toBeLessThan(3);
+  }
+  // Where nothing may move, the light rests level.
+  await s.page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(s.page.locator(".light")).toHaveCSS("transform", "none");
+});
 
 test("an answer that can't be saved stays in its field, with why", async ({ open }) => {
   const s = await open({ look: "midnight", issues: TICKETS });

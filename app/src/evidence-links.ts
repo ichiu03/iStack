@@ -34,13 +34,17 @@ function pullsOf(repo: string, tickets: readonly { pr: number | null }[]): strin
     .filter((link) => isRepoLink(link, repo));
 }
 
+type Waiting = CatchUp["waiting"];
+/** What waits, and the pull requests to settle first, whose tickets may have been put away. */
+const withFirst = (waiting: Waiting) => [...waiting, ...waiting.flatMap((one) => one.first ?? [])];
+
 /** The pull requests on the board, and of what waits: one with a secret in it is named only there. */
 export const pullLinks = ({
   repo,
   tickets,
   waiting = [],
 }: Pick<Board, "repo" | "tickets"> & Partial<Pick<Board, "waiting">>): string[] => [
-  ...new Set(pullsOf(repo, [...tickets, ...waiting])),
+  ...new Set(pullsOf(repo, [...tickets, ...withFirst(waiting)])),
 ];
 
 /** The same pull requests' changed files. */
@@ -60,5 +64,8 @@ export const runsLinks = ({ repo, tickets }: Pick<Board, "repo" | "tickets">): s
 export function reportLinks(repo: string, report: CatchUp | null): string[] {
   if (!report) return [];
   const { waiting, merged, shipped, ready, stuck, sent_back, working } = report;
-  return pullsOf(repo, [waiting, merged, shipped, ready, stuck, sent_back, working].flat());
+  return pullsOf(
+    repo,
+    [withFirst(waiting), merged, shipped, ready, stuck, sent_back, working].flat(),
+  );
 }

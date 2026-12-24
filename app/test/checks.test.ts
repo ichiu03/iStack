@@ -136,10 +136,14 @@ const GUARD = { what: "the check “test-guard” is no longer required on main"
 const CI = { what: "the workflow “CI” is disabled", since: AT };
 const BY_HAND = "You can still merge there yourself.";
 
-function told(checks_off: ChecksOff | undefined, autoMerge: Partial<AutoMergeSetting> | null) {
+function told(
+  checks_off: ChecksOff | undefined,
+  autoMerge: Partial<AutoMergeSetting> | null,
+  main?: Board["main"],
+) {
   const reviews = { state: "on", why: null };
   const lists = { tickets: [], waiting: [], ready: [], choices: [] };
-  const board = { repo: "o/r", ...lists, shipped: 0, reviews, checks_off };
+  const board = { repo: "o/r", ...lists, shipped: 0, reviews, checks_off, main };
   const setting = autoMerge && { auto_merge: "on" as const, held: null, ...autoMerge };
   const state = { ...firstState(), board: board as Board, autoMerge: setting };
   const hint = settingsView(state, 0).toggles.find((one) => one.id === "auto_merge")?.hint;
@@ -147,6 +151,14 @@ function told(checks_off: ChecksOff | undefined, autoMerge: Partial<AutoMergeSet
 }
 
 describe("a check that is switched off on GitHub", () => {
+  it("comes after a broken main, whose undo then says what it waits for, not a remark on main", () => {
+    const off = { off: [GUARD], unread: null };
+    const main = { broken: true, says: "Pull request #7 broke main." };
+    expect(told(off, {}, main).notice?.text).toBe(main.says);
+    const remark = { ...main, broken: false };
+    expect(told(off, {}, remark).notice?.text).toContain("switched off on GitHub");
+  });
+
   it("is told with when iStack noticed, and that merging waits for it", () => {
     const text = `A check is switched off on GitHub: ${GUARD.what} (noticed ${when(AT)}). Nothing merges by itself until it is back on. That is under Settings, Rules. ${BY_HAND}`;
     const { notice, hint } = told({ off: [GUARD], unread: null }, {});

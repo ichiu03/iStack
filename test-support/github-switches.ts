@@ -3,7 +3,7 @@
 
 const HOUR = 3_600_000;
 /** GitHub Actions, as an app. */
-const ACTIONS = 15368;
+export const ACTIONS = 15368;
 
 interface PullRun {
   head_branch: string;

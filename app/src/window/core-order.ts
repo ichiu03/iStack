@@ -1,6 +1,6 @@
 // The page's order: which part each ticket is in, and the place it has there. What needs the user is
 // the engine's own list (api.ts, `Board.waiting`), in its order; nothing here ranks anything.
-import type { Board, BoardTicket, Category } from "../../../engine/src/api.ts";
+import type { Board, BoardTicket, BoardWaiting, Category } from "../../../engine/src/api.ts";
 import { idOf, type State } from "./core-state.ts";
 
 /** What needs the user, who works on what, then finished work: what to try, and what has shipped. */
@@ -9,11 +9,21 @@ export const CATEGORIES: Category[] = ["needs_yes", "working", "ready", "shipped
 /** How long the user must have left the window alone before what is in it changes places. */
 const ALONE_MS = 60_000;
 
+/**
+ * What the ticket waits for the user for, as the engine lists it; undefined when it doesn't. What main
+ * waits for is only a merged ticket's: one that is back at work stands for itself.
+ */
+export const waitsOf = (
+  { number, state }: BoardTicket,
+  { waiting }: Board,
+): BoardWaiting | undefined =>
+  waiting.find((one) => one.number === number && (one.for !== "main" || state === "merged"));
+
 /** The part a ticket is in. */
-export function partOf({ number, category }: BoardTicket, { waiting, ready }: Board): Category {
-  const has = (all: { number: number }[]) => all.some((one) => one.number === number);
-  if (has(waiting)) return "needs_yes";
-  if (has(ready)) return "ready";
+export function partOf(ticket: BoardTicket, board: Board): Category {
+  const { number, category } = ticket;
+  if (waitsOf(ticket, board)) return "needs_yes";
+  if (board.ready.some((one) => one.number === number)) return "ready";
   // One on its way through routing isn't on the engine's list, and stays where it was.
   return category === "ready" ? "working" : category;
 }
