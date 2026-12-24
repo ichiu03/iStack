@@ -85,7 +85,7 @@ describe("how he is run", () => {
     expect(flag(call, "--permission-mode")).toBe("dontAsk");
     expect(flag(call, "--permission-prompts")).toBe("none");
     expect(flag(call, "--settings")).toBe(reviewerSettings([a.file("conductor.db")]));
-    expect(flag(call, "--model")).toBe("claude-opus-5-5");
+    expect(flag(call, "--model")).toBe("claude-opus-5-6");
     expect(flag(call, "--effort")).toBe("medium");
     for (const needed of ["--restricted", "--strict-mcp-config", "--disable-slash-commands"]) {
       expect(call.args).toContain(needed);

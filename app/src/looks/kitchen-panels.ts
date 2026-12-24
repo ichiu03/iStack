@@ -16,9 +16,10 @@ import {
   type View,
 } from "../window/view.ts";
 import { changing, checklist, field, filedNews, withTickets } from "./alfred-parts.ts";
+import { leftovers } from "./clean-up-parts.ts";
 import { decisionBody } from "./decision-parts.ts";
 import { art, button, choices, icon, part } from "./kitchen-parts.ts";
-import { leftovers } from "./leftover-parts.ts";
+import { modelRows } from "./model-rows.ts";
 import { nameForm } from "./name-form.ts";
 import { makeReport, openReport, reportBody } from "./report-parts.ts";
 import { TESTS, testsPart } from "./tests-part.ts";
@@ -238,7 +239,7 @@ function drawFigure({ id, label, value, compared }: Figure): VNode {
 }
 
 function drawSettings(settings: SettingsView, act: Act): Child {
-  const { looks, toggles, names, synced, syncing, error } = settings;
+  const { looks, toggles, models, names, synced, syncing, error } = settings;
   const look = (id: string) => act({ do: "setLook", look: id as Look });
   return h(
     "div",
@@ -252,6 +253,14 @@ function drawSettings(settings: SettingsView, act: Act): Child {
       choices(IDS.look, "Look", looks, look),
     ),
     toggles.map((toggle) => drawToggle(toggle, act)),
+    modelRows(models, act, {
+      ...{
+        section: "k-setting-block k-roles",
+        hint: "k-check",
+        row: "k-role",
+        note: "k-unusual",
+      },
+    }),
     h(
       "div",
       { class: "k-setting" },

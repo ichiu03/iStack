@@ -1231,6 +1231,46 @@
 [data-look="midnight"] .left-all input {
   accent-color: var(--lit);
 }
+/* What each of Claude's roles runs on: its two choices beside its name, what it covers under both. */
+[data-look="midnight"] .roles {
+  padding: 12px 0 4px;
+  line-height: 1.3;
+  color: var(--ink);
+}
+[data-look="midnight"] :is(.roles h3, .role b) {
+  font: inherit;
+}
+[data-look="midnight"] .roles .covers {
+  font-size: 15px;
+  color: #a9b8c8;
+}
+[data-look="midnight"] .role {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 124px 108px;
+  gap: 4px 8px;
+  align-items: center;
+  padding: 12px 0 4px;
+}
+[data-look="midnight"] .role > p {
+  grid-column: 1 / -1;
+}
+[data-look="midnight"] .role select {
+  height: 38px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 12px;
+  font: inherit;
+  font-size: var(--small);
+  color: #f7fbff;
+  background: #0f1721;
+}
+[data-look="midnight"] .role select:disabled {
+  opacity: 0.55;
+}
+[data-look="midnight"] .unusual {
+  font-size: 15px;
+  color: #ffd38a;
+}
 [data-look="midnight"] .names {
   padding: 12px 0;
   line-height: 1.3;

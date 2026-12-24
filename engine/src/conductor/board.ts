@@ -24,6 +24,7 @@ import { tail } from "../lines.ts";
 import { readRunLimits } from "../registry.ts";
 import { ticketBrief } from "../review/markdown.ts";
 import { BLOCK, plain } from "../review/plain.ts";
+import { notUsual } from "../roles.ts";
 import { roughOn } from "../rough/on-ticket.ts";
 import { isAgain } from "./again.ts";
 import { agentChoices, isSentBack, prOf, waitingOn } from "./approval.ts";
@@ -187,6 +188,13 @@ function againWhy(store: TicketStore, ticket: RoutedTicket, named: (text: string
   return back ? { not_started: named(back) } : {};
 }
 
+/** What it runs on, or is to run on, when that isn't the usual. */
+function unusual({ route }: RoutedTicket, run: BoardRun | null, { usual }: RoutingInput) {
+  const { model, effort } = run?.attempt ?? route ?? {};
+  const said = model && effort && notUsual({ model, effort }, usual);
+  return said ? { not_usual: said } : {};
+}
+
 /** Why it runs, or is to run, on the Mac after all. */
 function notInCloud(store: TicketStore, { repo, number, state }: RoutedTicket) {
   const why = ["approved", "running"].includes(state) && store.cloudRefusal(repo, number);
@@ -256,6 +264,7 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
     brief: ticketBrief(body),
     ...shownTests(body),
     model: route?.model ? modelName(route.model) : null,
+    ...unusual(ticket, run, input),
     reason: route && named(reasonWords(store, { ...ticket, route })),
     waiting: waiting && { ...waiting, why: named(waiting.why) },
     start: startView(store, ticket, now),

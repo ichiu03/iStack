@@ -2,12 +2,13 @@
 // the workers' sandbox but with no network at all, beside a copy of the repo it can only read.
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { ALFRED_EFFORT, ALFRED_MODEL, foldersOf } from "../alfred/alfred.ts";
+import { foldersOf } from "../alfred/alfred.ts";
 import { clean, object, text } from "../alfred/answer.ts";
 import type { payFrom } from "../alfred/by-itself.ts";
 import type { FilingRun } from "../alfred/filing.ts";
 import { inert, namesPath } from "../alfred/mistakes.ts";
 import { orSay, Shown } from "../alfred/words.ts";
+import type { RoleTerms } from "../api.ts";
 import { toItsEnd } from "../conductor/claude-adapter.ts";
 import {
   claudeTemp,
@@ -39,6 +40,8 @@ export interface MakeDeps {
   url: string;
   command?: string | undefined;
   engineFiles: string[];
+  /** What he runs on (roles.ts). */
+  terms: RoleTerms;
   paid: ReturnType<typeof payFrom>;
 }
 
@@ -59,12 +62,17 @@ function settings(desk: string, tmp: string, clone: string, engineFiles: string[
 }
 
 /** `claude`'s arguments: a worker's kind of run, with nothing it could reach the network by. */
-const argsFor = (clone: string, session: string, usd: number, set: string, rules: string) => [
+const argsFor = (
+  { clone, session, usd }: { clone: string; session: string; usd: number },
+  { model, effort }: RoleTerms,
+  set: string,
+  rules: string,
+) => [
   ...["-p", "--output-format", "json", "--restricted", "--tools", TOOLS],
   ...["--permission-mode", "dontAsk", "--permission-prompts", "none"],
   ...["--strict-mcp-config", "--disable-slash-commands", "--settings", set, "--add-dir", clone],
   ...["--json-schema", JSON.stringify(SCHEMA), "--append-system-prompt", rules],
-  ...["--model", ALFRED_MODEL, "--effort", ALFRED_EFFORT, "--max-budget-usd", usd.toFixed(2)],
+  ...["--model", model, "--effort", effort, "--max-budget-usd", usd.toFixed(2)],
   ...["--session-id", session, "--no-session-persistence"],
   ...["--allowedTools", "Edit(/**)", "Write(/**)", "Bash(node *)"],
   ...["--disallowedTools", ...DENIED, `Edit(/${clone}/**)`, `Write(/${clone}/**)`],
@@ -106,12 +114,15 @@ export async function make(rough: Rough, deps: MakeDeps, run: FilingRun): Promis
     const raw = await deps.paid(async (usd) => {
       const out = await toItsEnd(whole, (how) =>
         runGroup({
-          ...{ command: deps.command ?? "claude", args: argsFor(clone, session, usd, set, rules) },
+          ...{
+            command: deps.command ?? "claude",
+            args: argsFor({ clone, session, usd }, deps.terms, set, rules),
+          },
           ...{ cwd: desk, env: runEnv(env, tmp, desk, session), stdin: brief(rough, clone) },
           ...how,
         }),
       );
-      return readClaudeResult(out, ALFRED_MODEL);
+      return readClaudeResult(out, deps.terms.model);
     });
     const files = await filesIn(desk);
     if (!files) throw new Shown("what he made is too big to keep.");
