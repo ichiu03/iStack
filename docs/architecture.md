@@ -1245,7 +1245,8 @@ process calls the engine.
   - A version manager whose `npm` is a shim that reads the home folder (Volta, asdf) fails behind the
     lock; Homebrew's, nvm's and fnm's node don't.
   - `engine/test/try-lock.test.ts` tries every rule with it and without it, so a new rule needs its
-    line there. CI's `mac-lock` job runs it on a Mac, and opens the sample app behind the lock.
+    line there. `.github/workflows/mac-lock.yml` runs it on
+    a Mac and opens the sample app behind the lock; the done check doesn't read that workflow.
 - The page is written once the app is open, in a temp folder of its own where it stays, and opened only
   if it is still the file that was written: `open` starts whatever is at a path, a program too.
 - The page (`page.ts`) shows the done check's evidence, without a review verdict. Its call asks for
