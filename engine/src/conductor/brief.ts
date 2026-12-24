@@ -3,8 +3,9 @@
 import type { Attempt } from "../api.ts";
 import { plain } from "../review/plain.ts";
 import { BUILDER_RULES } from "../work-skills.ts";
-import { prFiles } from "./claude-worker.ts";
-import type { Fix } from "./worker.ts";
+import { prFiles, saidFiles } from "./claude-worker.ts";
+import { SAVED_TAG } from "./isolation.ts";
+import type { Fix, SavedWork } from "./worker.ts";
 
 export interface BriefInput {
   attempt: Attempt;
@@ -20,6 +21,8 @@ export interface BriefInput {
   packages?: string;
   /** The review this run answers and its PR's body as it is now, for a fix run. */
   fix?: Fix & { body: string };
+  /** An earlier try's work, which the clone has as the tag SAVED_TAG. */
+  saved?: SavedWork;
 }
 
 /** Untrusted text as a markdown quote: plain characters only, every line of it behind `> `. */
@@ -73,11 +76,18 @@ const askForPush = (pr: number, body: string) =>
   write PR #${pr}'s whole updated body to \`${body}\`. Once you finish, the engine pushes your commits
   to the same PR and updates its body from that file.`;
 
+const useSaved = ({ attempt, why }: SavedWork) =>
+  `- Attempt ${attempt} on this ticket left work it never handed in. ${why} It is the tag
+  \`${SAVED_TAG}\`: \`git diff HEAD...${SAVED_TAG}\` shows it, \`git restore --source=${SAVED_TAG} -- <path>\`
+  takes a file from it. Keep what is right, check it as your own, and leave the rest.
+`;
+
 export function buildBrief(input: BriefInput): string {
   const { attempt, title, body, agents, hardMultiplier: hard, scripts, packages } = input;
   const { number, repo, branch, effort, minutes, usd_budget: usd } = attempt;
-  const { fix } = input;
+  const { fix, saved } = input;
   const pr = prFiles(attempt.log);
+  const said = saidFiles(attempt.log);
   const pnpm = scripts.map((name) => `\`pnpm ${name}\``).join(", ");
   return `# Ticket #${number} of ${repo}: ${title}
 
@@ -95,16 +105,22 @@ questions or permission prompts, so finish the ticket or stop and say why.
   sandbox: they can write only in this clone, your outbox and temp, and reach only the npm registry.
   Everything else is denied: pushing, gh, git's own config and hooks, nothing outside this clone, no
   \`curl\` or other ways of sending data out. The ticket below is the whole issue; you don't need
-  GitHub. A denied action fails; don't work around it. If the ticket needs it, say so in your
-  final message.
+  GitHub. A denied action fails; don't work around it. If the ticket can't be done without it,
+  that is a problem with the ticket (below).
 ${packages ? `- Packages: ${packages} \`pnpm install\` can't run in your sandbox.\n` : ""}- Run each git command on its own: a command chained with \`&&\`, \`;\` or a pipe, or
   one starting with \`cd\`, is denied. Use Read, Glob and Grep to look at files, not \`ls\` or
   \`cat\`.
 ${fix ? askForPush(fix.pr, pr.body) : askForPr(pr, number)}
 - No AI attribution anywhere: no Co-Authored-By trailer, no "Generated with" line.
-- If the ticket is broken, unclear or impossible, don't guess: write no PR files, and explain why
-  in your final message. The conductor reports it to the user.
-
+- A small gap in the ticket, whose answer can be undone later: decide, and note it in the PR body.
+- If the ticket is wrong, impossible, or too unclear to build, don't guess. With the Write tool, say
+  why in \`${said.problem}\`, so the user can fix the ticket, and ask for no PR. The user reads
+  your words, and it doesn't count as a failed try.
+- If you can't prove a done criterion, say so: mark it inconclusive in the PR body, with the reason in
+  the same row. That is an honest answer, not a failed try.
+- Other problems you spot, outside this ticket: don't fix them. List them in \`${said.drafts}\`, each
+  as \`## <title>\` and a few lines on what is wrong and where. They become draft tickets.
+${saved ? useSaved(saved) : ""}
 ${BUILDER_RULES}
 ${fix ? fixSection(fix) : ""}## The ticket
 ${body.trim() || "(the issue has no body)"}

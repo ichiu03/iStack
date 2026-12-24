@@ -50,9 +50,11 @@ const openPr = ({ pr }: BoardTicket): TicketAction[] => (pr ? ["openPr"] : []);
 const TIMES = ["", "Failed once", "Failed twice"];
 
 /** The mark of a ticket whose last run opened no pull request. */
-function triedMark({ outcome, failures }: LastTry): string {
+function triedMark({ outcome, failures, saved }: LastTry): string {
   if (outcome === "stopped") return "You stopped it";
-  if (outcome === "orphaned" || outcome === "unstarted") return "Didn't finish";
+  // None of these counts as a failed run (RUN_OUTCOMES).
+  if (["orphaned", "unstarted", "outside"].includes(outcome)) return "Didn't finish";
+  if (outcome === "killed" && saved) return "Didn't finish";
   return TIMES[failures] ?? `Failed ${failures} times`;
 }
 
@@ -97,20 +99,30 @@ function sentBack(ticket: BoardTicket, state: State, now: number): Said {
   });
 }
 
+/** Its agent says that it can't be done as written, and it is still written so. */
+const isProblem = ({ last_try }: BoardTicket) =>
+  last_try?.outcome === "ticket_problem" && !last_try.changed;
+
+/** The way on for a ticket that stopped: another try, unless the ticket has to change first. */
+function wayOn(ticket: BoardTicket): TicketAction[] {
+  if (ticket.github !== "open") return [];
+  return [isProblem(ticket) ? "change" : "tryAgain"];
+}
+
 function stopped(ticket: BoardTicket, state: State, now: number): Said {
   if (ticket.sent_back && ticket.github === "open") return sentBack(ticket, state, now);
   const undo = undoable(state, ticket, now);
   const gone = ticket.github !== "open";
-  const again: TicketAction[] = gone ? [] : ["tryAgain"];
+  const last = ticket.last_try;
   const review: TicketAction[] =
     ticket.pr && state.board?.reviews.state !== "off" ? ["reviewAgain"] : [];
-  const last = ticket.last_try;
   const reason = plainText(state, reasonOf(ticket) ?? "It needs you.");
   const why = last ? `${reason} ${tried(last)}` : reason;
-  return said("Stopped", {
-    ...{ tag: "Stopped", tone: "problem", note: undo ? "Sent back." : null },
+  const mark = isProblem(ticket) ? "Ticket problem" : "Stopped";
+  return said(mark, {
+    ...{ tag: mark, tone: "problem", note: undo ? "Sent back." : null },
     because: gone ? `${why} Its issue is no longer open for work on GitHub.` : why,
-    actions: [...(undo ? (["undo"] as const) : again), ...review, ...openPr(ticket)],
+    actions: [...(undo ? (["undo"] as const) : wayOn(ticket)), ...review, ...openPr(ticket)],
     hasLog: last !== undefined,
   });
 }
@@ -144,7 +156,7 @@ const OPENING = /^(?:pre-install:|run \S+: claude in|started:)/;
 const INTERNAL = /^(?:stderr:|snapshot:|stdin:|can't (?:count this message|price this run):)/;
 /** What it logs once the worker is done or stopped (run.ts, claude-adapter.ts): commands and paths. */
 const CLOSING =
-  /^(?:couldn't (?:open its PR|(?:push to|check its|update) PR #\d+|remove its clone)\b|its PR #\d+ holds |PR #\d+ .*so nothing was pushed$|(?:opened its|pushed its fixes to) PR\b|killed \d+ process|stopping: (?:you stopped it|past its|the engine)|ended(?:: \w+(?: \(|$)| elsewhere$)|ledger: \$|no ledger row: )/;
+  /^(?:couldn't (?:open its PR|(?:push to|check its|update) PR #\d+|remove its clone)\b|its PR #\d+ holds |PR #\d+ .*so nothing was pushed$|(?:opened its|pushed its fixes to) PR\b|killed \d+ process|stopping: (?:you stopped it|past its|the engine)|ended(?:: \w+(?: \(|$)| elsewhere$)|it says the ticket has a problem$|it listed \d+ other problems?\b|(?:saved|couldn't save all) its work: |ledger: \$|no ledger row: )/;
 
 /** The last thing the worker's log says, without its time; a tool call given JSON is only named. */
 function latestLine(state: State, run: BoardRun | null): string {

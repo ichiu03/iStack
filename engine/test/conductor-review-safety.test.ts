@@ -648,7 +648,7 @@ describe("the commit a review judges", FLOW, () => {
     await reviewTimes(1);
     w.github.fail = diffFails;
     await w.run();
-    expect(w.ticket().attempts.at(-1)).toMatchObject({ outcome: "failed" });
+    expect(w.ticket().attempts.at(-1)).toMatchObject({ outcome: "outside" });
     await reviewTimes(3);
     expect(seen).toHaveLength(1);
     w.github.fail = () => {};

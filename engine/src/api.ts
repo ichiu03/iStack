@@ -366,7 +366,10 @@ export interface EvidencePage {
  * (it ended without one, or with an error); `killed` (past its hard time or dollar budget);
  * `orphaned` (the engine stopped or restarted mid-run); `unstarted` (claude never ran: no
  * clone, no `claude`); `superseded` (a fix run whose PR was merged, closed or pushed to while it
- * ran, so nothing of it was pushed); `stopped` (by the user). Only `failed` and `killed` count toward `max_failed_attempts`.
+ * ran, so nothing of it was pushed); `stopped` (by the user); `ticket_problem` (it handed in why the
+ * ticket is wrong, unclear or impossible, in `reason`, so the ticket is with the user); `outside`
+ * (the network, GitHub or Claude's API ended it or kept its work from being handed in). Only `failed`,
+ * and `killed` with no work saved, count toward `max_failed_attempts`.
  */
 export const RUN_OUTCOMES = [
   "running",
@@ -377,6 +380,8 @@ export const RUN_OUTCOMES = [
   "unstarted",
   "superseded",
   "stopped",
+  "ticket_problem",
+  "outside",
 ] as const;
 export type RunOutcome = (typeof RUN_OUTCOMES)[number];
 
@@ -385,12 +390,19 @@ export type RunOutcome = (typeof RUN_OUTCOMES)[number];
  * change the ticket. Runs from before they last put it through routing again don't count.
  */
 export interface LastTry {
-  /** `failed` and `killed` count as failed runs; `stopped` is the user's own stop. */
+  /** Which count as failed runs: see RUN_OUTCOMES. `stopped` is the user's own stop. */
   outcome: RunOutcome;
   /** Its failed runs so far. */
   failures: number;
-  /** One plain sentence; the log has the run's own words. */
+  /**
+   * In plain sentences, with what became of its work; the log has the run's own words. Those of a
+   * `ticket_problem` are here too: what is wrong with the ticket.
+   */
   why: string;
+  /** What it had done is saved for the next try; else left out. */
+  saved?: true;
+  /** Its `ticket_problem` was about the issue as it was: the issue has changed since; else left out. */
+  changed?: true;
   usd: number;
   /** The run's log file, as Attempt has it. */
   log: string;

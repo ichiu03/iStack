@@ -1,0 +1,40 @@
+// What a worker hands in besides its PR, as the engine keeps it: why its ticket can't be done, and the
+// other problems it spotted. Untrusted text that the user reads and that may become a public issue, so
+// plain, length capped, with no path of this Mac and nothing that looks like a secret.
+import { BLOCK, plain } from "../review/plain.ts";
+import { noPaths } from "./review-words.ts";
+import { findSecret } from "./secrets.ts";
+
+/** A problem a worker spotted outside its ticket, for a draft ticket. */
+export interface Draft {
+  title: string;
+  body: string;
+}
+
+/** The most of a run's list that is kept. */
+export const MOST_DRAFTS = 50;
+
+/** `text` for the user; `clone` is the run's folder, so a file in it keeps its path in the repo. */
+export function handedText(text: string, clone: string, max = BLOCK): string {
+  const secret = findSecret(text);
+  if (secret) return `(left out: it holds what looks like ${secret})`;
+  return noPaths(plain(text.replaceAll(`${clone}/`, ""), max, true)).trim();
+}
+
+/**
+ * The problems in a drafts file: one per `## ` heading, its title, with what follows as its body. What
+ * comes before the first heading is an introduction; a file with no heading is one problem, titled by
+ * its first line.
+ */
+export function readDrafts(text: string, clone: string): Draft[] {
+  const [before = "", ...found] = text.replace(/\r\n?/g, "\n").split(/^##[ \t]+/m);
+  const parts = found.length ? found : [before.trim().replace(/^(?:#|[-*])[ \t]+/, "")];
+  return parts.flatMap((part) => {
+    const [title = "", ...rest] = part.split("\n");
+    const draft = {
+      title: plain(handedText(title, clone)),
+      body: handedText(rest.join("\n"), clone),
+    };
+    return draft.title || draft.body ? [draft] : [];
+  });
+}
