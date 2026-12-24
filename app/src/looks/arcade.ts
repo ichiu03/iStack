@@ -21,6 +21,7 @@ import { bar, howChecked, options, panel, press, section } from "./arcade-panels
 import { groupHeading } from "./group-parts.ts";
 import { planPart } from "./plan-parts.ts";
 import { repoName } from "./repo-name.ts";
+import { tastePart } from "./taste-parts.ts";
 
 export const arcade: LookModule = {
   id: "arcade",
@@ -294,6 +295,7 @@ function board(ticket: TicketView, open: View["panel"], act: Act): VNode {
           ticket.hasLog && fullLog(act),
         ),
       planPart(ticket.plan, act, "arc-button arc-small"),
+      tastePart(ticket.taste, act, "arc-button arc-small"),
       ticket.text && h("p", { class: "arc-text", "data-testid": IDS.text }, ticket.text),
       sections(ticket),
       ticket.model || ticket.why ? footer(ticket, act) : null,

@@ -29,6 +29,8 @@ export type Intent =
   | { do: "typePlan"; text: string }
   /** Sends that text to the plan's agent. */
   | { do: "changePlan" }
+  /** Has the shown ticket changed to another answer to a question of taste, by the option's id. */
+  | { do: "pickTaste"; option: string }
   | { do: "openLog" }
   /** Opens the selected ticket's issue on GitHub. */
   | { do: "openIssue" }
@@ -154,6 +156,8 @@ export interface TicketView {
   why: WhyView | null;
   /** On a high-risk ticket until it is built: the plan the user okays first. Left out for none. */
   plan?: PlanSection | null;
+  /** On finished work: the questions of taste its agent answered by itself. Left out for none. */
+  taste?: TasteSection | null;
   /** Who builds or built it, then who reviews or reviewed it; empty when nobody named has. */
   agents: AgentView[];
   /** The latest log line while it works; null otherwise. The full log is `openLog`. */
@@ -182,6 +186,35 @@ export interface PlanSection {
   asked: string | null;
   /** The box to say what to change; null unless the plan waits for the user. */
   form: { text: string; canSend: boolean; busy: boolean } | null;
+}
+
+/** What an agent asked itself about looks or taste, and answered. Nothing waits for the user here. */
+export interface TasteSection {
+  /** "A question of taste, in Molly's own words". */
+  label: string;
+  /** What iStack says a pick comes to; null while one is on its way. */
+  says: string | null;
+  questions: TasteQuestion[];
+  /** Whether another answer may be picked now. */
+  canPick: boolean;
+}
+
+export interface TasteQuestion {
+  id: string;
+  /** Its agent's own words, as the options' labels are. */
+  question: string;
+  options: TasteOption[];
+  /** What became of the user's pick; null when there is nothing to say. */
+  note: string | null;
+}
+
+export interface TasteOption {
+  id: string;
+  label: string;
+  /** It is what the work has now. */
+  on: boolean;
+  /** Whose answer it is, when it stands or comes next; null for one that may be picked. */
+  mark: string | null;
 }
 
 /** The longest change the box takes: the engine's MOST_PLAN_CHANGE, as the page loads none of its code. */
@@ -448,6 +481,15 @@ export const IDS = {
   /** A labelled <textarea> in a <form> whose submit asks for the change. */
   planText: "ticket-plan-text",
   planChange: "ticket-plan-change",
+  /** The questions of taste: one `tasteQuestion` each, with `data-id`. */
+  taste: "ticket-taste",
+  tasteSays: "ticket-taste-says",
+  tasteQuestion: "ticket-taste-question",
+  /** An answer, with `data-id`: the one that stands, the user's that comes next, or a button to pick it. */
+  tasteNow: "ticket-taste-now",
+  tasteNext: "ticket-taste-next",
+  tastePick: "ticket-taste-pick",
+  tasteNote: "ticket-taste-note",
   latest: "ticket-latest",
   /** Beside `latest`: the time and money so far. */
   spent: "ticket-spent",

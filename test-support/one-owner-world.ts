@@ -13,6 +13,7 @@ import { loadPrices } from "../engine/src/ledger/prices.ts";
 import { KEY, storeAt } from "./cant-do-world.ts";
 import type { Act } from "./fake-resuming-claude.ts";
 import { FAKE_REPO, issue, world } from "./github-fake.ts";
+import { runPrView } from "./run-pr.ts";
 import { DOCS_TICKET, fakeRunGh, REGISTRY, type RunIssue, runWorld } from "./worker-fake.ts";
 
 const PRICES = join(import.meta.dirname, "..", ".istack", "prices.yaml");
@@ -51,16 +52,8 @@ export async function oneOwnerWorld(...plan: Act[]) {
   /** The ticket's PR as GitHub has it: at the newest commit of the branch pushed. */
   const gh: Gh = async (args) => {
     const said = await answer(args);
-    if (!args.join(" ").startsWith("pr view")) return said;
-    const [branch = ""] = Object.keys(JSON.parse(await readFile(w.prsFile, "utf8")));
-    const headRefOid = git(w.origin, "rev-parse", branch);
-    const facts = { state: github.pr, headRefOid, body: "The page.", mergeable: "MERGEABLE" };
-    return JSON.stringify({
-      ...facts,
-      headRefName: branch,
-      baseRefName: "main",
-      title: "Its page",
-    });
+    const viewed = args.join(" ").startsWith("pr view");
+    return viewed ? runPrView(w.prsFile, w.origin, github.pr) : said;
   };
   const clock = { now: new Date(2026, 11, 21, 12) };
   const store = storeAt(file("conductor.db"));

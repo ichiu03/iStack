@@ -223,6 +223,7 @@ export const DECISIONS = [
   "conductorReassign",
   "conductorEffort",
   "conductorPlanChange",
+  "conductorTaste",
   "conductorSendBack",
   "conductorRequeue",
   "conductorDispatch",

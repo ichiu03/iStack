@@ -22,6 +22,7 @@ import {
   type Runs,
   type Settings,
   type TasteAnswer,
+  type TastePick,
   type TicketKey,
 } from "./api.ts";
 import { isAgain } from "./conductor/again.ts";
@@ -45,7 +46,7 @@ import { evidence } from "./conductor/reviews.ts";
 import { type RoutingInput, requeue, routeTickets, routingInput } from "./conductor/route.ts";
 import { openStore, Refusal, type TicketStore } from "./conductor/store.ts";
 import { syncTickets } from "./conductor/sync.ts";
-import { draftedTaste, pickTaste, type Pick as TastePick } from "./conductor/taste.ts";
+import { draftedTaste, pickTaste } from "./conductor/taste.ts";
 import { reviewAgain, reviewsState } from "./conductor/verdict.ts";
 import { ADAPTERS } from "./conductor/workers.ts";
 import type { Gh } from "./gh.ts";

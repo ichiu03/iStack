@@ -1097,7 +1097,7 @@
   color: #a3b2c2;
   opacity: 1;
 }
-[data-look="midnight"] :is(.names, .page-top, .plan) .soft:where(:disabled) {
+[data-look="midnight"] :is(.names, .page-top, .plan, .taste) .soft:where(:disabled) {
   color: #8b9aab;
   background-color: rgb(190 217 243 / 0.04);
 }
@@ -1477,18 +1477,18 @@
 }
 
 /* A plan is its agent's: it stands in a frame of its own, with what iStack says of it at the top. */
-[data-look="midnight"] .plan {
+[data-look="midnight"] :is(.plan, .taste) {
   margin-top: 2.4vh;
   padding: 14px 16px 16px;
   border-radius: 14px;
   background: #16212e;
 }
-[data-look="midnight"] .plan h3 {
+[data-look="midnight"] :is(.plan, .taste) h3 {
   font-size: clamp(18px, 2.3vh, 22px);
   font-weight: 600;
   color: var(--ink);
 }
-[data-look="midnight"] .plan-says {
+[data-look="midnight"] :is(.plan-says, .taste-says) {
   font-size: var(--small);
   color: var(--quiet);
 }
@@ -1543,4 +1543,45 @@
 [data-look="midnight"] .plan-text::placeholder {
   color: #a3b2c2;
   opacity: 1;
+}
+[data-look="midnight"] .taste {
+  overflow-wrap: anywhere;
+}
+[data-look="midnight"] .taste h4 {
+  margin: 12px 0 0;
+  font-weight: 500;
+  color: #dde7f1;
+}
+[data-look="midnight"] .taste ul {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+[data-look="midnight"] .taste li {
+  max-width: 100%;
+  margin: 0;
+}
+[data-look="midnight"] .taste li p {
+  border-radius: 12px;
+  background: #20303f;
+  padding: 9px 16px;
+}
+[data-look="midnight"] .taste-mark {
+  margin-left: 8px;
+  font-size: var(--small);
+  color: var(--quiet);
+}
+[data-look="midnight"] .taste li button {
+  min-height: 44px;
+  padding: 8px 16px;
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+}
+[data-look="midnight"] .taste-note {
+  margin-top: 8px;
 }

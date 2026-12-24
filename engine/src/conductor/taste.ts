@@ -9,6 +9,7 @@ import {
   MOST_TASTE,
   type RoutedTicket,
   type StartView,
+  type TastePick,
   type TasteView,
   type TicketKey,
   UNDO_MS,
@@ -104,15 +105,8 @@ export function tasteView(store: TicketStore, ticket: RoutedTicket): { taste?: T
   return taste.length ? { taste } : {};
 }
 
-/** The user's pick: a question of the ticket, by its run and place there, and another of its answers. */
-export interface Pick {
-  attempt: number;
-  place: number;
-  choice: number;
-}
-
 /** The question a pick is about, or a `Refusal` when there is none, or it changes nothing. */
-function pickedOne(store: TicketStore, key: TicketKey, pick: Pick): Taste {
+function pickedOne(store: TicketStore, key: TicketKey, pick: TastePick): Taste {
   const { attempt, place, choice } = pick;
   const name = `ticket ${key.repo}#${key.number}`;
   const one = tastesNow(store, key).find((q) => q.attempt === attempt && q.place === place);
@@ -131,7 +125,7 @@ function pickedOne(store: TicketStore, key: TicketKey, pick: Pick): Taste {
 export function pickTaste(
   store: TicketStore,
   key: TicketKey,
-  pick: Pick,
+  pick: TastePick,
   now: Date,
 ): { start: StartView } {
   const at = new Date(now.getTime() + UNDO_MS).toISOString();
@@ -214,7 +208,7 @@ low`;
 }
 
 /** The question a pick on merged work is about, and the ticket for it. */
-export function draftedTaste(store: TicketStore, key: TicketKey, pick: Pick) {
+export function draftedTaste(store: TicketStore, key: TicketKey, pick: TastePick) {
   const ticket = store.routedTicket(key.repo, key.number);
   const pr = lastBuilt(store, key)?.pr;
   if (!ticket || !pr) throw new Refusal(404, `no finished ticket ${key.repo}#${key.number}`);

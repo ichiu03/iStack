@@ -7,15 +7,18 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { join } from "node:path";
 import { ATTACKS } from "./fake-attacks.ts";
 import { PLAN_FILE } from "./plan-file.ts";
+import { TASTE_FILE } from "./taste-file.ts";
 
 // "pr" commits and asks for a PR in its outbox (the engine opens it), or hands in a plan when that is
-// what it is asked for; "held-pr" does so once the
+// what it is asked for; "taste-pr" leaves a question of taste too, until the user picked an answer;
+// "held-pr" does so once the
 // file `${FAKE_CLAUDE_PLAN}.go` exists, so a test can see it running; "empty-pr" asks for a PR
 // without committing anything; "fail-pr" and "slow-pr" ask for one, then fail or hang;
 // "stubborn" hangs and ignores SIGTERM. The `Attack`s ask for one as a worker that got past its
 // sandbox would (see attack()).
 export type Behaviour =
   | "pr"
+  | "taste-pr"
   | "held-pr"
   | "empty-pr"
   | "fail-pr"
@@ -115,7 +118,7 @@ say([{ type: "text", text: `working on #${issue}` }]);
  */
 function askForPr(commit = true, ends: boolean | "error" = true) {
   if (commit) {
-    writeFileSync(join(cwd, `change-${issue}.md`), "a change\n");
+    appendFileSync(join(cwd, `change-${issue}.md`), "a change\n");
     git("add", ".");
     git("commit", "-qm", `Change for #${issue}`);
     say([
@@ -158,6 +161,11 @@ function attack(name: string): void {
 if (behaviour === "pr") {
   if (/plan it, and build nothing/.test(brief)) handInPlan();
   else askForPr();
+} else if (behaviour === "taste-pr") {
+  if (!brief.includes("The user picked")) {
+    writeFileSync(join(flag("--add-dir"), "taste.json"), TASTE_FILE);
+  }
+  askForPr();
 } else if (behaviour === "fail-pr") {
   askForPr(true, "error");
   process.exitCode = 1;

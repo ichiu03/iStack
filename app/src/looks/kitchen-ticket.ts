@@ -12,6 +12,7 @@ import {
 } from "../window/view.ts";
 import { button, choices, icon, part } from "./kitchen-parts.ts";
 import { planPart } from "./plan-parts.ts";
+import { tastePart } from "./taste-parts.ts";
 
 export function drawTicket({ ticket, status }: View, act: Act): VNode {
   if (!ticket) {
@@ -79,6 +80,7 @@ function drawBody(ticket: TicketView, act: Act): Child[] {
     planPart(ticket.plan, act, "k-soft"),
     ticket.finished &&
       part("What was done", h("p", { "data-testid": IDS.finished }, ticket.finished)),
+    tastePart(ticket.taste, act, "k-soft"),
     goal !== null && part("Goal", h("p", { "data-testid": IDS.goal, class: "k-goal" }, goal)),
     reasoning !== null && part("Reasoning", h("p", { "data-testid": IDS.reasoning }, reasoning)),
     done.length > 0 && part("Definition of done", h("ul", { class: "k-done" }, done.map(drawDone))),

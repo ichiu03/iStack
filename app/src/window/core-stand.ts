@@ -13,6 +13,7 @@ import type {
 import { modelLine, plainText } from "./core-names.ts";
 import { aboutToStart, planning, planningWords } from "./core-plan.ts";
 import { idOf, proofOf, type State } from "./core-state.ts";
+import { changesTaste } from "./core-taste.ts";
 import type { ActionButton, Card, TicketAction, TicketView } from "./view.ts";
 
 type Said = Pick<Card, "line" | "tag" | "tone"> &
@@ -204,6 +205,11 @@ function startsAgain(ticket: BoardTicket, { state, why }: StartView): Said {
   return said(held ?? "Starting again", { ...on, because: says, actions: ["stop"] });
 }
 
+/** What is said as it starts, by what `aboutToStart` calls it; its plan for the rest. */
+const STARTING: Record<string, string> = {
+  ...{ Work: "Starting work…", "The change": "Starting the change…" },
+};
+
 function approved(ticket: BoardTicket, _state: State, now: number): Said {
   const { start, again } = ticket;
   if (start && again) return startsAgain(ticket, start);
@@ -218,7 +224,7 @@ function approved(ticket: BoardTicket, _state: State, now: number): Said {
     return said("Starts in a moment", { note, actions: ["undo"] });
   }
   if (start.state === "undo" || start.state === "starting")
-    return said("Starting", { note: what === "Work" ? "Starting work…" : "Starting its plan…" });
+    return said("Starting", { note: STARTING[what] ?? "Starting its plan…" });
   const tag = HELD[start.state];
   return said(tag, { tag, because: sentence(start.why ?? `${tag}.`), actions: ["undo"] });
 }
@@ -260,6 +266,8 @@ function quiet(run: BoardRun | null, now: number): string | null {
   return minutes >= QUIET ? `No word from it for ${minutes} minutes` : null;
 }
 
+const TO_PICK = "Its work is done. The same agent is changing it to the answer you picked.";
+
 function running(ticket: BoardTicket, state: State, now: number): Said {
   const { run } = ticket;
   const last = latestLine(state, run);
@@ -272,6 +280,7 @@ function running(ticket: BoardTicket, state: State, now: number): Said {
     latest,
     spent,
     ...(planning(ticket) && { tag: "Planning", because: planningWords(ticket), calm: true }),
+    ...(changesTaste(ticket) && { tag: "Your pick", because: TO_PICK, calm: true }),
     ...goesOn(ticket),
     actions: ["stop"],
     ...(stopping && { mainLabel: "Stopping…" }),

@@ -1,7 +1,7 @@
 // The window's core: it asks the engine, keeps what the user is in the middle of, and draws the
 // chosen look. Every change goes through the engine, and the board it answers next is what shows,
 // so a refused change shows the ticket as it really is. See view.ts for what a look gets.
-import type { Board, BoardTicket, Look, Voice } from "../../../engine/src/api.ts";
+import type { Board, BoardTicket, Look, TasteAnswer, Voice } from "../../../engine/src/api.ts";
 import type { IstackBridge } from "../bridge.ts";
 import { looks } from "../looks/index.ts";
 import { alfredPart } from "./alfred.ts";
@@ -37,6 +37,7 @@ import {
   whyNot,
 } from "./core-state.ts";
 import { namesPart } from "./core-tags.ts";
+import { tastePart } from "./core-taste.ts";
 import { buildView, listed, noticeOf, selectedTicket } from "./core-view.ts";
 import { render } from "./h.ts";
 import {
@@ -616,6 +617,22 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     },
   });
 
+  const taste = tastePart({
+    ...{ state, ticket: () => selectedTicket(state) },
+    ask: async (ticket, pick) => {
+      turnedTo(idOf(ticket));
+      let answer: TasteAnswer | null = null;
+      await write(ticket, "change", async () => {
+        answer = await bridge.pickTaste(ticket, pick);
+      });
+      return answer;
+    },
+    starts: (ticket) => {
+      state.last = idOf(ticket);
+    },
+    drafted: () => alfred.poll(), // his chat opens on it
+  });
+
   function resumeReviews(): Promise<void> {
     state.failed = null;
     draw();
@@ -683,6 +700,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     toggle: ({ id }) => toggle(id),
     ...names,
     ...plan,
+    ...taste,
     // What GitHub said may be longer than the line it replaces, and end out of view.
     syncNow: () => sync().then(() => reveal(`:has(> ${byTestId(IDS.sync)})`)),
     makeReport: report.make,
@@ -744,7 +762,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   /** A button may swap for another under the pointer, so a double-click must not press both. */
   function dropSecondClick(event: Event): void {
     const again = (event as MouseEvent).detail > 1;
-    const pressed = `${byTestId(IDS.action)}, ${byTestId(IDS.noticeAction)}`;
+    const pressed = [IDS.action, IDS.noticeAction, IDS.tastePick].map((id) => byTestId(id)).join();
     if (again && (event.target as Element).closest(pressed)) event.stopPropagation();
   }
 

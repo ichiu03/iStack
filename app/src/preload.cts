@@ -32,6 +32,7 @@ const bridge: IstackBridge = {
   setTicketEffort: (key, effort) => invoke("conductor:decide", "conductorEffort", key, { effort }),
   changePlan: (key, version, text) =>
     invoke("conductor:decide", "conductorPlanChange", key, { version, text }),
+  pickTaste: (key, pick) => invoke("conductor:decide", "conductorTaste", key, pick),
   sendBack: (key) => invoke("conductor:decide", "conductorSendBack", key),
   requeue: (key, undo) =>
     invoke("conductor:decide", "conductorRequeue", key, undo ? { undo: true } : {}),

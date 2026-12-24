@@ -1880,20 +1880,20 @@
 }
 
 /* A plan is its agent's: a note of its own pinned to the slip. */
-[data-look="kitchen"] .plan {
+[data-look="kitchen"] :is(.plan, .taste) {
   margin-top: 12px;
   padding: 10px 14px 14px;
   border: 2px solid #8a7a6c;
   border-radius: 4px;
   background: #fff;
 }
-[data-look="kitchen"] .plan h3 {
+[data-look="kitchen"] :is(.plan, .taste) h3 {
   font: 800 20px / 24px var(--slip);
 }
-[data-look="kitchen"] .plan-says {
+[data-look="kitchen"] :is(.plan-says, .taste-says) {
   color: #5b4d43;
 }
-[data-look="kitchen"] .plan-part h4 {
+[data-look="kitchen"] :is(.plan-part, .taste-one) h4 {
   margin: 8px 0 0;
   color: #a5230f;
   font-size: 16px;
@@ -1937,4 +1937,42 @@
 [data-look="kitchen"] .plan-text::placeholder {
   color: #6b5c50;
   opacity: 1;
+}
+[data-look="kitchen"] .taste {
+  overflow-wrap: anywhere;
+}
+[data-look="kitchen"] .taste h4 {
+  color: inherit;
+}
+[data-look="kitchen"] .taste ul {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+[data-look="kitchen"] .taste li {
+  max-width: 100%;
+  margin: 0;
+}
+[data-look="kitchen"] .taste li p {
+  border: 2px solid #5b4d43;
+  border-radius: 7px;
+  background: #f3e9d6;
+  padding: 6px 14px;
+}
+[data-look="kitchen"] .taste-mark {
+  margin-left: 8px;
+  color: #5b4d43;
+}
+[data-look="kitchen"] .taste li button {
+  padding-block: 6px;
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+}
+[data-look="kitchen"] .taste-note {
+  margin-top: 8px;
 }

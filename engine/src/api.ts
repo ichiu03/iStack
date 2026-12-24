@@ -523,6 +523,13 @@ export interface TasteView {
 /** The most questions of taste one run may leave, and the most answers to one, its own included. */
 export const MOST_TASTE = { questions: 5, options: 6 };
 
+/** The user's pick: a question of the ticket, by its run and place there, and another of its answers. */
+export interface TastePick {
+  attempt: number;
+  place: number;
+  choice: number;
+}
+
 /** What POST conductorTaste answers: the change's start, or for merged work the draft Alfred holds. */
 export type TasteAnswer = { start: StartView } | { alfred: AlfredState };
 

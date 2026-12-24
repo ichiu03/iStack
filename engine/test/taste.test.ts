@@ -7,10 +7,10 @@ import { issue } from "../../test-support/github-fake.ts";
 import { type OneOwnerWorld, oneOwnerWorld } from "../../test-support/one-owner-world.ts";
 import { TASTE, TASTE_FILE } from "../../test-support/taste-file.ts";
 import { DOCS_TICKET } from "../../test-support/worker-fake.ts";
-import { MOST_TASTE } from "../src/api.ts";
+import { MOST_TASTE, type TastePick } from "../src/api.ts";
 import { unapprove } from "../src/conductor/approval.ts";
 import { settlePr } from "../src/conductor/reviews.ts";
-import { type Pick, pickTaste, readTastes } from "../src/conductor/taste.ts";
+import { pickTaste, readTastes } from "../src/conductor/taste.ts";
 
 const CLONE = "/Users/someone/.istack/work/owner/repo/issue-7-1";
 /** What is read of these questions, as a run hands them in. */
@@ -66,7 +66,7 @@ let w: OneOwnerWorld;
 const outcomes = () => w.attempts().map(({ outcome }) => outcome);
 const taste = async () => (await w.shown()).taste;
 /** The user picks "Green" for the question the first run left, or as `over` says. */
-const pick = (over: Partial<Pick> = {}) =>
+const pick = (over: Partial<TastePick> = {}) =>
   w.read((store) =>
     pickTaste(store, KEY, { attempt: 1, place: 0, choice: 1, ...over }, w.clock.now),
   );

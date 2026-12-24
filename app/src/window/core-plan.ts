@@ -3,6 +3,7 @@
 import type { BoardTicket, PlanView, PlanWords } from "../../../engine/src/api.ts";
 import { plainText } from "./core-names.ts";
 import { idOf, type State } from "./core-state.ts";
+import { changesTaste } from "./core-taste.ts";
 import type { Handlers, PlanPart, PlanSection } from "./view.ts";
 
 /** Each part of a plan: its heading, and what is said when its agent left it out. */
@@ -77,7 +78,9 @@ export const planningWords = (ticket: BoardTicket): string | null => {
 };
 
 /** What an approved ticket's note says is about to start. */
-export function aboutToStart({ plan }: BoardTicket): { done: string; what: string } {
+export function aboutToStart(ticket: BoardTicket): { done: string; what: string } {
+  const { plan } = ticket;
+  if (changesTaste(ticket)) return { done: "Your pick is kept.", what: "The change" };
   if (plan?.step !== "plans") return { done: "Approved.", what: "Work" };
   return plan.asked
     ? { done: "Your change is kept.", what: "A new plan" }
