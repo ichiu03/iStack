@@ -25,6 +25,9 @@ levels:
       - "engine/src/conductor/pr-waits.ts"   # what waits for the user
       - "engine/src/conductor/awake.ts"      # keeps the Mac awake
       - ".claude/skills/alfred/autopilot.sh" # turns autopilot on from a call
+      - "engine/src/conductor/undo.ts"       # undoes a merge that broke main
+      - "engine/src/conductor/undo-git.ts"   # says whether an undo is exact
+      - "engine/src/conductor/main-checks.ts"     # says whether main is broken
       - "engine/src/conductor/verdict.ts"    # turns a check's verdict into the next step
       - "engine/src/conductor/risk.ts"       # judges a finished change's risk
       - "engine/src/conductor/claude-worker.ts"   # sign-in and what an agent may do

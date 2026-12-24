@@ -3,17 +3,25 @@
 // in the store, so an engine that starts again carries on. See docs/architecture.md, "Autopilot".
 import type { RoutedTicket } from "../api.ts";
 import { readReviewSettings, reviewBudget } from "../registry.ts";
+import { readAutoMerge } from "../settings.ts";
 import { turnOff } from "./autopilot.ts";
 import type { Autopilot } from "./autopilot-rows.ts";
-import { type Got, progress, type Standing, standing } from "./autopilot-work.ts";
+import { type Got, progress, type Standing, standing, type WorkFacts } from "./autopilot-work.ts";
 import { Awake } from "./awake.ts";
 import { catchUp } from "./catch-up.ts";
 import { dayStart, startLimits } from "./dispatch.ts";
 import { mostCost } from "./group.ts";
-import { autoMergeSetting } from "./merges.ts";
+import { reviewsHold } from "./merges.ts";
 import type { Runner } from "./run.ts";
 import { openStore, type TicketStore } from "./store.ts";
+import { mainHolds, mainStands } from "./undo-words.ts";
 import { watch } from "./watch.ts";
+
+/** Whether the default branch holds every merge, and whose it is to end that; null while it doesn't. */
+function mainFor(store: TicketStore, repo: string, now: Date, undoes: boolean): WorkFacts["main"] {
+  if (mainHolds(store, repo, now) === null) return null;
+  return mainStands(store, repo, now, undoes)?.yours ? "theirs" : "outside";
+}
 
 export interface AutopilotDeps {
   /** Its store, registry, settings, gh and clock are the watch's too. */
@@ -150,17 +158,19 @@ export class AutopilotWatch {
   /** What is still going on of the tickets it covers; none once it is over. */
   async #left(store: TicketStore, on: Autopilot): Promise<Standing[]> {
     const { repo, runner } = this.#deps;
-    const [limits, cloud, setting, review] = await Promise.all([
+    const [limits, cloud, setting, held, review] = await Promise.all([
       startLimits(runner.deps),
       runner.cloudRoom(),
-      autoMergeSetting(store, repo, runner.deps),
+      readAutoMerge(runner.deps.settingsFile),
+      reviewsHold(store, repo, runner.deps.registryFile),
       readReviewSettings(runner.deps.registryFile),
     ]);
     const now = runner.now();
     const facts = {
-      ...{ limits, cloud, now, reviews: setting.held === null },
+      ...{ limits, cloud, now, reviews: held === null },
+      main: mainFor(store, repo, now, setting === "on"),
       reviewUsd: (one: RoutedTicket) => mostCost(store, one, reviewBudget(review, one.size)),
-      merges: on.merges || setting.auto_merge === "on",
+      merges: on.merges || setting === "on",
     };
     const step = this.#step(on.id, now);
     const all = store.coveredBy(on.id).flatMap((one): Standing[] => {

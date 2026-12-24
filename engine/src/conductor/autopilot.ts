@@ -179,7 +179,9 @@ function over({ state }: RoutedTicket, ended: boolean): string | null {
   if (state === "merged") return "Merged";
   if (state === "needs_user") return "It came back to you";
   if (ended && state === "awaiting_approval") return "It needs your yes again";
-  return ended ? "Not covered any more: it changed, or your yes to it did" : null;
+  return ended
+    ? "Not covered any more: it changed, your yes to it did, or its merge was undone"
+    : null;
 }
 
 const MERGES_OFF = "You turned merging by itself off, so autopilot merges nothing.";

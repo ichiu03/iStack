@@ -12,7 +12,7 @@ const ENDS = (row: "NEW" | "OLD") =>
 /**
  * Made when missing as a store is opened, as `yeses` is (again-rows.ts): an engine without them opens the
  * store. Autopilot covers the yes a ticket had to the text it had, so whatever drops that yes, takes it
- * back, needs or says a new one or changes the ticket ends it for good; as triggers, so that no code path, nor an
+ * back, needs or says a new one, changes the ticket or undoes its merge ends it for good; as triggers, so that no code path, nor an
  * older engine on the same store, can leave that out.
  */
 export const AUTOPILOT_TABLES = `CREATE TABLE IF NOT EXISTS autopilots (
@@ -48,6 +48,8 @@ export const AUTOPILOT_TABLES = `CREATE TABLE IF NOT EXISTS autopilots (
     WHEN json_array(OLD.title, OLD.type, OLD.risk, OLD.size, OLD.complexity, OLD.github)
       <> json_array(NEW.title, NEW.type, NEW.risk, NEW.size, NEW.complexity, NEW.github)
     ${ENDS("NEW")};
+  CREATE TRIGGER IF NOT EXISTS merge_undone AFTER UPDATE OF state ON tickets
+    WHEN OLD.state = 'merged' AND NEW.state <> 'merged' ${ENDS("NEW")};
   CREATE TRIGGER IF NOT EXISTS body_changed AFTER UPDATE OF hash ON bodies
     WHEN OLD.hash <> NEW.hash ${ENDS("NEW")}`;
 

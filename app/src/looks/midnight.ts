@@ -22,19 +22,27 @@ import { ticketPage } from "./midnight-ticket.ts";
 import { repoName } from "./repo-name.ts";
 import { openReport } from "./report-parts.ts";
 
-/** One line of the list and its notch on the rim; the light finds the notch that is `lit`. */
-const row = (key: string, lit: boolean, inside: VNode): VNode =>
+/** What a row of the list is, beside a row. */
+interface Row {
+  /** The light points at its notch. */
+  lit: boolean;
+  /** It stays in sight under its heading until the list is scrolled to it. */
+  kept?: boolean;
+}
+
+/** One line of the list and its notch on the rim. */
+const row = (key: string, { lit, kept }: Row, inside: VNode): VNode =>
   h(
     "li",
-    { key, class: lit ? "row lit" : "row" },
+    { key, class: `row${lit ? " lit" : ""}${kept ? " kept" : ""}` },
     inside,
     h("span", { class: "notch", "aria-hidden": "true" }),
   );
 
-const card = (one: Card, lit: boolean, act: Act): VNode =>
+const card = (one: Card, is: Row, act: Act): VNode =>
   row(
     one.id,
-    lit,
+    is,
     button(
       IDS.card,
       `card ${one.tone}`,
@@ -65,7 +73,7 @@ const resultsRow = (view: View, act: Act): VNode => {
   const span = from && `${from.id === "all" ? "" : "last "}${from.label.toLowerCase()}`;
   return row(
     "results",
-    open,
+    { lit: open },
     button(
       IDS.openResults,
       "card",
@@ -75,6 +83,12 @@ const resultsRow = (view: View, act: Act): VNode => {
     ),
   );
 };
+
+/** Whether a group keeps its first ticket in sight: each part below the first does, finished work once. */
+const keeps = ({ category }: Group, { groups }: View): boolean =>
+  category === "working" ||
+  category === "ready" ||
+  (category === "shipped" && !groups.some((one) => one.category === "ready" && one.cards.length));
 
 const group = (one: Group, view: View, act: Act): VNode =>
   groupBox(
@@ -98,7 +112,10 @@ const group = (one: Group, view: View, act: Act): VNode =>
       "ul",
       null,
       one.category === "shipped" && resultsRow(view, act),
-      one.cards.map((each) => card(each, each.selected && view.panel !== "results", act)),
+      one.cards.map((each, i) => {
+        const lit = each.selected && view.panel !== "results";
+        return card(each, { lit, kept: i === 0 && keeps(one, view) }, act);
+      }),
     ),
   );
 

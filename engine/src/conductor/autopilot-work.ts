@@ -23,6 +23,8 @@ export interface WorkFacts {
   reviews: boolean;
   /** The most dollars the ticket's next review may cost. */
   reviewUsd(ticket: RoutedTicket): number;
+  /** The default branch fails its checks, so nothing merges: until iStack has undone that, or the user has. */
+  main: "outside" | "theirs" | null;
   /** iStack may merge covered pull requests. */
   merges: boolean;
   now: Date;
@@ -73,12 +75,13 @@ function merging(
   store: TicketStore,
   ticket: RoutedTicket,
   head: string,
-  { merges }: WorkFacts,
+  { merges, main }: WorkFacts,
 ): Standing {
   const pr = prOf(store, ticket);
   const row = pr === null ? undefined : store.merge(ticket.repo, pr);
   if (row?.state === "merging") return "outside";
   if (!merges) return "theirs";
+  if (main) return main;
   const why = (row?.head === head && row.why) || "";
   if (why === MISSED || YOURS.test(why)) return "theirs";
   // The one it waits for may have merged since that was written, minutes ago.

@@ -114,6 +114,8 @@ export type TicketAction =
   | "change"
   | "reviewAgain"
   | "openPr"
+  /** Opens the other pull request that is to be closed or merged before its own. */
+  | "openFirst"
   /** Opens the list of the repository's runs on GitHub. */
   | "openRuns"
   /** Opens its pull request's own version on sample data, and closes it. */
@@ -645,7 +647,7 @@ export interface ReportProof {
 }
 
 export interface ReportButton {
-  id: "ticket" | "pr" | "issue" | "resume";
+  id: "ticket" | "pr" | "issue" | "resume" | "first";
   /** Says which ticket or pull request, as it is read without its entry. */
   label: string;
   intent: Intent;

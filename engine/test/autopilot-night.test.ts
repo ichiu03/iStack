@@ -361,6 +361,34 @@ describe("a night of pull requests", { timeout: 60_000 }, () => {
     },
   );
 
+  it.each(["on", "off"] as const)(
+    "merges nothing while main is broken, and waits only when iStack undoes that: merging by itself %s",
+    async (setting) => {
+      await reviewed();
+      const broke = { repo: FAKE_REPO, pr: 90, number: TICKET };
+      m.w.inStore((store) => {
+        store.watchMerge(broke, m.now());
+        const row = store.mainWatch(FAKE_REPO, 90);
+        if (row) store.putWatch({ ...row, state: "broke", red: true });
+      });
+      await m.set(setting);
+      await goToBed();
+      await look();
+      expect([m.asked(), m.state()]).toEqual([[], "in_review"]);
+      const { on, held } = await m.view();
+      expect(on !== null).toBe(setting === "on");
+      expect(held).toContain(setting === "on" ? "iStack is preparing its undo" : "so turn that on");
+    },
+  );
+
+  it("leaves the user what a merge's own last look finds isn't proven", async () => {
+    await reviewed();
+    m.w.github.pr.body = PR_BODY.replace(/^- C1 .*/m, "- C1 `engine/test/none.test.ts` covers it.");
+    await goToBed();
+    await m.merges.poll();
+    expect([m.state(), m.asked()]).toEqual(["needs_user", []]);
+  });
+
   it("leaves the user what passed its review and isn't all proven", async () => {
     m = await prWorld();
     m.w.github.pr.body = PR_BODY.replace(/^- C1 .*/m, "- C1 `engine/test/none.test.ts` covers it.");

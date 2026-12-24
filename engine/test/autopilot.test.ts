@@ -103,6 +103,20 @@ describe("what autopilot covers", FLOW, () => {
     expect(covered()).toEqual([8]);
   });
 
+  it("is over once the ticket's merge was undone", async () => {
+    await w.start(7);
+    await w.turnOn();
+    await w.end(7);
+    w.inStore((store) => {
+      store.watchMerge({ ...key(7), pr: 107 }, w.clock.now); // so that its yes is kept
+      store.setState(FAKE_REPO, 7, "merged", w.clock.now);
+    });
+    expect(covered()).toEqual([7]);
+    w.inStore((store) => store.setState(FAKE_REPO, 7, "approved", w.clock.now));
+    expect(covered()).toEqual([]);
+    expect(w.inStore((store) => store.yes(FAKE_REPO, 7))).toBeDefined();
+  });
+
   it("is no ticket whose text changed since the user approved it", async () => {
     await w.start(7);
     await w.approve(8);
@@ -255,7 +269,7 @@ describe("what autopilot covers", FLOW, () => {
     const made = db
       .prepare("SELECT name FROM sqlite_schema WHERE type = 'trigger' AND sql LIKE '%autopilot%'")
       .all() as { name: string }[];
-    expect(made).toHaveLength(6);
+    expect(made).toHaveLength(7);
     db.exec(made.map(({ name }) => `DROP TRIGGER ${name};`).join(""));
     db.exec("DROP TABLE autopilot_tickets; DROP TABLE autopilots");
     db.close();
