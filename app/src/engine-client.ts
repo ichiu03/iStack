@@ -21,6 +21,7 @@ import {
   type ReviewsState,
   ROUTES,
   type RoutedTicket,
+  type RunDecisions,
   type Settings,
   type TicketKey,
   type TryState,
@@ -214,6 +215,9 @@ export const answerCall = (url: string, answer: CallAnswer) =>
   call<CallsView>(url, ROUTES.callAnswer, answer, "POST");
 
 export const getBoard = (url: string) => call<Board>(url, ROUTES.conductorBoard);
+
+export const getDecisions = (url: string, { number }: TicketKey) =>
+  call<RunDecisions[]>(url, `${ROUTES.conductorDecisions}?number=${encodeURIComponent(number)}`);
 
 export const resumeReviews = (url: string) =>
   call<ReviewsState>(url, ROUTES.conductorResumeReviews, {}, "POST");
