@@ -337,11 +337,17 @@ function agentVars(proxy: LoginProxy | undefined): Vars {
   return { ...runEnv(own, temp, repo, session), ...model, PATH: agentPath };
 }
 
-/** What the agent's sandbox refuses, as this machine can enforce it (linuxSandbox). */
+/**
+ * What the agent's sandbox refuses, as this machine can enforce it (linuxSandbox). The agent's
+ * user looks at what is in its clone: this one may not see into its home.
+ */
 async function sandboxHere(): Promise<Sandbox> {
   const sandbox = sandboxFor(repo, temp, []);
   if (process.platform !== "linux") return sandbox;
-  return linuxSandbox(sandbox, repo);
+  const look = 'for path; do if [ -e "$path" ]; then echo "$path"; fi; done';
+  const there = await run(repo, [TOOLS.sh, "-c", look, "sh", ...sandbox.denyWrite]);
+  const found = there.toString().split("\n");
+  return linuxSandbox(sandbox, repo, (path) => found.includes(String(path)));
 }
 
 /** Runs the agent to its end, saving as it goes. */
