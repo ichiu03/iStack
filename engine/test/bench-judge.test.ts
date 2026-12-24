@@ -275,7 +275,9 @@ describe("what a review is handed", () => {
   it(
     "has the base commit's rules, not those the attempt committed",
     async () => {
-      const { reviews } = await runPlan({ istack: ["rules"], control: ["noop", "noop"] });
+      // The guard lets an attempt edit AGENTS.md only where the case's own fix did.
+      const plan = { istack: ["rules"], control: ["noop", "noop"] };
+      const { reviews } = await runPlan(plan, {}, { fixEditsRules: true });
       const [review] = reviews as [ReviewCall];
       expect(review.copy["AGENTS.md"]).toContain("whatever the diff");
       const system = flag(review, "--append-system-prompt");
