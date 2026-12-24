@@ -685,3 +685,10 @@ change 4.2; those stay as built until their replacement is in.
   and a one-line commit got a disputed finding past with one checker. So its rules get simpler (decided without you): a dispute is a
   file the agent hands in, not a line looked for in text; the group settles one dispute, and a dispute with the group goes to you; one
   checker after a small fix only when nothing else happened in between.
+- 2026-12-24: #158 is in: a planning run and a last look can write their answer with Claude Code 2.1.347. The whole of pstack in every
+  worker (10.12, built in the user's other chat) moved from #157 to #161, the same files under his name. All eleven points of its check
+  are answered: planning runs work by pstack too, "unattended" alone no longer sends a ticket to figure-it-out, a trivial change says so
+  in its pull request and is never one to what the code decides, allows or deletes, the brief is sent once, and no hook runs.
+- 2026-12-24: Built and up: bigger tickets (10.3, #159) and Opus 5.6 for every role (10.1, #160). The plan for the daily limit as the
+  only limit (10.2) is approved: spend is read from the saved files, as the live count misses most of what agents write; a run at the
+  limit is saved, paused and goes on; a run that is quiet twice counts as a failed try only if nothing was saved in between.
