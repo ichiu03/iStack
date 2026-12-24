@@ -2,7 +2,7 @@
 // real Runner, git and Claude Code adapter, with a pretend `claude` (test-support/cant-do-world.ts). So
 // a new way to end, or a new line in the run's log, shows here.
 import { existsSync } from "node:fs";
-import { readFile, rm } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type CantDoWorld,
@@ -20,6 +20,19 @@ beforeEach(async () => {
   x = await cantDoWorld();
 });
 afterEach(() => x.close());
+
+/** The ticket changes on GitHub while its run goes on, so that its next try needs a new yes. */
+async function changes() {
+  x.github.issue.title = "Something else";
+  await x.sync();
+}
+/** A run of that script whose ticket changes before it gets going. */
+async function runChanged(script: string) {
+  await x.start(`until [ -e "$here/changed" ]; do sleep 0.05; done\n${script}`);
+  await changes();
+  await writeFile(x.file("changed"), "");
+  await x.runner.idle();
+}
 
 /** What the report says of the ticket, which waits for the user after each of these. */
 async function waits() {
@@ -83,8 +96,11 @@ describe("a run cut short", () => {
       "It was cut short: nothing was wrong with the work itself.",
     ],
   ])("%s, with work to show, can go on from it", async (_, script, pick, why) => {
-    await x.run(`${WORK}${script}`);
+    await runChanged(`${WORK}${script}`);
     expect(await waits()).toMatchObject({
+      why: expect.stringMatching(
+        / It didn't go on by itself: the ticket or its labels changed since you said yes\.$/,
+      ),
       what: "Its last try ended before it was finished, so it needs your yes to go on.",
       recommended: { pick, why: `${why} ${GOES_ON}` },
     });
@@ -93,6 +109,7 @@ describe("a run cut short", () => {
   it("by its time budget with nothing to show is to be made smaller", async () => {
     await x.start(HANGS);
     await vi.waitFor(() => expect(existsSync(x.file("hanging"))).toBe(true), 20_000);
+    await changes();
     x.timing.minuteMs = 0.001;
     await x.runner.idle();
     await rm(x.file("hanging"));
@@ -119,13 +136,13 @@ describe("an agent's last words", () => {
       /^couldn't save all its work: /m,
     ],
   ])("hold none of what the engine wrote when it %s", async (_, script, line) => {
-    await x.run(`${script}${says({ result: FINAL })}`);
+    await runChanged(`${script}${says({ result: FINAL })}`);
     expect(await log()).toMatch(line);
     expect((await waits())?.said).toBe(FINAL);
   });
 
   it("are none when it said nothing, whatever the engine wrote", async () => {
-    await x.run(`${WORK}${says({ result: "" })}`);
+    await runChanged(`${WORK}${says({ result: "" })}`);
     expect((await waits())?.said).toBeNull();
   });
 });

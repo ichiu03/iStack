@@ -18,14 +18,16 @@ import { fixesAsked } from "./verdict.ts";
 import type { Saved } from "./worker.ts";
 
 const ERROR = "It ended with an error";
+const SECRET = "What it wrote holds something that looks like a password or a key";
 
 /**
  * What ended a run, as far as what helps next goes: the user; something that cut it short and says
  * nothing of the work; the Claude plan's limit, or no login; its own time or dollar budget; the agent
- * itself, with nothing to show (`silent`) or for what is wrong with the ticket (`problem`); or else its
- * own failure.
+ * itself, with nothing to show (`silent`) or for what is wrong with the ticket (`problem`); what looks
+ * like a secret in a PR that is on GitHub already; or else its own failure.
  */
-export type Cause = "user" | "cut" | "limit" | "login" | "budget" | "silent" | "problem" | "own";
+export type Cause =
+  ("user" | "cut" | "limit" | "login" | "budget" | "silent" | "problem") | ("secret" | "own");
 
 /**
  * What the reasons the engine writes mean (run.ts, `judge`), first match wins. What a run was denied
@@ -51,11 +53,8 @@ const MEANS: [RegExp, string, Cause][] = [
     "Its pull request is open, but iStack couldn't check it for passwords and keys",
     "own",
   ],
-  [
-    /^(?:couldn't (?:open its|push to) PR|its PR #\d+ ).*what looks like a secret/s,
-    "What it wrote holds something that looks like a password or a key",
-    "own",
-  ],
+  [/^its PR #\d+ .*what looks like a secret/s, SECRET, "secret"],
+  [/^couldn't (?:open its|push to) PR.*what looks like a secret/s, SECRET, "own"],
   [
     /^couldn't (?:open its|push to) PR.*?: it asked for a PR but committed nothing/,
     "It ended without handing in any work",

@@ -1637,13 +1637,16 @@ ticket runs on the Mac.
   and the rest write them: a new reason there needs a rule here, or it gets no pick.
 - After a run with no PR the pick goes by what ended it (`causeOf` in `last-try.ts`, beside the words for
   each reason) and by what is saved of its work, never by the outcome alone: a plan limit waits for its
-  reset, a crash is just tried again, a budget stop with nothing saved is to be made smaller, and a
-  ticket its agent says can't be done is to be answered on the ticket. A reason not known there still
+  reset, a crash is just tried again, a budget stop with nothing saved is to be made smaller, a
+  secret on its PR is to be seen to first, and a ticket its agent says can't be done is to be answered on
+  the ticket. Its `why` also says why no next try started by itself (`yes_again`). A reason not known there still
   gets a pick: a failure of its own when the engine calls it `failed`, else something that cut it short.
 - Each ticket is in one list, once (`place`): shipped; else what waits; else `ready` (it passed, and
   iStack merges it next, or by itself once a clash, GitHub still working it out or a refused merge is over); else its last setback since, a failed run (`stuck`) or a `fix` verdict
   (`sent_back`), with where it is now; else `working`. So a ticket that failed and waits for another
-  yes is only in `waiting`, and one that failed twice is one entry.
+  yes is only in `waiting`, one whose next try or last look starts by itself is only in `stuck` or
+  `sent_back`, which says so, and one that failed twice is one entry.
+- What a last look found is the agent's words too, so it is in `said`, never in `why`.
 - An agent's own reason (`said`) is the first sentences of its final message in the run's log, which
   `SAID_ALL` closes there, so no line the engine writes later is taken for the agent's; or what it said is
   wrong with its ticket. Paths are hidden before either is cut short. The

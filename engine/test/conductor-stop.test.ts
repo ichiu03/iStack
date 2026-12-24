@@ -211,15 +211,19 @@ describe("a ticket whose last run failed", () => {
     await start(7);
     await w.end(7, reason);
     const { again, last_try, state } = await w.shown(7);
+    const { body } = await w.post(ROUTES.catchUp);
+    // Told once: where it waits, or else as what went wrong while iStack goes on.
     if (/^its PR #107 holds/.test(reason)) {
       expect([state, last_try?.why]).toEqual(["awaiting_approval", why]); // the user's to put right
+      const said = `${why} It didn't go on by itself: ${(await w.shown(7)).yes_again}.`;
+      expect(sevens(body)).toMatchObject([{ number: 7, for: "yes", again: true, why: said }]);
+      expect(body.report.stuck).toEqual([]);
     } else {
       expect(state).toBe("approved");
       expect(again).toEqual({ try: 2, most: 2, why, same: null });
+      expect(sevens(body)).toEqual([]);
+      expect(body.report.stuck).toMatchObject([{ number: 7, why: `Opus 5.5: ${why}` }]);
     }
-    const { body } = await w.post(ROUTES.catchUp);
-    expect(sevens(body)).toMatchObject([{ number: 7, for: "yes", again: true, why }]);
-    expect(body.report.stuck).toEqual([]); // told once, where it waits
   });
 
   it("says so, and none of the run's own words, when no agent can take it again", async () => {
@@ -366,7 +370,9 @@ describe("a ticket whose last run failed", () => {
     await failAsChanged();
     const { body } = await w.post(ROUTES.catchUp);
     const waits = body.report.waiting.find((one: { number: number }) => one.number === 7);
-    expect(waits).toMatchObject({ for: "yes", again: true, why: "It ended with an error." });
+    const why =
+      "It ended with an error. It didn't go on by itself: the ticket or its labels changed since you said yes.";
+    expect(waits).toMatchObject({ for: "yes", again: true, why });
   });
 
   it("is one that waits for its first yes before that, and says nothing of a run", async () => {
