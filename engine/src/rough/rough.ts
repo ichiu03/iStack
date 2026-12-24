@@ -64,6 +64,8 @@ export class Rough extends ByItself {
   readonly #callFile: CallFile;
   /** When it last looked, to see that this Mac slept. */
   #looked = 0;
+  /** What calls about other repos asked for, by those repos: it waits until iStack is on that one. */
+  #elsewhere: string[] = [];
 
   constructor(deps: RoughDeps) {
     super(deps);
@@ -75,13 +77,15 @@ export class Rough extends ByItself {
 
   #put = (store: TicketStore, row: Row) => store.putRough(row, this.now().toISOString());
 
-  /** One look: whether the Mac slept, what was asked, what an engine that died left, and the next one. */
+  /** One look: whether the Mac slept, what an engine that died left, what was asked, and the next one. */
   protected async round(): Promise<void> {
     this.#noteSleep();
+    await this.#recover(); // first: what is asked of one an engine died at is then said of what it is now
+    this.#elsewhere = [];
     await takeAsked(askedFolder(this.#deps.settingsFile), (one) => this.#take(one));
-    await this.#recover();
+    this.#endStopped();
     await this.#next();
-    await this.#callFile.write(forCall(this.#lately()));
+    await this.#callFile.write(forCall(this.#deps.repo, this.#lately(), this.#leftNote()));
   }
 
   /** Marks what is under way when no look came for a while: this Mac slept, and what he did may break. */
@@ -114,7 +118,34 @@ export class Rough extends ByItself {
     this.transact((store) => store.addRough(row, row.at));
   }
 
-  #take(one: Asked): void {
+  /**
+   * Whether an ask is for the repo this engine is on, by what is there of that name or, when that is
+   * nothing yet, by the copy the call was in. One that couldn't be read says it to whoever finds it.
+   */
+  #isOurs({ id, repos, does }: Asked): boolean {
+    const row = inStore(this.#deps.storeFile, (store) => store.rough(id));
+    if (row) return row.repo === this.#deps.repo;
+    const ours = this.#deps.repo.toLowerCase();
+    if (repos.some((one) => one.toLowerCase() === ours) || !repos.length) return true;
+    if (does === "make") this.#elsewhere.push(repos[0] as string);
+    return false;
+  }
+
+  /** Why what a call asked for isn't here, a sentence; null when there is no such. */
+  #leftNote(): string | null {
+    const repos = [...new Set(this.#elsewhere)].join(", ");
+    if (!repos) return null;
+    return `What a call asked for waits until iStack is on its repo: it is for ${repos}, and iStack is on ${this.#deps.repo}.`;
+  }
+
+  /** Does what a call asked; false when it isn't this engine's to do, and is to stay. */
+  #take(one: Asked): boolean {
+    if (!this.#isOurs(one)) return false;
+    this.#took(one);
+    return true;
+  }
+
+  #took(one: Asked): void {
     const at = this.now().toISOString();
     const { id } = one;
     if (one.does === "make") {
@@ -145,6 +176,7 @@ export class Rough extends ByItself {
 
   look(): RoughView {
     return {
+      ...{ repo: this.#deps.repo, left: this.#leftNote() },
       rough: this.#lately()
         .filter(({ seen }) => !seen)
         .map((row): RoughWork => {
@@ -161,11 +193,17 @@ export class Rough extends ByItself {
     const all = inStore(this.#deps.storeFile, (store) => store.roughs(this.#deps.repo));
     for await (const left of leftBehind(all, this.running, await this.#deps.owner())) {
       await removeTemp(claudeTemp(left.work as string));
-      this.#settle(left, (now, store) => {
-        store.endAlfredRuns(spendOf(now), this.now().toISOString());
-        return this.#cut(now, CLOSED);
-      });
+      this.transact((store) => store.endAlfredRuns(spendOf(left), this.now().toISOString()));
+      this.#settle(left, (now) => this.#cut(now, CLOSED));
     }
+  }
+
+  /** Ends the work this engine is at on one that was stopped where it couldn't be reached from. */
+  #endStopped(): void {
+    if (!this.running.size) return;
+    const all = inStore(this.#deps.storeFile, (store) => store.roughs(this.#deps.repo));
+    for (const { state, work } of all)
+      if (state === "stopped") this.running.get(work ?? "")?.abort.abort();
   }
 
   /** What one cut off becomes: made again by itself the first time, as it can't be gone on with. */
@@ -226,11 +264,13 @@ export class Rough extends ByItself {
     return false;
   }
 
-  /** Ends a piece of work as `how` says, unless it has moved on without it (stopped by the user). */
+  /** Ends a piece of work as `how` says, unless it has moved on without it or the user stopped it. */
   #settle(was: Row, how: End): void {
     this.transact((store) => {
       const now = store.rough(was.id);
-      if (now?.work === was.work) this.#put(store, { ...now, ...ENDED, ...how(now, store) });
+      if (now?.work !== was.work) return;
+      const change = now.state === "stopped" ? {} : how(now, store);
+      this.#put(store, { ...now, ...ENDED, ...change });
     });
   }
 
@@ -315,8 +355,9 @@ const NONE = "there is no such rough version";
 /** What each thing the user says makes of a row; null when it means nothing any more. */
 const CHANGES: Record<RoughSays, (now: Row) => Partial<Row> | null> = {
   seen: (now) => (isOver(now) ? { seen: true } : null),
-  // One that is done stays, as a ticket may name it.
-  stop: (now) => (now.state === "done" ? { seen: true } : { state: "stopped", ...ENDED }),
+  // One that is done stays, as a ticket may name it. One being made keeps what says who is at it until
+  // that has ended, so whichever engine it is, or the next one, can end it.
+  stop: ({ state }) => (state === "done" ? { seen: true } : { state: "stopped" }),
   again: ({ state }) =>
     state === "failed"
       ? { state: "waiting", note: null, later: null, ended: null, seen: false, cuts: 0, misses: 0 }

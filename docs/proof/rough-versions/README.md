@@ -28,7 +28,8 @@ sandbox, on Linux, with a script in the place of the model: no login and no spen
 | Claude's login in a script's environment | not there |
 
 The page itself is tried in `e2e/rough.spec.ts`: images, styles, scripts, frames, forms, `fetch`, a beacon, a
-socket, a new window and going elsewhere, against a server that counts. None arrived.
+socket, a new window, another app's address, and going elsewhere by a script or a meta refresh, against a
+server that counts. None arrived.
 
 ## Not proven here
 - A real call. Nothing in this depends on the call's session: `rough.sh` leaves a file and ends, and the

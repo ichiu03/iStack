@@ -2565,7 +2565,11 @@ When words can't settle a question, Alfred has a rough version made (a page to l
 measured (`Rough`, `engine/src/rough/rough.ts`). It runs in the engine and never in a call's session, so a
 call that ends changes nothing.
 - **Asking.** On a call `rough.sh` leaves one small file in `~/.istack/rough-asked/` and is done; the engine
-  takes it at its next look, a second apart, or when iStack is next opened. In the window Alfred asks beside
+  takes it at its next look, a second apart, or when iStack is next opened. The file says which repos the
+  call's copy is of, by its remotes. One for another repo than iStack is on stays, and the script, the window
+  and `rough.md` say so until iStack is on that one. The script refuses what is too long to keep whole
+  (20,000 characters), and more than 20 waiting. The engine reads and removes only plain files there, and
+  nothing when the folder is a link. In the window Alfred asks beside
   his question (`rough` in his answer). Either way it is a row in `rough_work`, made one at a time.
 - **Making.** One run of claude in a scratch folder, on pstack's own prototype playbook, whole, with what
   differs here said first. It has a worker's sandbox with no network host at all, no web tools, no login but
@@ -2573,6 +2577,10 @@ call that ends changes nothing.
   the sandbox off nothing is made. The user's words reach it on stdin and are kept in no file it leaves.
 - **Money and time.** `ROUGH_LIMITS` is 15 minutes and $3 each time he is set to one; each is an
   `alfred_runs` row, so it counts toward the daily limit, and waits when that is reached.
+- **Nothing left running.** Each of claude's commands is in a process group of its own, so at any end
+  `toItsEnd` (`conductor/claude-adapter.ts`, shared with the review's check) ends all it started and what is
+  still at work in its folders. A stop keeps the row's pid and folders until that is done: the engine that is
+  at it does it, or the next one when that has died, before it takes any new ask.
 - **Never lost.** What iStack's closing, its death or this Mac's sleep cut off is made again from the start
   by itself, once; the second time it is `failed`, with why, for the user to try again or let go. A sleep is
   seen by the clock having gone on a minute between two looks. A failure that cost nothing is tried again

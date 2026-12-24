@@ -2,6 +2,8 @@
 // (problems/) and rough versions (rough/). Each piece has a row with the engine at it, its process and
 // its private temp folder, so the next engine can end what this one left.
 import { mkdir } from "node:fs/promises";
+import { sweep } from "../conductor/claude-adapter.ts";
+import { claudeTemp } from "../conductor/claude-worker.ts";
 import { moneyLimit, moneyWords, type Owner, startLimits } from "../conductor/dispatch.ts";
 import { stopLeft } from "../conductor/reviews.ts";
 import { ownerRuns, processStart } from "../conductor/run.ts";
@@ -42,7 +44,11 @@ export async function* leftBehind<T extends OwnWork>(
     const mine = left.owner_pid === me.pid && left.owner_started === me.started;
     if (!mine && (await ownerRuns(left))) continue;
     await stopLeft(left);
-    if (left.dir) await clearFolder(left.dir).catch(log);
+    if (left.dir) {
+      // What claude started may have outlived it, in a group of its own.
+      await sweep([left.dir, claudeTemp(left.work as string)]).catch(log);
+      await clearFolder(left.dir).catch(log);
+    }
     yield left;
   }
 }

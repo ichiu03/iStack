@@ -10,7 +10,7 @@ import { ADAPTERS } from "../engine/src/conductor/workers.ts";
 import { Rough, type RoughDeps } from "../engine/src/rough/rough.ts";
 import { REPO } from "./alfred-world.ts";
 import { problemsWorld } from "./problems-world.ts";
-import { roughClaude, type Turn } from "./rough-claude.ts";
+import { callCopy, roughClaude, type Turn } from "./rough-claude.ts";
 import { REGISTRY } from "./worker-fake.ts";
 
 const SKILL = resolve(import.meta.dirname, "../.claude/skills/alfred");
@@ -37,11 +37,13 @@ export async function roughWorld(turns: Turn[] = [{}], deps: Partial<RoughDeps> 
   };
   const rough = engine();
   await mkdir(file("drafts"), { recursive: true });
-  /** Runs one of the skill's scripts as a call does, with iStack closed. */
+  const call = { copy: await callCopy(file("copy"), REPO), port: "1" };
+  /** Runs one of the skill's scripts as a call does, in `call.copy`; with iStack closed at port 1. */
   const script = (name: string, args: string[], stdin = "") =>
     new Promise<{ code: number; said: string }>((done) => {
-      const env = { ...w.env, ISTACK_SETTINGS: file("settings"), ISTACK_ENGINE_PORT: "1" };
-      const child = execFile(join(SKILL, name), args, { env }, (error, out, err) =>
+      const env = { ...w.env, ISTACK_SETTINGS: file("settings"), ISTACK_ENGINE_PORT: call.port };
+      const how = { env, cwd: call.copy };
+      const child = execFile(join(SKILL, name), args, how, (error, out, err) =>
         done({ code: error ? Number(error.code) : 0, said: `${out}${err}`.trim() }),
       );
       child.stdin?.end(stdin);
@@ -60,7 +62,7 @@ export async function roughWorld(turns: Turn[] = [{}], deps: Partial<RoughDeps> 
     return one.look().rough;
   };
   return {
-    ...{ ...x, claude, engine, rough, script, say, ask, look },
+    ...{ ...x, claude, engine, rough, call, script, say, ask, look },
     row: (id: string) => store((s) => s.rough(id)),
     /** Has the clock go on. */
     later: (ms: number) => {

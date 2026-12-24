@@ -8,6 +8,7 @@ import type { payFrom } from "../alfred/by-itself.ts";
 import type { FilingRun } from "../alfred/filing.ts";
 import { inert, namesPath } from "../alfred/mistakes.ts";
 import { orSay, Shown } from "../alfred/words.ts";
+import { toItsEnd } from "../conductor/claude-adapter.ts";
 import {
   claudeTemp,
   DENIED,
@@ -99,12 +100,15 @@ export async function make(rough: Rough, deps: MakeDeps, run: FilingRun): Promis
   try {
     const rules = await system(rough.kind);
     const set = settings(desk, tmp, clone, deps.engineFiles);
+    const whole = { signal, started, dirs: [dir, claudeTemp(session)] };
     const raw = await deps.paid(async (usd) => {
-      const out = await runGroup({
-        ...{ command: deps.command ?? "claude", args: argsFor(clone, session, usd, set, rules) },
-        ...{ cwd: desk, env: runEnv(env, tmp, desk, session), stdin: brief(rough, clone) },
-        ...{ signal, started },
-      });
+      const out = await toItsEnd(whole, (how) =>
+        runGroup({
+          ...{ command: deps.command ?? "claude", args: argsFor(clone, session, usd, set, rules) },
+          ...{ cwd: desk, env: runEnv(env, tmp, desk, session), stdin: brief(rough, clone) },
+          ...how,
+        }),
+      );
       return readClaudeResult(out, ALFRED_MODEL);
     });
     const files = await filesIn(desk);

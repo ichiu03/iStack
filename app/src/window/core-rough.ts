@@ -38,6 +38,8 @@ export const roughButtons = (rough: RoughOnTicket[] = []) =>
 
 export function roughPart({ bridge, changed, failed }: RoughDeps) {
   let read: RoughWork[] = [];
+  /** Why what a call asked for isn't among them, or null. */
+  let left: string | null = null;
   /** What each press on one has come to: under way, or why nothing came of it. */
   const pressed = new Map<string, { busy: boolean; problem: string | null }>();
   let reads = 0;
@@ -61,14 +63,16 @@ export function roughPart({ bridge, changed, failed }: RoughDeps) {
   /** All there is to show. */
   const view = () => ({
     made: read.map(shown),
+    passed: left ? [left] : [],
     // Named with its state, so that one the user folded away comes back once it is over.
     waiting: read.map(({ id, state, at }) => ({ id: `${id} ${state}`, at })),
     coming: read.filter(({ state }) => state === "waiting" || state === "building").length,
   });
 
-  function keep({ rough = [] }: Partial<RoughView>): void {
-    if (JSON.stringify(rough) === JSON.stringify(read)) return;
+  function keep({ rough = [], left: why = null }: Partial<RoughView>): void {
+    if (JSON.stringify([rough, why]) === JSON.stringify([read, left])) return;
     read = rough;
+    left = why;
     changed();
   }
 

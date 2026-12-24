@@ -6,9 +6,9 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
-import { LEARNED, roughClaude, SAYS, type Turn } from "../test-support/rough-claude.ts";
+import { callCopy, LEARNED, roughClaude, SAYS, type Turn } from "../test-support/rough-claude.ts";
 import { FITS, legible, misfits } from "./checks.ts";
-import { docsIssue, expect, IDS, LOOKS, type Setup, type Shown, test } from "./window.ts";
+import { docsIssue, expect, IDS, LOOKS, REPO, type Setup, type Shown, test } from "./window.ts";
 
 const SCRIPT = resolve(import.meta.dirname, "../.claude/skills/alfred/rough.sh");
 const TITLE = "How the list of tickets looks, wide or narrow";
@@ -16,12 +16,14 @@ const TITLE = "How the list of tickets looks, wide or narrow";
 /** Asks for one as a call does. The script then has ended, as the call may have. */
 async function ask(s: Shown): Promise<string> {
   const env = { ...process.env, ISTACK_SETTINGS: s.file("settings") };
+  const cwd = await callCopy(s.file("call"), REPO);
   const asked = promisify(execFile)(SCRIPT, ["--build", TITLE, s.w.dir], {
+    cwd,
     env: { ...env, ISTACK_ENGINE_PORT: String(s.port) },
   });
   asked.child.stdin?.end("Is the list better wide or narrow?");
   const { stdout } = await asked;
-  expect(stdout).not.toContain("isn't open");
+  expect(stdout).toContain("iStack makes it now");
   return /rough-[0-9a-f]{8}/.exec(stdout)?.[0] as string;
 }
 
@@ -147,9 +149,15 @@ test("its page runs, and reaches no network, no other page and nothing of the on
     await noted(s);
     const id = await ask(s);
     await expect(press(s, "open")).toBeVisible({ timeout: 20_000 });
+    const refresh = `<meta http-equiv="refresh" content="0;url=${at}/refresh">`;
+    const ways = {
+      itself: [`${at}/self`, `location.href = "${at}/self"`],
+      refresh: [`${at}/refresh`, `document.head.innerHTML += ${JSON.stringify(refresh)}`],
+      app: ["some-app:", 'location.href = "some-app:do/this"'],
+    } as const;
     // The browser the user has is one like this, opened on the very file.
     const seen = await s.app.evaluate(
-      async ({ BrowserWindow }, { file, self }) => {
+      async ({ BrowserWindow }, { file, ways }) => {
         const view = new BrowserWindow({ show: false, webPreferences: { sandbox: true } });
         const opened: string[] = [];
         view.webContents.setWindowOpenHandler(({ url }) => {
@@ -159,21 +167,32 @@ test("its page runs, and reaches no network, no other page and nothing of the on
         await view.loadFile(file);
         const frame = view.webContents.mainFrame.frames[0];
         const text = await frame?.executeJavaScript("document.getElementById('is')?.textContent");
-        // Last, the page tries to go there itself; the frame is told that it can't.
-        const refused = new Promise<string>((done) =>
-          view.webContents.on("did-fail-load", (_event, _code, why, to) => {
-            if (to.endsWith("/self")) done(why);
-          }),
-        );
-        frame?.executeJavaScript(`location.href = ${JSON.stringify(self)}`).catch(() => {});
-        const self_went = await refused;
+        // Last, the page tries to go there itself, each way from a fresh one; the frame is told it can't.
+        view.webContents.session.setPermissionRequestHandler((_from, wanted, answer) => {
+          opened.push(wanted); // "openExternal", for another app's address
+          answer(false);
+        });
+        const refused: Record<string, string> = {};
+        for (const [way, [to, script]] of Object.entries(ways)) {
+          await view.loadFile(file);
+          const why = new Promise<string>((done) =>
+            view.webContents.on("did-fail-load", (_event, _code, said, url) => {
+              if (url.startsWith(to)) done(said);
+            }),
+          );
+          const from = view.webContents.mainFrame.frames[0];
+          from?.executeJavaScript(script).catch(() => {});
+          refused[way] = await why;
+        }
         const url = view.webContents.getURL();
         view.destroy();
-        return { text, url, opened, self_went };
+        return { text, url, opened, refused };
       },
-      { file: s.file(`rough/${id}/open.html`), self: `${at}/self` },
+      { file: s.file(`rough/${id}/open.html`), ways },
     );
-    expect(seen).toMatchObject({ text: "ran", opened: [], self_went: "ERR_BLOCKED_BY_CSP" });
+    const no = "ERR_BLOCKED_BY_CSP";
+    const refused = { itself: no, refresh: no, app: no };
+    expect(seen).toMatchObject({ text: "ran", opened: [], refused });
     expect(seen.url).toMatch(/^file:.*open\.html$/);
     expect(hits).toEqual([]);
   } finally {

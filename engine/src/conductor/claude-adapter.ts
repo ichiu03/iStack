@@ -262,6 +262,48 @@ export async function descendants(pid: number): Promise<number[]> {
   return found;
 }
 
+/** One run of claude that is to leave nothing behind: what stops it, and the folders that are its alone. */
+export interface WholeRun {
+  signal: AbortSignal;
+  started?: ((pid: number) => void) | undefined;
+  dirs: string[];
+}
+
+/**
+ * Has `work` run claude so that nothing it started outlives it, however it ends. Its commands are in
+ * process groups of their own, which nothing can find once it is dead, so at a stop they are listed before
+ * it is killed; then, and at any other end, what is still at work in `dirs` goes (sweep).
+ */
+export async function toItsEnd<T>(
+  { signal: stopped, started, dirs }: WholeRun,
+  work: (run: { signal: AbortSignal; started(pid: number): void }) => Promise<T>,
+): Promise<T> {
+  stopped.throwIfAborted();
+  const abort = new AbortController();
+  let pid = 0;
+  let ending: Promise<void> | undefined;
+  const end = async () => {
+    const tree = pid ? await descendants(pid) : [];
+    abort.abort();
+    signal(tree, "SIGKILL", tree);
+  };
+  const stop = () => {
+    ending = end();
+  };
+  stopped.addEventListener("abort", stop, { once: true });
+  const noted = (its: number) => {
+    pid = its;
+    started?.(its);
+  };
+  try {
+    return await work({ signal: abort.signal, started: noted });
+  } finally {
+    stopped.removeEventListener("abort", stop);
+    await ending;
+    await sweep(dirs);
+  }
+}
+
 /**
  * The pre-install's own environment, from the worker's (runEnv: the allowlisted variables, the
  * empty npm config, the repo's pinned pnpm first on PATH, caches and the store in the run's temp

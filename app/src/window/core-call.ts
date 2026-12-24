@@ -34,7 +34,7 @@ export interface CallDeps {
 type Reported = ReturnType<ProblemsPart["view"]>;
 const NONE: Reported = { reported: [], waiting: [] };
 type Made = ReturnType<RoughPart["view"]>;
-const NOTHING: Made = { made: [], waiting: [], coming: 0 };
+const NOTHING: Made = { made: [], passed: [], waiting: [], coming: 0 };
 
 type Asked = Omit<CallAnswer, "answer">;
 const idOf = ({ intake, job, question }: Asked) => JSON.stringify([intake, job, question]);
@@ -160,11 +160,11 @@ export function callPart({ bridge, problems, rough, changed }: CallDeps) {
   ): CallView | null {
     const intakes = onShow();
     order = intakes.map(({ id }) => id);
-    const { passed } = calls;
     const drafts = problems?.view(ticketOf) ?? NONE;
     const { reported, waiting } = drafts;
     const making = rough?.view() ?? NOTHING;
     const { made } = making;
+    const passed = [...calls.passed, ...making.passed];
     const left = intakes.length > 0 || passed.length > 0 || error !== null;
     if (!left && !reported.length && !made.length) return null;
     all = [

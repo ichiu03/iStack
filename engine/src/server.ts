@@ -744,8 +744,8 @@ const HANDLERS: Record<string, Handler> = {
   [`POST ${ROUTES.draftDrop}`]: draftWrite((problems, body) => problems.drop(body)),
   [`POST ${ROUTES.draftRetry}`]: draftWrite((problems, body) => problems.retry(body)),
   [`POST ${ROUTES.draftSeen}`]: draftWrite((problems, body) => problems.seen(body)),
-  [`GET ${ROUTES.rough}`]: async (_req, res, { rough }) =>
-    alfredAnswer(res, async () => rough?.look() ?? { rough: [] }),
+  [`GET ${ROUTES.rough}`]: async (_req, res, { rough, repo }) =>
+    alfredAnswer(res, async () => rough?.look() ?? { repo, left: null, rough: [] }),
   [`POST ${ROUTES.roughSeen}`]: roughSays("seen"),
   [`POST ${ROUTES.roughStop}`]: roughSays("stop"),
   [`POST ${ROUTES.roughAgain}`]: roughSays("again"),

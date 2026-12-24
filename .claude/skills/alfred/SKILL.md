@@ -84,7 +84,8 @@ frontier is the open ones whose prerequisites are settled.
 **When words can't settle it, make something.** For how a thing looks, reads or feels, offer a rough version;
 for a number or whether something works, measure it. Never do either in the call yourself, as it would end
 with the call: `rough.sh --build` or `--measure` has iStack make it, in 15 minutes and $3 at most. It
-gets only what you put on stdin, so give it the question and all they said of it.
+gets only what you put on stdin, so give it the question and all they said of it. If the script says that it
+waits, or refuses, say so.
 - Keep its question in `open.md` and go on with the rest. Run `rough.sh` before each question, as you do
   `typed-answers.sh`; when it is done, tell what it showed and ask. Open its page only when they ask.
 - Put its line in the ticket's Why as `rough.sh` gives it. A ticket that hangs on one waits for it, unless

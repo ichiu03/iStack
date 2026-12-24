@@ -1416,6 +1416,10 @@ export interface RoughWork {
 export type RoughOnTicket = Pick<RoughWork, "id" | "title">;
 
 export interface RoughView {
+  /** The repo iStack is on, which they are for. */
+  repo: string;
+  /** Why what a call asked for isn't among them, a sentence: it was for another repo. Else null. */
+  left: string | null;
   /** The first asked for first; one that is over stays until the user has seen it. */
   rough: RoughWork[];
 }

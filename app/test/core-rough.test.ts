@@ -15,10 +15,11 @@ const work = (over: Partial<RoughWork> = {}): RoughWork => ({
   ...{ id: "rough-0000000a", kind: "sketch", title: "The list", state: "done", note: null, at: AT },
   ...{ says: "Take the wide one.", page: true, on_call: true, ...over },
 });
+const seen = (...rough: RoughWork[]): RoughView => ({ repo: "owner/repo", left: null, rough });
 const NO_CALL: CallsView = { intakes: [], passed: [] };
 
 async function part(...first: RoughWork[]) {
-  const engine = { now: { rough: first } as RoughView, refuse: null as Error | null };
+  const engine = { now: seen(...first), refuse: null as Error | null };
   const sent: string[] = [];
   const failed: string[] = [];
   const press = async (what: string) => {
@@ -71,10 +72,10 @@ describe("one that Alfred makes", () => {
     expect(one.card()).toMatchObject({ name: "From Alfred", summary: "1 being made", open: true });
     one.calls.handlers.foldCall();
     expect(one.card()?.open).toBe(false);
-    one.engine.now = { rough: [work()] };
+    one.engine.now = seen(work());
     await one.poll();
     expect(one.card()).toMatchObject({ summary: "1 made for you", open: true });
-    one.engine.now = { rough: [] };
+    one.engine.now = seen();
     await one.act("seen");
     expect(one.sent).toEqual(["seen rough-0000000a"]);
     expect(one.card()).toBeNull();
@@ -122,4 +123,16 @@ it("is told of in what you missed, with its page, or why it can't go on", () => 
     { do: "rough", id: "rough-0000000a", action: "open" },
     { do: "rough", id: "rough-0000000b", action: "again" },
   ]);
+});
+
+it("says in the card why what a call asked for isn't there, for as long as it isn't", async () => {
+  const one = await part();
+  expect(one.card()).toBeNull();
+  const left = "What a call asked for waits until iStack is on its repo.";
+  one.engine.now = { ...seen(), left };
+  await one.poll();
+  expect(one.card()?.passed).toEqual([left]);
+  one.engine.now = seen();
+  await one.poll();
+  expect(one.card()).toBeNull();
 });

@@ -240,7 +240,7 @@ it("ends at the user's word, wherever they say it, and keeps nothing of it", asy
   const two = await x.ask();
   await x.rough.poll();
   await runs(2);
-  expect(x.rough.say("stop", { id: two })).toEqual({ rough: [] });
+  expect(x.rough.say("stop", { id: two }).rough).toEqual([]);
   await x.rough.idle();
   await x.rough.poll();
   expect((await x.say()).said).toBe("no rough versions");
@@ -256,7 +256,7 @@ it("is told once: heard on a call or in the window, it is gone from there but no
   await x.look();
   await x.say("--seen", id);
   await x.rough.poll();
-  expect(x.rough.look()).toEqual({ rough: [] });
+  expect(x.rough.look().rough).toEqual([]);
   const heard = (await x.say()).said;
   expect(heard).toContain("The user has heard of it.");
   expect(heard).toContain(LEARNED);

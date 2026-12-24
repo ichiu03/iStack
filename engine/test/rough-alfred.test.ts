@@ -24,6 +24,7 @@ afterEach(async () => {
   a = x = undefined;
 });
 
+const NONE = { repo: "owner/repo", left: null, rough: [] };
 const ASK = { kind: "sketch", title: "The board's list", ask: "Wide or narrow?" };
 const system = (args: string[]) => args[args.indexOf("--append-system-prompt") + 1] ?? "";
 const schema = (args: string[]) => args[args.indexOf("--json-schema") + 1] ?? "";
@@ -132,10 +133,10 @@ it("answers the window's routes, and with none to make has none", async () => {
     { error: "there is no such rough version" },
   ]);
   expect((await call(ROUTES.roughAgain, { id }))[1].rough[0].state).toBe("done"); // only a failed one
-  expect(await call(ROUTES.roughSeen, { id })).toEqual([200, { rough: [] }]);
+  expect(await call(ROUTES.roughSeen, { id })).toEqual([200, NONE]);
   expect((await call(ROUTES.roughStop, {}))[0]).toBe(404);
   const none = await open();
-  expect(await none(ROUTES.rough)).toEqual([200, { rough: [] }]);
+  expect(await none(ROUTES.rough)).toEqual([200, NONE]);
   expect((await none(ROUTES.roughStop, { id }))[0]).toBe(503);
 });
 
@@ -147,5 +148,12 @@ it("holds what he made in a frame of its own, whatever it says", () => {
     `<a href="x">&amp;</a></iframe><script>"1"</script>`,
   );
   expect(page).toContain('sandbox="allow-scripts"');
-  expect(page).toContain("default-src 'none'");
+  // The whole of it: one more source, or one rule less, is a way out.
+  const rules = /http-equiv="Content-Security-Policy" content="([^"]*)"/.exec(page)?.[1];
+  expect(rules?.split("; ")).toEqual([
+    ...["default-src 'none'", "script-src 'unsafe-inline'", "style-src 'unsafe-inline'"],
+    ...["img-src data: blob:", "font-src data:", "media-src data: blob:"],
+    ...["frame-src 'none'", "form-action 'none'", "base-uri 'none'", "webrtc 'block'"],
+  ]);
+  expect(page.indexOf("http-equiv")).toBeLessThan(page.indexOf("<iframe"));
 });
