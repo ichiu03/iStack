@@ -31,6 +31,9 @@ writeFileSync(process.env.EVIDENCE + "/pids", process.pid + " " + other.pid);
 setInterval(() => {}, 1000);
 `;
 
+/** On a Mac each ask ends with a look at every program there is (try/left.ts), which takes a while. */
+const SLOW = { timeout: 60_000 };
+
 let dir: string;
 let log: string;
 let desk: Desk | undefined;
@@ -75,13 +78,13 @@ async function answer(ask: object | string, id = "one") {
 }
 async function answered(id: string) {
   const file = join(answersDir(log), `${id}.json`);
-  await expect.poll(() => existsSync(file), { timeout: 10_000 }).toBe(true);
+  await expect.poll(() => existsSync(file), { timeout: 30_000 }).toBe(true);
   return JSON.parse(readFileSync(file, "utf8")) as { status: number; said: string };
 }
 const proof = (id = "one") =>
   JSON.parse(readFileSync(join(answersDir(log), id, "proof.json"), "utf8"));
 
-describe("the app opened for a worker", () => {
+describe("the app opened for a worker", SLOW, () => {
   it("is its own prove.ts with its steps, whose proof and words it can read", async () => {
     await open();
     expect(await answer(ASK)).toEqual({ status: 0, said: "It worked\n" });
@@ -172,7 +175,7 @@ symlinkSync("/etc", process.env.EVIDENCE + "/approve");`);
 });
 
 /** What the app's own code, all of which may be hostile, does to the folders it may change. */
-describe("the app that puts a link in the way", () => {
+describe("the app that puts a link in the way", SLOW, () => {
   const LINKS = (where: string) => `import { readFileSync, rmSync, symlinkSync } from "node:fs";
 import { dirname } from "node:path";
 const { EVIDENCE } = process.env;
@@ -204,7 +207,7 @@ symlinkSync(readFileSync(process.argv.at(-1), "utf8"), at);`;
   });
 });
 
-describe("the worker that puts a link in the way", () => {
+describe("the worker that puts a link in the way", SLOW, () => {
   const swap = async (path: string, to: string) => {
     await rename(path, `${path}-away`);
     await symlink(to, path);
@@ -241,41 +244,49 @@ describe("the worker that puts a link in the way", () => {
   });
 });
 
-it("opens the app for a run 60 times at most, and says so at once to one that asks for more", async () => {
-  await open();
-  for (let i = 100; i < 160; i += 1) await leave(String(i), "null");
-  expect(await answered("159")).toMatchObject({ said: expect.stringContaining("not an ask") });
-  expect(await answer(ASK, "one-more")).toEqual({
-    status: 1,
-    said: "iStack couldn't open the app here: a run may ask for it 60 times, and this one has.",
-  });
-  expect(locks).toEqual([]);
-});
+it(
+  "opens the app for a run 60 times at most, and says so at once to one that asks for more",
+  SLOW,
+  async () => {
+    await open();
+    for (let i = 100; i < 160; i += 1) await leave(String(i), "null");
+    expect(await answered("159")).toMatchObject({ said: expect.stringContaining("not an ask") });
+    expect(await answer(ASK, "one-more")).toEqual({
+      status: 1,
+      said: "iStack couldn't open the app here: a run may ask for it 60 times, and this one has.",
+    });
+    expect(locks).toEqual([]);
+  },
+);
 
-it("is opened behind a lock that lets it change its room alone, and reach no network", async () => {
-  await open();
-  await answer(ASK);
-  const [places, ...more] = locks;
-  expect(more).toEqual([]);
-  const real = realpathSync(dir);
-  const inside = join(real, "runs/issue-7-1.desk/in");
-  const rules = lockProfile(places as LockPlaces).split("\n");
-  const starting = (start: string) => rules.filter((rule) => rule.startsWith(start));
-  expect(starting("(allow file-read* file-write*")).toEqual([
-    `(allow file-read* file-write* (subpath "${inside}/room"))`,
-  ]);
-  expect(starting("(allow file-write-data (literal")).toEqual([
-    `(allow file-write-data (literal "${inside}/mark"))`,
-  ]);
-  const [reads = ""] = starting("(allow file-read* (subpath").filter((one) => one.includes(real));
-  const named = [...reads.matchAll(/"([^"]*)"/g)].map(([, path = ""]) => path);
-  expect(named.filter((path) => path.startsWith(real))).toEqual([
-    join(inside, "steps.txt"),
-    join(real, "clone"),
-  ]);
-  expect(rules).toContain('(deny network-outbound (remote ip "*:*"))');
-  expect(rules.join()).not.toContain("mDNSResponder");
-});
+it(
+  "is opened behind a lock that lets it change its room alone, and reach no network",
+  SLOW,
+  async () => {
+    await open();
+    await answer(ASK);
+    const [places, ...more] = locks;
+    expect(more).toEqual([]);
+    const real = realpathSync(dir);
+    const inside = join(real, "runs/issue-7-1.desk/in");
+    const rules = lockProfile(places as LockPlaces).split("\n");
+    const starting = (start: string) => rules.filter((rule) => rule.startsWith(start));
+    expect(starting("(allow file-read* file-write*")).toEqual([
+      `(allow file-read* file-write* (subpath "${inside}/room"))`,
+    ]);
+    expect(starting("(allow file-write-data (literal")).toEqual([
+      `(allow file-write-data (literal "${inside}/mark"))`,
+    ]);
+    const [reads = ""] = starting("(allow file-read* (subpath").filter((one) => one.includes(real));
+    const named = [...reads.matchAll(/"([^"]*)"/g)].map(([, path = ""]) => path);
+    expect(named.filter((path) => path.startsWith(real))).toEqual([
+      join(inside, "steps.txt"),
+      join(real, "clone"),
+    ]);
+    expect(rules).toContain('(deny network-outbound (remote ip "*:*"))');
+    expect(rules.join()).not.toContain("mDNSResponder");
+  },
+);
 
 it("leaves its answers where the worker's commands may read them and never write", () => {
   const sandbox = sandboxFor("/clone", "/tmp/x", [], [], ["/desk/answers"]);
