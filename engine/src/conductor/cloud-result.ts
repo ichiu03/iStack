@@ -94,13 +94,16 @@ export interface OpenedResult extends CloudResult {
 }
 
 /**
- * What the job hands back instead of a result when it can't open the parcel, so no agent was started:
- * its key isn't the one the parcel's is sealed to (`key`), or it can't make out what is in it (`words`).
+ * What the job hands back instead of a result when it started no agent, for want of what only the user can
+ * put right: its key isn't the one the parcel's is sealed to (`key`), it can't make out what is in it
+ * (`words`), or it has no Claude login that could be one (`login`).
  */
 const UNOPENED = {
   key: "the key on GitHub isn't this Mac's: run pnpm cloud-key again",
   words:
     "the job on GitHub couldn't make out what it was sent: it and this iStack aren't of one version",
+  login:
+    "the Claude login on GitHub is missing or isn't one line: save it again as CLAUDE_CODE_OAUTH_TOKEN in istack-agents",
 };
 export const unopened = (what: keyof typeof UNOPENED) => JSON.stringify({ unopened: what });
 

@@ -502,11 +502,18 @@ async function parcelOf(inputs: CloudInputs): Promise<Parcel | null> {
   try {
     return unpack(bytes, inputs, jobKey ?? "");
   } catch (error) {
-    const from = identity(inputs.request_id);
-    const why = unopened(error instanceof OtherKey ? "key" : "words");
-    await handBack(seal(why, inputs.public_key, from), from);
+    await handBackWhy(error instanceof OtherKey ? "key" : "words", inputs);
     return null;
   }
+}
+
+/** Hands back why this job starts no agent (cloud-result.ts), sealed as a result is. */
+async function handBackWhy(
+  what: Parameters<typeof unopened>[0],
+  { request_id, public_key }: Pick<CloudInputs, "request_id" | "public_key">,
+): Promise<void> {
+  const from = identity(request_id);
+  await handBack(seal(unopened(what), public_key, from), from);
 }
 
 /** How often GitHub is asked for the workflow's runs before the job gives up, and how far apart. */
@@ -772,10 +779,6 @@ async function work(
 }
 
 async function main(): Promise<number> {
-  if (login !== undefined && !/^[\x21-\x7e]+$/.test(login)) {
-    console.log("The job couldn't start: its login isn't one line of plain characters.");
-    return 1;
-  }
   const [agent] = process.argv.slice(2);
   if (!agent) throw new Error("no agent given");
   const asked = requestIn(JSON.parse(await readFile(need("GITHUB_EVENT_PATH"), "utf8")));
@@ -788,6 +791,11 @@ async function main(): Promise<number> {
     return 0;
   }
   await mkdir(out, { recursive: true, mode: 0o700 });
+  if (login !== undefined && !/^[\x21-\x7e]+$/.test(login)) {
+    await handBackWhy("login", asked);
+    console.log("The job couldn't start: its login isn't one line of plain characters.");
+    return 1;
+  }
   const sent: (Partial<Parcel> & Pick<Parcel, "request">) | null =
     "parcel" in asked ? await parcelOf(asked) : { request: asked };
   if (!sent) {

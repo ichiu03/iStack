@@ -115,7 +115,7 @@ class CloudRun extends ClaudeRun {
   #unseen: { since: number; stopped: number } | null = null;
   /** It was given up on, unseen: it may still work there. */
   #loose = false;
-  /** The job there couldn't open what it was sent, so no agent ran. */
+  /** The job there couldn't open what it was sent, or had no login, so no agent ran. */
   #unopened = false;
   /** The runs GitHub took a stop of. */
   readonly #ended = new Set<number>();

@@ -339,7 +339,7 @@ export interface StartedRun {
 
 /**
  * Fetches and opens what a run that is done handed back, or saved before it was stopped. NoCloud when its
- * job couldn't open what it was sent, so it never started an agent.
+ * job couldn't open what it was sent, or has no login, so it never started an agent.
  */
 export async function fetchResult(gh: Gh, repo: string, run: StartedRun): Promise<OpenedResult> {
   const { state, conclusion, attempt } = await runState(gh, repo, run.id);
