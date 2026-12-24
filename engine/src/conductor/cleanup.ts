@@ -11,7 +11,7 @@ import type { Attempt, Ticket, TicketKey } from "../api.ts";
 import { forRepo } from "../gh.ts";
 import { deadTries, removeTry } from "../try/owner.ts";
 import type { KeptCopy, KeptWork } from "./cleanup-rows.ts";
-import { nameOf, remove } from "./delete.ts";
+import { GONE, nameOf, remove } from "./delete.ts";
 import { lastTry } from "./last-try.ts";
 import type { Runner } from "./run.ts";
 import { inStore, type TicketStore } from "./store.ts";
@@ -38,6 +38,8 @@ const RECHECK_MS = 10 * 60_000;
 export const CLOSED_MS = 24 * 60 * 60_000;
 /** A check's throwaway repo this old is no longer used. */
 const CHECKING_MS = 60 * 60_000;
+/** Temp folders of reviews, checks and Alfred: any whose delete has begun is of no more use. */
+const OWN = /^istack-[\w-]+$/;
 
 const ticketOf = ({ repo, number }: TicketKey): TicketKey => ({ repo, number });
 const idOf = ({ repo, number }: TicketKey) => `${repo}#${number}`;
@@ -150,20 +152,27 @@ export class Cleanups {
       for (const repo of this.#store((store) => reposOf(store)))
         await this.#part(`the mirror of ${repo}`, () => pruneMirror(isolation, repo, env));
     });
+    const { temp = tmpdir() } = this.#deps;
     await this.#part("try-it copies", async () => {
-      const { temp = tmpdir() } = this.#deps;
       for (const dir of await deadTries(this.#deps.runner.now(), temp)) {
-        await this.#part(dir, () => this.#try(dir, temp));
+        await this.#part(dir, () => this.#hourly(dir, () => removeTry(dir, temp)));
       }
+    });
+    await this.#part("half-deleted temp folders", async () => {
+      const half = (await readdir(temp)).filter(
+        (name) => GONE.test(name) && OWN.test(nameOf(name)),
+      );
+      for (const dir of half.map((name) => join(temp, name)))
+        await this.#part(dir, () => this.#hourly(dir, () => remove(dir, { in: temp, named: OWN })));
     });
   }
 
-  /** Deletes the copy of a try whose command is gone; one that can't go is tried again an hour later. */
-  async #try(dir: string, temp: string): Promise<void> {
+  /** Deletes a folder by `work`, which may answer why it couldn't; one that can't go is tried again an hour later. */
+  async #hourly(dir: string, work: () => Promise<unknown>): Promise<void> {
     if ((this.#later.get(dir)?.at ?? 0) > this.#now) return;
     this.#later.set(dir, { at: this.#now + AGAIN_MS, answers: [] });
-    const left = await removeTry(dir, temp);
-    if (left) throw new Error(left);
+    const left = await work();
+    if (left) throw new Error(String(left));
     this.#later.delete(dir);
   }
 

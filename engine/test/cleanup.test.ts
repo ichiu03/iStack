@@ -2,6 +2,7 @@
 // pretend `claude` and GitHub: what of a ticket goes once it is over, what stays and is asked about, and
 // that a failure, a second engine, a restart or a run that starts meanwhile does no harm.
 import { execFileSync, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -384,6 +385,27 @@ describe("a copy that holds something nowhere else", RUNS, () => {
     w.answer("delete", 2);
     await look();
     expect(readdirSync(dirname(w.copyOf()))).toEqual([]);
+  });
+
+  it("leaves nothing of a review's or Alfred's folder whose delete was cut short", async () => {
+    const begun = (name: string) => `${name}.gone-${randomUUID()}`;
+    const [review, alfred] = [
+      begun("istack-review-aB3dE6"),
+      begun(`istack-alfred-${randomUUID()}`),
+    ];
+    const others = [begun("mine"), begun("istack.old"), "istack-review-Xy12zA"].sort();
+    for (const name of [review, alfred, ...others]) {
+      await mkdir(join(w.temp, name, "src"), { recursive: true });
+      await writeFile(join(w.temp, name, "src", "a.ts"), "a");
+    }
+    const unlock = lock(join(w.temp, review, "src"));
+    await look();
+    expect((await readdir(w.temp)).sort()).toEqual([review, ...others].sort());
+    unlock(join(w.temp, review, "src"));
+    await look();
+    expect(await readdir(w.temp)).toContain(review); // not before the hour is over
+    await newCleanups().look();
+    expect((await readdir(w.temp)).sort()).toEqual(others);
   });
 
   it("goes by itself, unasked, once GitHub has it and its ticket is over", async () => {

@@ -1454,7 +1454,8 @@ The rule: when iStack can't tell whether something would be missed, it keeps it 
 - Every delete of a copy goes through `delete.ts`. The folder it is in is followed to where it really is and
   has to be inside iStack's own; a link is removed as a link. A folder is first renamed to
   `<name>.gone-<uuid>`, out of reach of what still writes there by its path; half of one is so never taken for
-  a whole one, and the rest of it goes at the next look. A child process (`delete-child.ts`) then deletes it:
+  a whole one, and the rest of it goes at the next look, also of a review's or Alfred's temp folder. The engine
+  deletes no folder an agent could write in another way (`delete.test.ts` reads the sources for one). A child process (`delete-child.ts`) then deletes it:
   it goes into each folder and checks that it is where it meant to be, and names files only from there, so a
   folder swapped for a link is never followed. With another disk mounted anywhere inside, nothing is deleted
   and the name is put back. The packaged engine is Electron's Node, whose own `rm` takes an `.asar` file for a

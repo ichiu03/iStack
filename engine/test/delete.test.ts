@@ -263,3 +263,18 @@ console.log(process.versions.electron, process.noAsar);`,
     expect(existsSync(copy)).toBe(true);
   });
 });
+
+it("is the only way the engine deletes a folder that an agent could write in", async () => {
+  const src = join(import.meta.dirname, "../src");
+  const files = (await readdir(src, { recursive: true })).filter(
+    // Not the benchmark, which is run by hand, nor the job that runs on GitHub's machine.
+    (name) => /^(?!bench\b|conductor\/cloud-job).*\.ts$/.test(name),
+  );
+  const own: string[] = [];
+  for (const name of files) {
+    const text = await readFile(join(src, name), "utf8");
+    if (/\b(?:rm|rmSync|rmdir)\([^;]*?recursive|["']-rf["']/.test(text)) own.push(name);
+  }
+  // Kept conversations are in a folder of the engine's own that no agent may write in.
+  expect(own).toEqual(["conductor/conversations.ts"]);
+});
