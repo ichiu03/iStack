@@ -46,7 +46,12 @@ export async function checkouts(settingsFile: string, repo: string): Promise<Che
     const problem = "The copy of the repo your last call was in isn't there any more.";
     return { dirs: [], problem };
   }
-  if (!isCopyOf((await textOf(join(git, "config"))) ?? "", repo)) {
+  const config = await readPlain(join(git, "config"));
+  if (config && "why" in config) {
+    const problem = `The copy of the repo your last call was in can't be read: its config ${config.why}.`;
+    return { dirs: [], problem };
+  }
+  if (!isCopyOf(config?.text ?? "", repo)) {
     return { dirs: [], problem: `Your last call was in a copy of another repo, not ${repo}.` };
   }
   return { dirs: [main, ...(await worktrees(main))], problem: null };

@@ -21,11 +21,20 @@ export async function callIn(repo: string, settingsFile: string) {
   await git("remote", "add", "origin", `git@github.com:${repo}.git`);
   const env = { ...process.env, ISTACK_SETTINGS: settingsFile };
   const drafts = join(checkout, ".alfred", "drafts");
+  const typedAnswersIn = async (cwd: string, ...args: string[]) =>
+    (await run(join(SKILL, "typed-answers.sh"), args, { cwd, env })).stdout;
   return {
-    ...{ checkout, drafts, git },
+    ...{ checkout, drafts, git, typedAnswersIn },
     /** What the call runs as it opens, before each question and once an answer is used. */
-    typedAnswers: async (...args: string[]) =>
-      (await run(join(SKILL, "typed-answers.sh"), args, { cwd: checkout, env })).stdout,
+    typedAnswers: (...args: string[]) => typedAnswersIn(checkout, ...args),
+    /** Adds a git worktree of the copy; answers its folder. */
+    async worktree(name: string) {
+      const as = ["-c", "user.name=a", "-c", "user.email=a@b"];
+      await git(...as, "commit", "--allow-empty", "-qm", "a");
+      const tree = join(checkout, ".worktrees", name);
+      await git("worktree", "add", "-q", tree);
+      return tree;
+    },
     /** Saves files in one of its folders, by their names. */
     async save(folder: string, files: Record<string, string>) {
       for (const [name, text] of Object.entries(files)) {

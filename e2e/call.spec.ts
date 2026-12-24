@@ -7,17 +7,7 @@ import { callIn, draftText } from "../test-support/call-fake.ts";
 import { HEAD } from "../test-support/pr-fake.ts";
 import { seedReady, seedShipped } from "../test-support/window-seed.ts";
 import { FITS, legible, misfits } from "./checks.ts";
-import {
-  docsIssue,
-  expect,
-  IDS,
-  LOOKS,
-  REPO,
-  type Setup,
-  type Shown,
-  TICKETS,
-  test,
-} from "./window.ts";
+import { expect, IDS, LOOKS, REPO, type Setup, type Shown, TICKETS, test } from "./window.ts";
 
 const THEME = "2026-12-24-theme";
 const FOLLOW = "Should it follow the Mac's setting? I'd say yes: the other apps do.";
@@ -28,7 +18,9 @@ const TITLE =
 const twelve = (from: number) => Array.from({ length: 12 }, (_, i) => from + i);
 /** Twelve tickets that need a yes, twelve to check and twelve shipped. */
 const CROWD: Pick<Setup, "issues" | "seed"> = {
-  issues: [100, 300].flatMap(twelve).map((n) => docsIssue(n, TITLE)),
+  issues: [100, 300]
+    .flatMap(twelve)
+    .flatMap((number) => TICKETS.slice(0, 1).map((one) => ({ ...one, number, title: TITLE }))),
   seed(store, dir) {
     for (const n of twelve(300)) seedReady(REPO, n, HEAD, TITLE)(store, dir);
     for (const n of twelve(400)) seedShipped(REPO, n, TITLE)(store, dir);
@@ -122,6 +114,29 @@ for (const look of LOOKS) {
       await expect(s.by(IDS.callAnswer)).toContainText("Only at night");
       const answers = await readFile(join(call.drafts, THEME, "answers.md"), "utf8");
       expect(answers).toContain(`Question: ${FOLLOW}\n> Only at night\n`);
+    });
+
+    test("the field stays on show when its folder is done with, and where it is when another is saved", async ({
+      open,
+    }) => {
+      const { s, call, field } = await during(open);
+      await call.save(THEME, { "open.md": "## Dark theme\n- Which screens first?\n" });
+      await field.click();
+      await s.page.keyboard.type("Only the bo");
+      const mine = s.page.locator("textarea:focus"); // not the first one, which another's could be
+      await expect(mine).toHaveValue("Only the bo");
+      const before = await mine.boundingBox();
+      await call.save("2026-12-25-search", { "open.md": "## Faster search\n- What is slow?\n" });
+      await expect(s.by(IDS.callJob)).toHaveCount(2, { timeout: 5_000 });
+      expect(await mine.boundingBox()).toEqual(before);
+      await s.page.keyboard.type("ard");
+
+      await call.save("2026-12-25-search", { "open.md": "" });
+      await call.save(THEME, { "open.md": "" });
+      await expect(s.by(IDS.callProblem)).toContainText("is done with this");
+      await expect(s.by(IDS.callQuestion)).toHaveCount(1);
+      await s.page.keyboard.type(" first");
+      await expect(mine).toHaveValue("Only the board first");
     });
 
     test("it folds away, stays so through later saves, and comes back for a new call", async ({

@@ -14,17 +14,21 @@ job here: the user is describing intent, not handing down truth.
 
 ## The conversation
 
-**Open where you stopped.** Before anything else, look in `.alfred/drafts/` for unfinished work: a
-folder with anything in its `open.md`, or with a draft that isn't in its `filed.txt`. If there is any,
-read out what each job is and its open questions, or that it only waits for a yes, and carry on there
-unless the user wants something else. First run `.claude/skills/alfred/typed-answers.sh`, which prints
-what they have answered since.
+**Open where you stopped.** Before anything else, look for unfinished work in the folders that
+`.claude/skills/alfred/typed-answers.sh --folders` lists, from every copy of the repo the window shows: one
+with anything in its `open.md`, or with a draft that isn't in its `filed.txt`. If there is any, read out what
+each job is and its open questions, or that it only waits for a yes, and carry on there, in the folder it is
+in, unless the user wants something else. First run `typed-answers.sh` alone, which prints what they have
+answered since.
 
 **They can answer by typing.** iStack's window shows what you save as you save it, and takes answers to
 the open questions. So save a question before you ask it, and run `typed-answers.sh` before each one. A
 typed answer counts like a spoken one: put it on the ticket, take its question out of `open.md`, then
 mark it with `typed-answers.sh --taken <id>`, in that order, or a dropped call loses it. Say in a few
 words that you have it, and never ask that again. It is no yes to a ticket: that is said on the call.
+An answer under a full path is for work in another copy of the repo, where another call may be waiting for
+it: leave it there unless you picked that work up. That call may have picked up yours too, so look in
+`open.md` before you ask a question you saved earlier.
 
 **Let a brain dump finish.** Then list the separate jobs you heard in it, so the user can add or drop
 some, and take them one by one.

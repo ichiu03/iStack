@@ -1,7 +1,7 @@
 // One drafts folder of a call (`.alfred/drafts/<date>-<slug>/`, the /alfred skill's) as the window shows
 // it. The call may be saving it right now, so what is half written shows as far as it got, and the next
 // look has the rest. Its text is only ever data: plain, cut to a length, with no markup or links in it.
-import { readdir } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { CallIntake, CallJob } from "../api.ts";
 import { section, withoutComments } from "../review/markdown.ts";
@@ -11,7 +11,9 @@ import { type FileRead, readPlain } from "./files.ts";
 
 const TITLE = 200;
 const TEXT = 500;
-/** The most shown of each: a call has a handful. */
+/** The most read of one line: enough to cut from. */
+const LINE = 4 * TEXT;
+/** The most shown of each, saying so when there are more: a call has a handful. */
 const MOST = 30;
 /** More than this in one folder isn't a call's. */
 const MOST_FILES = 200;
@@ -30,8 +32,8 @@ const words = (text: string, max: number) =>
     max,
   );
 
-const HEADING = /^(#{1,6})\s+(.*)$/;
-const BULLET = /^(\s*)(?:[-*+]|\d{1,3}[.)])\s+(?:\[([ xX])\]\s+)?(.*)$/;
+const HEADING = /^(#{1,6})\s+(.*)$/s;
+const BULLET = /^(\s*)(?:[-*+]|\d{1,3}[.)])\s+(?:\[([ xX])\]\s+)?(.*)$/s;
 const NOTHING = /^(?:none|nothing|no (?:open )?questions?)\b.{0,30}$/i;
 const ASKS = /\?["')\]*_ ]{0,5}$/;
 
@@ -46,15 +48,21 @@ export interface OpenJob {
 type Line =
   { is: "job"; text: string; level: number } | { is: "questions" | "notes"; text: string };
 
-/** A file's lines, each with the indented ones under it that go on with it. */
+/** A file's lines, each with the indented ones under it that go on with it, as far as a line is read. */
 function wholeLines(file: string): string[] {
   const all: string[] = [];
-  for (const line of file.split("\n").filter((one) => one.trim())) {
-    const goesOn = /^\s/.test(line) && !BULLET.test(line) && !HEADING.test(all.at(-1) ?? "# ");
-    if (goesOn) all.push(`${all.pop()} ${line.trim()}`);
-    else all.push(line);
+  let mayGoOn = false;
+  for (const whole of file.split("\n").filter((one) => one.trim())) {
+    const line = whole.slice(0, LINE);
+    if (mayGoOn && /^\s/.test(line) && !BULLET.test(line)) {
+      const last = all.at(-1) ?? "";
+      if (last.length < LINE) all[all.length - 1] = `${last} ${line.trim()}`.slice(0, LINE);
+    } else {
+      all.push(line);
+      mayGoOn = !HEADING.test(line);
+    }
   }
-  return all.map((line) => line.slice(0, 4 * TEXT));
+  return all;
 }
 
 const itemOf = (text: string, inJob: boolean): Line =>
@@ -65,8 +73,9 @@ function lineOf(line: string, headed: boolean): Line | null {
   const [, marks, title = ""] = HEADING.exec(line) ?? [];
   if (marks) return { is: "job", text: title, level: marks.length };
   const [listed, indent, box = "", item = ""] = BULLET.exec(line) ?? [];
-  const text = listed ? item : line.trim();
-  if (box.trim() || NOTHING.test(text)) return null; // ticked, or says that nothing is open
+  const text = (listed ? item : line).trim();
+  const says = NOTHING.test(text) && !ASKS.test(text); // that nothing is open
+  if (box.trim() || says) return null;
   if (listed) return itemOf(text, headed || indent !== "");
   return { is: ASKS.test(text) ? "questions" : "notes", text };
 }
@@ -93,19 +102,19 @@ export function openJobs(file: string): OpenJob[] {
   });
 }
 
+type Cut = <T>(all: T[], what: string) => T[];
+
 /** The jobs as shown, each question with the last answer typed to it that the call hasn't read. */
-function shownJobs(file: string, typed: Typed[]): CallJob[] {
-  return openJobs(file)
-    .slice(0, MOST)
-    .map((job) => {
-      const title = words(job.title, TITLE);
-      const questions = job.questions.slice(0, MOST).map((question) => {
-        const text = words(question, TEXT);
-        const answer = typed.findLast((one) => one.job === title && one.question === text);
-        return { text, answer: answer?.text ?? null };
-      });
-      return { title, note: words(job.notes.join(" "), TEXT) || null, questions };
+function shownJobs(file: string, typed: Typed[], cut: Cut): CallJob[] {
+  return cut(openJobs(file), "jobs").map((job) => {
+    const title = words(job.title, TITLE);
+    const questions = cut(job.questions, "questions").map((question) => {
+      const text = words(question, TEXT);
+      const answer = typed.findLast((one) => one.job === title && one.question === text);
+      return { text, answer: answer?.text ?? null };
     });
+    return { title, note: words(job.notes.join(" "), TEXT) || null, questions };
+  });
 }
 
 const FRONT = /^---\r?\n([\s\S]{0,4000}?)\r?\n---\r?\n/;
@@ -119,7 +128,7 @@ function shownDraft(number: string, file: string): CallIntake["drafts"][number] 
   return { number, title: words(title, TITLE), goal: words(goal, TEXT) || null };
 }
 
-/** What one look at a folder found; null when nothing in it is unfinished. */
+/** What one look at a folder found; null when nothing in it is unfinished or waits for the call. */
 export interface FolderRead {
   intake: Omit<CallIntake, "id"> | null;
   passed: string[];
@@ -135,6 +144,10 @@ export async function readFolder(folder: string): Promise<FolderRead> {
     return { intake: null, passed: [`Passed over ${name}: it has too many files.`] };
   const passed: string[] = [];
   const saved: number[] = [];
+  const cut: Cut = (all, what) => {
+    if (all.length > MOST) passed.push(`Only the first ${MOST} ${what} in ${name} are shown.`);
+    return all.slice(0, MOST);
+  };
   const textOf = (file: string, read: FileRead | null): string => {
     if (!read) return "";
     if ("text" in read) {
@@ -154,22 +167,23 @@ export async function readFolder(folder: string): Promise<FolderRead> {
   const done = new Set(filed.split("\n").map((line) => line.split(" ")[0]));
   const left = files.filter((file) => !done.has(DRAFT.exec(file)?.[1] ?? "") && DRAFT.test(file));
   const drafts: CallIntake["drafts"] = [];
-  for (const file of left.sort().slice(0, MOST)) {
+  for (const file of cut(left.sort(), "drafts")) {
     const at = passed.length;
     const draft = shownDraft(DRAFT.exec(file)?.[1] ?? "", await read(file));
     if (draft) drafts.push(draft);
     else if (passed.length === at)
       passed.push(`Passed over ${plain(file, 80)} in ${name}: it isn't a draft with a title yet.`);
   }
-  const jobs = shownJobs(open, typed);
+  const jobs = shownJobs(open, typed, cut);
   const shown = new Set(
     jobs.flatMap((job) => job.questions.map((one) => key(job.title, one.text))),
   );
   const answered = typed
     .filter((one) => !shown.has(key(one.job, one.question)))
     .map(({ question, text }) => ({ question, answer: text }));
-  if (!jobs.length && !left.length) return { intake: null, passed };
-  const saved_at = new Date(Math.max(0, ...saved)).toISOString();
+  if (!jobs.length && !left.length && !typed.length) return { intake: null, passed };
+  const at = saved.length ? Math.max(...saved) : (await stat(folder)).mtimeMs;
+  const saved_at = new Date(at).toISOString();
   return { intake: { name, saved_at, jobs, answered, drafts }, passed };
 }
 

@@ -11,6 +11,8 @@ import type { CallIntakeView, CallQuestionView, CallView, Handlers } from "./vie
 const FRESH_MS = 24 * 60 * 60_000;
 
 const MOVED = "Your call no longer asks this. Send it if it still counts.";
+/** The engine takes no answer for it: nothing there would have the call look. */
+const DONE = "Your call is done with this. Say it on the call if it still counts.";
 
 /** What the user is typing to one question, which stays on show for it when the call drops it. */
 interface Typing extends CallAnswer {
@@ -28,27 +30,41 @@ const idOf = ({ intake, job, question }: Asked) => JSON.stringify([intake, job, 
 
 const some = (n: number, what: string) => (n ? [`${n} ${what}${n === 1 ? "" : "s"}`] : []);
 
-function summaryOf({ intakes }: CallsView, error: string | null): string {
+function summaryOf({ intakes }: CallsView, unsent: number, error: string | null): string {
   const jobs = intakes.flatMap((one) => one.jobs);
   const open = jobs.flatMap((job) => job.questions).filter((one) => one.answer === null);
   const drafts = intakes.flatMap((one) => one.drafts);
   const all = [...some(open.length, "open question"), ...some(drafts.length, "draft")];
   if (all.length) return all.join(", ");
   if (jobs.length) return some(jobs.length, "job").join();
+  const answered = intakes.flatMap((one) => one.answered);
+  if (answered.length) return `${some(answered.length, "answer").join()} waiting`;
+  if (unsent) return `${some(unsent, "answer").join()} not sent`;
   return error ? "Can't be read" : "Nothing to show";
 }
 
-/** One question as drawn; `gone`: the call doesn't ask it any more. */
-function questionView(asked: Asked, answer: string | null, typing?: Typing, gone = false) {
+/** One question as drawn; `gone`: what to say when the call doesn't ask it any more. */
+function questionView(
+  asked: Asked,
+  answer: string | null,
+  typing?: Typing,
+  gone: string | null = null,
+) {
   const view: CallQuestionView = {
     ...{ id: idOf(asked), text: asked.question, answer },
     ...{ typed: typing?.answer ?? "", sending: typing?.sending ?? false },
-    problem: typing?.error ?? (gone ? MOVED : null),
+    problem: typing?.error ?? gone,
   };
   return view;
 }
 
-function intakeView(intake: CallIntake, typing: Map<string, Typing>, now: number): CallIntakeView {
+/** One folder as drawn; `isHere`: the engine still has it as unfinished. */
+function intakeView(
+  intake: CallIntake,
+  isHere: boolean,
+  typing: Map<string, Typing>,
+  now: number,
+): CallIntakeView {
   const left = new Map([...typing].filter(([, one]) => one.intake === intake.id));
   const jobs = intake.jobs.map(({ title, note, questions }) => ({
     ...{ id: title, title, note },
@@ -60,7 +76,7 @@ function intakeView(intake: CallIntake, typing: Map<string, Typing>, now: number
     }),
   }));
   for (const one of left.values()) {
-    const row = questionView(one, null, one, true);
+    const row = questionView(one, null, one, isHere ? MOVED : DONE);
     const job = jobs.find(({ title }) => title === one.job);
     if (job) job.questions.push(row);
     else jobs.push({ id: one.job, title: one.job, note: null, questions: [row] });
@@ -88,6 +104,8 @@ export function callPart({ bridge, changed }: CallDeps) {
   /** The user unfolded it; else it is open while there is something fresh they haven't folded away. */
   let unfolded = false;
   let folded = new Set<string>();
+  /** The folders in the order they were last drawn in. */
+  let order: string[] = [];
   /** As it was last drawn, which is what the user folds or unfolds. */
   let open = false;
 
@@ -95,16 +113,33 @@ export function callPart({ bridge, changed }: CallDeps) {
     unfolded ||
     calls.intakes.some(
       ({ id, saved_at }) => !folded.has(id) && now - Date.parse(saved_at) < FRESH_MS,
-    );
+    ) ||
+    [...typing.values()].some(({ intake }) => !folded.has(intake));
+
+  /**
+   * The folders on show, the last saved first. While the user is typing each stays in its place, and a
+   * new one goes under them, so that no save moves their field away.
+   */
+  function onShow(): CallIntake[] {
+    const all = withTyped(calls, typing, [...seen.values()]);
+    if (!typing.size) return all;
+    const place = new Map(order.map((id, i) => [id, i]));
+    const placeOf = ({ id }: CallIntake) => place.get(id) ?? order.length;
+    return all.toSorted((a, b) => placeOf(a) - placeOf(b));
+  }
 
   function view(now: number): CallView | null {
-    const intakes = withTyped(calls, typing, [...seen.values()]);
+    const intakes = onShow();
+    order = intakes.map(({ id }) => id);
     const { passed } = calls;
     if (!intakes.length && !passed.length && !error) return null;
     open = isOpen(now);
     return {
-      ...{ open, summary: summaryOf(calls, error), error, passed },
-      intakes: intakes.map((one) => intakeView(one, typing, now)),
+      ...{ open, summary: summaryOf(calls, typing.size, error), error, passed },
+      intakes: intakes.map((one) => {
+        const isHere = calls.intakes.some(({ id }) => id === one.id);
+        return intakeView(one, isHere, typing, now);
+      }),
     };
   }
 
@@ -166,7 +201,7 @@ export function callPart({ bridge, changed }: CallDeps) {
 
   function fold(): void {
     unfolded = !open;
-    folded = new Set(open ? calls.intakes.map(({ id }) => id) : []);
+    folded = new Set(open ? onShow().map(({ id }) => id) : []);
     changed();
   }
 

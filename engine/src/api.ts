@@ -1027,7 +1027,10 @@ export interface CallJob {
   questions: CallQuestion[];
 }
 
-/** One drafts folder a call saved that isn't finished. All its text is plain and cut to a length. */
+/**
+ * One drafts folder a call saved that isn't finished, or holds a typed answer it hasn't read. All its
+ * text is plain and cut to a length.
+ */
 export interface CallIntake {
   /** Names its folder in a CallAnswer; never a path. */
   id: string;
