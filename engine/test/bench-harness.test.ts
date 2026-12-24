@@ -24,7 +24,7 @@ import { openGradeSandbox, registryProxy } from "../src/bench/grade-sandbox.ts";
 import { leakIn } from "../src/bench/grading.ts";
 import { renderBenchReport } from "../src/bench/report.ts";
 import { type AttemptResult, foldResults, readResults } from "../src/bench/results.ts";
-import { claudeTemp } from "../src/conductor/claude-worker.ts";
+import { claudeTemp, claudeTemps } from "../src/conductor/claude-worker.ts";
 import { readLedger } from "../src/ledger/ledger.ts";
 
 const TIMEOUT = 120_000;
@@ -150,7 +150,8 @@ describe("a run of both arms", () => {
       text
         .split(call.cwd.split("/").at(-1) as string)
         .join("<attempt>")
-        .replace(/\/tmp\/ist-[0-9a-f]{8}/g, "<other's temp>");
+        .replaceAll(claudeTemps(), "<temps>")
+        .replace(/<temps>\/ist-[0-9a-f]{8}/g, "<other's temp>");
     expect(same(a, flag(a, "--settings"))).toBe(same(b, flag(b, "--settings")));
     expect(JSON.parse(flag(a, "--settings")).sandbox.enabled).toBe(true);
     for (const list of ["--allowedTools", "--disallowedTools"]) {
