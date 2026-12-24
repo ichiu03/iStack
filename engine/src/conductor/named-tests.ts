@@ -5,8 +5,8 @@ import { section } from "../review/markdown.ts";
 import { BLOCK, LINE, plain } from "../review/plain.ts";
 
 const LABEL = /^\*\*Changes tests:\*\*/;
-/** The line written any way, anywhere. */
-const SAID = /^[^\w\n]*changes[^\S\n]+tests[^\w\n]*:/gim;
+/** The line written any way, anywhere. No `^`: that also matches after characters the run of marks holds. */
+const SAID = /(?<![^\n])[^\w\n]*changes[^\S\n]+tests[^\w\n]*:/gi;
 /** Where its wrapped text ends: an empty line, or one that starts something else. */
 const NEXT = /^\s*(?:$|\*\*|[-+*] |#)/;
 /** One file's path from the repo's root, and why: no folder (its name has an ending) and no pattern. */

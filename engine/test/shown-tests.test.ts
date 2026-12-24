@@ -64,6 +64,12 @@ it("they are plain text, and cut to a length, since anyone may have written them
 it("a line that is all marks and spaces is read at once", async () => {
   const w = await startsWorld(ticket(`${"* ".repeat(15_000)}\n${"\n".repeat(15_000)}`));
   close = w.close;
+  // Characters `^` takes for the start of a line, which the marks before the line may be too.
+  for (const mark of ["\u2028", "\u2029", "\r"]) {
+    const started = performance.now();
+    expect(namedTests(ticket(mark.repeat(60_000)).body)).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(1000);
+  }
   const long = [`${ONE} ${"/".repeat(30_000)}`, `${ONE} ${"a/".repeat(15_000)}`];
   for (const line of long) expect(namedTests(ticket(line).body)).toEqual([A]);
   expect(await w.shown(7)).not.toHaveProperty("tests");

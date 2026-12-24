@@ -199,15 +199,31 @@ describe("a busy night", FLOW, () => {
 
   it("asks for a yes to the fixes of one sent back, once, with what they are", async () => {
     m = await mergeWorld([answer("fix", ["major"])]);
+    await m.w.push({ "mine.md": "the user's own\n" }); // so the fix isn't for iStack to start alone
     await m.w.review();
     const { waiting, sent_back } = await m.catchUp();
+    const alone =
+      "It didn't go on by itself: its pull request holds commits iStack didn't put there, so a fix on top of them waits for you.";
     expect(waiting).toMatchObject([
       {
-        ...{ number: TICKET, for: "yes", why: "Review asked for fixes: 1 major." },
+        ...{ number: TICKET, for: "yes", why: `Review asked for fixes: 1 major. ${alone}` },
         recommended: { pick: "Say yes to the fix.", why: "Review asked for fixes: 1 major." },
       },
     ]);
     expect(sent_back).toEqual([]);
+  });
+
+  it("asks for nothing when iStack makes those fixes by itself, and says that it does", async () => {
+    m = await mergeWorld([answer("fix", ["major"])]);
+    await m.w.review();
+    const { waiting, sent_back } = await m.catchUp();
+    expect(waiting).toEqual([]);
+    expect(sent_back).toMatchObject([
+      {
+        ...{ number: TICKET, why: "Review asked for fixes: 1 major." },
+        doing: "Its next try is about to start by itself.",
+      },
+    ]);
   });
 
   it("hides a path before it cuts a stuck run's words short, so none is left half shown", async () => {

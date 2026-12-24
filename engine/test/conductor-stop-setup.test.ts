@@ -48,7 +48,7 @@ beforeEach(async () => {
   await w.sync();
   expect(await w.run()).toEqual([200, 200]);
   await w.review();
-  expect(w.ticket().state).toBe("awaiting_approval");
+  expect(w.ticket().state).toBe("approved"); // the fix goes on by itself
   reviewed = w.github.head;
   go = await fixClaude(w, FIXED, true);
 }, 60_000);
@@ -60,9 +60,8 @@ afterEach(async () => {
 const appears = (name: string) =>
   expect.poll(() => existsSync(w.file(name)), { timeout: 30_000 }).toBe(true);
 
-/** Approves the fix and starts its run: answered once claude works, or won't. */
+/** Starts the fix's run: answered once claude works, or won't. */
 async function startFix() {
-  await w.approve();
   expect((await w.dispatch()).status).toBe(200);
 }
 

@@ -236,7 +236,7 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
 ## Phase 5: one agent owns a ticket to the end
 **You can try:** a sample ticket fails its check, and the same agent fixes it without asking you again.
 
-**5.1 Resume the same agent**
+**5.1 Resume the same agent** (built with 5.2; the live fix in its proof is still to be done)
 - Passes when: (a) a fix run starts from the first run's conversation and branch; (b) its ledger row and today's total hold only what that run spent, since a resumed conversation also contains the first run's cost; (c) the saved conversation can't be read from the public run.
 - Proof: a test, plus one live fix that mentions what it tried before.
 - Risk: high, saved state and private conversations. Waits for: 0.4, 3.6. Reviewer: yes. Lock: yes.

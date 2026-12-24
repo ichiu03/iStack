@@ -24,9 +24,10 @@ export type AgentWork = TicketKey & ({ attempt: number } | { head: string });
 export interface NameStore {
   /**
    * Gives the agent starting this work a name from the list (pickName), in place of any the work
-   * had; none from an empty list. Call it in the transaction that starts the work.
+   * had; none from an empty list. The name `before` had instead, for the same agent going on, while
+   * nobody else at work goes by it. Call it in the transaction that starts the work.
    */
-  nameAgent(work: AgentWork, names: readonly string[]): void;
+  nameAgent(work: AgentWork, names: readonly string[], before?: AgentWork): void;
   /** The name that work was given, or undefined for none. */
   agentName(work: AgentWork): string | undefined;
 }
@@ -51,11 +52,14 @@ export function nameStore(db: DatabaseSync): NameStore {
   });
   const names = (rows: unknown[]) => (rows as { name: string }[]).map(({ name }) => name);
   return {
-    nameAgent(of, list) {
+    nameAgent(of, list, before) {
       const { repo, number, work } = key(of);
-      const before = names(past.all({ repo, number }));
+      const had = names(past.all({ repo, number }));
+      const own = before && names([one.get(key(before))].filter(Boolean))[0];
       drop.run({ repo, number, work });
-      const name = pickName(list, names(working.all()), before);
+      const taken = names(working.all());
+      const keeps = own !== undefined && list.length > 0 && !taken.includes(own);
+      const name = keeps ? own : pickName(list, taken, had);
       if (name) put.run({ repo, number, work, name });
     },
     agentName: (of) => names([one.get(key(of))].filter(Boolean))[0],

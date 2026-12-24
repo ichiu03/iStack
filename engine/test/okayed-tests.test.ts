@@ -13,11 +13,13 @@ import {
   mergeWorld,
   NEEDS_LABEL,
 } from "../../test-support/merge-world.ts";
-import { TICKET, TICKET_BODY } from "../../test-support/review-world.ts";
+import { PR, TICKET, TICKET_BODY } from "../../test-support/review-world.ts";
 import type { Attempt } from "../src/api.ts";
 import { buildBrief } from "../src/conductor/brief.ts";
-import { namedTests, withoutComments } from "../src/conductor/named-tests.ts";
+import { namedTests, shownTests, withoutComments } from "../src/conductor/named-tests.ts";
 import { guardedFiles } from "../src/conductor/okayed-tests.ts";
+import { prWaits } from "../src/conductor/pr-waits.ts";
+import { openStore } from "../src/conductor/store.ts";
 import { section } from "../src/review/markdown.ts";
 
 const A = "engine/test/a.test.ts";
@@ -106,12 +108,14 @@ describe("the ticket's line", () => {
     ["is elsewhere", `\n### Why\n${ONE}`],
   ])("names nothing, and Alfred can't file it, when it %s", (_, reason) => {
     expect(namedTests(ticket(reason))).toEqual([]);
+    expect(shownTests(ticket(reason))).toEqual({ tests: null }); // the window warns
     expect(taken(ticket(reason))).toBe(false);
   });
 
   it("isn't on a ticket that changes none, hidden in a comment, or on one never kept", () => {
     for (const none of [ticket(""), ticket(`<!-- ${ONE}\n${ONE} -->`)]) {
       expect(namedTests(none)).toEqual([]);
+      expect(shownTests(none)).toEqual({});
       expect(taken(none)).toBe(true);
     }
     expect(namedTests(null)).toEqual([]);
@@ -221,6 +225,38 @@ describe("a finished PR", { timeout: 60_000 }, () => {
     return m.row()?.why;
   }
   const seen = async () => (await m.w.board()).tickets.find((one) => one.number === TICKET)?.run;
+
+  it.each<[string, Changed[], string | null]>([
+    ["goes on by itself when it changes only those", [["modified", A]], null],
+    [
+      "waits when it changes another",
+      [
+        ["modified", A],
+        ["modified", B],
+      ],
+      `it changes ${B}, ${OTHER}`,
+    ],
+    ["waits when it deletes one", [["removed", A]], `it deletes ${A}, ${OTHER}`],
+    [
+      "waits when GitHub can't say whether it changes others",
+      [
+        ["modified", A],
+        ["added", "c.md"],
+      ],
+      `it changes existing tests you okayed on its ticket (${A}), but iStack couldn't check whether it changes others`,
+    ],
+  ])("the next fix of a PR whose ticket names a test %s", async (_, files, waits) => {
+    approved(ONE);
+    const changed = files.map(([status, filename]) => ({ status, filename }));
+    const gh = async (args: string[]) =>
+      args.some((arg) => arg.includes(`pulls/${PR}/files`))
+        ? JSON.stringify([changed])
+        : m.w.github.gh(args);
+    const key = { repo: FAKE_REPO, number: TICKET };
+    const store = openStore(m.w.file("conductor.db"));
+    const why = await prWaits(store, gh, key, PR).finally(() => store.close());
+    expect(why).toBe(waits && `${waits}, ${LABEL}`);
+  });
 
   it("that changes only the tests they okayed says so, everywhere, and still waits for the label", async () => {
     approved(BOTH);

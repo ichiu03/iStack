@@ -110,16 +110,19 @@ function list(guarded: Guarded[]): string {
 
 const both = new Intl.ListFormat("en", { type: "conjunction" });
 
+/** What of a PR's changes the user didn't okay: naming a test okays a change to what is in it, never its end. */
+export function unokayed({ guarded }: GuardedChanges, approved: string | null | undefined) {
+  const named = new Set(namedTests(approved));
+  return guarded.filter(({ path, did }) => did !== DOES.M || !named.has(path));
+}
+
 /**
  * What a PR that does this needs the user for: what they didn't okay on the ticket as they approved it,
- * or that they okayed it all. Naming a test okays a change to what is in it, never its end.
+ * or that they okayed it all.
  */
-export function testsWhy(
-  { guarded, all }: GuardedChanges,
-  approved: string | null | undefined,
-): string {
-  const named = new Set(namedTests(approved));
-  const other = guarded.filter(({ path, did }) => did !== DOES.M || !named.has(path));
+export function testsWhy(changes: GuardedChanges, approved: string | null | undefined): string {
+  const { guarded, all } = changes;
+  const other = unokayed(changes, approved);
   if (other.length) {
     const byVerb = Map.groupBy(other, ({ did }) => did);
     const does = [...byVerb].map(([did, those]) => `${did} ${list(those)}`);
