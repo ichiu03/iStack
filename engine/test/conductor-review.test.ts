@@ -1,6 +1,7 @@
 // A ticket entering `in_review` is reviewed on its own: CI first, then the reviewer the setting
 // names, then what the verdict does. End to end over the engine's HTTP routes, real git and a real
 // store, with a fake GitHub, worker and reviewers (test-support/review-world.ts).
+import { readFile, writeFile } from "node:fs/promises";
 import { afterEach, describe, expect, it } from "vitest";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import {
@@ -408,9 +409,13 @@ describe("an engine's reviews", FLOW, () => {
   });
 
   it("wait once the day's spend has reached the cap; CI red still says fix", async () => {
-    const seen = await inReview([answer("ship")], {
-      registry: (text) => text.replace("daily_cap_usd: 200", "daily_cap_usd: 2"),
-    });
+    const seen = await inReview([answer("ship")]);
+    // Lowered only now: a cap of $2 has no room for the run itself.
+    const registry = await readFile(w.file("agents.yaml"), "utf8");
+    await writeFile(
+      w.file("agents.yaml"),
+      registry.replace("daily_cap_usd: 200", "daily_cap_usd: 2"),
+    );
     await w.review();
     expect(seen).toHaveLength(0);
     expect(w.ticket().state).toBe("in_review");

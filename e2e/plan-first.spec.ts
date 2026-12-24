@@ -12,10 +12,11 @@ const FIRST = { timeout: 60_000 };
 const attempts = (s: Shown) =>
   s.store((store) => store.attempts(REPO, 31)).map(({ outcome }) => outcome);
 
+/** Takes a picture first, so one that doesn't fit shows how. */
 async function readable(s: Shown, where: string) {
-  expect(await misfits(s.page), where).toEqual(FITS);
-  await legible(s.page, where);
   await s.shoot(where);
+  await legible(s.page, where);
+  expect(await misfits(s.page), where).toEqual(FITS);
 }
 
 for (const look of LOOKS) {

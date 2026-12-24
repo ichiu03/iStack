@@ -2,10 +2,11 @@
 // both start it. The run itself is the Runner's (run.ts). See docs/architecture.md, "Conductor".
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import type { Attempt, RoutedTicket, TicketKey } from "../api.ts";
-import type { RunLimits } from "../registry.ts";
+import type { Attempt, DailyLimitSetting, Route, RoutedTicket, TicketKey } from "../api.ts";
+import { type RunLimits, readCostKind, readRunLimits } from "../registry.ts";
+import { readDailyLimit } from "../settings.ts";
 import { changedSinceYes, isAgain } from "./again.ts";
-import { PLAN, planStep } from "./plan.ts";
+import { nextBudget, planStep } from "./plan.ts";
 import { type RoutingInput, toUser } from "./route.ts";
 import { type NewAttempt, onTicket, Refusal, type TicketStore } from "./store.ts";
 import { judgeWaits } from "./waits.ts";
@@ -22,10 +23,28 @@ export interface Owner {
   started: string;
 }
 
+/** The registry's limits as the user has them: `daily_cap_usd` is null while the daily limit is off. */
+export type StartLimits = Omit<RunLimits, "daily_cap_usd"> & { daily_cap_usd: number | null };
+
+/** The project's registry and the user's settings. */
+interface LimitFiles {
+  registryFile: string;
+  settingsFile: string;
+}
+
+export async function startLimits({
+  registryFile,
+  settingsFile,
+}: LimitFiles): Promise<StartLimits> {
+  const limits = await readRunLimits(registryFile);
+  const on = (await readDailyLimit(settingsFile)) === "on";
+  return { ...limits, daily_cap_usd: on ? limits.daily_cap_usd : null };
+}
+
 /** What a claim checks a ticket against, besides the store. */
 export interface ClaimInput {
   input: RoutingInput;
-  limits: RunLimits;
+  limits: StartLimits;
   places: RunPlaces;
   owner: Owner;
   /** Who filed the issue (its GitHub login), and who may file issues a worker runs. */
@@ -82,42 +101,119 @@ export function dayStart(now: Date): string {
   return day.toISOString();
 }
 
-/** A limit that holds a run up: the agent's concurrency, or the day's dollars. */
-export type Limit = { slots: number } | { spent: number; cap: number };
-
-/** The limit one more run of `agent` would break now, or null. */
-export function limitReached(
-  store: TicketStore,
-  agent: string,
-  limits: RunLimits,
-  now: Date,
-): Limit | null {
-  const slots = limits.concurrency[agent] ?? 1;
-  if (store.runningCount(agent) >= slots) return { slots };
-  const [spent, cap] = [store.spentSince(dayStart(now)), limits.daily_cap_usd];
-  return spent >= cap ? { spent, cap } : null;
+/** Today's dollars: spent so far, and set aside for work going on (`hard` as in spentSince). */
+export function today(store: TicketStore, hard: number, now: Date) {
+  const since = dayStart(now);
+  const held = store.heldSince(since, hard);
+  return { spent: store.spentSince(since, hard) - held, held };
 }
 
-/** Turns down a run that would break the agent's concurrency or the daily cap. */
-function checkLimits(store: TicketStore, agent: string, limits: RunLimits, now: Date) {
-  const limit = limitReached(store, agent, limits, now);
-  if (!limit) return;
-  const why =
-    "slots" in limit
-      ? `${agent} is already running ${limit.slots}, its concurrency; try once one ends`
-      : `$${limit.spent.toFixed(2)} spent today, the daily cap is $${limit.cap}: no new runs until tomorrow`;
-  throw new Refusal(409, why);
+/** The daily limit as it holds up work that may cost `usd`. */
+export interface MoneyLimit {
+  usd: number;
+  spent: number;
+  held: number;
+  cap: number;
 }
 
 /**
- * The ticket's next attempt: its own number, branch, clone, log and session, and the route's budget, or
- * for a run that only plans at most a plan's (PLAN).
+ * How the daily limit holds up work that may cost `usd`; null when that fits beside what today has
+ * spent and set aside, or the user has the limit off.
+ */
+export function moneyLimit(
+  store: TicketStore,
+  usd: number,
+  { daily_cap_usd: cap, hard_multiplier }: Pick<StartLimits, "daily_cap_usd" | "hard_multiplier">,
+  now: Date,
+): MoneyLimit | null {
+  if (cap === null) return null;
+  const { spent, held } = today(store, hard_multiplier, now);
+  return spent + held + usd > cap ? { usd, spent, held, cap } : null;
+}
+
+const dollars = (usd: number) => `$${usd.toFixed(2)}`;
+
+/** Why the daily limit holds a run up, in plain words, and when there may be room for it. */
+export function moneyWords({ usd, spent, held, cap }: MoneyLimit): {
+  why: string;
+  room: "never" | "tomorrow" | "sooner";
+} {
+  const most = `it may cost up to ${dollars(usd)}`;
+  if (usd > cap) return { why: `${most} and the daily limit is $${cap}`, room: "never" };
+  const today = `${dollars(spent)} is spent today`;
+  if (spent >= cap) return { why: `${today} and the daily limit is $${cap}`, room: "tomorrow" };
+  const past = `${most}, which would pass the daily limit of $${cap}`;
+  if (spent + usd > cap) return { why: `${today} and ${past}`, room: "tomorrow" };
+  const aside = `${dollars(held)} is set aside for work going on`;
+  return { why: `${today}, ${aside}, and ${past}`, room: "sooner" };
+}
+
+/** A limit that holds a run up: the agent's concurrency, or the day's dollars. */
+export type Limit = { slots: number } | MoneyLimit;
+
+/**
+ * The limit one more run on `route` would break now, or null. The run counts as the most it may cost,
+ * its budget times `hard_multiplier`, so runs that start at once see each other.
+ */
+export function limitReached(
+  store: TicketStore,
+  route: Pick<Route, "agent" | "usd">,
+  limits: StartLimits,
+  now: Date,
+): Limit | null {
+  const agent = route.agent as string;
+  const slots = limits.concurrency[agent] ?? 1;
+  if (store.runningCount(agent) >= slots) return { slots };
+  return moneyLimit(store, (route.usd as number) * limits.hard_multiplier, limits, now);
+}
+
+const RUN_AGAIN = {
+  never: "it can't start while the limit is on",
+  tomorrow: "try again tomorrow",
+  sooner: "try again once some of it ends, or tomorrow",
+};
+
+/** Turns down a run that would break the agent's concurrency or the daily limit. */
+function checkLimits(store: TicketStore, route: Route, limits: StartLimits, now: Date) {
+  const limit = limitReached(store, route, limits, now);
+  if (!limit) return;
+  if ("slots" in limit) {
+    const going = `${route.agent} is already running ${limit.slots}`;
+    throw new Refusal(409, `${going}, its concurrency; try once one ends`);
+  }
+  const { spent, cap } = limit;
+  if (spent >= cap) {
+    const why = `${dollars(spent)} spent today, the daily cap is $${cap}`;
+    throw new Refusal(409, `${why}: no new runs until tomorrow`);
+  }
+  const { why, room } = moneyWords(limit);
+  throw new Refusal(409, `${why}: ${RUN_AGAIN[room]}`);
+}
+
+/** The daily limit as the window shows it; `agents` are those whose dollars it counts. */
+export async function dailyLimitSetting(
+  store: TicketStore,
+  { registryFile, settingsFile }: LimitFiles,
+  agents: readonly string[],
+  now: Date,
+): Promise<DailyLimitSetting> {
+  const [limits, daily_limit, cost] = await Promise.all([
+    readRunLimits(registryFile),
+    readDailyLimit(settingsFile),
+    readCostKind(registryFile, agents),
+  ]);
+  const { spent, held } = today(store, limits.hard_multiplier, now);
+  const limit_usd = limits.daily_cap_usd;
+  return { daily_limit, limit_usd, today_usd: spent, held_usd: held, cost };
+}
+
+/**
+ * The ticket's next attempt: its own number, branch, clone, log, session and budget.
  */
 function nextAttempt(
   store: TicketStore,
   ticket: RoutedTicket,
   { places, owner }: ClaimInput,
-  plans: boolean,
   now: Date,
 ) {
   const { repo, number } = ticket;
@@ -126,7 +222,7 @@ function nextAttempt(
   const attempt = (store.attempts(repo, number).at(-1)?.attempt ?? 0) + 1;
   const fix = store.pendingFix(repo, number);
   const slug = `issue-${number}-${attempt}`;
-  const most = plans ? PLAN : { minutes: Infinity, usd: Infinity };
+  const { minutes, usd } = nextBudget(store, ticket);
   const made: NewAttempt = {
     repo,
     number,
@@ -134,8 +230,8 @@ function nextAttempt(
     agent,
     model: route.model as string,
     effort: route.effort as NonNullable<typeof route.effort>,
-    minutes: Math.min(route.minutes as number, most.minutes),
-    usd_budget: Math.min(route.usd as number, most.usd),
+    minutes,
+    usd_budget: usd,
     // AGENTS.md's branch convention; the ledger joins on it. A fix run works on its PR's branch.
     branch: fix?.branch ?? `istack/${number}/${agent}/${attempt}`,
     fix_pr: fix?.pr ?? null,
@@ -304,7 +400,7 @@ function sameAgent(store: TicketStore, ticket: RoutedTicket): Attempt | undefine
  * to the user when it could never start. The run of a high-risk ticket with no okayed plan only plans
  * (plan.ts), which its attempt's row in `plans` says from this moment on.
  * Refuses (`Refusal`, nothing written) a ticket in another state or whose queued start (`run.start`)
- * is gone, an agent at its concurrency, and any run once the day's spend has reached the daily cap.
+ * is gone, an agent at its concurrency, and a run whose most dollars don't fit in the daily limit.
  */
 export function claimRun(store: TicketStore, key: TicketKey, run: ClaimInput, now: Date): Claim {
   let claim: Claim = { back: "", to: "awaiting_approval" };
@@ -318,9 +414,9 @@ export function claimRun(store: TicketStore, key: TicketKey, run: ClaimInput, no
       claim = kept;
       return;
     }
-    checkLimits(store, route?.agent as string, run.limits, now);
     const plans = planStep(store, ticket) === "plan";
-    const next = nextAttempt(store, ticket, run, plans, now);
+    checkLimits(store, { ...(route as Route), ...nextBudget(store, ticket) }, run.limits, now);
+    const next = nextAttempt(store, ticket, run, now);
     const before = sameAgent(store, ticket);
     store.startAttempt(next);
     if (plans) store.startPlan(next);

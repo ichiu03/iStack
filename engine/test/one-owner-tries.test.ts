@@ -20,14 +20,15 @@ const seven = { repo: REPO, number: 7 };
 describe("a try that failed", () => {
   let w: StartsWorld;
   beforeEach(async () => {
-    w = await startsWorld(...[7, 8, 9].map((number) => issue(number, DOCS_TICKET)));
+    const [seventh, eighth] = [issue(7, DOCS_TICKET), issue(8, DOCS_TICKET)];
+    w = await startsWorld(seventh, eighth, issue(9, DOCS_TICKET));
   });
   afterEach(() => w.close());
 
   const started = () => w.runs.map(({ context }) => context.attempt.number);
-  const later = async (ms = HOUR) => {
+  const later = (ms = HOUR) => {
     w.pass(ms);
-    await w.poll();
+    return w.poll();
   };
 
   it("starts the next one by itself, once, by the same agent at the ticket's own budget", async () => {

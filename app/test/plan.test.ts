@@ -1,7 +1,13 @@
 // A high-risk ticket's plan in every look: its agent's words under their headings, what iStack says of it,
 // one button to okay it and a box to say what to change.
 import { describe, expect, it } from "vitest";
-import { LOOKS, MOST_PLAN_CHANGE, type PlanView, type StartView, type TicketState } from "../../engine/src/api.ts";
+import {
+  LOOKS,
+  MOST_PLAN_CHANGE,
+  type PlanView,
+  type StartView,
+  type TicketState,
+} from "../../engine/src/api.ts";
 import { words } from "../../test-support/markup.ts";
 import { drawnTicket } from "../../test-support/ticket-drawn.ts";
 import { IDS, MOST_PLAN_TEXT } from "../src/window/view.ts";

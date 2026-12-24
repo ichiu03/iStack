@@ -34,6 +34,13 @@ export function planStep(store: TicketStore, ticket: Rated): PlanStep {
   return plan.okayed ? "build" : "okay";
 }
 
+/** What the ticket's next run may use: its route's budget, or for one that only plans at most a plan's. */
+export function nextBudget(store: TicketStore, ticket: RoutedTicket) {
+  const [minutes, usd] = [ticket.route?.minutes as number, ticket.route?.usd as number];
+  if (planStep(store, ticket) !== "plan") return { minutes, usd };
+  return { minutes: Math.min(minutes, PLAN.minutes), usd: Math.min(usd, PLAN.usd) };
+}
+
 /** What of the plan step the user approves with the ticket, for its version; none for no plan. */
 export function planPart(store: TicketStore, ticket: Rated): string[] {
   const step = planStep(store, ticket);

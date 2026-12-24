@@ -217,6 +217,23 @@ describe("a run that plans", { timeout: 60_000 }, () => {
     expect((await w.shown()).last_look?.tries).toHaveLength(2);
   });
 
+  it("takes what is left of the day when only it fits: the build waits, with its own cost", async () => {
+    await start("plans", "plans", "pr");
+    await w.go();
+    const db = new DatabaseSync(w.file("conductor.db"));
+    db.exec("UPDATE attempts SET usd = 190"); // of $200, and the plan may take $4.50
+    db.close();
+    await change("Do less.");
+    await w.go();
+    expect(outcomes()).toEqual(["planned", "planned"]);
+    await w.approve();
+    await w.go();
+    expect(outcomes()).toHaveLength(2);
+    expect((await w.shown()).start).toMatchObject({
+      ...{ state: "daily_limit", why: expect.stringMatching(/may cost up to \$(15|37\.50)/) },
+    });
+  });
+
   it("doesn't start once the day's limit is reached", async () => {
     await start("plans", "plans");
     await w.go();
