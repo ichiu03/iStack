@@ -63,8 +63,9 @@ it opens.
 **Then grill until nothing is open.** Every choice branches into the choices that hang off it. The
 frontier is the open ones whose prerequisites are settled.
 - **Ask only for choices that are the user's:** taste, priorities, real tradeoffs, what done means. Look
-  up facts in the code, `docs/`, `AGENTS.md`, `CLAUDE.md` and `.istack/`. If what they want is there
-  already, even as a setting nothing reads yet, say so and build on it. What isn't theirs
+  up facts in the code, `docs/`, `AGENTS.md`, `CLAUDE.md` and `.istack/`, and what they meant by a word or
+  decided before on earlier tickets (`gh issue list --author @me --state all --search "<word>"`). If what they want is
+  there already, even as a setting nothing reads yet, say so and build on it. What isn't theirs
   and is cheap to undo, guess and mark.
 - **On a call (voice on), one question per turn,** the one that shapes the most others first. **When
   they type (voice off), a checklist** of that job's whole frontier.
@@ -99,8 +100,9 @@ Either way, a few short sentences a turn. Detail goes in the drafts folder.
 
 - **One change per ticket:** one outcome that one agent can finish and prove. A small job gets a short
   ticket. A high-risk one carries its own tests, never a second ticket for them.
-- **Every answer goes on the ticket,** in the user's words for things. Never say how to build it, unless
-  the user decided that.
+- **Every answer goes on the ticket,** in the user's words for things: a big choice with its reason, a
+  guess marked as one. A word of theirs that `docs/` doesn't explain goes under "Words", with what they
+  mean by it, on each ticket that uses it. Never say how to build it, unless the user decided that.
 - **`ticket-schema.md` is the format.** On a public repo everyone can read it: no employer names, private
   product details, project data, or text from files that aren't in git.
 - **Save as you go,** since a call can end at any moment. Each intake gets a new folder,
