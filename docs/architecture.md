@@ -724,17 +724,17 @@ process calls the engine.
     registry with no setting, or with no adapter (`ADAPTERS` in `workers.ts`, or the runner's
     `adapters`; only `claude-code` today). If the fallback can't either, the ticket goes to
     `needs_user`. Rules match on type, risk, size and complexity; for a rule, a missing or unknown
-    complexity is medium.
+    complexity is medium, and a rule naming any other than low, medium or high is refused.
   - Claude does every ticket for now (the user, 2026-12-23): the repo's one rule sends any ticket
     to `claude-code`. Codex and Devin stay registered but off, and get no work.
   - Effort (`effortFor`): the ticket's complexity, low, medium or high; medium with no
-    `complexity:` label. A retry gets one step more than the first try, never above high. Risk,
-    type, size and the settings' `effort=` don't change it; the user can, at approval. A retry
-    (`decideRoute`'s `retry`) is routed by the Runner after a counted failure (see "Runs", End), or
-    after a `fix` verdict.
-  - Needing the Mac (`macNeed`): whether the ticket's body, as last synced, has the entry "needs the
-    Mac", with what for ("needs the Mac: Xcode"), under `### Waits for` (or `### Depends on`, as
-    today's form has it). Nothing reads it yet: it is for choosing between the cloud and the Mac.
+    `complexity:` label. Risk, type, size and the settings' `effort=` don't change it; the user can,
+    at approval. A ticket coming back after a run never gets less than that run used (`last`), so a
+    raise by the user holds, and gets one step more, up to high, after a counted failure (see
+    "Runs", End) or a `fix` verdict (`harder`).
+  - Needing the Mac (`macNeed`): whether the ticket's body, as last synced, says "needs the Mac", with
+    what for ("needs the Mac: Xcode"), under `### Waits for` (or `### Depends on`, as today's form
+    has it). "No longer needs the Mac" and "needs the Mac: none" are a no. Nothing reads it yet: it is for choosing between the cloud and the Mac.
   - The reason says it all in one line: the labels the rule matched, the rule and its pick, why
     an agent was passed over, the fallback if it can take work, the effort and why, and the budget.
     E.g. "any ticket → claude-code/default (rule default); effort low (complexity low); budget 45

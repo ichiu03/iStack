@@ -1,7 +1,8 @@
 // The registry check (check.ts, `pnpm conductor check`): an agent or model gets no work until
 // `.istack/agents.yaml` says why it should.
 import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
@@ -96,5 +97,23 @@ describe("pnpm conductor check", () => {
     const { stdout } = await promisify(execFile)("node", [cli, "check"]);
     expect(stdout).toContain("every agent says why it should get work");
     expect(stdout).not.toContain("warning");
+  });
+
+  it("prints a warning for an enabled agent with no adapter, and still exits 0", async () => {
+    // The command reads the registry of the package it is in, so this is a package of its own.
+    const root = await mkdtemp(join(tmpdir(), "istack-test-"));
+    await cp(join(ROOT, "engine", "src"), join(root, "engine", "src"), { recursive: true });
+    await cp(join(ROOT, "package.json"), join(root, "package.json"));
+    await mkdir(join(root, ".istack"));
+    const rules = rule("r", "claude-code", "claude-code") + rule("s", "later", "claude-code");
+    await writeFile(
+      join(root, ".istack", "agents.yaml"),
+      registry({ "claude-code": on, later: on }, rules),
+    );
+    const cli = join(root, "engine", "src", "conductor", "cli.ts");
+    const { stdout } = await promisify(execFile)("node", [cli, "check"]);
+    expect(stdout).toContain(
+      "warning: later is enabled but has no adapter yet: its rules' tickets go to their fallbacks",
+    );
   });
 });

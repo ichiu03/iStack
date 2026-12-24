@@ -481,6 +481,16 @@ describe("budgets", RUNS, () => {
     expect(await w.calls()).toEqual([]);
   });
 
+  it("never retries with less effort than the user gave the run that failed", async () => {
+    await w.plan({ 7: ["fail"] });
+    await post(ROUTES.conductorSync);
+    await post(ROUTES.conductorRoute);
+    await post(ROUTES.conductorEffort, { repo: FAKE_REPO, number: 7, effort: "high" });
+    await approve(7);
+    expect(await runToEnd(7)).toMatchObject({ outcome: "failed", effort: "high" });
+    expect(stored(7)).toMatchObject({ state: "awaiting_approval", route: { effort: "high" } });
+  });
+
   it("sends a ticket to the user after two failed attempts, labelling its issue", async () => {
     await w.plan({ 7: ["fail", "fail"] });
     await approve(7);
@@ -610,6 +620,16 @@ describe("how a run ends", RUNS, () => {
     expect(await w.calls()).toEqual([]);
     expect(stored(7)).toMatchObject({ state: "awaiting_approval", route: { effort: "low" } });
     expect(await readLedger(file("ledger.jsonl"))).toEqual([]);
+  });
+
+  it("keeps the effort the user gave a run that couldn't start", async () => {
+    runner.deps.isolation.remote = () => join(w.dir, "nowhere.git"); // GitHub can't be reached
+    await post(ROUTES.conductorSync);
+    await post(ROUTES.conductorRoute);
+    await post(ROUTES.conductorEffort, { repo: FAKE_REPO, number: 7, effort: "medium" });
+    await approve(7);
+    expect(await runToEnd(7)).toMatchObject({ outcome: "unstarted", effort: "medium" });
+    expect(stored(7)).toMatchObject({ state: "awaiting_approval", route: { effort: "medium" } });
   });
 
   it("clears what a crashed engine left at the clone's path before cloning", async () => {

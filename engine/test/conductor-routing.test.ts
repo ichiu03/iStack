@@ -291,6 +291,24 @@ describe("effort", () => {
     expect(route.reason).toContain(`; effort ${why}; `);
   });
 
+  it.each([
+    // [complexity, the last run's effort, one step harder?, effort, why]
+    ["low", "high", true, "high", "high (retry, already high)"],
+    ["low", "medium", true, "high", "high (retry, one step up from medium)"],
+    ["high", "low", true, "high", "high (retry, already high)"],
+    ["medium", "low", true, "high", "high (retry, one step up from medium)"],
+    ["low", "high", false, "high", "high (as hard as its last run)"],
+    ["high", "low", false, "high", "high (complexity high)"],
+  ] as const)(
+    "never drops below the last run's: complexity %s after %s, harder %s, is %s",
+    async (complexity, last, harder, effort, why) => {
+      const ticket = labels("docs", "low", "S", complexity);
+      const { route } = decideRoute(ticket, await input(), harder, last);
+      expect(route.effort).toBe(effort);
+      expect(route.reason).toContain(`; effort ${why}; `);
+    },
+  );
+
   it("comes from complexity and retry alone, whatever the type, risk and size (property)", async () => {
     const now = await input();
     const first: Record<string, Effort> = { low: "low", medium: "medium", high: "high" };
@@ -362,6 +380,13 @@ describe("routing table", () => {
     expect(() =>
       parseRoutingTable(text(`${odd}    fallback: {agent: a, model: default}\n`)),
     ).toThrow(/rule "r" can match only type, risk, size/);
+  });
+
+  it.each(["hgih", "[low, hgih]", "[]"])("rejects a rule matching on complexity %s", (level) => {
+    const odd = `  - name: r\n    match: {complexity: ${level}}\n    agent: a\n    model: default\n`;
+    expect(() =>
+      parseRoutingTable(text(`${odd}    fallback: {agent: a, model: default}\n`)),
+    ).toThrow(/rule "r" can match complexity only on low, medium, high/);
   });
 
   it.each([
@@ -491,6 +516,27 @@ describe("a ticket that needs the Mac", () => {
       "### Waits for\n#12, #13 and needs the Mac: Xcode; #14",
       "Xcode",
     ],
+    ["as a sentence", "### Waits for\n#12. Needs the Mac: Xcode.", "Xcode"],
+    [
+      "as a sentence before another",
+      "### Waits for\nNeeds the Mac: Xcode 26.1. Then #12.",
+      "Xcode 26.1",
+    ],
+    ["in a checklist", "### Waits for\n- [ ] needs the Mac: Xcode", "Xcode"],
+    ["in a numbered list", "### Waits for\n1. needs the Mac: Xcode", "Xcode"],
+    ["in brackets", "### Waits for\n#12 (needs the Mac: Xcode)", "Xcode"],
+    ["with it as its subject", "### Waits for\nIt needs the Mac: Xcode", "Xcode"],
+    [
+      "with a detail in brackets",
+      "### Waits for\nneeds the Mac: a phone (iOS 26)",
+      "a phone (iOS 26)",
+    ],
+    ["after something it isn't", "### Waits for\nnot blocked, but needs the Mac: Xcode", "Xcode"],
+    [
+      "on a later line than a no",
+      "### Waits for\n#12 no longer needs the Mac\nneeds the Mac: Xcode",
+      "Xcode",
+    ],
     ["without what for", "### Waits for\n#12, needs the Mac\n", null],
     [
       "where today's form puts it",
@@ -506,6 +552,9 @@ describe("a ticket that needs the Mac", () => {
     ["waits for tickets", "### Waits for\n#12, #13\n"],
     ["says it elsewhere", "### Goal\nneeds the Mac: Xcode\n\n### Waits for\nnothing\n"],
     ["says it no longer does", "### Waits for\n#12, which no longer needs the Mac\n"],
+    ["answers no", "### Waits for\nneeds the Mac: no\n"],
+    ["answers none", "### Waits for\n- **Needs the Mac:** None.\n"],
+    ["says nothing in it does", "### Waits for\nnothing here needs the Mac\n"],
     ["says it in a hint", "### Waits for\n<!-- needs the Mac: Xcode -->\nnothing\n"],
     ["says nothing", ""],
   ])("can run anywhere when it %s", async (_name, body) => {

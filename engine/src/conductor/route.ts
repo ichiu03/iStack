@@ -97,14 +97,18 @@ function facts(rule: Rule, ticket: Labels): string {
 
 /**
  * How hard the agent thinks: as hard as the ticket is complex, a missing or unknown complexity
- * counting as medium, and one step harder on a retry, up to high (the user, 2026-12-23). Risk, size
- * and type don't change it.
+ * counting as medium. After a run, never less than that run, and one step more when it must think
+ * harder, up to high (the user, 2026-12-23). Risk, size and type don't change it.
  */
-function effortFor(ticket: Labels, retry: boolean): [Effort, string] {
-  const first = rated(ticket) ?? "medium";
-  if (!retry) return [first, rated(ticket) ? `complexity ${first}` : "no complexity set"];
-  const harder = EFFORTS[EFFORTS.indexOf(first) + 1];
-  return harder ? [harder, `retry, one step up from ${first}`] : [first, "retry, already high"];
+function effortFor(ticket: Labels, harder: boolean, last: Effort = "low"): [Effort, string] {
+  const own = rated(ticket) ?? "medium";
+  const from = EFFORTS.indexOf(last) > EFFORTS.indexOf(own) ? last : own;
+  if (harder) {
+    const next = EFFORTS[EFFORTS.indexOf(from) + 1];
+    return next ? [next, `retry, one step up from ${from}`] : [from, "retry, already high"];
+  }
+  if (from !== own) return [from, "as hard as its last run"];
+  return [own, rated(ticket) ? `complexity ${own}` : "no complexity set"];
 }
 
 /** The budget for a size, from the table's own keys only: `size:constructor` finds nothing. */
@@ -125,10 +129,16 @@ export function toUser(store: TicketStore, { repo, number }: TicketKey, why: str
 
 /**
  * Where a ticket goes: the first matching rule's agent, or its fallback when that agent can't
- * take work; to the user when it is too big or neither agent can take it. `retry` is a ticket
- * coming back after a failed run.
+ * take work; to the user when it is too big or neither agent can take it. For one
+ * coming back after a run, `last` is the effort that run used, which the user may have raised, and
+ * `harder` whether it must think harder now: that run failed, or its PR needs fixing.
  */
-export function decideRoute(ticket: Labels, input: RoutingInput, retry = false): Decision {
+export function decideRoute(
+  ticket: Labels,
+  input: RoutingInput,
+  harder = false,
+  last?: Effort,
+): Decision {
   const { table, unavailable } = input;
   const budget = budgetFor(table, ticket.size);
   if (!budget)
@@ -147,7 +157,7 @@ export function decideRoute(ticket: Labels, input: RoutingInput, retry = false):
   } else if (!unavailable.has(fallback.agent)) {
     reason += `; fallback ${fallback.agent}/${fallback.model}`;
   }
-  const [effort, why] = effortFor(ticket, retry);
+  const [effort, why] = effortFor(ticket, harder, last);
   reason += `; effort ${effort} (${why}); budget ${budget.minutes} min, $${budget.usd}`;
   const model = table.models[pick.agent]?.[pick.model] ?? null;
   return {
@@ -261,8 +271,24 @@ export interface MacNeed {
 
 /** Where a ticket says what it waits for: the plan's name for the section, and today's form's. */
 const WAITS_FOR = ["### Waits for", "### Depends on"];
-/** "needs the Mac: Xcode" as an entry of its own, so "no longer needs the Mac" isn't one. */
-const NEEDS_MAC = /(?:^|[,;]|\band\b)[\s*+-]*needs the mac\b[\s*:]*([^;]*)/i;
+/** "needs the Mac: Xcode", with what for up to the end of the sentence or the brackets it is in. */
+const NEEDS_MAC = /\bneeds the mac\b[\s*:?]*((?:\([^)]*\)|\.(?!\s|$)|[^.;()])*)/gi;
+/** What parts one thing a line says from the next. */
+const CLAUSE = /[.,;()]|\b(?:and|but)\b/i;
+/** A "no" in the words before it, in the same clause: "#12, which no longer needs the Mac". */
+const DENIED = /\b(?:no|not|none|nothing|nobody|never|neither|nor)\b/i;
+/** "needs the Mac: none" */
+const ANSWERS_NO = /^(?:no|none|not|nothing|n\/a)\b(?!-)/i;
+
+/** What one line says of the Mac, once for each time it says it needs it. */
+const macNeeds = (line: string): MacNeed[] =>
+  [...line.matchAll(NEEDS_MAC)]
+    .filter(
+      (said) =>
+        !DENIED.test(line.slice(0, said.index).split(CLAUSE).at(-1) ?? "") &&
+        !ANSWERS_NO.test(said[1] ?? ""),
+    )
+    .map((said) => ({ why: said[1]?.trim() || null }));
 
 /**
  * Whether the ticket says, where it lists what it waits for, that it can only run on the Mac; null
@@ -271,9 +297,7 @@ const NEEDS_MAC = /(?:^|[,;]|\band\b)[\s*+-]*needs the mac\b[\s*:]*([^;]*)/i;
  */
 export function macNeed(store: TicketStore, { repo, number }: TicketKey): MacNeed | null {
   const body = store.body(repo, number)?.text ?? "";
-  const lines = WAITS_FOR.flatMap((heading) => section(body, heading) ?? []);
-  const found = lines.map((line) => NEEDS_MAC.exec(line)).find((one) => one !== null);
-  return found ? { why: found[1]?.trim().replace(/\.$/, "") || null } : null;
+  return WAITS_FOR.flatMap((at) => section(body, at) ?? []).flatMap(macNeeds)[0] ?? null;
 }
 
 /** An approved ticket whose issue isn't open or whose labels changed goes back to waiting. */

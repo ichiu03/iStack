@@ -107,6 +107,8 @@ the conductor's rules for hard or high-stakes tickets (e.g. high risk, design-he
 failure); low for mechanical work. The effort sits next to the agent in the routing reason, is stored in
 the ledger so the benchmarks show whether high paid off, and the app lets the user pick it (low, medium,
 high) alongside the agent, at dispatch approval or per ticket.
+Replaced 2026-12-23 (`istack-plus-pstack.md`, layer 3): a ticket's complexity sets its effort, and risk no
+longer does. A retry still thinks harder than the run before it.
 
 **Risk levels (proposed starting defaults, pending the user's confirmation):** stored in a per-project
 config file next to `agents.yaml` (e.g. `.istack/risk.yaml`), owned and edited by the user. Drafted by
