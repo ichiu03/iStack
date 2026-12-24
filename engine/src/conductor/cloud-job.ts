@@ -768,7 +768,7 @@ async function runAll(
   const scripts = scriptsOf(await packageJson());
   const sandbox = await sandboxHere([playbooks, ...(look ? [repo] : [])]);
   const command = (resume?: string) => {
-    const options = { playbooks, look, resume };
+    const options = { playbooks, plugin: true, look, resume };
     return [
       ...program,
       ...claudeArgs({ model, effort, session, log }, Number(usd), scripts, sandbox, options),

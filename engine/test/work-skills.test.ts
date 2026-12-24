@@ -50,9 +50,9 @@ describe("the worker's brief", () => {
       // pstack's bug-fix, step 1, and diagnosing-bugs
       "Force a hard bug to show before giving up on it.",
       "don't pass a guess off as a fix",
-      // what wins over a playbook's steps
-      "This wins over any playbook step:",
-      "you do the fix yourself, even where a step hands it to a subagent",
+      // what wins over pstack
+      "This whole brief wins over anything pstack says.",
+      "You lead this ticket and own its result, whoever wrote the code",
       "is there to use, never required",
       "The engine pushes, opens the PR and merges.",
       "Skip a step that needs a tool you don't have",

@@ -7,7 +7,7 @@ import { type AlfredWorld, alfredWorld, REPO } from "../../test-support/alfred-w
 import { TYPES } from "../src/alfred/answer.ts";
 import { rulesPath } from "../src/alfred/rules.ts";
 import { namedTests } from "../src/conductor/named-tests.ts";
-import { playbookSection } from "../src/conductor/playbooks.ts";
+import { pstackSection } from "../src/conductor/playbooks.ts";
 import { cantBeUndone } from "../src/conductor/risk.ts";
 import { ticketLabels } from "../src/gh.ts";
 import { reviewTicket } from "../src/review/gather.ts";
@@ -69,7 +69,7 @@ it("its type is a label that picks the playbook, one of the schema's, and he mus
   const label = filed?.labels.find((one) => one.startsWith("type:"));
   expect(label).toBe("type:research");
   const { type } = ticketLabels((filed?.labels ?? []).map((name) => ({ name })));
-  expect(await playbookSection(type, "/pstack")).toContain("# Investigation");
+  expect(pstackSection({ type, dir: "/pstack" })).toContain("which is labelled research.");
 });
 
 it("a ticket names the existing tests it changes, and one that isn't there is refused", async () => {
