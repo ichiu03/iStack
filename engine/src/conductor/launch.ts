@@ -24,6 +24,15 @@ export interface LaunchDeps extends Workers {
   settingsFile: string;
 }
 
+/** What a launch is for, when it isn't the user's own Run. */
+interface LaunchFor {
+  /** The queued start the run is for. */
+  start?: string;
+  /** When that start was looked at: what GitHub said since of what it waits for is new enough. */
+  since?: Date;
+  signal?: AbortSignal;
+}
+
 /** A run claimed and ready for `Runner.start`. */
 export interface Launched {
   attempt: Attempt;
@@ -58,16 +67,17 @@ async function fixedPr(gh: Gh, repo: string, { pr, head, review }: PendingFix): 
 
 /**
  * Refreshes an approved ticket's issue, and what it waits for, from GitHub, then claims its run
- * (claimRun, one transaction); null, claiming nothing, once `signal` has aborted. `start` is the queued start the
- * run is for, if it is for one. A ticket that can't run is a `Refusal` saying where it went.
+ * (claimRun, one transaction); null, claiming nothing, once `signal` has aborted. A ticket that can't
+ * run is a `Refusal` saying where it went.
  */
 export async function launch(
   store: TicketStore,
   key: TicketKey,
   deps: LaunchDeps,
-  { start, signal }: { start?: string; signal?: AbortSignal } = {},
+  { start, signal, since }: LaunchFor = {},
 ): Promise<Launched | null> {
   const { runner, places } = canRun(deps);
+  const asking = { now: () => runner.now(), since: since ?? runner.now(), signal };
   const { repo, number } = key;
   if (!store.ticket(repo, number)) throw new Refusal(404, `no ticket ${repo}#${number}`);
   const issue = await fetchIssue(forRepo(deps.gh, repo), repo, number);
@@ -85,7 +95,7 @@ export async function launch(
   // A fix runs on its PR's branch: only while GitHub has the PR open at the commit reviewed.
   const fix = store.pendingFix(repo, number);
   const pr = fix && (await fixedPr(deps.gh, repo, fix));
-  await askAwaited(store, deps.gh, key, () => runner.now(), signal);
+  await askAwaited(store, deps.gh, key, asking);
   if (signal?.aborted) return null;
   const { author } = issue;
   const run = { input, limits, places, owner, author, trusted, bodyHash, pr, start, names };

@@ -6,21 +6,28 @@ import { section } from "../review/markdown.ts";
 import { plain } from "../review/plain.ts";
 import type { TicketStore } from "./store.ts";
 import { fetchAwaited } from "./sync.ts";
-import type { AwaitedStatus } from "./wait-rows.ts";
+import type { Awaited, AwaitedStatus } from "./wait-rows.ts";
 
 /** The sections that name them: old tickets have the first, new ones the second. */
 const SECTIONS = ["### Depends on", "### Waits for"];
-/** What a line may start with before its words: a list mark, a checkbox, emphasis. */
-const MARKS = /^[\s>*+-]*(?:\[[ x]\]\s*)?[*_`]*/i;
+/** What a line may start with before its words: a list mark or number, a checkbox, emphasis. */
+const MARKS = /^[\s>*+-]*(?:\d{1,3}[.)]\s+(?=\S))?(?:\[[ x]\]\s*)?[*_`]*/i;
 const NONE = /^(?:none\b|n\/a\b|(?:nothing|no response)[._*]*$)/i;
+/** A remark beside "none", such as "(its wiring waits for #39)". */
+const REMARK = /\([^()]*\)/g;
+/** Words that make a remark an exception to the "none" before it. */
+const EXCEPTION = /\b(?:except|unless|until|but|besides|apart|only|after|before|first)\b/i;
 /** Goes on the same line, but names no ticket (docs/plans/istack-plus-pstack-build.md). */
 const NEEDS_MAC = /\bneeds (?:the|a|my|your|this) mac\b/gi;
 const LINK =
   /https?:\/\/(?:www\.)?github\.com\/([\w.-]{1,100}\/[\w.-]{1,100})\/(?:issues|pull)\/(\d{1,9})(?!\w)[^\s)>\]]*/gi;
 const SHORT = /(?:(?<![\w./-])([\w.-]{1,100}\/[\w.-]{1,100}))?#(\d{1,9})(?!\w)/g;
 const RANGE = /#\d+(?:\s*(?:-|–|—|to|through)\s*#|[-–—])\d/i;
-/** What looks like a ticket once those read are taken out: a draft's `#T02`, a bare `13`. */
-const LEFT_OVER = /#\w|(?:^|[,;&]|\band\b)\s*\d+\s*(?:$|[,;&.]|\band\b)/i;
+/** A ticket named another way: a draft's `#T02` or `T02`, `GH-12`, "issue 12". */
+const OTHER_NAME = /#\w|\bT\d+\b|\bGH-\d|\b(?:issues?|tickets?|PRs?|pull requests?)\s+\d/i;
+/** A bare `13` in a list of them, once those read are taken out. */
+const BARE =
+  /(?:^|[,;&+]|(?<!\S)\/|\b(?:and|or|plus)\b)\s*\d+\s*(?:$|[,;&+/.]|\b(?:and|or|plus)\b)/i;
 
 export interface Named {
   numbers: number[];
@@ -28,10 +35,17 @@ export interface Named {
   unread: string | null;
 }
 
+/** A section that starts with "none": what it says, unread, when it names a ticket all the same. */
+function readNone(said: string): Named {
+  const rest = said.replace(REMARK, (remark) => (EXCEPTION.test(remark) ? remark : ""));
+  const names = OTHER_NAME.test(rest) || rest.search(LINK) >= 0;
+  return { numbers: [], unread: names ? said : null };
+}
+
 function readSection(lines: string[], repo: string): Named {
   const said = lines.map((line) => line.replace(MARKS, "").trim()).filter(Boolean);
   const numbers: number[] = [];
-  if (!said.length || NONE.test(said[0] as string)) return { numbers, unread: null };
+  if (NONE.test(said[0] ?? "none")) return readNone(said.join(" "));
   let unread: string | undefined;
   let words = "";
   for (const line of said) {
@@ -42,7 +56,8 @@ function readSection(lines: string[], repo: string): Named {
       return "";
     };
     const rest = line.replace(NEEDS_MAC, "").replace(LINK, take).replace(SHORT, take);
-    if (elsewhere || RANGE.test(line) || LEFT_OVER.test(rest)) unread ??= line;
+    if (elsewhere || [RANGE.test(line), OTHER_NAME.test(rest), BARE.test(rest)].includes(true))
+      unread ??= line;
     words += rest;
   }
   if (!numbers.length && /\w/.test(words)) unread ??= said.join(" ");
@@ -67,15 +82,33 @@ function namedBy(store: TicketStore, { repo, number, state }: Ticket): Named {
   return ticketsNamed(text ?? "", repo);
 }
 
+/** What GitHub last said of an issue, unless its ticket has changed since. */
+function lastSaid(store: TicketStore, repo: string, number: number): Awaited | undefined {
+  const said = store.awaited(repo, number);
+  const changed = store.ticket(repo, number)?.updated_at ?? "";
+  return said && changed <= said.asked_at ? said : undefined;
+}
+
+/** What a ticket's own state settles, with no word from GitHub; null when only GitHub can tell. */
+function settled(store: TicketStore, repo: string, number: number): "merged" | "going" | null {
+  const state = store.ticket(repo, number)?.state;
+  if (state === "running" || state === "in_review") return "going";
+  return state === "merged" ? state : null;
+}
+
 /**
  * Where a ticket another waits for stands. `going`: its run or its PR is under way, and what comes of
- * it moves it. Any other is as GitHub last said, `open` until it was asked.
+ * it moves it. Only the ticket's own `merged` is for good: any other is as GitHub last said, since a
+ * merge can be reverted and its issue reopened. `unasked`: its issue isn't open, and only GitHub can
+ * say whether that was a merge.
  */
-function standing(store: TicketStore, repo: string, number: number): AwaitedStatus | "going" {
-  const state = store.ticket(repo, number)?.state;
-  if (state === "merged") return "merged";
-  if (state === "running" || state === "in_review") return "going";
-  return store.awaited(repo, number)?.github ?? "open";
+type Standing = AwaitedStatus | "going" | "unasked";
+
+function standing(store: TicketStore, repo: string, number: number): Standing {
+  const known = settled(store, repo, number) ?? lastSaid(store, repo, number)?.github;
+  if (known) return known;
+  const issue = store.ticket(repo, number)?.github;
+  return issue === "closed" || issue === "gone" ? "unasked" : "open";
 }
 
 /** The numbers each ticket still waits for, of those that could start themselves. */
@@ -137,7 +170,7 @@ function circleWords(next: Next, number: number): string | null {
 }
 
 /** What waiting for a ticket can never lead to, by where it stands. */
-const NEVER: Partial<Record<AwaitedStatus | "going", string>> = {
+const NEVER: Partial<Record<Standing, string>> = {
   closed: "was closed without being merged",
   gone: "doesn't exist",
 };
@@ -187,22 +220,50 @@ export function judgeWaits(store: TicketStore, ticket: Ticket): Waits | null {
   return { why: [`waiting for ${listed(left)}`, ...held, then].join("; "), stuck: false };
 }
 
-/** The issues only GitHub can tell of: neither merged nor under way here. */
+/** The issues only GitHub can tell of: those whose own ticket is neither merged nor under way. */
 const toAsk = (store: TicketStore, ticket: Ticket) =>
-  namedBy(store, ticket).numbers.filter((one) =>
-    ["open", "closed", "gone"].includes(standing(store, ticket.repo, one)),
-  );
+  namedBy(store, ticket).numbers.filter((one) => !settled(store, ticket.repo, one));
 
-/** How long what GitHub said of an issue is gone by, unless a sync shows that it changed. */
+/** Whether a ticket waits for others, or GitHub must say that it still doesn't. */
+export const isAboutOthers = (store: TicketStore, ticket: Ticket): boolean =>
+  judgeWaits(store, ticket) !== null || toAsk(store, ticket).length > 0;
+
+/** How long what GitHub said of an issue is gone by, unless its ticket changes. */
 const ASK_AGAIN_MS = 5 * 60_000;
 
 /** Whether it is time to ask GitHub again about what a ticket waits for. */
 export function askDue(store: TicketStore, ticket: Ticket, now: Date): boolean {
   return toAsk(store, ticket).some((one) => {
-    const asked = store.awaited(ticket.repo, one)?.asked_at;
-    if (!asked || now.getTime() - Date.parse(asked) >= ASK_AGAIN_MS) return true;
-    return (store.ticket(ticket.repo, one)?.updated_at ?? "") > asked;
+    const said = lastSaid(store, ticket.repo, one);
+    return !said || now.getTime() - Date.parse(said.asked_at) >= ASK_AGAIN_MS;
   });
+}
+
+/** The questions each `gh` is on now, by issue: who asks the same meanwhile shares the answer. */
+const underWay = new WeakMap<Gh, Map<string, { at: Date; answer: Promise<AwaitedStatus> }>>();
+
+/** What GitHub says of an issue, asked no earlier than `since`, and when it was asked. */
+async function ask(gh: Gh, repo: string, number: number, since: Date, now: Date) {
+  const asking = underWay.get(gh) ?? new Map();
+  underWay.set(gh, asking);
+  const key = `${repo}#${number}`;
+  const other = asking.get(key);
+  if (other && other.at >= since) return { github: await other.answer, at: other.at };
+  // Timed before the answer, so a change a sync sees meanwhile is asked about.
+  const mine = { at: now, answer: fetchAwaited(gh, repo, number) };
+  asking.set(key, mine);
+  try {
+    return { github: await mine.answer, at: now };
+  } finally {
+    if (asking.get(key) === mine) asking.delete(key);
+  }
+}
+
+export interface Asking {
+  now: () => Date;
+  /** What GitHub said from then on needn't be asked again: when this start was looked at. */
+  since: Date;
+  signal?: AbortSignal;
 }
 
 /** Asks GitHub about each issue an approved ticket waits for that only GitHub can tell of. */
@@ -210,14 +271,14 @@ export async function askAwaited(
   store: TicketStore,
   gh: Gh,
   { repo, number }: TicketKey,
-  now: () => Date,
-  signal?: AbortSignal,
+  { now, since, signal }: Asking,
 ): Promise<void> {
   const ticket = store.ticket(repo, number);
   if (ticket?.state !== "approved") return; // it can't start anyway
   for (const one of toAsk(store, ticket)) {
     if (signal?.aborted) return;
-    const asked = now(); // before the answer, so a change a sync sees meanwhile is asked about
-    store.setAwaited(repo, one, await fetchAwaited(gh, repo, one), asked);
+    if ((lastSaid(store, repo, one)?.asked_at ?? "") >= since.toISOString()) continue;
+    const { github, at } = await ask(gh, repo, one, since, now());
+    store.setAwaited(repo, one, github, at);
   }
 }

@@ -1,6 +1,7 @@
 // A ticket starts only once every ticket it waits for has merged, then by itself and once; one that
 // never could goes to the user, and nothing else is held up. The clock is the test's.
 import { DatabaseSync } from "node:sqlite";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { issue } from "../../test-support/github-fake.ts";
 import { type StartsWorld, startsWorld } from "../../test-support/starts-world.ts";
@@ -26,6 +27,8 @@ let w: StartsWorld;
 afterEach(() => w.close());
 beforeEach(async () => {
   w = await startsWorld(ticket(7), ticket(8, "#7"), ticket(9));
+  // A sync stamps tickets by the real clock, and what GitHub said is only good if it was said later.
+  w.clock.now = new Date(2100, 0, 1, 12);
 });
 
 /** The tickets given a worker so far; sorted, as two started in one look come in either order. */
@@ -132,6 +135,41 @@ describe("a ticket that waits for another", () => {
     expect(back.reason).toContain("not started: the issue changed since you approved it");
     await approveAll(8); // the edit, approved
     expect(startedRuns()).toEqual([8]);
+  });
+
+  it("isn't in a circle by an edit nobody has approved", async () => {
+    await w.approve(7, {}); // with "none"
+    w.github.issues = [ticket(7, "#8"), ticket(8, "#7")];
+    await w.sync();
+    await approveAll(8);
+    expect(await w.shown(8)).toMatchObject({ state: "approved", start: { why: WAITS_FOR_7 } });
+  });
+
+  it("goes by that one's run and PR while they are under way, not by its closed issue", async () => {
+    await approveAll(7, 8);
+    w.github.issues = [ticket(7, "none", { state: "CLOSED" }), ticket(8, "#7")];
+    for (const state of ["running", "in_review"]) {
+      if (state === "in_review") await w.end(7);
+      expect(w.state(7)).toBe(state);
+      await w.sync();
+      w.pass(6 * MINUTE);
+      await w.poll();
+      expect(await w.shown(8)).toMatchObject({ state: "approved", start: { why: WAITS_FOR_7 } });
+    }
+  });
+
+  it("says that rather than that every slot is taken, by itself and with Run", async () => {
+    w.github.issues = [ticket(7), ticket(8, "#7"), ticket(9), ticket(10), ticket(11, "#7")];
+    await w.sync();
+    await approveAll(9, 10, 8);
+    expect(startedRuns()).toEqual([9, 10]); // the most at once
+    await w.approve(11, {});
+    expect((await w.run(11)).body.error).toContain(WAITS_FOR_7);
+    await w.poll();
+    for (const number of [8, 11]) {
+      const start = { state: "ticket", why: WAITS_FOR_7 };
+      expect((await w.shown(number)).start).toMatchObject(start);
+    }
   });
 
   it("doesn't start with Run either, but then starts by itself", async () => {
@@ -262,9 +300,19 @@ describe("tickets that can never start", () => {
     await approveAll(8);
     w.github.issues = [ticket(7, "none", { state: "CLOSED" }), ticket(8, "#7")];
     await w.sync();
-    w.pass(1_000);
+    w.pass(5 * MINUTE);
     await w.poll();
     await expectStuck(8, "it waits for #7, which was closed without being merged");
+  });
+
+  it("but not in a circle through one whose issue is closed, though GitHub wasn't asked", async () => {
+    w.github.issues = [ticket(7, "#8"), ticket(8, "#9"), ticket(9, "#7")];
+    await w.sync();
+    w.github.issues = [ticket(7, "#8"), ticket(8, "#9"), ticket(9, "#7", { state: "CLOSED" })];
+    await w.sync();
+    await approveAll(7);
+    const start = { why: WAITS_FOR_7.replace("#7", "#8") };
+    expect(await w.shown(7)).toMatchObject({ state: "approved", start });
   });
 
   it("waiting for something iStack can't read", async () => {
@@ -333,7 +381,6 @@ describe("a ticket waiting for work done outside iStack", () => {
   });
 
   it("starts at once when a sync shows that something changed", async () => {
-    w.clock.now = new Date(2100, 0, 1, 12); // a sync stamps tickets by the real clock
     await approveAll(8);
     w.github.issues = [{ ...ticket(7), state: "MERGED" as "CLOSED" }, ticket(8, "#7")];
     w.pass(1_000);
@@ -345,6 +392,47 @@ describe("a ticket waiting for work done outside iStack", () => {
     });
     await w.poll();
     expect(startedRuns()).toEqual([8]);
+  });
+
+  it.each([
+    ["and a sync saw it", true],
+    ["and no sync has seen it", false],
+  ])("waits again when that work was undone %s", async (_, synced) => {
+    const others = [ticket(8, "#7"), ticket(9, "#7")];
+    w.github.issues = [ticket(7), ...others];
+    await w.sync();
+    w.github.issues = [ticket(7, "none", { state: "MERGED" as "CLOSED" }), ...others];
+    await approveAll(8);
+    if (synced) await w.sync();
+    expect(startedRuns()).toEqual([8]);
+    w.github.issues = [ticket(7), ...others]; // reverted, and its issue reopened
+    if (synced) await w.sync();
+    w.pass(60 * MINUTE);
+    await approveAll(9);
+    expect(startedRuns()).toEqual([8]);
+    expect((await w.shown(9)).start?.why).toBe(WAITS_FOR_7);
+  });
+
+  it("asks about it once for all that wait for it, a few tickets at a time", async () => {
+    const waiting = Array.from({ length: 12 }, (_, i) => 20 + i);
+    w.github.issues = [ticket(7), ...waiting.map((number) => ticket(number, "#7"))];
+    await w.sync();
+    for (const number of waiting) await w.approve(number);
+    let going = 0;
+    let most = 0;
+    const asked: string[] = [];
+    w.github.before = async (args) => {
+      if (args[1] === "view") asked.push(args[2] as string);
+      most = Math.max(most, ++going);
+      for (let turn = 0; turn < 20; turn++) await nextTurn();
+      going--;
+    };
+    w.pass(UNDO_MS);
+    await w.poll();
+    expect(asked.filter((number) => number === "7")).toHaveLength(1);
+    expect(most).toBe(4);
+    for (const number of waiting)
+      expect(w.inStore((store) => store.start(REPO, number)?.why)).toBe(WAITS_FOR_7);
   });
 
   it("keeps trying when GitHub can't be reached, saying why", async () => {
@@ -360,6 +448,20 @@ describe("a ticket waiting for work done outside iStack", () => {
   });
 });
 
+/** Has GitHub answer about issue 7 only once the test says so, and keeps which issues it was asked. */
+function slowGitHub() {
+  let answer = () => {};
+  const slow = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  const asked: string[] = [];
+  w.github.before = async (args) => {
+    if (args[1] === "view") asked.push(args[2] as string);
+    if (args[2] === "7") await slow;
+  };
+  return { answer, asked };
+}
+
 describe("a ticket that waits for nothing", () => {
   it("starts beside any that wait, and they take no slot", async () => {
     w.github.issues = [ticket(7, "#9"), ticket(8, "#9"), ticket(9), ticket(10)];
@@ -370,13 +472,7 @@ describe("a ticket that waits for nothing", () => {
   });
 
   it("isn't held up while GitHub is slow to answer about what another waits for", async () => {
-    let answer = () => {};
-    const slow = new Promise<void>((resolve) => {
-      answer = resolve;
-    });
-    w.github.before = async (args) => {
-      if (args[2] === "7") await slow;
-    };
+    const { answer } = slowGitHub();
     await w.approve(8);
     await w.approve(9);
     w.pass(UNDO_MS);
@@ -385,6 +481,21 @@ describe("a ticket that waits for nothing", () => {
     answer();
     await w.starts.idle();
     expect(startedRuns()).toEqual([9]);
+  });
+});
+
+describe("a start GitHub is slow to answer for", () => {
+  it("is tried once, however often the watch looks meanwhile", async () => {
+    const { answer, asked } = slowGitHub();
+    await w.approve(8);
+    w.pass(UNDO_MS);
+    for (let look = 0; look < 4; look++) {
+      await w.starts.poll();
+      w.pass(1_000);
+    }
+    answer();
+    await w.starts.idle();
+    expect(asked).toEqual(["8", "7"]);
   });
 });
 

@@ -11,7 +11,7 @@ import { launch, type Workers } from "./launch.ts";
 import { routingInput } from "./route.ts";
 import type { QueuedStart, StartWait } from "./start-rows.ts";
 import { openStore, Refusal, type TicketStore } from "./store.ts";
-import { askDue, judgeWaits } from "./waits.ts";
+import { askDue, isAboutOthers, judgeWaits } from "./waits.ts";
 import { watch } from "./watch.ts";
 
 export interface StartsDeps extends Workers {
@@ -22,6 +22,8 @@ export interface StartsDeps extends Workers {
 const POLL_MS = 1_000;
 /** How long after a failure, such as gh being offline, a start is tried again. */
 const RETRY_MS = 30_000;
+/** How many starts are tried aside at once: each asks GitHub, in processes of its own. */
+const MOST_ASIDE = 4;
 
 /** A limit as what a start waits for, in plain words. */
 function waitFor(limit: Limit): StartWait {
@@ -38,8 +40,11 @@ export class Starts {
   readonly #stop = new AbortController();
   /** The runs claimed here that are still starting, and the starts tried aside. */
   readonly #starting = new Set<Promise<void>>();
-  /** The starts being tried aside, by their ids. */
+  /** The starts being tried aside, or waiting their turn to be, by their ids. */
   readonly #aside = new Set<string>();
+  /** How many of them are being tried, and what lets each of the others go. */
+  #trying = 0;
+  readonly #turns: (() => void)[] = [];
   /** When to try each start that failed again, by its id. */
   readonly #later = new Map<string, number>();
   /** The last failure of a whole look, so one that keeps failing is logged once. */
@@ -72,9 +77,10 @@ export class Starts {
     try {
       const store = openStore(this.#deps.runner.deps.storeFile);
       try {
-        for (const start of store.dueStarts(this.#deps.repo, this.#deps.runner.now())) {
+        const since = this.#deps.runner.now();
+        for (const start of store.dueStarts(this.#deps.repo, since)) {
           if (this.#stop.signal.aborted) return;
-          await this.#look(store, start);
+          await this.#look(store, start, since);
         }
       } finally {
         store.close();
@@ -93,35 +99,50 @@ export class Starts {
   /**
    * Starts one ticket's run, or notes what it waits for. One known to wait at a limit, or for other
    * tickets, isn't launched until that is over, the store shows that it no longer fits, or it is time
-   * to ask GitHub again: a launch does.
+   * to ask GitHub again: a launch does. `since` is when the whole look began.
    */
-  async #look(store: TicketStore, start: QueuedStart): Promise<void> {
-    const now = this.#deps.runner.now().getTime();
-    if ((this.#later.get(start.id) ?? 0) > now) return;
+  async #look(store: TicketStore, start: QueuedStart, since: Date): Promise<void> {
+    if ((this.#later.get(start.id) ?? 0) > since.getTime()) return;
     this.#later.delete(start.id);
     await this.#orLater(store, start, async () => {
       const waited = start.wait !== null && start.wait !== "retrying";
       if (waited && (await this.#held(store, start))) return;
       const ticket = store.ticket(start.repo, start.number);
-      if (ticket && judgeWaits(store, ticket)) this.#tryAside(start);
-      else await this.#try(store, start);
+      if (ticket && isAboutOthers(store, ticket)) this.#tryAside(start, since);
+      else await this.#try(store, start, since);
     });
   }
 
   /**
-   * Tries a start that waits for other tickets without holding up the next: GitHub is asked about each
-   * of them. One at a time per start; the claim is what keeps it to one run.
+   * Tries a start that names other tickets without holding up the next: GitHub is asked about each of
+   * them. One try at a time per start, and a few in all; the claim is what keeps it to one run.
    */
-  #tryAside(start: QueuedStart): void {
+  #tryAside(start: QueuedStart, since: Date): void {
     if (this.#aside.has(start.id)) return;
-    const store = openStore(this.#deps.runner.deps.storeFile);
     this.#aside.add(start.id);
-    this.#track(
-      this.#orLater(store, start, () => this.#try(store, start)).finally(() => {
-        this.#aside.delete(start.id);
+    const work = this.#inTurn(async () => {
+      if (this.#stop.signal.aborted) return;
+      const store = openStore(this.#deps.runner.deps.storeFile);
+      try {
+        await this.#orLater(store, start, () => this.#try(store, start, since));
+      } finally {
         store.close();
-      }),
-    );
+      }
+    });
+    this.#track(work.finally(() => this.#aside.delete(start.id)));
+  }
+
+  /** Does `work` once fewer than MOST_ASIDE others are going, first come first. */
+  async #inTurn(work: () => Promise<void>): Promise<void> {
+    if (this.#trying < MOST_ASIDE) this.#trying++;
+    else await new Promise<void>((go) => this.#turns.push(go));
+    try {
+      await work();
+    } finally {
+      const next = this.#turns.shift(); // takes this one's place
+      if (next) next();
+      else this.#trying--;
+    }
   }
 
   /** Has `idle` wait for work that the next start doesn't. */
@@ -133,8 +154,8 @@ export class Starts {
     this.#starting.add(tracked);
   }
 
-  async #try(store: TicketStore, start: QueuedStart): Promise<void> {
-    await this.#launch(store, start).catch((error) => {
+  async #try(store: TicketStore, start: QueuedStart, since: Date): Promise<void> {
+    await this.#launch(store, start, since).catch((error) => {
       // Cancelled or sent back, its row gone; or a limit, which the claim checks last.
       if (!(error instanceof Refusal && error.status === 409)) throw error;
       return this.#held(store, start);
@@ -181,14 +202,14 @@ export class Starts {
     if (was.wait !== wait.wait || was.why !== wait.why) store.setStartWait(id, wait);
   }
 
-  async #launch(store: TicketStore, { id, repo, number }: QueuedStart): Promise<void> {
+  async #launch(store: TicketStore, { id, repo, number }: QueuedStart, since: Date) {
     const { runner } = this.#deps;
     const { signal } = this.#stop;
     const run = await launch(
       store,
       { repo, number },
       { ...runner.deps, ...this.#deps },
-      { start: id, signal },
+      { start: id, since, signal },
     );
     if (!run) return;
     // Not awaited: setting a run up takes minutes, and the next start mustn't wait for it.

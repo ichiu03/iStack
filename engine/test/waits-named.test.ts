@@ -27,6 +27,8 @@ describe("the tickets an issue's body says it waits for", () => {
     ["the repo's own name", "owner/repo#12", [12]],
     ["what it needs besides", "#12, needs the Mac", [12]],
     ["one with a dash and a number after it", "#12 - 3 tables", [12]],
+    ["a numbered list", "1. #12\n2) #13 (2 tables)", [12, 13]],
+    ["one with a link that ends in a number", "#12, see https://example.com/spec/3", [12]],
   ])("as %s", (_, text, numbers) => {
     expect(ticketsNamed(under("### Waits for", text), REPO)).toEqual({ numbers, unread: null });
   });
@@ -62,8 +64,25 @@ describe("the tickets an issue's body says it waits for", () => {
     ["a short range", "#12-14"],
     ["another repo's", "other/repo#12"],
     ["a link to another repo", link(12, "other/repo")],
+    ["a bare number in a numbered list", "12."],
+    ["a ticket in words beside a good one", "issue 12, #13"],
+    ["GitHub's other short form beside a good one", "#13, GH-12"],
+    ["a draft's number with no # beside a good one", "#13 and T02"],
+    ["a bare number after a slash", "#13/14"],
+    ["a bare number after or", "#13 or 14"],
+    ["none with an exception", "None except #7"],
+    ["none until something", "none until #12 merges"],
+    ["none of something else", "None of the API work; #12 first"],
+    ["none with an exception in brackets", "None (except #7)"],
+    ["none with a ticket in words", "None, but issue 12 comes first"],
+    ["none with a link", `None before ${link(12)}`],
   ])("can't be read from %s, and it says so", (_, text) => {
     expect(ticketsNamed(under("### Waits for", text), REPO).unread).toBe(text);
+  });
+
+  it("can't be read from a ticket named on a line under none", () => {
+    const { numbers, unread } = ticketsNamed(under("### Waits for", "None\n- #12"), REPO);
+    expect({ numbers, unread }).toEqual({ numbers: [], unread: "None #12" });
   });
 
   it("are read quickly from a body made to be slow", () => {

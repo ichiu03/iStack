@@ -869,8 +869,10 @@ process calls the engine.
   "Depends on" (older tickets) or "Waits for" has merged. Everything else runs beside it.
   - Read (`ticketsNamed`) from the body the user approved: `#12`, `owner/repo#12` and issue or pull
     links of this repo, with any words around them. "none", "nothing", an empty section and "needs
-    the Mac" name no ticket. Text that names something else (a draft's `#T02`, a bare `12`, a range,
-    another repo) goes to the user rather than being guessed at.
+    the Mac" name no ticket. Text that names something else (a draft's `#T02` or `T02`, a bare `12`,
+    "issue 12", a range, another repo) goes to the user rather than being guessed at. So does a "none"
+    that names a ticket ("none until #12 merges"), unless only in a remark in brackets, as in "None
+    (its wiring waits for #39)".
   - Judged (`judgeWaits`) from the store alone, inside `claimRun`'s transaction, after the checks that
     send a ticket back and before the limits, so Run and an approval's start are held alike. A held
     ticket stays `approved` with a start whose `wait` is `ticket` and whose `why` names what is left
@@ -880,14 +882,17 @@ process calls the engine.
     way (`running`, `in_review`) is waited for as it is, since what comes of it moves the ticket.
     About any other, `launch` asks GitHub before the claim (`askAwaited`, `fetchAwaited` in `sync.ts`)
     and keeps the answer in `awaited`: that is how work done by hand, or an issue that is no
-    ticket, is known. The watch asks again every 5 minutes, and at once when a sync changed the ticket
-    waited for.
+    ticket, is known. Only the ticket's own `merged` is for good: a merge can be reverted, so what
+    GitHub said, "merged" included, is asked again before each claim, and doesn't count once a sync has
+    changed the ticket waited for. The watch asks again every 5 minutes, and at once after such a sync.
   - Never startable, so to `needs_user` with the reason: a circle (named in full, by the approved
     text of approved tickets and the synced text of the rest), itself, an issue closed with no merged
     PR, one that doesn't exist, or text that can't be read. The user corrects the issue and tries
     again. A ticket that waits for one that is stuck, however far down, goes on waiting and says which.
-  - The watch tries a start that waits for others aside, one try at a time each, so a slow GitHub
-    never holds up the next start. It takes no slot while it waits.
+  - The watch tries a start that waits for others aside, one try at a time each and
+    `MOST_ASIDE` (4) in all, so a slow GitHub never holds up the next start and many waiting tickets
+    never start many `gh`s at once. Those that wait for the same issue share one answer per look. A
+    waiting start takes no slot.
 - Approval and the body: sync stores each listed issue's body as a hash and a 280-character
   excerpt (`bodies`, migration 5). The queue shows the excerpt, and its `version` is 8 hex of
   the route's version then 8 of the body's hash, so approving after either changed is refused,
