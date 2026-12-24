@@ -28,7 +28,7 @@ import {
   type TicketKey,
 } from "../api.ts";
 import type { Gh } from "../gh.ts";
-import { type RunLimits, readCostKinds, readRunLimits } from "../registry.ts";
+import { readCostKinds } from "../registry.ts";
 import { BLOCK, plain } from "../review/plain.ts";
 import { prOf } from "./approval.ts";
 import { plainNames, readBoard } from "./board.ts";
@@ -47,7 +47,7 @@ import {
 } from "./catch-up-picks.ts";
 import type { Basis, Made, Payer, Whose } from "./catch-up-rows.ts";
 import { settlesItself } from "./clashes.ts";
-import { dayStart } from "./dispatch.ts";
+import { type StartLimits, startLimits, today } from "./dispatch.ts";
 import { ghProblem } from "./gh-problem.ts";
 import { CANT_DO, causeOf, plainWhy, workWords } from "./last-try.ts";
 import { firstSentences, lastWords } from "./last-words.ts";
@@ -147,7 +147,7 @@ interface Reading {
   until: string;
   auto: AutoMergeSetting;
   /** Null when the project's settings can't be read. */
-  limits: RunLimits | null;
+  limits: StartLimits | null;
   /** The last words of the agents whose last run opened no PR, by the run's log. */
   words: Map<string, string>;
   /** What GitHub showed of the PRs that may wait on the user, by ticket. */
@@ -895,7 +895,7 @@ export async function makeCatchUp(
   const now = deps.now();
   const board = await readBoard(store, repo, input, registryFile, now);
   const auto = await autoMergeSetting(store, repo, deps);
-  const limits = await readRunLimits(registryFile).catch(() => null);
+  const limits = await startLimits(deps).catch(() => null);
   const costs = await readCostKinds(registryFile).catch(() => ({}));
   const words = await readWords(store, ours());
   const last = store.caughtUp(repo);
@@ -915,7 +915,7 @@ export async function makeCatchUp(
     ...parts,
     spent: {
       ...spent,
-      today_usd: store.spentSince(dayStart(now)),
+      today_usd: today(store, 1, now).spent,
       daily_limit_usd: limits?.daily_cap_usd ?? null,
     },
     ...{

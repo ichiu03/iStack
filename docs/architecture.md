@@ -142,14 +142,15 @@ process calls the engine.
 - `.github/`: `workflows/` (`ci.yml`: `code`, then the window tests shared by three machines, then the
   required `check`, which passes only if all of them did and joins Playwright's output into the one
   `e2e-results` artifact; `proof.yml`, the CI proof comment below; `test-guard-trigger.yml` and `test-guard.yml`, the
-  test-change guard),
+  test-change guard; `new-tests.yml`, the new-tests check),
   `ISSUE_TEMPLATE/ticket.yml` (the ticket format) and `pull_request_template.md` (the
   seven-section PR body from Layer 5; CI, not the agent, supplies the proof table and screenshots,
   through the CI proof comment).
 - `ci/`: scripts GitHub Actions runs, outside the app and engine. `proof-comment.ts` (the proof
   comment: render, find the PR, post or update), `github.ts` (the API client and the settings read
   from the workflow's environment), `post-proof.ts` (the entry point), `test-guard.ts` and
-  `run-test-guard.ts` (the test-change guard and its entry point); tests in `ci/test/`.
+  `run-test-guard.ts` (the test-change guard and its entry point), `new-tests/` (the new-tests check;
+  `run.ts` is its entry point); tests in `ci/test/`.
 - `docs/`: `vision.md`, this file, `plans/` (work in progress), `design/` (mockups) and `proof/`
   (real runs and screenshots, one folder per feature).
 - `dist/`: `pnpm build` output (`tsc`); the app runs from here. Not committed.
@@ -258,10 +259,23 @@ process calls the engine.
   names can't slip past; names print JSON-quoted). A PR that modifies, renames or deletes a
   protected file fails until the user approves it with the `tests-approved` label. Protected:
   tests (`*.test.ts`, `e2e/`, `test/` folders, `test-*.sh`, `test-support/`) and what judges them
-  (test, lint and type config, `package.json`, `REVIEW.md`, the fast-test hook, `ci/`), listed as
-  `PROTECTED` in the script. Added files pass, except those in `ALWAYS` (workflows,
-  `.github/actions/`, `.gitignore`, Biome config, `.claude/settings*.json`, `.node-version`), which
-  could fake or switch off a check.
+  (test config, `package.json`, `ci/`), and the rules
+  agents work under (`.istack/` `agents.yaml`, `prices.yaml` and `risk.yaml`, `AGENTS.md`,
+  `engine/src/registry.ts`, `engine/src/review/` and, in
+  `engine/src/conductor/`, `dispatch.ts`, `merges.ts`, `risk.ts`, `verdict.ts`, `claude-worker.ts`,
+  `secrets.ts`, `isolation.ts` (it runs the secret scan) and every `cloud-*.ts`), listed as
+  `PROTECTED` in the script. Added files pass, except those in `ALWAYS`, which could fake or switch
+  off a check or steer an agent (workflows, `.github/actions/`, `.node-version`; `.gitignore` and
+  `.ignore`, Biome config, `tsconfig*.json` and `jsconfig*.json`, in any folder, since the nearest one counts;
+  `REVIEW.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.mcp.json` and `.claude/`; pnpm's `pnpm-workspace.yaml`, `.npmrc` and `.pnpmfile.cjs`, any script in `ci/` outside
+  `ci/test/`, and anything under a `node_modules/`, which a script beside it would load first), and
+  a path that would take a protected one's place on a Mac's
+  disk: one that differs only in case, or any that isn't plain ASCII (a long s is an s there).
+  - Known gap: `pnpm-lock.yaml` isn't protected, since ordinary updates touch it, though a changed one
+    could bring in another build of Vitest. A change to it is the reviewer's to look at.
+  - The conductor's `run.ts` isn't protected, though it calls the limits: too many tickets touch it,
+    so nearly every one would need the label. A change there that skips a limit is the reviewer's to
+    catch.
   Approval is tied to a commit and worked out afresh on every run, from GitHub's own records
   only: the approved head is that of the PR's latest trigger run started before the label last
   went on, the head the user saw. Only a person's label counts (a `labeled` event whose actor is a
@@ -281,6 +295,58 @@ process calls the engine.
   touches `.github/`, and tells the user to make that change themselves.
   If the guard later moves to a GitHub App, keep its key in an environment limited to `main`, not
   in a repo secret that any workflow could read.
+- New-tests check: shows that the tests a PR adds prove something. `.github/workflows/new-tests.yml`
+  runs `ci/new-tests/run.ts <base> [<head>]` (logic in `check.ts`) on each PR, as the job "New tests
+  prove something". It isn't a required check, but a red one makes the PR `UNSTABLE`, which holds
+  "Merging by itself". It runs the PR's code, so it only reads: no write token, no secrets, and the
+  tests' processes get none of GitHub's variables. It must never move into the test-change guard.
+  - It takes the tests in added files, and those in changed files whose name the old file doesn't
+    have. One whose body was only moved or retitled isn't new. An existing test that was edited is
+    the test-change guard's to stop. A test file is any `.test` or `.spec` one in TypeScript or
+    JavaScript: Playwright runs those under `e2e/`, Vitest the rest.
+  - It makes copies of both commits (`copies.ts`) and lays the PR's tests and test helpers over the old
+    one, so only the code under test differs. A new test must fail there. The report says how: a check
+    didn't hold, what it tests isn't there yet, the file can't load, an error, or time ran out. Only the
+    new tests run, alike on every copy; an e2e test gets 15 seconds on the old one, or three times what
+    it took on the PR's own code. A file whose run breaks or never ends spoils only its own result.
+    A run counts only when its tool ended by itself and the results carry a key that the reporter took
+    out of the environment before any test loaded (`results.ts`).
+  - Three kinds of failure there could come from checking nothing: no check failed (it crashed or ran
+    out of time), the test names code that is new, or its file can't load. Those tests also run in a
+    copy that can be broken, below, where a check in them must notice. For new code, only breaks on
+    lines the PR wrote count, so a test can't call the new code and check something older. Not
+    noticing is red, except for a file that can't load: honest tests in such files (#118's) go
+    unnoticed too, and not loading counts as failing, so those are only listed as APART.
+  - When the PR's title says refactor, a ticket it closes does or has `type:refactor`
+    (`says-refactor.ts`, the one step with a token, before the PR's packages are installed), or the PR
+    changes only tests, their helpers and docs (`onlyTests`), a new test must pass on the old code instead, then fail in a copy that can be broken: every answer,
+    condition, step and exported constant gets a switch (`breaks.ts`). The breaks a file's tests reach
+    are turned on one at a time, first for all of them together, then for each test that noticed none,
+    up to 25 each and 15 minutes in all (`broken-copy.ts`). Only a check that notices counts; a crash
+    doesn't.
+  - Skipped, focused with `.only`, without an assertion, failing on the PR's own code, sharing its full
+    name with another test in its file, or run by neither Vitest nor Playwright: it proves nothing, and
+    the check fails. A test skipped only on CI's Linux counts as skipped.
+  - Results: proved (exit 0), failed (1) or inconclusive (2, red too: never a pass). Shell tests are
+    inconclusive when added, since it can't judge them.
+  - APART (exit 0) says what wasn't shown of a test nothing is known to be wrong with. It is listed by
+    itself and never counted as proved, so the reviewer looks at it:
+    - A new row of a table built from a list in the code (`it.each(LOOKS)`), when the same call gave
+      both copies another row alike, which was there before or ran on the old code. The new row must
+      fail in the copy that can be broken.
+    - In a refactor, a test of a module or export that is new (`new-code.ts`), when its run on the old
+      code failed only for want of it, with no check failing. It too must fail in that copy.
+    - A test that failed on the old code, when there was no time to break its code, it names nothing
+      new and runs none of the code (it reads a new workflow, say), or it opens the whole app, which
+      reaches far more code than there are tries for.
+    - A test whose file can't load on the old code, when it noticed no break.
+  - Known limits, for the reviewer: a PR with no tests; a test written to tell the copies apart; one
+    that only reads source text for a new word; a PR called a refactor that isn't; tests left
+    uncompared when time runs out; weak tests of a new export reached only through `import * as`; inline silencers (`biome-ignore`, `@ts-nocheck`, `jscpd:ignore`);
+    `pnpm-lock.yaml` and `run.ts`, above; and attacks on the check's own processes and files, since the
+    tests run as the same user. And honest tests it can turn red, for a person to decide: in a PR of
+    only tests or a refactor, integration tests that reach hundreds of breaks, of which it tries 25 each;
+    and a test that a new export answers `undefined`.
 - Attempt ledger: `engine/src/ledger/`, see below.
 - Golden set and its validation: `bench/golden/`, `engine/src/bench/`. Validation spends no model
   tokens: per case, a throwaway repo under the temp folder holding only the base and fix commits
@@ -619,6 +685,9 @@ even a line nothing reads now, like the `effort=` an older version saved.
   midnight; the engine refuses to write anything else (400).
 - `auto_merge=on|off`: whether the engine merges by itself. Only a valid `on` turns it on; the
   engine refuses to write anything else (400).
+- `daily_limit=on|off`: whether the daily money limit holds up new work ("The daily money limit"
+  under Conductor). Only a valid `off` lifts it: missing, other values and a file that can't be read
+  mean on. The engine refuses to write anything else (400).
 - `names=Bob,Ricky,…`: the names agents are given (Name tags), parted by commas. Missing or empty
   reads as the starting names. A hand-edited line is read leniently: what isn't a name is dropped.
 - `agent.<name>=on|off`: the user's switch for a registry agent (`<name>` is its key in
@@ -824,7 +893,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
   | `awaiting_approval` | `approved` | the user approves; reassigning agent or effort keeps the state (3) |
   | `awaiting_approval` | `needs_user` | the user sends it back, or a route pass after its labels changed finds it too big or with no agent (3) |
   | `awaiting_approval` | `new` | withdrawn: its issue closed, lost its label or is gone (2) |
-  | `approved` | `running` | a run starts, once every ticket it waits for has merged, within concurrency and the daily cap (4) |
+  | `approved` | `running` | a run starts, once every ticket it waits for has merged, within concurrency and the daily money limit (4) |
   | `approved` | `awaiting_approval` | the user un-approves it (3), or rerouted before it starts, e.g. its agent was switched off (4) |
   | `running` | `in_review` | the run's branch has a PR, however it ended (4) |
   | `in_review` | `awaiting_approval` | a `fix` verdict: a run on the same PR, one effort step up |
@@ -871,20 +940,41 @@ even a line nothing reads now, like the `effort=` an older version saved.
   the worker gets, compared inside the transaction), its issue isn't open, its
   route has no agent, the agent can't take work, its labels changed since routing, or its size
   has no budget, it goes back to `awaiting_approval` with "not started: <why>" on its reason
-  (409). One that waits for other tickets is held or goes to the user (below). Concurrency (`concurrency` per agent in `agents.yaml`, counting `running` attempts) and
-  `daily_cap_usd` (attempts', reviews' and Alfred's `usd` since local midnight, live runs included, a
-  review or Alfred that is running at its whole budget) answer
-  409 and leave it `approved`. Otherwise it writes the attempt, owned by this engine (its pid
+  (409). One that waits for other tickets is held or goes to the user (below). Concurrency (`concurrency` per agent in `agents.yaml`, counting `running` attempts) and the
+  daily money limit (below) answer 409 and leave it `approved`. Otherwise it writes the attempt, owned by this engine (its pid
   and `ps -o lstart` start time, in UTC), and moves the ticket to `running`. 503 when the engine
   runs no workers (an engine started without them, as some tests do), or runs with the sandbox
   off (`ISTACK_WORKER_SANDBOX=0`): workers run only in it.
+- The daily money limit: `daily_cap_usd` in `agents.yaml`, on unless the user switched it off
+  (`daily_limit` in the settings file). `moneyLimit` (`dispatch.ts`) decides for runs, reviews and
+  Alfred, inside the transaction that claims each, so any number of them starting at once see each
+  other.
+  - Work starts only if the most it may cost fits beside what today has spent and set aside. For a
+    run that is its budget × `hard_multiplier`, since only past that is it stopped: a $10 ticket sets
+    $15 aside. While it runs, it counts at that, or at what it has spent once that is more; when it
+    ends, at what it cost. A run may still end past its budget by the message it was stopped in.
+  - A cost that can't be learned makes no room: a run that ends with no transcript, or that used a
+    model `prices.yaml` leaves out, counts at the total its agent reports, else at all it set aside. One
+    whose agent never started counts at nothing.
+  - Today is what started since local midnight. The amounts set aside are never stored: `spentSince`
+    and `heldSince` (`store.ts`) work them out from the rows, so a crash leaves none behind.
+  - Switched off, no start waits for it. A ticket's own budgets of time and money hold either way. The
+    switch is read last before a claim, so switching it on also holds a run that is about to start.
+  - A smaller ticket may start past one that doesn't fit yet. One whose budget is more than a whole day
+    waits until the limit is off or raised, and says so.
+  - `GET`/`PUT /settings/daily-limit` (`DailyLimitSetting` in `api.ts`) and the board's `daily_limit`
+    give the switch, the amount, today's spend, what is set aside, and what those dollars are: `cost`,
+    from `cost_kind` of the agents that have an adapter. `plan_share` is usage of the user's Claude
+    plan at API prices, `charge` a real charge; anything else is told as unknown. The window's switch
+    is "Daily money limit", among `settings.toggles` (id `daily_limit`), so every look draws it.
 - Starts (`starts.ts`): `POST /conductor/approve` with `start: true` approves and, in the same
   transaction, queues a row in `starts` due `UNDO_MS` (6 s) later; its answer has that `start`, so
   the window can time the undo by its `at`. 503, approving nothing, when the
   engine can't run workers. Today's window doesn't send it.
   - The engine looks every second for due rows, first come first, and launches each as Run does, so
     an edited or closed issue goes back before any limit is checked. One at a limit is noted (`slot`,
-    `daily_limit`) and from then on asks GitHub nothing until the limit lifts or the store shows,
+    `daily_limit`, whose `why` says in plain words what is spent, what is set aside and when there may
+    be room) and from then on asks GitHub nothing until the limit lifts or the store shows,
     after a sync, that it no longer fits; an edit no sync has seen shows when it starts. After a
     failure, such as gh being offline, it tries again 30 s later (`retrying`). A ticket that no
     longer fits goes back or to the user, as with Run, and its row goes with it.
@@ -1121,8 +1211,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
   Nothing is pushed and the ticket waits for a yes again, or goes to `needs_user` when no agent can
   take it. A run already handing in its PR is let
   finish, and a second Stop waits for the same end. 409 when nothing runs, or another engine's does.
-- End: the engine claims the attempt's end in the store first (so only one engine writes its
-  ledger row), then the ledger row, then moves the ticket only if it is still `running` (the
+- End: the engine works out what the run cost (`#cost`), claims the attempt's end in the store with
+  it (so only one engine writes its ledger row), then the ledger row, then moves the ticket only if it is still `running` (the
   user may have moved it). It asks `gh pr list --head <branch> --state all` and takes only a PR
   from this repo (not a fork's) opened by gh's own login, then opens the PR the run asked for,
   as above. Any run with a PR (even a killed one) moves to `in_review`;
@@ -1140,7 +1230,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
   agent, and the engine labels the issue `status:needs-user` (`gh issue edit --add-label`; a
   failure there is logged, not fatal). The ledger row comes from the session's transcript
   (`findTranscript` under `CLAUDE_CONFIG_DIR`/`~/.claude` `projects/`), through the same reader
-  as `pnpm ledger record`; no transcript or no usage, no row.
+  as `pnpm ledger record`; no transcript, no usage or a model with no price, no row.
 - Engine stop and restart: on SIGINT or SIGTERM the engine stops its runs and waits (up to
   20 s, past the 10 s SIGKILL) until each is recorded `orphaned` ("the engine stopped") and its
   ticket moved on, SIGKILLs every tree it stopped (a worker that ignores SIGTERM never ends on
@@ -1225,7 +1315,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
   - Criterion 7: one issue comment is everything a review writes to GitHub. A review that ends in
     `needs_user` therefore adds no `status:needs-user` label, unlike a run that failed.
   - Money: a claim charges the review's whole budget to the day, so reviews running at once see
-    each other, and one that would pass the daily cap waits. The real cost replaces the charge
+    each other and the runs, and one that would pass the daily money limit waits, saying so. The real cost replaces the charge
     when the review ends, however it ends; a reviewer that was killed or never said what it cost
     keeps the charge. A reviewer may overrun its own budget a little, and then the cap. Reviews
     have no ledger row.
@@ -1479,6 +1569,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
   `setState`; a ticket from before has one, to the state it was in) and the attempts that ended. A
   merge is iStack's when `merges` has what it went by, kept from the moment it merged. The dollars are
   what the repo's runs and reviews came to in all, less what they had when the last seen one was made.
+  It gives today's spend beside the daily money limit, and no limit while that is off.
 - Where things stand is the board's, with `readiness` run now on each reviewed PR (one at a time, 30 s
   in all, 5 s at a session's end). A kept report has a `format`; one of another is told again, not
   read. What wasn't read in time is told as of iStack's last look, from the review's notes and the
@@ -1544,7 +1635,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
   `LEAST_USD` to answer it gives the drafts back (`drafted`, with the limit as its error), so they can
   be filed. Each run gets the dollars left as `--max-budget-usd`. A run is charged its whole budget
   until it says what it cost, and keeps that when it is killed. A request that would pass the daily
-  cap is refused (409). He has no ledger row.
+  money limit, while that is on, is refused (409); his fresh reader's run (below) is held to it too, and
+  sets aside only its own $0.75. He has no ledger row.
 - His answer: schema, then `readAnswer` (one question or drafts; choices by voice mode; plain text
   with no invisible characters and none of this Mac's paths; the secret scan; the sections the window
   shows), then a dry run of `file-drafts.sh`, which checks labels and sections. A failure goes back to

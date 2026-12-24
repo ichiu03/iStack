@@ -280,7 +280,7 @@ export interface Figure {
 
 export interface SettingsView {
   looks: Option[];
-  /** Voice mode, merging by itself and each agent. */
+  /** Voice mode, merging by itself, the daily money limit and each agent. */
   toggles: { id: string; label: string; hint: string | null; on: boolean; disabled: boolean }[];
   names: NamesView;
   /** "Checked GitHub 2 minutes ago". */
