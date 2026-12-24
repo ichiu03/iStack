@@ -482,6 +482,11 @@ button {
   gap: 8px;
   margin-top: 8px;
 }
+.to-rough {
+  display: block;
+  margin: 8px 0;
+  text-align: left;
+}
 .reported-main {
   font-weight: 700;
 }

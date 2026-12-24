@@ -155,6 +155,11 @@ export interface WorkerContext {
   spent(usd: number): void;
   /** The user's corrections that iStack keeps for the repo, as rows of its log (mistakesSection). */
   corrected?(): Row[];
+  /**
+   * Puts the rough versions the ticket names in a folder under `dir`, for a run on this Mac to read, and
+   * answers its brief's part on them; "" for none. They never leave this Mac.
+   */
+  rough?(dir: string): Promise<string>;
   /** The engine's own files a worker may neither read nor write. */
   engineFiles: string[];
   /** The engine's places, tools and environment (see RunnerDeps). */

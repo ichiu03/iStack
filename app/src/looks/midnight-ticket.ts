@@ -16,6 +16,7 @@ import { copyNotes } from "./leftover-parts.ts";
 import { type Icon, icon } from "./midnight-art.ts";
 import { button, part, segments } from "./midnight-parts.ts";
 import { toDrafts } from "./problem-parts.ts";
+import { toRough } from "./rough-parts.ts";
 import { doneResults, SEE, seeBody } from "./see-parts.ts";
 import { TESTS, testsPart } from "./tests-part.ts";
 
@@ -183,6 +184,7 @@ export const ticketPage = (ticket: TicketView, away: boolean, act: Act): VNode =
       written("What was done", IDS.finished, ticket.finished ?? null),
       ticket.see && part(SEE, seeBody(ticket.see)),
       tastePart(ticket.taste, act, "soft small"),
+      ...toRough(ticket, act, "soft small"),
       ticket.goal !== null &&
         part("Goal", h("p", { "data-testid": IDS.goal, class: "goal" }, ticket.goal)),
       written("Reasoning", IDS.reasoning, ticket.reasoning),

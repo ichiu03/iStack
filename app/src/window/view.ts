@@ -88,7 +88,11 @@ export type Intent =
   | { do: "showDrafts"; number: number }
   /** Opens a draft an agent's report led to, or closes it. */
   | { do: "openDraft"; id: string }
-  | { do: "draft"; id: string; action: DraftAction };
+  | { do: "draft"; id: string; action: DraftAction }
+  | { do: "rough"; id: string; action: RoughAction };
+
+/** `open` shows its page. `stop` ends it, or lets it go, for good. `seen`: they have heard what came of it. */
+export type RoughAction = "open" | "stop" | "again" | "seen";
 
 /** `file` is the yes. `drop` asks first, which `leave` turns down. `seen`: a ticket covers it already. */
 export type DraftAction = "file" | "drop" | "leave" | "retry" | "seen";
@@ -151,7 +155,7 @@ export interface View {
 /** It comes by itself and is no panel: it never covers the ticket's buttons or takes focus. */
 export interface CallView {
   open: boolean;
-  /** "Your call", or "From your agents" when no call left anything. */
+  /** "Your call"; "From your agents" or "From Alfred" when no call left anything. */
   name: string;
   /** What there is in it: "2 open questions, 1 draft". */
   summary: string;
@@ -162,6 +166,25 @@ export interface CallView {
   passed: string[];
   /** The drafts Alfred made of what agents reported; what is wrong with a ticket comes first. */
   reported: ReportedView[];
+  /** The rough versions and measurements Alfred makes; left out for none. */
+  made?: MadeView[];
+}
+
+/** One of them. */
+export interface MadeView {
+  id: string;
+  title: string;
+  /** What it is and where it stands: "A rough version: done". */
+  kind: string;
+  /** What it waits for or why it can't go on. */
+  note: string | null;
+  /** What it showed or gave. */
+  says: string | null;
+  buttons: { action: RoughAction; label: string; main: boolean }[];
+  /** Something they pressed is under way. */
+  busy: boolean;
+  /** Why what they pressed wasn't done. */
+  problem: string | null;
 }
 
 /** One draft made of what an agent reported, or that agent's words while there is none. */
@@ -272,6 +295,8 @@ export interface TicketView {
   reported?: string | null;
   /** That is what iStack recommends, so its button is the one that stands out. */
   reportedFirst?: boolean;
+  /** The rough versions it names, on a button each that opens its page; left out for none. */
+  rough?: { id: string; label: string }[];
   /** `because` is the user's own doing, so it is said as a note, not as a problem. */
   calm?: boolean;
   /** "Opus 5.5, low effort"; null when no model is chosen. */
@@ -618,7 +643,7 @@ export interface ReportView {
 }
 
 export interface ReportGroup {
-  id: "waiting" | "merged" | "shipped" | "ready" | "stuck" | "sent_back" | "working";
+  id: "waiting" | "merged" | "shipped" | "ready" | "stuck" | "sent_back" | "working" | "rough";
   label: string;
   entries: ReportEntry[];
 }
@@ -626,7 +651,7 @@ export interface ReportGroup {
 export interface ReportEntry {
   /** Unique in the report. */
   id: string;
-  /** "#12" */
+  /** "#12"; what it is, for what has no number: "A rough version:". */
   number: string;
   title: string;
   /** Beside the title: "Dec 21, 9:14 AM"; null for none. */
@@ -656,7 +681,7 @@ export interface ReportProof {
 }
 
 export interface ReportButton {
-  id: "ticket" | "pr" | "issue" | "resume" | "first";
+  id: "ticket" | "pr" | "issue" | "resume" | "first" | "rough";
   /** Says which ticket or pull request, as it is read without its entry. */
   label: string;
   intent: Intent;
@@ -883,4 +908,15 @@ export const IDS = {
   reportedProblem: "reported-problem",
   /** On a ticket's page: a button to the drafts its agent's report led to. */
   openDrafts: "ticket-drafts",
+  /** One per rough version or measurement Alfred makes, with `data-id`. */
+  made: "made",
+  madeKind: "made-kind",
+  madeNote: "made-note",
+  madeSays: "made-says",
+  /** One per button, with `data-id` and `data-action`. */
+  madeAction: "made-action",
+  /** role="alert". */
+  madeProblem: "made-problem",
+  /** On a ticket's page, with `data-id`: opens a rough version it names. */
+  openRough: "ticket-rough",
 } as const;

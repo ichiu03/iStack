@@ -21,6 +21,9 @@ export interface Vendored {
 export const readVendored = async (): Promise<Vendored> =>
   JSON.parse(await readFile(join(PSTACK, "vendored.json"), "utf8"));
 
+/** One of the playbooks, whole and as pstack has it. */
+export const playbookText = (name: string) => readFile(join(PSTACK, FOLDER, `${name}.md`), "utf8");
+
 /** The playbook for each `type:` label. Chores, docs and tests work by the brief's rules alone. */
 const BY_TYPE = new Map([
   ["feature", "feature"],
@@ -63,7 +66,7 @@ export async function playbookSection(type: string | null, dir: string): Promise
   const others = Object.keys(files)
     .filter((path) => dirname(path) === FOLDER && path !== `${FOLDER}/${name}.md`)
     .map((path) => `\`${path.slice(FOLDER.length + 1)}\``);
-  const whole = await readFile(join(PSTACK, FOLDER, `${name}.md`), "utf8");
+  const whole = await playbookText(name);
   return `## Playbook
 ${whole}
 The other playbooks, in \`${dir}/${FOLDER}/\`: ${others.join(", ")}.

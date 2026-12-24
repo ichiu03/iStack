@@ -33,6 +33,7 @@ import { listed, ordered, selectedTicket, takeOrder } from "./core-order.ts";
 import { planPart, planUndone } from "./core-plan.ts";
 import { problemsPart } from "./core-problems.ts";
 import { reportPart } from "./core-report.ts";
+import { roughPart } from "./core-rough.ts";
 import { stand, waitsFor } from "./core-stand.ts";
 import {
   firstState,
@@ -105,7 +106,13 @@ export function startCore(root: Element, bridge: IstackBridge): void {
 
   const report = reportPart({ state, bridge, changed: () => draw() });
   const problems = problemsPart({ bridge, changed: () => draw(), focus: (one) => focus.to(one) });
-  const calls = callPart({ bridge, problems, changed: () => draw() });
+  const rough = roughPart({
+    ...{ bridge, changed: () => draw() },
+    failed: (why) => {
+      state.failed = why;
+    },
+  });
+  const calls = callPart({ bridge, problems, rough, changed: () => draw() });
 
   /** The board's own name for a ticket it has. */
   const onBoard = (number: number) => {
@@ -812,6 +819,13 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     copy: ({ attempt, choice }) => copy(attempt, choice),
     ...calls.handlers,
     ...problems.handlers,
+    rough: (intent) => {
+      if (intent.action === "again" && state.panel === "report") {
+        showPanel(null); // from the report, whose own words never change
+        calls.unfold();
+      }
+      return rough.handlers.rough(intent);
+    },
     showDrafts: (intent) => {
       showPanel(null); // it may lie over them
       calls.unfold();
@@ -923,7 +937,14 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   }
 
   async function poll(): Promise<void> {
-    await Promise.all([refresh(), alfred.poll(), readLog(), calls.poll(), problems.poll()]);
+    await Promise.all([
+      refresh(),
+      alfred.poll(),
+      readLog(),
+      calls.poll(),
+      problems.poll(),
+      rough.poll(),
+    ]);
     readProof();
     setTimeout(poll, POLL_MS);
   }
