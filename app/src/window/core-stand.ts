@@ -121,7 +121,10 @@ const HELD: Record<Exclude<StartView["state"], "undo" | "starting">, string> = {
   slot: "Waiting for a free slot",
   daily_limit: "At the daily limit",
   retrying: "Trying again",
+  ticket: "Waiting for a ticket",
 };
+
+const sentence = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 
 function approved({ start }: BoardTicket, _state: State, now: number): Said {
   if (!start) {
@@ -136,7 +139,7 @@ function approved({ start }: BoardTicket, _state: State, now: number): Said {
   if (start.state === "undo" || start.state === "starting")
     return said("Starting", { note: "Starting work…" });
   const tag = HELD[start.state];
-  return said(tag, { tag, because: start.why ?? `${tag}.`, actions: ["undo"] });
+  return said(tag, { tag, because: sentence(start.why ?? `${tag}.`), actions: ["undo"] });
 }
 
 /** What the engine logs before the worker says anything, and what it logs for itself later. */

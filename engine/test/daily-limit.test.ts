@@ -45,6 +45,42 @@ async function spentAlready(usd: number) {
   costs(7, usd);
 }
 
+/** #8 waits for #9, as its issue says. GitHub's answers must be newer than the sync, by the real clock. */
+async function eightWaitsForNine() {
+  await w.close();
+  const body = "### Goal\nDo it.\n\n### Waits for\n#9";
+  const tickets = [7, 8, 9, 10].map((number) => issue(number, DOCS_TICKET));
+  w = await startsWorld(...tickets.map((one) => (one.number === 8 ? { ...one, body } : one)));
+  w.clock.now = new Date(2100, 0, 1, 12);
+}
+
+it("a ticket that waits for another sets nothing aside, and says that rather than the limit", async () => {
+  const waits = "waiting for #9; it starts by itself once that has merged";
+  await eightWaitsForNine();
+  await spentAlready(175);
+  await start(8);
+  await w.poll();
+  expect((await w.shown(8)).start).toMatchObject({ state: "ticket", why: waits });
+  expect(await setting()).toMatchObject({ today_usd: 175, held_usd: 0 });
+  await start(10); // so the $15 left are free for it
+  await start(9);
+  expect(startedRuns()).toEqual([7, 10]);
+  expect((await w.shown(9)).start).toMatchObject({ state: "daily_limit" });
+  expect((await w.shown(8)).start).toMatchObject({ state: "ticket", why: waits });
+  const run = await w.run(8);
+  expect(run.status).toBe(409);
+  expect(run.body.error).toContain(waits);
+  await w.end(10); // for $1
+  await w.poll();
+  await w.end(9);
+  costs(9, 14);
+  w.inStore((store) => store.setState(REPO, 9, "merged", w.clock.now));
+  await w.poll();
+  await w.poll();
+  expect((await w.shown(8)).start).toMatchObject({ state: "daily_limit" }); // $190, and its $15
+  expect(startedRuns()).toEqual([7, 10, 9]);
+});
+
 describe("with the limit on, a run sets its whole budget aside as it starts", () => {
   const NO_ROOM_YET =
     "$175.00 is spent today, $15.00 is set aside for work going on, and it may cost up to $15.00, which would pass the daily limit of $200; it starts when there is room, or tomorrow";

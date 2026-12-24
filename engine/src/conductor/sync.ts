@@ -3,6 +3,7 @@
 import type { GithubStatus, SyncResult, Ticket } from "../api.ts";
 import { forRepo, type Gh, labelValue, ticketLabels } from "../gh.ts";
 import type { TicketFacts, TicketStore } from "./store.ts";
+import type { AwaitedStatus } from "./wait-rows.ts";
 
 export const TRIAGE_LABEL = "status:triage";
 /** gh lists 30 issues unless told otherwise; a list this long may be cut short, so sync refuses it. */
@@ -60,6 +61,37 @@ export async function fetchIssue(gh: Gh, repo: string, number: number) {
     await gh(["issue", "view", String(number), "--json", `${LIST_FIELDS},author`]),
   ) as Issue;
   return { facts: facts(repo, issue), body: issue.body ?? "", author: issue.author?.login ?? "" };
+}
+
+/**
+ * What GitHub says now of an issue a ticket waits for. One closed is merged only if a merged PR of
+ * this repo closed it; a PR's own number is answered the same way.
+ */
+export async function fetchAwaited(
+  anyRepoGh: Gh,
+  repo: string,
+  number: number,
+): Promise<AwaitedStatus> {
+  const gh = forRepo(anyRepoGh, repo);
+  const view = async (what: "issue" | "pr", id: number, fields: string) =>
+    JSON.parse(await gh([what, "view", String(id), "--json", fields])) as {
+      state: "OPEN" | "CLOSED" | "MERGED";
+      closedByPullRequestsReferences?: { number: number; url: string }[];
+    };
+  const issue = await view("issue", number, "state,closedByPullRequestsReferences").catch(
+    (error: Error) => {
+      if (UNRESOLVABLE.test(error.message)) return null;
+      throw error;
+    },
+  );
+  if (!issue) return "gone";
+  if (issue.state !== "CLOSED") return issue.state === "MERGED" ? "merged" : "open";
+  const ours = `/${repo}/pull/`.toLowerCase();
+  for (const pr of issue.closedByPullRequestsReferences ?? []) {
+    if (!pr.url.toLowerCase().includes(ours)) continue;
+    if ((await view("pr", pr.number, "state")).state === "MERGED") return "merged";
+  }
+  return "closed";
 }
 
 /** A missing ticket's facts as GitHub now shows them, or as they were, marked gone. */

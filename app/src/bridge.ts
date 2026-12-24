@@ -8,7 +8,6 @@ import type {
   CatchUpAnswer,
   DailyLimitSetting,
   Effort,
-  EffortSetting,
   EvidencePage,
   Look,
   LookSetting,
@@ -37,8 +36,6 @@ export interface IstackBridge extends AlfredBridge {
   setVoice(voice: Voice): Promise<Settings>;
   getAgents(): Promise<NamedSwitch[]>;
   setAgent(name: string, enabled: boolean): Promise<NamedSwitch[]>;
-  getEffort(): Promise<EffortSetting>;
-  setEffort(effort: Effort): Promise<EffortSetting>;
   getLook(): Promise<LookSetting>;
   setLook(look: Look): Promise<LookSetting>;
   getNames(): Promise<NamesSetting>;
@@ -99,8 +96,6 @@ export type Channel =
   | "settings:voice"
   | "agents:get"
   | "agents:set"
-  | "effort:get"
-  | "effort:set"
   | "look:get"
   | "look:set"
   | "names:get"

@@ -9,6 +9,7 @@ import { routingInput } from "./route.ts";
 import type { Runner } from "./run.ts";
 import { bodyFacts, type PendingFix, Refusal, type TicketStore } from "./store.ts";
 import { fetchIssue } from "./sync.ts";
+import { askAwaited } from "./waits.ts";
 
 /** What runs workers, and where. */
 export interface Workers {
@@ -20,6 +21,15 @@ export interface LaunchDeps extends Workers {
   gh: Gh;
   registryFile: string;
   settingsFile: string;
+}
+
+/** What a launch is for, when it isn't the user's own Run. */
+interface LaunchFor {
+  /** The queued start the run is for. */
+  start?: string;
+  /** When that start was looked at: what GitHub said since of what it waits for is new enough. */
+  since?: Date;
+  signal?: AbortSignal;
 }
 
 /** A run claimed and ready for `Runner.start`. */
@@ -39,11 +49,12 @@ export function canRun(workers: Workers | undefined): Workers {
   );
 }
 
-/** Where a ticket that couldn't start a run went, in words. */
+/** Where a ticket that couldn't start a run went, in words; one still `approved` waits for others. */
 const WENT = {
   needs_user: "went to you",
   awaiting_approval: "went back for approval",
   in_review: "went back to review",
+  approved: "hasn't started yet",
 };
 
 /** The PR a fix would run on, as GitHub has it now. */
@@ -54,17 +65,18 @@ async function fixedPr(gh: Gh, repo: string, { pr, head, review }: PendingFix): 
 }
 
 /**
- * Refreshes an approved ticket's issue from GitHub, then claims its run (claimRun, one
- * transaction); null, claiming nothing, once `signal` has aborted. `start` is the queued start the
- * run is for, if it is for one. A ticket that can't run is a `Refusal` saying where it went.
+ * Refreshes an approved ticket's issue, and what it waits for, from GitHub, then claims its run
+ * (claimRun, one transaction); null, claiming nothing, once `signal` has aborted. A ticket that can't
+ * run is a `Refusal` saying where it went.
  */
 export async function launch(
   store: TicketStore,
   key: TicketKey,
   deps: LaunchDeps,
-  { start, signal }: { start?: string; signal?: AbortSignal } = {},
+  { start, signal, since }: LaunchFor = {},
 ): Promise<Launched | null> {
   const { runner, places } = canRun(deps);
+  const asking = { now: () => runner.now(), since: since ?? runner.now(), signal };
   const { repo, number } = key;
   if (!store.ticket(repo, number)) throw new Refusal(404, `no ticket ${repo}#${number}`);
   const issue = await fetchIssue(forRepo(deps.gh, repo), repo, number);
@@ -81,6 +93,7 @@ export async function launch(
   // A fix runs on its PR's branch: only while GitHub has the PR open at the commit reviewed.
   const fix = store.pendingFix(repo, number);
   const pr = fix && (await fixedPr(deps.gh, repo, fix));
+  await askAwaited(store, deps.gh, key, asking);
   const limits = await startLimits(deps); // last: the user may have switched the daily limit on since
   if (signal?.aborted) return null;
   const { author } = issue;

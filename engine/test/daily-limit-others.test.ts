@@ -1,8 +1,15 @@
 // What else the daily money limit holds up, or doesn't while it is off: reviews and Alfred; and the limit
 // a catch-up report gives. Runs are in daily-limit.test.ts.
+import { readFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { afterEach, describe, expect, it } from "vitest";
-import { type AlfredWorld, alfredWorld, question, REPO } from "../../test-support/alfred-world.ts";
+import {
+  type AlfredWorld,
+  alfredWorld,
+  drafts,
+  question,
+  REPO,
+} from "../../test-support/alfred-world.ts";
 import { type MergeWorld, mergeWorld } from "../../test-support/merge-world.ts";
 import { seededReview, seedInReview } from "../../test-support/review-seed.ts";
 import { answer, openedWorld } from "../../test-support/review-world.ts";
@@ -128,6 +135,39 @@ describe("Alfred", FLOW, () => {
       }
     },
   );
+
+  it("has what the fresh reader of his drafts may cost counted too, set aside until it ends", async () => {
+    a = await alfredWorld([{ answer: drafts("One"), usd: 0.25 }]);
+    close = () => a.close();
+    await a.reader({ hang: true });
+    const { body } = await a.call(ROUTES.alfredSend, { text: "a thing" });
+    await expect.poll(async () => (await a.readerCalls()).length, { timeout: 15_000 }).toBe(1);
+    const day = () => a.store((store) => [store.spentSince("2000"), store.heldSince("2000")]);
+    expect(day()).toEqual([1, 0.75]);
+    await a.call(ROUTES.alfredCancel, { request: body.request });
+    await a.alfred.idle();
+    expect(day()).toEqual([1, 0]); // killed, so it keeps its whole budget
+  });
+
+  it("isn't read by anyone once the day is full, and the user gets his drafts all the same", async () => {
+    let full = false;
+    const now = () => {
+      // Once he has been asked for drafts, another request's run costs $199.
+      if (!full && readFileSync(a.file("claude-calls.jsonl"), "utf8")) {
+        full = true;
+        a.store((store) => {
+          store.endAlfredRun(store.startAlfredRun("other", 199, isoNow()), 199, isoNow());
+        });
+      }
+      return new Date();
+    };
+    a = await alfredWorld([{ answer: drafts("One") }], { deps: { now } });
+    close = () => a.close();
+    const said = await a.say("a thing");
+    expect(said).toMatchObject({ phase: "drafted", drafts: [{ title: "One" }] });
+    expect(said.messages.at(-1)?.text).toContain("Nobody else has read these drafts.");
+    expect(await a.readerCalls()).toEqual([]);
+  });
 
   it("is told what is only set aside for work going on", async () => {
     a = await alfredWorld([]);

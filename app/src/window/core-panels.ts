@@ -136,7 +136,6 @@ function toggles({ voice, autoMerge, agents, saving, board }: State): SettingsVi
 export const settingsView = (state: State, now: number): SettingsView => ({
   looks: options(LOOKS, state.look),
   toggles: toggles(state),
-  efforts: effortOptions(state.effort),
   names: namesView(state),
   synced: synced(state, now),
   syncing: state.sync.running,
