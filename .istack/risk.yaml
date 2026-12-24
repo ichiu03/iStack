@@ -24,6 +24,10 @@ levels:
       - "engine/src/conductor/main-checks.ts"     # says whether main is broken
       - "engine/src/conductor/verdict.ts"    # turns a check's verdict into the next step
       - "engine/src/conductor/group.ts"      # who several fresh agents check, and whether they passed
+      - "engine/src/conductor/reviews.ts"    # asks for each check, and withdraws one that isn't enough
+      - "engine/src/conductor/review-judge.ts"    # runs one check
+      - "engine/src/conductor/review-rows.ts"     # keeps every verdict
+      - "engine/src/conductor/pr-waits.ts"   # a change's real risk, and what waits for the user
       - "engine/src/conductor/risk.ts"       # judges a finished change's risk
       - "engine/src/conductor/claude-worker.ts"   # sign-in and what an agent may do
       - "engine/src/conductor/secrets.ts"    # the secret scan

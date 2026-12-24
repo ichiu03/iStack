@@ -78,6 +78,8 @@ export interface GroupResult {
   checkers: Checker[];
   /** For the one that looked again after a small fix: the commit the whole group had judged. */
   after?: string;
+  /** For the whole group: every file the pull request changed then, by each name it had. */
+  files?: string[];
 }
 
 export interface ReviewResult {
@@ -193,6 +195,7 @@ const GROUP: Schema = {
     why: text(500),
     checkers: { type: "array", maxItems: ANGLES.length, items: CHECKER },
     after: { type: "string", pattern: "^[0-9a-f]{40}$" },
+    files: { type: "array", items: { type: "string" } },
   },
   required: ["why", "checkers"],
   additionalProperties: false,

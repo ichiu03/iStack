@@ -35,6 +35,8 @@ export interface Job {
   dir: string;
   signal: AbortSignal;
   started: (pid: number) => void;
+  /** As each of a group starts: what the review will have cost once that one ends, at most. */
+  running: (usd: number) => void;
 }
 
 /** What the reviewer has cost so far: null from when it starts until it says. */
@@ -76,8 +78,8 @@ export function failedReview(review: NewReview, why: string) {
 }
 
 /** The answer of the one reviewer, or of the group, and what it cost. */
-async function ask({ reviewer, group, started }: Job, input: ReviewInput) {
-  if (group) return askGroup(reviewer, input, group, started);
+async function ask({ reviewer, group, started, running }: Job, input: ReviewInput) {
+  if (group) return askGroup(reviewer, input, group, { started, running });
   const tried = await tryReview(reviewer, input, { started });
   return { ...tried, usd: tried.result.costUsd };
 }

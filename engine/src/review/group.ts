@@ -30,7 +30,7 @@ const NAMES: Record<AngleId, string> = {
 };
 
 /** What a group is asked for one commit. */
-export interface Asked extends Pick<GroupResult, "why" | "after"> {
+export interface Asked extends Pick<GroupResult, "why" | "after" | "files"> {
   angles: readonly AngleId[];
   /** Quoted, for the angle `fix`. */
   earlier?: string;
@@ -200,7 +200,7 @@ function worstSafety(given: ReviewResult[]) {
  * The group's one answer from those of its checkers: the worst verdict of all, with every problem any of
  * them proved. One that was to be asked and has no answer counts as an error.
  */
-export function together(answers: Answer[], { angles, why, after }: Asked): ReviewResult {
+export function together(answers: Answer[], { angles, why, after, files }: Asked): ReviewResult {
   const results = answers.map(({ result }) => result);
   const [first] = results;
   if (!first) throw new Error("no fresh agent was asked");
@@ -216,7 +216,7 @@ export function together(answers: Answer[], { angles, why, after }: Asked): Revi
     criteria: worstLines(given.length ? given : [first]),
     ...(safety && { safety }),
     ...(ran.length && { ran: allRan(ran) }),
-    group: { why: firstLine(why, 500), checkers, ...(after && { after }) },
+    group: { why: firstLine(why, 500), checkers, ...(after && { after }), ...(files && { files }) },
     summary: shortSummary(summaryOf(verdict, checkers, given)),
     ...{ reviewedHead: first.reviewedHead, adapter: first.adapter },
     model: results.find(({ model }) => model !== null)?.model ?? null,
@@ -228,17 +228,19 @@ export function together(answers: Answer[], { angles, why, after }: Asked): Revi
  * Asks each of the group in turn, one that gave no answer once more, and answers what they come to.
  * `usd` is what it cost, with the whole budget for each that never said. `broken` is that claude can't
  * review at all for now, asked twice: then nobody else is asked, and only a problem already proven counts.
+ * `running` hears, as each starts, what it will have cost by then at most.
  */
 export async function askGroup(
   reviewer: Reviewer,
   input: ReviewInput,
   asked: Asked,
-  started?: (pid: number) => void,
+  { started, running }: { started?: (pid: number) => void; running?: (usd: number) => void } = {},
 ): Promise<{ result: ReviewResult; broken: boolean; usd: number }> {
   const answers: Answer[] = [];
   const costs: (number | null)[] = [];
   const spent = () => total(costs.map((cost) => cost ?? input.budget.usd));
   const ask = async (angle: AngleId) => {
+    running?.(spent() + input.budget.usd);
     const told = { ...input, angle: angleOf(angle, asked) };
     const tried = await tryReview(reviewer, told, { started });
     costs.push(tried.result.costUsd);

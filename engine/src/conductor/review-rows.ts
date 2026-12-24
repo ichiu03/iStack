@@ -74,14 +74,37 @@ export const CI_TABLE = `CREATE TABLE ci_results (
 /** In migration 8: the branch the review judged the PR against; null for one from before it. */
 export const REVIEW_BASE = "ALTER TABLE reviews ADD COLUMN base TEXT";
 
-/** Made when missing as a store is opened: the tickets whose check is contested, and why (group.ts). */
-export const CONTESTED_TABLE = `CREATE TABLE IF NOT EXISTS contested (
+/**
+ * Made when missing as a store is opened: the tickets whose check is contested, and why (group.ts); what a
+ * running review will have cost at most once the agent that runs now ends; and what the earlier reviews of
+ * a commit that is reviewed again came to, by when each started: its row's dollars hold those too.
+ */
+export const GROUP_TABLES = `CREATE TABLE IF NOT EXISTS contested (
     repo TEXT NOT NULL,
     number INTEGER NOT NULL,
     why TEXT NOT NULL,
     PRIMARY KEY (repo, number),
     FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS review_costs (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    head TEXT NOT NULL,
+    usd REAL NOT NULL,
+    PRIMARY KEY (repo, number, head)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS earlier_reviews (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    head TEXT NOT NULL,
+    usd REAL NOT NULL,
+    started_at TEXT NOT NULL
   ) STRICT`;
+
+/** What a `reviews` row's dollars hold of the reviews before its last one. */
+export const EARLIER = `coalesce((SELECT sum(earlier.usd) FROM earlier_reviews AS earlier
+    WHERE earlier.repo = reviews.repo AND earlier.number = reviews.number
+    AND earlier.head = reviews.head), 0)`;
 
 export type ReviewKey = TicketKey & { head: string };
 
@@ -155,13 +178,16 @@ export interface ReviewStore {
   openReviews(): Review[];
   /**
    * Records a review as started, over a discarded or stale one of the same head, with its budget
-   * `charge` already counted in its dollars.
+   * `charge` already counted in its dollars. Call it inside a transaction.
    */
   startReview(review: NewReview, charge: number): void;
+  /** Keeps what a review this engine runs will have cost at most when its agent of now ends. */
+  setReviewCost(review: NewReview, usd: number): void;
   setReviewPid(key: ReviewKey, pid: number, started: string): void;
   /**
    * Ends a review still open and owned by this engine, with its verdict; false when it isn't.
-   * What it cost takes the place of its charge; a null cost leaves the charge.
+   * What it cost takes the place of its charge; for a null cost, what setReviewCost last kept does, or
+   * the charge stays.
    */
   endReview(review: NewReview, end: ReviewEnd): boolean;
   /** Ends an open review of this owner with no verdict, as endReview does; false when it isn't. */
@@ -264,7 +290,17 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
       owner_started = excluded.owner_started, started_at = excluded.started_at, ended_at = NULL,
       pid = NULL, pid_started = NULL, usd = usd + excluded.charge, charge = excluded.charge`,
   );
-  const cost = "usd = CASE WHEN :usd IS NULL THEN usd ELSE usd - charge + :usd END, charge = 0";
+  const most =
+    "(SELECT usd FROM review_costs WHERE repo = :repo AND number = :number AND head = :head)";
+  const cost = `usd = usd - charge + coalesce(:usd, ${most}, charge), charge = 0`;
+  const putCost = db.prepare(
+    `INSERT OR REPLACE INTO review_costs SELECT repo, number, head, :usd FROM reviews ${mine}`,
+  );
+  const dropCost = db.prepare(`DELETE FROM review_costs ${at}`);
+  const keepEarlier = db.prepare(
+    `INSERT INTO earlier_reviews SELECT repo, number, head, usd - ${EARLIER}, started_at
+      FROM reviews ${at}`,
+  );
   const end = db.prepare(
     `UPDATE reviews SET verdict = :verdict, result = :result, comment = :comment,
       adapter = :adapter, ${cost}, ended_at = :ended_at ${mine}`,
@@ -326,7 +362,12 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
     contested: (repo, number) => why(isContested.get({ repo, number })) ?? null,
     review: (of) => asReview(one.get(key(of))),
     openReviews: () => open.all().flatMap((row) => asReview(row) ?? []),
-    startReview: (review, charge) => start.run({ ...review, base: review.base ?? null, charge }),
+    startReview(review, charge) {
+      keepEarlier.run(key(review));
+      dropCost.run(key(review));
+      start.run({ ...review, base: review.base ?? null, charge });
+    },
+    setReviewCost: (review, usd) => putCost.run({ ...owned(review), usd }),
     setReviewPid: (of, pid, started) => ran.run({ ...key(of), pid, started }),
     endReview(review, { result, comment, usd, ended_at }) {
       const { verdict, adapter } = result;

@@ -72,14 +72,9 @@ describe("who gets the group", FLOW, () => {
   it("gives a commit a check failed three when the user asks again, also after the engine stops midway", async () => {
     const { hang, reviewing } = hanging();
     g = await groupWorld([fail, hang, ship, ship, ship], PLAIN);
-    // Its tries used up, it is the user's, who asks for another look at the same commit.
     await g.review();
     const head = g.w.github.head;
-    g.w.inStore((store) => {
-      for (const state of ["awaiting_approval", "needs_user"] as const)
-        store.setState(g.w.key.repo, g.w.key.number, state, g.now());
-    });
-    expect((await g.w.reviewAgain()).status).toBe(200);
+    await g.again();
     await g.w.reviews.poll();
     await reviewing;
     await g.w.reviews.stop();
@@ -94,12 +89,7 @@ describe("who gets the group", FLOW, () => {
 
   it("gives a commit whose CI failed one, once CI passes on it", async () => {
     g = await groupWorld([ship], PLAIN);
-    g.w.github.ci = "red";
-    await g.review();
-    expect(g.last()).toMatchObject({ verdict: "fix", adapter: "ci" });
-    g.w.github.ci = "green";
-    await g.review();
-    await g.review();
+    await g.redThenGreen();
     expect(g.seen).toHaveLength(1);
     expect(verdict()).toBe("ship");
   });
@@ -199,12 +189,12 @@ describe("after a fix", FLOW, () => {
   });
 
   it.each([
-    ["more than 3 files", changed(1, "a", "b", "c", "d")],
-    ["more than 50 lines", changed(17, "a", "b", "c")],
-    ["a history that was rewritten", { ...changed(1, "a"), status: "diverged" }],
+    ["more than 3 files", changed(1, "a.ts", "b.ts", "c.ts", "d.ts")],
+    ["more than 50 lines", changed(17, "a.ts", "b.ts", "c.ts")],
+    ["a history that was rewritten", { ...changed(1, "a.ts"), status: "diverged" }],
     [
       "a file GitHub doesn't show",
-      { status: "ahead", files: [{ filename: "a", status: "modified", changes: 5 }] },
+      { status: "ahead", files: [{ filename: "a.ts", status: "modified", changes: 5 }] },
     ],
     ["what GitHub can't say", { message: "Not Found" }],
   ])("asks the whole group again after %s", async (_, fix) => {
@@ -213,10 +203,10 @@ describe("after a fix", FLOW, () => {
   });
 
   it("measures small fixes together, from the last commit the whole group looked at", async () => {
-    const before = await after(changed(30, "a"), fail, ship, ship, ship);
+    const before = await after(changed(30, "a.ts"), fail, ship, ship, ship);
     expect(g.seen).toHaveLength(4);
-    g.since.set(before, changed(60, "a"));
-    g.since.set(g.w.github.head, changed(30, "a"));
+    g.since.set(before, changed(60, "a.ts"));
+    g.since.set(g.w.github.head, changed(30, "a.ts"));
     await g.fixed("again.md");
     await g.review();
     expect(g.seen).toHaveLength(7);
@@ -234,7 +224,7 @@ describe("after a fix", FLOW, () => {
     g = await groupWorld([ship, fail, ship, ship]);
     const before = g.w.github.head;
     await g.fixed();
-    g.since.set(before, changed(1, "a"));
+    g.since.set(before, changed(1, "a.ts"));
     g.w.github.ci = "red";
     await g.review();
     expect(g.seen).toHaveLength(3);
@@ -246,7 +236,7 @@ describe("after a fix", FLOW, () => {
     g = await groupWorld([ship, fail, ship, ship, ship, ship]);
     const before = g.w.github.head;
     await g.fixed();
-    g.since.set(before, changed(1, "a"));
+    g.since.set(before, changed(1, "a.ts"));
     Object.assign(g.w.github.pr, { baseRefName: "next" });
     g.w.github.git("update-ref", "refs/heads/next", "refs/heads/main");
     await g.review();

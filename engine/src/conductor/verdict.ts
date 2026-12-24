@@ -7,6 +7,7 @@ import { plain } from "../review/plain.ts";
 import type { ReviewResult } from "../review/result.ts";
 import { lastClashed, nextTry, onOthers } from "./again.ts";
 import { moneyLimit } from "./dispatch.ts";
+import { askedAgain } from "./group.ts";
 import type { NewReview, Review } from "./review-rows.ts";
 import { type RoutingInput, toUser } from "./route.ts";
 import { onTicket, Refusal, type TicketStore } from "./store.ts";
@@ -87,6 +88,8 @@ export function applyVerdict(
 
 export interface ClaimTerms {
   usd: number;
+  /** What its first agent may cost, when it is a group's; `usd` when left out. */
+  first?: number;
   cap: number | null;
   /** `hard_multiplier`: a run going on counts at its budget times this. */
   hard: number;
@@ -105,7 +108,7 @@ export interface ClaimTerms {
 export function claimReview(
   store: TicketStore,
   review: NewReview,
-  { usd, cap, hard, unpaused, names = [] }: ClaimTerms,
+  { usd, first = usd, cap, hard, unpaused, names = [] }: ClaimTerms,
   now: Date,
 ): "claimed" | "busy" | "capped" {
   const { repo, number } = review;
@@ -117,6 +120,7 @@ export function claimReview(
     if (unpaused && store.reviewPause(repo) !== undefined) return "busy";
     if (moneyLimit(store, usd, { daily_cap_usd: cap, hard_multiplier: hard }, now)) return "capped";
     store.startReview(review, usd);
+    store.setReviewCost(review, first);
     store.nameAgent(review, names);
     return "claimed";
   });
@@ -137,7 +141,7 @@ export function toReview(store: TicketStore, { repo, number }: TicketKey, now: D
 export function reviewAgain(
   store: TicketStore,
   key: TicketKey,
-  pr: { number: number; state: string } | null,
+  pr: { number: number; state: string; headRefOid: string; baseRefName: string } | null,
   now: Date,
 ): RoutedTicket {
   if (!pr) throw new Refusal(409, `ticket ${key.repo}#${key.number} has no PR to review`);
@@ -146,6 +150,7 @@ export function reviewAgain(
   }
   const only = "only a needs_user ticket can be sent back for another review";
   return onTicket(store, key, "needs_user", only, ({ route }) => {
+    askedAgain(store, key, { head: pr.headRefOid, base: pr.baseRefName });
     store.forgetReviews(key.repo, key.number);
     const { agent = null, model = null, effort = null } = route ?? {};
     const reason = `you asked for another review of PR #${pr.number}; it came to you because: ${route?.reason ?? "no reason recorded"}`;

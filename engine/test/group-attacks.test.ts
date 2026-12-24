@@ -1,0 +1,260 @@
+// Ways past the group of fresh agents that an attack on it found, each closed: a small fix of what is high
+// risk, a ticket that turns high risk after one agent passed it, a dispute written another way, and what a
+// check that crashed or was asked again counts toward the day.
+import { readFileSync, writeFileSync } from "node:fs";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  changed,
+  crashes,
+  type GroupWorld,
+  groupWorld,
+  PLAIN,
+  RISKY,
+} from "../../test-support/group-world.ts";
+import { answer, hanging, PR, PR_BODY } from "../../test-support/review-world.ts";
+import { groupPassed } from "../src/conductor/group.ts";
+import { Runner } from "../src/conductor/run.ts";
+import type { TicketStore } from "../src/conductor/store.ts";
+
+const FLOW = { timeout: 60_000 };
+const ship = answer("ship");
+/** As a ticket labelled high needs it: with what makes the change safe. */
+const safe = answer("ship", [], { safety: { status: "proven", fact: "It is text.", why: "" } });
+const fail = answer("fix", ["major"]);
+
+let g: GroupWorld;
+afterEach(() => g?.close());
+
+const change = <T>(work: (store: TicketStore) => T) => g.w.inStore(work);
+const passed = () =>
+  change((store) => groupPassed(store, g.w.key, { pr: PR, head: g.w.github.head }));
+const file = (filename: string, more: object = {}) => ({ filename, status: "modified", ...more });
+
+describe("a small fix", FLOW, () => {
+  /** A group that failed a change of `files`, then its fix, `fix` as GitHub compares the two. */
+  async function fixed(files: typeof RISKY, fix: unknown, body = PR_BODY) {
+    g = await groupWorld([ship, fail, ship, ship, ship, ship], files);
+    g.w.github.pr.body = body;
+    g.since.set(g.w.github.head, fix);
+    await g.fixed();
+    return () => g.review();
+  }
+  const JUDGES = [".github/workflows/ci.yml", "engine/src/conductor/merges.ts"];
+  const GROUP = "engine/src/conductor/group.ts";
+
+  it.each([
+    ["the money limits", RISKY, changed(5, "engine/src/registry.ts")],
+    [
+      "what judges a change",
+      [...JUDGES, GROUP].map((one) => file(one)),
+      changed(16, ...JUDGES, GROUP),
+    ],
+  ])("of %s is looked at by the whole group", async (_, files, fix) => {
+    await (await fixed(files, fix))();
+    expect(g.seen).toHaveLength(6);
+    expect(passed()).toBe(true);
+  });
+
+  it("that makes a contested ticket high risk is looked at by the whole group", async () => {
+    const disputed = `${PR_BODY}\n**Disputed:** Problem 1 isn't one.\n`;
+    const review = await fixed(PLAIN, changed(5, "engine/src/registry.ts"), disputed);
+    expect(g.seen).toHaveLength(3);
+    g.github.files = RISKY;
+    await review();
+    expect(g.seen).toHaveLength(6);
+  });
+
+  it.each([
+    ["a file the group never saw", changed(5, "new.ts")],
+    [
+      "a renamed file",
+      {
+        ...changed(2, "a.ts"),
+        files: [{ ...changed(2, "a.ts").files[0], status: "renamed", previous_filename: "b.ts" }],
+      },
+    ],
+    [
+      "a file only renamed",
+      {
+        status: "ahead",
+        files: [file("a.ts", { status: "renamed", previous_filename: "b.ts", changes: 0 })],
+      },
+    ],
+    ["a changed picture", { status: "ahead", files: [file("e2e/a.png", { changes: 0 })] }],
+    [
+      "a deleted picture",
+      { status: "ahead", files: [file("a.png", { status: "removed", changes: 0 })] },
+    ],
+    [
+      "a changed binary in a test folder",
+      { status: "ahead", files: [file("engine/test/a.bin", { changes: 0 })] },
+    ],
+  ])("with %s is looked at by the whole group", async (_, fix) => {
+    const files = [
+      ...RISKY,
+      ...["e2e/a.png", "a.png", "engine/test/a.bin"].map((one) => file(one)),
+    ];
+    await (await fixed(files, fix))();
+    expect(g.seen).toHaveLength(6);
+  });
+
+  it("of a file the group saw, which isn't high risk, is still looked at by one", async () => {
+    await (await fixed(RISKY, changed(5, "a.ts")))();
+    expect(g.seen).toHaveLength(4);
+    expect(passed()).toBe(true);
+  });
+});
+
+describe("a ticket that turns high risk after one agent passed it", FLOW, () => {
+  const labelled = (risk: string) => {
+    const { repo, number } = g.w.key;
+    const issue = { repo, number, title: "Docs", type: "docs", size: "S", complexity: "low" };
+    const filed = { github: "open" as const, filed_at: "2026-12-18T00:00:00Z" };
+    change((store) => store.upsert({ ...issue, ...filed, risk }, g.now()));
+  };
+  /** Looks again as often as it takes for anything asked twice to show. */
+  const looks = async (watch = g.w.reviews) => {
+    for (let n = 0; n < 4; n += 1) {
+      await watch.poll();
+      await watch.idle();
+    }
+  };
+
+  /** What a new engine makes of it: who was asked by then, and whether the group passed it. */
+  const restarted = async () => {
+    const next = g.w.watch();
+    await looks(next);
+    await next.stop();
+    return [g.seen.length, passed()];
+  };
+
+  it("is asked of the group once its label says high, and once only", async () => {
+    g = await groupWorld([ship, safe, safe, safe], PLAIN);
+    await looks();
+    expect([g.seen.length, passed()]).toEqual([1, false]);
+    labelled("high");
+    await looks();
+    expect([g.seen.length, passed()]).toEqual([4, true]);
+    labelled("medium");
+    labelled("high");
+    await looks();
+    expect(g.seen).toHaveLength(4);
+  });
+
+  it("is asked of the group by a new engine that rates its files high, and once only", async () => {
+    g = await groupWorld([ship, ship, ship, ship], PLAIN);
+    await looks();
+    g.github.files = RISKY; // as a newer engine's rules rate them
+    for (const _ of [1, 2]) expect(await restarted()).toEqual([4, true]);
+  });
+
+  it("keeps the one's word while reviews are off, or GitHub can't say", async () => {
+    g = await groupWorld([ship, ship, ship, ship], PLAIN);
+    await looks();
+    labelled("high");
+    const settings = g.w.file("agents.yaml");
+    const on = readFileSync(settings, "utf8");
+    writeFileSync(settings, on.replace(/(\nreview:\n(?: .*\n)*? +enabled: )true/, "$1false"));
+    await looks();
+    expect([g.seen.length, g.last()?.verdict]).toEqual([1, "ship"]);
+    writeFileSync(settings, on);
+    g.offlineFiles();
+    await looks();
+    expect([g.seen.length, g.last()?.verdict]).toEqual([1, "ship"]);
+    g.onlineFiles();
+    await looks();
+    expect(g.seen).toHaveLength(4);
+  });
+
+  it("keeps the word of the one that looked again after a small fix", async () => {
+    g = await groupWorld([ship, fail, ship, ship]);
+    g.since.set(g.w.github.head, changed(5, "a.ts"));
+    await g.fixed();
+    await looks();
+    labelled("high");
+    expect(await restarted()).toEqual([4, true]);
+  });
+});
+
+describe("a contested check", FLOW, () => {
+  it("stays so when CI fails between the user's Review again and the check", async () => {
+    g = await groupWorld([fail, ship, ship, ship], PLAIN);
+    await g.review();
+    await g.again();
+    await g.redThenGreen();
+    expect(g.seen).toHaveLength(4);
+    expect(g.last()?.result?.group?.why).toContain("asked again");
+  });
+
+  it.each([
+    ["the colon outside", "**Disputed**: it never said that", 3],
+    ["a number", "1. **Disputed:** it never said that", 3],
+    ["a number and a bracket", "2) **Disputed**: it never said that", 3],
+    ["a quote", "> **Disputed:** it never said that", 3],
+    ["a quoted list", "> - **Disputed:** it never said that", 3],
+    ["the reason on the next line", "**Disputed:**\nit never said that", 3],
+    ["the reason after an empty line", "- **Disputed**:\r\n\r\n  it never said that", 3],
+    ["nothing", "**Disputed:**\n\n## Next heading\n", 1],
+    ["none on the next line", "**Disputed**:\n- None.", 1],
+    ["the word in a sentence", "Nothing here is disputed: all of it is fixed.", 1],
+  ])("is one whose builder's line has %s", async (_, line, asked) => {
+    g = await groupWorld([ship, ship, ship], PLAIN);
+    g.w.github.pr.body = `${PR_BODY}\n\n${line}`;
+    await g.review();
+    expect(g.seen).toHaveLength(asked);
+  });
+});
+
+describe("what a check counts toward the day", FLOW, () => {
+  const spent = (since = "2000-01-01") => change((store) => store.spentSince(since));
+
+  /** The reviews of an engine that isn't there any more. */
+  const gone = () => {
+    const runner = new Runner(g.w.runner.deps);
+    runner.owner = async () => ({ pid: 2 ** 22 + 1, started: "gone" });
+    return g.w.watch(runner);
+  };
+
+  it("is one agent's budget, after a crash before the first of them was asked", async () => {
+    g = await groupWorld([hanging().hang]);
+    const before = spent();
+    const crashed = gone();
+    await crashed.poll();
+    const next = g.w.watch();
+    g.w.github.ci = "pending"; // so nothing starts again
+    await next.poll();
+    expect(spent() - before).toBe(5);
+    await Promise.all([crashed.stop(), next.stop()]);
+  });
+
+  it("is what was spent and the one that was running, after a crash", async () => {
+    const { hang, reviewing } = hanging();
+    g = await groupWorld([ship, crashes, hang]);
+    const before = spent();
+    const crashed = gone();
+    await crashed.poll();
+    await reviewing;
+    expect(spent() - before).toBe(30); // all it may cost, while it runs
+    const next = g.w.watch();
+    g.w.github.ci = "pending"; // so nothing starts again
+    await next.poll();
+    expect(spent() - before).toBe(1 + 2 + 5);
+    await Promise.all([crashed.stop(), next.stop()]);
+    expect(spent() - before).toBe(1 + 2 + 5);
+  });
+
+  it("counts on the day of each check, for a commit checked again on a later one", async () => {
+    g = await groupWorld([answer("block"), answer("block"), ship], PLAIN);
+    const before = spent();
+    await g.review();
+    for (const checks of [2, 3]) {
+      g.pass(24 * 3_600_000);
+      const day = g.now().toISOString();
+      expect(spent(day)).toBe(0);
+      await g.w.reviewAgain();
+      await g.review();
+      expect(g.seen).toHaveLength(checks);
+      expect([spent(day), spent() - before]).toEqual([1, checks]);
+    }
+  });
+});

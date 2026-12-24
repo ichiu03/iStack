@@ -27,7 +27,7 @@ import { readNames } from "../settings.ts";
 import { NO_CHECKS } from "./clashes.ts";
 import { descendants, signal as signalAll } from "./claude-adapter.ts";
 import { NEVER_FITS, startLimits } from "./dispatch.ts";
-import { groupFor } from "./group.ts";
+import { groupFor, type Now, stillEnough } from "./group.ts";
 import { testsNote } from "./okayed-tests.ts";
 import { noteHead, prWaits } from "./pr-waits.ts";
 import { type Bill, failedReview, type Judged, judgeReview } from "./review-judge.ts";
@@ -157,6 +157,11 @@ export function unproven(
   toUser(store, { repo, number }, `PR #${pr} passed its review, but isn't all proven: ${why}`, now);
 }
 
+/** The PR as GitHub has it now, for the group's rules (group.ts). */
+const asNow = (number: number, { headRefOid, baseRefName, body }: PrView): Now => ({
+  ...{ pr: number, head: headRefOid, base: baseRefName, body },
+});
+
 /** All a review may cost: of a group, each asked twice, so that it never stops halfway for money. */
 const mayCost = ({ usd }: { usd: number }, group: Asked | null) =>
   usd * (group ? group.angles.length * ASKS : 1);
@@ -194,6 +199,8 @@ export class Reviews {
   readonly #later = new Map<string, { after: number; why: string }>();
   /** When each ticket sent to the user was last looked at. */
   readonly #looked = new Map<string, number>();
+  /** What was so of a ticket when its `ship` was last found to be enough, or not. */
+  readonly #enough = new Map<string, string>();
   /** The last thing said of each ticket, so a poll that keeps failing says so once. */
   readonly #said = new Map<string, string>();
   /** The ticket whose review ended in `error`, if the last reviewer to end did. */
@@ -382,9 +389,15 @@ export class Reviews {
     if (running) return;
     await this.#noteHead(ticket, head, last);
     await this.#noteCi(ticket, number, head);
-    const stands = last?.head === head && !last.stale && !this.#otherBase(last, pr);
+    const stands = last?.head === head && (await this.#stands(ticket, last, pr));
     if (stands) return this.#judgedAlready(ticket, last);
     await this.#begin({ ticket, attempt, pr: number }, pr);
+  }
+
+  /** Whether what a review said of the PR's head still holds; one that no longer does stops counting. */
+  async #stands(ticket: RoutedTicket, last: Review, pr: PrView): Promise<boolean> {
+    if (last.stale || this.#otherBase(last, pr)) return false;
+    return !(await this.#outgrown(ticket, last, pr));
   }
 
   /**
@@ -498,15 +511,43 @@ export class Reviews {
   }
 
   /**
+   * Whether a `ship` isn't enough any more, as the ticket turned high risk or contested after it: it then no
+   * longer counts, so that the group is asked. Looked at once for each engine, commit and thing that
+   * may change it; while GitHub can't say, or reviews are off, it stands.
+   */
+  async #outgrown({ risk }: RoutedTicket, last: Review, pr: PrView): Promise<boolean> {
+    if (last.verdict !== "ship" || !(await this.#enabled())) return false;
+    const store = openStore(this.#deps.runner.deps.storeFile);
+    const by = () =>
+      JSON.stringify([
+        last.head,
+        last.started_at,
+        risk,
+        store.raisedRisk(last.repo, last.number),
+        pr.body,
+      ]);
+    try {
+      if (this.#enough.get(id(last)) === by()) return false;
+      const enough = await stillEnough(store, this.#gh, last, asNow(last.pr, pr));
+      this.#enough.set(id(last), by());
+      if (!enough) store.withdrawReview(last);
+      return !enough;
+    } catch {
+      return false; // asked again at the next poll
+    } finally {
+      store.close();
+    }
+  }
+
+  /**
    * What to ask of the group for the PR as it is; null when one fresh agent will do, or CI's failure
    * stands in for any. Throws when GitHub can't say what it changes.
    */
   async #group(review: NewReview, pr: PrView, ci: Claimed["ci"]): Promise<Asked | null> {
     if (ci === "red") return null;
-    const now = { pr: review.pr, head: review.head, base: pr.baseRefName, body: pr.body };
     const store = openStore(this.#deps.runner.deps.storeFile);
     try {
-      return await groupFor(store, this.#gh, review, now);
+      return await groupFor(store, this.#gh, review, asNow(review.pr, pr));
     } finally {
       store.close();
     }
@@ -629,9 +670,10 @@ export class Reviews {
     if (await this.#secret(watched)) return;
     if (!(await this.#enabled())) return; // again, last: the user may have switched them off since
     if (this.#gaveUp(review, context)) return;
-    const usd = mayCost(reviewBudget(settings, size), group);
+    const budget = reviewBudget(settings, size);
+    const [usd, first] = [mayCost(budget, group), budget.usd];
     const { daily_cap_usd: cap, hard_multiplier: hard } = await startLimits(this.#deps.runner.deps);
-    const terms = { usd, cap, hard, unpaused: !asked.trial, names };
+    const terms = { usd, first, cap, hard, unpaused: !asked.trial, names };
     this.#claim(
       { ...watched, ...asked, ci, review, settings, context, group },
       green ? terms : FREE,
@@ -782,9 +824,10 @@ export class Reviews {
         .then((at) => at && save(pid, at))
         .catch((error) => this.#say(id(review), message(error)));
     };
+    const running = (usd: number) => this.#withStore((store) => store.setReviewCost(review, usd));
     return judgeReview(
       this.#deps.runner.deps,
-      { ...claimed, approved, dir, signal, started },
+      { ...claimed, approved, dir, signal, started, running },
       bill,
     );
   }

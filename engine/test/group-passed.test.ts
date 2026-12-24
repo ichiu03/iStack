@@ -11,10 +11,13 @@ import {
   groupWorld,
   PLAIN,
 } from "../../test-support/group-world.ts";
+import { seededReview } from "../../test-support/review-seed.ts";
 import { answer, PR } from "../../test-support/review-world.ts";
 import { groupPassed } from "../src/conductor/group.ts";
 import { changeRisk } from "../src/conductor/risk.ts";
 import type { TicketStore } from "../src/conductor/store.ts";
+import { GROUP } from "../src/review/group.ts";
+import type { AngleId, Checker, GroupResult, ReviewResult } from "../src/review/result.ts";
 
 const ship = answer("ship");
 const fail = answer("fix", ["major"]);
@@ -117,14 +120,55 @@ describe("whether the group passed", { timeout: 60_000 }, () => {
   });
 });
 
+describe("a review kept as passed that shouldn't be", () => {
+  const EARLIER = "e".repeat(40);
+  const checker = (angle: AngleId, said: Checker["said"] = "pass"): Checker => ({
+    ...{ angle, said, why: "" },
+  });
+  /** Puts a `ship` of the group in the store as it is, whatever it says inside. */
+  const kept = (head: string, base: string, group: Omit<GroupResult, "why">) =>
+    change((store) => {
+      const review = { ...seededReview(g.w.key.repo, g.w.key.number, head), pr: PR, base };
+      const result: ReviewResult = {
+        ...{ verdict: "ship", findings: [], criteria: [], summary: "Fine.", reviewedHead: head },
+        ...{ adapter: "claude", model: "m", costUsd: 1, minutes: 1 },
+        group: { why: "it is high risk", ...group },
+      };
+      store.startReview(review, 0);
+      store.endReview(review, { result, comment: "", usd: 1, ended_at: review.started_at });
+    });
+  const all = GROUP.map((angle) => checker(angle));
+
+  it("isn't a pass while one of the group says there is a problem", async () => {
+    g = await groupWorld([]);
+    kept(g.w.github.head, "main", { checkers: all });
+    expect(passed()).toBe(true);
+    const wrong = all.map((one, i) => (i === 1 ? checker(one.angle, "fail") : one));
+    kept(g.w.github.head, "main", { checkers: wrong });
+    expect(passed()).toBe(false);
+  });
+
+  it("isn't a pass of a small fix when the whole group judged it against another branch", async () => {
+    g = await groupWorld([]);
+    const fix = { checkers: [checker("fix")], after: EARLIER };
+    kept(g.w.github.head, "main", fix);
+    kept(EARLIER, "main", { checkers: all });
+    expect(passed()).toBe(true);
+    kept(EARLIER, "next", { checkers: all });
+    expect(passed()).toBe(false);
+  });
+});
+
 describe("the code that says it", () => {
-  it.each(["engine/src/conductor/group.ts", "engine/src/review/group.ts"])(
-    "is protected, and high risk to change: %s",
-    async (filename) => {
-      await readFile(join(import.meta.dirname, "../..", filename));
-      expect(protectedChanges(`M\0${filename}\0`)).toHaveLength(1);
-      const files = [{ filename, status: "modified", changes: 1, patch: "+a" }];
-      expect((await changeRisk("low", files)).level).toBe("high");
-    },
-  );
+  it.each([
+    ...["group", "reviews", "review-judge", "review-rows", "pr-waits"].map(
+      (name) => `engine/src/conductor/${name}.ts`,
+    ),
+    "engine/src/review/group.ts",
+  ])("is protected, and high risk to change: %s", async (filename) => {
+    await readFile(join(import.meta.dirname, "../..", filename));
+    expect(protectedChanges(`M\0${filename}\0`)).toHaveLength(1);
+    const files = [{ filename, status: "modified", changes: 1, patch: "+a" }];
+    expect((await changeRisk("low", files)).level).toBe("high");
+  });
 });
