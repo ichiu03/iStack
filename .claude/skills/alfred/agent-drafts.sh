@@ -10,7 +10,7 @@
 #        agent-drafts.sh --seen <id>                  the user has heard that a ticket covers it already
 set -euo pipefail
 
-usage() { sed -n 's/^# \(Usage: \|       \)//p' "$0" >&2; exit 2; }
+usage() { sed -nE 's/^# (Usage: |       )//p' "$0" >&2; exit 2; }
 file="$(dirname "${ISTACK_SETTINGS:-$HOME/.istack/settings}")/agent-drafts.md"
 engine="http://127.0.0.1:${ISTACK_ENGINE_PORT:-47474}"
 

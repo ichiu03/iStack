@@ -5,6 +5,7 @@ import type {
   CatchUp,
   CatchUpMerged,
   CatchUpReady,
+  CatchUpRough,
   CatchUpSetback,
   CatchUpSpent,
   CatchUpTicket,
@@ -213,6 +214,22 @@ const setback = (one: CatchUpSetback): Told => ({
   ...{ tag: when(one.at), why: one.why, said: quoted(one), notes: [`Now: ${one.doing}`] },
 });
 
+/** What Alfred made, or why he can't go on with it, told of nowhere else yet. */
+function made({ id: rough, kind, title, page, state, says, at }: CatchUpRough, id: string) {
+  const press = (action: "open" | "again", label: string): ReportButton[] => [
+    { id: "rough", label: `${label}: ${title}`, intent: { do: "rough", id: rough, action } },
+  ];
+  const failed = state === "failed";
+  const shows = page ? press("open", "Open it") : [];
+  const one: ReportEntry = {
+    ...{ id, number: kind === "sketch" ? "A rough version:" : "A measurement:", title },
+    ...{ tag: when(at), what: null, advice: null, risk: null, todo: null, said: null, notes: [] },
+    ...{ why: failed ? `It can't go on. ${says}` : says, proof: null },
+    buttons: failed ? press("again", "Try again") : shows,
+  };
+  return one;
+}
+
 function groups(state: State, report: CatchUp): ReportGroup[] {
   const of = <T extends CatchUpTicket>(all: T[], id: string, more: (one: T) => Told) =>
     all.map((one, i) => entry(state, one, `${id}-${i}`, more(one)));
@@ -244,6 +261,10 @@ function groups(state: State, report: CatchUp): ReportGroup[] {
       entries: of(working, "working", ({ model, doing }) => ({ tag: model, why: doing })),
     },
   ];
+  all.push({
+    ...{ id: "rough", label: "Made to settle a question" },
+    entries: (report.rough ?? []).map((one, i) => made(one, `rough-${i}`)),
+  });
   return all.filter(({ id, entries }) => entries.length && (id === "waiting" || !report.empty));
 }
 

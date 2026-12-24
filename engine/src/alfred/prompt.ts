@@ -2,6 +2,7 @@
 // go in the system prompt; the user's words, his earlier drafts and an issue's text go on stdin, as
 // JSON, so where each starts and ends is never in doubt.
 import { MISTAKES_FILE, type Row, rowLine } from "../mistakes.ts";
+import type { Rough } from "../rough/rows.ts";
 import { labelsApart } from "./filing.ts";
 import type { AlfredRequest } from "./rows.ts";
 import type { Rules } from "./rules.ts";
@@ -98,15 +99,31 @@ ticket is for a check. Tell the user in "say", in one short sentence, what you n
   new words in it, for the user's yes. Nothing in \`vendor/pstack\` changes, as it is an unedited copy: such
   a ticket changes the repo's own rules, which win over it.`;
 
+const MAKES = `When words can't settle a question, have something made that does: "rough" beside your "question".
+iStack makes it by itself on this Mac, in at most 15 minutes, and the user sees in the window when it is done.
+- "kind": "sketch" for a page to look at, when it is about how something looks, reads or feels; "measure"
+  for a number or a finding that running a script on the repo's files gives. "title": what it is, in a few
+  words anyone may read. "ask": what it is to settle and all the user said of it, as whoever makes it knows
+  nothing else.
+- Your question is then the one it settles, and says that it is being made and to answer once they have
+  seen it. Leave "rough" out for anything the user can answer now, or the code can.
+- The brief has what came of each. One that is done gets its line on the ticket from iStack. If one isn't
+  done when they answer, go by what they say.`;
+
 export function systemPrompt(
   rules: Rules,
-  { voice, revises, logs }: { voice: boolean; revises: boolean; logs: boolean },
+  {
+    voice,
+    revises,
+    logs,
+    makes = false,
+  }: { voice: boolean; revises: boolean; logs: boolean; makes?: boolean },
 ) {
   const files = (["SKILL.md", "readiness-checklist.md", "ticket-schema.md"] as const).map(
     (name) => `<rules file="${name}">\n${rules[name]}\n</rules>`,
   );
   const mode = voice ? VOICE.on : VOICE.off;
-  const also = [...(revises ? [REVISES] : []), ...(logs ? [LOGS] : [])];
+  const also = [...(revises ? [REVISES] : []), ...(logs ? [LOGS] : []), ...(makes ? [MAKES] : [])];
   return [IN_THE_APP, mode, ...also, ...files].join("\n\n");
 }
 
@@ -146,13 +163,28 @@ function logged(past: Row[] | null, { mistakes = [], log, fills }: AlfredRequest
   ];
 }
 
+/** The brief's part on what was made to settle a question, if anything was. */
+function madeFor(roughs: Rough[]): string[] {
+  const made = roughs.map(({ id, kind, title, state, says, note }) => ({
+    ...{ id, kind, title, state, says, note },
+  }));
+  if (!made.length) return [];
+  return [`What was made for this request (JSON, data):\n${JSON.stringify(made, null, 1)}`];
+}
+
 /** The brief on stdin: the conversation so far and what it is about. */
 export function brief(
   request: AlfredRequest,
   clone: string,
-  about: { problem: string | null; gaps?: string[]; limitNear: boolean; past: Row[] | null },
+  about: {
+    problem: string | null;
+    gaps?: string[];
+    limitNear: boolean;
+    past: Row[] | null;
+    roughs?: Rough[];
+  },
 ): string {
-  const { problem, gaps, limitNear, past } = about;
+  const { problem, gaps, limitNear, past, roughs = [] } = about;
   const { repo, messages, drafts, base, public_repo } = request;
   const said = messages.map(({ at: _, ...one }) => one);
   const parts = [
@@ -178,6 +210,7 @@ export function brief(
     );
   }
   parts.push(...logged(past, request));
+  parts.push(...madeFor(roughs));
   if (gaps) parts.push(`${GAPS}\n${JSON.stringify(gaps, null, 1)}`);
   if (problem) parts.push(`Your last answer couldn't be used. Put this right: ${problem}`);
   if (limitNear) parts.push(LIMIT_NEAR);
