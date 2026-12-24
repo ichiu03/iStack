@@ -2,7 +2,13 @@
 // store alone at each look (autopilot-watch.ts). See docs/architecture.md, "Autopilot".
 import type { RoutedTicket, TicketState } from "../api.ts";
 import { prOf } from "./approval.ts";
-import { type Limit, limitReached, moneyWords, type StartLimits } from "./dispatch.ts";
+import {
+  type CloudRoom,
+  type Limit,
+  limitReached,
+  moneyWords,
+  type StartLimits,
+} from "./dispatch.ts";
 import type { TicketStore } from "./store.ts";
 
 /**
@@ -15,6 +21,8 @@ export type Standing = "works" | "outside" | "behind" | "tomorrow" | "theirs";
 /** What it goes by besides the store. */
 export interface WorkFacts {
   limits: StartLimits;
+  /** Where runs may go besides the Mac; none while that is off. */
+  cloud: CloudRoom | undefined;
   /** Automatic reviews are on: with them off or paused no pull request goes on by itself. */
   reviews: boolean;
   /** iStack may merge covered pull requests. */
@@ -34,13 +42,13 @@ function limited(limit: Limit | null): Standing {
   return room === "tomorrow" ? "tomorrow" : "works";
 }
 
-function starting(store: TicketStore, ticket: RoutedTicket, { limits, now }: WorkFacts): Standing {
+function starting(store: TicketStore, ticket: RoutedTicket, facts: WorkFacts): Standing {
   const start = store.start(ticket.repo, ticket.number);
   if (!start || !ticket.route?.agent) return "theirs"; // nothing will start it
   if (start.wait === "ticket") return "behind";
   if (start.wait === "retrying") return "outside";
   return start.wait === "daily_limit"
-    ? limited(limitReached(store, ticket.route, limits, now))
+    ? limited(limitReached(store, ticket, facts, facts.now))
     : "works";
 }
 

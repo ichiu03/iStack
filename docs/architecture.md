@@ -40,10 +40,16 @@ process calls the engine.
   made safe to show), `kept-rows.ts` (the `saved_work` and `spotted` tables), `pstack-steps.ts` (its
   part on the two pstack skills every run follows), `public-text.ts` (a PR's text made public),
   `decision-log.ts` (a run's decision log: taken, checked and read), `decision-rows.ts` (its
-  `decision_logs` table), `reviews.ts` (`Reviews`: the watch that has each in-review PR
+  `decision_logs` table),
+  `reviews.ts` (`Reviews`: the watch that has each in-review PR
   reviewed), `again.ts` (a ticket's next try, last look, and when neither starts by itself),
   `again-rows.ts` (its `yeses`, `last_looks`, `resumed_runs`, `own_commits` and `left_conversations` tables), `conversations.ts` (where a
-  ticket's conversation is kept), `brief-again.ts` (the brief of a run that goes on with one, and of a last
+  ticket's conversation is kept), `cloud-adapter.ts` (the Claude Code adapter's run on GitHub's machines),
+  `cloud-kept.ts` (what an engine keeps of one on disk), `private-file.ts` (files for the user alone), `cloud-parcel.ts` (all a run is
+  asked, encrypted), `cloud-key.ts` (`pnpm cloud-key`), `cloud-strays.ts` (runs GitHub lists too late),
+  `cloud-words.ts` (a conversation cut to its words), `needs-mac.ts` (how a ticket says it needs the Mac), `cloud-rows.ts` (the `cloud_runs` and `cloud_refusals` tables), `cloud-run.ts` (GitHub
+  asked to start, find, stop and hand over a run), `cloud-job.ts` (the script GitHub runs), `cloud-result.ts`
+  and `cloud-seal.ts` (what the two send each other, and its encryption), `brief-again.ts` (the brief of a run that goes on with one, and of a last
   look), `pr-waits.ts` (what makes a PR the user's own to settle), `review-judge.ts` (one claimed review, input to comment), `verdict.ts` (claiming a
   review, and what a verdict or the user's Review again does to its ticket), `review-rows.ts` (the
   `reviews`, `review_pauses`, `review_waits` and `ci_results` tables), `launch.ts` (a run from
@@ -731,6 +737,9 @@ even a line nothing reads now, like the `effort=` an older version saved.
   midnight; the engine refuses to write anything else (400).
 - `auto_merge=on|off`: whether the engine merges by itself. Only a valid `on` turns it on; the
   engine refuses to write anything else (400).
+- `cloud=on|off`: whether tickets run on GitHub's machines ("Runs in the cloud"). Only a valid `on` turns
+  it on. `cloud_at_once=<1 to 99>`: the most at once there; 5 when missing or anything else.
+  `cloud_key`: the public half of the job's key, written by `pnpm cloud-key`.
 - `daily_limit=on|off`: whether the daily money limit holds up new work ("The daily money limit"
   under Conductor). Only a valid `off` lifts it: missing, other values and a file that can't be read
   mean on. The engine refuses to write anything else (400).
@@ -880,7 +889,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
     "Runs", End) or a `fix` verdict (`harder`).
   - Needing the Mac (`macNeed`): whether the ticket's body, as last synced, says "needs the Mac", with
     what for ("needs the Mac: Xcode"), under `### Waits for` (or `### Depends on`, as today's form
-    has it). "No longer needs the Mac" and "needs the Mac: none" are a no. Nothing reads it yet: it is for choosing between the cloud and the Mac.
+    has it). "No longer needs the Mac" and "needs the Mac: none" are a no. It chooses between the cloud and the Mac
+    ("Runs in the cloud").
   - The reason says it all in one line: the labels the rule matched, the rule and its pick, why
     an agent was passed over, the fallback if it can take work, the effort and why, and the budget.
     E.g. "any ticket → claude-code/default (rule default); effort low (complexity low); budget 45
@@ -1348,6 +1358,74 @@ even a line nothing reads now, like the `effort=` an older version saved.
   before the pre-install, `pnpm lint` found no `biome`). The secret scan catches mistakes and the obvious, not a determined worker.
   The sandbox limits a hostile worker but isn't a boundary (Claude Code's docs say so). A
   container would be.
+
+## Runs in the cloud
+Off unless the settings say `cloud=on`. The engine asks for no run until the rest is there too, and says
+once on the ticket why it runs on the Mac: the job's key in the settings (below), and the job
+`agent-on-main` in `.github/workflows/cloud-run.yml` on the default branch, which `hasRealJob` reads there. It is
+still commented out. No other job in that file takes a dispatch, so none hands a pretend agent's work back.
+- Which runs (`inCloud`, `dispatch.ts`): with it on, every run whose agent's adapter has a `cloud` side, but
+  those whose ticket needs the Mac (`macNeed`) and those GitHub refused before. `cloud_at_once` is a limit
+  of its own: neither place's runs take the other's slots.
+- The same path (`CloudRun` extends the Mac's `ClaudeRun`): the same brief, playbooks, scripts, limits, saved
+  work and conversation go out, and what comes back is put where a run on the Mac leaves it. So the outbox, `checkIncoming`, the
+  secret scan, the push and the PR with the engine's own login are the Mac's own code. Work the agent didn't
+  commit comes back as a commit too (`rest`): the engine never checks out a tree from the cloud.
+- What GitHub gets: a dispatch with four inputs, which are ids and keys (`CloudInputs`), and one git blob,
+  the parcel, encrypted, with all there is to read: the brief, model, limits, conversation and saved work.
+  Inputs are taken to be public: with debug logging on, GitHub's runner writes them whole into a log that
+  anyone signed in can download. So the parcel's key is among them only sealed to the job's own public key. The run's
+  log and title say nothing of the ticket, and its result is sealed to a key pair made for that run.
+- The job's key: `pnpm cloud-key`, which the user runs once, makes the pair. The private half goes on gh's
+  input to the secret `CLOUD_JOB_KEY` of the environment `istack-agents`, and is never printed or kept; the
+  public half is `cloud_key` in the settings. It changes nothing unless only `main` may use that environment.
+- The job gives the agent its own user, no login to GitHub, and Claude through a proxy that holds the login.
+  The job itself ends the agent at its time limit, so a Mac asleep changes nothing.
+- On disk (`cloud-kept.ts`): `cloud/<owner>/<name>/<ticket>-<attempt>.json` beside the store holds the request
+  and its private key, 0600 in folders of 0700. It is written before GitHub is asked, and deleted once the run's end
+  is recorded. It is in `engineFiles`, so no worker reads it.
+- One agent per request: the request's random id is the run's title. Before each dispatch, GitHub is asked for
+  a run of that title, and `asked` (when, how often) is saved just before it. GitHub can take an ask and lose
+  the answer, or list the run late, so an empty list proves nothing then: the same request is asked for again
+  only once GitHub has listed none for `AGAIN_MS` (10 minutes) since. Its no to that later ask isn't one to
+  the first, so the ticket goes to the Mac only a day later (`LATE_MS`), when GitHub starts none any more. A twin does
+  no harm: the workflow's concurrency group is the request's id, and a job ends at once when an older run has
+  its title. The engine follows the oldest, and stops and counts each other (`#onlyOldest`).
+- An engine that shuts down leaves its cloud runs going (`leave`). The next one takes each over in one
+  compare-and-set (`takeOver`) and goes on from the file (`pickUp`).
+- Stop: `stopping` is kept in the store at the press, which is then answered, and in the run's file; then the run
+  is cancelled. The window says that it is asked for until GitHub has ended the run. An engine killed
+  meanwhile leaves a stop the next one carries out.
+- A run GitHub named and then doesn't show (a 404, an answer that can't be read) isn't taken to be over: it is
+  looked for until it would have ended by itself (`GONE_MS`, 4 hours; the job may take 3.5), and a stop is sent
+  whatever the look says. Given up on, or once stopped for as long as an unlisted one, it is left as a stray.
+- A stray (`cloud-strays.ts`): a run that ends while GitHub was asked for more runs than it had listed, or while
+  one it named may still work (`loose`), leaves
+  its file, without the key. Every tidying (`recover`) looks for those runs, and stops and counts what turns up,
+  until as many are found as were asked for, or a day has passed. When the user stopped the ticket's own run so, or the run was given up on, its state is `unlisted`, and the
+  ticket says that GitHub may still be running it, with a button to the repo's Actions page.
+- Work the engine refuses (`WorkRefused`, `takeIn`): a pack that isn't one, commits that fail the checks, or a
+  result that can't be opened is the run's own failure, so it uses up a try as on the Mac; what the
+  agent said is kept, its commits aren't. So is anything that goes wrong once the result is here: it is never
+  fetched, or done, again. A line of its output that isn't as Claude Code writes them is passed over. GitHub not handing the result over is `outside`, no failed try.
+  A login refused on GitHub's machine stops the ticket at once: the user renews it there.
+- What it says it used is untrusted: tokens count only as whole numbers from 0, for 20 models at most, are
+  priced once, and a ledger row is checked before it is appended (`appendRow`).
+- Money: a cloud run counts at its hard limit (`usd × hard_multiplier`) from its claim on, ended or not, once
+  for each run GitHub started for it. In the
+  daily money limit all of it is spent, not set aside: none comes back as the run ends. Only
+  one GitHub was never asked for, or whose job couldn't open what it was sent, counts nothing. A stray found after its ticket's run ended is added to that run in the
+  store, so to the day's money, but not to its ledger row. What its transcript comes to is an estimate, shown as one
+  (`about_usd`): the agent could have written that file.
+- Falling back: what isn't ready (above), a parcel too big, or a clear refusal of the parcel or the first ask (no
+  such workflow, no login, inputs it won't take) undoes the claim, so no
+  try is used up, and the ticket starts on the Mac. `cloud_refusals` keeps it there, and says why on the
+  ticket (`not_cloud`), until the user's next yes. So does a job that can't open its parcel, since `CLOUD_JOB_KEY`
+  isn't the other half of `cloud_key` or the two are of different versions: it starts no agent, and hands back which
+  of the two it was (`unopened`), sealed as a result is.
+- Trust: a conversation that comes back is the agent's to write, and a later run on the Mac may go on with it.
+  Only what was said comes back (`onlyWords`): `user`, `assistant` and `system` entries, linked past the ones left
+  out and without a permission mode; one with a line that isn't JSON, but for a last one cut off, isn't kept. That run has the Mac's own sandbox and allowed list, as any run has with text it reads.
 
 ## One agent per ticket
 - The user's one yes covers a ticket until it merges or comes back to them: after a try that came to

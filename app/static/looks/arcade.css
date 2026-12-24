@@ -349,6 +349,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+[data-look="arcade"] .arc-place {
+  margin-right: 5px;
+  font-weight: 600;
+}
 [data-look="arcade"] [aria-current] .arc-card-line {
   color: var(--ink);
 }

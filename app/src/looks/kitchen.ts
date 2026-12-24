@@ -154,6 +154,7 @@ function drawSlip(card: Card, act: Act): VNode {
         "span",
         { class: "k-slip-foot" },
         agent !== null && h("span", { class: "k-cook", "data-testid": IDS.cardAgent }, agent),
+        card.place && h("span", { class: "k-place", "data-testid": IDS.cardPlace }, card.place),
         line !== null && h("span", { class: "k-slip-line" }, line),
         card.tag !== null && h("span", { class: "k-slip-tag" }, card.tag),
       ),

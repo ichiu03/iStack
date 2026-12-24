@@ -4,6 +4,7 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { type AddressInfo, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -121,6 +122,32 @@ it(
     for (const hidden of ["BRIEF-1234", mark, request.branch])
       expect(outside).not.toContain(hidden);
     expect(printed).toBe("The agent is running.\nThe agent ended. Its work is sealed.\n");
+  },
+  SLOW,
+);
+
+it(
+  "leaves nothing of its own running when it is stopped before there is an agent",
+  async () => {
+    // A repository that never answers: the clone waits for it for good.
+    const calls: Socket[] = [];
+    const silent = createServer((socket) => calls.push(socket.on("error", () => {})));
+    await new Promise<void>((resolve) => silent.listen(0, "127.0.0.1", resolve));
+    const { port } = silent.address() as AddressInfo;
+    const request = requestFor("Anything");
+    const repo = { CLOUD_JOB_REPO: `https://127.0.0.1:${port}/repo` };
+    const { child, ended } = await job({ inputs: request }, repo);
+    await expect.poll(() => calls.length, { timeout: SLOW - 5000 }).toBeGreaterThan(0);
+    const hungUp = calls.map((call) => new Promise((resolve) => call.once("close", resolve)));
+    child.kill("SIGINT");
+    expect((await ended).code).toBe(130);
+    const cloning = () =>
+      spawnSync("pgrep", ["-f", `clone --quiet ${repo.CLOUD_JOB_REPO}`]).status === 0;
+    const left = cloning();
+    for (const call of calls) call.destroy(); // or it would wait for good
+    await Promise.all(hungUp);
+    silent.close();
+    expect(left).toBe(false);
   },
   SLOW,
 );

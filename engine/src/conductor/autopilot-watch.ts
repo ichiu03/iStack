@@ -120,13 +120,14 @@ export class AutopilotWatch {
   /** What is still going on of the tickets it covers; none once it is over. */
   async #left(store: TicketStore, on: Autopilot): Promise<Standing[]> {
     const { repo, runner } = this.#deps;
-    const [limits, setting] = await Promise.all([
+    const [limits, cloud, setting] = await Promise.all([
       startLimits(runner.deps),
+      runner.cloudRoom(),
       autoMergeSetting(store, repo, runner.deps),
     ]);
     const now = runner.now();
     const facts = {
-      ...{ limits, now, reviews: setting.held === null },
+      ...{ limits, cloud, now, reviews: setting.held === null },
       merges: on.merges || setting.auto_merge === "on",
     };
     const step = this.#step(on.id, now);

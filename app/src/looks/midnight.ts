@@ -52,6 +52,7 @@ const card = (one: Card, lit: boolean, act: Act): VNode =>
         h("span", { class: "number" }, one.number),
         one.agent !== null &&
           h("span", { class: "agent", "data-testid": IDS.cardAgent }, one.agent),
+        one.place && h("span", { class: "place", "data-testid": IDS.cardPlace }, one.place),
         one.tag !== null && h("span", { class: "tag" }, one.tag),
         one.line !== one.tag && h("span", { class: "says" }, one.line),
       ),

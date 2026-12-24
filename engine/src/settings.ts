@@ -1,5 +1,6 @@
 // The user's settings file, shared with Alfred's voice-mode.sh: `key=value` lines outside the repo.
 // Keys: `voice=on|off`, `look=arcade|kitchen|midnight`, `auto_merge=on|off`, `daily_limit=on|off`,
+// `cloud=on|off`, `cloud_at_once=<1 to 99>`, `cloud_key=<a public key>` (`pnpm cloud-key`),
 // `names=Bob,Ricky,…`, `agent.<name>=on|off`. Unknown lines are kept, like the `effort=`
 // an older version saved.
 import { randomUUID } from "node:crypto";
@@ -7,6 +8,7 @@ import { mkdir, open, rename, rm, rmdir, stat, unlink, writeFile } from "node:fs
 import { dirname } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
+  type CloudSetting,
   DEFAULT_LOOK,
   LOOKS,
   type Look,
@@ -16,6 +18,7 @@ import {
   type Voice,
   type VoiceSetting,
 } from "./api.ts";
+import { readPublicKey } from "./conductor/cloud-seal.ts";
 import { readLines } from "./lines.ts";
 import { cleanNames, faultOf } from "./names.ts";
 
@@ -154,6 +157,33 @@ export const readAutoMerge = (file: string): Promise<Voice> =>
   readOneOf<Voice>(file, "auto_merge", ["on", "off"], "off");
 
 export const writeAutoMerge = (file: string, on: Voice) => writeSetting(file, "auto_merge", on);
+
+/** How many runs may be in the cloud at once unless the user says; GitHub's free plan runs 20 jobs. */
+const CLOUD_AT_ONCE = 5;
+
+/** Whether tickets run in the cloud, which only a valid `on` says, and how many at once. */
+export async function readCloud(file: string): Promise<CloudSetting> {
+  const cloud = await readOneOf<Voice>(file, "cloud", ["on", "off"], "off");
+  const saved = (await readSetting(file, "cloud_at_once")) ?? "";
+  return { cloud, at_once: /^[1-9]\d?$/.test(saved) ? Number(saved) : CLOUD_AT_ONCE };
+}
+
+/**
+ * The public half of the key GitHub's machines open what they are sent with (conductor/cloud-key.ts);
+ * undefined until it is set up, or when the line isn't one.
+ */
+export async function readCloudKey(file: string): Promise<string | undefined> {
+  const saved = await readSetting(file, "cloud_key");
+  try {
+    return saved && readPublicKey(saved) ? saved : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export const writeCloudKey = (file: string, key: string) => writeSetting(file, "cloud_key", key);
+
+export const writeCloud = (file: string, on: Voice) => writeSetting(file, "cloud", on);
 
 /**
  * Whether the daily money limit holds: only a valid `off` lifts it, so it holds too while the file
