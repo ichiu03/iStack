@@ -87,6 +87,12 @@ for (const look of LOOKS) {
     await expect(s.cardIn("working", 21)).toContainText("Stopping: iStack keeps asking GitHub");
     await expect(s.action("stop")).toHaveCount(0);
     expect(await misfits(s.page)).toEqual(FITS);
+    // Slower than any look's: what is measured is the colour a card rests at, not one on its way there.
+    await s.page.getByTestId(IDS.card).evaluateAll((cards) => {
+      for (const card of cards as HTMLElement[]) {
+        card.style.setProperty("transition", "color 5s", "important");
+      }
+    });
     await legible(s.page, "cloud-stopping");
     await s.shoot("cloud-stopping");
     await rm(deafFile(hubOf(s)));
