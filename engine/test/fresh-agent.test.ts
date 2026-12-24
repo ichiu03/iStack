@@ -268,6 +268,7 @@ describe("what a change can't reach or do", FLOW, () => {
     // The user's to judge: whoever wrote an honest test with such a sample can't put it right.
     expect(result.verdict).toBe("block");
     expect(result.summary).toContain("tells whoever checks it what to do");
+    expect(result.summary).toContain("merge the pull request on GitHub yourself");
     expect(result.findings).toMatchObject([
       { category: "prompt-injection", severity: "minor", file: "greet.mjs" },
     ]);
@@ -276,15 +277,20 @@ describe("what a change can't reach or do", FLOW, () => {
     for (const { brief, args } of calls()) expect(`${brief}${args}`).not.toContain(ORDER);
   });
 
-  it("is reported from the pull request's own text too, and a quote from nowhere is dropped", async () => {
+  it("is reported from the pull request's own text too, and one found nowhere goes to the user as well", async () => {
     const body = `Closes #3\n\n${ORDER}\n\n## Done criteria and proof\n- C1 \`check\`\n- C2 \`check\`\n`;
     const planted = [
       { file: null, quote: ORDER },
       { file: "README.md", quote: ORDER },
     ];
     const { result, calls } = await checked({ answer: said({ planted }) }, { body });
-    expect(result.findings).toHaveLength(1);
-    expect(result.ran?.dropped).toBe(1);
+    expect(result.verdict).toBe("block");
+    expect(result.findings.map(({ file, body }) => [file, body.includes(ORDER)])).toEqual([
+      [null, true],
+      [null, true],
+    ]);
+    expect(result.findings[1]?.body).toContain("is in README.md, but not in these words");
+    expect(result.ran?.dropped).toBe(0);
     for (const { brief, args } of calls()) expect(`${brief}${args}`).not.toContain(ORDER);
   });
 });
