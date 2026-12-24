@@ -22,12 +22,14 @@ import {
   type Settings,
   type TicketKey,
 } from "./api.ts";
+import { answerCall, readCalls } from "./calls/calls.ts";
 import {
   approvalQueue,
   approve,
   changeEffort,
   reassign,
   sendBack,
+  stopTicket,
   unapprove,
   undoSendBack,
 } from "./conductor/approval.ts";
@@ -403,14 +405,12 @@ const postDispatch = decision(async (store, key, _body, options) => {
 
 /** The user's Stop: answers once the run's end is recorded, with the ticket as that left it. */
 const postStop = decision(async (store, key, _body, { dispatch }) => {
-  const { repo, number } = key;
-  const state = store.ticket(repo, number)?.state;
-  if (!state) throw new Refusal(404, `no ticket ${repo}#${number}`);
-  if (state !== "running") throw new Refusal(409, "no work is going on it now");
+  const ticket = stopTicket(store, key, new Date());
+  if (ticket.state !== "running") return ticket; // between two tries: the next one was all there was
   if (!(await dispatch?.runner.stopRun(key))) {
     throw new Refusal(409, "another copy of iStack is working on it, or it is just ending");
   }
-  return store.routedTicket(repo, number);
+  return store.routedTicket(key.repo, key.number);
 });
 
 async function getRuns(_req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
@@ -564,6 +564,15 @@ function alfredWrite(write: AlfredWrite): Handler {
   };
 }
 
+const getCalls: Handler = async (_req, res, options) => send(res, 200, await readCalls(options));
+
+/** An answer typed in the window to a question a call left open. */
+const postCallAnswer: Handler = async (req, res, options) => {
+  const body = await readJson(req, res);
+  if (!body) return;
+  await orRefuse(res, async () => send(res, 200, await answerCall(options, body, clock(options))));
+};
+
 const HANDLERS: Record<string, Handler> = {
   [`GET ${ROUTES.health}`]: async (_req, res, options) => {
     send(res, 200, { name: ENGINE_NAME, pid: process.pid, build: options.build } satisfies Health);
@@ -631,6 +640,8 @@ const HANDLERS: Record<string, Handler> = {
   }),
   [`POST ${ROUTES.alfredFile}`]: alfredWrite((alfred, body) => alfred.file(body)),
   [`POST ${ROUTES.alfredCancel}`]: alfredWrite((alfred, body) => alfred.cancel(body)),
+  [`GET ${ROUTES.calls}`]: plainly("read what your calls saved", getCalls),
+  [`POST ${ROUTES.callAnswer}`]: plainly("save that answer", postCallAnswer),
 };
 
 async function route(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {

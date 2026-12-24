@@ -141,13 +141,15 @@ describe("an approval that starts the work", () => {
     expect(startedRuns()).toEqual([]);
   });
 
-  it("is spent once its run has failed: the retry needs a new yes", async () => {
+  it("covers the next try once its run has failed, and is spent after the last one", async () => {
     await approveAndStart(7);
-    await w.end(7, "it broke");
-    w.pass(HOUR);
-    await w.poll();
-    expect(await w.shown(7)).toMatchObject({ category: "needs_yes", state: "awaiting_approval" });
-    expect(startedRuns()).toEqual([7]);
+    for (const _ of ["the second try", "the last look", "nothing more"]) {
+      await w.end(7, "it broke");
+      w.pass(HOUR);
+      await w.poll();
+    }
+    expect(await w.shown(7)).toMatchObject({ category: "needs_yes", state: "needs_user" });
+    expect(startedRuns()).toEqual([7, 7, 7]);
   });
 });
 
@@ -326,7 +328,7 @@ describe("a run that is still being set up when its engine stops", () => {
     expect(w.attempts(7)).toMatchObject(orphaned);
     await w.starts.idle();
     expect(startedRuns()).toEqual([]);
-    expect(w.state(7)).toBe("awaiting_approval");
+    expect(w.state(7)).toBe("approved"); // it starts once an engine is back
   });
 
   it("starts no worker when it was claimed after the stop, as by a Run in flight", async () => {

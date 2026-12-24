@@ -431,8 +431,9 @@ export interface TryState {
  * clone, no `claude`); `superseded` (a fix run whose PR was merged, closed or pushed to while it
  * ran, so nothing of it was pushed); `stopped` (by the user); `ticket_problem` (it handed in why the
  * ticket is wrong, unclear or impossible, in `reason`, so the ticket is with the user); `outside`
- * (the network, GitHub or Claude's API ended it or kept its work from being handed in). Only `failed`,
- * and `killed` with no new work saved, count toward `max_failed_attempts`.
+ * (the network, GitHub or Claude's API ended it or kept its work from being handed in); `looked` (the
+ * last look after the last failed try, with what it found in `reason`). Only `failed`,
+ * and `killed` with no new work saved by anything but a crash, count toward `max_failed_attempts`.
  */
 export const RUN_OUTCOMES = [
   "running",
@@ -445,6 +446,7 @@ export const RUN_OUTCOMES = [
   "stopped",
   "ticket_problem",
   "outside",
+  "looked",
 ] as const;
 export type RunOutcome = (typeof RUN_OUTCOMES)[number];
 
@@ -469,6 +471,31 @@ export interface LastTry {
   usd: number;
   /** The run's log file, as Attempt has it. */
   log: string;
+}
+
+/**
+ * A ticket that goes on after an earlier run of it came to nothing, by itself: its agent fixes its own
+ * work, covered by the user's one yes.
+ */
+export interface AgainView {
+  /** Which try this is: one more than those that failed. */
+  try: number;
+  /** The most failed tries before it comes back to the user; null when that can't be read. */
+  most: number | null;
+  /** Why there is another, in a plain sentence. */
+  why: string;
+  /** Whether the run remembers the earlier ones; null until it has started. */
+  same: boolean | null;
+  /** Its tries are used up, and this is the last look: it changes nothing. */
+  look?: true;
+}
+
+/** What a ticket whose tries are used up came to, for the user. */
+export interface LastLookView {
+  /** How each try went, in a plain sentence each. */
+  tries: string[];
+  /** What its agent says those tries took for granted, and what it found; null when it didn't say. */
+  found: string | null;
 }
 
 /** One decision of a run, as its worker logged it: pstack's `show-me-your-work` columns. */
@@ -697,6 +724,12 @@ export interface BoardTicket extends RoutedTicket {
   run: BoardRun | null;
   /** While it waits for the user after a run that opened no pull request; else left out. */
   last_try?: LastTry;
+  /** While it goes on by itself after an earlier run, queued or running; else left out. */
+  again?: AgainView;
+  /** Why it didn't go on by itself after its last run, while it waits for a new yes; else left out. */
+  yes_again?: string;
+  /** While it is with the user because its tries are used up; else left out. */
+  last_look?: LastLookView;
   /** Whether a run of it that ended left a decision log (conductorDecisions); left out before one has. */
   decisions?: TicketDecisions;
   /** The user sent it back, and it waits for what to change, or to be put back; else left out. */
@@ -726,6 +759,8 @@ export interface Board {
   trying?: TryState;
   /** As GET dailyLimit; left out while it can't be read. */
   daily_limit?: DailyLimitSetting;
+  /** The tickets with a saved conversation that iStack should have deleted and couldn't; else left out. */
+  left_conversations?: number[];
 }
 
 export const SHIPPED_SHOWN = 50;
@@ -1028,6 +1063,54 @@ export interface AlfredCancel {
   changing?: boolean;
 }
 
+/** An open question of a call, and what the user typed to it that the call hasn't read yet, or null. */
+export interface CallQuestion {
+  text: string;
+  answer: string | null;
+}
+
+/** One job of a call: what it is, and what is still open in it. */
+export interface CallJob {
+  title: string;
+  note: string | null;
+  questions: CallQuestion[];
+}
+
+/**
+ * One drafts folder a call saved that isn't finished, or holds a typed answer it hasn't read. All its
+ * text is plain and cut to a length.
+ */
+export interface CallIntake {
+  /** Names its folder in a CallAnswer; never a path. */
+  id: string;
+  name: string;
+  /** When the call last saved something in it (ISO). */
+  saved_at: string;
+  jobs: CallJob[];
+  /** Typed answers it hasn't read whose question it no longer has open. */
+  answered: { question: string; answer: string }[];
+  /** The tickets not filed yet. */
+  drafts: { number: string; title: string; goal: string | null }[];
+}
+
+export interface CallsView {
+  /** The last saved first. */
+  intakes: CallIntake[];
+  /** What was passed over and why, one plain sentence each. */
+  passed: string[];
+}
+
+/** The longest an answer may be, in characters. */
+export const CALL_ANSWER_LENGTH = 2_000;
+
+/** An answer the user typed: `job` and `question` as CallsView gave them. */
+export interface CallAnswer {
+  intake: string;
+  job: string;
+  question: string;
+  answer: string;
+}
+
 /**
  * The engine's routes. Answers are JSON; a write needs `content-type: application/json` and
  * answers 400 for a value it won't store, leaving the file unchanged.
@@ -1123,6 +1206,11 @@ export interface AlfredCancel {
  *   - POST alfredCancel AlfredCancel: ends the request, at any phase before `filing` or once
  *     `failed`. While he is changing drafts it stops only that: back to `drafted`, with the same
  *     drafts and `version`, and what the user said to change them is dropped
+ * - Calls with Alfred in Claude Code, read from the drafts they save (engine/src/calls):
+ *   - GET calls: CallsView
+ *   - POST callAnswer CallAnswer: keeps an answer typed to one of their open questions, for the call to
+ *     read, and answers CallsView. Never a yes to file a ticket. 404 when nothing is open in that folder
+ *     any more, 409 when it can't be written there
  * Every write answers 400 for a body that isn't a JSON object.
  */
 export const ROUTES = {
@@ -1161,6 +1249,8 @@ export const ROUTES = {
   alfredRevise: "/alfred/revise",
   alfredFile: "/alfred/file",
   alfredCancel: "/alfred/cancel",
+  calls: "/calls",
+  callAnswer: "/calls/answer",
 } as const;
 
 /** The engine's port: ISTACK_ENGINE_PORT if set, else DEFAULT_PORT. */

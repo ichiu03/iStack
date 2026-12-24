@@ -8,6 +8,7 @@ import {
   type AgentSwitches,
   type AutoMergeSetting,
   buildId,
+  type CallAnswer,
   type CatchUp,
   type CatchUpAnswer,
   engineLogPath,
@@ -120,6 +121,8 @@ handle("catch-up:seen", async (id: string) => {
   if (ending.leaving()) throw new Error("iStack is quitting");
   return engine.seenCatchUp(await url(), id);
 });
+handle("calls:get", async () => engine.getCalls(await url()));
+handle("calls:answer", async (answer: CallAnswer) => engine.answerCall(await url(), answer));
 handle("ledger:results", async (window: ReportWindow) => engine.getResults(await url(), window));
 
 // What the last board the engine gave lets the window reach: its pull requests and its runs' logs,

@@ -4,7 +4,7 @@
 // undone, or clash with a PR opened before it. It asks GitHub once: the merge is written
 // down (`merges`, merge-rows.ts) before gh is, and after that only what GitHub then shows of the PR
 // settles it, whichever engine looks. See docs/architecture.md, "Merging by itself".
-import { APPROVAL_LABEL, type LabelEvent, protectedChanges } from "../../../ci/test-guard.ts";
+import { APPROVAL_LABEL } from "../../../ci/test-guard.ts";
 import type {
   AutoMergeSetting,
   EvidencePage,
@@ -19,6 +19,7 @@ import { prOf } from "./approval.ts";
 import { clashOf, earlierThan } from "./clashes.ts";
 import { type GhProblem, ghProblem } from "./gh-problem.ts";
 import type { MergeRow } from "./merge-rows.ts";
+import { FOR_LABEL, GUARDED_WHY, guarded, LABEL_WHY, listed, risky, undoable } from "./pr-waits.ts";
 import type { Review } from "./review-rows.ts";
 import { evidence, settlePr } from "./reviews.ts";
 import { type ChangedFile, type ChangeRisk, cantBeUndone, changeRisk, MOST_FILES } from "./risk.ts";
@@ -104,47 +105,6 @@ function blocked({ mergeable, mergeStateStatus }: MergeView): string | null {
   return BLOCKED[mergeStateStatus] ?? WORKING_IT_OUT;
 }
 
-/** Every page of a list GitHub gives of a PR. */
-const listed = async <T>(gh: Gh, path: string): Promise<T[]> =>
-  (JSON.parse(await gh(["api", "--paginate", "--slurp", `${path}?per_page=100`])) as T[][]).flat();
-
-/** git's letter for how GitHub says a file changed; any other is a change like any (`M`). */
-const LETTER: Record<string, string> = {
-  added: "A",
-  removed: "D",
-  renamed: "R100",
-  copied: "C100",
-};
-
-/** A PR's files as `git diff --name-status -z` lists them, which is what the guard's rule reads. */
-const nameStatus = (files: ChangedFile[]) =>
-  files
-    .map(({ filename, previous_filename, status }) => {
-      const letter = LETTER[status] ?? "M";
-      const paths = /^[RC]/.test(letter) ? [previous_filename ?? filename, filename] : [filename];
-      return `${[letter, ...paths].join("\0")}\0`;
-    })
-    .join("");
-
-/** Whether a person put `tests-approved` on last: a workflow of the PR's own could add it too. */
-async function byPerson(gh: Gh, repo: string, pr: number): Promise<boolean> {
-  const events = await listed<LabelEvent>(gh, `repos/${repo}/issues/${pr}/events`);
-  const last = events
-    .filter((one) => one.event === "labeled" && one.label?.name === APPROVAL_LABEL)
-    .sort((a, b) => a.created_at.localeCompare(b.created_at))
-    .at(-1);
-  return last?.actor?.type === "User";
-}
-
-/**
- * Whether a PR with these files needs the label, by the guard's own rule, and whether a person put it
- * on last. Whether it is still on is for the last look at the PR.
- */
-async function guarded(gh: Gh, repo: string, pr: number, files: ChangedFile[]) {
-  if (protectedChanges(nameStatus(files)).length === 0) return { needs: false, person: false };
-  return { needs: true, person: await byPerson(gh, repo, pr) };
-}
-
 /** Why a ticket that is no longer the user's open work isn't merged, by what GitHub says of it. */
 const WITHDRAWN: Record<Exclude<GithubStatus, "open">, string> = {
   closed: "its ticket was closed on GitHub",
@@ -154,16 +114,6 @@ const WITHDRAWN: Record<Exclude<GithubStatus, "open">, string> = {
 
 export const withdrawn = (github: GithubStatus) => (github === "open" ? null : WITHDRAWN[github]);
 
-/** Why a change of this risk is the user's to merge (docs/vision.md), or null. */
-function risky({ level, raised }: ChangeRisk): string | null {
-  if (level === "low" || level === "medium") return null;
-  if (level === "high") return `${raised ?? "it is high risk"}, so it waits for you`;
-  return "its ticket has no risk label iStack knows, so it waits for you";
-}
-
-const undoable = (oneWay: string | null) =>
-  oneWay && `it can't be undone (${oneWay}), so it waits for you`;
-
 /** Why no review stands for merging into `base`, or null. */
 function unreviewed(review: Review | null, head: string, base: string): string | null {
   if (review?.head !== head) return "no finished review has passed its latest commit";
@@ -171,11 +121,6 @@ function unreviewed(review: Review | null, head: string, base: string): string |
     return "its review is from before iStack kept which branch a review was for, so it waits for you";
   return review.base === base ? null : `no finished review has passed it as a change to ${base}`;
 }
-
-const FOR_LABEL = "so it waits for your tests-approved label";
-/** Why a PR waits for the label: the guard says so, or its status says otherwise and is wrong. */
-export const LABEL_WHY = `it changes existing tests, ${FOR_LABEL}`;
-const GUARDED_WHY = `it changes tests, checks or workflows that only you may approve, ${FOR_LABEL}`;
 
 /** Whether a reason a PR wasn't merged is that it waits for the label. */
 export const waitsForLabel = (why: string) => why.endsWith(FOR_LABEL);
@@ -485,6 +430,7 @@ export class Merges {
     const args = ["api", "--method", "PUT", path, "-f", `expected_head_sha=${head}`];
     const asked = await this.#whileOn(() => ({ failure: failureOf(this.#with.gh(args)) }));
     const failure = await asked?.failure;
+    if (asked && !failure) this.#inStore((store) => store.setUpdated(candidate, head));
     if (!failure) return;
     this.#say(id(candidate), (failure as Error).message);
     this.#waits(
