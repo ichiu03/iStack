@@ -1,6 +1,7 @@
 // How the app finds, starts and talks to the engine. No Electron imports, so it is unit-tested.
 import { readFile } from "node:fs/promises";
 import {
+  type AgentDrafts,
   type AgentSwitches,
   type AlfredState,
   type AutoMergeSetting,
@@ -215,6 +216,17 @@ export const getCalls = (url: string) => call<CallsView>(url, ROUTES.calls);
 
 export const answerCall = (url: string, answer: CallAnswer) =>
   call<CallsView>(url, ROUTES.callAnswer, answer, "POST");
+
+export const getDrafts = (url: string) => call<AgentDrafts>(url, ROUTES.drafts);
+
+const DRAFT_WRITES = ["draftFile", "draftDrop", "draftRetry", "draftSeen"] as const;
+export type DraftWrite = (typeof DRAFT_WRITES)[number];
+
+/** What the user says to one of them. */
+export function writeDraft(url: string, write: DraftWrite, body: object) {
+  if (!DRAFT_WRITES.includes(write)) throw new Error(`a draft has no "${write}"`);
+  return call<AgentDrafts>(url, ROUTES[write], body, "POST");
+}
 
 export const getBoard = (url: string) => call<Board>(url, ROUTES.conductorBoard);
 
