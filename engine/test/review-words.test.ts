@@ -122,7 +122,8 @@ it.each([
   ["cat /Users/Ann\\ Lee/My\\ Work/run.log failed", "cat a local file failed"],
   ['"file:///Users/Ann Lee/x" is gone', '"a local file" is gone'],
   ["it ran in /Users/Ann Lee.", "it ran in ~."],
-  ["not /Users/Ann Leeds/x", "not a local file Leeds/x"], // somebody else's, so only its look tells
+  // Somebody else's folder starts the same, so only its look tells.
+  ["in /Users/Ann Lee/x, not /Users/Ann Leeds/x", "in a local file, not a local file Leeds/x"],
 ])(
   "hides the home folder though its name holds a space, also as a shell writes it: %s",
   (said, shown) => {
