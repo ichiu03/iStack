@@ -167,6 +167,9 @@ test("one press opens the pull request's own version on sample data, and closing
   await expect(s.action("closeTry")).toBeVisible();
   await s.shoot("try-it-open");
 
+  // It says so once the app has started, which is a moment before the app listens.
+  const answers = () => fetch(`http://127.0.0.1:${port}/json/version`).then(({ ok }) => ok);
+  await expect.poll(() => answers().catch(() => false), { timeout: 60_000 }).toBe(true);
   const sample = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
   const context = sample.contexts()[0];
   const page = context?.pages()[0] ?? (await context?.waitForEvent("page"));
