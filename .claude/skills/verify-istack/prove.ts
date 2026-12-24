@@ -164,7 +164,10 @@ async function steps(file: string, look = "midnight"): Promise<void> {
   const film = new Film();
   const end = async () => {
     await shown.close();
-    await rm(temp, { recursive: true, force: true });
+    // What the app started may write there for a moment after it has gone. That says nothing of the steps, so
+    // a folder that stays is told, and never makes them fail.
+    const gone = { recursive: true, force: true, maxRetries: 10, retryDelay: 200 };
+    await rm(temp, gone).catch((error: Error) => console.error(`${temp} is still there: ${error.message}`));
   };
   for (const name of ["SIGINT", "SIGTERM"] as const) {
     process.once(name, () => void end().finally(() => process.exit(1)));

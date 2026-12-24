@@ -296,7 +296,7 @@ it("leaves its answers where the worker's commands may read them and never write
 });
 
 it("reaches this Mac's own ports alone behind the lock, and never the engine's", () => {
-  const places = { env: { ISTACK_ENGINE_PORT: "4100" }, own: ["/tmp/room"] };
+  const places = { env: { ISTACK_ENGINE_PORT: "4100" }, own: ["/a-made-up/room"] }; // not in /tmp, a link on a Mac
   const rules = lockProfile({ ...places, local: true }).split("\n");
   const at = (rule: string) => rules.indexOf(rule);
   const none = at('(deny network-outbound (remote ip "*:*"))');
@@ -308,7 +308,7 @@ it("reaches this Mac's own ports alone behind the lock, and never the engine's",
   expect(lockProfile(places)).not.toContain('"*:*"');
   // A name looked up is asked of the network: the lock shuts what does that, or it would carry data out.
   expect(rules.join()).not.toContain("mDNSResponder");
-  expect(rules).toContain('(allow network-outbound (subpath "/tmp/room"))');
+  expect(rules).toContain('(allow network-outbound (subpath "/a-made-up/room"))');
   expect(at('(deny mach-lookup (global-name "com.apple.dnssd.service"))')).toBeGreaterThan(0);
   expect(lockProfile(places)).toContain("mDNSResponder");
 });
