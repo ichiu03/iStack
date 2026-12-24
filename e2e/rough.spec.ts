@@ -108,6 +108,7 @@ test("one cut off by the engine's end is made again by itself, and what you miss
   await expect(told).toContainText(TITLE, { timeout: 40_000 });
   await expect(told).toContainText(SAYS);
   await s.shoot("rough-missed");
+  await expect(s.by(IDS.madeSays)).toHaveCount(0); // heard there, it is gone from the card
   await s.by(IDS.makeReport).click();
   await expect(told).toHaveCount(0, { timeout: 40_000 });
 });
