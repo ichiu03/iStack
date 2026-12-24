@@ -1,37 +1,71 @@
 import { describe, expect, it } from "vitest";
 import { protectedChanges } from "../test-guard.ts";
 
-const changed = (...fields: string[]) =>
-  protectedChanges(`${fields.join("\0")}\0`).map((change) => change.paths[0]);
+const changed = (fields: string[], baseFiles?: string[]) =>
+  protectedChanges(`${fields.join("\0")}\0`, baseFiles).map((change) => change.paths[0]);
 
-// What sets agents' limits, the risk rules and how their work is reviewed and merged.
+// What sets agents' limits, the risk rules and how their work is run, reviewed and merged.
 describe("the test-change guard on the rules agents work under", () => {
-  const RULES = [
+  it.each([
     ".istack/agents.yaml",
+    ".istack/prices.yaml",
     ".istack/risk.yaml",
     "AGENTS.md",
+    "engine/src/registry.ts",
+    "engine/src/conductor/claude-worker.ts",
+    "engine/src/conductor/cloud-job.ts",
+    "engine/src/conductor/cloud-result.ts",
+    "engine/src/conductor/cloud-seal.ts",
     "engine/src/conductor/dispatch.ts",
     "engine/src/conductor/merges.ts",
+    "engine/src/conductor/risk.ts",
+    "engine/src/conductor/secrets.ts",
+    "engine/src/conductor/verdict.ts",
     "engine/src/review/verdict.ts",
     ".claude/skills/verify-istack/SKILL.md",
     ".claude/skills/verify-istack/features/proof.md",
-  ];
-
-  it.each(RULES)("needs the user's yes to change, rename or delete %s", (path) => {
-    expect(changed("M", path)).toEqual([path]);
-    expect(changed("D", path)).toEqual([path]);
-    expect(changed("R100", path, "docs/elsewhere.md")).toEqual([path]);
+  ])("needs the user's yes to change, rename or delete %s", (path) => {
+    expect(changed(["M", path])).toEqual([path]);
+    expect(changed(["D", path])).toEqual([path]);
+    expect(changed(["R100", path, "docs/elsewhere.md"])).toEqual([path]);
   });
 
   it("leaves files beside them alone", () => {
     const beside = [
-      ".istack/prices.yaml",
       "docs/AGENTS.md",
+      "engine/src/conductor/run.ts",
       "engine/src/conductor/merges-view.ts",
       "engine/src/reviews.ts",
       ".claude/skills/try-it/SKILL.md",
     ];
     // One that is protected, so this can't pass by protecting nothing.
-    expect([...beside, "AGENTS.md"].flatMap((path) => changed("M", path))).toEqual(["AGENTS.md"]);
+    expect([...beside, "AGENTS.md"].flatMap((path) => changed(["M", path]))).toEqual(["AGENTS.md"]);
+  });
+
+  // Every later review would follow it.
+  it("needs the user's yes to add a REVIEW.md, however it gets there", () => {
+    expect(changed(["A", "REVIEW.md"])).toEqual(["REVIEW.md"]);
+    expect(changed(["R100", "docs/notes.md", "REVIEW.md"])).toEqual(["docs/notes.md"]);
+  });
+});
+
+// A Mac's disk ignores case, so there such a file takes the locked one's place.
+describe("the test-change guard on a name that differs only in case", () => {
+  it.each([
+    ["added", ["A", ".istack/Agents.yaml"]],
+    ["added at the root", ["A", "agents.md"]],
+    ["in a folder spelt another way", ["A", "Engine/src/review/new.ts"]],
+    ["copied", ["C100", "docs/notes.md", "Review.md"]],
+    ["renamed to", ["R100", "docs/notes.md", "ENGINE/src/registry.ts"]],
+  ])("needs the user's yes for one %s", (_how, fields) => {
+    expect(changed(fields)).toEqual([fields[1]]);
+  });
+
+  it("knows the base's files, for one in a folder where new files are free", () => {
+    const base = ["engine/src/review/verdict.ts", "engine/test/api.test.ts", "engine/src/api.ts"];
+    expect(changed(["A", "engine/src/review/Verdict.ts"], base)).toHaveLength(1);
+    expect(changed(["A", "engine/test/API.test.ts"], base)).toHaveLength(1);
+    expect(changed(["A", "engine/test/new.test.ts"], base)).toEqual([]);
+    expect(changed(["A", "engine/src/Api.ts"], base)).toEqual([]);
   });
 });

@@ -78,6 +78,7 @@ const FIX_PROTECTED: Record<string, string[]> = {
   "conductor-routing-2": [
     "M .istack/agents.yaml",
     "M app/test/engine-client.test.ts",
+    "M engine/src/registry.ts",
     "M engine/test/conductor-route.test.ts",
     "M engine/test/conductor-store.test.ts",
     "M engine/test/ledger-record.test.ts",

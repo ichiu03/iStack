@@ -30,23 +30,25 @@ export const TRIGGER_WORKFLOW = ".github/workflows/test-guard-trigger.yml";
 
 const APPROVAL = /^<!-- test-guard approved ([0-9a-f]{40}) -->/;
 
-/** Workflows, actions, ignore rules and tool settings could fake or switch off a check, so even
- * adding one needs approval. */
+/** Workflows, actions, ignore rules and tool settings could fake or switch off a check, and every
+ * later review follows the review rules, so even adding one needs approval. */
 const ALWAYS = [
   /^\.github\/(workflows|actions)\//,
   /(^|\/)\.gitignore$/,
   /(^|\/)biome\.jsonc?$/,
   /^\.claude\/settings(\.local)?\.json$/,
   /^\.node-version$/,
+  /^REVIEW\.md$/,
 ];
 
 /**
  * Protected: tests (`*.test.ts`, `e2e/`, `test/` folders, `test-*.sh`, `test-support/`) and what
  * judges them: test, lint and type config, `package.json`, the review rules, the fast-test hook,
  * the CI scripts in `ci/` (this guard, the new-tests check and the proof comment), and everything
- * in ALWAYS. Also what sets the limits on agents and judges their work: the registry with its
- * budgets, the code that holds runs to them, the risk rules, `AGENTS.md`, the merge rules, the
- * reviewer and the skill that proves a change in the real app.
+ * in ALWAYS. Also what sets the limits on agents and judges their work: `AGENTS.md`, the registry
+ * with its budgets, the prices they are counted in, the risk rules, the code that reads those, runs
+ * a worker within them, scans for secrets and decides on a verdict or a merge, the reviewer, and
+ * the skill that proves a change in the real app.
  */
 const PROTECTED = [
   /\.test\.ts$/,
@@ -54,12 +56,13 @@ const PROTECTED = [
   /(^|\/)test-[^/]*\.sh$/,
   /^test-support\//,
   /^(vitest|playwright)\.config\.ts$/,
-  /^(\.jscpd\.json|tsconfig[^/]*\.json|package\.json|REVIEW\.md)$/,
+  /^(\.jscpd\.json|tsconfig[^/]*\.json|package\.json)$/,
   /^\.claude\/hooks\/fast-tests\.sh$/,
   /^ci\//,
-  /^\.istack\/(agents|risk)\.yaml$/,
+  /^\.istack\/(agents|prices|risk)\.yaml$/,
   /^AGENTS\.md$/,
-  /^engine\/src\/conductor\/(dispatch|merges)\.ts$/,
+  /^engine\/src\/registry\.ts$/,
+  /^engine\/src\/conductor\/(claude-worker|cloud-(job|result|seal)|dispatch|merges|risk|secrets|verdict)\.ts$/,
   /^engine\/src\/review\//,
   /^\.claude\/skills\/verify-istack\//,
   ...ALWAYS,
@@ -85,15 +88,31 @@ function entries(nameStatus: string): Entry[] {
   return parsed;
 }
 
+/** A path as a disk that ignores case sees it, as a Mac's does. */
+const folded = (path: string) => path.normalize("NFC").toLowerCase();
+
+/**
+ * Whether a new path would take a protected file's place on such a disk: it is one of PROTECTED but
+ * for its case, or a protected file of the base (`baseFiles`) but for its case.
+ */
+function takesPlace(path: string, baseFiles: string[]): boolean {
+  if (baseFiles.some((file) => file !== path && folded(file) === folded(path)))
+    return PROTECTED.some((pattern) => new RegExp(pattern, "i").test(path));
+  return !matches(PROTECTED, path) && PROTECTED.some((p) => new RegExp(p, "i").test(path));
+}
+
 /**
  * The PR diff's entries that change a protected base file (every status but added, and copies,
- * which leave the base file as it was), or that bring in a file from ALWAYS, by any status.
+ * which leave the base file as it was), that bring in a file from ALWAYS, by any status, or that
+ * bring in one a protected file differs from only in case. A caller that can't list the base's
+ * files misses only the last kind in folders where new files are free, such as `test/`.
  */
-export function protectedChanges(prDiff: string): Entry[] {
+export function protectedChanges(prDiff: string, baseFiles: string[] = []): Entry[] {
   return entries(prDiff).filter(
     ({ status, paths }) =>
       (!/^[AC]/.test(status) && matches(PROTECTED, paths[0])) ||
-      paths.some((path) => matches(ALWAYS, path)),
+      paths.some((path) => matches(ALWAYS, path)) ||
+      (/^[ACR]/.test(status) && takesPlace(paths.at(-1) ?? "", baseFiles)),
   );
 }
 
@@ -288,7 +307,9 @@ async function judgePull(github: GitHub, repo: string, pull: Pull, git: Git): Pr
     }
   };
   // Three dots: what the PR changed since it left its base branch, as GitHub shows it.
-  const changes = protectedChanges(diff(`refs/remotes/origin/${pull.base.ref}...${head}`));
+  const base = `refs/remotes/origin/${pull.base.ref}`;
+  const baseFiles = git(["ls-tree", "-r", "-z", "--name-only", base]).split("\0");
+  const changes = protectedChanges(diff(`${base}...${head}`), baseFiles);
   const approval: Approval =
     changes.length > 0
       ? await readApproval(github, repo, pull, diff, isAncestor, changes)

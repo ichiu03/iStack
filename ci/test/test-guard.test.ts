@@ -45,11 +45,7 @@ describe("protectedChanges", () => {
       ["e2e/app.spec.ts"],
     ],
     ["type-changed", z(["T", "e2e/fixtures/data.json"]), ["e2e/fixtures/data.json"]],
-    [
-      "added",
-      z(["A", "engine/test/new.test.ts"], ["A", "e2e/new.spec.ts"], ["A", "REVIEW.md"]),
-      [],
-    ],
+    ["added", z(["A", "engine/test/new.test.ts"], ["A", "e2e/new.spec.ts"]), []],
     [
       "file renamed into the workflows folder",
       z(["R100", "docs/notes.yml", ".github/workflows/notes.yml"]),
@@ -547,6 +543,12 @@ describe("the guard on a real repo", { timeout: 30_000 }, () => {
     // Each name is printed JSON-quoted, so none can start a line as a workflow command.
     expect(log).toContain(JSON.stringify(EVIL));
     expect(log.split("\n").filter((line) => line.startsWith("::"))).toEqual([]);
+  });
+
+  it("blocks a new file that would take an existing test's place on a Mac's disk", async () => {
+    await push({ "engine/test/SUM.test.ts": "expect(1).toBe(1);\n" });
+    expect(await guard()).toContain('"engine/test/SUM.test.ts"');
+    expect(verdict()).toBe("failure");
   });
 
   it("approves the head the user saw when they added the label, and notes it", async () => {
