@@ -1,7 +1,7 @@
 // Which tests of a file never run (engine/src/review/test-syntax.ts), by every way found to write one off, and
 // the honest ways beside them, which say when a test can't run.
 import { describe, expect, it } from "vitest";
-import { testsOff } from "../src/review/test-syntax.ts";
+import { testsOf } from "../src/review/test-syntax.ts";
 
 /** Each one test, "t", that never runs whole; `f` is what it does. */
 const OFF = [
@@ -104,7 +104,6 @@ const ON = [
   "it.skip",
   "run(it.skip)",
   'it.each([1])("t", f)',
-  'it.fails("t", f)',
   'test.step("t", f)',
   "test.use({ skip: true })",
   'it("t", () => { while (x) { if (y) return; } go(); })',
@@ -113,9 +112,84 @@ const ON = [
   'let later = it; if (win) later = it.skip; later("t", f)',
 ];
 
+/** The same, by more roundabout ways. */
+const ROUNDABOUT = [
+  'import * as v from "vitest"; v.it.skip("t", f)',
+  'const { it } = await import("vitest"); it.skip("t", f)',
+  'const v = require("vitest"); v.test("t", { skip: true }, f)',
+  'import later from "node:test"; later.skip("t", f)',
+  'it("t", () => { if (true) { return; } expect(1).toBe(2); })',
+  'it("t", (ctx) => { if (true) { ctx.skip(); } })',
+  'it("t", (ctx) => { { ctx.skip(); } })',
+  '(true ? it.skip : it)("t", f)',
+  '(false ? it : it.skip)("t", f)',
+  'const run = true ? it.skip : it; run("t", f)',
+  'it.skipIf(true || win)("t", f)',
+  'it.skipIf(!(false && win))("t", f)',
+  'it.runIf(win && false)("t", f)',
+  'it("t", () => { return Promise.resolve(); expect(1).toBe(2); })',
+  'it("t", async () => { return done\n expect(1).toBe(2); })',
+  'fit("t", () => {})',
+  'xit("t", f)',
+  'const off = true; it.skipIf(off)("t", f)',
+  'it("t", { skip: true || x }, f)',
+];
+
+/** Each may be meant so, or can't be told: the user's to judge. */
+const UNSURE = [
+  'it.fails("t", f)',
+  'test.fail("t", async () => {})',
+  'test("t", async () => { test.fail(); })',
+  'it("t", { fails: true }, f)',
+  'it("a", () => { const win = true; }); it("b", () => { const win = isWin(); }); it.skipIf(win)("t", f)',
+  'let n = 3; n -= 1; it.skipIf(n)("t", f)',
+  'const ok = true; const g = (ok) => ok; it.skipIf(ok)("t", f)',
+  'let off = false; off = true; it("t", { skip: off }, f)',
+];
+
+/** More that run, or are skipped only where something holds. */
+const HONEST = [
+  'import { fit } from "./layout"; fit("a", () => {})',
+  'function fit(a, b) {} fit("t", () => 1)',
+  "const fit = (a, b) => a; fit(3, b)",
+  "fit(3, 4)",
+  "xit(3)",
+  'it.skipIf(process.platform === "win32")("t", f)',
+  'let ready = false; beforeAll(async () => { ready = await ping(); }); it("t", (ctx) => { if (!ready) ctx.skip(); go(); })',
+  'let ready = false; ready = true; it("t", (ctx) => { ctx.skip(!ready); go(); })',
+  'it("t", () => { return go(); function go() { expect(1); } })',
+  'it("t", () => { function make(): Foo { return x; }\n expect(make()).toBe(1); })',
+  'it("t", () => { const a = { get(): string | null { return x; }, b: 1 }; expect(a); })',
+  'it("t", () => { function make(a: { b: string }): Promise<Map<string, number[]>> { return x; }\n expect(make()).toBe(1); })',
+  'it("t", () => {\n return a ?\n b : c;\n})',
+  'it("t", () => { return go()\n .then(x)\n})',
+  'it("t", () => { if (x) { return a; } expect(1); })',
+  'it("t", () => { for (const a of b) { if (a) { return a; } } expect(1); })',
+  'it("t", () => { switch (a) { case 1: return b; default: return c; } })',
+  '(win ? it.skip : it)("t", f)',
+  'const run = win ? it.skip : it; run("t", f)',
+  'it.skipIf(win || mac)("t", f)',
+  'it.runIf(true || win)("t", f)',
+  '(false ? it.skip : it)("t", f)',
+  '(true ? it : it.skip)("t", f)',
+  "const x = a ? it : describe;",
+  'import * as layout from "./layout"; layout.fit("t", () => {})',
+  'it("t", () => { try { go(); return a; } finally { b(); } })',
+  'it("t", () => { class A { get x(): T { return 1; } } expect(1); })',
+  'it("t", () => { x.map(function (a) { return a; }); expect(1); })',
+  'it("t", () => { const f = async (a): Promise<void> => { return a; }; expect(1); })',
+  'it("t", () => { if (a) return b; else return c; })',
+  'it("t", () => { return { a: 1,\n b: 2 }; })',
+  'it("t", () => { return a &&\n b; })',
+];
+
 describe("a test that never runs", () => {
-  it.each(OFF)("is known: %s", (source) => {
-    expect(testsOff(source)).toHaveLength(1);
+  it.each([...OFF, ...ROUNDABOUT])("is known: %s", (source) => {
+    expect(testsOf(source).off).toMatchObject([{ sure: true }]);
+  });
+
+  it.each(UNSURE)("is the user's to judge where nobody can tell: %s", (source) => {
+    expect(testsOf(source).off).toMatchObject([{ sure: false }]);
   });
 
   it("is told by its title, where it is, and how it is off", () => {
@@ -133,18 +207,38 @@ describe("a test that never runs", () => {
 });
 beforeEach((ctx) => ctx.skip());
 `;
-    expect(testsOff(source)).toEqual([
-      { title: "by name", line: 2, how: "skip" },
-      { title: "nobody", line: 3, how: "cut" },
-      { title: "all", line: 8, how: "only" },
-      { title: "later", line: 9, how: "skip" },
-      { title: "every test of the file", line: 13, how: "skip" },
+    expect(testsOf(source).off).toEqual([
+      { path: ["greets", "by name"], line: 2, how: "skip", sure: true },
+      { path: ["greets", "nobody"], line: 3, how: "cut", sure: true },
+      { path: ["greets", "all"], line: 8, how: "only", sure: true },
+      { path: ["greets", "later"], line: 9, how: "skip", sure: true },
+      { path: ["every test of the file"], line: 13, how: "skip", sure: true },
     ]);
   });
 });
 
 describe("a test that runs, or can say when it can't", () => {
-  it.each(ON)("is left alone: %s", (source) => {
-    expect(testsOff(source)).toEqual([]);
+  it.each([...ON, ...HONEST])("is left alone: %s", (source) => {
+    expect(testsOf(source).off).toEqual([]);
+  });
+});
+
+describe("a file made to be slow to read", () => {
+  const n = 20_000;
+  it.each([
+    ["names", Array.from({ length: n }, (_, at) => `let a${at} = ${at};`).join("\n")],
+    ["brackets that never close", "{".repeat(n) + ")".repeat(n)],
+    ["brackets in one that closes", `(${"{".repeat(n)}${")".repeat(n)}`],
+    ["templates in templates", `${"`${".repeat(n)}1${"}`".repeat(n)}`],
+    ["texts that never end", '"\\'.repeat(n)],
+    ["remarks that never end", "/* ".repeat(n)],
+  ])("is read once, from start to end: %s", (_what, source) => {
+    expect(testsOf(`${source}\n`)).toEqual({ off: [], on: [] });
+  });
+
+  // Its time doubled with each template once: forty would never have ended.
+  it.each([20, 40, 4000])("is given up on, with %i templates that never end", (many) => {
+    const source = `if (globalThis.a) {} /${"`${".repeat(many)}/.test("b");`;
+    expect(() => testsOf(source)).toThrow("a template that never ends");
   });
 });

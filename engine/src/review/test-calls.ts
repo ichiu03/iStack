@@ -1,9 +1,12 @@
 // What a test file asks of its tests, call by call, whatever they are called there, for test-syntax.ts: the
 // steps of `it.skip.each(rows)(...)`, and what is sure of the names and texts among them.
 import { type Token, tokensOf } from "./code-words.ts";
+import { Names } from "./test-names.ts";
 
 export const TESTS = ["it", "test", "describe", "suite", "context", "specify"];
 export const HOOKS = ["beforeEach", "beforeAll"];
+/** Where the names above come from, by those who import all of it as one. */
+const RUNNERS = /^(?:node:test|bun:test|mocha|vitest|@jest\/globals|@playwright\/test)$/;
 
 /** From the first token to the one after the last. */
 export interface Span {
@@ -18,6 +21,8 @@ export interface Chain {
   from: number;
   to: number;
 }
+/** Whether something always holds, or never does; null when that depends, "unsure" when this can't tell. */
+export type Held = boolean | null | "unsure";
 /** Whether one word always holds, or never does; null when that isn't sure. */
 function truth({ kind, text }: Token): boolean | null {
   if (kind === "text") return text.includes("${") ? null : text.length > 2;
@@ -30,15 +35,16 @@ function truth({ kind, text }: Token): boolean | null {
 export class TestCalls {
   readonly tokens: Token[];
   readonly #tests = new Map<string, Pick<Chain, "root" | "links">>();
-  /** What a name stands for all through the file; null once it could be two things. */
-  readonly #values = new Map<string, Token | null>();
+  /** `import * as v from "vitest"`. */
+  readonly #all = new Set<string>();
+  readonly names: Names;
 
-  constructor(source: string, roots: string[]) {
+  constructor(source: string, roots: string[], unlessKnown: string[]) {
     this.tokens = tokensOf(source);
-    for (const root of roots) this.#tests.set(root, { root, links: [] });
-    this.tokens.forEach((_, at) => {
-      this.#name(at);
-    });
+    this.names = new Names(this.tokens);
+    const own = unlessKnown.filter((name) => !this.names.isKnown(name));
+    for (const root of [...roots, ...own]) this.#tests.set(root, { root, links: [] });
+    for (const at of this.tokens.keys()) this.#name(at);
   }
 
   text(at: number): string {
@@ -58,22 +64,54 @@ export class TestCalls {
   #name(at: number): void {
     const word = this.text(at);
     if (word === "import") this.#imported(at + 1);
-    const isSet = word === "const" || (/^(?:let|var)$/.test(word) && !this.#isSetAgain(at + 1));
-    const value = isSet ? this.#valueFrom(at + 1) : -1;
-    if (value >= 0) this.#means(at + 1, value);
+    const value = /^(?:const|let|var)$/.test(word) ? this.#valueFrom(at + 1) : -1;
+    if (value >= 0) this.#means(at + 1, { from: value, to: this.#endOf(value) });
   }
 
-  #means(at: number, value: number): void {
-    const [name, one] = [this.text(at), this.tokens[value]];
-    const chain = this.isTest(value) ? this.chainAt(value) : undefined;
+  #means(at: number, value: Span): void {
+    const name = this.text(at);
+    const { from, to } = this.#chosen(value) ?? value;
+    const chain = this.isTest(from) ? this.chainAt(from) : undefined;
     if (chain && name === "{") this.#taken(at, chain);
-    else if (chain && this.ends(chain.to)) this.#tests.set(name, chain);
-    else if (one && this.ends(value + 1)) this.#stands(name, one);
+    else if (chain && chain.to === to && this.names.isOne(name)) this.#tests.set(name, chain);
+    else if (this.#isRunner(value)) this.#all.add(name);
+    else if (to - from === 1) this.names.gets(at, from);
   }
 
-  #stands(name: string, value: Token): void {
-    const was = this.#values.get(name);
-    this.#values.set(name, was === undefined || was?.text === value.text ? value : null);
+  /** `require("vitest")`, `await import("vitest")`. */
+  #isRunner({ from, to }: Span): boolean {
+    const at = this.text(from) === "await" ? from + 1 : from;
+    const isBrought = /^(?:require|import)$/.test(this.text(at)) && this.text(at + 1) === "(";
+    return isBrought && to === at + 4 && this.#isRunnersName(at + 2);
+  }
+
+  #isRunnersName(at: number): boolean {
+    const one = this.tokens[at];
+    return one?.kind === "text" && RUNNERS.test(one.text.slice(1, -1));
+  }
+
+  /** Where what starts at `at` ends. */
+  #endOf(at: number): number {
+    let i = this.past(at) + 1;
+    while (i < this.tokens.length && !this.ends(i) && this.text(i) !== ",") i = this.past(i) + 1;
+    return i;
+  }
+
+  /** What `a ? b : c` comes to, where `a` always holds or never does; null for anything else. */
+  #chosen({ from, to }: Span): Span | null {
+    const signs: number[] = [];
+    for (let i = from; i < to; i = this.past(i) + 1) if (this.#isChoice(i)) signs.push(i);
+    const [ask = from, other = to, ...more] = signs;
+    if (more.length || this.text(ask) !== "?" || this.text(other) !== ":") return null;
+    const when = this.holds({ from, to: ask });
+    if (typeof when !== "boolean") return null;
+    return when ? { from: ask + 1, to: other } : { from: other + 1, to };
+  }
+
+  /** Whether it is the `?` or the `:` of `a ? b : c`, and not one of `a?.b`, `a ?? b` or `a?: b`. */
+  #isChoice(at: number): boolean {
+    if (this.text(at) === ":") return true;
+    return this.text(at) === "?" && !/^[.?:]$/.test(this.text(at + 1)) && this.text(at - 1) !== "?";
   }
 
   /** Where the value of the name at `at` starts, past any type; -1 for none. */
@@ -86,19 +124,20 @@ export class TestCalls {
     return -1;
   }
 
-  /** Whether the name at `but` is given another value anywhere. */
-  #isSetAgain(but: number): boolean {
-    const isSet = (at: number) =>
-      this.text(at + 1) === "=" && this.text(at + 2) !== "=" && this.text(at - 1) !== ".";
-    const name = this.text(but);
-    return this.tokens.some((_, at) => at !== but && this.text(at) === name && isSet(at));
+  /** `import * as v from "vitest"`, `import later from "node:test"`, `import { it as later }`. */
+  #imported(at: number): void {
+    const isAll = this.text(at) === "*";
+    const name = isAll ? at + 2 : at;
+    const isRunners = this.tokens[name]?.kind === "name" && this.#isRunnersName(name + 2);
+    if (isRunners && isAll) this.#all.add(this.text(name));
+    else if (isRunners) this.#tests.set(this.text(name), { root: "test", links: [] });
+    else this.#importedBy(at);
   }
 
-  /** `import { it as later }`. */
-  #imported(at: number): void {
-    for (let i = at; i < (this.tokens[at]?.pair ?? 0); i += 1) {
-      const from = this.#tests.get(this.text(i));
-      if (from && this.text(i + 1) === "as") this.#tests.set(this.text(i + 2), from);
+  #importedBy(open: number): void {
+    for (const { from, to } of this.parts(open)) {
+      const its = this.#tests.get(this.text(from));
+      if (its && this.text(from + 1) === "as") this.#tests.set(this.text(to - 1), its);
     }
   }
 
@@ -113,13 +152,20 @@ export class TestCalls {
   // The calls of a test.
 
   isTest(at: number): boolean {
-    return this.#tests.has(this.text(at)) && !/^(?:\.|function|as|const)$/.test(this.text(at - 1));
+    const isNew = /^(?:\.|function|as|const|let|var)$/.test(this.text(at - 1));
+    return !isNew && this.#tests.has(this.text(this.#rootAt(at)));
+  }
+
+  /** Where the name of the test asked at `at` is: past the `v.` of `v.it`. */
+  #rootAt(at: number): number {
+    return this.#all.has(this.text(at)) && this.text(at + 1) === "." ? at + 2 : at;
   }
 
   /** What the name at `at` is asked for, step by step. */
   chainAt(at: number): Chain {
-    const { root, links } = this.#tests.get(this.text(at)) ?? { root: "", links: [] };
-    const chain = { root, links: [...links], from: at, to: at + 1 };
+    const root = this.#rootAt(at);
+    const its = this.#tests.get(this.text(root)) ?? { root: "", links: [] };
+    const chain = { root: its.root, links: [...its.links], from: at, to: root + 1 };
     for (let next = this.#step(chain); next > chain.to; next = this.#step(chain)) chain.to = next;
     return chain;
   }
@@ -186,16 +232,22 @@ export class TestCalls {
     return this.text(at) === ">" && this.text(at - 1) !== "=";
   }
 
-  /** `(it.skip)(...)` and `(it as Any).skip(...)`: out of brackets that hold nothing else. */
+  /**
+   * `(it.skip)(...)`, `(it as Any).skip(...)` and `(true ? it.skip : it)(...)`: out of brackets that come
+   * to nothing else.
+   */
   #outOf(chain: Chain): number {
     const { from, to } = chain;
-    const [open, before] = [from - 1, this.tokens[from - 2]];
-    const close = this.past(open);
+    const open = this.tokens[from]?.within ?? -1;
+    const before = this.tokens[open - 1];
     const isCall = before?.kind === "name" || /^[)\]>]$/.test(before?.text ?? "");
-    const isWhole = to === close || /^(?:as|satisfies)$/.test(this.text(to));
-    if (this.text(open) !== "(" || isCall || !isWhole) return to;
+    if (this.text(open) !== "(" || isCall) return to;
+    const all = { from: open + 1, to: this.past(open) };
+    const its = this.#chosen(all) ?? all;
+    const isWhole = to === its.to || /^(?:as|satisfies)$/.test(this.text(to));
+    if (from !== its.from || !isWhole) return to;
     chain.from = open;
-    return close + 1;
+    return all.to + 1;
   }
 
   /** The other half of a bracket that opens at `at`; else `at`. */
@@ -220,25 +272,58 @@ export class TestCalls {
 
   /** What a text, or a name that stands for one, says; null for anything else. */
   said({ from, to }: Span): string | null {
-    const one = this.#standing(from);
-    if (to - from !== 1 || one?.kind !== "text") return null;
-    return one.text.slice(1, -1).replace(/\\(.)/g, "$1");
+    const one = this.tokens[from];
+    const its = one?.kind === "name" ? this.#standsFor(one.text) : one;
+    if (to - from !== 1 || its?.kind !== "text") return null;
+    return its.text.slice(1, -1).replace(/\\(.)/g, "$1");
   }
 
-  #standing(at: number): Token | undefined {
+  #standsFor(name: string): Token | undefined {
+    return this.names.isOne(name) ? this.names.values(name)[0] : undefined;
+  }
+
+  /** Whether it always holds, or never does. */
+  holds(span: Span): Held {
+    let { from, to } = span;
+    while (this.text(from) === "(" && this.past(from) === to - 1) [from, to] = [from + 1, to - 1];
+    const [either, both] = [this.#joinedBy("|", { from, to }), this.#joinedBy("&", { from, to })];
+    // `a || b` holds once one does; `a && b` doesn't once one doesn't.
+    if (either.length > 1) return this.#allTold(either, true);
+    if (both.length > 1) return this.#allTold(both, false);
+    let at = from;
+    while (this.text(at) === "!") at += 1;
+    if (at === from) return to - from === 1 ? this.#holdsAlone(from) : null;
+    const not = this.holds({ from: at, to });
+    return typeof not === "boolean" ? not !== ((at - from) % 2 === 1) : not;
+  }
+
+  /** What several come to, where one that is `settles` says it for all. */
+  #allTold(parts: Span[], settles: boolean): Held {
+    const all = parts.map((one) => this.holds(one));
+    if (all.includes(settles)) return settles;
+    if (all.includes("unsure")) return "unsure";
+    return all.includes(null) ? null : !settles;
+  }
+
+  #holdsAlone(at: number): Held {
     const one = this.tokens[at];
-    return (one?.kind === "name" && this.#values.get(one.text)) || one;
+    if (!one) return null;
+    if (one.kind !== "name" || !this.names.isKnown(one.text)) return truth(one);
+    const its = this.#standsFor(one.text);
+    if (its) return truth(its);
+    return this.names.values(one.text).some((value) => truth(value) !== null) ? "unsure" : null;
   }
 
-  /** Whether it always holds, or never does; null when that isn't sure. */
-  holds({ from, to }: Span): boolean | null {
-    if (this.text(from) === "!") {
-      const not = this.holds({ from: from + 1, to });
-      return not === null ? null : !not;
+  /** The parts of `a || b`, by one of its signs; one part when there is none. */
+  #joinedBy(sign: string, { from, to }: Span): Span[] {
+    const parts: Span[] = [];
+    let start = from;
+    for (let i = from; i < to; i = this.past(i) + 1) {
+      if (this.text(i) !== sign || this.text(i + 1) !== sign) continue;
+      parts.push({ from: start, to: i });
+      start = i + 2;
+      i += 1;
     }
-    if (this.text(from) === "(" && this.past(from) === to - 1)
-      return this.holds({ from: from + 1, to: to - 1 });
-    const one = to - from === 1 ? this.#standing(from) : undefined;
-    return one ? truth(one) : null;
+    return [...parts, { from: start, to }];
   }
 }

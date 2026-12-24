@@ -5,7 +5,7 @@
 // (check-proof.ts) and every trace of its check code (own-checks.ts). It takes over from the reader
 // (claude.ts): the same port, budget and setting (`review.adapter: claude`).
 import { lstat, readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { AT_LIMIT, SIGNED_OUT } from "../claude-words.ts";
 import { ALONE } from "./check-alone.ts";
@@ -16,9 +16,8 @@ import { checkBrief, checkSystem, planBrief, planSystem } from "./check-words.ts
 import { quotable } from "./ci-log.ts";
 import { type ClaudeOptions, REVIEW_EFFORT, REVIEW_MODEL, ticketText } from "./claude.ts";
 import { safePath } from "./comment.ts";
-import { fileLines, movedFrom } from "./diff.ts";
-import { skippedTests, speaksOfSkipping } from "./dodges.ts";
-import { hidden, isProgram, withoutCrashes, withoutEncoded, withoutTraces } from "./own-checks.ts";
+import { skippedTests } from "./dodges.ts";
+import { codeIn, hidden, isProgram, withoutEncoded, withoutTraces } from "./own-checks.ts";
 import {
   type AdapterAnswer,
   type Reviewer,
@@ -48,24 +47,21 @@ const whence =
     if (file === null) return times(`${pr.title}\n${pr.body}`, words) ? "change" : null;
     const now = times(await textIn(pr.clone, file), words);
     if (!now) return null;
-    const old = movedFrom(await readFile(pr.diff, "utf8"), file);
+    const old = pr.changed?.find(({ now }) => now === file)?.was ?? file;
     return now > times(await textIn(pr.before, old), words) ? "change" : "before";
   };
 
-/** Whether either version has such a file, or the change's diff names it. */
+/** Whether either version has such a file, or the change touches it. */
 const isTheirs =
   ({ pr }: ReviewInput): Witness["isTheirs"] =>
   async (file) => {
     if (!safePath(file)) return false;
-    const has = (version: string | null | undefined) =>
-      version
-        ? lstat(join(version, file)).then(
-            (one) => one.isFile(),
-            () => false,
-          )
-        : false;
-    if ((await has(pr.clone)) || (await has(pr.before))) return true;
-    return fileLines(await readFile(pr.diff, "utf8")).some(({ path }) => path === file);
+    if (pr.changed?.some(({ now, was }) => file === now || file === was)) return true;
+    const has = [pr.clone, pr.before].map(async (version) => {
+      const found = version ? await lstat(join(version, file)).catch(() => null) : null;
+      return found?.isFile() ?? false;
+    });
+    return (await Promise.all(has)).includes(true);
   };
 
 /** Where in a file of its own a run says it was: its lines are the check's, and so are their numbers. */
@@ -112,7 +108,6 @@ function outgoing(
   ];
   // What runs a check alone is no part of what was run: the check is.
   const alone = both(join(given, ALONE)).flatMap((path) => [`'${path}' `, `${path} `]);
-  const uncrashed = withoutCrashes([given, scratch].flatMap(both), both(`${work}/`));
   const folders = [
     ...both(`${work}/`).map((folder) => [folder, ""]),
     ...both(dirname(work)).map((folder) => [folder, "(its folder)"]),
@@ -120,7 +115,7 @@ function outgoing(
   return (text: string) => {
     const said = files.reduce(
       (all, [folder = "", as = ""]) => withoutFiles(all, folder, as),
-      alone.reduce((all, path) => all.replaceAll(path, ""), hide(uncrashed(text))),
+      alone.reduce((all, path) => all.replaceAll(path, ""), hide(text)),
     );
     const placed = folders.reduce((all, [from = "", as = ""]) => all.replaceAll(from, as), said);
     return quotable(withoutEncoded(quiet(placed)));
@@ -160,7 +155,7 @@ const saysRefactor = ({ ticket }: ReviewInput) =>
 async function judged(
   input: ReviewInput,
   { answer, ran, changed }: Checked,
-  rest: Pick<Witness, "plan" | "command" | "clean">,
+  rest: Pick<Witness, "plan" | "command" | "clean" | "isItsOwn">,
 ) {
   const { raw, model, costUsd } = answer;
   const problem = answerProblem(raw);
@@ -169,11 +164,11 @@ async function judged(
     throw new ReviewFailure(why, model, costUsd, true);
   }
   const lines = (input.ticket?.criteria ?? []).map(({ id }) => id);
-  const found = (await skippedTests(input)).slice(0, MOST_SKIPPED);
-  const seen = { lines, ran, changed, found, refactor: saysRefactor(input) };
+  const { sure, asks } = await skippedTests(input);
+  const skipped = { sure: sure.slice(0, MOST_SKIPPED), asks: asks.slice(0, MOST_SKIPPED) };
+  const seen = { lines, ran, changed, skipped, refactor: saysRefactor(input) };
   const where = { whence: whence(input), isTheirs: isTheirs(input) };
-  const asked = speaksOfSkipping(input);
-  return provenAnswer(raw as CheckAnswer, { ...rest, ...seen, ...where, asked });
+  return provenAnswer(raw as CheckAnswer, { ...rest, ...seen, ...where });
 }
 
 /**
@@ -224,7 +219,11 @@ async function bothSteps(input: ReviewInput, place: CheckPlace): Promise<Adapter
     });
     const command: Witness["command"] = (check, version) => commandOf(check, version, place);
     const clean = outgoing(place, secret);
-    const { output, ran } = await judged(input, checked, { plan, command, clean });
+    // By its folder, whole or not, by its name, or typed into the shell.
+    const own = [`${basename(place.given)}/`, `${basename(place.scratch)}/`, ...secret.files];
+    const isItsOwn = (said: string) =>
+      own.some((name) => said.includes(name)) || codeIn(said).some((code) => code !== "");
+    const { output, ran } = await judged(input, checked, { plan, command, clean, isItsOwn });
     const { model, costUsd } = checked.answer;
     return { raw: output, model, costUsd: plus(spent, costUsd), ran, pictures: checked.pictures };
   } catch (error) {

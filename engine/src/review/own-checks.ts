@@ -188,42 +188,34 @@ export function hidden(code: string[]): (text: string) => string {
   };
 }
 
-/** Where Node says a program stopped: a place, a line of its code, and a caret under it. */
-const STOPPED = /^(?:.*:\d+)\n(?:.*\n){0,2}? *\^+ *$/gm;
-const NODES_NAME = /^Node\.js v\d.*$/m;
-/** An error with where it was thrown, and what Node adds of it: a check's own `actual` and `expected`. */
-const THROWN =
-  /^(?:.*(?:Error|Exception)\b.*\n(?:(?!.*(?:Error|Exception)\b| +at ).*\n){0,40}?|[\w$.]+: .*\n)(?: +at .*(?:\n|$))+(?:(?<=\{\n)[\s\S]*?^\}$)?/gm;
-const CRASHED = "(left out: how a check of its own crashed)";
+/**
+ * Any sign that what follows is how a check failed: what it wanted, by whatever printed that. Told by
+ * words and signs alone, for there are more ways to print it than can be listed.
+ */
+const FAILURE =
+  /error|exception|assert|expect|actual|receiv|fail|not ok\b|uncaught|unhandled|thrown?\b|reject|falsy|truthy|equal|must\b|should|want|[!=]==?|[✖✗✕×❯]|^\s*(?:\^+\s*$|at\s|[-+] )/i;
+const HOW_IT_FAILED = "(left out: how a check of its own failed)";
 
-/** The spans of a text that are an uncaught error as Node prints it, or an error printed whole. */
-function crashesIn(text: string): [number, number][] {
-  const stops = [...text.matchAll(STOPPED)].map(({ index }) => index);
-  const uncaught = stops.map((from, n): [number, number] => {
-    const next = stops[n + 1] ?? text.length;
-    const end = NODES_NAME.exec(text.slice(from, next));
-    return [from, end ? from + end.index + end[0].length : next];
-  });
-  const thrown = [...text.matchAll(THROWN)].map(({ index, 0: all }): [number, number] => [
-    index,
-    index + all.trimEnd().length,
-  ]);
-  const isIn = ([from]: [number, number]) => uncaught.some(([a, b]) => a <= from && from < b);
-  return [...uncaught, ...thrown.filter((one) => !isIn(one))];
+/** What a check of its own that failed printed, up to the first line that may tell how it did. */
+export function withoutFailure(text: string): string {
+  const lines = text.split("\n");
+  const from = lines.findIndex((line) => FAILURE.test(line));
+  return from < 0 ? text : [...lines.slice(0, from), HOW_IT_FAILED].join("\n");
 }
 
+/** A shorter line that tells how a check failed is too common a word to look for. */
+const SHORTEST_FAILURE = 12;
+
 /**
- * A function that takes out of a text how a program of the agent's own crashed: Node prints what was
- * wanted, and where. How the change itself did stays: what names a file of `theirs`, and none of `own`.
+ * A function that takes each line telling how a check failed, in what `printed` holds, out of a text; not
+ * one the change's own programs print too, in `open`.
  */
-export function withoutCrashes(own: string[], theirs: string[]) {
-  const names = (text: string, folders: string[]) => folders.some((one) => text.includes(one));
-  return (text: string) =>
-    crashesIn(text)
-      .toSorted(([a], [b]) => b - a)
-      .reduce((left, [from, to]) => {
-        const crash = left.slice(from, to);
-        const isTheirs = names(crash, theirs) && !names(crash, own);
-        return isTheirs ? left : `${left.slice(0, from)}${CRASHED}${left.slice(to)}`;
-      }, text);
+export function withoutCopies(printed: string[], open: string): (text: string) => string {
+  const lines = printed
+    .flatMap((text) => text.split("\n"))
+    .filter((line) => FAILURE.test(line))
+    .map((line) => line.trim())
+    .filter((line) => line.length >= SHORTEST_FAILURE && !open.includes(line));
+  const longestFirst = [...new Set(lines)].toSorted((a, b) => b.length - a.length);
+  return (text) => longestFirst.reduce((all, line) => all.replaceAll(line, HOW_IT_FAILED), text);
 }

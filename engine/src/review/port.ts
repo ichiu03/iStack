@@ -4,7 +4,7 @@
 // that goes wrong is `error`, never `ship`. Nothing outside an adapter knows which reviewer ran.
 import { readFile } from "node:fs/promises";
 import type { LinePicture } from "./check-pictures.ts";
-import { changedLines } from "./diff.ts";
+import { type ChangedFile, changedLines } from "./diff.ts";
 import { rowProblem, runs } from "./done-check.ts";
 import { leftForYes, proofRefs, readProof } from "./markdown.ts";
 import { LINE, plain } from "./plain.ts";
@@ -83,6 +83,8 @@ export interface ReviewInput {
     head: string;
     /** The diff base...head, as a file. */
     diff: string;
+    /** The files it touches, by git's own list; none from an adapter that needs none. */
+    changed?: ChangedFile[];
     /** A clean clone at the head commit, with no git folder; null for adapters that need none. */
     clone: string | null;
     /** The same of `base`, for an adapter that runs both. */

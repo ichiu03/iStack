@@ -143,9 +143,10 @@ describe("after a FAIL", FLOW, () => {
       "What happened: It doesn't greet at all.",
       "What should have happened: Hello, Ada!",
       "Command: node --disable-sigusr1 (its own check) after K1",
-      "Cannot find module",
+      "or how it failed)",
     ])
       expect(brief).toContain(part);
+    expect(brief).not.toContain("Cannot find module");
     const said = {
       brief,
       pr: JSON.stringify([w.github.comments, w.github.pr]),

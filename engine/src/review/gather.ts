@@ -200,7 +200,7 @@ export async function gatherInput(request: GatherRequest): Promise<ReviewInput> 
   return {
     pr: {
       ...{ repo, number, title: pr.title, body: pr.body, baseRef: pr.baseRefName },
-      ...{ base: copy.mergeBase, head, diff: copy.diff, clone: copy.clone },
+      ...{ base: copy.mergeBase, head, diff: copy.diff, clone: copy.clone, changed: copy.changed },
       ...{ before: copy.before, unsafePackages: copy.unsafePackages },
     },
     ticket,

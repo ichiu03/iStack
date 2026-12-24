@@ -54,9 +54,30 @@ export const changedLines = (diff: string): Map<string, Set<number>> =>
     ),
   );
 
-/** The path `file` had before the change, by git's diff. */
-export function movedFrom(diff: string, file: string): string {
-  const to = `\nrename to ${file}\n`;
-  const [before = "", ...rest] = `${diff}\n`.split(to);
-  return rest.length ? (/\nrename from (.*)$/.exec(before)?.[1] ?? file) : file;
+/** A file the change touches. */
+export interface ChangedFile {
+  /** Its path in the new version; null once it is deleted. */
+  now: string | null;
+  /** Its path in the old one; null for a new file. */
+  was: string | null;
+}
+
+/** The files of `git diff --name-status -z`: also what a diff shows no line of, such as one git takes for no text. */
+export function changedFiles(status: string): ChangedFile[] {
+  const words = status.split("\0");
+  const files: ChangedFile[] = [];
+  for (let at = 0; at + 1 < words.length; ) {
+    const [how = "", path = "", to = ""] = words.slice(at, at + 3);
+    files.push(changedFile(how, path, to));
+    at += isTwo(how) ? 3 : 2;
+  }
+  return files;
+}
+
+/** Whether git names two paths: of a file moved or copied. */
+const isTwo = (how: string) => /^[RC]/.test(how);
+
+function changedFile(how: string, path: string, to: string): ChangedFile {
+  if (isTwo(how)) return { was: path, now: to };
+  return { was: how === "A" ? null : path, now: how === "D" ? null : path };
 }

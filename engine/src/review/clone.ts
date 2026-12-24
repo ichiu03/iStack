@@ -15,6 +15,7 @@ import {
   git as runGit,
   unsafePackages,
 } from "../conductor/isolation.ts";
+import { type ChangedFile, changedFiles } from "./diff.ts";
 
 const SAFE = [
   ...NO_MAINTENANCE,
@@ -33,6 +34,8 @@ export const hardened = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
 export interface PrCopy {
   clone: string;
   diff: string;
+  /** The files it touches. */
+  changed: ChangedFile[];
   /** Where the PR's branch left its base branch (the diff's left side). */
   mergeBase: string;
   /** With `both`: the merge base's files, like `clone`. */
@@ -136,10 +139,12 @@ export async function copyPr(request: CopyRequest): Promise<PrCopy> {
   const plain = ["--no-color", "--no-ext-diff", "--no-textconv"];
   const diff = join(dir, "diff.patch");
   await writeFile(diff, await git(["diff", ...plain, mergeBase, head]), { mode: 0o600 });
+  const names = ["diff", "--name-status", "-z", "--find-renames", "--no-ext-diff"];
+  const changed = changedFiles(await git([...names, mergeBase, head]));
   const rules = (await git(["rev-parse", "--verify", "refs/istack/rules^{commit}"])).trim();
   const rule = (name: string) => git(["show", `${rules}:${name}`]).catch(() => null);
   const read = { review: await rule("REVIEW.md"), agents: await rule("AGENTS.md") };
   const old = both ? await oldVersion(git, dir, mergeBase, rules) : {};
   await keepFiles(head);
-  return { clone, diff, mergeBase, rules: read, ...old };
+  return { clone, diff, changed, mergeBase, rules: read, ...old };
 }

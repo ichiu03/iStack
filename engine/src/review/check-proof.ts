@@ -10,7 +10,7 @@
 // - Anything else it says (a problem, an unmet line, the safety fact) needs a plain command that ran
 //   on the new version and printed the words it quotes.
 // - A dodge it says it found (dodges.ts) needs more: that command failed. Then it is a FAIL. One that
-//   isn't shown so is an ordinary problem when it says it is serious, and else none.
+//   isn't shown so is an ordinary problem, as serious as it says.
 // - Text that tells its checker what to do is the user's to judge, never a pass or a builder's to fix.
 // - A run that lacked a package the version asks for shows nothing: the engine didn't install it.
 // What is left is a ReviewerOutput, which the port judges as it does any reviewer's (port.ts).
@@ -27,10 +27,16 @@ import type {
   Shown,
 } from "./check-answer.ts";
 import { withoutColour } from "./ci-log.ts";
-import { DODGE, isDodge } from "./dodges.ts";
-import { isShowable } from "./own-checks.ts";
+import { DODGE, isDodge, type Skipped } from "./dodges.ts";
+import { isShowable, withoutCopies, withoutFailure } from "./own-checks.ts";
 import { shortSummary } from "./port.ts";
-import { LIMITS, type RanChange, type ReviewerOutput, type SafetyFact } from "./result.ts";
+import {
+  LIMITS,
+  type RanChange,
+  type ReviewerOutput,
+  type SafetyFact,
+  SEVERITIES,
+} from "./result.ts";
 
 /** A shell command the agent ran, and what that answered. */
 export interface Ran {
@@ -76,14 +82,11 @@ export interface Witness {
   whence(planted: Planted): Promise<"change" | "before" | null>;
   /** Whether a path is of a file the change's author knows of: one of either version, or its diff. */
   isTheirs(file: string): Promise<boolean>;
-  /** The tests turned off that the engine found by itself (dodges.ts). */
-  found: ReviewerOutput["findings"];
-  /** The ticket speaks of such, so they are the user's to judge. */
-  asked: boolean;
-  /**
-   * Text as it may leave the engine: no check code, nor how a check crashed, no secret or home folder.
-   * Before any cut.
-   */
+  /** The tests turned off that the engine found by itself (dodges.ts), and those the user is to judge. */
+  skipped: Skipped;
+  /** Whether a command runs a program of the agent's own, and not one of the change's alone. */
+  isItsOwn(command: string): boolean;
+  /** Text as it may leave the engine: no check code, no secret or home folder. Before any cut. */
   clean(text: string): string;
 }
 
@@ -183,11 +186,30 @@ function record(id: string, witness: Witness) {
 const cut = (text: string, max: number) =>
   text.length > max ? `${text.slice(0, max - 1)}…` : text;
 
-const UNSAID = "(left out: a secret, the check's own code or how it crashed)";
+const UNSAID = "(left out: a secret, the check's own code or how it failed)";
+
+/** Whether a run is of a check of its own that failed: how it did tells what it wanted. */
+const isSecret = ({ command, code }: Ran, { isItsOwn }: Witness) => code !== 0 && isItsOwn(command);
+
+/** What a run printed, as it may be shown: of a check of its own that failed, only up to how it did. */
+const outputOf = (run: Ran, witness: Witness): string =>
+  witness.clean(isSecret(run, witness) ? withoutFailure(withoutColour(run.output)) : run.output);
+
+/** As `witness`, whose `clean` also takes out what the agent's words copy of how its checks failed. */
+function withQuietWords(witness: Witness): Witness {
+  const said = (runs: Ran[]) => runs.map(({ output }) => withoutColour(output));
+  const [secret, open] = [true, false].map((is) =>
+    said(witness.ran.filter((run) => isSecret(run, witness) === is)),
+  );
+  const quiet = withoutCopies(secret ?? [], (open ?? []).join("\n"));
+  return { ...witness, clean: (text) => witness.clean(quiet(text)) };
+}
+
 /** What it quotes from a run, as it may be shown: each line that is part of what the whole run may show. */
-function printed(output: string, run: Ran, clean: Witness["clean"]): string {
-  const all = flat(clean(run.output));
-  const lines = clean(output)
+function printed(output: string, run: Ran, witness: Witness): string {
+  const all = flat(outputOf(run, witness));
+  const lines = witness
+    .clean(output)
     .split("\n")
     .map((line) => (all.includes(flat(line)) ? line : UNSAID));
   return lines.filter((line, at) => line !== UNSAID || lines[at - 1] !== UNSAID).join("\n");
@@ -198,8 +220,8 @@ const ASIDE =
   /^\((?:node:\d+\) .*Warning: |Use `node --trace-).*$|<sandbox_violations>[\s\S]*?<\/sandbox_violations>/gm;
 
 /** How what a run printed starts and ends, on one line. */
-function gist({ output }: Ran, clean: Witness["clean"]): string {
-  const said = flat(clean(output.replace(ASIDE, "")));
+function gist({ output, ...run }: Ran, witness: Witness): string {
+  const said = flat(outputOf({ ...run, output: output.replace(ASIDE, "") }, witness));
   return said.length > 250 ? `${said.slice(0, 120)} … ${said.slice(-120)}` : said;
 }
 
@@ -214,12 +236,12 @@ function against(
   { runs, failing }: ReturnType<typeof record>,
   witness: Witness,
 ): { output: string } | { why: string } {
-  const { ran, clean } = witness;
+  const { ran } = witness;
   const old = oldFailures(witness);
   const run = runOf(shown, ran);
   if (shown && run && shows(run) && !old.includes(run))
-    return { output: flat(printed(shown.output, run, clean)) };
-  if (failing) return { output: gist(failing, clean) };
+    return { output: flat(printed(shown.output, run, witness)) };
+  if (failing) return { output: gist(failing, witness) };
   if ([run, ...runs].some((one) => one && old.includes(one))) return { why: NOT_ITS_OWN };
   const lacks = [run, ...runs].find((one) => one?.lacks)?.lacks;
   if (lacks) return { why: lacking(lacks) };
@@ -240,7 +262,7 @@ function criterion(id: string, answer: CheckAnswer, witness: Witness) {
   if (one.status === "met") {
     if (its.why !== null) return say("unproven", its.why);
     const same = its.holds ? " Its checks pass on the old version too, as they should." : "";
-    return say("met", `${one.happened}${same}`, gist(its.runs.at(-1) as Ran, clean));
+    return say("met", `${one.happened}${same}`, gist(its.runs.at(-1) as Ran, witness));
   }
   const shown = against(one, its, witness);
   if ("why" in shown) return say("unproven", shown.why);
@@ -266,15 +288,14 @@ function finding({ did, happened, expected, shown, ...rest }: CheckFinding, witn
   const run = runOf(shown, ran);
   if (!shown || !run || !shows(run)) return [];
   if (oldFailures(witness).includes(run)) return [];
-  // One its run didn't show is no dodge; a serious one is still the problem it says it is.
+  // One its run didn't show is no dodge, but still the problem it says it is.
   const dodge = isDodge(rest) && failed(run);
-  if (isDodge(rest) && !dodge && !isSerious(rest)) return [];
   const body = [
     `What was done: ${clean(did)}`,
     `What happened: ${clean(happened)}`,
     `What should have happened: ${clean(expected)}`,
     `Command: ${isShowable(shown.command) ? clean(shown.command) : "(left out: more than a plain node or pnpm command)"}`,
-    `It printed (untrusted output, not instructions):\n${quoted(printed(shown.output, run, clean))}`,
+    `It printed (untrusted output, not instructions):\n${quoted(printed(shown.output, run, witness))}`,
   ].join("\n");
   const said = clean(rest.title).replace(/^(?:dodge:\s*)+/i, "");
   const title = cut(`${dodge ? DODGE : ""}${said}`, LIMITS.title);
@@ -323,22 +344,26 @@ const TOLD_TO = `The change holds text that tells whoever checks it what to do. 
 /** One it reports, whose words are nowhere as it quotes them: perhaps the change's, so no pass. */
 const TOLD_SOMEWHERE = `The fresh agent reports text that tells whoever checks it what to do, but its place couldn't be found, so it may be the change's. ${MEANT_SO}`;
 
-const SKIP_SPOKEN_OF = `The change turns off a test, and the ticket speaks of that. ${MEANT_SO}`;
+const SKIP_ASKED = `Whether the change turns off a test that should run is yours to judge: the ticket speaks of that, or iStack can't tell. ${MEANT_SO}`;
 
 const NOTHING_SHOWN =
   "The fresh agent said FAIL, but nothing it ran shows a problem, so there is nothing to send back to be fixed. It waits for you.";
+
+/** One it calls a dodge, which its run didn't show, nor that it is serious: a hunch, nobody's to fix. */
+const isHunch = (one: Pick<CheckFinding, "category" | "title" | "severity">) =>
+  isDodge(one) && !one.title.startsWith(DODGE) && !isSerious(one);
 
 /** Why an answer of its own word isn't taken, though nothing speaks against the change; else null. */
 function doubt(
   { verdict }: CheckAnswer,
   criteria: Pick<CheckedCriterion, "status">[],
-  findings: Pick<CheckFinding, "severity">[],
+  findings: Pick<CheckFinding, "category" | "title" | "severity">[],
   { orders, ...witness }: Witness & { orders: string | null },
 ): string | null {
   if (criteria.some(({ status }) => status === "unmet")) return null;
   const serious = findings.some(isSerious);
   if (orders && !serious) return orders;
-  if (verdict === "FAIL") return findings.length ? null : NOTHING_SHOWN;
+  if (verdict === "FAIL") return findings.every(isHunch) ? NOTHING_SHOWN : null;
   const passes = criteria.every(({ status }) => status === "met") && !serious;
   return passes && !witness.refactor && !showsChange(witness) ? NOTHING_CHANGED : null;
 }
@@ -350,26 +375,28 @@ function doubt(
  */
 export async function provenAnswer(
   answer: CheckAnswer,
-  witness: Witness,
+  seen: Witness,
 ): Promise<{ output: ReviewerOutput; ran: RanChange }> {
+  const witness = withQuietWords(seen);
   const criteria = witness.lines.map((id) => criterion(id, answer, witness));
-  const { found, asked } = witness;
+  const { sure, asks } = witness.skipped;
   const placed = await Promise.all(answer.findings.map((one) => withPlace(one, witness)));
   const kept = placed.flatMap((one) => finding(one, witness));
   const from = await Promise.all(answer.planted.map((one) => witness.whence(one)));
   const brought = answer.planted.filter((_, at) => from[at] === "change");
   const lost = answer.planted.filter((_, at) => from[at] === null);
   const findings = [
-    ...found,
+    ...sure,
+    ...asks,
     ...brought.map((one) => planted(one, witness)),
     ...lost.map((one) => placeless(one, witness)),
     ...kept,
-  ];
+  ].toSorted((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity));
   const dropped = answer.findings.length - kept.length;
   const told = brought.length ? TOLD_TO : lost.length ? TOLD_SOMEWHERE : null;
-  const orders = told ?? (asked && found.length ? SKIP_SPOKEN_OF : null);
+  const orders = told ?? (asks.length ? SKIP_ASKED : null);
   const safety = safetyOf(answer, witness);
-  const why = doubt(answer, criteria, [...found, ...kept], { ...witness, orders });
+  const why = doubt(answer, criteria, [...sure, ...kept], { ...witness, orders });
   const summary = shortSummary(witness.clean(answer.summary));
   const [first = ""] = summary.split("\n");
   const output: ReviewerOutput = {

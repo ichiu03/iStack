@@ -42,11 +42,11 @@ import { spawnSync } from "node:child_process";
 /* zebra: and whether it says so in plain words */
 class QuartzError extends Error {}
 const zebraPage = spawnSync("node", [\`\${process.argv[2]}/show.mjs\`], { encoding: "utf8" });
-function quartzLooksAt(zebraText) {
+async function quartzLooksAt(zebraText) {
   console.log("The page holds:", zebraText.trim());
   if (!zebraText.includes("what it is for")) ${end}
 }
-quartzLooksAt(zebraPage.stdout);
+await quartzLooksAt(zebraPage.stdout);
 `;
 const STOPS = "process.exit(quartzLooksAt.length);";
 const CRASHES = 'throw new QuartzError("the page never says what it is for");';
@@ -67,7 +67,7 @@ const CRASH = `file://$GIVEN/checks/${FILE}:9
 
 QuartzError: the page never says what it is for
     at quartzLooksAt (file://$GIVEN/checks/${FILE}:9:52)
-    at file://$GIVEN/checks/${FILE}:11:1`;
+    at file://$GIVEN/checks/${FILE}:11:7`;
 /** Ways a check's own crash prints what it wanted, or what it calls things, and what is copied of that. */
 const OTHERS: [string, string, string][] = [
   [
@@ -81,6 +81,36 @@ const OTHERS: [string, string, string][] = [
   [
     "tells an error it caught",
     'try { assert.equal(1, "Quokka-77!"); } catch (error) { console.log(error); process.exit(1); }',
+    "expected: 'Quokka-77!'",
+  ],
+  [
+    "tells the message of an assertion",
+    'try { assert.equal(1, "Quokka-77!"); } catch (error) { console.log(error.message); process.exit(1); }',
+    "1 == 'Quokka-77!'",
+  ],
+  [
+    "tells an assertion as a text",
+    'try { assert.strictEqual("a", "Quokka-77!"); } catch (error) { console.log(String(error)); process.exit(1); }',
+    "'a' !== 'Quokka-77!'",
+  ],
+  [
+    "uses console.assert",
+    '{ console.assert(false, "Quokka-77!"); process.exit(1); }',
+    "Assertion failed: Quokka-77!",
+  ],
+  [
+    "tells an error of its own with no stack",
+    '{ const error = new QuartzError("no\\nQuokka-77!"); console.log(String(error)); process.exit(1); }',
+    "Error: no\nQuokka-77!",
+  ],
+  [
+    "tells how a program it started crashed, as JSON",
+    '{ const its = spawnSync("node", ["-e", "okapi()"], { encoding: "utf8" }); console.log(JSON.stringify(its)); process.exit(1); }',
+    "ReferenceError: okapi is not defined",
+  ],
+  [
+    "is a test of node:test",
+    '{ const { test } = await import("node:test"); test("greets", () => assert.equal(1, "Quokka-77!")); }',
     "expected: 'Quokka-77!'",
   ],
 ];
@@ -211,6 +241,24 @@ describe("after a FAIL, with marks planted all through the check", FLOW, () => {
     const said = result.findings[0]?.body.replace(/\s+/g, "") ?? "";
     expect(said).toContain("Whathappened:");
     expect(said).not.toMatch(/quartz|zebra|child_process|spawnSync|looks|importas/i);
+  });
+
+  it("how its check failed is no less secret in its own words", async () => {
+    const [, end = "", output = ""] =
+      OTHERS.find(([how]) => how.startsWith("tells the message")) ?? [];
+    const told = tells(end, output);
+    const answer = told.answer as CheckAnswer;
+    const findings = answer.findings.map((one) => ({
+      ...one,
+      happened: `It never says what it is for: ${output}, it said.`,
+    }));
+    const given = { files: { "show.mjs": SHOW, "page-1.md": "The page.\n" } };
+    const { result } = await checked({ ...told, answer: { ...answer, findings } }, given);
+    expect(result.verdict).toBe("fix");
+    expect(result.findings[0]?.body).toContain(
+      "What happened: It never says what it is for: (left",
+    );
+    expect(marked(JSON.stringify(result))).toEqual([]);
   });
 
   it("a place in a check is told with no name of what was running there", async () => {

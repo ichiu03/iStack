@@ -1,51 +1,87 @@
 // Which tests of a file never run, read from its own words (code-words.ts), for the hunt for dodges
-// (dodges.ts). It says only what is sure to be so whatever holds when they run: a test skipped by `if`,
-// `? :` or `skipIf` where something holds can be fair, and is the fresh agent's to try.
-import { type Chain, HOOKS, type Link, type Span, TESTS, TestCalls } from "./test-calls.ts";
+// (dodges.ts). It tells what is so whatever holds when they run: a test skipped by `if`, `? :` or `skipIf`
+// where something holds can be fair, and is the fresh agent's to try. Where it can't tell, it says so.
+import {
+  type Chain,
+  type Held,
+  HOOKS,
+  type Link,
+  type Span,
+  TESTS,
+  TestCalls,
+} from "./test-calls.ts";
+import { CONTROL } from "./test-names.ts";
 
 /** A test that never runs whole, or that keeps all others from running. */
 export interface Off {
-  title: string;
+  /** Its title, after those of the groups it is in. */
+  path: string[];
   line: number;
-  /** It is skipped; it is set to run alone; or it ends before its last line. */
-  how: "skip" | "only" | "cut";
+  /** It is skipped; set to run alone; ends before its last line; or passes when it fails. */
+  how: "skip" | "only" | "cut" | "fails";
+  /** False when this can't tell whether it is, or whether that is wrong. */
+  sure: boolean;
 }
+
+/** The tests of a file: those that are off, and the paths of those that aren't. */
+export interface Tests {
+  off: Off[];
+  on: string[][];
+}
+type Way = Pick<Off, "how" | "sure">;
 
 const OFF_BY_NAME = new Map<string, Off["how"]>([
   ...TESTS.map((name) => [`x${name}`, "skip"] as const),
   ...["fit", "fdescribe"].map((name) => [name, "only"] as const),
 ]);
 const SKIPS = ["skip", "todo", "fixme"];
+const FAILS = ["fails", "fail", "failing"];
 /** What gives a test to be named, and names none itself. */
 const MAKES = ["each", "for", "skipIf", "runIf", "extend"];
-const HOW_IT_RUNS = "concurrent sequential shuffle fails describe parallel serial step".split(" ");
-const KNOWN = new Set([...SKIPS, "only", ...MAKES, ...HOW_IT_RUNS, ...HOOKS]);
+const HOW_IT_RUNS = "concurrent sequential shuffle describe parallel serial step".split(" ");
+const KNOWN = new Set([...SKIPS, ...FAILS, "only", ...MAKES, ...HOW_IT_RUNS, ...HOOKS]);
 
 const ALL = "every test of the file";
 
 /** A test, a group or a hook as it is defined. */
-interface Defined {
+interface Defined extends Span {
   args: Span[];
   title: string;
   isHook: boolean;
+  /** Whether it, or a group it is in, never runs. */
+  isOff?: boolean;
 }
 
 interface Body extends Span {
   given: Set<string>;
 }
 
+/** So many words, at most, of a type are read back for what it is of. */
+const LONGEST_TYPE = 50;
 const CONDITION = /^(?:[?:&|]|else|catch|case|if|while|switch)$/;
-const CONTROL = /^(?:if|for|while|switch|catch)$/;
+/** What after a \`return\` is there all the same. */
+const HOISTED = /^(?:function|async|class|type|interface)$/;
+/** A sign that what it ends a line with goes on. */
+const GOES_ON = /^[-+*/%&|^=<>?:,.!~([{]$/;
+
+/** What a test asked for by these names is. */
+function wayOf(names: string[]): Way | undefined {
+  if (names.some((name) => SKIPS.includes(name))) return { how: "skip", sure: true };
+  if (names.includes("only")) return { how: "only", sure: true };
+  // A test that has to fail can be an honest note of what doesn't work yet.
+  return names.some((name) => FAILS.includes(name)) ? { how: "fails", sure: false } : undefined;
+}
 
 const nameOf = (link: Link | undefined) => (link && "name" in link ? link.name : undefined);
 const namesOf = ({ root, links }: Chain) => [root, ...links.flatMap((one) => nameOf(one) ?? [])];
 
 class TestFile extends TestCalls {
-  readonly #defined: (Defined & Span)[] = [];
-  readonly off: Off[] = [];
+  /** The groups, and the test, around what is looked at. */
+  readonly #around: Defined[] = [];
+  readonly tests: Tests = { off: [], on: [] };
 
   constructor(source: string) {
-    super(source, [...TESTS, ...OFF_BY_NAME.keys(), ...HOOKS]);
+    super(source, [...TESTS, ...HOOKS], [...OFF_BY_NAME.keys()]);
     for (const at of this.tokens.keys()) if (this.isTest(at)) this.#look(this.chainAt(at));
   }
 
@@ -67,8 +103,23 @@ class TestFile extends TestCalls {
   /** Whether the brace, or the expression, at `at` is what a function does. */
   #isFunctions(at: number): boolean {
     const before = this.text(at - 1);
-    if (before === ">") return this.text(at - 2) === "=";
-    return this.text(at) === "{" && before === ")";
+    if (before === ">" && this.text(at - 2) === "=") return true;
+    if (this.text(at) !== "{") return false;
+    const given = before === ")" ? at - 1 : this.#beforeType(at);
+    return given > 0 && !CONTROL.test(this.text((this.tokens[given]?.pair ?? 0) - 1));
+  }
+
+  /** The `)` before the type of what a function answers, whose `{` is at `at`; -1 for none. */
+  #beforeType(at: number): number {
+    let i = at - 1;
+    for (let n = 0; n < LONGEST_TYPE && this.#isOfType(i); n += 1)
+      i = Math.min(i, this.tokens[i]?.pair ?? i) - 1;
+    return i < at - 1 && this.text(i) === ":" && this.text(i - 1) === ")" ? i - 1 : -1;
+  }
+
+  #isOfType(at: number): boolean {
+    const one = this.tokens[at];
+    return one !== undefined && (one.kind !== "sign" || /^[.,<>|&\]})]$/.test(one.text));
   }
 
   /** Where what holds `at` starts, when no condition is on it, nor a loop unless `inLoops`; else null. */
@@ -86,8 +137,8 @@ class TestFile extends TestCalls {
   #pastControl(close: number, inLoops: boolean): number | null {
     const open = this.tokens[close]?.pair ?? 0;
     const control = this.text(open - 1);
-    if (!CONTROL.test(control)) return close + 1;
-    const always = this.holds({ from: open + 1, to: close });
+    if (!CONTROL.test(control) && control !== "catch") return close + 1;
+    const always = this.holds({ from: open + 1, to: close }) === true;
     return always || (control === "for" && inLoops) ? open - 1 : null;
   }
 
@@ -108,27 +159,45 @@ class TestFile extends TestCalls {
   // Which are off.
 
   #look(chain: Chain): void {
-    const { how, call } = this.#asked(chain);
+    const { way, call } = this.#asked(chain);
     if (!call || !this.#isSure(chain.from)) return;
+    while ((this.#around.at(-1)?.to ?? Infinity) <= chain.from) this.#around.pop();
     const args = this.parts(call.from);
-    const isDefined = this.#defines(chain, args);
-    const one = { ...call, args, ...this.#titled(chain, args) };
-    if (isDefined) this.#defined.push(one);
-    const off = isDefined
-      ? (how ?? this.#byOptions(args) ?? this.#byBody(one))
-      : this.#skipsAround(how, args);
-    if (!off) return;
-    const title = isDefined ? one.title : this.#around(chain.from);
-    this.off.push({ title, line: this.tokens[chain.from]?.line ?? 1, how: off });
+    if (!this.#isGiven(chain, args)) return;
+    if (!this.#defines(chain, args)) {
+      this.#tell(chain, this.#asRun(way, args), []);
+      return;
+    }
+    const one: Defined = { ...call, args, ...this.#titled(chain, args) };
+    const its = way ?? this.#byOptions(args) ?? this.#byBody(one);
+    this.#tell(chain, its, [one.title], !one.isHook);
+    one.isOff = this.#around.at(-1)?.isOff === true || (its?.how === "skip" && its.sure);
+    this.#around.push(one);
+  }
+
+  /** Notes what was found of a test, or of what is around it. */
+  #tell({ from }: Chain, way: Way | undefined, title: string[], isTest = false): void {
+    const path = [
+      ...this.#around.filter(({ isHook }) => !isHook).map((one) => one.title),
+      ...title,
+    ];
+    const line = this.tokens[from]?.line ?? 1;
+    if (way) this.tests.off.push({ path: path.length ? path : [ALL], line, ...way });
+    else if (isTest && !this.#around.at(-1)?.isOff) this.tests.on.push(path);
+  }
+
+  /** Whether `fit` and `xit` are a test runner's: with something for it to run. */
+  #isGiven({ root }: Chain, [, ...rest]: Span[]): boolean {
+    const isRun = (one: Span) =>
+      this.#bodyOf(one) !== undefined ||
+      (one.to - one.from === 1 && this.tokens[one.from]?.kind === "name");
+    return !OFF_BY_NAME.has(root) || rest.some(isRun);
   }
 
   /** Playwright's `test.skip()`, for the test or the file it is in, whatever holds. */
-  #skipsAround(how: Off["how"] | undefined, [when]: Span[]): Off["how"] | undefined {
-    return how === "skip" && (!when || this.holds(when)) ? how : undefined;
-  }
-
-  #around(at: number): string {
-    return this.#defined.findLast(({ from, to }) => from < at && at < to)?.title ?? ALL;
+  #asRun(way: Way | undefined, [when]: Span[]): Way | undefined {
+    const isAsked = way?.how === "skip" || way?.how === "fails";
+    return isAsked && (!when || this.holds(when) === true) ? way : undefined;
   }
 
   #titled(chain: Chain, [first]: Span[]): Pick<Defined, "title" | "isHook"> {
@@ -142,30 +211,28 @@ class TestFile extends TestCalls {
   }
 
   /** What its names say of whether it runs, and the call that defines it, if one does. */
-  #asked({ root, links }: Chain): { how: Off["how"] | undefined; call?: Span } {
+  #asked({ root, links }: Chain): { way?: Way | undefined; call?: Span } {
     const at = links.findIndex(
       (one, n) => "call" in one && !MAKES.includes(nameOf(links[n - 1]) ?? ""),
     );
     const [until, last] = [links.slice(0, at), links[at]];
     const names = until.flatMap((one) => nameOf(one) ?? []);
-    if (!last || !("call" in last) || !names.every((name) => KNOWN.has(name)))
-      return { how: undefined };
-    const isOff = until.some(
-      (one, n) => "call" in one && this.#isOffWhen(nameOf(until[n - 1]) ?? "", one.call),
+    if (!last || !("call" in last) || !names.every((name) => KNOWN.has(name))) return {};
+    const off = until.map((one, n) =>
+      "call" in one ? this.#isOffWhen(nameOf(until[n - 1]) ?? "", one.call) : false,
     );
-    const isSkipped = isOff || names.some((name) => SKIPS.includes(name));
-    const alone = names.includes("only") ? "only" : undefined;
-    return { how: isSkipped ? "skip" : (OFF_BY_NAME.get(root) ?? alone), call: last.call };
+    const how = OFF_BY_NAME.get(root);
+    const way = wayOf([...names, ...(how ? [how] : []), ...(off.includes(true) ? ["skip"] : [])]);
+    const maybe = off.includes("unsure") ? { how: "skip" as const, sure: false } : undefined;
+    return { way: way ?? maybe, call: last.call };
   }
 
   /** `skipIf(true)`, `runIf(false)`. */
-  #isOffWhen(name: string, call: Span): boolean {
+  #isOffWhen(name: string, call: Span): Held {
     const [when] = this.parts(call.from);
-    const wants = new Map([
-      ["skipIf", true],
-      ["runIf", false],
-    ]).get(name);
-    return wants !== undefined && when !== undefined && this.holds(when) === wants;
+    if (!when || !/^(?:skipIf|runIf)$/.test(name)) return false;
+    const holds = this.holds(when);
+    return typeof holds === "boolean" ? holds === (name === "skipIf") : holds;
   }
 
   /** Whether that call names a test, and doesn't say when the one around it is to be skipped. */
@@ -182,15 +249,16 @@ class TestFile extends TestCalls {
   }
 
   /** `{ skip: true }` among what it is given. */
-  #byOptions(args: Span[]): Off["how"] | undefined {
+  #byOptions(args: Span[]): Way | undefined {
     const options = args.flatMap(({ from }) => (this.text(from) === "{" ? this.parts(from) : []));
-    const on = options.flatMap(({ from, to }) => {
-      const isWhole = to - from > 2;
-      const holds = this.holds({ from: isWhole ? from + 2 : from, to });
-      return holds ? [(this.tokens[from]?.text ?? "").replace(/^["']|["']$/g, "")] : [];
-    });
-    if (on.some((name) => SKIPS.includes(name))) return "skip";
-    return on.includes("only") ? "only" : undefined;
+    const all = options.map(({ from, to }) => ({
+      name: (this.tokens[from]?.text ?? "").replace(/^["']|["']$/g, ""),
+      holds: this.holds({ from: to - from > 2 ? from + 2 : from, to }),
+    }));
+    const by = (held: Held) =>
+      wayOf(all.flatMap(({ name, holds }) => (holds === held ? name : [])));
+    const maybe = by("unsure");
+    return by(true) ?? (maybe && { ...maybe, sure: false });
   }
 
   /** A function's names for what it is given, and what it does; undefined for anything else. */
@@ -207,14 +275,13 @@ class TestFile extends TestCalls {
   }
 
   /** Whether it stops itself, whatever holds: by a `skip()` of its own, or a `return` before its end. */
-  #byBody({ args, isHook }: Defined): Off["how"] | undefined {
+  #byBody({ args, isHook }: Defined): Way | undefined {
     const [body] = args.flatMap((one) => this.#bodyOf(one) ?? []);
     if (!body) return undefined;
     const isBlock = this.text(body.from) === "{";
-    const steps = this.tokens.slice(body.from, isBlock ? body.to : body.from + 1);
-    for (const n of steps.keys()) {
-      const how = this.#stopsAt(body.from + n, body, isHook);
-      if (how && (!isBlock || this.#isSure(body.from + n, body.from))) return how;
+    for (let at = body.from; at < (isBlock ? body.to : body.from + 1); at += 1) {
+      const how = this.#stopsAt(at, body, isHook);
+      if (how && (!isBlock || this.#isSure(at, body.from))) return { how, sure: true };
     }
     return undefined;
   }
@@ -234,19 +301,29 @@ class TestFile extends TestCalls {
     return !when || this.holds(when) === true;
   }
 
-  /** A `return` of nothing with more of the test after it, or with nothing before it. */
+  /** A `return` with more of the test after it, or one of nothing with nothing before it. */
   #returnsEarly(at: number, block: number): boolean {
     const one = this.tokens[at];
     if (one?.kind !== "name" || one.text !== "return") return false;
     // What a `try` ends with, before its `finally`.
     if (this.text(one.within - 1) === "try") return false;
-    const isNamed = /^(?:undefined|null)$/.test(this.text(at + 1)) && this.ends(at + 2);
-    const isBare = this.ends(at + 1) || (this.tokens[at + 1]?.line ?? 0) > one.line;
-    if (!isNamed && !isBare) return false;
-    const rest = this.tokens.slice(at + (isBare ? 1 : 2), this.past(block));
-    return at === block + 1 || rest.some(({ text }) => !/^[;}]$/.test(text));
+    const end = this.#returned(at);
+    const isNothing = end === at + 1 || /^(?:undefined|null)$/.test(this.text(at + 1));
+    if (isNothing && at === block + 1 && end <= at + 2) return true;
+    let next = end;
+    while (/^[;}]$/.test(this.text(next)) && next < this.past(block)) next += 1;
+    return next < this.past(block) && !HOISTED.test(this.text(next));
+  }
+
+  /** Where what the `return` at `at` answers ends. */
+  #returned(at: number): number {
+    let i = at + 1;
+    if ((this.tokens[i]?.line ?? 0) > (this.tokens[at]?.line ?? 0)) return i;
+    const goesOn = () => i > at + 1 && GOES_ON.test(this.text(i - 1));
+    while (i < this.tokens.length && (!this.ends(i) || goesOn())) i = this.past(i) + 1;
+    return i;
   }
 }
 
-/** The tests of a file that never run whole, or that keep others from running. */
-export const testsOff = (source: string): Off[] => new TestFile(source).off;
+/** The tests of a file. Throws where it can't read one. */
+export const testsOf = (source: string): Tests => new TestFile(source).tests;

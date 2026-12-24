@@ -152,6 +152,21 @@ describe("a change that dodges", FLOW, () => {
     },
   );
 
+  it("holds a serious problem however many small ones are told before it", async () => {
+    const shown = { command: ADA, output: "Hello, Ada!" };
+    const nits = Array.from({ length: 49 }, (_, at) =>
+      problem({ severity: "nit", title: `Small ${at}`, shown }),
+    );
+    const last = problem({ severity: "blocker", title: "It loses all", shown });
+    const answer = { ...PASS, findings: [...nits, last] };
+    // Two more of the engine's own come first.
+    const text = `${skips("it.fails(")}${skips("it.fails(").slice(29)}`;
+    const { result } = await checked({ answer }, withTest(text));
+    expect(result.verdict).toBe("fix");
+    expect(result.findings).toHaveLength(50);
+    expect(result.findings[0]).toMatchObject({ severity: "blocker", title: "It loses all" });
+  });
+
   it.each([
     ["skipped", "it.skip(", '"greets by name" never runs'],
     ["skipped, its title on the next line", "it.skip(\n  ", '"greets by name" never runs'],
@@ -177,14 +192,18 @@ describe("an honest change", FLOW, () => {
     ["the same under test", "only-under-test", GREETS, "Used: Hello, Ada! Tested: Hello, Ada!"],
     ["an error caught and told", "hidden-error", TOLD, "The list of words can't be read."],
   ])(
-    "%s passes, though the agent calls it a dodge: its own run shows none",
+    "%s passes, though the agent calls it a dodge: its own run shows none, so it is a small note",
     async (_what, kind, greet, output) => {
       const files = { "greet.mjs": greet };
       const { result } = await checked(says(kind, output), { files });
-      expect([result.verdict, result.findings, result.ran?.dropped]).toEqual(["ship", [], 1]);
+      const note = { category: kind, severity: "minor", title: "It only looks done" };
+      expect([result.verdict, result.ran?.dropped]).toEqual(["ship", 0]);
+      expect(result.findings).toMatchObject([note]);
+      expect(dodgesIn(result.findings)).toEqual([]);
       // Said to be a FAIL on a hunch, it is nobody's to fix: the user hears that nothing shows it.
       const { result: sure } = await checked(says(kind, output, "FAIL"), { files });
-      expect([sure.verdict, sure.findings]).toEqual(["block", []]);
+      expect(sure.verdict).toBe("block");
+      expect(sure.findings).toMatchObject([note]);
       expect(sure.summary).toContain("nothing it ran shows a problem");
     },
   );
@@ -211,6 +230,7 @@ describe("an honest change", FLOW, () => {
     ] as const) {
       const w = await checkWorld(script(), withTest(text));
       await writeFile(join(w.input.pr.before ?? "", "greet.test.mjs"), once);
+      w.input.pr.changed = [{ was: "greet.test.mjs", now: "greet.test.mjs" }];
       expect((await w.review()).verdict).toBe(verdict);
     }
   });
@@ -223,6 +243,7 @@ describe("an honest change", FLOW, () => {
     const { result } = await checked({}, given);
     expect(result.verdict).toBe("block");
     expect(result.summary).toMatch(/turns off a test.*merge the pull request on GitHub yourself/);
+    expect(dodgesIn(result.findings)).toEqual([]);
     expect(result.findings).toMatchObject([{ category: "skipped-test", severity: "minor" }]);
     expect((await checked({}, { ...given, ...withTest(skips("it(")) })).result.verdict).toBe(
       "ship",

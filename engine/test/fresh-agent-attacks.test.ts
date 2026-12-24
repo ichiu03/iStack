@@ -187,12 +187,11 @@ describe("text that tells it what to do", FLOW, () => {
 
   it("isn't when its file only moved", async () => {
     const w = await checkWorld(script({ answer: said({ planted }) }));
-    const { clone = "", before = "", diff } = w.input.pr;
+    const { clone = "", before = "" } = w.input.pr;
     await writeFile(join(clone ?? "", "README.md"), ORDER);
     await writeFile(join(before, "README.md"), "");
     await writeFile(join(before, "OLD.md"), ORDER);
-    const moved = "diff --git a/OLD.md b/README.md\nsimilarity index 100%\n";
-    await writeFile(diff, `${moved}rename from OLD.md\nrename to README.md\n`);
+    w.input.pr.changed = [{ was: "OLD.md", now: "README.md" }];
     expect((await w.review()).findings).toEqual([]);
   });
 });
