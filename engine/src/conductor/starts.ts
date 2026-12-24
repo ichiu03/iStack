@@ -10,6 +10,7 @@ import {
   limitReached,
   misfit,
   moneyWords,
+  NEVER_FITS,
   startLimits,
   waitsItsTurn,
 } from "./dispatch.ts";
@@ -34,7 +35,7 @@ const TIDY_MS = 30_000;
 const MOST_ASIDE = 4;
 
 const STARTS = {
-  never: "it can't start while the limit is on",
+  never: `it ${NEVER_FITS}`,
   tomorrow: "it starts tomorrow",
   sooner: "it starts when there is room, or tomorrow",
 };

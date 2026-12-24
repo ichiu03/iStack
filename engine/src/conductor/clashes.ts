@@ -19,6 +19,9 @@ const AGAIN = "so iStack updates its branch and checks it again";
 /** Whether what is said of why a PR isn't merged is a clash, which the user has nothing to do about. */
 export const settlesItself = (said: string) => said.includes(FIRST) || said.includes(AGAIN);
 
+/** Why a PR's review can't start: it clashed before its checks ran, and GitHub runs none until it doesn't. */
+export const NO_CHECKS = "the PR has conflicts, so CI won't run on it until its branch is updated";
+
 /** A ticket's PR that another could clash with. */
 export interface Earlier {
   pr: number;

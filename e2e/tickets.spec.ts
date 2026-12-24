@@ -18,7 +18,7 @@ for (const look of LOOKS) {
       const s = await open({ look, issues: TICKETS });
       await s.select(21);
       await expect(s.by(IDS.ticketTitle)).toContainText("Say what the app does");
-      await expect(s.by(IDS.where)).toContainText("Needs your yes");
+      await expect(s.by(IDS.where)).toContainText("Needs you");
       await expect(s.by(IDS.goal)).toContainText(GOAL);
       await expect(s.by(IDS.reasoning)).toContainText("New people can't tell what it is for.");
       await expect(s.by(IDS.done)).toHaveCount(2);

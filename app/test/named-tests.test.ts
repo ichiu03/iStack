@@ -1,16 +1,11 @@
 // The existing tests a ticket or a draft changes, which the user's yes okays: every look shows them, with
 // why each changes, on the ticket and on Alfred's drafts, or says that they can't be read.
 import { describe, expect, it } from "vitest";
-import {
-  type AlfredState,
-  type Board,
-  type BoardTicket,
-  LOOKS,
-  type NamedTest,
-} from "../../engine/src/api.ts";
+import { type AlfredState, type BoardTicket, LOOKS, type NamedTest } from "../../engine/src/api.ts";
 import { draft } from "../../test-support/alfred-bridge-fake.ts";
 import { lookViews } from "../../test-support/look-views.ts";
 import { drawView, words } from "../../test-support/markup.ts";
+import { boardOf } from "../../test-support/page-lists.ts";
 import { alfredView, type Now } from "../src/window/alfred-view.ts";
 import { firstState, type State } from "../src/window/core-state.ts";
 import { buildView } from "../src/window/core-view.ts";
@@ -33,8 +28,7 @@ const shown = {
       ...{ brief, route: null, model: null, reason: null, waiting: { version: "v", why: "w" } },
       ...{ start: null, run: null, pr: null, updated_at: "2026-12-24T00:00:00Z", ...more },
     } as unknown as BoardTicket;
-    const board = { repo: "o/r", tickets: [ticket], shipped: 0, choices: [] } as unknown as Board;
-    const state: State = { ...firstState(), status: null, board };
+    const state: State = { ...firstState(), status: null, board: boardOf([ticket]) };
     const { ticket: view } = buildView(state, { bar: {}, alfred: {} } as never, 0);
     return { ...plain, ticket: view };
   },

@@ -200,6 +200,7 @@ for (const look of LOOKS) {
     const { world, page, app } = await start(look);
     const by = (id: string, more = "") => page.locator(`[data-testid="${id}"]${more}`);
     const input = by(IDS.input);
+    await by(IDS.card, `[data-ticket$="#21"]`).click(); // the one with done items
     const tall = async () => (await input.boundingBox())?.height ?? 0;
 
     const one = await tall();

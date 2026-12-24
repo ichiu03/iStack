@@ -289,12 +289,13 @@ describe("a ticket in review", { timeout: 60_000 }, () => {
     expect(world.inStore((store) => store.ciResult(FAKE_REPO, TICKET))).toBeNull();
   });
 
-  it("with reviews off, says nothing of a conflict or of CI it can't read", async () => {
+  it("with reviews off, says that a conflict stops its checks, but not that CI can't be read", async () => {
     const world = await inReview(false);
     const wait = async () => (await world.inReview())?.review_wait;
     Object.assign(world.github, { ci: "pending" }).pr.mergeable = "CONFLICTING";
     await world.review();
-    expect(await wait()).toBeNull();
+    expect(await wait()).toMatch(/^the PR has conflicts, so CI won't run on it/);
+    world.github.pr.mergeable = "MERGEABLE";
     world.github.fail = (args) => {
       if (/\bruns?\b/.test(args.join(" "))) throw new Error("gh is offline");
     };
