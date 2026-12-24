@@ -390,7 +390,7 @@ export const waitsFor = ({ number }: BoardTicket, { board }: State): BoardWaitin
   board?.waiting.find((one) => one.number === number);
 
 /** The buttons that do what is recommended, the first a ticket has being the one. */
-const PRESSED: Record<Exclude<Press, "none">, TicketAction[]> = {
+const PRESSED: Record<Exclude<Press, "none" | "draft">, TicketAction[]> = {
   ...{ change: ["change", "sendBack"], review_again: ["reviewAgain"], open_pr: ["openPr"] },
   ...{ try: ["tryIt"], resume: ["resume"], settings: ["settings"] },
 };
@@ -414,7 +414,8 @@ function pressed(said: Said, ticket: BoardTicket, state: State): Said {
   const { press } = waits ?? {};
   // Right after a press there is only its Undo; a yes that waits for the daily limit isn't that.
   if (!waits || !press || (actions.includes("undo") && press !== "settings")) return said;
-  if (press === "none") return { ...said, main: null };
+  // Alfred's draft has a button of its own, beside why the ticket stopped (looks/problem-parts.ts).
+  if (press === "none" || press === "draft") return { ...said, main: null };
   const has = PRESSED[press].find((one) => actions.includes(one));
   if (has) return { ...said, main: has };
   const [first] = PRESSED[press];

@@ -5,6 +5,7 @@ import {
   type BoardTicket,
   type CatchUpWaiting,
   type GithubStatus,
+  type LastTry,
   RUN_OUTCOMES,
   type RunOutcome,
 } from "../src/api.ts";
@@ -181,6 +182,14 @@ describe("one that stopped", () => {
     const recommended = ticketPick("stopped", ticket(), known({ reason }), null);
     expect(recommended.pick).toBe("File it again yourself.");
     expect(pressFor({ recommended } as CatchUpWaiting)).toBe("none");
+  });
+
+  it("is Alfred's corrected ticket once he has one, which its page has a button for", () => {
+    const last_try = { outcome: "ticket_problem", changed: false } as unknown as LastTry;
+    const by = known({ cause: "problem", corrected: true });
+    const recommended = ticketPick("stopped", ticket({ last_try }), by, null);
+    expect(recommended.pick).toMatch(/^Read Alfred's corrected ticket/);
+    expect(pressFor({ recommended } as CatchUpWaiting)).toBe("draft");
   });
 
   it("because the user sent it back is theirs to say", () => {

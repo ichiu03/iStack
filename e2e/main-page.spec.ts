@@ -18,7 +18,7 @@ import {
 } from "./window.ts";
 
 const PARTS = ["Needs you", "Working", "Finished work to try"];
-const FORMING = "Tickets forming on your call";
+const FORMING = "Tickets forming, from your calls and your agents";
 const LONG =
   "Let the weekly summary email leave out projects nobody has touched since the previous summary went out, and say how many it left out";
 

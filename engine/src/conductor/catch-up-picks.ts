@@ -27,6 +27,8 @@ export interface Known {
   reason: string;
   /** What ended its last run; null when it had none. */
   cause: Cause | null;
+  /** Its agent said what is wrong with the ticket, and Alfred's corrected one waits for a yes. */
+  corrected?: boolean;
   /** That run left words of its own. */
   said: boolean;
   /** Failed runs before a ticket comes back to the user; null when the settings can't be read. */
@@ -86,13 +88,23 @@ const goesOn = ({ saved }: LastTry) =>
   saved ? " What it had done is saved, so another try can go on from it." : "";
 
 /** One whose agent said what is wrong with the ticket. */
-const answered = ({ changed }: LastTry): CatchUpPick =>
-  changed
-    ? pick("Try again.", "Its ticket has changed since its agent said what was wrong with it.")
+function answered({ changed }: LastTry, { corrected }: Known): CatchUpPick {
+  if (changed)
+    return pick(
+      "Try again.",
+      "Its ticket has changed since its agent said what was wrong with it.",
+    );
+  const cant = "Its agent can't do it as it is written, and";
+  return corrected
+    ? pick(
+        "Read Alfred's corrected ticket, and say yes to it.",
+        `${cant} he has rewritten it. His draft is on its page.`,
+      )
     : pick(
         "Answer it on the ticket, then try again.",
-        "Its agent can't do it as it is written, and another try would get the same ticket.",
+        `${cant} another try would get the same ticket.`,
       );
+}
 
 /** A run that failed by itself: another try, by how many it gets. */
 function failedPick(last: LastTry, { mostFailures }: Known): CatchUpPick {
@@ -228,7 +240,7 @@ function unproven({ one_way }: Known): CatchUpPick {
 }
 
 function stopped({ last_try }: BoardTicket, known: Known): CatchUpPick {
-  if (last_try && known.cause === "problem") return answered(last_try);
+  if (last_try && known.cause === "problem") return answered(last_try, known);
   if (known.cause === "secret") return SECRET;
   if (isUnproven(known.reason)) return unproven(known);
   const found = STOPPED.find(([pattern]) => pattern.test(known.reason))?.[1];
@@ -369,6 +381,7 @@ const PRESS: [RegExp, Press][] = [
   [/^(?:Look at what isn't proven|Check the pull request for|Update its branch on)/, "open_pr"],
   [/^Raise or switch off the daily limit/, "settings"],
   [/^Try it, /, "try"],
+  [/^Read Alfred's corrected ticket/, "draft"],
 ];
 
 /** What to press on the page for what is recommended of one that waits. */
@@ -378,7 +391,8 @@ export function pressFor({ for: wants, recommended: { pick } }: CatchUpWaiting):
 }
 
 /** Some of them, told apart further. */
-type Closer = "again" | "unproven" | "problem" | "foreign" | "limit_undo" | "limit_again";
+type Closer =
+  "again" | "unproven" | "problem" | "corrected" | "foreign" | "limit_undo" | "limit_again";
 
 /** What the user can do about each thing that waits. */
 const TODO: Record<CatchUpWaiting["for"] | Closer, string> = {
@@ -386,6 +400,7 @@ const TODO: Record<CatchUpWaiting["for"] | Closer, string> = {
   again: "Try again, or send it back.",
   stopped: "Try again, or change its ticket first.",
   problem: "Change its ticket, then try again.",
+  corrected: "Say yes to Alfred's corrected ticket, or change it yourself, then try again.",
   unproven: "Look at its pull request on GitHub, or ask for another review.",
   check: "Try it, then merge its pull request on GitHub.",
   label: "Look at the test changes, then add the tests-approved label on GitHub.",
@@ -407,13 +422,14 @@ export function todoFor(what: keyof typeof TODO, github: GithubStatus): string {
 
 /** What each thing that waits is, in a sentence. */
 export const WHAT: Record<
-  CatchUpWaiting["for"] | "again" | "saved" | "fix" | "problem" | "limit_review",
+  CatchUpWaiting["for"] | "again" | "saved" | "fix" | "problem" | "corrected" | "limit_review",
   string
 > = {
   yes: "It is ready to start and needs your yes.",
   again: "Its last try ended with nothing to show, so it needs your yes to try again.",
   saved: "Its last try ended before it was finished, so it needs your yes to go on.",
   problem: "Its agent couldn't do it, and left it for you to settle.",
+  corrected: "Its agent couldn't do it, and Alfred has written it again for you to say yes to.",
   fix: "Its pull request was sent back for fixes, and making them needs your yes.",
   stopped: "Work on it stopped, and it came back to you.",
   check: "It is finished, and waits for you to try and merge it.",

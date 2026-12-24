@@ -139,6 +139,22 @@ describe.each(LOOKS)("in %s", (look) => {
     expect(by(IDS.advice).map(words)).toEqual(["Recommended: Leave it. Its issue is closed."]);
   });
 
+  it("the way to Alfred's draft is the one button that stands out when it is recommended", () => {
+    const one = ticket("needs_user", { reason: "It can't be done." });
+    const main = (reportedFirst: boolean) => {
+      const press = reportedFirst ? "draft" : null;
+      const { ticket: page, groups } = viewOf([one], { waiting: [waits(one, { press })] });
+      const reported = "See Alfred's corrected ticket";
+      const { all } = draw({
+        groups,
+        ticket: page && { ...page, reported, reportedFirst },
+      } as never);
+      return all.filter((node) => node.props["data-main"]).map(words);
+    };
+    expect(main(true)).toEqual(["See Alfred's corrected ticket"]);
+    expect(main(false)).toEqual(["Try again"]);
+  });
+
   it("Ready to try says where the finished ones are when none is there", () => {
     const all = [done({}, 1), done({}, 2), ticket("awaiting_approval", {}, 3)];
     const [one, two, three] = all.map((each) => waits(each));
