@@ -1,12 +1,27 @@
-import { readFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { promisify } from "node:util";
+import { deserialize } from "node:v8";
 import { describe, expect, it } from "vitest";
+import { tempDir } from "../../test-support/ledger-fixtures.ts";
 import { withSwitches } from "../new-tests/breaks.ts";
 import { parseChangedLines, parseChanges } from "../new-tests/copies.ts";
+import type { TestRun } from "../new-tests/results.ts";
+import { limitOf } from "../new-tests/runs.ts";
 import { closes, saysRefactor } from "../new-tests/says-refactor.ts";
 import { focusedLines } from "../new-tests/syntax.ts";
-import { onBrokenCode, onOldCode, report, type Tries } from "../new-tests/verdicts.ts";
+import {
+  newRow,
+  onBrokenCode,
+  onOldCode,
+  overall,
+  report,
+  type Tries,
+} from "../new-tests/verdicts.ts";
 import type { GitHub } from "../proof-comment.ts";
+
+const run = promisify(execFile);
 
 describe("what a PR changes", () => {
   it("reads git's list, renames by both paths", () => {
@@ -59,6 +74,38 @@ describe("places to break code", () => {
   });
 });
 
+describe("a wrong answer", () => {
+  it.each([
+    ["a list", "[1, 2]", [1]],
+    ["a set", "new Set([1, 2])", new Set([1])],
+    ["an empty set", "new Set()", new Set(["broken"])],
+    ["a map", "new Map([[1, 2], [3, 4]])", new Map([[1, 2]])],
+    ["a date", "new Date(0)", new Date(86_400_000)],
+    ["a set inside an answer", "{ seen: new Set([1]) }", { seen: new Set() }],
+  ])("is of the same kind: %s", async (_kind, answer, wrong) => {
+    const dir = await tempDir();
+    const at = join(dir, "switch.json");
+    const { code } = withSwitches(`export const get = () => (${answer});`, "a.ts", 1, at);
+    await writeFile(at, JSON.stringify({ on: 1, reached: `${dir}/r`, used: `${dir}/u` }));
+    await writeFile(join(dir, "a.ts"), code);
+    const print = `import(${JSON.stringify(join(dir, "a.ts"))}).then(({ get }) => {
+      process.stdout.write(require("node:v8").serialize(get()).toString("base64")); })`;
+    const { stdout } = await run(process.execPath, ["-e", print]);
+    expect(deserialize(Buffer.from(stdout, "base64"))).toEqual(wrong);
+  });
+});
+
+describe("how long a run may take", () => {
+  const tests = (count: number) => Array.from({ length: count }, () => ({}) as TestRun);
+
+  it("grows with its tests, up to what the job has time for", () => {
+    const minutes = (file: string, count: number) =>
+      limitOf([{ file, tests: tests(count) }]) / 60_000;
+    expect([minutes("a.test.ts", 2), minutes("a.test.ts", 11)]).toEqual([3, 7.5]);
+    expect([minutes("e2e/a.spec.ts", 2), minutes("e2e/a.spec.ts", 90)]).toEqual([6, 20]);
+  });
+});
+
 describe("whether nothing should change", () => {
   const tickets: Record<string, object> = {
     "/repos/o/r/issues/4": { title: "Tidy the store", labels: [{ name: "type:refactor" }] },
@@ -89,6 +136,18 @@ describe("whether nothing should change", () => {
 describe("the words", () => {
   const scope = { unchanged: null, base: "a".repeat(40), moved: 0 };
 
+  it("says what couldn't be compared apart from what is proved, and doesn't fail for it", () => {
+    const at = { file: "a.test.ts", why: "Why." };
+    const [ok, row] = [
+      { ...at, test: "a", result: "proved" as const },
+      { ...at, ...newRow(), test: "b" },
+    ];
+    expect([overall([ok]), overall([ok, row])]).toEqual(["proved", "apart"]);
+    const lines = report([ok, row], scope).split("\n");
+    expect(lines[0]).toMatch(/^Nothing is wrong, but some new tests couldn't be compared/);
+    expect(lines.filter((line) => /^(ok|APART): /.test(line))).toHaveLength(2);
+  });
+
   it("lets nothing of the PR's start a line, which would make it a workflow command", () => {
     const loadError = "Cannot find module 'x'\r::error::sneaked\n::warning::too";
     const old = { file: "a.test.ts", loadError, tests: [] };
@@ -100,10 +159,10 @@ describe("the words", () => {
 
   it("never passes a test whose breaking wasn't noticed", () => {
     const tries: Tries = { noticed: null, reached: 3, tried: 3, crashed: 0, stopped: false };
-    expect(onBrokenCode(tries).result).toBe("failed");
-    expect(onBrokenCode({ ...tries, crashed: 1 }).result).toBe("inconclusive");
-    expect(onBrokenCode({ ...tries, stopped: true }).result).toBe("inconclusive");
-    expect(onBrokenCode({ ...tries, reached: 0, tried: 0 }).result).toBe("inconclusive");
+    expect(onBrokenCode(tries, null).result).toBe("failed");
+    expect(onBrokenCode({ ...tries, crashed: 1 }, null).result).toBe("inconclusive");
+    expect(onBrokenCode({ ...tries, stopped: true }, null).result).toBe("inconclusive");
+    expect(onBrokenCode({ ...tries, reached: 0, tried: 0 }, null).result).toBe("inconclusive");
   });
 });
 

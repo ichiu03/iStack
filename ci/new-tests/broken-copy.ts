@@ -4,13 +4,15 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Break, type Switch, withSwitches } from "./breaks.ts";
 import { type Copies, readCopy } from "./copies.ts";
-import type { FileRun, TestRun } from "./results.ts";
-import { runTests } from "./runs.ts";
-import type { Tries } from "./verdicts.ts";
+import { type Asked, runTests } from "./runs.ts";
+import { type Tries, testIn } from "./verdicts.ts";
 
 /** Breaks tried per test, and in all: past these, it is inconclusive. */
 const PER_TEST = 25;
 const MAX_MS = 15 * 60_000;
+
+/** One test, asked for alone. */
+export type OneTest = Asked & { name: string };
 
 export class BrokenCopy {
   readonly dir: string;
@@ -50,9 +52,9 @@ export class BrokenCopy {
 
   /** The breaks a test reaches: on lines the PR wrote first, then the last code it got to. Null
    * when it doesn't pass here with none on, so nothing it does here says anything. */
-  #reaches(file: string, name: string): number[] | null {
+  async #reaches(one: OneTest): Promise<number[] | null> {
     this.#turn(0);
-    if (find(runTests(this.dir, [file], [name]), name)?.state !== "passed") return null;
+    if ((await this.#run(one))?.state !== "passed") return null;
     const text = existsSync(this.#reached) ? readFileSync(this.#reached, "utf8") : "";
     const ids = [...new Set(text.split("\n").filter(Boolean).map(Number))].reverse();
     return [
@@ -62,17 +64,19 @@ export class BrokenCopy {
   }
 
   /** Runs a test with one break on: what it made of it, or null when the break changed nothing. */
-  #meet(id: number, file: string, name: string): "noticed" | "crashed" | "passed" | null {
+  async #meet(id: number, one: OneTest): Promise<"noticed" | "crashed" | "passed" | null> {
     this.#turn(id);
-    const failures = find(runTests(this.dir, [file], [name]), name)?.failures ?? [];
+    const test = await this.#run(one);
     if (!existsSync(this.#used)) return null;
+    if (!test) return "crashed";
+    const { failures } = test;
     if (failures.some((one) => one.assertion)) return "noticed";
     return failures.length > 0 ? "crashed" : "passed";
   }
 
   /** Tries the breaks `name` reaches until a check in it notices one; null if it can't run here. */
-  try(file: string, name: string): Tries | null {
-    const ids = this.#reaches(file, name);
+  async try(one: OneTest): Promise<Tries | null> {
+    const ids = await this.#reaches(one);
     if (!ids) return null;
     const met: string[] = [];
     const tries = (noticed: string | null, stopped: boolean): Tries => {
@@ -81,18 +85,17 @@ export class BrokenCopy {
     };
     for (const id of ids) {
       if (met.length === PER_TEST || Date.now() > this.#until) return tries(null, true);
-      const how = this.#meet(id, file, name);
+      const how = await this.#meet(id, one);
       if (how === "noticed") return tries(this.#say(id), false);
       if (how) met.push(how);
     }
     return tries(null, false);
   }
 
+  #run = async (one: OneTest) => testIn((await runTests(this.dir, [one]))[0], one.name);
+
   #say(id: number): string {
     const { file, line, what } = this.#breaks.get(id) as Break;
     return `${file}:${line}, ${what}`;
   }
 }
-
-const find = (files: FileRun[], name: string): TestRun | undefined =>
-  files[0]?.tests.find((test) => test.name === name);

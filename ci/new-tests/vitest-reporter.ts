@@ -24,7 +24,9 @@ function testRun(test: TestCase): TestRun {
   const own = errors.filter((error) => !NO_ASSERTION.test(error.message));
   const asserted = own.length === errors.length;
   const setUp = state === "skipped" ? setUpErrors(test) : [];
-  const run = { name: test.fullName, line: 0, column: 0, ...test.location, asserted };
+  const ms = test.diagnostic()?.duration ?? 0;
+  const place = { line: 0, column: 0, ...test.location };
+  const run = { name: test.fullName, pick: test.fullName, ms, ...place, asserted };
   if (setUp.length > 0) return { ...run, state: "failed", failures: setUp };
   if (state === "failed" && own.length > 0) return { ...run, state, failures: failures(own) };
   return { ...run, state: state === "skipped" ? state : "passed", failures: [] };

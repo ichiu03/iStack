@@ -1,65 +1,6 @@
 // The new-tests check on small repos, running real Vitest and Playwright in its copies.
-import { execFileSync } from "node:child_process";
-import { mkdir, readdir, symlink, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
-import { tempDir } from "../../test-support/ledger-fixtures.ts";
-import { checkNewTests } from "../new-tests/check.ts";
-
-const ROOT = resolve(import.meta.dirname, "../..");
-const VITEST = 'import { expect, it } from "vitest";\n';
-
-const CONFIG = {
-  "package.json": '{ "type": "module" }',
-  "vitest.config.ts": 'export default { test: { include: ["test/**/*.test.ts"] } };\n',
-  "playwright.config.ts": 'export default { testDir: "e2e" };\n',
-  "tsconfig.build.json": JSON.stringify({
-    compilerOptions: {
-      ...{ rootDir: ".", outDir: "dist", module: "nodenext", target: "es2024" },
-      ...{ types: [], strict: true },
-    },
-    include: ["src"],
-  }),
-};
-
-type Files = Record<string, string>;
-
-/** A repo with a commit of `before` and one of `after` on top, and what the check says of it. */
-async function judged(before: Files, after: Files, unchanged: string | null = null) {
-  const repo = await tempDir();
-  const git = (...args: string[]) =>
-    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: repo });
-  const commit = async (files: Files) => {
-    for (const [path, text] of Object.entries(files)) {
-      await mkdir(dirname(join(repo, path)), { recursive: true });
-      await writeFile(join(repo, path), text);
-    }
-    git("add", "-A", "--", ...Object.keys(files));
-    git("commit", "-q", "-m", "files");
-  };
-  git("init", "-q");
-  await symlink(join(ROOT, "node_modules"), join(repo, "node_modules"));
-  await commit({ ...CONFIG, ...before });
-  await commit(after);
-  const scratch = await tempDir();
-  const { result, text } = checkNewTests({
-    repo,
-    scratch,
-    base: "HEAD~1",
-    head: "HEAD",
-    unchanged,
-  });
-  /** The finding over a test's name, less its file: "FAILED: Passes on the old code..." */
-  const said = (test: string) => {
-    const lines = text.split("\n");
-    const at = lines.indexOf(`    ${JSON.stringify(test)}`);
-    const finding = lines.slice(0, Math.max(at, 0)).findLast((line) => !line.startsWith(" "));
-    return finding?.replace(/: "[^"]+":/, ":") ?? null;
-  };
-  return { result, text, said, left: await readdir(scratch) };
-}
-
-type Judged = Awaited<ReturnType<typeof judged>>;
+import { type Judged, judged, VITEST } from "./new-tests-repo.ts";
 
 const PRICE = `export const total = (prices: number[]) => prices.reduce((sum, one) => sum + one, 0);
 export function label(price: number): string {
@@ -154,7 +95,7 @@ test("shows nothing", () => { label(1); });
 
   it("catches a file no test run picks up", () => {
     expect(pr.text).toMatch(
-      /"other\/lost\.test\.ts": Proves nothing: .* don't run it\.\n +the whole file/,
+      /"other\/lost\.test\.ts": Proves nothing: neither .* runs a test in it\.\n +the whole file/,
     );
   });
 });
@@ -166,12 +107,17 @@ describe("work where nothing should change", () => {
     pr = await judged(
       { "src/price.ts": `${PRICE}export const RATE = 2;\n` },
       {
-        "src/price.ts": `${PRICE.replace("(sum, one) => sum + one", "(a, b) => a + b")}export const RATE = 2;\nexport const extra = 1;\n`,
+        "src/price.ts":
+          `${PRICE.replace("(sum, one) => sum + one", "(a, b) => a + b")}export const RATE = 2;\nexport const extra = 1;\n`.replace(
+            "  return",
+            '  if (price === 5) return "middling";\n  return',
+          ),
         "test/price.test.ts": `${VITEST}import { execFileSync } from "node:child_process";
 import { extra, label, RATE, total } from "../src/price.ts";
 ${ADDS}it("calls it", () => { total([1]); expect(1).toBe(1); });
 it("reads a number", () => { expect(RATE).toBe(2); });
 it("is new", () => { expect(extra).toBe(1); });
+it("wants another answer", () => { expect(label(5)).toBe("middling"); });
 it("runs it apart", () => {
   const code = 'import("./src/price.ts").then((m) => console.log(m.label(1)))';
   expect(execFileSync("node", ["-e", code], { encoding: "utf8" })).toBe("cheap\\n");
@@ -189,10 +135,13 @@ test("shows cheap", () => { expect(label(1)).toBe("cheap"); });
   it.each([
     [
       "adds",
-      /^ok: Passes on the old code, and fails once the code is broken: src\/price\.ts:1, an/,
+      /^ok: It passes on the old code, and it fails once the code is broken: src\/price\.ts:1, an/,
     ],
-    ["runs it apart", /^ok: Passes on the old code, and fails once .* src\/price\.ts:[34], a/],
-    ["shows cheap", /^ok: Passes on the old code, and fails once .* src\/price\.ts:[34], a/],
+    [
+      "runs it apart",
+      /^ok: It passes on the old code, and it fails once .* src\/price\.ts:[34], a/,
+    ],
+    ["shows cheap", /^ok: It passes on the old code, and it fails once .* src\/price\.ts:[34], a/],
   ])("shows %s failing on broken code", (test, words) => {
     expect(pr.said(test)).toMatch(words);
   });
@@ -200,8 +149,12 @@ test("shows cheap", () => { expect(label(1)).toBe("cheap"); });
   it.each([
     ["calls it", /^FAILED: Proves nothing: it still passes with the code it covers broken/],
     [
-      "is new",
+      "wants another answer",
       /^FAILED: Nothing should change here, so it must pass on the old code, but it fails/,
+    ],
+    [
+      "is new",
+      /^UNPROVEN: The old code has no extra in src\/price\.ts, .* isn't shown: there was no sensible/,
     ],
     ["reads a number", /^UNPROVEN: .*there was no sensible way to break the code it covers\./],
   ])("doesn't pass %s", (test, words) => {

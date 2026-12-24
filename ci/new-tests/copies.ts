@@ -2,21 +2,32 @@
 // old copy is the base commit's code with the PR's tests and their helpers laid over it, so the only
 // thing that differs from the PR's own copy is the code under test.
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 
 /** Tests, and what only tests use: laid over the old code, and never what a test covers. */
+const TEST = /\.(test|spec)\.[cm]?[jt]sx?$/;
 const TEST_SIDE = [
-  /\.test\.ts$/,
+  TEST,
   /(^|\/)(e2e|test)\//,
   /(^|\/)test-[^/]*\.sh$/,
   /^test-support\//,
   /^(vitest|playwright)\.config\.ts$/,
 ];
-const TEST_FILE = [/\.(test|spec)\.ts$/, /(^|\/)test-[^/]*\.sh$/];
+const TEST_FILE = [TEST, /(^|\/)test-[^/]*\.sh$/];
 
 const matches = (patterns: RegExp[], path: string) => patterns.some((p) => p.test(path));
 export const isTestSide = (path: string) => matches(TEST_SIDE, path);
+/** Tests Vitest or Playwright could run, not a shell script. */
+export const canRun = (path: string) => TEST.test(path);
 export const isTestFile = (path: string) => matches(TEST_FILE, path);
 
 /** A file the PR changes: its path on each side, null where it isn't there. */
@@ -63,7 +74,8 @@ export class Copies {
 
   constructor(repo: string, scratch: string, base: string, head: string) {
     this.repo = repo;
-    this.scratch = scratch;
+    // A Mac's temp folder is reached through a symlink, and Playwright finds tests by real path.
+    this.scratch = realpathSync(scratch);
     this.base = git(repo, ["merge-base", base, head]).trim();
     this.head = head;
   }
@@ -76,6 +88,10 @@ export class Copies {
   changedLines(path: string): Set<number> {
     const args = ["diff", "-U0", "-M", `${this.base}..${this.head}`, "--", path];
     return parseChangedLines(git(this.repo, args));
+  }
+
+  has(at: "base" | "head", path: string): boolean {
+    return git(this.repo, ["ls-tree", "--name-only", this[at], "--", path]) !== "";
   }
 
   /** The text of `path` at the base or the head. */

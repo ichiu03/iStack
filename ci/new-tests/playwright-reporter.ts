@@ -35,9 +35,12 @@ function testRun(test: TestCase): TestRun {
   const errors = (result?.errors ?? []).map((error) => ({ message: said(error), assertion }));
   const notRun = { message: "it didn't run: something before it failed", assertion: false };
   const ended = state(test);
+  // The path starts with the root, the project and the file.
+  const titles = test.titlePath().slice(3);
   return {
-    // The path starts with the root, the project and the file.
-    name: test.titlePath().slice(3).join(" > "),
+    name: titles.join(" > "),
+    pick: titles.join(" "),
+    ms: result?.duration ?? 0,
     line: test.location.line,
     column: test.location.column,
     state: ended,
@@ -55,7 +58,8 @@ export default class implements Reporter {
   }
 
   onError(error: TestError): void {
-    this.#error ??= said(error);
+    // A file with no test in it isn't one that can't load.
+    if (!said(error).startsWith("No tests found")) this.#error ??= said(error);
   }
 
   onEnd(): void {

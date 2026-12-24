@@ -61,8 +61,22 @@ function breaker(path: string) {
     const broken = Object.entries(value).map(([key, one]) => [key, wrongly(one, depth + 1)]);
     return broken.length > 0 ? Object.fromEntries(broken) : { broken: true };
   };
+  const wrongList = (value: unknown[], extra: unknown) =>
+    value.length > 0 ? value.slice(0, -1) : [extra];
+  type Pairs = [unknown, unknown][];
+  const wrongKinds: [new (...args: never[]) => unknown, (value: never) => unknown][] = [
+    [Array, (value: unknown[]) => wrongList(value, "broken")],
+    [Set, (value: Set<unknown>) => new Set(wrongList([...value], "broken"))],
+    [
+      Map,
+      (value: Map<unknown, unknown>) =>
+        new Map(wrongList([...value], ["broken", "broken"]) as Pairs),
+    ],
+    [Date, (value: Date) => new Date(value.getTime() + 86_400_000)],
+  ];
   const wrongInside = (value: unknown, depth: number): unknown => {
-    if (Array.isArray(value)) return value.length > 0 ? value.slice(0, -1) : ["broken"];
+    const kind = wrongKinds.find(([one]) => value instanceof one);
+    if (kind) return kind[1](value as never);
     const plain = typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype;
     return plain ? wrongObject(value as object, depth) : value;
   };

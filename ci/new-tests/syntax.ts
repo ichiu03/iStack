@@ -12,7 +12,8 @@ export interface Node {
 const isNode = (value: unknown): value is Node =>
   typeof (value as Node | null)?.type === "string" && typeof (value as Node).start === "number";
 
-/** Every node of `source`, each before the ones inside it. */
+/** Every node of `source`, each before the ones inside it. A file that doesn't parse has none:
+ * running it says what is wrong with it. */
 export function nodes(source: string): Node[] {
   const found: Node[] = [];
   const visit = (value: unknown): void => {
@@ -21,7 +22,11 @@ export function nodes(source: string): Node[] {
     found.push(value);
     for (const child of Object.values(value)) visit(child);
   };
-  visit(parseAst(source, { lang: "ts" }));
+  try {
+    visit(parseAst(source, { lang: "ts" }));
+  } catch {
+    return [];
+  }
   return found;
 }
 
@@ -72,4 +77,43 @@ export function focusedLines(source: string): number[] {
     return called.includes("only") || options.some(focuses);
   });
   return [...new Set(focused.map((node) => lineOf(source, node.start)))];
+}
+
+/** A name a file takes from another by a relative import; `name` is null for the whole module. */
+export interface Import {
+  from: string;
+  name: string | null;
+  local: string;
+}
+
+const nameOf = (node: Node) => String(node.name ?? node.value);
+
+export function imports(source: string): Import[] {
+  return nodes(source).flatMap((node) => {
+    const from = String((node.source as Node | null)?.value ?? "");
+    if (node.type !== "ImportDeclaration" || node.importKind === "type" || !from.startsWith("."))
+      return [];
+    return (node.specifiers as Node[]).map((one) => ({
+      from,
+      name: one.type === "ImportSpecifier" ? nameOf(one.imported as Node) : null,
+      local: nameOf(one.local as Node),
+    }));
+  });
+}
+
+/** The names an `export` statement gives: what it declares, or lists in braces. */
+function exportedBy({ declaration, specifiers }: Node): string[] {
+  const declared = declaration as Node | null;
+  const several = (declared?.declarations as Node[] | undefined) ?? (declared ? [declared] : []);
+  return [
+    ...several.map((one) => nameOf(one.id as Node)),
+    ...(specifiers as Node[]).map((one) => nameOf(one.exported as Node)),
+  ];
+}
+
+/** The names a module exports, or null when it passes on all of another's. */
+export function exportsOf(source: string): Set<string> | null {
+  const all = nodes(source);
+  if (all.some(({ type }) => type === "ExportAllDeclaration")) return null;
+  return new Set(all.filter(({ type }) => type === "ExportNamedDeclaration").flatMap(exportedBy));
 }

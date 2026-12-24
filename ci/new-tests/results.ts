@@ -11,6 +11,10 @@ export interface Failure {
 export interface TestRun {
   /** Its describes and title, joined by " > ". */
   name: string;
+  /** What its tool's filter matches its name against: Playwright joins the same words by spaces. */
+  pick: string;
+  /** How long it ran. */
+  ms: number;
   line: number;
   column: number;
   /** A test whose set-up broke counts as failed, not skipped. */
@@ -25,6 +29,8 @@ export interface FileRun {
   file: string;
   /** Why the file couldn't be loaded, or null. */
   loadError: string | null;
+  /** Why its run gave no results at all, so nothing is known of its tests. */
+  broke?: string;
   tests: TestRun[];
 }
 

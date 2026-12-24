@@ -3,8 +3,12 @@
 import { stripVTControlCharacters } from "node:util";
 import type { Failure, FileRun, TestRun } from "./results.ts";
 
-/** "inconclusive" is never a pass: the check fails on it too, and says what it couldn't show. */
-export type Result = "proved" | "failed" | "inconclusive";
+/**
+ * "inconclusive" is never a pass: the check fails on it too, and says what it couldn't show.
+ * "apart" is for a test the old code can't be asked about, though nothing is wrong with it: it
+ * doesn't fail the check, and is never counted among the proved.
+ */
+export type Result = "proved" | "failed" | "inconclusive" | "apart";
 
 export interface Verdict {
   file: string;
@@ -20,6 +24,7 @@ export type Finding = Omit<Verdict, "file" | "test">;
 
 const failed = (why: string): Finding => ({ result: "failed", why });
 const proved = (why: string): Finding => ({ result: "proved", why });
+const apart = (why: string): Finding => ({ result: "apart", why });
 export const inconclusive = (why: string): Finding => ({ result: "inconclusive", why });
 
 /** An error's first line, safe to print: no colours or other control characters. */
@@ -29,6 +34,12 @@ const firstLine = (text: string) =>
     .split(/[\r\n\u2028\u2029]/)[0]
     .replace(/\p{Cc}/gu, " ")
     .slice(0, 200);
+
+/** A new test that shares its full name, so no run says which of them did what. */
+export const sharesName = (count: number) =>
+  failed(
+    `Proves nothing: ${count} tests in this file have this name, so none can be told from the others.`,
+  );
 
 /** Vitest's and Node's words for code that isn't there. */
 const NOT_THERE =
@@ -46,7 +57,10 @@ export function kindOf(failures: Failure[]): string {
 }
 
 /** Why a test proves nothing whatever the old code does, or null: judged on the PR's own code. */
-export function provesNothing(test: TestRun | undefined, focused: boolean): Finding | null {
+export function provesNothing(run: FileRun | undefined, name: string, focused: boolean) {
+  if (run?.broke)
+    return inconclusive(`Its run on this PR's own code broke: ${firstLine(run.broke)}.`);
+  const test = testIn(run, name);
   if (!test) return inconclusive("It didn't run on this PR's own code, so nothing is known.");
   if (test.state === "failed")
     return failed(`It fails on this PR's own code too: ${kindOf(test.failures)}.`);
@@ -60,7 +74,15 @@ export function provesNothing(test: TestRun | undefined, focused: boolean): Find
   return test.asserted ? null : failed("Proves nothing: it has no assertion, so it can't fail.");
 }
 
-const NOT_ON_OLD = "The old code has no test by this name, so it wasn't seen failing there.";
+export const testIn = (run: FileRun | undefined, name: string): TestRun | undefined =>
+  run?.tests.find((test) => test.name === name);
+
+/** Why a test has no result on the old code, or null when it has one. */
+function notSeen(old: FileRun | undefined, name: string): Finding | null {
+  if (old?.broke) return inconclusive(`Its run on the old code broke: ${firstLine(old.broke)}.`);
+  if (old?.loadError || testIn(old, name)) return null;
+  return inconclusive("The old code has no test by this name, so it wasn't seen failing there.");
+}
 
 /** For work that changes something: the test must fail on the old code. */
 export function onOldCode(old: FileRun | undefined, name: string): Finding {
@@ -71,20 +93,24 @@ export function onOldCode(old: FileRun | undefined, name: string): Finding {
     const why = `Fails on the old code: ${kind} (${firstLine(old.loadError)}).`;
     return { ...proved(why), unloaded: true };
   }
-  const test = old?.tests.find((one) => one.name === name);
-  if (!test) return inconclusive(NOT_ON_OLD);
+  const test = testIn(old, name);
+  if (!test) return notSeen(old, name) as Finding;
   if (test.state === "failed") return proved(`Fails on the old code: ${kindOf(test.failures)}.`);
   if (test.state === "skipped")
     return failed("Proves nothing: it skips itself on the old code instead of failing there.");
   return failed("Passes on the old code, so it doesn't show that this PR changed anything.");
 }
 
+/** A new row of a table whose list is in the code: the old code has other rows, not this one. */
+export const newRow = () =>
+  apart("The old code's list has no such row, so there is nothing there to compare it with.");
+
 /** For work where nothing should change: why the test isn't passing on the old code, or null. */
 export function mustPassOnOld(old: FileRun | undefined, name: string): Finding | null {
   const must = "Nothing should change here, so it must pass on the old code, but";
   if (old?.loadError) return failed(`${must} it can't load there (${firstLine(old.loadError)}).`);
-  const test = old?.tests.find((one) => one.name === name);
-  if (!test) return inconclusive(NOT_ON_OLD);
+  const test = testIn(old, name);
+  if (!test) return notSeen(old, name);
   if (test.state === "failed") return failed(`${must} it fails there: ${kindOf(test.failures)}.`);
   return test.state === "skipped" ? failed(`${must} it is skipped there.`) : null;
 }
@@ -102,12 +128,21 @@ export interface Tries {
   stopped: boolean;
 }
 
-/** For work where nothing should change: whether the test catches the code it covers breaking. */
-export function onBrokenCode(tries: Tries): Finding {
+/**
+ * For work where nothing should change: whether the test catches the code it covers breaking.
+ * `fresh` is what it tests that the old code doesn't have, so it wasn't run there, or null.
+ */
+export function onBrokenCode(tries: Tries | null, fresh: string | null): Finding {
+  const start = fresh
+    ? `The old code has no ${fresh}, so it can't be run there`
+    : "It passes on the old code";
+  if (!tries) return inconclusive(`${start}, and it doesn't pass in the copy made to be broken.`);
   const { noticed, reached, tried, crashed, stopped } = tries;
-  if (noticed)
-    return proved(`Passes on the old code, and fails once the code is broken: ${noticed}.`);
-  const cant = "It passes on the old code, but whether it can catch anything isn't shown:";
+  if (noticed) {
+    const why = `${start}, and it fails once the code is broken: ${noticed}.`;
+    return fresh ? apart(why) : proved(why);
+  }
+  const cant = `${start}, but whether it can catch anything isn't shown:`;
   if (stopped)
     return inconclusive(
       `${cant} it noticed none of ${tried} breaks, and there wasn't time for the rest of ${reached}.`,
@@ -121,16 +156,21 @@ export function onBrokenCode(tries: Tries): Finding {
 
 const HEADLINES: Record<Result, string> = {
   proved: "Every new test proves something.",
+  apart: "Nothing is wrong, but some new tests couldn't be compared with the old code: see APART.",
   failed: "Failed: some new tests don't prove anything.",
   inconclusive: "Inconclusive, which isn't a pass: some new tests couldn't be judged.",
 };
-const MARKS: Record<Result, string> = { proved: "ok", failed: "FAILED", inconclusive: "UNPROVEN" };
+const MARKS: Record<Result, string> = {
+  proved: "ok",
+  apart: "APART",
+  failed: "FAILED",
+  inconclusive: "UNPROVEN",
+};
+const WORST_FIRST: Result[] = ["failed", "inconclusive", "apart", "proved"];
 
 /** The worst result there is. */
-export function overall(verdicts: Verdict[]): Result {
-  const has = (result: Result) => verdicts.some((verdict) => verdict.result === result);
-  return has("failed") ? "failed" : has("inconclusive") ? "inconclusive" : "proved";
-}
+export const overall = (verdicts: Verdict[]): Result =>
+  WORST_FIRST.find((result) => verdicts.some((one) => one.result === result)) ?? "proved";
 
 /** What the check looked at, for the report's top. */
 export interface Scope {
@@ -143,8 +183,7 @@ export interface Scope {
 
 /** Each finding once, worst first, with the tests of the file it is about under it. */
 function findings(verdicts: Verdict[]): string[] {
-  const order: Result[] = ["failed", "inconclusive", "proved"];
-  const sorted = order.flatMap((result) => verdicts.filter((one) => one.result === result));
+  const sorted = WORST_FIRST.flatMap((result) => verdicts.filter((one) => one.result === result));
   const tests = new Map<string, string[]>();
   for (const { file, test, result, why } of sorted) {
     const finding = `${MARKS[result]}: ${JSON.stringify(file)}: ${why}`;

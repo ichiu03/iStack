@@ -243,11 +243,17 @@ process calls the engine.
   protected file fails until the user approves it with the `tests-approved` label. Protected:
   tests (`*.test.ts`, `e2e/`, `test/` folders, `test-*.sh`, `test-support/`) and what judges them
   (test, lint and type config, `package.json`, `REVIEW.md`, the fast-test hook, `ci/`), and the rules
-  agents work under (`.istack/agents.yaml`, `.istack/risk.yaml`, `AGENTS.md`,
-  `engine/src/conductor/dispatch.ts` and `merges.ts`, `engine/src/review/`, `.claude/skills/verify-istack/`), listed as
+  agents work under (`.istack/` `agents.yaml`, `prices.yaml` and `risk.yaml`, `AGENTS.md`,
+  `engine/src/registry.ts`, `engine/src/review/`, `.claude/skills/verify-istack/` and, in
+  `engine/src/conductor/`, `dispatch.ts`, `merges.ts`, `risk.ts`, `verdict.ts`, `claude-worker.ts`,
+  `secrets.ts`, `cloud-job.ts`, `cloud-seal.ts` and `cloud-result.ts`), listed as
   `PROTECTED` in the script. Added files pass, except those in `ALWAYS` (workflows,
-  `.github/actions/`, `.gitignore`, Biome config, `.claude/settings*.json`, `.node-version`), which
-  could fake or switch off a check.
+  `.github/actions/`, `.gitignore`, Biome config, `.claude/settings*.json`, `.node-version`,
+  `REVIEW.md`), which could fake or switch off a check, and a path that differs only in case from a
+  protected one, which would take its place on a Mac's disk.
+  - The conductor's `run.ts` isn't protected, though it calls the limits: too many tickets touch it,
+    so nearly every one would need the label. A change there that skips a limit is the reviewer's to
+    catch.
   Approval is tied to a commit and worked out afresh on every run, from GitHub's own records
   only: the approved head is that of the PR's latest trigger run started before the label last
   went on, the head the user saw. Only a person's label counts (a `labeled` event whose actor is a
@@ -272,20 +278,28 @@ process calls the engine.
   tests' processes get none of GitHub's variables. It must never move into the test-change guard.
   - It takes the tests in added files, and those in changed files whose name the old file doesn't
     have. One whose body was only moved or retitled isn't new. An existing test that was edited is
-    the test-change guard's to stop.
+    the test-change guard's to stop. A test file is any `.test` or `.spec` one in TypeScript or
+    JavaScript: Playwright runs those under `e2e/`, Vitest the rest.
   - It makes copies of both commits (`copies.ts`) and lays the PR's tests and test helpers over the old
     one, so only the code under test differs. A new test must fail there. The report says how: a check
-    didn't hold, what it tests isn't there yet, the file can't load, an error, or time ran out.
+    didn't hold, what it tests isn't there yet, the file can't load, an error, or time ran out. Only the
+    new tests run, alike on every copy; an e2e test gets 15 seconds on the old one, or three times what
+    it took on the PR's own code. A file whose run breaks or never ends spoils only its own result.
   - When the PR's title says refactor, or a ticket it closes does or has `type:refactor`
     (`says-refactor.ts`, the one step with a token, before the PR's packages are installed), a new
     test must pass on the old code instead, then fail in a copy that can be broken: every answer,
     condition and step gets a switch (`breaks.ts`), and the breaks each test reaches are turned on one
     at a time (`broken-copy.ts`), up to 25. Only a check that notices counts; a crash doesn't.
-  - Skipped, focused with `.only`, without an assertion, failing on the PR's own code, or run by neither
-    Vitest nor Playwright: it proves nothing, and the check fails. A test skipped only on CI's Linux
-    counts as skipped.
+  - Skipped, focused with `.only`, without an assertion, failing on the PR's own code, sharing its full
+    name with another test in its file, or run by neither Vitest nor Playwright: it proves nothing, and
+    the check fails. A test skipped only on CI's Linux counts as skipped.
   - Results: proved (exit 0), failed (1) or inconclusive (2, red too: never a pass). Shell tests are
     inconclusive when added, since it can't judge them.
+  - APART (exit 0) is for a test the old code can't be asked about, though nothing is wrong with it. It
+    is listed by itself and never counted as proved, so the reviewer looks at it. There are two kinds: a
+    new row of a table built from a list in the code (`it.each(LOOKS)`), when the old list gave the same
+    call other rows; and, in a refactor, a test of a module or export that is new (`new-code.ts`), which
+    must still fail in the copy that can be broken.
   - Known gaps: a new file that can't load on the old code hides what its tests check (the report
     counts them), and a test written to fail there on purpose isn't caught. Both are for the reviewer.
 - Attempt ledger: `engine/src/ledger/`, see below.
