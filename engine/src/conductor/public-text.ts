@@ -11,13 +11,18 @@ const ENDS = [
   String.raw`${LOCAL}(?:[^()\n]|\([^()\n]{0,300}\)){0,2000}`,
   String.raw`<?${LOCAL}[^)\n]{0,2000}`,
 ];
-const LOCAL_LINK = new RegExp(String.raw`!?\[([^\][\n]{0,300})\]\((?:${ENDS.join("|")})\)`, "dgi");
+/** A link's words: they may go on over lines of a paragraph, and hold brackets that close. */
+const WORDS = String.raw`(?:[^\][\n]|\n(?![ \t>]*\n)|\[[^\][\n]{0,300}\]){0,300}`;
+const LOCAL_LINK = new RegExp(String.raw`!?\[(${WORDS})\]\((?:${ENDS.join("|")})\)`, "dgi");
 
 /** A fence's first line: what may come before it in a list or a quote, its marks, and the rest. */
 const FENCE = /^((?:[ \t>]|[-*+][ \t]|\d{1,9}[.)][ \t])*)(`{3,}|~{3,})(.*)$/s;
 const FENCE_END = /^([ \t>]*)(`{3,}|~{3,})\s*$/;
-/** A line that no code span of the line before can go on in. */
-const NEW_BLOCK = /^\s*(?:$|[-*+>#|]|\d{1,9}[.)]\s)/;
+const LIST_ITEM = /^\s*(?:[-*+]|\d{1,9}[.)])\s/;
+/** A line, less its quote marks, that no code span of the line before can go on in. */
+const NEW_BLOCK = /^\s*(?:$|(?:[-*+]|#{1,6}|\d{1,9}[.)])(?:\s|$))/;
+/** The line under a table's head. */
+const TABLE_RULE = /^[\s>]*[|:-][\s|:-]*$/;
 /** Where a code span may start, or a backslash that keeps a backtick from doing so. */
 const OPENS = /\\[\\`]|`+/g;
 
@@ -41,40 +46,85 @@ function hideSpans(block: string): string {
   return shown + block.slice(at);
 }
 
+/** The quote marks a line starts with. */
+const quoteOf = (line: string) => /^(?:[ \t]*>)*/.exec(line)?.[0] ?? "";
+/** How many quotes a line is in. */
+const quotes = (line: string) => quoteOf(line).split(">").length - 1;
+
 interface Fence {
   marks: string;
   /** How far in it starts. */
   indent: number;
+  quotes: number;
 }
 
 /** The fence that is open after `line`, with `open` open before it. */
 function fenceAfter(line: string, open: Fence | null): Fence | null {
   if (open) {
     const [, before = "", marks = ""] = FENCE_END.exec(line) ?? [];
-    const ends = marks.startsWith(open.marks) && before.length <= open.indent + 3;
-    return ends ? null : open;
+    const near = before.length <= open.indent + 3 && quotes(before) === open.quotes;
+    return near && marks.startsWith(open.marks) ? null : open;
   }
   const [, before = "", marks = "", after = ""] = FENCE.exec(line) ?? [];
   const isSpan = marks.startsWith("`") && after.includes("`");
-  return marks && !isSpan ? { marks, indent: before.length } : null;
+  return marks && !isSpan ? { marks, indent: before.length, quotes: quotes(before) } : null;
 }
 
-/** The text cut into fenced code, and blocks that a code span stays within; a table's are its cells. */
-function blocks(text: string): { fenced: boolean; text: string }[] {
-  const all = [{ fenced: false, text: "" }];
-  const add = (part: string, fenced: boolean, starts: boolean) => {
-    const last = all.at(-1);
-    if (last && !starts && last.fenced === fenced) last.text += part;
-    else all.push({ fenced, text: part });
-  };
+/** The lines of fences; one ends with the quote it is in. */
+function fencedLines(lines: string[]): Set<number> {
+  const fenced = new Set<number>();
   let fence: Fence | null = null;
-  for (const line of text.split(/(?<=\n)/)) {
-    const was = fence;
-    fence = fenceAfter(line, was);
-    if (was || fence) add(line, true, !was);
-    else if (/^\s*\|/.test(line))
-      for (const cell of line.split(/(?<!\\)(?=\|)/)) add(cell, false, true);
-    else add(line, false, NEW_BLOCK.test(line));
+  for (const [i, line] of lines.entries()) {
+    const open: Fence | null = fence && quotes(line) >= fence.quotes ? fence : null;
+    fence = fenceAfter(line, open);
+    if (open || fence) fenced.add(i);
+  }
+  return fenced;
+}
+
+/** The lines of code: `fenced`, and those set off by a blank line and indentation, but not in a list. */
+function codeLines(lines: string[], fenced: Set<number>): Set<number> {
+  const code = new Set(fenced);
+  let inList = false;
+  let apart = true; // from the paragraph before
+  for (const [i, line] of lines.entries()) {
+    if (apart && /^\S/.test(line)) inList = false;
+    inList ||= !fenced.has(i) && LIST_ITEM.test(line);
+    if (apart && !inList && /^(?: {4}| {0,3}\t)/.test(line)) code.add(i);
+    apart = code.has(i) || !line.trim();
+  }
+  return code;
+}
+
+/** Whether no code span of the line `above` can go on in `line`. */
+const startsBlock = (line: string, above = "") =>
+  NEW_BLOCK.test(line.slice(quoteOf(line).length)) || quotes(line) > quotes(above);
+
+/** The lines of tables: a head with a rule under it, and what follows up to another block. */
+function tableLines(lines: string[], code: Set<number>): Set<number> {
+  const table = new Set<number>();
+  for (const [i, line] of lines.entries()) {
+    const under = lines[i + 1] ?? "";
+    const isHead = line.includes("|") && under.includes("-") && TABLE_RULE.test(under);
+    const goesOn = table.has(i - 1) && !startsBlock(line);
+    if (!code.has(i) && (isHead || goesOn)) table.add(i);
+  }
+  return table;
+}
+
+/** The text cut into code, and blocks that a code span stays within; a table's are its cells. */
+function blocks(text: string): { isCode: boolean; text: string }[] {
+  const lines = text.split(/(?<=\n)/);
+  const code = codeLines(lines, fencedLines(lines));
+  const table = tableLines(lines, code);
+  const all: { isCode: boolean; text: string }[] = [];
+  for (const [i, line] of lines.entries()) {
+    const isCode = code.has(i);
+    const above = isCode || startsBlock(line, lines[i - 1]) ? undefined : all.at(-1);
+    if (table.has(i))
+      all.push(...line.split(/(?<!\\)(?=\|)/).map((cell) => ({ isCode, text: cell })));
+    else if (above && !above.isCode) above.text += line;
+    else all.push({ isCode, text: line });
   }
   return all;
 }
@@ -82,7 +132,7 @@ function blocks(text: string): { fenced: boolean; text: string }[] {
 /** The text, as long as it was, with its code hidden: nothing in code is a link. */
 const withoutCode = (text: string) =>
   blocks(text)
-    .map((one) => (one.fenced ? hidden(one.text) : hideSpans(one.text)))
+    .map((one) => (one.isCode ? hidden(one.text) : hideSpans(one.text)))
     .join("");
 
 /** The text with the words of each link to this machine in place of the link. */

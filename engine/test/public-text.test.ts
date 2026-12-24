@@ -1,12 +1,10 @@
 // A PR's title and body as the public may read them: nothing in them leads to this machine or names
 // the user's home folder, and what they quote as code stays what it was.
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
+import { homeIs } from "../../test-support/home.ts";
 import { publicText } from "../src/conductor/public-text.ts";
 
-vi.mock("node:os", async (original) => ({
-  ...(await original<typeof import("node:os")>()),
-  homedir: vi.fn(() => "/Users/Jo Smith"),
-}));
+beforeEach(() => homeIs("/Users/Jo Smith"));
 
 const CLONE = "/Users/Jo Smith/.istack/work/o/r/issue-7-1";
 const FENCED = `Before and after:
@@ -16,6 +14,8 @@ const FENCED = `Before and after:
 +[App](http://127.0.0.1:4000/)
 \`\`\`
 `;
+
+const TABLE = "| a | b | c |\n|---|---|---|\n";
 
 describe("a PR's text", () => {
   it.each([
@@ -45,6 +45,10 @@ describe("a PR's text", () => {
     ["[shot](/tmp/a(1.png) done", "shot done"],
     ["[![shot](/tmp/a.png)](/tmp/a.png) done", "shot done"],
     ["[`a[i]`](/tmp/a.ts) done", "`a[i]` done"],
+    ["see [the decision\nlog](/private/tmp/x/y.tsv) there", "see the decision\nlog there"],
+    ["> see [the\n> log](/tmp/x) there", "> see the\n> log there"],
+    ["[a [b] c](/tmp/x) done", "a [b] c done"],
+    ["[one](https://a.test/) [two](/tmp/x) done", "[one](https://a.test/) two done"],
   ])("%s loses the whole link", (text, wanted) => {
     expect(publicText(text, CLONE)).toBe(wanted);
   });
@@ -56,6 +60,11 @@ describe("a PR's text", () => {
     ["a fence left open", "```\n[a](/tmp/x)\n"],
     ["code in a line", "It was `[a](/tmp/x)` and ``b` [a](/tmp/x)``."],
     ["code over two lines", "It was `so\n[a](/tmp/x)` then."],
+    ["code that goes on with a flag", "Ran `foo\n--bar [a](/tmp/x)` then."],
+    ["code that goes on with a pipe", "Ran `foo\n| wc | [a](/tmp/x)` then."],
+    ["code that goes on in a quote", "> Ran `foo\n> [a](/tmp/x)` then."],
+    ["code set off", "So:\n\n    [App](http://localhost:3000/)\n\n\t[a](/tmp/x)\n\nend"],
+    ["a fence with a quoted one in it", "```md\n> ```\n[a](/tmp/x)\n```\n"],
     ["code in a table", "| was | is |\n|---|---|\n| `rows[i](/tmp/x)` | `rows[j](/tmp/x)` |\n"],
   ])("keeps what it quotes in %s", (_, text) => {
     expect(publicText(text, CLONE)).toBe(text);
@@ -72,17 +81,35 @@ describe("a PR's text", () => {
     ["after an escaped backtick", "\\` [a](/tmp/x) `b`", "\\` a `b`"],
     ["between backticks of two paragraphs", "a `\n\n[a](/tmp/x) ` b", "a `\n\na ` b"],
     ["between backticks of two items", "- a `\n- [a](/tmp/x) ` b", "- a `\n- a ` b"],
-    ["between backticks of two cells", "| ` | [a](/tmp/x) | ` |", "| ` | a | ` |"],
+    [
+      "between backticks of two cells",
+      `${TABLE}| \` | [a](/tmp/x) | \` |`,
+      `${TABLE}| \` | a | \` |`,
+    ],
+    [
+      "after code that goes on with a flag",
+      "`a\n--b` then `c` [a](/tmp/x) `d`",
+      "`a\n--b` then `c` a `d`",
+    ],
+    ["after a quote that leaves a fence open", "> ```\n> x\n\n[a](/tmp/x)", "> ```\n> x\n\na"],
+    ["further in, in a list", "- one\n\n    [a](/tmp/x)\n", "- one\n\n    a\n"],
+    ["further in, in a paragraph", "one\n    [a](/tmp/x)\n", "one\n    a\n"],
+    [
+      "after a list",
+      "- one\n\ntwo\n\n    [b](/tmp/x)\n\n[a](/tmp/x)",
+      "- one\n\ntwo\n\n    [b](/tmp/x)\n\na",
+    ],
   ])("still loses a link %s", (_, text, wanted) => {
     expect(publicText(text, CLONE)).toBe(wanted);
   });
 
-  it.each(["[a](/tmp/", "`` ` ", "[", "[a](/tmp/x(", "``` "])(
+  it.each(["[a](/tmp/", "`` ` ", "[", "[a](/tmp/x(", "``` ", "[[a]", "[a\n", "> ", "| "])(
     "is made public quickly when it is made to be slow: %j",
     (piece) => {
       const start = performance.now();
-      publicText(piece.repeat(65_536 / piece.length), CLONE);
+      const made = publicText(`${piece.repeat(65_536 / piece.length)}\n\n[last](/tmp/x)`, CLONE);
       expect(performance.now() - start).toBeLessThan(1_000);
+      expect(made.endsWith("\n\nlast")).toBe(true);
     },
   );
 });

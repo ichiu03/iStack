@@ -1198,7 +1198,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
   3. Checks: the title and body hold no secret (`findSecret`), and are made public (`publicText`: files
      of the clone as in the repo and `~` for the home folder, also percent-encoded or escaped for a
      shell; the words alone of an inline markdown link to a file on this machine or a local server,
-     outside code, which is quoted as it is). It leaves other paths, like `/private/tmp`, a bare local
+     outside code, which is quoted as it is: fences, code spans, and lines set off by a blank line and
+     indentation, but not those in a list). It leaves other paths, like `/private/tmp`, a bare local
      address, reference links and HTML; then `checkIncoming`: at least
      one commit past the base, the tip descending from it, no merge (a second parent could bring
      a whole other history), at most 100 commits and 20 MB of new objects (`rev-list

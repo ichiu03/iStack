@@ -172,7 +172,7 @@ export interface TicketView {
 
 export interface DecisionsView {
   title: string;
-  /** What stands in for them until they are read. */
+  /** What stands in for them until they are read, or when no run has left any. */
   waiting: string | null;
   error: string | null;
   /** The last run's first. `note`: why it has no log, or what is missing from it. */

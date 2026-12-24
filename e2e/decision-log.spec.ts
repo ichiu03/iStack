@@ -81,14 +81,27 @@ for (const look of LOOKS) {
     await expect(s.panel("decisions").getByText("The run left none.")).toBeInViewport();
     await s.page.keyboard.press("Escape");
     await expect(button).toBeFocused();
-
-    // Closed on GitHub with its log open: another ticket takes its place, and its own log with it.
-    await button.click();
-    await expect(rows).toHaveCount(12);
-    await s.issues(...TICKETS.slice(1));
-    await s.engine(ROUTES.conductorSync);
-    const title = s.panel("decisions").getByText(/^#2[23] decision log$/);
-    await expect(title).toBeVisible({ timeout: 20_000 });
-    await expect(rows).toHaveCount(0);
   });
 }
+
+test("a ticket closed on GitHub with its log open gives way to the next one's log", async ({
+  open,
+}) => {
+  test.setTimeout(120_000);
+  const s = await open({ look: "midnight", issues: TICKETS, reviews: false });
+  await s.w.plan({ 21: ["denied"] });
+  await s.select(21);
+  await leave(s);
+  await fail(s, "Failed once"); // so it waits for a yes again, and leaves once its issue closes
+  await s.by(IDS.openDecisions).click();
+  const panel = s.panel("decisions");
+  await expect(panel.locator(s.by(IDS.decision))).toHaveCount(12);
+  await s.issues(...TICKETS.slice(1));
+  // As the window checks GitHub by itself, every two minutes.
+  for (const step of [ROUTES.conductorSync, ROUTES.conductorRoute]) await s.engine(step);
+  await expect(panel.getByRole("heading", { level: 2 })).toHaveText(/^#2[23] decision log$/, {
+    timeout: 20_000,
+  });
+  await expect(panel).toContainText("No run has left a decision log yet.");
+  await expect(panel.locator(s.by(IDS.decision))).toHaveCount(0);
+});

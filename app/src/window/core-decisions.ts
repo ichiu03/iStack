@@ -67,8 +67,9 @@ export function decisionsView(state: State, ticket: BoardTicket | null): Decisio
   const { runs, error } = state.decisions.of === of ? state.decisions : NOT_READ;
   const title = ticket ? `#${ticket.number} decision log` : "Decision log";
   const waiting = runs || error || !ticket ? null : "Loading…";
+  const none = runs?.length === 0 ? "No run has left a decision log yet." : null;
   return {
-    ...{ title, waiting, error },
+    ...{ title, waiting: waiting ?? none, error },
     runs: (runs ?? []).map(({ attempt, note, rows }) => ({
       ...{ id: String(attempt), label: `Run ${attempt}` },
       note: rows.length ? note : `No decision log. ${note ?? ""}`.trim(),
