@@ -1,10 +1,19 @@
 // The brief of a run that only plans a high-risk ticket, for the user to okay or to say what to change.
 // See docs/architecture.md, "High risk: a plan first".
 import { PLAN_PARTS } from "./agent-words.ts";
-import { alreadyLeft, type BriefInput, findings, quoted, quotedPlan } from "./brief.ts";
+import {
+  alreadyLeft,
+  type BriefInput,
+  findings,
+  quoted,
+  quotedPlan,
+  wasUndone,
+  whatFailed,
+} from "./brief.ts";
 import { type News, placeOf, since, theTicket, went } from "./brief-again.ts";
 import { planFile, saidFiles } from "./claude-worker.ts";
 import { SAVED_TAG } from "./isolation.ts";
+import type { Undone } from "./undo-words.ts";
 import type { PlanAgain, ReviewFix } from "./worker.ts";
 
 /** The plan the user had, with what they want changed, or that the ticket is another one now. */
@@ -24,15 +33,30 @@ The ticket has pull request #${fix.pr}, and you are at its commit. Plan how to f
 ${quoted(findings(fix), 60_000)}
 `;
 
+/** What the plan is to do again, once the ticket's merge broke the default branch and was undone. */
+const redo = (undone: Undone): string => `
+## What broke
+${wasUndone(undone)} Plan how to do the ticket again in a way that keeps the default branch
+passing. \`git show -m --first-parent ${undone.commit}\` shows the work as it was merged.
+
+${whatFailed(undone)}
+`;
+
+/** What the plan starts from, besides the ticket. */
+function startsFrom({ fix, undone }: BriefInput, before?: PlanAgain): string {
+  const parts = [before && lastPlan(before), undone && redo(undone)];
+  return [...parts, fix && "review" in fix && openPr(fix)].filter(Boolean).join("");
+}
+
 /** The brief of a run that only plans; with `news` it goes on with an earlier conversation. */
 export function planBrief(input: BriefInput, before?: PlanAgain, news?: News): string {
-  const { attempt, hardMultiplier: hard, agents, fix, saved, packages } = input;
+  const { attempt, hardMultiplier: hard, agents, saved, packages } = input;
   const { number, repo, branch, minutes, usd_budget: usd } = attempt;
   return `# Ticket #${number} of ${repo}: plan it, and build nothing
 
 This ticket is high risk, so the user reads your plan before anything is built. You run headless: nobody
 answers questions. Once they okay the plan, you go on and build it in another run.
-${news ? `\n## What happened since\n${went(news.resume)}\n\n${since(news)}\n` : ""}${before ? lastPlan(before) : ""}${fix && "review" in fix ? openPr(fix) : ""}
+${news ? `\n## What happened since\n${went(news.resume)}\n\n${since(news)}\n` : ""}${startsFrom(input, before)}
 ## What to do
 1. Read the ticket and the code it touches until you know what will change and what depends on it.
 2. With the Write tool, write the plan in \`${planFile(attempt.log)}\`, under these three headings,
