@@ -423,7 +423,7 @@ change 4.2; those stay as built until their replacement is in.
 - Proof: tests with several runs at once on the Mac and in the cloud, a restart while paused, and midnight passing.
 - Risk: high, it removes limits. Waits for: 10.1, 10.12 (goes quiet has to see helpers) and the open pieces. Reviewer: yes. Lock: yes.
 
-**10.3 Bigger tickets, with the proof you want**
+**10.3 Bigger tickets, with the proof you want** (in, #159)
 - Passes when: (a) Alfred files one ticket for each result that could ship by itself, and never splits it into steps; (b) a ticket holds the goal, checks that pass or fail, the proof you want, what you know and real limits, plus risk and "waits for", and nothing on how to build it; (c) he asks what proof you want; (d) old tickets, with size and complexity, still open and run.
 - Proof: tests from filing to brief to check on an old and a new ticket, and sample requests run for real.
 - Risk: medium, several parts read this format. Waits for: nothing. Reviewer: yes. Lock: yes.
@@ -721,3 +721,7 @@ change 4.2; those stay as built until their replacement is in.
 - 2026-12-24: The newest pstack (#163) was checked and goes back: a version could be used though its reader never saw one of its lines, one
   fetch that was cut off ended all updates, and the limits missed names in another case. Decided: allow a list of files instead of forbidding
   names, and the catch-up says when a clean version came in, with one button to go back.
+- 2026-12-24: Bigger tickets are in (10.3, #159): 55 of 75. GitHub called its branch clashing although git merged it cleanly: with two merge bases
+  GitHub takes one, so a branch that was joined in both directions needs one more join. The check against the newest code (#153) had its
+  last fresh check: the design held, ten small points. Decided there: a pass stands only when `main` has nothing at all that the change
+  lacks, so an empty commit costs one more check.
