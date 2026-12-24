@@ -24,6 +24,7 @@ import {
   type Answer,
   type AnswerTerms,
   answerSchema,
+  checkProblem,
   type Drafted,
   logProblem,
   place,
@@ -243,7 +244,9 @@ export class Alfred {
       const at = this.#now().toISOString();
       store.endAlfredRuns(left.id, at);
       const how = left.work ? failed(current, STOPPED) : {};
-      store.putAlfredRequest({ ...current, ...how, ...ENDED, dir: null }, at);
+      const now = { ...current, ...how, ...ENDED, dir: null };
+      store.putAlfredRequest(now, at);
+      if (left.work) keepMistakes(store, now, now.error === MAYBE_FILED);
     });
   }
 
@@ -286,6 +289,19 @@ export class Alfred {
       this.#sentBack(store, number);
       return this.#fresh(current, number);
     });
+  }
+
+  /** Holds a ticket that iStack drafted itself, for the user to file or to have him change. */
+  async draft(one: Draft): Promise<AlfredState> {
+    await this.start();
+    this.#transact((store, current) => {
+      const at = this.#now().toISOString();
+      const text = "I drafted a ticket for your pick. File it, or tell me what to change.";
+      const messages = [{ from: "alfred" as const, text, at }];
+      const drafted = { phase: "drafted" as const, messages, drafts: [one], drafted: 1 };
+      store.putAlfredRequest({ ...this.#fresh(current, null), ...drafted }, at);
+    });
+    return this.state();
   }
 
   /** Refuses a ticket that isn't waiting for the user's change. */
@@ -471,7 +487,7 @@ export class Alfred {
       work,
       (request) => ({ ...ENDED, ...how(request) }),
       (store, now, at) => {
-        keepMistakes(store, now);
+        keepMistakes(store, now, now.error === MAYBE_FILED);
         const next = now.phase === "filed" ? nextOffer(store, now, at) : null;
         if (next) store.putAlfredRequest(next, at);
       },
@@ -767,9 +783,10 @@ export class Alfred {
     run: FilingRun,
   ): Promise<string | null> {
     const made = this.#drafted(request, answer, past);
-    const [log] = made.log ? made.drafts : [];
+    const [first] = made.drafts;
     if (made.drafts.length === 0) return null; // the user dropped what there was
-    return (log && logProblem(log)) ?? dryRun({ ...request, ...made }, folders, run);
+    const wrong = first && (made.log ? logProblem(first) : request.fills && checkProblem(first));
+    return wrong ?? dryRun({ ...request, ...made }, folders, run);
   }
 
   /** Asks Alfred once. */
@@ -968,12 +985,12 @@ function aloneIn({ log, revises, drafts }: AlfredRequest): AnswerTerms["alone"] 
 /** What he says of the drafts, and how many mistakes that waited came into the log's ticket with them. */
 function saidOf(
   words: string,
-  { log }: AlfredRequest,
+  { log, adds }: AlfredRequest,
   made: Pick<AlfredRequest, "drafts" | "mistakes">,
 ) {
   const { drafts, mistakes = [] } = made;
   const count = drafts.length === 1 ? "one ticket" : `${drafts.length} tickets`;
-  const waited = log ? 0 : mistakes.filter(({ id }) => id).length;
+  const waited = log || adds ? 0 : mistakes.filter(({ id }) => id).length;
   const also = waited ? ` Also in it, from before: ${waited}.` : "";
   return `${words || `I drafted ${count}.`}${also}`;
 }

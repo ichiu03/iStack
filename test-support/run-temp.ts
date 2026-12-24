@@ -20,7 +20,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 /** Short: a Mac's temp folder is 48 characters, and a socket's whole path may have 103. */
 const PREFIX = "it-";
@@ -35,6 +35,8 @@ const TOOL_CACHES = ["node-compile-cache", `playwright-transform-cache-${process
 const DELETE_MS = 10_000;
 
 interface Maker {
+  /** The folder it is about: a copy of one says nothing of the folder it lies in. */
+  name: string;
   pid: number;
   /** When it started (`startOf`), "" when nobody could say. */
   started: string;
@@ -76,21 +78,25 @@ function isGone({ pid, started, place }: Maker): boolean {
   return now !== "" && started !== "" && now !== started;
 }
 
+const ownName = (dir: string) => basename(dir).replace(/-gone$/, "");
+
 /** Who made this folder; null for anything that isn't a run's. */
 function makerOf(dir: string): Maker | null {
   try {
     const file = join(dir, MAKER);
     if (!lstatSync(dir).isDirectory() || !lstatSync(file).isFile()) return null;
-    const { pid, started, place } = JSON.parse(readFileSync(file, "utf8"));
+    const { name, pid, started, place } = JSON.parse(readFileSync(file, "utf8"));
     const known = Number.isInteger(pid) && pid > 0 && typeof started === "string";
-    return known ? { pid, started, place } : null;
+    return known && name === ownName(dir) ? { name, pid, started, place } : null;
   } catch {
     return null;
   }
 }
 
+/** What is in a folder; nothing for a link to one, which may lead out of here. */
 const entries = (dir: string): Dirent[] => {
   try {
+    if (!lstatSync(dir).isDirectory()) return [];
     return readdirSync(dir, { withFileTypes: true });
   } catch {
     return [];
@@ -135,16 +141,25 @@ function clear(dir: string): void {
 
 const emptied = (dir: string) => rest(dir).map(removed).every(Boolean) && removed(dir);
 
+/** The names a run's folder `dir` has or may come back under, once it has the one it is deleted by. */
+function renamed(dir: string): string[] {
+  const old = dir.replace(/-gone$/, "");
+  const gone = `${old}-gone`;
+  const other = dir === old ? gone : old;
+  // The other name may be someone else's, though no run gives it: then it stays as it is.
+  if (lstatSync(other, { throwIfNoEntry: false }) && !makerOf(other)) return [dir];
+  try {
+    if (dir === old) renameSync(old, gone);
+  } catch {} // another run is deleting it, or it can't be renamed: both names are looked at
+  return [gone, old];
+}
+
 /**
  * Deletes a run's folder, under another name first, so that a program still running can't find its
  * way back in by the old one. Whatever comes back is deleted too, for as long as `DELETE_MS`.
  */
 export function deleteRun(dir: string): void {
-  const old = dir.replace(/-gone$/, "");
-  const both = [`${old}-gone`, old];
-  try {
-    if (dir === old) renameSync(old, `${old}-gone`);
-  } catch {} // another run is deleting it, or it can't be renamed: both names are looked at
+  const both = renamed(dir);
   for (const one of both) clear(one);
   const end = Date.now() + DELETE_MS;
   for (;;) {
@@ -170,8 +185,9 @@ function deleteLeft(temp: string): void {
 export default function setup(): () => void {
   const temp = tmpdir(); // as it is spelled: a Mac's goes through a link, which tests look at
   deleteLeft(temp);
-  const maker: Maker = { pid: process.pid, started: startOf(process.pid), place: here() };
   const dir = mkdtempSync(join(temp, PREFIX));
+  const [pid, name] = [process.pid, basename(dir)];
+  const maker: Maker = { name, pid, started: startOf(pid), place: here() };
   writeFileSync(join(dir, MAKER), JSON.stringify(maker));
   // On exit, as Vitest ends its workers only after the teardown. One that ends without a teardown was
   // cut short (Ctrl-C): its tests still run, so its folder is left for a later run, as a killed one's.

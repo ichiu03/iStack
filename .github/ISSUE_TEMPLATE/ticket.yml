@@ -19,7 +19,7 @@ body:
     id: why
     attributes:
       label: Why
-      description: What it is for, with links the agent needs. When there are any, also what is out of scope, what you decided and what is a guess.
+      description: What it is for, with links the agent needs. When there are any, also what your own words for things mean, what is out of scope, what you decided and what is a guess.
     validations:
       required: true
   - type: textarea

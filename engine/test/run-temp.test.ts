@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSyn
 import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const REPO = resolve(import.meta.dirname, "../..");
@@ -33,6 +34,15 @@ afterEach(async () => {
 /** What the small runs' tests noted in this file, a line each. */
 const notes = (name: string) =>
   existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8").split("\n").slice(0, -1) : [];
+/** What says that a folder's maker has ended: this process's id, with the start of one that had it before. */
+const GONE = {
+  pid: process.pid,
+  started: "long ago",
+  place: process.platform === "linux" ? readlinkSync("/proc/self/ns/pid") : process.platform,
+};
+/** Says of a folder in the temp folder who made it. */
+const mark = (name: string, maker: object) =>
+  writeFile(join(temp, name, "istack-test-run.json"), JSON.stringify(maker));
 /** What is in the temp folder but the shared cache. */
 const left = () => readdirSync(temp).filter((name) => name !== CACHE);
 
@@ -68,7 +78,7 @@ async function run(name: string, code: string) {
   let said = "";
   for (const out of [child.stdout, child.stderr]) out?.on("data", (text) => (said += text));
   const [exit] = await once(child, "close");
-  return { exit, said };
+  return { exit, said: stripVTControlCharacters(said) }; // GitHub has it write in color
 }
 
 /** A test that waits until this file is there. */
@@ -201,20 +211,38 @@ it("links out", () => {
 
   it("is deleted later when its maker's process id is another program's now, if that is sure", async () => {
     // This process's id, with the start of one that had it before; and one from another container.
-    const made = { pid: process.pid, started: "long ago", place: "" };
-    const place =
-      process.platform === "linux" ? readlinkSync("/proc/self/ns/pid") : process.platform;
     const folders = {
-      "it-gone11": { ...made, place },
-      "it-apart1": made,
-      "it-nobody": { ...made, place, started: "" },
+      "it-gone11": GONE,
+      "it-apart1": { ...GONE, place: "" },
+      "it-nobody": { ...GONE, started: "" },
     };
     for (const [name, maker] of Object.entries(folders)) {
       await mkdir(join(temp, name));
-      await writeFile(join(temp, name, "istack-test-run.json"), JSON.stringify(maker));
+      await mark(name, { ...maker, name });
     }
     const { exit, said } = await run("next", `it("passes", () => {});`);
     expect(exit, said).toBe(0);
     expect(left().sort()).toEqual(["it-apart1", "it-nobody"]);
+  });
+
+  it("is all that is deleted: no folder of someone else's beside it, linked or copied from it", async () => {
+    const theirs = join(dir, "theirs");
+    await mkdir(theirs);
+    await writeFile(join(theirs, "keep"), "");
+    const dead = (name: string) => ({ ...GONE, name });
+    for (const name of ["it-linked", "it-copied", "it-plain1", "it-plain1-gone", "it-back11-gone"])
+      await mkdir(join(temp, name));
+    await symlink(theirs, join(temp, "it-linked-gone"));
+    await symlink(theirs, join(temp, "it-back11"));
+    await writeFile(join(temp, "it-plain1-gone/keep"), "");
+    await mark("it-linked", dead("it-linked"));
+    await mark("it-back11-gone", dead("it-back11"));
+    await mark("it-plain1", dead("it-plain1"));
+    await mark("it-copied", dead("it-other1")); // cp -R of a run's folder
+    const { exit, said } = await run("next", `it("passes", () => {});`);
+    expect(exit, said).toBe(0);
+    expect(readdirSync(theirs)).toEqual(["keep"]);
+    expect(readdirSync(join(temp, "it-plain1-gone"))).toEqual(["keep"]);
+    expect(left().sort()).toEqual(["it-back11", "it-copied", "it-linked-gone", "it-plain1-gone"]);
   });
 });
