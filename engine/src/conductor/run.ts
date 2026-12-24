@@ -12,6 +12,8 @@ import { type AttemptRow, appendLine, SCHEMA_VERSION } from "../ledger/ledger.ts
 import type { PriceTable } from "../ledger/prices.ts";
 import { type RunLimits, readRunLimits } from "../registry.ts";
 import { claudeCode, command } from "./claude-adapter.ts";
+import { takeDecisions } from "./decision-log.ts";
+import type { KeptLog } from "./decision-rows.ts";
 import type { Owner } from "./dispatch.ts";
 import { type Draft, MOST_DRAFTS, problemText, readDrafts } from "./handed-in.ts";
 import { type IsolationPlaces, mirrorOf, savedRef } from "./isolation.ts";
@@ -437,6 +439,7 @@ export class Runner {
     await work?.settle();
     const outcome = exit.unstarted || !work ? { denied: [] } : work.outcome();
     await this.#said(live);
+    const decisions = await this.#decisions(live, exit);
     const pr = await this.#pr(live, exit, outcome);
     const verdict = judge(live, exit, outcome, pr);
     const saved = verdict.outcome === "pr" ? null : await this.#save(live);
@@ -447,6 +450,7 @@ export class Runner {
     const claimed = this.#withStore((store) =>
       store.transaction(() => {
         if (!store.endAttempt(keyOf(attempt), end)) return false;
+        if (decisions) store.keepDecisions(keyOf(attempt), decisions);
         store.keepSpotted(attempt, live.drafts);
         if (saved) store.keepSaved(attempt, saved);
         return true;
@@ -476,6 +480,14 @@ export class Runner {
       const most = listed.length > MOST_DRAFTS ? `, of which ${MOST_DRAFTS} are kept` : "";
       this.#write(live, `it listed ${problems(listed.length)}${most}`);
     }
+  }
+
+  /** The decision log it left, however it ended, or why there is none; null when it never started. */
+  async #decisions(live: Live, exit: Exit): Promise<KeptLog | null> {
+    if (exit.unstarted || !live.work) return null;
+    const kept = await takeDecisions(live.attempt);
+    if (kept.log === null) this.#write(live, `no decision log: ${kept.note}`);
+    return kept;
   }
 
   /** Has its adapter save the work of a run that handed in no PR, before its clone goes. */

@@ -16,6 +16,7 @@ import {
   type View,
 } from "../window/view.ts";
 import { changing, field, filedNews, withTickets } from "./alfred-parts.ts";
+import { decisionBody } from "./decision-parts.ts";
 import { art, button, choices, icon, part } from "./kitchen-parts.ts";
 import { nameForm } from "./name-form.ts";
 import { makeReport, openReport, reportBody } from "./report-parts.ts";
@@ -87,6 +88,10 @@ export function drawPanel(view: View, act: Act): Child {
   if (panel === "report") {
     const body = h("div", { class: "k-report" }, reportBody(view.report, act, "k-soft"));
     return frame(panel, "What you missed", body, act, makeReport(view.report, act, "k-soft"));
+  }
+  if (panel === "decisions" && view.decisions) {
+    const body = h("div", { class: "k-report" }, decisionBody(view.decisions));
+    return frame(panel, view.decisions.title, body, act);
   }
   if (panel === "log") return frame(panel, log?.title ?? "Log", drawLog(log), act);
   return null;

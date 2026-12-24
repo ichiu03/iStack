@@ -16,7 +16,7 @@ export interface Draft {
 export const MOST_DRAFTS = 50;
 
 /** `text` with `~` for the home folder, whose name can hold a space, where noPaths ends a path. */
-function noHome(text: string): string {
+export function noHome(text: string): string {
   const home = homedir();
   if (home.length < 2) return text;
   const here = new RegExp(`${home.replace(/[^\w/]/g, "\\$&")}(?![\\w-])`, "g");

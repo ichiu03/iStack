@@ -10,6 +10,7 @@ import {
   type View,
   type WhyView,
 } from "../window/view.ts";
+import { decisionLine } from "./decision-parts.ts";
 import { button, choices, icon, part } from "./kitchen-parts.ts";
 
 export function drawTicket({ ticket, status }: View, act: Act): VNode {
@@ -81,6 +82,7 @@ function drawBody(ticket: TicketView, act: Act): Child[] {
     reasoning !== null && part("Reasoning", h("p", { "data-testid": IDS.reasoning }, reasoning)),
     done.length > 0 && part("Definition of done", h("ul", { class: "k-done" }, done.map(drawDone))),
     text !== null && h("p", { "data-testid": IDS.text, class: "k-text" }, text),
+    decisionLine(ticket, act, "k-soft"),
     drawLatest(ticket, act),
     drawModel(ticket, act),
   ];

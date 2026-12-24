@@ -6,6 +6,7 @@ import type { IstackBridge } from "../bridge.ts";
 import { looks } from "../looks/index.ts";
 import { alfredPart } from "./alfred.ts";
 import { active, cancellable } from "./alfred-view.ts";
+import { decisionsPart } from "./core-decisions.ts";
 import {
   byTestId,
   fitBar,
@@ -90,6 +91,9 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   });
 
   const report = reportPart({ state, bridge, changed: () => draw() });
+  const readDecisions = decisionsPart({
+    ...{ state, bridge, ticket: () => selectedTicket(state), changed: () => draw() },
+  });
 
   function draw(): void {
     document.documentElement.dataset.look = state.look;
@@ -462,6 +466,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     const read = ticket && state.proofs.get(proofKey(ticket) ?? "");
     readProof(!!read && Date.now() - read.at > PROOF_MS);
     readLog();
+    readDecisions();
   }
 
   /** The user picks a ticket: a chat with nothing left to do in it makes way, so A and S work. */
@@ -477,7 +482,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
 
   const OPENED: Record<Panel, () => unknown> = {
     ...{ alfred: () => {}, settings: readAutoMerge, results: readResults, log: readLog },
-    report: report.opened,
+    ...{ report: report.opened, decisions: readDecisions },
   };
 
   /**
@@ -644,6 +649,10 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     openLog: () => {
       pin();
       showPanel("log");
+    },
+    openDecisions: () => {
+      pin();
+      showPanel("decisions");
     },
     openIssue: () => {
       const ticket = selectedTicket(state);

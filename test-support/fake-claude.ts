@@ -3,7 +3,14 @@
 // comes from the plan file in FAKE_CLAUDE_PLAN: for each issue number, one behaviour per attempt
 // (`Behaviour`), "pr" when none is given.
 import { execFileSync, spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { ATTACKS } from "./fake-attacks.ts";
 
@@ -126,10 +133,9 @@ function askForPr(commit = true, ends: boolean | "error" = true) {
   }
   const box = flag("--add-dir");
   writeFileSync(join(box, "pr-title.txt"), `Fix issue ${issue}\n`);
-  writeFileSync(
-    join(box, "pr-body.md"),
-    `## What and why\nThe fake's change for issue ${issue}.\n`,
-  );
+  const body = join(box, "pr-body.md");
+  const said = `## What and why\nThe fake's change for issue ${issue}.\n`;
+  if (!existsSync(body)) writeFileSync(body, said);
   if (ends !== false) result(ends === "error");
 }
 
@@ -147,6 +153,10 @@ function attack(name: string): void {
   if (!run) throw new Error(`no such behaviour: ${name}`);
   run({ cwd, box, evil: env.FAKE_CLAUDE_EVIL ?? "", branch, issue, git });
 }
+
+// Files a test has it leave in its outbox, whatever it does next: a decision log, or a PR's own body.
+const leaves = `${env.FAKE_CLAUDE_PLAN}.outbox`;
+if (existsSync(leaves)) cpSync(leaves, flag("--add-dir"), { recursive: true });
 
 if (behaviour === "pr") {
   askForPr();

@@ -3,6 +3,7 @@ import { type Child, h, type VNode } from "../window/h.ts";
 import {
   type Act,
   type AlfredView,
+  type DecisionsView,
   type DraftView,
   type Figure,
   IDS,
@@ -13,6 +14,7 @@ import {
   type View,
 } from "../window/view.ts";
 import { withTickets } from "./alfred-parts.ts";
+import { decisionBody } from "./decision-parts.ts";
 import { icon } from "./midnight-art.ts";
 import { button, closer, dialog, part, segments } from "./midnight-parts.ts";
 import { nameForm } from "./name-form.ts";
@@ -80,6 +82,20 @@ const log = ({ title, text }: { title: string; text: string }, act: Act): VNode 
       { class: "log-box", tabindex: "0", role: "region", "aria-label": "Log text" },
       h("pre", { "data-testid": IDS.logText }, text),
     ),
+  );
+
+const decisions = (view: DecisionsView, act: Act): VNode =>
+  dialog(
+    "decisions",
+    view.title,
+    "page",
+    h(
+      "div",
+      { class: "page-top" },
+      h("h2", { class: "page-title" }, view.title),
+      closer("decisions", "Close the decision log", act),
+    ),
+    decisionBody(view),
   );
 
 const report = (view: ReportPanelView, act: Act): VNode =>
@@ -306,11 +322,12 @@ const alfred = (view: AlfredView, act: Act): VNode => {
 
 /** The panel that lies on the dial, in the ticket's place. */
 export const page = (
-  { panel, results: figures, log: text, report: missed }: View,
+  { panel, results: figures, log: text, report: missed, decisions: made }: View,
   act: Act,
 ): Child => {
   if (panel === "report") return report(missed, act);
   if (panel === "results") return results(figures, act);
+  if (panel === "decisions" && made) return decisions(made, act);
   return panel === "log" && text !== null && log(text, act);
 };
 

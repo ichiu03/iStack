@@ -5,6 +5,7 @@ import { type Child, h, type VNode } from "../window/h.ts";
 import {
   type Act,
   type AlfredView,
+  type DecisionsView,
   type DraftView,
   type Figure,
   IDS,
@@ -18,6 +19,7 @@ import {
 } from "../window/view.ts";
 import { changing, field, filedNews, withTickets } from "./alfred-parts.ts";
 import { alfredFace, box, icon } from "./arcade-art.ts";
+import { decisionBody } from "./decision-parts.ts";
 import { nameForm } from "./name-form.ts";
 import { makeReport, openReport, reportBody } from "./report-parts.ts";
 
@@ -69,6 +71,8 @@ export function panel(view: View, act: Act): VNode | null {
       return results(view.results, view.ticket?.number, act);
     case "log":
       return log(view.log, act);
+    case "decisions":
+      return view.decisions ? decisions(view.decisions, act) : null;
     case "report":
       return report(view.report, act);
     case "settings":
@@ -162,6 +166,14 @@ const log = (view: View["log"], act: Act): VNode =>
       { class: "arc-screen", tabindex: "0", role: "group", "aria-label": "Log text" },
       h("pre", { "data-testid": IDS.logText }, view?.text ?? "Loading the log…"),
     ),
+  );
+
+const decisions = (view: DecisionsView, act: Act): VNode =>
+  dialog(
+    "decisions",
+    view.title,
+    panelHead(view.title, closeButton(act, "Close the decision log")),
+    h("div", { class: "arc-report" }, decisionBody(view)),
   );
 
 const report = (view: View["report"], act: Act): VNode =>

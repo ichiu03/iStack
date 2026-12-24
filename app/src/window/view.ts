@@ -26,6 +26,8 @@ export type Intent =
   | { do: "assign"; choice: string }
   | { do: "ticketEffort"; effort: Effort }
   | { do: "openLog" }
+  /** Opens the decision logs of the selected ticket's runs. */
+  | { do: "openDecisions" }
   /** Opens the selected ticket's issue on GitHub. */
   | { do: "openIssue" }
   /** Opens the repository's page on GitHub. */
@@ -65,7 +67,7 @@ export type Intent =
 /** What the core does for each intent. */
 export type Handlers = { [K in Intent["do"]]?: (intent: Extract<Intent, { do: K }>) => unknown };
 
-export type Panel = "alfred" | "results" | "settings" | "log" | "report";
+export type Panel = "alfred" | "results" | "settings" | "log" | "decisions" | "report";
 
 export type TicketAction =
   | "approve"
@@ -98,6 +100,8 @@ export interface View {
   report: ReportPanelView;
   /** The selected ticket's full log, while the log panel is open. */
   log: { title: string; text: string } | null;
+  /** The decision logs of its runs, while their panel is open. */
+  decisions?: DecisionsView | null;
 }
 
 export interface Group {
@@ -154,12 +158,33 @@ export interface TicketView {
   spent?: string | null;
   /** Its last run is over but has a log to read: `openLog` stands beside `because`. */
   hasLog?: boolean;
+  /** Once a run has ended: the button for its decision log (`openDecisions`), or that there is none. */
+  decisions?: { kept: boolean; text: string } | null;
   /** Its buttons in order, the main one first; empty while there is nothing to press. */
   actions: ActionButton[];
   /** What just happened ("Approved. Starts in 6 seconds."), shown beside its Undo action. */
   note: string | null;
   /** A write is on its way: buttons are disabled. */
   busy: boolean;
+}
+
+export interface DecisionsView {
+  title: string;
+  /** What stands in for them until they are read. */
+  waiting: string | null;
+  error: string | null;
+  /** The last run's first. `note`: why it has no log, or what is missing from it. */
+  runs: { id: string; label: string; note: string | null; rows: DecisionView[] }[];
+}
+
+/** One decision, in the order they were made. */
+export interface DecisionView {
+  id: string;
+  decision: string;
+  /** When, and in which phase of the work. */
+  tag: string;
+  /** Why, its evidence and its result. */
+  facts: { label: string; text: string }[];
 }
 
 export interface AgentView {
@@ -399,6 +424,8 @@ export const IDS = {
   /** Beside `latest`: the time and money so far. */
   spent: "ticket-spent",
   openLog: "open-log",
+  openDecisions: "open-decisions",
+  noDecisions: "no-decisions",
   openIssue: "open-issue",
   /** One per action, with `data-action`. */
   action: "ticket-action",
@@ -408,6 +435,9 @@ export const IDS = {
   panel: "panel",
   panelClose: "panel-close",
   logText: "log-text",
+  decisions: "decisions",
+  /** One per row of a decision log. */
+  decision: "decision",
   /**
    * The bar: a <form> whose submit sends. Its input is a <textarea> in which Enter sends; it grows with
    * its text to six lines, and the panels over the bar make room by `--bar-more` (core-focus.ts).

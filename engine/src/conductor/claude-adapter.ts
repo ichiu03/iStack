@@ -51,6 +51,7 @@ import {
 } from "./isolation.ts";
 import { isOutside } from "./outside.ts";
 import { placePlaybooks, playbookSection } from "./playbooks.ts";
+import { pstackSteps, publicText } from "./pstack-steps.ts";
 import { findSecret } from "./secrets.ts";
 import {
   type Fix,
@@ -372,6 +373,7 @@ class ClaudeRun implements WorkerRun {
       scripts,
       packages,
       playbook: await playbookSection(await this.#ticketType(), playbooks),
+      steps: pstackSteps({ dir: playbooks, log: attempt.log, base: clone.base }),
       fix,
       saved,
     });
@@ -629,7 +631,7 @@ class ClaudeRun implements WorkerRun {
       await checkIncoming(clone, tip, env);
       await ready(clone);
       await github(pushIncoming(clone, attempt, tip, env));
-      return { title, body };
+      return { title: publicText(title, clone.dir), body: publicText(body, clone.dir) };
     });
     if (!asked) return null;
     const sent = attempt.log.replace(/\.log$/, ".pr-body.md");
