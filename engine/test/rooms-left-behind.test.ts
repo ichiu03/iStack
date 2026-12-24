@@ -1,5 +1,6 @@
 // A room whose temp folder can't be deleted (dropRoom in engine/src/review/check-place.ts): only the
 // room's name leads to that folder, so the room stays until both can go.
+import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -28,12 +29,13 @@ afterEach(() => {
 
 it("is found again at the next start, and goes then", async () => {
   const checksDir = await mkdtemp(join(tmpdir(), "istack-rooms-"));
-  const temp = claudeTemp("0000001a");
-  await mkdir(join(checksDir, "999999999-0000001a"));
+  const session = randomBytes(4).toString("hex");
+  const [room, temp] = [`999999999-${session}`, claudeTemp(session)];
+  await mkdir(join(checksDir, room));
   await mkdir(temp);
   stuck.temp = true;
   await dropLeft(checksDir);
-  expect(await readdir(checksDir)).toEqual(["999999999-0000001a"]);
+  expect(await readdir(checksDir)).toEqual([room]);
   stuck.temp = false;
   await dropLeft(checksDir);
   expect([await readdir(checksDir), existsSync(temp)]).toEqual([[], false]);

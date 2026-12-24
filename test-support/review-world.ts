@@ -372,6 +372,12 @@ export interface WorldOptions {
 /** agents.yaml's text with automatic reviews on or off, whatever the repo has now. */
 export const switchReviews = (text: string, on: boolean) =>
   text.replace(/^(review:\n {2}enabled: )\w+/m, `$1${on}`);
+/** And with two at a time: a test's second pull request is reviewed at the same look as its first. */
+const twoReviews = (text: string) =>
+  text.replace(
+    /^(review:\n(?: {2}.*\n)*? {2}concurrency: )\d+/m,
+    (_, before: string) => `${before}2`,
+  );
 
 /** The engine on this world, its ticket not yet synced. */
 export async function reviewWorld(options: WorldOptions = {}) {
@@ -381,7 +387,9 @@ export async function reviewWorld(options: WorldOptions = {}) {
   github.issue.body = TICKET_BODY;
   await writeFile(
     file("agents.yaml"),
-    (options.registry ?? ((text) => text))(switchReviews(await readFile(REGISTRY, "utf8"), true)),
+    (options.registry ?? ((text) => text))(
+      twoReviews(switchReviews(await readFile(REGISTRY, "utf8"), true)),
+    ),
   );
   const work = file("author");
   const git = (...args: string[]) =>
