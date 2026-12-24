@@ -74,18 +74,18 @@ for (const look of LOOKS) {
       await expect(toggle("voice")).toHaveAttribute("aria-checked", "true");
       await expect(toggle("voice")).toBeEnabled();
       await toggle("codex").click();
-      await expect(toggle("codex")).toHaveAttribute("aria-checked", "false");
+      await expect(toggle("codex")).toHaveAttribute("aria-checked", "true");
       await expect(toggle("codex")).toBeEnabled();
       await s.option(IDS.defaultEffort, "high").click();
       await expect(s.option(IDS.defaultEffort, "high")).toHaveAttribute("aria-pressed", "true");
       expect((await settings(s)).split("\n").sort()).toEqual(
-        ["", "agent.codex=off", "effort=high", `look=${look}`, "voice=on"].sort(),
+        ["", "agent.codex=on", "effort=high", `look=${look}`, "voice=on"].sort(),
       );
 
       await s.restart();
       await s.by(IDS.openSettings).click();
       await expect(toggle("voice")).toHaveAttribute("aria-checked", "true");
-      await expect(toggle("codex")).toHaveAttribute("aria-checked", "false");
+      await expect(toggle("codex")).toHaveAttribute("aria-checked", "true");
       await expect(s.option(IDS.defaultEffort, "high")).toHaveAttribute("aria-pressed", "true");
     });
 
