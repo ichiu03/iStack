@@ -101,28 +101,6 @@ describe("the brief", () => {
       expect(at).not.toContain(-1);
     },
   );
-
-  it("hands code to helpers, one writer at a time, and lets a trivial change skip pstack", () => {
-    const brief = briefFor("feature").replace(/\s+/g, " ");
-    for (const rule of [
-      "Hand code to a helper as pstack says, but only one agent writes at a time",
-      "Give no helper a `model` or an `effort`",
-      "If the whole change is trivial, such as a typo, a word or one plain line, skip pstack",
-      "You decide what is trivial",
-    ]) {
-      expect(brief).toContain(rule);
-    }
-    expect(brief).not.toContain("you do the fix yourself");
-  });
-
-  it("says where each skill pstack's router names is", async () => {
-    const { files } = await readVendored();
-    const router = await readFile(join(PSTACK, "skills/poteto-mode/SKILL.md"), "utf8");
-    const names = [...router.matchAll(/\*\*([a-z]+(?:-[a-z]+)*)\*\*/g)].map(([, name]) => name);
-    expect(names).toContain("figure-it-out");
-    expect(names.filter((name) => !(`skills/${name}/SKILL.md` in files))).toEqual([]);
-    expect(briefFor("chore")).toContain("`/pb/skills/<name>/SKILL.md`");
-  });
 });
 
 /** A run of the real adapter in this world, on a ticket whose issue `gh` answers for. */
@@ -162,6 +140,33 @@ it("a stop while GitHub is asked for the ticket's type ends the wait, and claude
   expect(await w.calls()).toEqual([]);
   expect(await run.discard()).toBeNull();
 }, 15_000);
+
+it("a run is told how its helpers work, that trivial work skips pstack, and where each skill is", async () => {
+  const w = await runs.runWorld();
+  await mkdir(join(w.dir, "runs"));
+  const run = runIn(w, async () => '{"labels":[]}');
+  await (await run.start()).ended;
+  const brief = (await w.calls())[0]?.brief.replace(/\s+/g, " ") ?? "";
+  for (const rule of [
+    "Hand code to a helper as pstack says, but only one agent writes at a time",
+    "Give no helper a `model` or an `effort`",
+    "If the whole change is trivial, such as a typo, a word or one plain line, skip pstack",
+    "You decide what is trivial",
+  ]) {
+    expect(brief).toContain(rule);
+  }
+  expect(brief).not.toContain("you do the fix yourself");
+  // Every skill pstack's router names in bold is where the brief says a skill is.
+  const copy = join(w.dir, "runs", "issue-7-1.playbooks");
+  expect(brief).toContain(`\`${copy}/skills/<name>/SKILL.md\``);
+  const router = await readFile(join(copy, "skills/poteto-mode/SKILL.md"), "utf8");
+  const names = [...router.matchAll(/\*\*([a-z]+(?:-[a-z]+)*)\*\*/g)].map(([, name = ""]) => name);
+  expect(names).toContain("figure-it-out");
+  const there = await filesIn(copy);
+  expect(names.filter((name) => !there.includes(`skills/${name}/SKILL.md`))).toEqual([]);
+  await run.settle();
+  await run.discard();
+}, 30_000);
 
 describe("a run's own copy", () => {
   it("is all of it, there while the worker runs, readable but never writable, then removed", async () => {
