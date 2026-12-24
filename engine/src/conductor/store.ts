@@ -15,6 +15,7 @@ import type {
   TicketKey,
   TicketState,
 } from "../api.ts";
+import { PROBLEM_TABLE, type ProblemStore, problemStore } from "../problems/rows.ts";
 import type { ReviewResult } from "../review/result.ts";
 import { CATCH_UP_TABLES, type CatchUpStore, catchUpStore } from "./catch-up-rows.ts";
 import { KEPT_TABLES, type KeptStore, keptStore } from "./kept-rows.ts";
@@ -250,7 +251,8 @@ export interface TicketStore
     MergeStore,
     OneWayStore,
     CatchUpStore,
-    KeptStore {
+    KeptStore,
+    ProblemStore {
   /** Every ticket, by repo, then number. */
   tickets(): Ticket[];
   ticket(repo: string, number: number): Ticket | undefined;
@@ -389,6 +391,7 @@ function connect(file: string): DatabaseSync {
     db.exec(NAMES_TABLE);
     db.exec(SENT_BACK_TABLE);
     db.exec(KEPT_TABLES);
+    db.exec(PROBLEM_TABLE);
     db.exec(AWAITED_TABLE);
     db.exec(ONE_WAYS_TABLE);
     return db;
@@ -515,6 +518,7 @@ export function openStore(file: string): TicketStore {
     ...alfredStore(db),
     ...nameStore(db),
     ...keptStore(db),
+    ...problemStore(db),
     tickets: () => all.all() as unknown as Ticket[],
     ticket,
     upsert(facts, now) {

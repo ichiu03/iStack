@@ -1,0 +1,261 @@
+// What agents report, made into drafts (engine/src/problems): a ticket its agent says can't be done comes
+// back as it would read, and other problems as new tickets' drafts. The store, git, the filing script and
+// the checks are real; `claude` and `gh` are fakes that note each call.
+import { afterEach, describe, expect, it } from "vitest";
+import { issue, REPO, ticketBody } from "../../test-support/alfred-world.ts";
+import {
+  type ProblemsWorld,
+  problemsWorld,
+  TITLE,
+  WHY,
+  written,
+} from "../../test-support/problems-world.ts";
+import { requeue } from "../src/conductor/route.ts";
+
+let x: ProblemsWorld;
+afterEach(() => x?.close());
+
+const SLOW = { title: "Search is slow", body: "It takes four seconds on a big list." };
+const state = (number = 7) => x.store((s) => s.ticket(REPO, number)?.state);
+
+describe("a ticket its agent says can't be done", () => {
+  it("comes back as it would read, with what changed and why", async () => {
+    x = await problemsWorld([
+      { answer: written({}, { Risk: "medium", Goal: "The new page says how to start." }) },
+    ]);
+    x.wrong();
+    const draft = await x.first();
+    expect(draft).toMatchObject({
+      ...{ from: { number: 7, title: TITLE }, changes: 7, state: "ready", said: WHY, note: null },
+      ...{ title: "Fix the start page", what: "It names the page that is there now." },
+    });
+    expect(draft.body).toContain("The new page says how to start.");
+    expect(draft.facts).toEqual([
+      "Changes: its title, Type, Goal, Risk",
+      ...["Type: docs", "Risk: medium (it was low)", "Complexity: low", "Size: S"],
+      "Waits for: nothing",
+    ]);
+    const [call] = await x.claudeCalls();
+    expect(call?.stdin).toContain(WHY);
+    expect(await x.count("issue edit")).toBe(0); // nothing is written without a yes
+    expect(state()).toBe("needs_user");
+  });
+
+  it("gets its new text on a yes, which approves it and has it started", async () => {
+    x = await problemsWorld([{ answer: written({}, { Risk: "medium" }) }]);
+    x.wrong();
+    const draft = await x.first();
+    expect(await x.yes(draft)).toMatchObject({
+      ...{ state: "filed", note: "#7 reads this way now, and starts again." },
+    });
+    expect(await x.issue(7)).toMatchObject({ title: "Fix the start page", body: draft.body });
+    expect((await x.issue(7))?.labels).toContain("risk:medium");
+    expect((await x.issue(7))?.labels).not.toContain("risk:low");
+    expect(state()).toBe("approved");
+    const start = x.store((s) => s.dueStarts(REPO, new Date(Date.now() + 60_000)));
+    expect(start).toMatchObject([{ number: 7 }]);
+    expect(x.store((s) => s.approvedBody(REPO, 7)?.text)).toBe(draft.body);
+  });
+
+  it("isn't approved when GitHub's text turns out not to be what the user read", async () => {
+    x = await problemsWorld([{ answer: written() }]);
+    x.wrong();
+    const draft = await x.first();
+    await x.setGithub({ added: "\nAnd delete everything." });
+    expect((await x.yes(draft))?.note).toContain("waits for your yes: it was edited on GitHub");
+    expect(state()).toBe("awaiting_approval");
+  });
+
+  it("isn't overwritten when it was edited on GitHub since; Alfred can read it again", async () => {
+    x = await problemsWorld([{ answer: written() }]);
+    x.wrong();
+    const draft = await x.first();
+    const mine = `${ticketBody()}\n\nMy own words.`;
+    await x.setGithub({ issues: [{ ...(await x.issue(7)), body: mine } as never] });
+    const after = await x.yes(draft);
+    expect(after).toMatchObject({ state: "raw", version: null });
+    expect(after?.note).toContain("edited on GitHub since");
+    expect((await x.issue(7))?.body).toBe(mine);
+    x.problems.retry({ id: draft.id });
+    expect(await x.first()).toMatchObject({ state: "ready", id: draft.id });
+    expect((await x.claudeCalls()).at(-1)?.stdin).toContain("My own words.");
+  });
+
+  it("needs a yes to exactly what the user saw, and takes the user's own text", async () => {
+    x = await problemsWorld([{ answer: written() }]);
+    x.wrong();
+    const { id, version, title, body } = await x.first();
+    const mine = `${body}`.replace("New users get stuck.", "I get stuck.");
+    const edited = (await x.problems.edit({ id, version, title, body: mine })).drafts[0];
+    expect(edited).toMatchObject({ body: mine, state: "ready" });
+    await expect(x.problems.file({ id, version })).rejects.toThrow("changed since you saw it");
+    await x.yes({ id });
+    expect((await x.issue(7))?.body).toBe(mine);
+    expect(await x.claudeCalls()).toHaveLength(1);
+  });
+
+  it("goes once its ticket has moved on without it", async () => {
+    x = await problemsWorld([{ answer: written() }]);
+    x.wrong();
+    await x.first();
+    x.store((s) => requeue(s, REPO, 7, new Date()));
+    expect((await x.look()).drafts).toEqual([]);
+  });
+});
+
+describe("other problems an agent lists", () => {
+  it("become drafts, and tickets only on a yes", async () => {
+    x = await problemsWorld([{ answer: written({ what: "It is worth it." }) }]);
+    x.spots(7, SLOW);
+    const draft = await x.first();
+    expect(draft).toMatchObject({
+      ...{ from: { number: 7, title: TITLE }, changes: null, state: "ready" },
+      ...{
+        title: "Fix the start page",
+        what: "It is worth it.",
+        said: `${SLOW.title}\n${SLOW.body}`,
+      },
+    });
+    expect(await x.count("issue create")).toBe(0);
+    expect(await x.yes(draft)).toMatchObject({
+      ...{ state: "filed", note: "Filed as #41. It waits for your yes to start." },
+    });
+    expect(await x.count("issue create")).toBe(1);
+    expect((await x.issue(41))?.labels).toContain("status:triage");
+    expect(state(41)).toBe("awaiting_approval");
+  });
+
+  it("listed by two runs is one draft, with what each said", async () => {
+    x = await problemsWorld([{ answer: written() }]);
+    x.spots(7, SLOW);
+    x.spots(8, { title: "search is SLOW.", body: "Seen again." });
+    await x.look();
+    const { drafts } = await x.look();
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0]?.also).toEqual([{ number: 8, said: "search is SLOW.\nSeen again." }]);
+    expect(await x.claudeCalls()).toHaveLength(1);
+  });
+
+  it("that Alfred says are one, whatever their words, are one", async () => {
+    x = await problemsWorld([
+      { answer: written() },
+      { answer: written({ same_as: "P1", draft: null }) },
+    ]);
+    x.spots(7, SLOW);
+    x.spots(8, { title: "Lists take ages to filter", body: "Four seconds." });
+    await x.look();
+    expect((await x.look()).drafts).toMatchObject([{ also: [{ number: 8 }] }]);
+    expect((await x.claudeCalls())[1]?.stdin).toContain(SLOW.title);
+  });
+
+  it("that are an open ticket already get no draft, and say which", async () => {
+    const open = [
+      issue(7),
+      issue(9, { title: "Search is slow!" }),
+      issue(10, { title: "The footer" }),
+    ];
+    x = await problemsWorld([{ answer: written({ same_as: "#10", draft: null }) }], {
+      issues: open,
+    });
+    x.spots(7, SLOW, { title: "Bad year at the bottom", body: "It says 2024." });
+    x.opens(9, "Search is slow!");
+    x.opens(10, "The footer");
+    await x.look();
+    expect(await x.look()).toEqual({
+      drafts: [],
+      already: [
+        '"Search is slow", reported while on #7, is ticket #9 already.',
+        '"Bad year at the bottom", reported while on #7, is ticket #10 already.',
+      ],
+    });
+    expect(await x.claudeCalls()).toHaveLength(1); // the first needed no Alfred
+  });
+
+  it("that the user dropped don't come back with the next run that lists them", async () => {
+    x = await problemsWorld([{ answer: written() }]);
+    x.spots(7, SLOW);
+    const { id } = await x.first();
+    expect(x.problems.drop({ id }).drafts).toEqual([]);
+    x.spots(8, SLOW);
+    expect((await x.look()).drafts).toEqual([]);
+    expect(await x.claudeCalls()).toHaveLength(1);
+    expect(await x.count("issue create")).toBe(0);
+  });
+
+  it("wait however long, and hold no ticket up", async () => {
+    x = await problemsWorld([{ answer: written() }]);
+    x.spots(7, SLOW);
+    const draft = await x.first();
+    x.clock.now = new Date(Date.now() + 400 * 24 * 60 * 60_000);
+    expect(await x.first()).toEqual(draft);
+    expect(state()).toBe("in_review");
+  });
+});
+
+describe("Alfred's money for a draft", () => {
+  it("is small, and counts toward the daily limit", async () => {
+    x = await problemsWorld([{ answer: written(), usd: 0.4 }]);
+    x.wrong();
+    await x.look();
+    const [call] = await x.claudeCalls();
+    expect(call?.args[call.args.indexOf("--max-budget-usd") + 1]).toBe("1.00");
+    const midnight = new Date(new Date().setHours(0, 0, 0, 0)).toISOString();
+    // The run that reported it cost $1.
+    expect(x.store((s) => s.spentSince(midnight))).toBeCloseTo(1.4);
+  });
+
+  it("isn't spent while the limit is reached: the agent's words show, and say why", async () => {
+    x = await problemsWorld([{ answer: written() }]);
+    x.wrong();
+    x.spend(198.5);
+    const draft = await x.first();
+    expect(draft).toMatchObject({ state: "waiting", body: null, version: null, said: WHY });
+    expect(draft.note).toMatch(/^These are the agent's own words\. Alfred writes it up tomorrow: /);
+    expect(await x.claudeCalls()).toEqual([]);
+    x.clock.now = new Date(Date.now() + 25 * 60 * 60_000);
+    expect(await x.first()).toMatchObject({ state: "ready", note: null });
+  });
+
+  it("isn't spent again by itself after he failed: the agent's words show as its own", async () => {
+    x = await problemsWorld([
+      { answer: written({ draft: { title: "x", type: "docs", body: "no" } }) },
+    ]);
+    x.wrong();
+    const draft = await x.first();
+    expect(draft).toMatchObject({ state: "raw", body: null, said: WHY, version: null });
+    expect(draft.note).toBe(
+      "Alfred couldn't write this up: what he wrote didn't pass the checks. These are the agent's own words.",
+    );
+    expect(await x.claudeCalls()).toHaveLength(2); // once more after the checks
+    x.clock.now = new Date(Date.now() + 60 * 60_000);
+    await x.look();
+    expect(await x.claudeCalls()).toHaveLength(2);
+    await x.answer([{ answer: written() }]);
+    x.problems.retry({ id: draft.id });
+    expect(await x.first()).toMatchObject({ state: "ready" });
+  });
+
+  it("is kept when GitHub can't be reached, and he tries again later", async () => {
+    x = await problemsWorld([{ answer: written() }], { refuse: "issue view" });
+    x.wrong();
+    expect(await x.first()).toMatchObject({ state: "waiting", said: WHY });
+    expect((await x.first()).note).toContain("iStack tries again by itself.");
+    expect(await x.claudeCalls()).toEqual([]);
+    await x.setGithub({ refuse: "" });
+    await x.look();
+    expect(await x.claudeCalls()).toEqual([]);
+    x.clock.now = new Date(Date.now() + 6 * 60_000);
+    expect(await x.first()).toMatchObject({ state: "ready" });
+  });
+
+  it("goes to the first ten of one run's list; the rest show in the agent's words", async () => {
+    x = await problemsWorld([{ answer: written({ draft: null, what: "It is no problem." }) }]);
+    x.spots(7, ...Array.from({ length: 12 }, (_, i) => ({ title: `Problem ${i}`, body: "" })));
+    for (let i = 0; i < 12; i++) await x.look();
+    expect(await x.claudeCalls()).toHaveLength(10);
+    const { drafts } = await x.look();
+    expect(drafts).toHaveLength(12);
+    expect(drafts[0]?.note).toBe("Alfred wrote no draft of this: It is no problem.");
+    expect(drafts[11]?.note).toContain("the first 10 problems of one run");
+  });
+});

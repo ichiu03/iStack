@@ -9,6 +9,9 @@ import { type FilingRun, type IssueNow, untouched, writeChange, written } from "
 import type { AlfredRequest, Base, Labels } from "./rows.ts";
 import { orSay, Shown } from "./words.ts";
 
+/** A change turned down because its issue was edited on GitHub since it was read. */
+export class Edited extends Shown {}
+
 /** What talks to GitHub, and stops. */
 export type Hands = Pick<FilingRun, "gh" | "signal">;
 
@@ -66,7 +69,7 @@ export async function changeIssue(
   }
   if (!untouched(now, draft, base)) {
     const what = written(now, draft) ? "Its labels weren't changed" : "Nothing was changed";
-    throw new Shown(
+    throw new Edited(
       `${what}: #${number} was edited on GitHub since Alfred read it. Tell him to look at it again.`,
     );
   }

@@ -24,14 +24,13 @@ import {
   type Answer,
   type AnswerTerms,
   answerSchema,
-  clean,
   place,
   readAnswer,
   shownDraft,
   userText,
   versionOf,
 } from "./answer.ts";
-import { alreadyFiled, type FilingRun, readFiled, runScript } from "./filing.ts";
+import { alreadyFiled, dryRun, type FilingRun, readFiled, runScript } from "./filing.ts";
 import { changeIssue, type Hands, readBase, routeFiled } from "./issues.ts";
 import { clearFolder, keepOnly, newFolder, removeFolder } from "./leftovers.ts";
 import { brief, systemPrompt } from "./prompt.ts";
@@ -718,7 +717,7 @@ export class Alfred {
       const wrong: string | null =
         "problem" in answer
           ? answer.problem
-          : await this.#dryRun({ ...request, drafts: answer.drafts }, terms.folders, run);
+          : await dryRun({ ...request, drafts: answer.drafts }, terms.folders, run);
       if (wrong === null) return answer as Exclude<Answer, { problem: string }>;
       problem = wrong;
     }
@@ -784,20 +783,6 @@ export class Alfred {
       throw signal.aborted ? error : claudeFailure(error);
     } finally {
       this.#withStore((store) => store.endAlfredRun(id, cost, at()));
-    }
-  }
-
-  /** What the script would turn the drafts down for, or null; it only reads the repo's labels. */
-  async #dryRun(request: AlfredRequest, folders: string[], run: FilingRun) {
-    try {
-      await runScript(request, run, null);
-      return null;
-    } catch (error) {
-      run.signal.throwIfAborted();
-      const why = clean((error as Error).message, 500, folders).replace(/^bash exited \d+: /, "");
-      if (!why.includes("gh label list failed")) return why;
-      log(error);
-      throw new Shown("Alfred couldn't read the repo's labels from GitHub. Try again.");
     }
   }
 
@@ -916,7 +901,7 @@ export class Alfred {
 }
 
 /** What an answer must not name: this run's folders, as claude and as macOS name them. */
-const foldersOf = (dir: string, clone: string) =>
+export const foldersOf = (dir: string, clone: string) =>
   [clone, dir].flatMap((one) => [one, one.replace(/^\/private/, "")]);
 
 const minutes = (ms: number) => {

@@ -23,6 +23,8 @@ export interface GhWorld {
   refuse?: string;
   /** What the user adds to the first issue on GitHub just as each next one is made. */
   meanwhile?: string;
+  /** What someone adds to an issue on GitHub right after it is edited. */
+  added?: string;
 }
 
 const [dir = "", ...args] = process.argv.slice(2);
@@ -69,7 +71,7 @@ function create(): string {
 function edit(): string {
   const issue = viewed();
   issue.title = values("--title")[0] ?? issue.title;
-  if (values("--body-file").length) issue.body = body();
+  if (values("--body-file").length) issue.body = body() + (github.added ?? "");
   const kept = issue.labels.filter((label) => !values("--remove-label").includes(label));
   issue.labels = [...new Set([...kept, ...values("--add-label")])];
   save();

@@ -1,0 +1,195 @@
+// A draft made of what an agent reported: its checks, and what the engine itself reads off it for the
+// user. The agent's words led to it, and Alfred read them, so neither is taken at its word: what decides
+// how a ticket is run (its labels, what it waits for, the tests it may change) is always said, and a
+// text that could say one thing to the user and another to iStack is turned down.
+import { createHash } from "node:crypto";
+import { CAPS, clean, draftProblem, object, TYPES, text, unquoted } from "../alfred/answer.ts";
+import { labelOf, labelsAfter, PREFIXES } from "../alfred/filing.ts";
+import type { Base, Draft, Labels } from "../alfred/rows.ts";
+import { noPaths } from "../conductor/review-words.ts";
+import { findSecret } from "../conductor/secrets.ts";
+import { ticketsNamed } from "../conductor/waits.ts";
+import { section } from "../review/markdown.ts";
+import { type Schema, schemaErrors } from "../review/result.ts";
+import type { Problem } from "./rows.ts";
+
+const WHAT = 1500;
+
+const DRAFT = object(
+  { title: text(CAPS.title), type: { type: "string", enum: TYPES }, body: text(CAPS.body) },
+  ["title", "body"],
+);
+const orNull = (type: "object" | "string", schema: Schema): Schema => ({
+  ...schema,
+  type: [type, "null"],
+});
+
+/** What Alfred answers in: `same_as` names an open ticket (`#12`) or another problem (`P3`). */
+export const DRAFT_SCHEMA: Schema = object(
+  { what: text(WHAT), same_as: orNull("string", text(20)), draft: orNull("object", DRAFT) },
+  ["what", "same_as", "draft"],
+);
+
+interface Raw {
+  what: string;
+  same_as: string | null;
+  draft: Draft | null;
+}
+
+/** His answer: a draft, what the problem is the same as, why he drafts nothing, or what is wrong with it. */
+export type Written =
+  | { draft: Draft; what: string }
+  | { same: number | string }
+  | { nothing: string }
+  | { wrong: string };
+
+export interface DraftTerms {
+  /** The ticket to change; null for a new one. */
+  base: Base | null;
+  folders: string[];
+  /** What `same_as` may say, and what each stands for: an open ticket's number, or a problem's id. */
+  others: Map<string, number | string>;
+}
+
+const COMMENT = /<!--[\s\S]*?(?:-->|$)/g;
+
+/** The text without what GitHub doesn't show, but for what the ticket has already. */
+const withoutHidden = (body: string, known: string) =>
+  body.replace(COMMENT, (one) => (known.includes(one) ? one : ""));
+
+/** Untrusted text for a draft: plain, with nothing hidden and no path of this Mac. */
+function safe(raw: string, max: number, { base, folders }: DraftTerms, block = false): string {
+  const known = base ? `${base.title}\n${base.body}` : "";
+  return noPaths(withoutHidden(clean(raw, max, folders, block), known), known).trim();
+}
+
+/** The sections iStack or the filing script reads something off. */
+const READ = [...Object.values(PREFIXES), "Risk reason", "Depends on", "Waits for"];
+
+/** A section that is there twice, or only in a code block: what reads it could each find another. */
+function unclear(body: string): string | null {
+  const lines = body.split("\n").map((line) => line.trim().toLowerCase());
+  for (const name of READ) {
+    const heading = `### ${name}`;
+    const count = lines.filter((line) => line === heading.toLowerCase()).length;
+    if (count > 1) return `it has the section ${heading} ${count} times: keep one`;
+    if (count === 1 && section(body, heading) === null) return `its ${heading} is in a code block`;
+  }
+  return null;
+}
+
+/** What is wrong with a draft's text, or null. */
+export function wrongIn(draft: Draft, base: Base | null): string | null {
+  const known = draftProblem(draft, "the draft", base !== null) ?? unclear(draft.body);
+  if (known) return known;
+  if (/#T\d/.test(draft.body)) return "it names a draft (#T), but it is the only one";
+  if (base && draft.title === base.title && draft.body.trim() === base.body.trim())
+    return "it reads as the ticket does now";
+  return null;
+}
+
+/** What Alfred answered, checked. */
+export function readWritten(answer: unknown, terms: DraftTerms): Written {
+  const errors = schemaErrors(DRAFT_SCHEMA, answer, "answer");
+  if (errors.length) return { wrong: errors.slice(0, 3).join("; ") };
+  const { what: said, same_as, draft: raw } = answer as Raw;
+  if (same_as !== null) {
+    const same = terms.others.get(same_as);
+    return same === undefined ? { wrong: `"same_as" names nothing in the list` } : { same };
+  }
+  const what = safe(said, WHAT, terms, true);
+  if (!what) return { wrong: '"what" is empty' };
+  const secret = findSecret(what);
+  if (secret) return { wrong: `"what" holds what looks like ${secret}: leave it out` };
+  if (!raw) return { nothing: what };
+  const draft = {
+    ...(raw.type && { type: raw.type }),
+    title: unquoted(safe(raw.title, CAPS.title, terms)),
+    body: safe(raw.body, CAPS.body, terms, true),
+  };
+  const wrong = wrongIn(draft, terms.base);
+  return wrong ? { wrong } : { draft, what };
+}
+
+/** The labels an issue has once it has the draft. */
+function labels(draft: Draft, base: Base | null): Labels {
+  if (base) return labelsAfter(draft, base);
+  const said = (name: string) => labelOf(draft.body, name);
+  const { type = said(PREFIXES.type) } = draft;
+  return { type, risk: said("Risk"), size: said("Size"), complexity: said("Complexity") };
+}
+
+/** What each line of the text that starts with `words:` says, whatever marks are around those. */
+const saying = (body: string, words: string) =>
+  [...body.matchAll(new RegExp(`^\\W*${words}\\W*?:[*_ \\t]*(.*)$`, "gim"))].map(([, rest = ""]) =>
+    rest.trim(),
+  );
+
+/** What can't be undone, by the ticket's own words. */
+const oneWay = (body: string) =>
+  saying(body, "door")
+    .filter((rest) => !/^two.?way\b/i.test(rest))
+    .map((rest) => rest.replace(/^one.?way\W+(?=\w)/i, ""));
+
+function waits(body: string, repo: string): string {
+  const { numbers, unread } = ticketsNamed(body, repo);
+  if (unread !== null) return `something iStack can't read ("${unread}")`;
+  return numbers.map((one) => `#${one}`).join(", ") || "nothing";
+}
+
+/** What a line of the facts was, when the draft changes it. */
+const was = (now: string, before: string | null) =>
+  before === null || before === now ? now : `${now} (it was ${before})`;
+
+/** A line for what the text says in lines of its own, or that it no longer does. */
+function stated(label: string, now: string[], before: string[]): string[] {
+  if (now.length)
+    return [`${label}: ${was(now.join("; "), before.length ? before.join("; ") : null)}`];
+  return before.length ? [`${label}: nothing any more (it was ${before.join("; ")})`] : [];
+}
+
+const headings = (body: string) =>
+  [...body.matchAll(/^###[ \t]+(.+?)[ \t]*$/gm)].map(([, name = ""]) => name);
+
+/** What of the ticket the draft changes, by its sections. */
+function changed(draft: Draft, base: Base): string {
+  const text = (body: string, name: string) => section(body, `### ${name}`)?.join("\n").trim();
+  const names = [...new Set([...headings(base.body), ...headings(draft.body)])].filter(
+    (name) => text(draft.body, name) !== text(base.body, name),
+  );
+  const all = [...(draft.title === base.title ? [] : ["its title"]), ...names];
+  return `Changes: ${all.join(", ") || "its text"}`;
+}
+
+/** What decides how the ticket is run, as the engine reads it: a line each, what changes with what it was. */
+export function facts({ draft, base, repo }: Pick<Problem, "draft" | "base" | "repo">): string[] {
+  if (!draft) return [];
+  const [now, before] = [labels(draft, base), base?.labels];
+  const label = Object.entries(PREFIXES).map(([key, name]) => {
+    const one = key as keyof Labels;
+    return `${name}: ${was(now[one] ?? "none", before ? (before[one] ?? "none") : null)}`;
+  });
+  const body = base?.body ?? "";
+  return [
+    ...(base ? [changed(draft, base)] : []),
+    ...label,
+    `Waits for: ${was(waits(draft.body, repo), base ? waits(body, repo) : null)}`,
+    ...stated("Can't be undone", oneWay(draft.body), oneWay(body)),
+    ...stated(
+      "Changes existing tests",
+      saying(draft.body, "changes tests"),
+      saying(body, "changes tests"),
+    ),
+  ];
+}
+
+/** Stands for exactly this draft, made from exactly that ticket. */
+export function versionOf({
+  id,
+  draft,
+  base,
+}: Pick<Problem, "id" | "draft" | "base">): string | null {
+  if (!draft) return null;
+  const whole = JSON.stringify([id, draft.title, draft.type ?? null, draft.body, base]);
+  return createHash("sha256").update(whole).digest("hex").slice(0, 16);
+}
