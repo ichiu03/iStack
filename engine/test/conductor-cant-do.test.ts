@@ -148,7 +148,7 @@ describe("other problems a run spotted", () => {
 describe("what counts as a failed try", () => {
   const down = new Error("error connecting to api.github.com");
 
-  it("isn't a run whose PR GitHub couldn't take, by the engine's own call alone", async () => {
+  it("isn't a run whose PR GitHub couldn't take, by the engine's own call", async () => {
     x.github.fails = async (args) => {
       if (args[1] === "create") throw down;
     };
@@ -157,18 +157,22 @@ describe("what counts as a failed try", () => {
     expect(x.failures()).toBe(0);
     expect((await x.shown()).state).toBe("approved"); // it goes on by itself
     expect(x.saved()).toContain("uncommitted.txt");
+  });
 
-    // Not when it is the worker that says so, in its result or in the title it gave.
+  it("is one whose worker says in its result that GitHub couldn't be reached", async () => {
     const result = { subtype: "error_during_execution", is_error: true, result: String(down) };
     expect((await x.run(`${ends(result)}exit 1\n`)).outcome).toBe("failed");
     expect(x.failures()).toBe(1);
+  });
+
+  it("is one whose worker says so in the title of a PR that GitHub refuses", async () => {
     x.github.fails = async (args) => {
       if (args[1] === "create")
         throw new Error(`Command failed: gh ${args.join(" ")}\nGraphQL: No commits between`);
     };
     const asks = ASKS.replace("Its title", "Fix the connection refused error");
     expect((await x.run(`${WORK}${asks}${ends()}`)).outcome).toBe("failed");
-    expect(x.failures()).toBe(2);
+    expect(x.failures()).toBe(1);
   });
 
   it.each([
