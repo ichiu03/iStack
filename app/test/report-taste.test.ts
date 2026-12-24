@@ -40,5 +40,6 @@ it.each<[string, Partial<TasteView>]>([
   ["is on its way", { picked: 1, went: "queued" }],
   ["is what the work has", { current: 1 }],
 ])("leaves it out once another answer the user picked %s", (_, now) => {
+  expect(notes({})).toHaveLength(1);
   expect(notes(now)).toEqual([]);
 });
