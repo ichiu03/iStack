@@ -111,6 +111,9 @@ for f in "${drafts[@]}"; do
   if [ -n "$type" ]; then echo "type:$type" >> "$tmp/$nn.labels"; wanted="${wanted}type:$type"$'\n'
   elif grep -qx '### Type' "$tmp/$nn.body"; then pairs="Type=type,$sections"   # the format before this one
   else echo "$f: no type in front matter (needed for the type label)" >&2; exit 1; fi
+  for sec in Complexity Size; do   # tickets had these until 2026-12-24
+    if grep -qx "### $sec" "$tmp/$nn.body"; then pairs="$pairs,$sec=$(tr 'CS' 'cs' <<< "$sec")"; fi
+  done
   IFS=',' read -ra pairs <<< "$pairs"
   for p in "${pairs[@]}"; do
     sec="$(echo "${p%%=*}" | xargs)"; prefix="$(echo "${p#*=}" | xargs)"

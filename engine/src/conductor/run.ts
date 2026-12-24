@@ -29,7 +29,7 @@ import type { KeptLog } from "./decision-rows.ts";
 import type { CloudRoom, Owner } from "./dispatch.ts";
 import { dropTree } from "./drop-tree.ts";
 import { NOT_SHOWN, showsFix, takenDir, takeShown } from "./evidence.ts";
-import { type Evidence, evidenceBeside, evidenceIn } from "./evidence-kept.ts";
+import { type Evidence, evidenceOf } from "./evidence-kept.ts";
 import { type Draft, handedText, MOST_DRAFTS, problemText, readDrafts } from "./handed-in.ts";
 import { type IsolationPlaces, mirrorOf, savedRef } from "./isolation.ts";
 import { plainWhy, triesOf } from "./last-try.ts";
@@ -150,6 +150,8 @@ interface Live {
   problem?: string;
   /** That it fixed a bug it never showed (NOT_SHOWN). */
   unshown?: string;
+  /** The commit its PR stays at, once it handed in proof alone (WorkerContext.provedOnly). */
+  provedAt?: string;
   /** Other problems it spotted. */
   drafts: Draft[];
   /** Questions of taste it answered itself. */
@@ -242,7 +244,7 @@ export class Runner {
 
   /** Where what runs showed is kept. */
   get evidence(): Evidence {
-    return this.deps.evidence ?? evidenceIn(evidenceBeside(this.deps.storeFile));
+    return evidenceOf(this.deps);
   }
 
   /** Where what is asked of GitHub's machines is kept (cloud-kept.ts). */
@@ -364,6 +366,9 @@ export class Runner {
       resumed: (yes) => this.#withStore((s) => s.setResumed(attempt, yes)),
       pushing: (commit) =>
         this.#withStore((s) => s.keepOwnCommit(attempt, commit, attempt.attempt)),
+      provedOnly: (head) => {
+        live.provedAt = head;
+      },
       look: live.look,
       undone: this.#withStore((s) => undoneFor(s, attempt)),
       plan: live.plan,
@@ -757,6 +762,8 @@ export class Runner {
       store.transaction(() => {
         if (!store.endAttempt(keyOf(attempt), end)) return false;
         keepSaid(store, live, { outcome: end.outcome, picked, decisions, saved });
+        const { provedAt: head } = live;
+        if (head && end.outcome === "pr") store.reviewAnew({ ...keyOf(attempt), head });
         return true;
       }),
     );
@@ -901,7 +908,7 @@ export class Runner {
     } catch (error) {
       return this.#noPr(live, error);
     }
-    if (pr !== null) await this.#notePushed(live, pr);
+    if (pr !== null && !live.provedAt) await this.#notePushed(live, pr);
     // A fix pushed by an engine that is gone isn't this run's to hand in, but it is on GitHub.
     const scanned = pr ?? this.#pushedFix(live);
     return scanned === null || (await this.#isClean(live, scanned)) ? pr : null;

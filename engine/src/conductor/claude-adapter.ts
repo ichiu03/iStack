@@ -77,6 +77,7 @@ import { pstackSteps, stepsAgain } from "./pstack-steps.ts";
 import { publicText } from "./public-text.ts";
 import { findSecret } from "./secrets.ts";
 import { hasSkill, type SkillEdit, skillRule, withSkillEdit, withSkillNote } from "./skill-edit.ts";
+import { asksOnlyProof } from "./wanted-proof.ts";
 import {
   type Fix,
   Outside,
@@ -1008,6 +1009,12 @@ export class ClaudeRun implements WorkerRun {
     return login ? (ours?.number ?? null) : null;
   }
 
+  /** Whether this run may hand in with no commit: a fix run whose review asked for nothing but proof. */
+  get #mayOnlyProve(): boolean {
+    const { fix } = this.context;
+    return fix !== undefined && "review" in fix && asksOnlyProof(fix.review);
+  }
+
   /** The commits to push of a snapshot, checked, with the run's edit of the skill on top if it left one. */
   async #toPush(clone: Clone, made: string): Promise<SkillEdit> {
     const { attempt, deps, log } = this.context;
@@ -1017,7 +1024,8 @@ export class ClaudeRun implements WorkerRun {
     const own = await withoutMentions(clone, made, env);
     const skill = await withSkillEdit(clone, own, attempt.log, env);
     if (skill.problem) log(`its edit of the skill was left out: ${skill.problem}`);
-    if (skill.tip === clone.base) await check(); // which refuses a run that made nothing at all
+    // Refuses a run that made nothing at all, but one that only had proof to hand in.
+    if (skill.tip === clone.base && !this.#mayOnlyProve) await check();
     return skill;
   }
 
@@ -1027,8 +1035,8 @@ export class ClaudeRun implements WorkerRun {
    * changes counts. Then its outbox, read untrusted; the snapshot checked (checkIncoming: commits,
    * ancestry, size, secrets); its edit of the skill that proves a change, put on top (skill-edit.ts);
    * `ready`, for a last check; and the push from the mirror. Answers the title it wrote and the file
-   * holding the PR body to send (withNote, prBody), recorded beside the log, out of the worker's reach;
-   * null when it asked for nothing.
+   * holding the PR body to send (withNote, prBody), recorded beside the log, out of the worker's reach,
+   * and the commit its PR stays at when it handed in proof alone; null when it asked for nothing.
    */
   async #pushAsked(note?: string, ready: (clone: Clone) => Promise<void> = async () => {}) {
     const clone = this.clone;
@@ -1048,18 +1056,21 @@ export class ClaudeRun implements WorkerRun {
       const skill = await this.#toPush(clone, made);
       const { tip } = skill;
       await ready(clone);
-      await this.#noteStart({ pushed: tip });
-      this.context.pushing?.(tip);
-      await github(pushIncoming(clone, attempt, tip, env));
+      const same = tip === clone.base;
+      if (!same) {
+        await this.#noteStart({ pushed: tip });
+        this.context.pushing?.(tip);
+        await github(pushIncoming(clone, attempt, tip, env));
+      }
       const words = publicText(body, clone.dir);
       const { repo, number } = attempt;
       const sent = withSkillNote(words, skill, (own) => prBody(withNote(own, note), repo, number));
-      return { title: publicText(title, clone.dir), body: sent };
+      return { title: publicText(title, clone.dir), body: sent, same: same ? tip : null };
     });
     if (!asked) return null;
     const sent = attempt.log.replace(/\.log$/, ".pr-body.md");
     await writeFile(sent, asked.body, { mode: 0o600 });
-    return { title: asked.title, sent };
+    return { title: asked.title, sent, same: asked.same };
   }
 
   /** Opens the PR the run asked for: `gh pr create` with its title and body. No labels, ever. */
@@ -1078,7 +1089,8 @@ export class ClaudeRun implements WorkerRun {
   /**
    * Pushes a fix run's commits onto its PR's branch, then updates the PR's body. Throws Superseded,
    * with nothing pushed, when the PR is no longer open at the commit the run started from: asked
-   * of GitHub just before the push, and again if the push is refused (pushIncoming's lease).
+   * of GitHub just before the push, and again if the push is refused (pushIncoming's lease). A run that
+   * handed in proof alone pushes nothing: the body is then all it hands in, so it must be updated.
    */
   async #pushFix(pr: number, note?: string): Promise<number | null> {
     const { attempt, deps, log } = this.context;
@@ -1097,11 +1109,16 @@ export class ClaudeRun implements WorkerRun {
       throw moved instanceof Superseded ? moved : error;
     });
     if (!asked) return null;
+    const edit = () => gh(["pr", "edit", String(pr), "--body-file", asked.sent]);
+    if (asked.same) {
+      await github(edit());
+      log(`handed in its proof for PR #${pr}, with no new commit`);
+      this.context.provedOnly?.(asked.same);
+      return pr;
+    }
     log(`pushed its fixes to PR #${pr}`);
     // The fixes are up already: a body that can't be updated is no reason to fail the run.
-    await gh(["pr", "edit", String(pr), "--body-file", asked.sent]).catch((error) =>
-      log(`couldn't update PR #${pr}'s body: ${message(error)}`),
-    );
+    await edit().catch((error) => log(`couldn't update PR #${pr}'s body: ${message(error)}`));
     return pr;
   }
 

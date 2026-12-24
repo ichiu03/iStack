@@ -102,7 +102,7 @@ describe("a ticket its agent says can't be done", () => {
     x.wrong();
     expect(await x.yes(await x.first())).toMatchObject({
       ...{ state: "filed" },
-      note: "#7 reads this way now, but can't start. It is too big for one run now: split it.",
+      note: "#7 reads this way now, but can't start. Its size label stops it: take that off on GitHub and try again, unless it holds more than one result.",
     });
     expect(state()).toBe("needs_user");
   });

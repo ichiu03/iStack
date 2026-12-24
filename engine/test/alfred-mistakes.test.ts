@@ -326,6 +326,8 @@ describe("a second of its kind", () => {
       "The row of case 1 in `docs/mistakes.md` has #T01 in its Check column.",
     ]);
     expect(check?.body).toContain("### Depends on\nnone");
+    expect(check).toMatchObject({ proof_wanted: expect.stringContaining("real output") });
+    expect(check?.body).not.toMatch(/### (Size|Complexity)/);
     // Advice, and pstack's own files, are not what it changes.
     expect(check?.reasoning).toMatch(/Out of scope: .*AGENTS\.md.*a skill or a playbook.*pstack/);
     expect(await w.count("issue create")).toBe(0);

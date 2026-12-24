@@ -156,11 +156,12 @@ const saysRefactor = ({ ticket }: ReviewInput) =>
 async function judged(
   input: ReviewInput,
   { answer, ran, changed }: Checked,
-  rest: Pick<Witness, "plan" | "command" | "clean">,
+  rest: Pick<Witness, "plan" | "command" | "clean" | "missing">,
   work: string,
 ) {
   const { raw, model, costUsd } = answer;
-  const problem = answerProblem(raw);
+  const wanted = input.ticket?.wanted;
+  const problem = answerProblem(raw, Boolean(wanted));
   if (problem !== null) {
     const why = `the fresh agent's answer can't be used: ${problem}`;
     throw new ReviewFailure(why, model, costUsd, true);
@@ -168,7 +169,7 @@ async function judged(
   const lines = (input.ticket?.criteria ?? []).map(({ id }) => id);
   const { sure, asks } = await skippedTests(input);
   const skipped = { sure: sure.slice(0, MOST_SKIPPED), asks: asks.slice(0, MOST_SKIPPED) };
-  const seen = { lines, ran, changed, skipped, refactor: saysRefactor(input) };
+  const seen = { lines, wanted, ran, changed, skipped, refactor: saysRefactor(input) };
   const theirs = await theirRuns(ran, {
     work,
     before: input.pr.before,
@@ -222,16 +223,21 @@ async function bothSteps(input: ReviewInput, place: CheckPlace): Promise<Adapter
     };
     spent = planned.costUsd;
     const packages = await place.bring(plan);
+    const { shown } = input.proof;
     const checked = await place.check({
-      ...{ system: checkSystem(input), brief: checkBrief(input, plan, { ...place, packages }) },
+      ...{
+        system: checkSystem(input),
+        brief: checkBrief(input, plan, { ...place, packages, shown }),
+      },
       usd: usd - (spent ?? usd * PLAN_SHARE),
     });
     const command: Witness["command"] = (check, version) => commandOf(check, version, place);
     const clean = outgoing(place, secret);
-    const rest = { plan, command, clean };
-    const { output, ran } = await judged(input, checked, rest, dirname(place.before));
+    const rest = { plan, command, clean, missing: shown?.missing };
+    const { output, ...found } = await judged(input, checked, rest, dirname(place.before));
     const { model, costUsd } = checked.answer;
-    return { raw: output, model, costUsd: plus(spent, costUsd), ran, pictures: checked.pictures };
+    const { pictures } = checked;
+    return { raw: output, model, costUsd: plus(spent, costUsd), pictures, ...found };
   } catch (error) {
     throw failed(error, spent, hide);
   }

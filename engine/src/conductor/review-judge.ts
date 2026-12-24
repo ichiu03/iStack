@@ -12,6 +12,7 @@ import { gatherInput, type TicketText, viewPr } from "../review/gather.ts";
 import { type Asked, askGroup } from "../review/group.ts";
 import { errorResult, type Reviewer, type ReviewInput, tryReview } from "../review/port.ts";
 import type { ReviewResult } from "../review/result.ts";
+import { evidenceOf, keptFiles } from "./evidence-kept.ts";
 import type { NewReview } from "./review-rows.ts";
 import type { RunnerDeps } from "./run.ts";
 import { type ApprovedBody, bodyFacts } from "./store.ts";
@@ -98,6 +99,7 @@ export async function judgeReview(deps: RunnerDeps, job: Job, bill: Bill): Promi
   const input = await gatherInput({
     ...{ gh: deps.gh, repo: review.repo, pr: review.pr, dir: job.dir, env: deps.env, signal },
     ...{ url: deps.isolation.remote?.(review.repo), ticket: approved, transcript },
+    kept: await keptFiles(evidenceOf(deps), review),
     budgetFor: (size) => reviewBudget(settings, size),
   });
   const { ci } = input.proof;

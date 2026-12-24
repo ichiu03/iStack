@@ -232,11 +232,18 @@ Where it is now "${now}", it is "${wanted}". The question it answers: ${one.ques
 
 ### Why
 #${number} left this question of taste to its agent, and pull request #${pr} merged with its answer.
-Out of scope: anything that question isn't about.
-Decided: "${wanted}", picked by the user.
 
 ### Done criteria
 - [ ] It is "${wanted}" everywhere it was "${now}". Check: a run of the app, or the test that covers it, shows it
+
+### Proof wanted
+A picture of it as "${wanted}", or the real output when it isn't on screen.
+
+### Already known
+Decided: "${wanted}", picked by the user.
+
+### Limits
+Out of scope: anything that question isn't about.
 
 ### Risk
 ${risk ?? "medium"}
@@ -245,13 +252,7 @@ ${risk ?? "medium"}
 It changes what #${number} made, so it is rated as that was. ${oneWay ? `Can't be undone: ${oneWay}.` : "Can be undone."}
 
 ### Depends on
-none
-
-### Size
-S
-
-### Complexity
-low`;
+none`;
   return { title: `Change "${now}" to "${wanted}"`, body, type: "feature" };
 }
 
