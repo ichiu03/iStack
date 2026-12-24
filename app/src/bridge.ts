@@ -21,6 +21,7 @@ import type {
   Results,
   ReviewsState,
   RoutedTicket,
+  RunDecisions,
   Settings,
   TicketKey,
   Voice,
@@ -97,6 +98,8 @@ export interface IstackBridge extends AlfredBridge {
   evidence(pr: number): Promise<EvidencePage>;
   /** The end of the log of the ticket's last run, as the last board read has it. */
   log(key: TicketKey): Promise<string>;
+  /** The decision logs of the ticket's runs, the last run's first. */
+  decisions(key: TicketKey): Promise<RunDecisions[]>;
   /** The words typed to Alfred and not sent when the app last ran; "" for none. */
   unsent(): Promise<string>;
   /** Keeps them on this Mac for the next time (kept.ts). */
@@ -133,6 +136,7 @@ export type Channel =
   | "conductor:decide"
   | "conductor:resume"
   | "conductor:log"
+  | "conductor:decisions"
   | "evidence:get"
   | "alfred:get"
   | "alfred:write"

@@ -24,6 +24,7 @@ export const OPENER: Record<Panel, string> = {
   results: byTestId(IDS.openResults),
   settings: byTestId(IDS.openSettings),
   log: byTestId(IDS.openLog),
+  decisions: byTestId(IDS.openDecisions),
   report: byTestId(IDS.openReport),
 };
 

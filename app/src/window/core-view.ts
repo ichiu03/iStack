@@ -7,6 +7,7 @@ import type {
   DoneItem,
 } from "../../../engine/src/api.ts";
 import type { AlfredPart } from "./alfred.ts";
+import { decisionsOf, decisionsView } from "./core-decisions.ts";
 import { finished } from "./core-finished.ts";
 import { modelLine, plainProof, plainText, saidUnproven } from "./core-names.ts";
 import { effortOptions, resultsView, settingsView } from "./core-panels.ts";
@@ -128,6 +129,7 @@ function ticketView(ticket: BoardTicket, state: State, now: number): TicketView 
     ...{ done: doneRows(ticket, state), text },
     ...{ agents: agentsOn(ticket), finished: finished(ticket, state) },
     ...{ because, calm, latest, note, model: modelLine(ticket), why: why(ticket, state) },
+    decisions: decisionsOf(ticket),
     ...{ spent, hasLog, actions: buttons(said), busy: state.busy.has(idOf(ticket)) },
   };
 }
@@ -187,5 +189,6 @@ export function buildView(state: State, part: ReturnType<AlfredPart["view"]>, no
     ...{ results: resultsView(state), settings: settingsView(state, now) },
     report: reportPanelView(state),
     log: state.panel === "log" ? { title, text: state.log } : null,
+    decisions: decisionsView(state, ticket),
   };
 }

@@ -4,12 +4,10 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { callIn, draftText } from "../test-support/call-fake.ts";
-import { issue } from "../test-support/github-fake.ts";
 import { HEAD } from "../test-support/pr-fake.ts";
 import { seedReady, seedShipped } from "../test-support/window-seed.ts";
-import { DOCS_TICKET } from "../test-support/worker-fake.ts";
 import { FITS, legible, misfits } from "./checks.ts";
-import { BODY, expect, IDS, LOOKS, REPO, type Setup, type Shown, TICKETS, test } from "./window.ts";
+import { expect, IDS, LOOKS, REPO, type Setup, type Shown, TICKETS, test } from "./window.ts";
 
 const THEME = "2026-12-24-theme";
 const FOLLOW = "Should it follow the Mac's setting? I'd say yes: the other apps do.";
@@ -22,7 +20,7 @@ const twelve = (from: number) => Array.from({ length: 12 }, (_, i) => from + i);
 const CROWD: Pick<Setup, "issues" | "seed"> = {
   issues: [100, 300]
     .flatMap(twelve)
-    .map((n) => ({ ...issue(n, DOCS_TICKET, { title: TITLE }), body: BODY })),
+    .flatMap((number) => TICKETS.slice(0, 1).map((one) => ({ ...one, number, title: TITLE }))),
   seed(store, dir) {
     for (const n of twelve(300)) seedReady(REPO, n, HEAD, TITLE)(store, dir);
     for (const n of twelve(400)) seedShipped(REPO, n, TITLE)(store, dir);
@@ -135,7 +133,7 @@ for (const look of LOOKS) {
 
       await call.save("2026-12-25-search", { "open.md": "" });
       await call.save(THEME, { "open.md": "" });
-      await expect(s.by(IDS.callProblem)).toContainText("no longer asks this");
+      await expect(s.by(IDS.callProblem)).toContainText("is done with this");
       await expect(s.by(IDS.callQuestion)).toHaveCount(1);
       await s.page.keyboard.type(" first");
       await expect(mine).toHaveValue("Only the board first");

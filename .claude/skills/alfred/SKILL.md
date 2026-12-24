@@ -34,6 +34,9 @@ the open questions. So save a question before you ask it, and run `typed-answers
 typed answer counts like a spoken one: put it on the ticket, take its question out of `open.md`, then
 mark it with `typed-answers.sh --taken <id>`, in that order, or a dropped call loses it. Say in a few
 words that you have it, and never ask that again. It is no yes to a ticket: that is said on the call.
+An answer under a full path is for work in another copy of the repo, where another call may be waiting for
+it: leave it there unless you picked that work up. That call may have picked up yours too, so look in
+`open.md` before you ask a question you saved earlier.
 
 **Let a brain dump finish.** Then list the separate jobs you heard in it, so the user can add or drop
 some, and take them one by one.

@@ -26,6 +26,8 @@ export type Intent =
   | { do: "assign"; choice: string }
   | { do: "ticketEffort"; effort: Effort }
   | { do: "openLog" }
+  /** Opens the decision logs of the selected ticket's runs. */
+  | { do: "openDecisions" }
   /** Opens the selected ticket's issue on GitHub. */
   | { do: "openIssue" }
   /** Opens the repository's page on GitHub. */
@@ -82,7 +84,7 @@ export type DraftAction = "file" | "change" | "save" | "leave" | "drop" | "retry
 /** What the core does for each intent. */
 export type Handlers = { [K in Intent["do"]]?: (intent: Extract<Intent, { do: K }>) => unknown };
 
-export type Panel = "alfred" | "results" | "settings" | "log" | "report";
+export type Panel = "alfred" | "results" | "settings" | "log" | "decisions" | "report";
 
 export type TicketAction =
   | "approve"
@@ -117,6 +119,8 @@ export interface View {
   log: { title: string; text: string } | null;
   /** What calls with Alfred have left unfinished; null or left out for nothing. */
   call?: CallView | null;
+  /** The decision logs of its runs, while their panel is open. */
+  decisions?: DecisionsView | null;
 }
 
 /** It comes by itself and is no panel: it never covers the ticket's buttons or takes focus. */
@@ -247,12 +251,33 @@ export interface TicketView {
   spent?: string | null;
   /** Its last run is over but has a log to read: `openLog` stands beside `because`. */
   hasLog?: boolean;
+  /** Once a run has ended: the button for its decision log (`openDecisions`), or that there is none. */
+  decisions?: { kept: boolean; text: string } | null;
   /** Its buttons in order, the main one first; empty while there is nothing to press. */
   actions: ActionButton[];
   /** What just happened ("Approved. Starts in 6 seconds."), shown beside its Undo action. */
   note: string | null;
   /** A write is on its way: buttons are disabled. */
   busy: boolean;
+}
+
+export interface DecisionsView {
+  title: string;
+  /** What stands in for them until they are read, or when no run has left any. */
+  waiting: string | null;
+  error: string | null;
+  /** The last run's first. `note`: why it has no log, or what is missing from it. */
+  runs: { id: string; label: string; note: string | null; rows: DecisionView[] }[];
+}
+
+/** One decision, in the order they were made. */
+export interface DecisionView {
+  id: string;
+  decision: string;
+  /** When, and in which phase of the work. */
+  tag: string;
+  /** Why, its evidence and its result. */
+  facts: { label: string; text: string }[];
 }
 
 export interface AgentView {
@@ -421,7 +446,7 @@ export interface ReportView {
 }
 
 export interface ReportGroup {
-  id: "waiting" | "merged" | "shipped" | "stopped" | "working";
+  id: "waiting" | "merged" | "shipped" | "ready" | "stuck" | "sent_back" | "working";
   label: string;
   entries: ReportEntry[];
 }
@@ -432,12 +457,19 @@ export interface ReportEntry {
   /** "#12" */
   number: string;
   title: string;
-  /** Beside the title: "Run failed, Dec 21, 9:14 AM"; null for none. */
+  /** Beside the title: "Dec 21, 9:14 AM"; null for none. */
   tag: string | null;
-  /** What the user is to do; only on what waits for them. */
+  /** What it is, in a sentence or two; only on what waits for the user, as the next three are. */
+  what: string | null;
+  /** What iStack would do, "Recommended: Merge it.", or that it has no recommendation; and why. */
+  advice: { pick: string; why: string } | null;
+  risk: string | null;
+  /** All the user can do about it. */
   todo: string | null;
   /** Why it is there. */
   why: string | null;
+  /** The agent's own last words. */
+  said: string | null;
   notes: string[];
   /** What a merge went by, folded away until the user opens it. */
   proof: ReportProof | null;
@@ -503,6 +535,8 @@ export const IDS = {
   /** Beside `latest`: the time and money so far. */
   spent: "ticket-spent",
   openLog: "open-log",
+  openDecisions: "open-decisions",
+  noDecisions: "no-decisions",
   openIssue: "open-issue",
   /** One per action, with `data-action`. */
   action: "ticket-action",
@@ -512,6 +546,9 @@ export const IDS = {
   panel: "panel",
   panelClose: "panel-close",
   logText: "log-text",
+  decisions: "decisions",
+  /** One per row of a decision log. */
+  decision: "decision",
   /**
    * The bar: a <form> whose submit sends. Its input is a <textarea> in which Enter sends; it grows with
    * its text to six lines, and the panels over the bar make room by `--bar-more` (core-focus.ts).
@@ -581,6 +618,9 @@ export const IDS = {
   /** With `data-id`; holds its entries. */
   reportGroup: "report-group",
   reportEntry: "report-entry",
+  /** The recommendation, and why. */
+  reportAdvice: "report-advice",
+  reportRisk: "report-risk",
   reportTodo: "report-todo",
   /** The <summary> of a merge's proof, with `data-id`, its entry's. */
   reportProof: "report-proof",

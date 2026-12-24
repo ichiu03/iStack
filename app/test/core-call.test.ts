@@ -129,14 +129,30 @@ describe("what the calls saved", () => {
     expect(one.view(NOW)?.intakes.map(({ id }) => id)).toEqual(["newer", "new", "c", "b"]);
   });
 
+  it("says a dropped question can still be sent while its folder is there", async () => {
+    const one = part(calls());
+    await one.poll();
+    one.type("Al");
+    const [intake] = calls().intakes;
+    one.engine.read = async () => ({
+      intakes: intake ? [{ ...intake, jobs: [] }] : [],
+      passed: [],
+    });
+    await one.poll();
+    expect(one.question()?.problem).toMatch(/^Your call no longer asks this. Send it/);
+  });
+
   it("keeps what is being typed when its whole folder is done with", async () => {
     const one = part(calls());
     await one.poll();
     one.type("Al");
     one.engine.read = async () => ({ intakes: [], passed: [] });
     await one.poll();
-    expect(one.view(NOW)?.open).toBe(true);
-    expect(one.question()).toMatchObject({ text: "Which?", typed: "Al" });
+    expect(one.view(NOW)).toMatchObject({ open: true, summary: "1 answer not sent" });
+    expect(one.question()).toMatchObject({
+      ...{ text: "Which?", typed: "Al" },
+      problem: "Your call is done with this. Say it on the call if it still counts.",
+    });
     one.handlers.foldCall();
     expect(one.view(NOW)?.open).toBe(false);
     one.handlers.foldCall();

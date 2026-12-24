@@ -7,6 +7,7 @@ import { looks } from "../looks/index.ts";
 import { alfredPart } from "./alfred.ts";
 import { active, cancellable } from "./alfred-view.ts";
 import { callPart } from "./core-call.ts";
+import { decisionsPart } from "./core-decisions.ts";
 import {
   byTestId,
   fitBar,
@@ -108,6 +109,9 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     const ticket = view.ticket && { ...view.ticket, reported };
     return { ...view, ticket, call: calls.view(now, onBoard) };
   }
+  const readDecisions = decisionsPart({
+    ...{ state, bridge, ticket: () => selectedTicket(state), changed: () => draw() },
+  });
 
   function draw(): void {
     document.documentElement.dataset.look = state.look;
@@ -178,6 +182,13 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     // From the first check of GitHub on, the ticket on show stays when others come before it.
     if (left === "gone" || state.sync.at || state.sync.error) pin();
     arrive();
+    followDecisions();
+  }
+
+  /** Reads the logs of the ticket on show when their panel is open on one that is gone from there. */
+  function followDecisions(): void {
+    const on = selectedTicket(state);
+    if (on && idOf(on) !== state.decisions.of) readDecisions();
   }
 
   /** Shows the ticket just filed or changed once the board has it, unless Alfred asks about another. */
@@ -481,6 +492,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     const read = ticket && state.proofs.get(proofKey(ticket) ?? "");
     readProof(!!read && Date.now() - read.at > PROOF_MS);
     readLog();
+    readDecisions();
   }
 
   /** The user picks a ticket: a chat with nothing left to do in it makes way, so A and S work. */
@@ -496,7 +508,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
 
   const OPENED: Record<Panel, () => unknown> = {
     ...{ alfred: () => {}, settings: readAutoMerge, results: readResults, log: readLog },
-    report: report.opened,
+    ...{ report: report.opened, decisions: readDecisions },
   };
 
   /**
@@ -673,6 +685,10 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     openLog: () => {
       pin();
       showPanel("log");
+    },
+    openDecisions: () => {
+      pin();
+      showPanel("decisions");
     },
     openIssue: () => {
       const ticket = selectedTicket(state);
