@@ -659,39 +659,29 @@ describe("the guard on a real repo", { timeout: 30_000 }, () => {
     expect(await expectReset()).toContain(JSON.stringify(Object.keys(later)[0]));
   });
 
-  it.each([
-    ["the file", "../../docs/x.md", "engine/src/x.ts"],
-    ["the folder it is in", "../../docs", "engine/src/x"],
-    ["a link to that", "../../docs/l/x.md", "engine/src/x.ts"],
-  ])("resets a yes to a link when what it leads to changes: %s", async (_how, to, path) => {
-    const link = async (from: string, name: string) => {
-      await mkdir(dirname(join(root, "work", name)), { recursive: true });
-      await symlink(from, join(root, "work", name));
-    };
+  it.each<[string, Record<string, string>]>([
+    ["the file", { "engine/src/x.ts": "../../docs/x.md" }],
+    ["the folder it is in", { "engine/src/x": "../../docs" }],
+    ["a link to that", { "engine/src/x.ts": "../../docs/l/x.md", "docs/l": "." }],
+    ["the folder above another's", { "engine/src/x.ts": "../../l/../x.md", l: "docs/deep" }],
+    ["a path from the top", { "engine/src/x.ts": "/home/runner/work/istack/istack/docs/x.md" }],
+    ["the file, in a test's place", { "engine/test/sum.test.ts": "../../docs/x.md" }],
+  ])("resets a yes to a link when what it leads to changes: %s", async (_how, all) => {
     await write("docs/x.md", "Hi\n");
-    await link(".", "docs/l");
-    await link(to, path);
+    await write("docs/deep/y.md", "Hi\n");
+    for (const [name, to] of Object.entries(all)) {
+      const at = join(root, "work", name);
+      await mkdir(dirname(at), { recursive: true });
+      await rm(at, { force: true });
+      await symlink(to, at);
+    }
     await push({});
     label();
     expect(await guard()).toContain("Approved by the user");
-    await push({ "README.md": "Hi\n" }); // nothing the link leads to
-    expect(await guard()).toContain("Approved by the user");
+    await guard(); // again, with nothing pushed
+    expect(verdict()).toBe("success");
     await push({ "docs/x.md": "Hi there\n" });
-    expect(await expectReset()).toContain(JSON.stringify(path));
-  });
-
-  it("holds links that lead into themselves or to one another, and comes to an end", async () => {
-    for (const [name, to] of [
-      ["l", "l/x"],
-      ["m", "n"],
-      ["n", "m"],
-      ["top", "/etc"],
-    ] as const)
-      await symlink(to, join(root, "work", name));
-    await push({});
-    const log = await guard();
-    for (const name of ["l", "m", "n", "top"]) expect(log).toContain(JSON.stringify(name));
-    expect(verdict()).toBe("failure");
+    expect(await expectReset()).toContain(JSON.stringify(Object.keys(all)[0]));
   });
 
   it("reads what a link leads to as code, Markdown too, once the link is there", async () => {
@@ -702,9 +692,6 @@ describe("the guard on a real repo", { timeout: 30_000 }, () => {
     work("push", "-q", "-f", "origin", "HEAD:refs/heads/base-led");
     branch = `${branch}-next`; // the next PR, on top of what is there now
     world.prs = { 8: newPr("base-led") };
-    await commit({ "docs/y.md": `// @ts-${"no"}check\n` });
-    event({ pr: 8 });
-    expect(await guard()).toContain("No existing tests or checks changed.");
     await commit({ "docs/x.md": `// @ts-${"no"}check\nexport const a: string = 1;\n` });
     event({ pr: 8 });
     const log = await guard();

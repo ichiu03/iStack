@@ -1,37 +1,48 @@
 // The files that decide what a change may do to the checks, whether it is reviewed and when it merges
 // judge every change, so changing one is high risk (.istack/risk.yaml), waits for the user's label
 // (ci/test-guard.ts), and is named where agents and the user read which files do.
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { protectedChanges } from "../../ci/test-guard.ts";
 import { changeRisk } from "../src/conductor/risk.ts";
 
 const read = (path: string) => readFile(new URL(`../../${path}`, import.meta.url), "utf8");
 
-const CONDUCTOR = [
-  ...["check-lines.ts", "clashes.ts", "main-checks.ts", "merges.ts", "named-tests.ts"],
-  ...["okayed-tests.ts", "pr-waits.ts", "review-judge.ts", "review-rows.ts", "reviews.ts"],
-  ...["skill-edit.ts", "switched-off.ts", "switched-off-rows.ts", "undo.ts", "undo-git.ts"],
-  ...["risk.ts", "undo-words.ts", "verdict.ts"],
-].map((name) => `engine/src/conductor/${name}`);
+const FOLDER = "engine/src/conductor/";
+const NAMED = [
+  ...["check-lines.ts", "clashes.ts", "claude-worker.ts", "dispatch.ts", "isolation.ts"],
+  ...["main-checks.ts", "merges.ts", "named-tests.ts", "okayed-tests.ts", "pr-waits.ts"],
+  ...["proof-brief.ts", "proof-desk.ts", "review-judge.ts", "review-rows.ts", "reviews.ts"],
+  ...["risk.ts", "secrets.ts", "skill-edit.ts", "switched-off.ts", "switched-off-rows.ts"],
+  ...["undo.ts", "undo-git.ts", "undo-words.ts", "verdict.ts"],
+];
+/** Told of as every one whose name begins so. */
+const FAMILIES = ["cloud-", "evidence", "planted"];
+const ELSEWHERE = ["engine/src/registry.ts", "engine/src/try/lock.ts"];
 
-const JUDGES = [...CONDUCTOR, "engine/src/try/lock.ts"];
+/** Each of them there is, by its path. */
+async function judges(): Promise<string[]> {
+  const all = await readdir(new URL(`../../${FOLDER}`, import.meta.url));
+  const ours = FAMILIES.map((name) => all.filter((file) => file.startsWith(name)));
+  for (const found of ours) expect(found).not.toEqual([]);
+  return [...[...NAMED, ...ours.flat()].map((name) => `${FOLDER}${name}`), ...ELSEWHERE];
+}
 
 it("a change to any of them is high risk and needs the label", async () => {
-  const found = JUDGES.map(async (path) => {
+  const all = await judges();
+  const found = all.map(async (path) => {
     expect(await read(path)).not.toBe(""); // it is there
     const { level } = await changeRisk("low", [{ filename: path, status: "modified", patch: "" }]);
     return [path, level, protectedChanges(`M\0${path}\0`).length];
   });
-  expect(await Promise.all(found)).toEqual(JUDGES.map((path) => [path, "high", 1]));
+  expect(await Promise.all(found)).toEqual(all.map((path) => [path, "high", 1]));
 });
 
 it("each is told of as such to agents and in the architecture", async () => {
-  const names = JUDGES.map((path) => path.replace("engine/src/conductor/", ""));
+  const names = [...NAMED, ...ELSEWHERE, ...FAMILIES.map((name) => `${name}*.ts`)];
   const architecture = await read("docs/architecture.md");
   const [list = ""] = /Protected:[\s\S]*?listed as\s+`PROTECTED`/.exec(architecture) ?? [];
   for (const text of [await read("AGENTS.md"), list]) {
     expect(names.filter((name) => !text.includes(`\`${name}\``))).toEqual([]);
-    expect(text).toContain("every `planted*.ts`");
   }
 });

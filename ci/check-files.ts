@@ -68,28 +68,36 @@ const CHECKED = /^(?:engine|app|ci|e2e|test-support)\//;
  * folder, and any name that begins with a dot, which TypeScript skips (and lint, `.yarn`). */
 const PASSED_OVER =
   /(?:^|\/)(?:\.|(?:node_modules|dist|test-results|playwright-report|out)(?:\/|$))/;
-const CODE = /\.(?:[cm]?[jt]sx?|css)$/i;
-const SCRIPT = /\.[cm]?[jt]sx?$/i;
+const EVERY = ["lint", "types", "duplicates"];
 
-/** How much of the checking a file of code gets: 3 for all of it, 2 for all but the duplicate check, 1 for
- * lint alone, 0 for less. All there is of it for a style sheet is lint. */
-function checkedBy(path: string): number {
-  if (!CHECKED.test(path) || PASSED_OVER.test(path)) return 0;
-  if (/\.(?:[cm]?ts|css)$/.test(path)) return 3;
-  if (path.endsWith(".tsx")) return 2;
-  return /\.[cm]?jsx?$/.test(path) ? 1 : 0;
+/** What a file is code of, if any; one with no ending is taken for it in the folders those look in. */
+function kindOf(path: string): "script" | "style" | "unnamed" | null {
+  if (/\.[cm]?[jt]sx?$/i.test(path)) return "script";
+  if (/\.css$/i.test(path)) return "style";
+  return CHECKED.test(path) && /(?:^|\/)[^./]+$/.test(path) ? "unnamed" : null;
+}
+
+/** Which of those checks read a file of code. All there is of them for a style sheet is lint. TypeScript
+ * passes over a file of types alone (`skipLibCheck`), which is any with `.d.` in its name. */
+function readBy(path: string): string[] {
+  if (!CHECKED.test(path) || PASSED_OVER.test(path)) return [];
+  if (/\.d\.(?:[^/]*\.)?[cm]?ts$/i.test(path)) return ["lint", "duplicates"];
+  if (/\.(?:[cm]?ts|css)$/.test(path)) return EVERY;
+  if (path.endsWith(".tsx")) return ["lint", "types"];
+  return /\.[cm]?jsx?$/.test(path) ? ["lint"] : [];
 }
 
 /** Whether a file is code that lint, the types or the duplicate check passes over. */
-export const isUnchecked = (path: string) => CODE.test(path) && checkedBy(path) < 3;
+export const isUnchecked = (path: string) =>
+  kindOf(path) !== null && readBy(path).length < EVERY.length;
 
-/** Whether a file that is added at `path`, or moved there from `from`, is code that gets less of the
- * checking than it did, or than code elsewhere gets. */
+/** Whether a file that is added at `path`, or moved there from `from`, is code that one of those checks
+ * doesn't read, and read there before if it was code of that kind already. */
 export function leavesChecks(path: string, from?: string): boolean {
   if (!isUnchecked(path)) return false;
-  const isSameKind =
-    from !== undefined && CODE.test(from) && SCRIPT.test(from) === SCRIPT.test(path);
-  return !isSameKind || checkedBy(from) > checkedBy(path);
+  const now = readBy(path);
+  const isSameKind = from !== undefined && kindOf(from) === kindOf(path);
+  return !isSameKind || readBy(from).some((check) => !now.includes(check));
 }
 
 /** Where `pnpm test` and `pnpm e2e` look for tests: vitest.config.ts, playwright.config.ts, and the

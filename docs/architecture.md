@@ -341,8 +341,8 @@ process calls the engine.
   `engine/src/conductor/`, `dispatch.ts`, `merges.ts`, `clashes.ts`, `undo.ts`, `undo-git.ts`,
   `undo-words.ts`, `main-checks.ts`, `pr-waits.ts`, `named-tests.ts`, `okayed-tests.ts`, `check-lines.ts`,
   `switched-off.ts`, `switched-off-rows.ts`, `risk.ts`, `reviews.ts`, `review-judge.ts`, `review-rows.ts`,
-  `verdict.ts`, `skill-edit.ts`, `claude-worker.ts`, `secrets.ts`, `isolation.ts` (it runs the secret scan)
-  and every `planted*.ts` and `cloud-*.ts`; and `engine/src/try/lock.ts`, the sandbox a pull request is
+  `verdict.ts`, `skill-edit.ts`, `proof-brief.ts`, `proof-desk.ts`, `claude-worker.ts`, `secrets.ts`,
+  `isolation.ts` (it runs the secret scan) and every `planted*.ts`, `evidence*.ts` and `cloud-*.ts`; and `engine/src/try/lock.ts`, the sandbox a pull request is
   tried in on the user's Mac), listed as `PROTECTED` in the script. `judged-lists.test.ts` ties these,
   `AGENTS.md` and `.istack/risk.yaml`, where each is high risk, to one another. Added files pass, except those in `ALWAYS`, which could fake or switch
   off a check or steer an agent (workflows, `.github/actions/`, `.node-version`; `.gitignore` and
@@ -358,16 +358,20 @@ process calls the engine.
   on (`widens`). Taking out any other such line needs none, nor does moving a file with one in it. The
   price: a code comment, a `.txt` or an `.html` that only writes of one waits for the label too.
   - So does a link, added or changed (`links`, by the mode in `git diff --raw`): git shows only where it
-    leads, while a check reads what is there, such as a silencer in Markdown. So a yes to a link ends when
-    what it leads to changes, through other links and folders too (`linksAt`), and Markdown that a link
-    leads to is read as code from then on.
+    leads, while a check reads what is there, such as a silencer in Markdown. Where
+    it leads isn't worked out: a yes to a link ends with any later commit, and while any link is in the
+    repo a silencer in Markdown needs the label too (`hasLinks`; there is no link today). Known gap: once
+    a link in a test's place is merged, a change of what it leads to isn't held as a change of the test.
   - So does code (`.ts`, `.js`, `.mjs`, `.css` and their kin) added or moved where lint, the types or the
     duplicate check pass over it: outside `engine/`, `app/`, `ci/`, `e2e/` and `test-support/`; at a path
-    git ignores, or one with a name that begins with a dot, as a file or a folder; or as `.js`, `.tsx` or
-    their kin, which the types or the duplicate check don't read (`leavesChecks`; `check-files.test.ts`
+    git ignores, or one with a name that begins with a dot, as a file or a folder; as `.js`, `.tsx` or
+    their kin, which the types or the duplicate check don't read; as a file of types alone (`.d.ts`),
+    which `skipLibCheck` has the types pass over; or with no ending in those folders (`leavesChecks`; `check-files.test.ts`
     ties it to those tools' own settings, and asks git itself about every line of `.gitignore`). Code
     that was there before is free. A proof script under `docs/proof/` waits for it so: 1 of 84 merged
     PRs would have needed the label for this alone.
+  - Known gap: code put inside a stretch that is silenced already, between a `biome-ignore-start` or
+    `jscpd:ignore-start` and its end, needs no label, as no line of it silences anything.
   - Known gap: `pnpm-lock.yaml` isn't protected, since ordinary updates touch it, though a changed one
     could bring in another build of Vitest. A change to it is the reviewer's to look at.
   - The conductor's `run.ts` isn't protected, though it calls the limits: too many tickets touch it,
@@ -2183,11 +2187,12 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
   A file moved as it was between places the runners look isn't listed; one also changed says where it was.
 - `POST /evidence` answers it as `checks`, with `all` (whether iStack could look for every changed file)
   and `says`, what the PR's Test changes says of those files (else all of it), in quotation marks nothing in it can close
-  (`quoted`, `review/plain.ts`). The window shows it under "Tests and checks it changes" on a finished
+  (`quoted`, `review/plain.ts`). The window shows it under "What the test-change guard asks about" on a finished
   ticket (`app/src/window/core-checks.ts`, `looks/see-parts.ts`): over 12 lines of a file fold, with the
   count. It says which commit they are of, that the label covers the newest one, and links to all the PR
   changes. While the label is waited for it is never empty: it says that test files only moved (`moved`),
-  or that GitHub doesn't show what the guard found. The report has the facts and the count in `notes`.
+  or that GitHub doesn't show what the guard found. Neither it nor the report calls a file a test or a check
+  that is neither (`other`), such as new code no check reads: they say what the guard asks about. The report has the facts and the count in `notes`.
 - No fix starts by itself of a PR that waits for the label, unless it only changes tests its ticket names,
   and GitHub shows all it changes in them.
 - Known limits: a check whose logic changed in a file the guard doesn't protect; and a table with fewer

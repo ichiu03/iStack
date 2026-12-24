@@ -81,6 +81,13 @@ describe("what a finished ticket's change does to the tests and checks", () => {
     expect(view(page, "success")?.says).toBeNull();
   });
 
+  it("isn't called a test or a check where it is neither", () => {
+    const other = { ...LINT, file: "app/a.js", other: true as const };
+    const asks = "Every line the test-change guard asks about, as of commit 0123456.";
+    for (const files of [[other], [LINT, other]])
+      expect(view({ files, all: true, says: null })?.intro).toBe(asks);
+  });
+
   it("says why it waits for the label though there are no lines to see", () => {
     const none = { files: [], all: true, says: null };
     const moves = "moves test files as they are, to where the tests are run from too.";

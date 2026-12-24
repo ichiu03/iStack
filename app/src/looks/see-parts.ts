@@ -76,8 +76,8 @@ export const doneResults = (id: string, results: DoneRow["results"] = []): Child
     ),
   );
 
-/** The heading over what its change does to the tests and checks that judge it. */
-export const CHECKS = "Tests and checks it changes";
+/** The heading over what its change does to the tests and checks that judge it, or could get past them. */
+export const CHECKS = "What the test-change guard asks about";
 
 /** Lines under their name; ones with nothing in them are told in words, as nobody would see them. */
 function side(name: string, lines: string | null): Child {

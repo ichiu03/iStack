@@ -36,6 +36,8 @@ export interface Guarded {
   lines_only?: true;
   /** It is a link in the PR. */
   link?: true;
+  /** It is no file the guard holds, whatever is changed in it: no test or check. */
+  other?: true;
 }
 
 /** Whether a PR changes more in a file than GitHub shows. GitHub always counts the lines. */
@@ -79,9 +81,9 @@ export function guardedFiles(
     }),
     ...others.flatMap((file): Guarded[] => {
       const { filename: path } = file;
-      if (links.has(path)) return [{ path, did: DOES.L, link: true }];
-      if (isAway(file)) return [{ path, did: DOES.O }];
-      return silences(file) ? [{ path, did: DOES.S, lines_only: true }] : [];
+      if (links.has(path)) return [{ path, did: DOES.L, link: true, other: true }];
+      if (isAway(file)) return [{ path, did: DOES.O, other: true }];
+      return silences(file) ? [{ path, did: DOES.S, lines_only: true, other: true }] : [];
     }),
   ];
 }

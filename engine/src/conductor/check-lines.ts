@@ -167,7 +167,10 @@ export function checkLines(files: ChangedFile[], guarded: Guarded[]): ChangedChe
       ...{ above: text(above), before: text(before), after: text(after), below: text(below) },
       lines: before.length + after.length,
     }));
-    const only = is.lines_only && { lines_only: true as const };
+    const only = {
+      ...(is.lines_only && { lines_only: true as const }),
+      ...(is.other && { other: true as const }),
+    };
     if (!facts.length && !changes.length) return [];
     return [{ file: plain(visible(filename), MOST_PATH), facts, changes, ...only }];
   });
@@ -231,6 +234,10 @@ export async function readChecksChanged(
 /** The files named in the report; the rest are counted. */
 const MOST_NAMED = 5;
 
+/** Whether a PR changes a test or a check itself, by what could be read of it. */
+export const changesChecks = (checks: EvidencePage["checks"]): boolean =>
+  checks?.files.some(({ other }) => !other) ?? false;
+
 /** What the report says of it: the facts, how many lines there are to see, and its agent's words. */
 export function checkNotes({ checks }: Pick<EvidencePage, "checks">): string[] {
   if (!checks?.files.length) return [];
@@ -239,12 +246,12 @@ export function checkNotes({ checks }: Pick<EvidencePage, "checks">): string[] {
   const told = files.filter((one) => one.facts.length);
   const more = told.length - MOST_NAMED;
   const of = files.length > 1 ? `${files.length} files` : quoted(files[0]?.file ?? "");
+  const many = `${lines} ${lines > 1 ? "lines" : "line"}`;
+  const see = files.some(({ other }) => other)
+    ? `The test-change guard asks about ${many} in ${of}; the ticket shows them.`
+    : `It changes ${many} of tests and checks in ${of}; the ticket shows them.`;
   return [
-    ...(lines
-      ? [
-          `It changes ${lines} ${lines > 1 ? "lines" : "line"} of tests and checks in ${of}; the ticket shows them.`,
-        ]
-      : []),
+    ...(lines ? [see] : []),
     ...told.slice(0, MOST_NAMED).map(({ file, facts }) => `${quoted(file)}: ${facts.join(" ")}`),
     ...(more > 0 ? [`${more} more of its files changed as a whole; the ticket names them.`] : []),
     ...(says ? [`Its agent says of its test changes: ${says}`] : []),

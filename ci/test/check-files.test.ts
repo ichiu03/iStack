@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import playwrightConfig from "../../playwright.config.ts";
 import tsconfig from "../../tsconfig.json" with { type: "json" };
 import vitestConfig from "../../vitest.config.ts";
 import { isCollected, isUnchecked, leavesChecks } from "../check-files.ts";
@@ -19,6 +20,8 @@ describe("where the tests run from", () => {
     }
     expect(await read("playwright.config.ts")).toMatch(/testDir: "e2e",\n(?!.*testMatch)/);
     expect(isCollected("e2e/a.spec.ts")).toBe(true);
+    // One focused test, under whatever name, fails the run: else the others skip and it passes.
+    expect(playwrightConfig.forbidOnly).toBe(true);
     const { scripts } = JSON.parse(await read("package.json"));
     const shell = scripts["test:alfred"].split(" && ").map((one: string) => one.slice(5));
     expect(shell.filter(isCollected)).toEqual(shell);
@@ -51,6 +54,21 @@ describe("where lint and the duplicate check look", () => {
     const kinds = ["ts", "mts", "cts", "css", "tsx", "js", "mjs", "cjs", "jsx"];
     expect(kinds.filter((kind) => !isUnchecked(`app/src/a.${kind}`))).toEqual(kinds.slice(0, 4));
     expect(isUnchecked("tools/a.py")).toBe(false); // no check here reads one
+    // Which has the types pass over a file of types alone.
+    expect(tsconfig.compilerOptions.skipLibCheck).toBe(true);
+    const types = ["d.ts", "d.mts", "d.cts", "d.css.ts"].map((ending) => `app/src/a.${ending}`);
+    expect(types.filter((path) => !isUnchecked(path))).toEqual([]);
+    expect(isUnchecked("app/src/ad.ts")).toBe(false);
+  });
+
+  it("isn't in a file with no ending, which nothing reads though it can be run", () => {
+    expect(["engine/run", "app/src/deep/start"].filter(isUnchecked)).toHaveLength(2);
+    expect(["LICENSE", "docs/run", "engine/.gitkeep", "engine/a.txt"].filter(isUnchecked)).toEqual(
+      [],
+    );
+    expect(leavesChecks("engine/run", "engine/run.ts")).toBe(true);
+    expect(leavesChecks("engine/run", "docs/run")).toBe(true);
+    expect(leavesChecks("engine/start", "engine/run")).toBe(false);
   });
 
   it("isn't in what git ignores, though a file there is in git", async () => {
@@ -85,5 +103,9 @@ describe("where lint and the duplicate check look", () => {
     expect(leavesChecks("app/a.js")).toBe(true);
     expect(leavesChecks("app/b.tsx", "app/a.js")).toBe(false);
     expect(leavesChecks("app/b.cts", "app/a.ts")).toBe(false);
+    expect(leavesChecks("app/a.d.ts", "app/a.ts")).toBe(true);
+    expect(leavesChecks("app/a.d.ts", "app/a.tsx")).toBe(true); // each reads what the other isn't by
+    expect(leavesChecks("app/a.tsx", "app/a.d.ts")).toBe(true);
+    expect(leavesChecks("app/a.d.ts", "app/a.js")).toBe(false);
   });
 });

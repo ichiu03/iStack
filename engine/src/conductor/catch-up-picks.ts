@@ -388,9 +388,11 @@ function withChecks({ pick: own, why }: CatchUpPick, off: ChecksOff | null): Cat
   return pick(SWITCH_ON, `${sentence(held)} ${why} You can also merge it on GitHub yourself.`);
 }
 
-/** A finished PR that changes tests. */
-export function labelPick(one_way: string | null): CatchUpPick {
-  const judge = "Whether the changed tests still check the right thing is yours to judge";
+/** A finished PR that waits for the label; `tests` when it changes tests or checks themselves. */
+export function labelPick(one_way: string | null, tests = false): CatchUpPick {
+  const judge = tests
+    ? "Whether the changed tests or checks still check the right thing is yours to judge"
+    : "Whether what the test-change guard found is all right is yours to judge";
   const final = undone(one_way);
   return none(final ? `${judge}, and ${final}.` : `${judge}: iStack can't.`);
 }

@@ -56,7 +56,7 @@ import {
   YOUR_PICK,
 } from "./catch-up-picks.ts";
 import type { Basis, Made, Move, Payer, Whose } from "./catch-up-rows.ts";
-import { checkNotes } from "./check-lines.ts";
+import { changesChecks, checkNotes } from "./check-lines.ts";
 import { CONFLICTS, leftOpenBy, NO_CHECKS, settlesItself } from "./clashes.ts";
 import { NEVER_FITS, type StartLimits, startLimits, today } from "./dispatch.ts";
 import { ghProblem } from "./gh-problem.ts";
@@ -529,8 +529,9 @@ function toCheck(reading: Reading, ticket: BoardTicket): CatchUpWaiting | CatchU
     });
     return { ...entry, recommended, why: passed };
   }
-  const changes = now ? "It changes existing tests or checks." : CHANGED;
-  return { ...entry, recommended: labelPick(one_way), why: `${changes} ${ONLY_YOU}` };
+  const tests = changesChecks(now?.page.checks);
+  const says = now ? `${tests ? "It changes tests or checks: the" : "The"} ${ASKS}.` : GUARD_ASKED;
+  return { ...entry, recommended: labelPick(one_way, tests), why: `${says} ${ONLY_YOU}` };
 }
 
 /** Whether a PR waits for another that is one to merge itself: opened earlier, so this ends. */
@@ -545,7 +546,9 @@ function mergesFirst(reading: Reading, now: Readiness | undefined): boolean {
 const keptOneWay = ({ store, board }: Reading, { pr }: BoardTicket) =>
   pr === null ? null : store.oneWay(board.repo, pr);
 
-const CHANGED = "It changed existing tests or checks when iStack last looked.";
+/** What is known of any PR that waits for the label. */
+const ASKS = "test-change guard asks for your yes";
+const GUARD_ASKED = "The test-change guard asked for your yes when iStack last looked.";
 
 /** Whether a PR in review can't go on until the user resumes automatic reviews. */
 function held({ board, live }: Reading, { number, state, run }: BoardTicket): boolean {

@@ -35,7 +35,10 @@ const MOVES = "test files as they are, to where the tests are run from too.";
 
 /** What there is to see, in a sentence or two; "" for nothing. */
 function seen({ files, moved, all }: ChecksChanged, commit: string, waits: boolean): string {
-  const every = `Every line it changes in the tests and checks that judge it, as of commit ${commit}.`;
+  const what = files.some(({ other }) => other)
+    ? "Every line the test-change guard asks about"
+    : "Every line it changes in the tests and checks that judge it";
+  const every = `${what}, as of commit ${commit}.`;
   const some = files.length > 0 && every;
   const moves = moved && (files.length || waits) && `It ${some ? "also" : "only"} moves ${MOVES}`;
   // The guard reads the commits themselves, where iStack has only what GitHub shows of them.

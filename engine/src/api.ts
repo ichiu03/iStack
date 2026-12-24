@@ -433,6 +433,8 @@ export interface ChangedCheck {
   changes: ChangedLines[];
   /** `changes` has only its lines that silence a check, or that ended that: the rest is code, and free. */
   lines_only?: true;
+  /** It is no test or check itself: the guard asks about it for what it could get past one. */
+  other?: true;
 }
 
 /** Lines that changed together, whole, how many, and up to two on each side of them as they are now. Null

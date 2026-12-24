@@ -94,7 +94,7 @@ describe("the lines a change makes to the tests and checks", () => {
     const prose = file("docs/a.md", `@@ -0,0 +1 @@\n+${SILENCER}`, { status: "added" });
     expect(listed(added, prose, file("app/src/b.ts", `@@ -1 +0,0 @@\n-${SILENCER}`))).toEqual([
       {
-        ...{ file: "app/src/a.ts", facts: [], lines_only: true },
+        ...{ file: "app/src/a.ts", facts: [], lines_only: true, other: true },
         changes: [change("", `${quote}\n// @TS-${"no"}Check`, "const a = 1;")],
       },
     ]);
@@ -109,7 +109,7 @@ describe("the lines a change makes to the tests and checks", () => {
     const patch = `@@ -1,3 +1,1 @@\n-old\n-${end}\n same`;
     expect(listed(file("app/src/a.ts", patch))).toEqual([
       {
-        ...{ file: "app/src/a.ts", facts: [], lines_only: true },
+        ...{ file: "app/src/a.ts", facts: [], lines_only: true, other: true },
         changes: [change(end, "", undefined, "same")],
       },
     ]);
@@ -341,6 +341,7 @@ describe("a PR that changes the tests or checks", FLOW, () => {
           file: link.filename,
           facts: ["It is a link: what is read in its place is the file it leads to."],
           changes: [change("", "../../docs/x.md")],
+          other: true,
         },
       ],
       ...{ all: true, says: null },
@@ -362,7 +363,7 @@ describe("a PR that changes the tests or checks", FLOW, () => {
       files: [
         { file: TEST, facts: [], changes: [change("", "  return;", "it")] },
         {
-          ...{ file: "app/src/a.ts", facts: [], lines_only: true },
+          ...{ file: "app/src/a.ts", facts: [], lines_only: true, other: true },
           changes: [change("", SILENCER)],
         },
         { file: "e2e/b.spec.ts", facts: ["This file is gone."], changes: [change("x", "")] },
@@ -373,11 +374,37 @@ describe("a PR that changes the tests or checks", FLOW, () => {
     await m.w.review();
     expect((await m.catchUp()).waiting[0]?.notes).toEqual(
       expect.arrayContaining([
-        "It changes 3 lines of tests and checks in 3 files; the ticket shows them.",
+        "The test-change guard asks about 3 lines in 3 files; the ticket shows them.",
         "“e2e/b.spec.ts”: This file is gone.",
         `Its agent says of its test changes: ${says}`,
       ]),
     );
+  });
+
+  it("is told of in the report by what is known: a test or a check only when it changes one", async () => {
+    const told = async (...files: ChangedFile[]) => {
+      m.github.files = files;
+      const [one] = (await m.catchUp()).waiting;
+      return [one?.for, one?.why, one?.recommended.why, one?.notes];
+    };
+    const app = file("app/src/a.js", "@@ -0,0 +1,2 @@\n+a();\n+b();", { status: "added" });
+    await m.w.review();
+    m.wantLabel();
+    const asks = "test-change guard asks for your yes. Only you can add the tests-approved label.";
+    expect(await told(app)).toEqual([
+      ...["label", `The ${asks}`],
+      "Whether what the test-change guard found is all right is yours to judge: iStack can't.",
+      expect.arrayContaining([
+        "The test-change guard asks about 2 lines in “app/src/a.js”; the ticket shows them.",
+      ]),
+    ]);
+    expect(await told(EARLY)).toEqual([
+      ...["label", `It changes tests or checks: the ${asks}`],
+      "Whether the changed tests or checks still check the right thing is yours to judge: iStack can't.",
+      expect.arrayContaining([
+        `It changes 1 line of tests and checks in “${TEST}”; the ticket shows them.`,
+      ]),
+    ]);
   });
 
   it("is told apart from one that touches none, says nothing, or can't be read", async () => {

@@ -17,7 +17,6 @@
 // PR's head. The trigger runs the PR's own copy, so nothing from it is trusted beyond the run's
 // identity (workflow path, commit, repository); everything else is read live from the API, and the
 // PR's commits are only ever read as data (`git diff`, `diff-tree`, `rev-list`), never checked out or run.
-import { posix } from "node:path";
 import { blame, everSince, type Get } from "./broke-main.ts";
 import { isProse, leavesChecks, silencersIn } from "./check-files.ts";
 import { undoneMerge } from "./exact-undo.ts";
@@ -70,9 +69,10 @@ const ALWAYS = [
  * the CI scripts in `ci/` (this guard, the new-tests check and the proof comment), and everything
  * in ALWAYS. Also what sets the limits on agents and judges their work: `AGENTS.md`, the registry
  * with its budgets, the prices they are counted in, the risk rules, the code that reads those, runs
- * a worker within them (here or in the cloud), scans for secrets, decides on a verdict, a merge or
- * its undo and shows the user what a change does to the checks, the reviewer, the sandbox a pull request is tried in on the user's Mac, and the skill that
- * proves a change in the real app. `pnpm-lock.yaml` is left
+ * a worker within them (here or in the cloud), scans for secrets, asks for and keeps the evidence of
+ * its work, decides on a review, a verdict, a merge or its undo and shows the user what a change does
+ * to the checks, the reviewer, the sandbox a pull request is tried in on the user's Mac, and the skill
+ * that proves a change in the real app. `pnpm-lock.yaml` is left
  * out, since ordinary updates touch it: a known gap (docs/architecture.md).
  */
 const PROTECTED = [
@@ -100,8 +100,6 @@ interface Entry {
   /** What the file is in the PR, by git's mode; only `--raw` says it. */
   mode?: string;
   paths: string[];
-  /** Of a link, the files and folders of the PR that it leads to. */
-  leads?: string[];
 }
 
 /** Parses `git diff -z` output, `--name-status` or `--raw` (NUL-separated, so no path is quoted). */
@@ -152,19 +150,19 @@ export function protectedChanges(prDiff: string, baseFiles: string[] = []): Entr
 }
 
 /**
- * The other entries of the PR's diff that add a line that can silence a check, outside Markdown that no
- * link leads to (`isLed`), or take out one that ended that. `diffOf` gives the diff of an entry's files.
- * One that was Markdown until now is read whole: what silenced nothing there may now.
+ * The other entries of the PR's diff that add a line that can silence a check, outside Markdown while no
+ * link can lead to it (`linked`), or take out one that ended that. `diffOf` gives the diff of an entry's
+ * files. One that was Markdown until now is read whole: what silenced nothing there may now.
  */
 export function silencing(
   prDiff: string,
   known: Entry[],
   diffOf: (paths: string[]) => string,
-  isLed = (_path: string) => false,
+  linked = false,
 ) {
   return others(prDiff, known).filter(({ status, paths }) => {
     const now = paths.at(-1) ?? "";
-    if (status === "D" || (isProse(now) && !isLed(now))) return false;
+    if (status === "D" || (isProse(now) && !linked)) return false;
     return silencersIn(diffOf(isProse(paths[0]) ? [now] : paths)).length > 0;
   });
 }
@@ -179,39 +177,9 @@ const isLink = ({ mode }: Entry) => mode === "120000";
 export const links = (rawDiff: string, known: Entry[]): Entry[] =>
   others(rawDiff, known).filter(isLink);
 
-/** As many links in a row as Linux follows: one that leads into itself would go on for good. */
-const MOST_LINKS = 40;
-
-/** Whether a path is `place`, or in it; "." is the whole repo. */
-const isIn = (path: string, place: string) =>
-  place === "." || path === place || path.startsWith(`${place}/`);
-
-/** The links of a commit, each with all it leads to in the repo: through other links too. */
-export function linksAt(git: Git, commit: string): Map<string, string[]> {
-  const files = git(["ls-tree", "-r", "-z", commit]).split("\0");
-  const next = new Map(
-    files.flatMap((line) => {
-      const [, blob = "", path = ""] = /^120000 blob (\w+)\t(.+)$/s.exec(line) ?? [];
-      if (!path) return [];
-      const to = git(["cat-file", "blob", blob]);
-      return to.startsWith("/")
-        ? []
-        : [[path, posix.join(posix.dirname(path), to).replace(/\/$/, "")]];
-    }),
-  );
-  const follow = (path: string): string[] => {
-    const seen = new Set<string>();
-    for (let at = next.get(path); at !== undefined && !seen.has(at); ) {
-      if (seen.size === MOST_LINKS) break;
-      seen.add(at);
-      const now: string = at;
-      const via = [...next.keys()].find((link) => isIn(now, link));
-      at = via && `${next.get(via)}${now.slice(via.length)}`;
-    }
-    return [...seen];
-  };
-  return new Map([...next.keys()].map((path) => [path, follow(path)]));
-}
+/** Whether a commit has any link in it. */
+const hasLinks = (git: Git, commit: string) =>
+  /(?:^|\0)120000 /.test(git(["ls-tree", "-r", "-z", commit]));
 
 /** The other entries that put code where lint, the types or the duplicate check pass over it. */
 export const unwatched = (prDiff: string, known: Entry[]): Entry[] =>
@@ -227,15 +195,18 @@ function others(diff: string, known: Entry[]): Entry[] {
   return entries(diff).filter(({ paths }) => !guarded.has(paths[0]));
 }
 
-/** The protected changes a later diff touched, by base path (or a rename's new path): what a link leads to
- * is the link's own content to whatever reads it. */
+/**
+ * The protected changes a later diff touched, by base path (or a rename's new path). A link is touched by
+ * any change at all: what it leads to is its content to whatever reads it, and where that is isn't worked
+ * out here.
+ */
 export function touchedChanges(changes: Entry[], sinceApproval: string): string[] {
   const touched = entries(sinceApproval).flatMap((entry) => entry.paths);
   return changes
     .filter(
-      ({ paths, leads = [] }) =>
-        paths.some((path) => touched.includes(path)) ||
-        leads.some((place) => touched.some((path) => isIn(path, place))),
+      (change) =>
+        (isLink(change) && touched.length > 0) ||
+        change.paths.some((path) => touched.includes(path)),
     )
     .map((change) => change.paths[0]);
 }
@@ -343,7 +314,10 @@ export function judge(changed: string[], approval: Approval, brought: Brought = 
         "This PR adds lines that can silence a check (biome-ignore, @ts-ignore and the like), or takes out the end of one",
         silencers,
       ],
-      ["This PR adds links, and what a link leads to can be more than it shows", links],
+      [
+        "This PR adds links, and what a link leads to can be more than it shows, so any later commit ends a yes to it",
+        links,
+      ],
       ["This PR adds code that lint, the types or the duplicate check pass over", unwatched],
     ] as const
   )
@@ -477,20 +451,17 @@ async function judgePull(github: GitHub, repo: string, pull: Pull, git: Git): Pr
   const changed = protectedChanges(diff(range), baseFiles);
   // Shown whatever git takes the file for: a binary one, or what an attribute says of it.
   const shown = ["diff", "-U0", "-M", "--text", "--no-ext-diff", "--no-textconv", range, "--"];
-  const leading = linksAt(git, head);
-  const led = [...leading.values()].flat();
+  const raw = git(["diff", "--raw", "-z", "-M", range]);
   const silencers = silencing(
     diff(range),
     changed,
     (paths) => git(["--literal-pathspecs", ...shown, ...paths]),
-    (path) => led.some((place) => isIn(path, place)),
+    hasLinks(git, head),
   );
-  const linked = links(git(["diff", "--raw", "-z", "-M", range]), changed);
+  const linked = links(raw, changed);
   const away = unwatched(diff(range), changed);
-  const changes = [...changed, ...silencers, ...linked, ...away].map((change) => ({
-    ...change,
-    leads: leading.get(change.paths.at(-1) ?? ""),
-  }));
+  // Each link the PR brings, also in place of a test, which the first list tells only as changed.
+  const changes = [...changed, ...silencers, ...links(raw, []), ...away];
   const undone = changes.length > 0 ? await undoOfBroken(github, repo, pull, git) : null;
   if (undone) {
     const message = `It only undoes ${undone}, which broke ${pull.base.ref}: no label needed.`;
