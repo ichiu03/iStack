@@ -35,6 +35,7 @@ import { plainNames, readBoard } from "./board.ts";
 import {
   byUrgency,
   checkPick,
+  isUnproven,
   type Known,
   labelPick,
   resumePick,
@@ -185,6 +186,18 @@ function shipped({ store, board, tickets, since, until }: Reading) {
 /** What a review that blocked a PR said of it, after the engine's own words (verdict.ts). */
 const BLOCKED = /^(the review of PR #\d+ was blocked): (.+)$/s;
 
+/** The reason a ticket came to the user in iStack's own words, and apart, what the reviewer said. */
+function apart(store: TicketStore, { repo, number }: BoardTicket, reason: string) {
+  const [, blocked, found] = BLOCKED.exec(reason) ?? [];
+  if (!found) return { own: reason, found: null };
+  if (!isUnproven(reason)) return { own: blocked, found };
+  // What isn't proven is iStack's own line, with the reviewer's under it (review/port.ts, `judge`).
+  const summary = store.latestReview(repo, number)?.result?.summary ?? "";
+  if (plain(summary) !== found) return { own: reason, found: null };
+  const [line, ...rest] = summary.split("\n");
+  return { own: `${blocked}: ${line}`, found: rest.join(" ") || null };
+}
+
 /**
  * Why a ticket was sent to the user, which dropped its route: its last run still names its agent. What
  * a reviewer said is apart from what iStack says.
@@ -192,7 +205,7 @@ const BLOCKED = /^(the review of PR #\d+ was blocked): (.+)$/s;
 function whyStopped(store: TicketStore, ticket: BoardTicket, input: RoutingInput) {
   const { agent = null, model = null } = store.attempts(ticket.repo, ticket.number).at(-1) ?? {};
   const reason = ticket.reason ?? "it was sent to you, with no reason kept";
-  const [, own = reason, found] = BLOCKED.exec(reason) ?? [];
+  const { own, found } = apart(store, ticket, reason);
   const why = [own, ticket.last_try?.why].filter(Boolean).join(" ");
   const of = { agent, model, reason: ticket.route?.reason ?? "" };
   return { why: told(why, input, of), reviewer_said: found ? quoted(found, input, of) : null };
@@ -489,9 +502,10 @@ function toStart(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
 function withUser(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
   const kind = ticket.sent_back ? "sent_back" : "stopped";
   const run = ticket.last_try && reading.store.lastAttempt(ticket.repo, ticket.number);
+  const todo = kind === "stopped" && isUnproven(ticket.reason) ? "unproven" : kind;
   return {
     ...{ ...entryOf(reading, ticket), for: kind, at: cameAt(reading, ticket) },
-    ...{ what: WHAT[kind], todo: todoFor(kind, ticket.github) },
+    ...{ what: WHAT[kind], todo: todoFor(todo, ticket.github) },
     recommended: ticketPick(kind, ticket, known(reading, ticket, run), null),
     ...(!ticket.sent_back && whyStopped(reading.store, ticket, reading.input)),
     said: saidBy(reading, run),

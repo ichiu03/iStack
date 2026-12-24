@@ -29,7 +29,6 @@ const pick = (what: string, why: string): CatchUpPick => ({ pick: what, why });
 const none = (why: string): CatchUpPick => ({ pick: null, why });
 
 const NOT_YET = "Don't merge it yet.";
-const LOOK_FIRST = "Look at what isn't proven, then merge it.";
 const TRY_FIRST = "Try it, then merge it.";
 const CHANGE = "Change what its ticket asks for, then try again.";
 
@@ -100,6 +99,13 @@ function again({ last_try }: BoardTicket, { ended, said, mostFailures }: Known):
   return pick("Try again.", `It has failed ${times(failures)}${most}.`);
 }
 
+/** What iStack writes when it holds a PR only because not all of it is proven (review/port.ts). */
+const UNPROVEN =
+  /^the review of PR #\d+ was blocked: It waits for you, as not all of it is proven\./;
+
+/** Whether that is why the ticket came to the user, and not what a reviewer said against it. */
+export const isUnproven = (reason: string | null): boolean => UNPROVEN.test(reason ?? "");
+
 /** What the engine writes on a ticket it gives to the user, and what helps; first match wins. */
 const STOPPED: [RegExp, CatchUpPick][] = [
   [
@@ -122,6 +128,13 @@ const STOPPED: [RegExp, CatchUpPick][] = [
     pick(
       "Switch an agent on in the settings, then try again.",
       "None that may take it is on and working.",
+    ),
+  ],
+  [
+    UNPROVEN,
+    pick(
+      "Look at what isn't proven first.",
+      "Its review found nothing that must be fixed, so whether that is enough is yours to weigh.",
     ),
   ],
   [
@@ -215,11 +228,10 @@ export interface Finished {
   merges: boolean;
 }
 
-/** A finished PR nothing holds back, and that can be undone: by what is proven, and its risk. */
-function weighed({ page, risk: { level, raised } }: Readiness, passed: string): CatchUpPick {
+/** A finished PR nothing holds back, and that can be undone: by its risk. */
+function weighed({ risk: { level, raised } }: Readiness, passed: string): CatchUpPick {
   const risky = raised ?? (level === "high" ? HIGH : null);
   const all = risky ? `${passed} ${sentence(risky)}` : passed;
-  if (page.criteria.some((one) => one.status !== "proven")) return pick(LOOK_FIRST, all);
   if (level === "low" || level === "medium") return pick("Merge it.", all);
   const why = sentence(`${risky ?? "it is of unknown risk"}, so see it work first`);
   return pick(TRY_FIRST, `${passed} ${why}`);
@@ -261,10 +273,11 @@ export function ticketPick(
 }
 
 /** What the user can do about each thing that waits. */
-const TODO: Record<CatchUpWaiting["for"] | "again", string> = {
+const TODO: Record<CatchUpWaiting["for"] | "again" | "unproven", string> = {
   yes: "Say yes to it, or send it back.",
   again: "Try again, or send it back.",
   stopped: "Try again, or change its ticket first.",
+  unproven: "Look at its pull request on GitHub and merge it there, or ask for another review.",
   check: "Try it, then merge its pull request on GitHub.",
   label: "Look at the test changes, then add the tests-approved label on GitHub.",
   resume: "Resume the automatic reviews.",

@@ -227,6 +227,15 @@ describe("a ticket whose last run failed", () => {
     expect(plainReason({ agent: null, reason })).toBe("No routing rule says who takes it now.");
   });
 
+  it.each([
+    "type docs, size S → codex/cheap (rule small-mechanical-to-cheap); effort high (retry)",
+    "complexity high → claude-code/default (rule hard); effort high (retry, already high)",
+    "type docs, complexity low → claude-code/default (rule easy); effort medium (retry, one step up from low)",
+  ])("is another try by any rule, also one the registry no longer has: %s", (routed) => {
+    const reason = `retry after attempt 1 failed: ${RAW}; ${routed}`;
+    expect(plainReason({ agent: "claude-code", reason })).toBe(`Another try: ${routed}`);
+  });
+
   it("is another try from the next yes on, by the same rule, with none of the run's own words", async () => {
     // The run's own words may look like the engine's on the route: only the last of those count.
     const raw = `${RAW}; size S → /Users/someone; no routing rule matches`;
@@ -245,7 +254,7 @@ describe("a ticket whose last run failed", () => {
     await w.end(7);
     await note();
     const again = expect.stringMatching(
-      /^Another try: type docs, size S → Sol \(rule small-mechanical-to-cheap\); (?!.*(?:Command failed|\/Users|attempt))/,
+      /^Another try: any ticket → Opus 5\.5 \(rule default\); (?!.*(?:Command failed|\/Users|attempt))/,
     );
     expect(reasons).toEqual({ approved: again, running: again, in_review: again });
   });

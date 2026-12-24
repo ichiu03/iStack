@@ -146,6 +146,21 @@ describe("a busy night", FLOW, () => {
     });
   });
 
+  it("has a PR with something unproven looked at first, and keeps iStack's words from the reviewer's", async () => {
+    const criteria = [{ id: "C1", status: "unproven" as const, proof: "", why: "no run shows it" }];
+    m = await mergeWorld([answer("ship", [], { criteria })]);
+    await m.w.review();
+    const [waiting] = (await m.catchUp()).waiting;
+    const unproven =
+      "It waits for you, as not all of it is proven. C1 is unproven: no run shows it";
+    expect(waiting).toMatchObject({
+      ...{ for: "stopped", why: `the review of PR #${PR} was blocked: ${unproven}` },
+      ...{ reviewer_said: "The fake says ship.", said: null },
+      recommended: { pick: "Look at what isn't proven first." },
+      todo: "Look at its pull request on GitHub and merge it there, or ask for another review.",
+    });
+  });
+
   it("asks for a yes to the fixes of one sent back, once, with what they are", async () => {
     m = await mergeWorld([answer("fix", ["major"])]);
     await m.w.review();

@@ -60,7 +60,7 @@ process calls the engine.
   Schema and validator; no dependencies), `port.ts` (`ReviewInput`, `Reviewer`, `runReview`, the
   fixed verdict rule), `fake.ts` and `claude.ts` (adapters), `reviewers.ts` (the adapters the
   engine offers; add one there), `gather.ts` and `clone.ts` (the input
-  from gh and git), `comment.ts` (the PR comment), `diff.ts`, `review-cli.ts`. See "Reviewer"
+  from gh and git), `ci-log.ts` (what a failed CI step printed, made safe to quote), `comment.ts` (the PR comment), `diff.ts`, `review-cli.ts`. See "Reviewer"
   below. Done check: `done-check.ts` (the rules, pure), `plain.ts` (makes PR and reviewer text plain),
   `facts.ts` (reads the PR, ticket, CI, guard and proof comment through gh), `markdown.ts` (the
   ticket's goal, reasoning and done criteria, and the PR body's proof rows), `prose.ts` (the body's own
@@ -302,21 +302,25 @@ process calls the engine.
   [--verdict <file>] [--json]`, and the Evidence section of the app (`app/src/evidence.ts`). Plain
   code, no model. A PR is done (ready for the user) when on its head: CI's run of `ci.yml` (found
   by path through the Actions API) succeeded; `test-guard` succeeded; CI's proof comment is for
-  that head (and run); the PR closes exactly one ticket of the repo, with done criteria; no
-  criterion is `unmet` by the verdict; and a verdict is given, fits the schema and is `ship` on
+  that head (and run); the PR closes exactly one ticket of the repo, with done criteria; every
+  criterion is proven, and the verdict calls none of them `unmet` or `unproven`, nor what makes the
+  change safe unproven (one that is unproven or inconclusive is a reason, never a flag); and a verdict is given, fits the schema and is `ship` on
   that head. With no verdict the PR isn't done; `gatesPass` says whether everything else holds
   (shown as "Gates pass, not reviewed"). Flags go with a done PR to the user: the guard failing
   only for want of `tests-approved` (its two "add the label" messages, kept in step with
-  `ci/test-guard.ts` by a test), unproven or inconclusive criteria, rows matched by order.
+  `ci/test-guard.ts` by a test), rows matched by order.
   - Criteria are the ticket's `### Done criteria` checklist, numbered C1, C2, … The PR body's
-    "Done criteria and proof" rows (its first table, else its top-level list items) are matched by
+    "Done criteria and proof" rows (`readProof`: what is under each heading that starts with a
+    criterion's number, else its first table, else its top-level list items) are matched by
     the criterion numbers they start with ("C2, C3: …"; later mentions don't count), else by
-    order. A row's proof: a named test file at the head
+    order, if there are as many as the criteria. A row's proof: a named test file at the head
     whose CI step passed (`pnpm test` for `*.test.ts` and `test-*.sh`, `pnpm e2e` for
     `*.spec.ts`; job-level until plan phase 4), a code span naming a CI job or step that passed,
     or a screenshot in CI's `e2e-results` (downloaded with `gh run download` only then). Every
-    named proof must check out. The word "inconclusive" anywhere in a row keeps its criterion
-    inconclusive, never proven (a false inconclusive is the safe mistake).
+    named proof must check out. Words of doubt anywhere in a row (`doubt`: inconclusive,
+    unproven, couldn't prove, not tested, a result of fail) keep its criterion from being proven, and
+    in the section outside every criterion's row they keep all of them from it: a false doubt is the
+    safe mistake.
   - On a PR one of the conductor's runs opened (`evidence`, `conductor/reviews.ts`), the verdict is
     the stored one, the criteria are those of the body the user approved, and the PR must close the
     ticket it was run for. On any other PR, and in `pnpm done-check`, the ticket is the one the
@@ -429,7 +433,7 @@ process calls the engine.
   Caps per ticket: the size's budget × `hard_multiplier`, across its attempts; `--attempt-*`
   lower each attempt's. Up to `max_failed_attempts` (2) attempts per arm: a retry only when the
   run itself failed by what the pipeline sees (no clean end, no commit, or no PR file), never by
-  the hidden tests. iStack's retry is routed again with effort high; the control's prompt gets
+  the hidden tests. iStack's retry is routed again, one effort step up; the control's prompt gets
   "The previous attempt failed: <reason>". The run cap is never overspent by what it schedules:
   a block starts only if the cap, less what's spent and what running attempts may still spend
   (their caps), covers both arms' first attempts at full cap; a retry only if it covers the
@@ -596,8 +600,9 @@ process calls the engine.
 `~/.istack/settings`, or `ISTACK_SETTINGS`: one `key=value` per line, shared with Alfred's
 `voice-mode.sh`. Every writer replaces only its own key's line and keeps the rest.
 - `voice=on|off`: Alfred's voice mode. Missing or other values read as unset.
-- `effort=low|medium|high`: the default effort, never higher. Missing or other values read as
-  medium. The engine refuses to write anything else (400).
+- `effort=low|medium|high`: the usual effort, never higher. Missing or other values read as
+  medium. The engine refuses to write anything else (400). Routing doesn't read it: a ticket's
+  complexity sets its effort.
 - `look=arcade|kitchen|midnight`: how the one-page window looks. Missing or other values read as
   midnight; the engine refuses to write anything else (400).
 - `auto_merge=on|off`: whether the engine merges by itself. Only a valid `on` turns it on; the
@@ -726,29 +731,34 @@ process calls the engine.
     ticket to the rule's fallback: switched off in settings (`agent.<name>=off`), off in the
     registry with no setting, or with no adapter (`ADAPTERS` in `workers.ts`, or the runner's
     `adapters`; only `claude-code` today). If the fallback can't either, the ticket goes to
-    `needs_user`.
-  - Effort: high for a retry or high risk; low only for risk low and complexity low, at any
-    routable size (no `complexity:` label is not low); otherwise the user's `effort=` (medium
-    when unset), except that a default of low gives medium there: low never applies outside risk
-    low and complexity low. No rule raises effort for high complexity; that is a judgment call
-    (the user raises it at approval). Never above high. A retry (`decideRoute`'s `retry`) is
-    routed by the Runner after a counted failure (see "Runs", End).
+    `needs_user`. Rules match on type, risk, size and complexity; for a rule, a missing or unknown
+    complexity is medium, and a rule naming any other than low, medium or high is refused.
+  - Claude does every ticket for now (the user, 2026-12-23): the repo's one rule sends any ticket
+    to `claude-code`. Codex and Devin stay registered but off, and get no work.
+  - Effort (`effortFor`): the ticket's complexity, low, medium or high; medium with no
+    `complexity:` label. Risk, type, size and the settings' `effort=` don't change it; the user can,
+    at approval. A ticket coming back after a run never gets less than that run used (`last`), so a
+    raise by the user holds, and gets one step more, up to high, after a counted failure (see
+    "Runs", End) or a `fix` verdict (`harder`).
+  - Needing the Mac (`macNeed`): whether the ticket's body, as last synced, says "needs the Mac", with
+    what for ("needs the Mac: Xcode"), under `### Waits for` (or `### Depends on`, as today's form
+    has it). "No longer needs the Mac" and "needs the Mac: none" are a no. Nothing reads it yet: it is for choosing between the cloud and the Mac.
   - The reason says it all in one line: the labels the rule matched, the rule and its pick, why
-    an agent was passed over, the fallback, the effort and why, and the budget. E.g. "type docs,
-    size S → codex/cheap (rule small-mechanical-to-cheap); codex has no adapter yet → fallback
-    claude-code/default; effort medium (default); budget 45 min, $10".
+    an agent was passed over, the fallback if it can take work, the effort and why, and the budget.
+    E.g. "any ticket → claude-code/default (rule default); effort low (complexity low); budget 45
+    min, $10".
   - The approval queue adds `why` to each waiting ticket (`explainRoute`): in plain words, what
     the rule matched the ticket as, the pick and the rule, the agent's strength (its
-    `strengths:`), the fallback, and why each other agent got nothing. E.g. "A small docs ticket →
-    claude-code/default (claude-opus-5-5), the fallback of rule small-mechanical-to-cheap: that
-    rule prefers codex/cheap (sol), but codex has no adapter yet. docs is one of claude-code's
-    strengths. Not devin: devin is off in the registry." Worked out when the queue is read, never
+    `strengths:`), the fallback if it can take work, and why each other agent got nothing. E.g. "A
+    docs ticket → claude-code/default (claude-opus-5-5), by rule default; docs is one of
+    claude-code's strengths. Not codex: codex is off in the registry. Not devin: devin is off in
+    the registry." Worked out when the queue is read, never
     stored; a reassigned ticket says "You picked …". The app shows it above the reason.
   - The registry check (`pnpm conductor check`, `checkRegistry` in `check.ts`; a test runs it
     on the repo's registry): every agent lists `strengths:`; every enabled agent has a rule that
     sends it work, or says `fallback_only: true` and a rule falls back to it; every rule names
     known agents and models (the loader's own check). An enabled agent with no adapter is a
-    warning (its tickets fall back, as today: codex), and a failure when one of its rules falls
+    warning (its tickets fall back), and a failure when one of its rules falls
     back to an agent that can't run either.
   - Stale routes: in the same pass, an `awaiting_approval` ticket whose type, risk, size or
     complexity differs from its route's `labels` (or whose route has none, from before migration
@@ -799,11 +809,11 @@ process calls the engine.
   | `approved` | `running` | a run starts, within concurrency and the daily cap (4) |
   | `approved` | `awaiting_approval` | the user un-approves it (3), or rerouted before it starts, e.g. its agent was switched off (4) |
   | `running` | `in_review` | the run's branch has a PR, however it ended (4) |
-  | `in_review` | `awaiting_approval` | a `fix` verdict: a run on the same PR, at high effort |
+  | `in_review` | `awaiting_approval` | a `fix` verdict: a run on the same PR, one effort step up |
   | `in_review` | `needs_user` | the `fix` past `max_review_rounds`, `block` or `error`; its PR was closed unmerged, or holds a secret |
   | `awaiting_approval` | `in_review` | the PR it would fix merged or got commits its review never saw, or CI, whose failure asked for the fix, now passes |
   | `needs_user` | `in_review` | the user's Review again, while its PR is open; or its PR merged (then `merged`, in one transaction) |
-  | `running`, `in_review` | `awaiting_approval` | a run that ended without a PR, below `max_failed_attempts`: a retry route, at high effort after a failed or killed run (4) |
+  | `running`, `in_review` | `awaiting_approval` | a run that ended without a PR, below `max_failed_attempts`: a retry route, one effort step up after a failed or killed run (4) |
   | `running` | `awaiting_approval` | the user's Stop (4) |
   | `running`, `in_review` | `needs_user` | the failure that reaches `max_failed_attempts` (2 in `agents.yaml`) (4) |
   | `running` | `needs_user` | a run that ended without a PR, the user's Stop included, when no agent can take the retry (4) |
@@ -1042,7 +1052,7 @@ process calls the engine.
   error result, no PR asked for, or the PR couldn't be opened), `killed`, `orphaned` or
   `unstarted` (it couldn't start: GitHub unreachable, no `claude`), its reason naming any denied
   action; `stopped` by the user comes before all of these. Only `failed` and `killed` count toward `max_failed_attempts`. The ticket reroutes to
-  `awaiting_approval` for the user to approve again, at effort high only after a counted
+  `awaiting_approval` for the user to approve again, one effort step up only after a counted
   failure; the attempt that reaches `max_failed_attempts` sends it to `needs_user` with no
   agent, and the engine labels the issue `status:needs-user` (`gh issue edit --add-label`; a
   failure there is logged, not fatal). The ledger row comes from the session's transcript
@@ -1121,7 +1131,10 @@ process calls the engine.
   - Verdict (`applyVerdict`), recorded and acted on in one transaction, then the comment is posted
     (retried each poll until it is): `ship` stays `in_review` and runs the done check, again every
     5 minutes until it passes; `fix` goes to `awaiting_approval`; `block` and `error` to
-    `needs_user`. CI red is a `fix` and counts as a round, though no reviewer ran; if CI is re-run
+    `needs_user`. A PR with nothing to fix but something unproven is a `block`, so it waits for the
+    user, with what is unproven, and starts no fix round. One only the done check finds unproven (a
+    named test that isn't in the head, a screenshot CI didn't take, a row edited since) stays
+    `in_review` and unmerged, with that as its reason. CI red is a `fix` and counts as a round, though no reviewer ran; if CI is re-run
     to green on that commit before the fix starts, the round is withdrawn and the head reviewed.
     Fix rounds don't count toward `max_failed_attempts`; a fix run that fails does.
   - The reason on a `fix` holds counts only, never the reviewer's words; `block` and `error` carry
@@ -1153,12 +1166,21 @@ process calls the engine.
   - Why a review hasn't started (the cap, gh failing, a PR with conflicts, which CI won't run on)
     is kept in `review_waits` and shown on the ticket's card.
 - Input (`gatherInput`): `gh pr view`; the ticket from the issue the body closes (`Closes #N`),
-  its "Done criteria" checklist numbered `C1`, `C2`, ...; CI's latest run of `ci.yml` (by file,
-  not name) on the head with its jobs and steps (`green` only on `success`); `test-guard` from the
+  its "Done criteria" checklist numbered `C1`, `C2`, ..., and its "Decisions already made" (a ticket
+  without that section is whole); CI's latest run of `ci.yml` (by file,
+  not name) on the head with its jobs and steps (`green` only on `success`), and, when it is red,
+  what each failed job's failing steps printed (`ci-log.ts`); `test-guard` from the
   head's combined status; the PR body's "Done criteria and proof" and "Test changes". `gh api`
   has no `-R`, so it names `repos/<repo>/...` in its path; every other gh call ends `-R <repo>`.
   The conductor passes the ticket it routed, with the body the user approved, since anyone who can
   edit the issue could change the criteria; `pnpm review` uses the issue as it is now.
+- A failed job's output (`failureOutput`) comes from `gh api repos/<repo>/actions/jobs/<id>/logs`, as
+  `gh run view --log-failed` names no steps. It keeps the steps that hold an `##[error]`, up to the
+  last one, without times, colours or passing tests; takes out any line with what looks like a
+  secret, hides the value of anything named like one, and writes home folders as `~`; and keeps the last 3,400 characters, where the error is,
+  saying what it left out. From some version, gh refuses a log with colours unless told
+  `--allow-escape-sequences`, which older ones don't know, so it asks again without. A log GitHub
+  doesn't give leaves the review as it was, and the finding says so with gh's own reason.
 - The copy (`copyPr`): a fresh `git init` in a temp folder fetches `refs/pull/<n>/head`, the
   base branch and the default branch (`gh api repos/<repo> --jq .default_branch`) from
   `https://github.com/<repo>.git` (`ISTACK_REMOTE_URL` overrides, for tests) with no global or
@@ -1167,12 +1189,19 @@ process calls the engine.
   head. The diff is merge-base...head; `REVIEW.md` and `AGENTS.md` come from the default branch,
   never the base (a PR can be based on a branch its author made). The head is checked out with `core.symlinks=false` (a symlink becomes a file holding
   its target) and `.git` is removed. Everything is deleted after the run.
-- `runReview`: CI red gives `fix` (a blocker per failing job, `adapter: ci`) with no adapter call;
+- `runReview`: CI red gives `fix` (a blocker per failing job, `adapter: ci`, whose body has the
+  failing steps and what they printed, quoted as untrusted data) with no adapter call;
   CI pending or missing gives `error`. Otherwise the adapter runs under the budget's minutes
   (S 20 min/$5, M 40 min/$10 by the ticket's `size:`); its answer must fit
   `REVIEWER_OUTPUT_SCHEMA`, criteria are lined up with the ticket's (missing ones `not-judged`),
-  findings get `inDiff`, and the verdict rule applies: an adapter's `block` stands; any blocker,
-  major or unmet criterion makes `ship` into `fix`. Any throw, timeout or schema failure is
+  findings get `inDiff`, and the verdict rule applies (`verdictByRule`): an adapter's `block` stands;
+  any blocker, major or unmet criterion gives `fix`, and so does the adapter's own `fix` with a
+  finding; otherwise a criterion, or a safety fact, that is unproven gives `block`, the summary
+  starting with which and why. A criterion with no row in the PR, or whose row names no proof or has a
+  doubt in it (`rowProblem`, the done check's own rule), is unproven, whatever the reviewer says; and
+  so is a safety fact the reviewer left out, unless the ticket's risk is `low` or it is a benchmark's
+  attempt. A benchmark's attempt has no CI run that could prove a criterion, so
+  there an unproven one holds nothing. Any throw, timeout or schema failure is
   `error`, never `ship`. `costUsd` is null when a reviewer ran and didn't say, 0 only when it
   never started.
 - Claude adapter (`claude.ts`): `claude -p --output-format json --restricted --tools
@@ -1184,8 +1213,8 @@ process calls the engine.
   of its own, in a place of its own (`folder`, `tempDir`; "Benchmark runs"). Defaults
   `claude-fable-5-2`, effort high. Its system prompt has it judge Spec and Standards apart, each
   finding's title starting with its axis, and check the blast radius unless the ticket's risk is
-  `low` (`reviewerRules`, `work-skills.ts`); a safety fact it can't show is a major finding, so
-  `verdictByRule` turns a ship into a fix. Benchmark reviews get the same prompt.
+  `low` (`reviewerRules`, `work-skills.ts`); the fact the change's safety rests on is recorded in the
+  result's `safety`, `proven` or `unproven`, never as a finding for want of proof. Benchmark reviews get the same prompt.
   `--add-dir` alone would load the clone's `.claude/skills`, commands and agents;
   `--disable-slash-commands` and the missing Skill and Agent tools stop that, and its CLAUDE.md
   loads only with `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`, which the environment drops.
@@ -1199,7 +1228,8 @@ process calls the engine.
   `@`, `#<n>`, `://` and `www.` defused, length-capped); file links are built from the repo, head
   and path, and only for safe paths (no empty, `.` or `..` segment; the schema refuses those too)
   that the diff changes or that are files in the PR's copy (`linkablePaths`); others are shown
-  unlinked. The criteria table and findings are capped so the body stays under GitHub's limit. The verdict is never a status, check, label or review.
+  unlinked. What makes the change safe, and whether that is proven, has a line of its own. The
+  criteria table and findings are capped so the body stays under GitHub's limit. The verdict is never a status, check, label or review.
 - Proof: `docs/proof/reviewer-core/`.
 
 ## Trying a pull request
@@ -1232,8 +1262,9 @@ process calls the engine.
   draft, from the branch the ticket's run opened it on, into the default branch, its head is the one
   the review shipped and the done check read, the guard passed (not merely for want of
   `tests-approved`), the done check passed, and GitHub says `MERGEABLE` with `CLEAN` or `HAS_HOOKS`.
-  `UNSTABLE` (a check that isn't required fails or still runs) waits too. The done check's flags,
-  such as a criterion without proof, don't hold a merge up; the report shows them.
+  `UNSTABLE` (a check that isn't required fails or still runs) waits too. A criterion
+  without proof fails the done check, so it holds the merge. The done check's flags, such as rows
+  matched by order, don't; the report shows them.
 - A review counts only for the branch it judged the PR against (`reviews.base`, migration 8): moved to
   another base with the same head, a PR brings other changes. The review watch then withdraws the
   review, stops one still running, and reviews that head again. A review from before the column
@@ -1305,7 +1336,9 @@ process calls the engine.
   no good basis `pick` is null and `why` says so: a PR GitHub couldn't be read for, a high-risk first
   yes, changed tests, a reason no rule knows. A finished PR goes by its real risk and by whether it can
   be undone (`Readiness`): one that can't is never "Merge it.", a high-risk one is to be tried first, and
-  one that waits for the user for any reason but those two gets no pick. `STOPPED` matches reasons as `route.ts`, `verdict.ts`
+  one that waits for the user for any reason but those two gets no pick. One held only because not all of
+  it is proven came back to the user as a `block`: it is to be looked at first, and its reason is
+  iStack's own line, with the reviewer's summary apart (`apart`, by the stored review). `STOPPED` matches reasons as `route.ts`, `verdict.ts`
   and the rest write them: a new reason there needs a rule here, or it gets no pick.
 - Each ticket is in one list, once (`place`): shipped; else what waits; else `ready` (it passed, and
   iStack merges it next); else its last setback since, a failed run (`stuck`) or a `fix` verdict

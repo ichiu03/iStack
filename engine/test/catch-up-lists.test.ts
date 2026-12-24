@@ -225,9 +225,9 @@ describe("while automatic reviews are paused or off", FLOW, () => {
 
   it("gives what the done check flags on a PR to check", async () => {
     m = await mergeWorld();
-    m.w.github.pr.body = m.w.github.pr.body.replace("`pnpm test` covers it.", "Inconclusive.");
+    m.w.github.pr.body = m.w.github.pr.body.replace("- C1 ", "- ");
     await m.w.review();
-    const flag = expect.stringMatching(/^C1 is inconclusive/);
+    const flag = expect.stringMatching(/^the PR names no criterion numbers/);
     expect((await m.catchUp()).waiting).toMatchObject([{ for: "check", notes: [flag] }]);
   });
 });

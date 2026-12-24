@@ -88,6 +88,10 @@ describe("one that stopped", () => {
     ["type docs, size L: too big: split it", /^Split it/],
     ["type docs, no size: too big: split it", /^Give it a size label/],
     ["type docs → no agent available", /^Switch an agent on/],
+    [
+      "the review of PR #7 was blocked: It waits for you, as not all of it is proven. C1 is",
+      /^Look at what isn't proven first\.$/, // never to merge it: it may be one that can't be undone
+    ],
     ["the review of PR #7 was blocked: wrong", /^Change what its ticket asks for/],
     ["the review of PR #7 didn't complete: x", /^Ask for another review/],
     ["CI failed: 1 job, after 2 fix rounds, the most", /^Change what its ticket asks for/],
@@ -119,7 +123,7 @@ describe("a finished pull request", () => {
       ...{ risk: { level: "low", raised: null }, one_way: null, ...more },
       page: {
         ...{ done: true, ci: { state: "success" }, verdict: { current: true }, reasons: [] },
-        ...{ criteria: [{ status: "proven" }], ...page },
+        ...page,
       },
     }) as unknown as Readiness;
   const pickOf = (now: Readiness | undefined, more: Partial<Finished> = {}) =>
@@ -149,11 +153,9 @@ describe("a finished pull request", () => {
   it("is never to be merged when that can't be undone, whatever else speaks for it", () => {
     const one_way = "its pull request says so";
     const call = `it can't be undone (${one_way}), so it waits for you`;
-    for (const page of [{}, { criteria: [{ status: "unproven" }] }]) {
-      expect(pickOf(live(page, call, { one_way }))).toEqual({
-        ...{ pick: null, why: expect.stringContaining(`it can't be undone (${one_way})`) },
-      });
-    }
+    expect(pickOf(live({}, call, { one_way }))).toEqual({
+      ...{ pick: null, why: expect.stringContaining(`it can't be undone (${one_way})`) },
+    });
     expect(pickOf(undefined, { one_way }).why).toContain(`It can't be undone (${one_way}).`);
     expect(labelPick(one_way)).toEqual({ pick: null, why: expect.stringContaining(one_way) });
   });
@@ -171,11 +173,6 @@ describe("a finished pull request", () => {
     ["it isn't done", live({ done: false, reasons: ["no ticket"] }), "No ticket."],
   ])("isn't to be merged when %s", (_, now, why) => {
     expect(pickOf(now)).toEqual({ pick: "Don't merge it yet.", why });
-  });
-
-  it("is to be looked at first where something isn't proven", () => {
-    const now = live({ criteria: [{ status: "unproven" }] });
-    expect(pickOf(now).pick).toBe("Look at what isn't proven, then merge it.");
   });
 
   it("has no recommendation when GitHub couldn't be read, or nobody reviewed it", () => {

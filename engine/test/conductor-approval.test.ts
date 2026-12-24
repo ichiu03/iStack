@@ -264,7 +264,7 @@ describe(`POST ${ROUTES.conductorReassign}`, () => {
     await syncAndRoute();
     const before = await ticket(7);
     for (const [agent, model, why] of [
-      ["codex", "default", "codex has no adapter yet"],
+      ["codex", "default", "codex is off in the registry"],
       ["devin", "default", "devin is off in the registry"],
       ["nobody", "default", 'no agent "nobody" in .istack/agents.yaml'],
       ["claude-code", "huge", 'claude-code has no model "huge"'],
@@ -355,7 +355,7 @@ describe("a route pass after a waiting ticket's labels changed", () => {
     expect((await ticket(7)).route?.effort).toBe("high");
 
     github = world(
-      issue(7, ["status:triage", "type:feature", "risk:medium", "complexity:high", "size:M"]),
+      issue(7, ["status:triage", "type:feature", "risk:medium", "complexity:medium", "size:M"]),
       issue(8, ["status:triage", "size:L"]),
     );
     const result = await syncAndRoute();
