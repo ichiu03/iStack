@@ -29,7 +29,7 @@ import {
   CAPS,
   clean,
   type Drafted,
-  filedBody,
+  logProblem,
   place,
   readAnswer,
   shownDraft,
@@ -47,7 +47,7 @@ import {
   written,
 } from "./filing.ts";
 import { clearFolder, keepOnly, newFolder, removeFolder } from "./leftovers.ts";
-import { asksForCheck, pastMistakes, withCorrection } from "./mistakes.ts";
+import { hasPath, keepMistakes, nextOffer, pastMistakes, withMistakes } from "./mistakes.ts";
 import { brief, systemPrompt } from "./prompt.ts";
 import {
   GAPS_SCHEMA,
@@ -58,7 +58,7 @@ import {
   readerPrompt,
   readGaps,
 } from "./reader.ts";
-import { newRequest, offered } from "./requests.ts";
+import { newRequest } from "./requests.ts";
 import type { AlfredRequest, Base, Draft, Labels } from "./rows.ts";
 import { readRules } from "./rules.ts";
 import { listener } from "./speaking.ts";
@@ -88,6 +88,9 @@ const STOPPED_FILING =
 /** A cancelled request that had been filed, when GitHub can't say what it has of it. */
 const MAYBE_FILED =
   "Some of its tickets may be on GitHub already: look there before you ask for them again.";
+
+/** What ends a request for the log once the user has taken out every row. */
+const NOTHING_LEFT = "No mistake is left to log, so nothing is filed.";
 
 export interface AlfredDeps {
   storeFile: string;
@@ -370,6 +373,7 @@ export class Alfred {
       }
       const now = changing ? this.#unchanged(current) : this.#cancelled(current, owner);
       store.putAlfredRequest(now, this.#now().toISOString());
+      keepMistakes(store, now);
       return { was: current.work, now };
     });
     if (was) this.#running.get(was)?.abort.abort();
@@ -466,16 +470,17 @@ export class Alfred {
   }
 
   /**
-   * Ends a piece of work as `how` says, unless the request has moved on without it (cancelled). Once
-   * one with a repeated mistake is filed, the next request asks the user about it.
+   * Ends a piece of work as `how` says, unless the request has moved on without it (cancelled). The
+   * mistakes corrected in one that is filed are kept, and what they ask of the user comes next.
    */
   #settle(work: string, how: (request: AlfredRequest) => Outcome): void {
     this.#update(
       work,
       (request) => ({ ...ENDED, ...how(request) }),
       (store, now, at) => {
-        const asks = now.phase === "filed" && asksForCheck(now);
-        if (asks) store.putAlfredRequest(offered(now, { ...asks, at }), at);
+        keepMistakes(store, now);
+        const next = now.phase === "filed" ? nextOffer(store, now, at) : null;
+        if (next) store.putAlfredRequest(next, at);
       },
     );
   }
@@ -619,15 +624,16 @@ export class Alfred {
     return this.#inTemp(asked, signal, async (run) => {
       const { request, clone, commit } = await this.#read(asked, run);
       const voice = (await readVoice(this.#deps.settingsFile)) === "on";
-      const filed = this.#withStore((store) => store.filedMistakes(this.#deps.repo));
-      const revises = asked.revises !== null;
       const terms = {
-        ...{ voice, revises, folders: foldersOf(run.dir, clone) },
-        ...{ past: await pastMistakes(clone, filed) },
-        alone: !revises && request.drafts.length === 0,
+        ...{ voice, revises: asked.revises !== null, folders: foldersOf(run.dir, clone) },
+        ...{ alone: aloneIn(asked), has: hasPath(clone) },
+        past: await pastMistakes(
+          clone,
+          this.#withStore((store) => store.corrections(asked.repo)),
+        ),
       };
       const answer = await this.#answer(request, clone, terms, run);
-      // A correction alone gets a ticket of the engine's own words: nothing in it to read for gaps.
+      // The log's own ticket is in the engine's words: nothing in it to read for gaps.
       const first = "drafts" in answer && answer.drafts.length > 0 && request.drafts.length === 0;
       const checked = first ? await this.#checked(request, answer, clone, terms, run) : null;
       const said = checked ?? this.#said(request, answer, terms.past);
@@ -648,18 +654,18 @@ export class Alfred {
     run: FilingRun,
   ): Promise<Outcome> {
     // A question about a gap leaves the drafts with the request, as one about a change does.
-    const kept = { drafts: first.drafts, drafted: request.messages.length, base: request.base };
-    const read = { ...request, ...kept };
     const { past } = terms;
+    const kept = {
+      ...this.#drafted(request, first, past),
+      ...{ drafted: request.messages.length, base: request.base },
+    };
+    const read = { ...request, ...kept };
     let gaps: string[] | null = null;
     try {
       gaps = await this.#gaps(read, clone, terms.folders, run);
       if (gaps.length === 0) return this.#said(request, first, past);
       const next = await this.#answer(read, clone, terms, run, gaps);
-      const { mistake } = first;
-      const logged = withCorrection(request, first, past ?? [], this.#now());
-      const whole = "drafts" in next ? { ...next, mistake: next.mistake ?? mistake } : next;
-      return { ...kept, ...logged, ...this.#said(read, whole, past) };
+      return { ...kept, ...this.#said(read, next, past) };
     } catch (error) {
       if (run.signal.aborted && run.signal.reason?.name !== "TimeoutError") throw error;
       log(error);
@@ -773,18 +779,33 @@ export class Alfred {
       const answer = readAnswer(raw, { ...terms, last: tries === TRIES });
       if ("question" in answer) return answer;
       const wrong: string | null =
-        "problem" in answer
-          ? answer.problem
-          : await this.#dryRun(
-              { ...request, ...withCorrection(request, answer, terms.past ?? [], this.#now()) },
-              terms.folders,
-              run,
-            );
+        "problem" in answer ? answer.problem : await this.#unfit(request, answer, terms, run);
       if (wrong === null) return answer as Exclude<Answer, { problem: string }>;
       problem = wrong;
     }
     log(new Error(`his answer failed the checks: ${problem}`));
     throw new Shown("Alfred couldn't write tickets that pass the checks. Say it another way.");
+  }
+
+  /** The request's drafts and corrections with his answer in them. */
+  #drafted(request: AlfredRequest, answer: Drafted, past: AnswerTerms["past"]) {
+    const at = this.#now();
+    return this.#withStore((store) =>
+      withMistakes(request, answer, { past: past ?? [], at, store }),
+    );
+  }
+
+  /** What the drafts of his answer would be turned down for, or null. */
+  async #unfit(
+    request: AlfredRequest,
+    answer: Drafted,
+    { past, folders }: Omit<AnswerTerms, "last">,
+    run: FilingRun,
+  ): Promise<string | null> {
+    const made = this.#drafted(request, answer, past);
+    const [log] = made.log ? made.drafts : [];
+    if (made.log && !log) return null; // the user took out every row
+    return (log && logProblem(log)) ?? this.#dryRun({ ...request, ...made }, folders, run);
   }
 
   /** Asks Alfred once. */
@@ -882,20 +903,23 @@ export class Alfred {
       return { phase: "asking", messages: say(text), question, public_repo };
     }
     const { say: words } = answer;
-    const logged = withCorrection(request, answer, past ?? [], this.#now());
-    const { drafts } = logged;
+    const made = this.#drafted(request, answer, past);
+    const { drafts } = made;
+    if (drafts.length === 0) {
+      return { phase: "cancelled", messages: say(NOTHING_LEFT), ...made, error: null, public_repo };
+    }
     const count = drafts.length === 1 ? "one ticket" : `${drafts.length} tickets`;
     const messages = say(words || `I drafted ${count}.`);
     // The issue as read goes with the drafts made from it, never with older ones.
     const drafted = messages.length;
-    return { phase: "drafted", messages, ...logged, drafted, base, public_repo };
+    return { phase: "drafted", messages, ...made, drafted, base, public_repo };
   }
 
   /** Writes the drafts to GitHub, then syncs and routes what was written. */
   #file(request: AlfredRequest, signal: AbortSignal): Promise<Outcome> {
     return this.#inTemp(request, signal, async (run) => {
       const secret = request.drafts
-        .map(({ title }, index) => findSecret(`${title}\n${filedBody(request, index)}`))
+        .map(({ title, body }) => findSecret(`${title}\n${body}`))
         .find((one) => one !== null);
       if (secret) throw new Shown(`Nothing was filed: a draft holds what looks like ${secret}.`);
       if (request.revises === null) await this.#fileNew(request, run);
@@ -942,7 +966,7 @@ export class Alfred {
     const filed = asked ?? request.filed;
     this.#update(request.work as string, () => ({ filed }));
     const all = Object.keys(filed).length === request.drafts.length;
-    const linked = !request.drafts.some((_, index) => /#T\d/.test(filedBody(request, index)));
+    const linked = !request.drafts.some(({ body }) => /#T\d/.test(body));
     if (all && linked) return this.#route(Object.values(filed), run);
     await this.#route(Object.values(filed), run).catch(log);
     run.signal.throwIfAborted();
@@ -978,9 +1002,8 @@ export class Alfred {
 
   /** Writes the change to its issue, unless that changed since Alfred read it. */
   async #change(request: AlfredRequest, number: number, run: FilingRun): Promise<void> {
-    const [drafted, base] = [request.drafts[0], request.base];
-    if (!drafted || !base) throw new Error("a change with no draft");
-    const draft = { ...drafted, body: filedBody(request, 0) };
+    const [draft, base] = [request.drafts[0], request.base];
+    if (!draft || !base) throw new Error("a change with no draft");
     const { facts, body } = await this.#issue(number, run);
     const now: IssueNow = {
       ...{ title: facts.title, body, labels: labelsOf(facts), triaged: facts.github === "open" },
@@ -999,7 +1022,7 @@ export class Alfred {
     }
     await orSay(
       `GitHub didn't take the change to #${number}. Press File it again: it is written once.`,
-      writeChange({ ...request, drafts: [draft] }, base, now, run),
+      writeChange(request, base, now, run),
     );
   }
 
@@ -1042,6 +1065,12 @@ const labelsOf = ({ type, risk, size, complexity }: Labels): Labels => ({
 const foldersOf = (dir: string, clone: string) =>
   [clone, dir].flatMap((one) => [one, one.replace(/^\/private/, "")]);
 
+/** Whether he may answer with only corrections: the log's ticket is nothing else, and "log this" may be. */
+function aloneIn({ log, revises, drafts }: AlfredRequest): AnswerTerms["alone"] {
+  if (log) return "must";
+  return revises === null && drafts.length === 0 ? "may" : "never";
+}
+
 const minutes = (ms: number) => {
   const whole = Math.max(1, Math.round(ms / 60_000));
   return whole === 1 ? "1 minute" : `${whole} minutes`;
@@ -1069,12 +1098,14 @@ export const IDLE: AlfredState = {
 };
 
 function view(request: AlfredRequest, usd: number, speaking: string | undefined): AlfredState {
-  const { id, repo, phase, revises, messages, question, drafts, filed, error } = request;
+  const { id, repo, phase, revises, messages, question, drafts, filed, error, after } = request;
+  const keyOf = (number: number | null) => (number === null ? null : { repo, number });
   const shown: Draft[] = DRAFTS_SHOWN.includes(phase) ? drafts : [];
   return {
     ...{ phase, request: id, messages, error, usd, public_repo: request.public_repo },
     ...(speaking && { speaking }),
-    revises: revises === null ? null : { repo, number: revises },
+    ...(after && { after: { ...after, revises: keyOf(after.revises) } }),
+    revises: keyOf(revises),
     question: phase === "asking" ? question : null,
     drafts: shown.map((_, index) => shownDraft(request, index)),
     version: FILEABLE.includes(phase) ? versionOf(request) : null,

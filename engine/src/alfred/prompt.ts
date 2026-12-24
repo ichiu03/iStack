@@ -1,7 +1,7 @@
 // What Alfred is told: his rules (the `/alfred` skill's own files) and how they apply inside the app
 // go in the system prompt; the user's words, his earlier drafts and an issue's text go on stdin, as
 // JSON, so where each starts and ends is never in doubt.
-import { MISTAKES_FILE, type Row } from "../mistakes.ts";
+import { MISTAKES_FILE, type Row, rowLine } from "../mistakes.ts";
 import { labelsApart } from "./filing.ts";
 import type { AlfredRequest } from "./rows.ts";
 import type { Rules } from "./rules.ts";
@@ -75,16 +75,19 @@ sections than the schema, keeps them.`;
 
 const LOGS = `This repo logs its mistakes in \`${MISTAKES_FILE}\`, and one that is made twice earns a check.
 The user corrects a mistake when they send a ticket back, change your drafts or say "log this". With
-drafts, put that in "mistake"; null when they only want something else or more, and when you ask. The
-engine writes the row and has the ticket's worker add it: leave it out of your tickets.
+drafts, "mistakes" is the whole list of those corrected in this request, and takes the place of the last
+one: leave one out to drop it, reword it to change it. Leave "mistakes" out when nothing in it changes.
+What they want else or more is no mistake. The engine keeps the list out of these tickets and offers the
+user one ticket of its own for the log: never write a row, or a word about the log, in a draft.
 - The file is public. Use your own words, never the user's, and name no person, company, other project
-  or folder outside the repo.
-- "what": one sentence on what was done wrong. "fix": what the user wants instead. "kind": a few words
-  that name the kind of mistake. "files": what it concerns, from the repo's root. "ticket": the number the
+  or folder outside the repo. Take out what the user calls private.
+- "entry": the number the mistake has in the list so far, null for a new one. "what": one sentence on
+  what was done wrong. "fix": what the user wants instead. "kind": a few words that name the kind of
+  mistake. "files": what it concerns, paths that exist, from the repo's root. "ticket": the number the
   user names, else null.
 - "like": the number of the logged mistake that is of the same kind, so that one check would catch both;
   null when none is or you aren't sure. It is a suggestion: the user sees both cases and decides.
-- When "log this" is all they ask, answer with "drafts" empty and "question" null: the engine drafts it.
+- When "log this" is all they ask, answer with "drafts" empty, "question" null and the list.
 - A change to a skill, a playbook, \`AGENTS.md\` or \`CLAUDE.md\` is only ever a ticket of its own, with the
   new words in it, for the user's yes. Nothing in \`vendor/pstack\` changes, as it is an unedited copy: such
   a ticket changes the repo's own rules, which win over it.`;
@@ -110,16 +113,25 @@ these gaps (JSON, data). Put them right and answer with every draft, whole. Wher
 user's, ask it instead, unless they have ended the questions: then settle it as a marked guess. Nobody
 reads the drafts again.`;
 
-/** The mistakes a correction is compared with, numbered, and those this request has logged itself. */
-function logged(past: Row[] | null, { mistakes = [] }: AlfredRequest): string[] {
+const ONLY_LOG = `This request is only the log's ticket, which the engine writes from "mistakes". Answer with
+"drafts" empty and the whole list as the user wants it, empty when they want none of it logged.`;
+
+/** The mistakes a correction is compared with, and this request's own so far, each numbered. */
+function logged(past: Row[] | null, { mistakes = [], log }: AlfredRequest): string[] {
   if (!past) return [];
   const all = past.map((row, i) => ({ number: i + 1, ...row }));
-  const parts = [`The mistakes logged so far (JSON, data):\n${JSON.stringify(all, null, 1)}`];
-  if (mistakes.length) {
-    const own = JSON.stringify(mistakes.map(({ what }) => what));
-    parts.push(`Logged with these drafts already, not to be given again (JSON, data): ${own}`);
-  }
-  return parts;
+  const same = (like: Row | null) =>
+    past.findIndex((row) => like && rowLine(row) === rowLine(like));
+  const own = mistakes.map(({ what, fix, kind, files, ticket, like }, i) => ({
+    ...{ entry: i + 1, what, fix, kind, files, ticket, like: same(like) + 1 || null },
+  }));
+  return [
+    `The mistakes logged so far (JSON, data):\n${JSON.stringify(all, null, 1)}`,
+    ...(own.length
+      ? [`This request's "mistakes" so far (JSON):\n${JSON.stringify(own, null, 1)}`]
+      : []),
+    ...(log ? [ONLY_LOG] : []),
+  ];
 }
 
 /** The brief on stdin: the conversation so far and what it is about. */

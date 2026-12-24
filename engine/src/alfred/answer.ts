@@ -4,13 +4,12 @@
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { ALFRED_KINDS, type AlfredQuestion } from "../api.ts";
-import { noPaths } from "../conductor/review-words.ts";
 import { findSecret } from "../conductor/secrets.ts";
 import type { Row } from "../mistakes.ts";
-import { ticketBrief } from "../review/markdown.ts";
-import { plain } from "../review/plain.ts";
+import { section, ticketBrief } from "../review/markdown.ts";
+import { BLOCK, plain } from "../review/plain.ts";
 import { type Schema, schemaErrors } from "../review/result.ts";
-import { type Correction, withRows } from "./mistakes.ts";
+import { inert, namesPath, type SaidMistake } from "./mistakes.ts";
 import type { AlfredRequest, Draft } from "./rows.ts";
 
 /** The longest each may be, in characters. GitHub takes a body of 65,536. */
@@ -33,17 +32,18 @@ const kind: Schema = { type: "string", enum: ALFRED_KINDS };
 const TYPED = { ...ASKED, kind, recommended: choices };
 
 const number: Schema = { type: ["integer", "null"], minimum: 1 };
-/** A correction of the user's in public words; see Correction. */
-const MISTAKE: Schema = {
-  ...object({
-    ...{ what: text(300), fix: text(200), kind: text(80) },
-    ...{ files: { type: "array", maxItems: 5, items: text(200) }, ticket: number, like: number },
+/** The corrections of the request, whole each time, in public words; see SaidMistake. */
+const MISTAKES: Schema = {
+  type: "array",
+  maxItems: 10,
+  items: object({
+    ...{ entry: number, what: text(300), fix: text(200), kind: text(80) },
+    ...{ files: { type: "array", maxItems: 4, items: text(150) }, ticket: number, like: number },
   }),
-  type: ["object", "null"],
 };
 
 /** With drafts he may leave the question out: were it required, he would write them all again. */
-const answerWith = (question: Schema, mistake: Record<string, Schema> = {}): Schema =>
+const answerWith = (question: Schema, more: Record<string, Schema> = {}): Schema =>
   object(
     {
       say: text(CAPS.say),
@@ -57,7 +57,7 @@ const answerWith = (question: Schema, mistake: Record<string, Schema> = {}): Sch
           ["title", "body"],
         ),
       },
-      ...mistake,
+      ...more,
     },
     ["say", "drafts"],
   );
@@ -67,9 +67,9 @@ const answerWith = (question: Schema, mistake: Record<string, Schema> = {}): Sch
  * keeps a log of mistakes.
  */
 export const answerSchema = (voice: boolean, logs: boolean) =>
-  answerWith(object(voice ? ASKED : TYPED), logs ? { mistake: MISTAKE } : {});
+  answerWith(object(voice ? ASKED : TYPED), logs ? { mistakes: MISTAKES } : {});
 /** What is read of it: a question that doesn't say its kind takes one choice. */
-const READ = answerWith(object(TYPED, ["text", "choices"]), { mistake: MISTAKE });
+const READ = answerWith(object(TYPED, ["text", "choices"]), { mistakes: MISTAKES });
 
 type Asked = Omit<AlfredQuestion, "id">;
 
@@ -77,14 +77,14 @@ interface RawAnswer {
   say: string;
   question?: Asked | null;
   drafts: Draft[];
-  mistake?: Correction | null;
+  mistakes?: SaidMistake[];
 }
 
-/** Drafts, and the correction the user made in asking for them; with no drafts, only that. */
+/** Drafts, and the request's corrections, null when he left them as they were; with no drafts, only those. */
 export interface Drafted {
   say: string;
   drafts: Draft[];
-  mistake: Correction | null;
+  mistakes: SaidMistake[] | null;
 }
 
 /** An answer that can be used, or what Alfred must put right in it. */
@@ -97,8 +97,10 @@ export interface AnswerTerms {
   revises: boolean;
   /** The mistakes he was shown to compare a correction with; null when the repo logs none. */
   past: Row[] | null;
-  /** He may answer with only a correction: there are no drafts it could go with. */
-  alone: boolean;
+  /** Whether he answers with only corrections: he may, he must (the log's own ticket), or he can't. */
+  alone: "may" | "must" | "never";
+  /** Whether the repo has a file or folder. */
+  has: (path: string) => boolean;
   /** Folders of this run, whose paths mustn't reach a public issue. */
   folders: string[];
   /** His last try: a question without choices will do, as the user can always answer in words. */
@@ -137,28 +139,48 @@ function draftProblem({ title, body, type }: Draft, name: string, revises: boole
   return null;
 }
 
+/** What is wrong with the log's ticket as the engine wrote it, or null: the user must see all of it. */
+export function logProblem(draft: Draft): string | null {
+  const why = section(draft.body, "### Why") ?? [];
+  if (why.join("\n").trim().length > BLOCK) {
+    return "the mistakes are too long together to be shown whole: say each in fewer words";
+  }
+  return draftProblem(draft, "the log's ticket", false);
+}
+
 /** A path from the repo's root, with nothing in it that could end the code mark it goes in. */
 const IN_REPO = /^(?!.*\.\.)[\w.@-]+(\/[\w.@-]+)*\/?$/;
 
-/** The correction for a public file, or what is wrong with it; null when there is none, or no log. */
-function corrected(
-  { mistake }: RawAnswer,
-  { past, folders }: AnswerTerms,
-): Correction | null | { problem: string } {
-  if (!mistake || !past) return null;
-  const line = (raw: string, max: number) => noPaths(clean(raw, max, folders));
-  const said = {
-    ...{ what: line(mistake.what, 300), fix: line(mistake.fix, 200), kind: line(mistake.kind, 80) },
-    files: mistake.files.map((one) => clean(one, 200, folders)).filter((one) => IN_REPO.test(one)),
-    ticket: mistake.ticket,
-    like: past[(mistake.like ?? 0) - 1] ? mistake.like : null,
-  };
-  const secret = findSecret([said.what, said.fix, said.kind, ...said.files].join("\n"));
-  if (secret) return { problem: `"mistake" holds what looks like ${secret}: leave it out` };
-  if (!(said.what && said.fix && said.kind)) {
-    return { problem: '"mistake" needs "what", "fix" and "kind"' };
+/** One correction made fit for a public file, or what is wrong with it. */
+function mistakeOf(
+  { what, fix, kind, files, ...raw }: SaidMistake,
+  { folders, has }: AnswerTerms,
+): SaidMistake | { problem: string } {
+  const texts = [clean(what, 300, folders), clean(fix, 200, folders), clean(kind, 80, folders)];
+  const secret = findSecret(texts.join("\n"));
+  if (secret) return { problem: `a mistake holds what looks like ${secret}: leave it out` };
+  if (texts.some(namesPath)) {
+    return { problem: "a mistake names a path of a machine: name files from the repo's root only" };
   }
-  return said;
+  const [did = "", instead = "", named = ""] = texts.map(inert);
+  if (!(did && instead && named)) return { problem: 'a mistake needs "what", "fix" and "kind"' };
+  const own = files.filter((one) => IN_REPO.test(one) && has(one));
+  return { ...raw, what: did, fix: instead, kind: named, files: own };
+}
+
+/**
+ * The corrections, null when he gave none or the repo logs none, or what is wrong with them. On his
+ * last try one that can't be used is left out where there are drafts, so it doesn't cost the user those.
+ */
+function corrections(
+  { mistakes, drafts }: RawAnswer,
+  terms: AnswerTerms,
+): SaidMistake[] | null | { problem: string } {
+  if (!mistakes || !terms.past) return null;
+  const read = mistakes.map((one) => mistakeOf(one, terms));
+  const wrong = read.find((one) => "problem" in one);
+  if (wrong && !(terms.last && drafts.length)) return wrong;
+  return read.flatMap((one) => ("problem" in one ? [] : [one]));
 }
 
 function drafted(raw: RawAnswer, terms: AnswerTerms): Answer {
@@ -175,9 +197,9 @@ function drafted(raw: RawAnswer, terms: AnswerTerms): Answer {
     const problem = draftProblem(draft, `draft ${i + 1}`, revises);
     if (problem) return { problem };
   }
-  const mistake = corrected(raw, terms);
-  if (mistake && "problem" in mistake) return mistake;
-  return { say: clean(raw.say, CAPS.say, folders, true), drafts, mistake };
+  const mistakes = corrections(raw, terms);
+  if (mistakes && "problem" in mistakes) return mistakes;
+  return { say: clean(raw.say, CAPS.say, folders, true), drafts, mistakes };
 }
 
 /** His question as the user gets it, or what is wrong with it. */
@@ -205,17 +227,27 @@ function ofKind(kind: Asked["kind"], choices: string[], named: string[]): Partia
   return { kind, recommended: choices.filter((one) => named.includes(one)) };
 }
 
-/** Checks an answer: one question, or drafts, never both; neither only when he logs a correction. */
+/** What is wrong with the parts he answered with, or null: one question, or drafts, never both. */
+function partsProblem({ question, drafts, mistakes }: RawAnswer, terms: AnswerTerms) {
+  const alone = !question && drafts.length === 0 && Boolean(mistakes && terms.past);
+  if (terms.alone === "must" && !question && !alone) {
+    return 'this request is only the log\'s ticket: answer with "drafts" empty and the whole list in "mistakes"';
+  }
+  if (alone && (terms.alone === "must" || (terms.alone === "may" && mistakes?.length))) return null;
+  if (Boolean(question) !== (drafts.length === 0)) {
+    return "answer with one question or with drafts, not both and not neither";
+  }
+  return null;
+}
+
+/** Checks an answer: a question, drafts, or only corrections where he may answer so. */
 export function readAnswer(answer: unknown, terms: AnswerTerms): Answer {
   const errors = schemaErrors(READ, answer, "answer");
   if (errors.length) return { problem: errors.slice(0, 3).join("; ") };
   const raw = answer as RawAnswer;
-  const question = raw.question ?? null;
-  const logs = Boolean(raw.mistake && terms.past && terms.alone);
-  if (question ? raw.drafts.length > 0 : raw.drafts.length === 0 && !logs) {
-    return { problem: "answer with one question or with drafts, not both and not neither" };
-  }
-  return question ? asked(question, terms) : drafted(raw, terms);
+  const problem = partsProblem(raw, terms);
+  if (problem) return { problem };
+  return raw.question ? asked(raw.question, terms) : drafted(raw, terms);
 }
 
 /** The user's words as kept: control characters gone, line breaks kept. */
@@ -231,19 +263,16 @@ export const place = (index: number) => String(index + 1).padStart(2, "0");
 export const mark = (request: string, at: string) => `<!-- istack:alfred ${request}/${at} -->`;
 
 /** A draft's whole body as it is filed. */
-export function filedBody(
-  { id, revises, drafts, mistakes = [] }: AlfredRequest,
-  index: number,
-): string {
-  const body = withRows(drafts[index]?.body ?? "", index === 0 ? mistakes : []);
+export function filedBody({ id, revises, drafts }: AlfredRequest, index: number): string {
+  const body = drafts[index]?.body ?? "";
   return revises === null ? `${body}\n\n${mark(id, place(index))}` : body;
 }
 
 /** Stands for exactly these drafts. */
 export function versionOf(request: AlfredRequest): string | null {
-  const { id, drafts, revises, base, mistakes = [] } = request;
+  const { id, drafts, revises, base } = request;
   if (drafts.length === 0) return null;
-  const whole = JSON.stringify([id, revises, base, drafts, ...mistakes]);
+  const whole = JSON.stringify([id, revises, base, drafts]);
   return createHash("sha256").update(whole).digest("hex").slice(0, 16);
 }
 

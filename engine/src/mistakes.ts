@@ -30,12 +30,46 @@ const cell = (text: string) => text.replace(/\s+/g, " ").trim().replaceAll("|", 
 export const rowLine = ({ date, what, by, check }: Row) =>
   `| ${[date, what, by, check].map(cell).join(" | ")} |`;
 
+/** What starts a row's last words: how it is put right. */
+export const FIX = "Fix: ";
+
+const cut = (text: string, max: number) =>
+  text.length > max ? `${text.slice(0, max - 1)}…` : text;
+
+/** What went wrong in at most `max` characters: a long one keeps its fix, the part that helps most. */
+export function shortWhat(what: string, max: number): string {
+  const at = what.lastIndexOf(FIX);
+  if (what.length <= max || at < 0) return cut(what, max);
+  const fix = cut(what.slice(at), Math.floor(max / 2));
+  return `${cut(what.slice(0, at).trimEnd(), max - fix.length - 1)} ${fix}`;
+}
+
+/** A row short enough to be shown to an agent beside others. */
+export const shortRow = ({ date, what, by, check }: Row, max: number): Row => ({
+  ...{ date, what: shortWhat(what, max), by: cut(by, 100), check: cut(check, 150) },
+});
+
+/** The most of a text that is searched for paths, and of one line: nobody writes longer ones by hand. */
+const SEARCHED = { text: 200_000, line: 4_000 };
+
+/** A path without the dots and slashes that end it: a sentence's, or a folder's. */
+function trimmed(path: string): string {
+  let end = path.length;
+  while (path[end - 1] === "." || path[end - 1] === "/") end -= 1;
+  return path.slice(0, end);
+}
+
 /** The paths `text` names: those with a folder in them, and plain names of files. */
 export function pathsIn(text: string): string[] {
-  const found = text
-    .replace(/https?:\/\/\S+/g, " ")
-    .match(/(?<![\w./@~-])\.?[\w@-][\w.@-]*(?:\/[\w.@-]+)*\/?/g);
-  const paths = (found ?? []).map((one) => one.replace(/[./]+$/, ""));
+  const lines = text.slice(0, SEARCHED.text).split("\n");
+  const found = lines
+    .filter((line) => line.length <= SEARCHED.line)
+    .flatMap((line) =>
+      line
+        .replace(/https?:\/\/\S+/g, " ")
+        .match(/(?<![\w./@~-])\.?[\w@-][\w.@-]*(?:\/[\w.@-]+)*\/?/g),
+    );
+  const paths = found.map((one) => trimmed(one ?? ""));
   return [...new Set(paths.filter((one) => /\/|\w\w\.[a-z]\w{0,4}$/.test(one)))];
 }
 

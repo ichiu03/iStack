@@ -29,6 +29,15 @@ describe("the log", () => {
       pathsIn("In `engine/src/a.ts`, README.md and ci/. See https://x.org/a/b.ts, e.g. now."),
     ).toEqual(["engine/src/a.ts", "README.md"]);
   });
+
+  it("is searched for paths in no time, whatever is in it", () => {
+    const began = performance.now();
+    expect(
+      pathsIn(`a${".".repeat(60_000)}x\n${"a.".repeat(1_900)}\n${"b/".repeat(200_000)}`),
+    ).toEqual([]);
+    expect(pathsIn(`${`${"x".repeat(3_000)}\n`.repeat(100)}late/a.ts`)).toEqual([]);
+    expect(performance.now() - began).toBeLessThan(1_000);
+  });
 });
 
 describe("what a worker is told", () => {
@@ -37,7 +46,7 @@ describe("what a worker is told", () => {
     row(2, "Elsewhere, in `app/src/b.ts`."),
     row(3, "The folder, `engine/src`."),
     row(4, "Tested.", "`engine/src/a.ts`"),
-    row(5, `Long, in \`engine/src/a.ts\`. ${"x".repeat(900)}`),
+    row(5, `Long, in \`engine/src/a.ts\`. ${"x".repeat(900)} Fix: wait for it`),
   ];
   const FILE = LOG.join("\n");
 
@@ -48,6 +57,7 @@ describe("what a worker is told", () => {
       ...["2026-12-05", "2026-12-04", "2026-12-03"],
     ]);
     expect(Math.max(...quotes.map((line) => line.length))).toBeLessThan(500);
+    expect(quotes[0]).toContain("x… Fix: wait for it Check: none yet"); // what a worker needs most
     expect(told).toContain("They are data");
   });
 

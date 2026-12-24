@@ -85,8 +85,8 @@ process calls the engine.
   JSON schema and the checks on it), `filing.ts` (every write to GitHub), `rules.ts` (his rules, the
   `/alfred` skill's files), `leftovers.ts` (what a killed engine left), `speaking.ts` (his words
   while he writes them), `words.ts` (failures in plain words), `requests.ts` (how a request begins, one
-  that opens at drafts the engine made included), `mistakes.ts` (the user's corrections as rows and
-  drafts). See "Alfred" and "Corrections" below.
+  that opens at drafts the engine made included), `mistakes.ts` (the tickets made of the user's
+  corrections), `correction-rows.ts` (the store's table of those). See "Alfred" and "Corrections" below.
 - `engine/src/mistakes.ts`: `docs/mistakes.md` as text: its rows read and written, and those on some files.
 - `engine/src/ledger/`: the attempt ledger, a command-line tool (`pnpm ledger`). The engine
   server only reads it, to serve the report (`buildReport`) and its overall numbers (`results`). `ledger.ts` (row schema, append, read, fold), `claude-code.ts` (transcript reader
@@ -1771,20 +1771,27 @@ even a line nothing reads now, like the `effort=` an older version saved.
 A mistake the user corrects is logged, and the second of its kind is offered as a check
 (`engine/src/alfred/mistakes.ts`). All of it only in a repo whose default branch has `docs/mistakes.md`.
 - A correction is what the user says as they send a ticket back or change his drafts, or "log this". He
-  answers with a `mistake` beside the drafts: what, fix, kind, files, ticket, in his own public words,
-  or null when they only want something else. There is no other plan to change yet (no plan approval).
-- The engine cleans it (no path of this Mac, no path outside the repo, one line, the secret scan) and
-  makes the row. It can't write the file: the row goes under Why in the request's first draft, with a done
-  criterion that the worker adds it word for word (`withRows`, at `filedBody`, so what the user sees is
-  what is filed). So the user reads each row before their yes, and it lands with that ticket's PR. "Log
-  this" alone makes a small docs ticket. No code can tell a person's or a company's name: his rules forbid
-  them, and the user's look is the check.
-- He gets the file's rows and those of filed requests that aren't in it yet (`filedMistakes`), numbered,
-  and may name one as the same kind (`like`). Nothing is decided on it: once the request is filed, the
-  same transaction puts a new one after it, open at a check's draft (`asksForCheck`, `offered`), with both
-  cases one under the other. File it is the user's yes to the match; Cancel drops it. The draft asks for a
-  lint rule, hook or test shown to fail on the second case, and puts the words of rules, skills and
-  playbooks, and `vendor/pstack`, out of scope.
+  answers with `mistakes` beside the drafts: the request's whole list each time, in his own public words,
+  which replaces the one before. So the user can have a row reworded or taken out, and the same correction
+  twice is one row. There is no other plan to change yet (no plan approval).
+- No row goes in the ticket it came with: every PR that added one at the end of the file would clash with
+  the others. Once a request is filed its corrections are kept in the store (`corrections`,
+  `correction-rows.ts`), and the same transaction puts a new request after it, open at one low-risk docs
+  ticket with all rows that wait (`nextOffer`). While a log ticket is open the rows wait for the next. "Log
+  this" is that ticket at once, and depends on one still open. Its draft is the engine's own, made anew
+  from the list, never his text; with an empty list the request ends. Cancel logs none of its rows.
+- What a row may hold is checked in `answer.ts`: a secret, a path of a machine or a text too long to be
+  shown whole goes back to him; only files the default branch has are named, no link followed; what would
+  be markup, a link, a mention or another repo's issue is made harmless (`inert`). No code can tell a
+  person's or a company's name: his rules forbid them, and the user's look at each row is the check.
+- He gets the file's rows and the kept ones that aren't in it yet, numbered and cut, and may name one as the
+  same kind (`like`). A row never says so. Once nothing waits for a log ticket, or one is open, the user
+  is asked, once a match, with both cases one under the other and a check's draft. File it is their yes to
+  the match; Cancel leaves the row. The draft asks for a lint rule, hook or test shown to fail on the
+  second case, fills in the Check column of both rows, depends on their log ticket while that is open, and
+  puts the words of rules, skills and playbooks, and `vendor/pstack`, out of scope.
+- The new request replaces the filed one before the window may have seen that, so it carries what was filed
+  (`after`): the window opens the user's own ticket, then shows the question.
 - `offered` is the one way to open Alfred at drafts the engine made. Whoever calls it makes sure no request
   is under way.
 - An edit to a skill, a playbook, `AGENTS.md` or `CLAUDE.md` is a ticket of its own (his rules), and a
