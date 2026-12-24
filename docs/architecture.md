@@ -92,6 +92,9 @@ process calls the engine.
   JSON schema and the checks on it), `filing.ts` (every write to GitHub), `rules.ts` (his rules, the
   `/alfred` skill's files), `leftovers.ts` (what a killed engine left), `speaking.ts` (his words
   while he writes them), `words.ts` (failures in plain words). See "Alfred" below.
+- `engine/src/calls/`: what calls with Alfred in Claude Code have saved, for the window. `calls.ts` (the
+  two routes' work), `checkouts.ts` (which folders on this Mac), `record.ts` (one drafts folder, as
+  shown), `answers.ts` (what the user typed), `files.ts` (safe reads). See "Calls" below.
 - `engine/src/ledger/`: the attempt ledger, a command-line tool (`pnpm ledger`). The engine
   server only reads it, to serve the report (`buildReport`) and its overall numbers (`results`). `ledger.ts` (row schema, append, read, fold), `claude-code.ts` (transcript reader
   behind `TranscriptReader`, one per agent), `prices.ts` (reads `.istack/prices.yaml`), `record.ts`
@@ -265,6 +268,9 @@ process calls the engine.
     draw its fields, and share `looks/name-form.ts`.
 - Alfred's requests (`/alfred…`): `engine/src/alfred/`, `engine/src/server.ts`,
   `.claude/skills/alfred/`.
+- Calls on screen (`GET /calls`, `POST /calls/answer`): `engine/src/calls/`, the skill's
+  `typed-answers.sh`, `app/src/window/core-call.ts`; the looks share `looks/call-parts.ts` and its layout
+  in `app/static/base.css`.
 - Test-change guard (Layer 5's anti-gaming hook): every PR event (labels and base edits included)
   runs `.github/workflows/test-guard-trigger.yml`, a `pull_request` workflow that does nothing.
   When it finishes, `.github/workflows/test-guard.yml` runs from the default branch on
@@ -1950,7 +1956,51 @@ ticket runs on the Mac.
   over, get that much more room at their end. The chip stands on a line of its own over long words
   (`data-over`) in a tall bar.
 
+## Calls
+A call with Alfred is a Claude Code session following the `/alfred` skill, by voice or not. The engine
+never talks to it and can't tell whether one is on: it reads the drafts folders the call saves
+(`.alfred/drafts/<date>-<slug>/`) each time the window asks, every second.
+- **Which folder.** The engine works from its own mirrors, and the packaged app has no copy of the repo,
+  so it can't know the user's. Every run of the skill's `typed-answers.sh`, the first as a call opens,
+  notes the copy it is in: one line in `~/.istack/call-checkout`, beside the settings file. The engine
+  only reads that. It uses the copy when a remote of it is the engine's repo, with the worktrees git
+  has noted in it (`.git/worktrees/*/gitdir`; it runs no git there), and otherwise the window says why
+  not. One copy is noted: calls in two separate clones show the last one's. The script covers the same
+  folders, the main copy's and every worktree's (`git worktree list`, so not one whose path has a line
+  break), so a call in one worktree gets what was typed for another; `--folders` lists them, for the call
+  to look for unfinished work in. It always reads the call's own copy too: one git has lost track of since
+  it was moved, or whose `.alfred` is a link, which the engine doesn't follow. An answer is taken once, by
+  whichever call does so first, so the skill has a call leave those of another copy unless it picked that
+  work up.
+- **Who owns which file.** The call owns `open.md`, the drafts, `filed.txt` and `taken.txt`; the engine
+  owns `answers.md` and writes nothing else. It only adds to it, one whole entry in one write at the end
+  of the file. An entry is read, by the engine and by the script, once its last line (`End <id>`) is in,
+  and the answer's lines are quoted, so no text can pass for an entry. A file caught half written shows
+  as far as it got until the next second's look.
+- **Never lost, never asked twice.** The skill has the call read what was typed as it opens and before
+  each question, put it on the ticket, take the question out of `open.md`, then mark it
+  (`typed-answers.sh --taken <id>`, a line in `taken.txt`). Until then the window shows it as waiting, with
+  no field, and the next call reads it. A call that drops in between reads it again. An answer to a
+  question the call has reworded or settled meanwhile is kept too, with the question as the user saw it,
+  and keeps its folder on show until it is taken, with nothing else left open there.
+- **What is shown** is plain text (`plain`), cut to 200 characters for a title and 500 for the rest, with
+  markdown's links reduced to their words. Links on disk are never followed (`lstat`, then `O_NOFOLLOW`),
+  and a file over 256 KB, a file or folder the engine has no permission for, a folder with over 200 files,
+  or a draft without a title is passed over with a sentence saying so. The newest 100 folders of each copy
+  are read, and 10 shown with the first 30 jobs, drafts and questions of a job; it says when there are more.
+- **On screen** it comes by itself, open if something was saved in the last day, and never takes focus.
+  Folded, it stays so until a call saves in a new folder. What the user is typing keeps its question on
+  show, and the part open, when the call drops it or is done with its whole folder. The last saved folder
+  comes first, but while something is typed and not sent each stays in its place and a new one goes last,
+  so another folder's save never changes its place in the list; more questions in a folder above it still
+  push it down. Once a folder is done with, the engine takes no answer for it, and the part says to say it
+  on the call. When the field with focus goes, focus goes to the part as a whole, where
+  no key says yes to a ticket.
+- **No yes here.** Filing is still one spoken yes per ticket, on the call; the window says so where a
+  button would be.
+
 ## Invariants and boundaries
+- The engine's one write in the user's own copy of the repo is a call's `answers.md` (Calls).
 - Every worker adapter's PR (`WorkerRun.pr`, `worker.ts`): only in the run's own repo and on the
   attempt's branch; opened by the engine's login or the vendor's app, never with a token the
   worker can read; never for a stopped or failed run; no labels; its body closes only the run's

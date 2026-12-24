@@ -5,6 +5,8 @@ import {
   type AlfredState,
   type AutoMergeSetting,
   type Board,
+  type CallAnswer,
+  type CallsView,
   type CatchUpAnswer,
   type CatchUpReason,
   type CloudSetting,
@@ -212,6 +214,11 @@ export const seenCatchUp = (url: string, id: string) =>
 
 export const getResults = (url: string, window: ReportWindow) =>
   call<Results>(url, `${ROUTES.ledgerResults}?window=${encodeURIComponent(window)}`);
+
+export const getCalls = (url: string) => call<CallsView>(url, ROUTES.calls);
+
+export const answerCall = (url: string, answer: CallAnswer) =>
+  call<CallsView>(url, ROUTES.callAnswer, answer, "POST");
 
 export const getBoard = (url: string) => call<Board>(url, ROUTES.conductorBoard);
 

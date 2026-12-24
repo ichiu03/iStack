@@ -61,7 +61,7 @@ export function resultsView({ results }: State): ResultsView {
 const MINUTE = 60_000;
 
 /** "just now", "2 minutes ago", "3 hours ago". */
-function ago(ms: number): string {
+export function ago(ms: number): string {
   const minutes = Math.floor(ms / MINUTE);
   if (minutes < 1) return "just now";
   const [n, unit] = minutes < 60 ? [minutes, "minute"] : [Math.floor(minutes / 60), "hour"];

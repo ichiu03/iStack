@@ -1894,6 +1894,69 @@
   }
 }
 
+/* --- What the calls saved --- a pad on the counter, in front of the stove; the slips end above it. */
+[data-look="kitchen"] .call {
+  z-index: 4;
+  border-radius: 6px;
+  background: #fffefa;
+  box-shadow: 0 14px 12px -6px rgb(0 20 15 / 0.6);
+  color: #2b2520;
+  font-size: 17px;
+  line-height: 1.35;
+}
+[data-look="kitchen"] .call[data-open="true"] {
+  position: absolute;
+  right: 0;
+  bottom: 100px;
+  left: var(--right);
+  height: 258px;
+}
+[data-look="kitchen"] .k-stage:has(> .call[data-open="true"]) .k-line {
+  bottom: 366px;
+}
+[data-look="kitchen"] .k-stage:has(> .call[data-open="true"]) .k-line .k-hang {
+  top: 38px;
+  bottom: 0;
+}
+[data-look="kitchen"]
+  .k-stage:has(> .call[data-open="true"])
+  :is(.k-stove, .k-flame, .k-steam, .k-lamp, .k-dish, .k-beam, .k-glow, .k-spike) {
+  display: none;
+}
+[data-look="kitchen"] .call-fold {
+  border: 0;
+  background: #ffe9b8;
+  color: inherit;
+}
+[data-look="kitchen"] .call-body h3 {
+  margin: 6px 0 0;
+  color: #a5230f;
+  font-size: 17px;
+  font-weight: 700;
+}
+[data-look="kitchen"] .call-note {
+  color: #5f564c;
+  font-size: 16px;
+}
+[data-look="kitchen"] .call-problem {
+  color: #a5230f;
+}
+[data-look="kitchen"] .call-answer {
+  margin-top: 4px;
+  padding-left: 10px;
+  border-left: 3px solid #cf3520;
+}
+[data-look="kitchen"] .call-field {
+  padding: 7px 12px;
+  border: 1px solid #8b8074;
+  border-radius: 6px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+}
+[data-look="kitchen"] .call-field::placeholder {
+  color: #5f564c;
+}
 [data-look="kitchen"] :is(.see-soft, .see-results) {
   color: #5b4d43;
 }
