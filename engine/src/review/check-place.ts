@@ -40,6 +40,7 @@ import { ownerRuns, processStart } from "../conductor/run.ts";
 import { ALONE, ALONE_CODE } from "./check-alone.ts";
 import { CHECK_SCHEMA, type CheckPlan, PLAN_SCHEMA } from "./check-answer.ts";
 import { type LockedPackages, lockPackages } from "./check-packages.ts";
+import { type LinePicture, linePictures } from "./check-pictures.ts";
 import { ALL_PACKAGES, type Ran, type Version } from "./check-proof.ts";
 import { quotable } from "./ci-log.ts";
 import {
@@ -64,6 +65,8 @@ export interface Step {
 export interface Checked {
   answer: AdapterAnswer;
   ran: Ran[];
+  /** What its checks pictured. */
+  pictures: LinePicture[];
   /** The two versions' own files that aren't as they were given any more. */
   changed: string[];
 }
@@ -78,7 +81,7 @@ export interface CheckPlace {
   /** The first step: the ticket and the old version, and nothing of the change. */
   plan(step: Step): Promise<AdapterAnswer>;
   /** Brings in the change, and the plan's files; answers what of the packages is there, in words. */
-  bring(files: CheckPlan["files"]): Promise<string>;
+  bring(plan: CheckPlan): Promise<string>;
   /** The second step: runs both versions. */
   check(step: Step): Promise<Checked>;
   /** Every program the second step wrote, or typed into the shell: the agent's own check code. */
@@ -330,6 +333,7 @@ class Room implements CheckPlace {
   readonly scratch: string;
   readonly #after: string;
   #packages?: LockedPackages;
+  #checks: CheckPlan["checks"] = [];
   /** The versions with no packages at all. */
   #bare: Version[] = [];
   stuck: string | null = null;
@@ -419,7 +423,8 @@ class Room implements CheckPlace {
     );
   }
 
-  async bring(files: CheckPlan["files"]): Promise<string> {
+  async bring({ files, checks: planned }: CheckPlan): Promise<string> {
+    this.#checks = planned;
     const { clone } = this.#input.pr;
     if (!clone) throw new Error("the fresh agent needs a copy of the PR");
     await cp(clone, this.#after, WITH_LINKS);
@@ -519,7 +524,8 @@ class Room implements CheckPlace {
     const answer = readClaudeResult(result, model);
     const ran: Ran[] = [];
     for (const one of heard.ran) ran.push({ ...one, ...(await this.#lacks(one)) });
-    return { answer, ran, changed: await this.#changed() };
+    const pictures = await linePictures(this.#pictures, this.#checks);
+    return { answer, ran, pictures, changed: await this.#changed() };
   }
 
   /** What `pnpm` may run in either version, as claudeArgs' rules want it: with the version named. */

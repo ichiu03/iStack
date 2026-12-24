@@ -151,7 +151,7 @@ describe("looking for leftovers", RUNS, () => {
       await run();
       const [waiting, kept] = [await w.waitingProofs(1), await w.keptProofs()];
       await cleansReview();
-      expect([waiting(), kept()].flat()).toEqual(Array(8).fill(true));
+      expect([waiting(), kept()].flat()).toEqual(Array(9).fill(true));
     },
   );
 

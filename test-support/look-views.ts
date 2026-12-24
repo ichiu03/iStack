@@ -82,6 +82,36 @@ const ready: TicketView = {
   actions: [{ action: "openPr", label: "Open pull request", main: true, key: null }],
 };
 
+const UNCHANGED = { above: "Unchanged, above", below: "Unchanged, below" };
+/** A finished ticket that changes tests and checks, with the longest names one could have. */
+const checks: TicketView = {
+  ...ready,
+  checks: {
+    intro: "Every line it changes in the tests and checks that judge it. It waits for your label.",
+    files: [
+      {
+        ...{ file: "biome.json", facts: [], fold: null, beside: UNCHANGED },
+        changes: [
+          {
+            ...{ above: '  "suspicious": {', below: "  }" },
+            ...{ before: '    "noVar": "error"', after: '    "noVar": "off"' },
+          },
+          { above: null, before: null, after: "", below: null },
+        ],
+      },
+      {
+        file: "engine/test/a-very-long-name-of-a-test.test.ts",
+        facts: [`The test \u201c${LONG}\u201d is gone.`],
+        fold: "Show its 24 changed lines",
+        beside: UNCHANGED,
+        changes: [{ above: null, before: `it("${LONG}", () => {`, after: null, below: null }],
+      },
+    ],
+    says: "Its agent says: \u201cThe rule counts a table of cases as one long function.\u201d",
+    link: "https://github.com/octo/demo/pull/107/files",
+  },
+};
+
 const stopped: TicketView = {
   ...waiting,
   ...{ id: "octo/demo#5", number: "#5", title: LONG, model: null, why: null, done: [] },
@@ -407,6 +437,7 @@ export function lookViews(look: Look): Record<string, View> {
     }),
     working: view(look, { ticket: working }),
     ready: view(look, { ticket: ready }),
+    checks: view(look, { ticket: checks }),
     stopped: view(look, { ticket: stopped }),
     undo: view(look, { ticket: undo }),
     empty: view(look, { ticket: null }, NONE),

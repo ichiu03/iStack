@@ -116,6 +116,31 @@ describe("a pick that couldn't be made", () => {
     expect(m.state()).toBe("merged");
   });
 
+  it("is one of three that each hold the merge, with a changed test and a check that is off", async () => {
+    await missed();
+    m.github.files = [
+      {
+        filename: "engine/test/a.test.ts",
+        status: "modified",
+        patch: "@@ -1 +1,2 @@\n it\n+  return;",
+      },
+    ];
+    const why = async () => {
+      await watch();
+      return m.row()?.why ?? null;
+    };
+    expect(await why()).toMatch(/answer you picked couldn't be made/);
+    await keep();
+    expect(await why()).toMatch(/so it waits for your tests-approved label$/);
+    m.github.switches.required = ["check"];
+    m.userApproves();
+    expect(await why()).toMatch(/“test-guard” is no longer required on main/);
+    expect(m.asked()).toEqual([]);
+    m.github.switches.required.push("test-guard");
+    expect(await why()).toBeNull();
+    expect(m.state()).toBe("merged");
+  });
+
   it("still holds it when the user picks again and undoes that", async () => {
     await missed();
     await pick({ choice: 2 });

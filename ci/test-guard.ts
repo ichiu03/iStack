@@ -1,9 +1,11 @@
 // The test-change guard, Layer 5's anti-gaming hook: a PR that modifies, renames or deletes a
 // protected file on the base branch (a test, a check that judges the tests, or a rule that limits
-// or judges the agents) fails until the user adds the tests-approved label. Added files pass
-// freely, except a few that could fake a check. Approval is tied to a commit: the head the PR had
-// when a person last added the label, worked out afresh on every run from the label events and the
-// trigger's runs. The PR passes only while nothing protected changes after that commit. The bot
+// or judges the agents) fails until the user adds the tests-approved label. So does one that adds a
+// line that can silence a check (`biome-ignore`, `@ts-ignore`), in any file but Markdown, a link, or
+// code that lint, the types or the duplicate check pass over. Added files pass freely otherwise, except a few
+// that could fake a check. Approval is tied to a commit: the head
+// the PR had when a person last added the label, worked out afresh on every run from the label events
+// and the trigger's runs. The PR passes only while nothing protected changes after that commit. The bot
 // notes the approved head in a comment for people to read; the guard never reads it back, since
 // any workflow can post as the bot.
 //
@@ -16,6 +18,7 @@
 // identity (workflow path, commit, repository); everything else is read live from the API, and the
 // PR's commits are only ever read as data (`git diff`, `diff-tree`, `rev-list`), never checked out or run.
 import { blame, everSince, type Get } from "./broke-main.ts";
+import { isProse, leavesChecks, silencersIn } from "./check-files.ts";
 import { undoneMerge } from "./exact-undo.ts";
 import {
   BOT,
@@ -37,13 +40,15 @@ export const TRIGGER_WORKFLOW = ".github/workflows/test-guard-trigger.yml";
 
 const APPROVAL = /^<!-- test-guard approved ([0-9a-f]{40}) -->/;
 
-/** Workflows, actions, ignore rules, lint and type settings (in any folder: the nearest one counts),
- * packages committed as files (a script in `ci/` would load those first) and any new script in `ci/`
- * could fake or switch off a check, and every later agent follows the review rules, `CLAUDE.md`,
- * `.mcp.json` and what is in `.claude/`, so even adding one needs approval. */
+/** Workflows, actions, ignore rules, what git and GitHub show of a file (`.gitattributes`), lint and
+ * type settings (in any folder: the nearest one counts), packages committed as files (a script in `ci/`
+ * would load those first) and any new script in `ci/` could fake or switch off a check, and every later
+ * agent follows the review rules, `CLAUDE.md`, `.mcp.json` and what is in `.claude/`, so even adding one
+ * needs approval. */
 const ALWAYS = [
   /^\.github\/(workflows|actions)\//,
   /(^|\/)\.(git)?ignore$/,
+  /(^|\/)\.gitattributes$/,
   /(^|\/)\.?biome\.jsonc?$/,
   /(^|\/)(ts|js)config[^/]*\.json$/,
   /^\.claude\//,
@@ -65,8 +70,9 @@ const ALWAYS = [
  * in ALWAYS. Also what sets the limits on agents and judges their work: `AGENTS.md`, the registry
  * with its budgets, the prices they are counted in, the risk rules, the code that reads those, runs
  * a worker within them (here or in the cloud), scans for secrets, asks for and keeps the evidence of
- * its work, and decides on a verdict, a merge or its undo, the reviewer, and the skill that proves a
- * change in the real app. `pnpm-lock.yaml` is left
+ * its work, decides on a review, a verdict, a merge or its undo and shows the user what a change does
+ * to the checks, the reviewer, the sandbox a pull request is tried in on the user's Mac, and the skill
+ * that proves a change in the real app. `pnpm-lock.yaml` is left
  * out, since ordinary updates touch it: a known gap (docs/architecture.md).
  */
 const PROTECTED = [
@@ -80,8 +86,9 @@ const PROTECTED = [
   /^\.istack\/(agents|prices|risk)\.yaml$/,
   /^AGENTS\.md$/,
   /^engine\/src\/registry\.ts$/,
-  /^engine\/src\/conductor\/(claude-worker|cloud-[^/]*|dispatch|evidence[^/]*|isolation|main-checks|merges|planted[^/]*|proof-(brief|desk)|risk|secrets|skill-edit|undo|undo-git|verdict)\.ts$/,
+  /^engine\/src\/conductor\/(clashes|claude-worker|cloud-[^/]*|check-lines|dispatch|evidence[^/]*|group|isolation|main-checks|merges|named-tests|okayed-tests|planted[^/]*|pr-waits|proof-(?:brief|desk)|review-judge|review-rows|reviews|risk|secrets|skill-edit|switched-off(?:-rows)?|undo|undo-git|undo-words|verdict)\.ts$/,
   /^engine\/src\/review\//,
+  /^engine\/src\/try\/lock\.ts$/,
   ...ALWAYS,
 ];
 
@@ -90,16 +97,21 @@ const matches = (patterns: RegExp[], path: string) => patterns.some((p) => p.tes
 /** One `git diff --name-status` entry: a rename or copy carries the base path, then the new one. */
 interface Entry {
   status: string;
+  /** What the file is in the PR, by git's mode; only `--raw` says it. */
+  mode?: string;
   paths: string[];
 }
 
-/** Parses `git diff --name-status -z` output (NUL-separated, so no path is quoted). */
-function entries(nameStatus: string): Entry[] {
-  const fields = nameStatus.split("\0");
+/** Parses `git diff -z` output, `--name-status` or `--raw` (NUL-separated, so no path is quoted). */
+function entries(diff: string): Entry[] {
+  const fields = diff.split("\0");
   const parsed: Entry[] = [];
   for (let i = 0; i + 1 < fields.length; ) {
-    const size = /^[RC]/.test(fields[i]) ? 2 : 1;
-    parsed.push({ status: fields[i], paths: fields.slice(i + 1, i + 1 + size) });
+    // `--raw` has ":<old mode> <new mode> <old blob> <new blob> " before the status.
+    const about = fields[i].split(" ");
+    const status = about.at(-1) ?? "";
+    const size = /^[RC]/.test(status) ? 2 : 1;
+    parsed.push({ status, mode: about[1], paths: fields.slice(i + 1, i + 1 + size) });
     i += 1 + size;
   }
   return parsed;
@@ -137,11 +149,65 @@ export function protectedChanges(prDiff: string, baseFiles: string[] = []): Entr
   );
 }
 
-/** The protected changes a later diff touched, by base path (or a rename's new path). */
+/**
+ * The other entries of the PR's diff that add a line that can silence a check, outside Markdown while no
+ * link can lead to it (`linked`), or take out one that ended that. `diffOf` gives the diff of an entry's
+ * files. One that was Markdown until now is read whole: what silenced nothing there may now.
+ */
+export function silencing(
+  prDiff: string,
+  known: Entry[],
+  diffOf: (paths: string[]) => string,
+  linked = false,
+) {
+  return others(prDiff, known).filter(({ status, paths }) => {
+    const now = paths.at(-1) ?? "";
+    if (status === "D" || (isProse(now) && !linked)) return false;
+    return silencersIn(diffOf(isProse(paths[0]) ? [now] : paths)).length > 0;
+  });
+}
+
+const isLink = ({ mode }: Entry) => mode === "120000";
+
+/**
+ * The other entries that bring in a link, by `git diff --raw -z`. All there is to read of one is where it
+ * leads, while a check reads what is there: a silencer in Markdown, say, which is free until a link gives
+ * it the name of code.
+ */
+export const links = (rawDiff: string, known: Entry[]): Entry[] =>
+  others(rawDiff, known).filter(isLink);
+
+/** Whether a commit has any link in it. */
+const hasLinks = (git: Git, commit: string) =>
+  /(?:^|\0)120000 /.test(git(["ls-tree", "-r", "-z", commit]));
+
+/** The other entries that put code where lint, the types or the duplicate check pass over it. */
+export const unwatched = (prDiff: string, known: Entry[]): Entry[] =>
+  others(prDiff, known).filter(
+    ({ status, paths }) =>
+      /^[ACR]/.test(status) &&
+      leavesChecks(paths.at(-1) ?? "", status.startsWith("R") ? paths[0] : undefined),
+  );
+
+/** A diff's entries less those of files in `known`. */
+function others(diff: string, known: Entry[]): Entry[] {
+  const guarded = new Set(known.map(({ paths }) => paths[0]));
+  return entries(diff).filter(({ paths }) => !guarded.has(paths[0]));
+}
+
+/**
+ * The protected changes a later diff touched, by base path (or a rename's new path). A link is touched by
+ * any change at all: what it leads to is its content to whatever reads it, and where that is isn't worked
+ * out here.
+ */
 export function touchedChanges(changes: Entry[], sinceApproval: string): string[] {
-  const touched = new Set(entries(sinceApproval).flatMap((entry) => entry.paths));
+  const touched = entries(sinceApproval).flatMap((entry) => entry.paths);
   return changes
-    .filter((change) => change.paths.some((path) => touched.has(path)))
+    .filter(
+      (change) =>
+        (isLink(change) && touched.length > 0) ||
+        change.paths.some((path) => touched.includes(path)),
+    )
     .map((change) => change.paths[0]);
 }
 
@@ -230,10 +296,35 @@ function staleBecause(approval: Approval): string | null {
   }
 }
 
-/** The guard's verdict, from the protected files the PR changes and its live approval. */
-export function judge(changed: string[], approval: Approval): Verdict {
-  const changes = `This PR changes existing tests or the checks that judge them:\n${list(changed)}`;
-  if (changed.length === 0) {
+/** What a PR brings in that needs the label though it changes no existing test or check, by its paths. */
+export interface Brought {
+  silencers?: string[];
+  links?: string[];
+  unwatched?: string[];
+}
+
+/** The guard's verdict, from the protected files the PR changes, what else it brings in, and its live
+ * approval. */
+export function judge(changed: string[], approval: Approval, brought: Brought = {}): Verdict {
+  const { silencers = [], links = [], unwatched = [] } = brought;
+  const changes = (
+    [
+      ["This PR changes existing tests or the checks that judge them", changed],
+      [
+        "This PR adds lines that can silence a check (biome-ignore, @ts-ignore and the like), or takes out the end of one",
+        silencers,
+      ],
+      [
+        "This PR adds links, and what a link leads to can be more than it shows, so any later commit ends a yes to it",
+        links,
+      ],
+      ["This PR adds code that lint, the types or the duplicate check pass over", unwatched],
+    ] as const
+  )
+    .filter(([, paths]) => paths.length > 0)
+    .map(([what, paths]) => `${what}:\n${list([...paths])}`)
+    .join("\n");
+  if (!changes) {
     return { pass: true, removeLabel: false, message: "No existing tests or checks changed." };
   }
   if (approval.kind === "unlabeled") {
@@ -313,6 +404,9 @@ async function readApproval(
   return since.length > 0 ? { kind: "changed", sha, since } : { kind: "current", sha };
 }
 
+/** The names these files have in the PR. */
+const namesOf = (changes: Entry[]) => changes.map((change) => change.paths.at(-1) ?? "");
+
 /**
  * The merge that the PR undoes exactly, if it is what broke the base branch (`blame`, the engine's rule too)
  * and that branch's newest commit still fails; else null. Worked out from commits, and GitHub's own runs on
@@ -353,7 +447,21 @@ async function judgePull(github: GitHub, repo: string, pull: Pull, git: Git): Pr
   // Three dots: what the PR changed since it left its base branch, as GitHub shows it.
   const base = `refs/remotes/origin/${pull.base.ref}`;
   const baseFiles = git(["ls-tree", "-r", "-z", "--name-only", base]).split("\0");
-  const changes = protectedChanges(diff(`${base}...${head}`), baseFiles);
+  const range = `${base}...${head}`;
+  const changed = protectedChanges(diff(range), baseFiles);
+  // Shown whatever git takes the file for: a binary one, or what an attribute says of it.
+  const shown = ["diff", "-U0", "-M", "--text", "--no-ext-diff", "--no-textconv", range, "--"];
+  const raw = git(["diff", "--raw", "-z", "-M", range]);
+  const silencers = silencing(
+    diff(range),
+    changed,
+    (paths) => git(["--literal-pathspecs", ...shown, ...paths]),
+    hasLinks(git, head),
+  );
+  const linked = links(raw, changed);
+  const away = unwatched(diff(range), changed);
+  // Each link the PR brings, also in place of a test, which the first list tells only as changed.
+  const changes = [...changed, ...silencers, ...links(raw, []), ...away];
   const undone = changes.length > 0 ? await undoOfBroken(github, repo, pull, git) : null;
   if (undone) {
     const message = `It only undoes ${undone}, which broke ${pull.base.ref}: no label needed.`;
@@ -364,8 +472,9 @@ async function judgePull(github: GitHub, repo: string, pull: Pull, git: Git): Pr
       ? await readApproval(github, repo, pull, diff, isAncestor, changes)
       : { kind: "unlabeled" };
   const verdict = judge(
-    changes.map((change) => change.paths[0]),
+    changed.map((change) => change.paths[0]),
     approval,
+    { silencers: namesOf(silencers), links: namesOf(linked), unwatched: namesOf(away) },
   );
   if (verdict.removeLabel) await removeLabel(github, `/repos/${repo}/issues/${pull.number}`);
   return verdict;

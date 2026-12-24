@@ -81,12 +81,13 @@ export async function cleanupWorld() {
         beside("desk/answers/one/proof.json"),
       ]);
     },
-    /** What is kept of what the first run showed, with what is half written and half deleted, and a ticket's page. */
+    /** What is kept of what the first run showed, with what is half written and half deleted, and a ticket's page with its pictures. */
     keptProofs() {
       const run = x.file(`evidence/${KEY.repo}/7/1`);
       return oldFiles([
         ...["", ".new", `.gone-${randomUUID()}`].map((end) => join(`${run}${end}`, "shown.json")),
         x.file(`proofs/${KEY.repo}/pr-9.json`),
+        x.file(`proofs/${KEY.repo}/pr-9.pictures/${"a".repeat(40)}-C1-1.png`),
       ]);
     },
     /** GitHub can't be reached by git; answers what undoes it. */

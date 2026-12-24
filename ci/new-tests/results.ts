@@ -1,6 +1,6 @@
 // What a test run found, in one shape for Vitest and Playwright, so the rest of the new-tests check
 // doesn't care which ran. The two reporters beside this file write it as JSON.
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 
 /** One reason a test failed; `assertion` when a check in the test didn't hold, not a crash. */
 export interface Failure {
@@ -29,7 +29,7 @@ export interface FileRun {
   file: string;
   /** Why the file couldn't be loaded, or null. */
   loadError: string | null;
-  /** Why its run gave no results at all, so nothing is known of its tests. */
+  /** Why its run gave no results of its tests, but for those in `tests` if it was stopped amid them. */
   broke?: string;
   tests: TestRun[];
 }
@@ -51,15 +51,28 @@ export function takePlace(): Place {
   return JSON.parse(place) as Place;
 }
 
-export const writeResults = ({ path, key }: Place, files: FileRun[]) =>
-  writeFileSync(path, JSON.stringify({ key, files }));
+/** What a reporter knows so far. */
+export interface Wrote {
+  files: FileRun[];
+  /** The files whose tests have all ended; one that isn't here was being run. */
+  ended: string[];
+}
+
+/** Written whole and then put in place, since the run may be ended at any moment. */
+export function writeResults({ path, key }: Place, files: FileRun[], ended?: string[]): void {
+  const wrote: Wrote = { files, ended: ended ?? files.map(({ file }) => file) };
+  writeFileSync(`${path}.part`, JSON.stringify({ key, ...wrote }));
+  renameSync(`${path}.part`, path);
+}
 
 /** What the reporter wrote, or null when it wrote nothing or something else did. */
-export function readResults({ path, key }: Place): FileRun[] | null {
+export function readWrote({ path, key }: Place): Wrote | null {
   try {
-    const wrote = JSON.parse(readFileSync(path, "utf8")) as { key?: string; files: FileRun[] };
-    return wrote.key === key ? wrote.files : null;
+    const wrote = JSON.parse(readFileSync(path, "utf8")) as { key?: string } & Wrote;
+    return wrote.key === key ? wrote : null;
   } catch {
     return null;
   }
 }
+
+export const readResults = (place: Place): FileRun[] | null => readWrote(place)?.files ?? null;

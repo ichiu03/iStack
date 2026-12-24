@@ -793,6 +793,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     paused: resumeReviews,
     main: () => {},
     report: () => showPanel("report"),
+    checks: () => {}, // it has no button: only GitHub's settings can switch a check back on
     left: () => {},
     off: () => {},
   };

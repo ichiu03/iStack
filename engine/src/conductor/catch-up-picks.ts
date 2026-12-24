@@ -6,6 +6,7 @@ import type {
   BoardTicket,
   CatchUpPick,
   CatchUpWaiting,
+  ChecksOff,
   GithubStatus,
   LastTry,
   Press,
@@ -14,6 +15,7 @@ import type {
 import { type leftOpenBy, settlesItself } from "./clashes.ts";
 import type { Cause } from "./last-try.ts";
 import type { Readiness } from "./merges.ts";
+import { heldByChecks } from "./switched-off.ts";
 import { TRIAGE_LABEL } from "./sync.ts";
 
 /** What the rules go by. */
@@ -47,12 +49,17 @@ export const COPY = none("Only you know whether that work is still worth anythin
 /** The pick for a finished PR nothing speaks against. */
 export const MERGE = "Merge it.";
 const NOT_YET = "Don't merge it yet.";
+/** While a check that iStack rests on is off: the user's to switch on, or to merge without. */
+const SWITCH_ON = "Switch that check back on, and it merges by itself.";
 const TRY_FIRST = "Try it, then merge it.";
 const CHANGE = "Change what its ticket asks for, then try again.";
 
 const times = (n: number) => ["", "once", "twice"][n] ?? `${n} times`;
-const sentence = (text: string) =>
-  `${text.charAt(0).toUpperCase()}${text.slice(1)}${/[.!?…]$/.test(text) ? "" : "."}`;
+/** Words as a sentence; one that begins with iStack's name keeps it as it is. */
+export function sentence(text: string): string {
+  const start = /^iStack\b/.test(text) ? "i" : text.charAt(0).toUpperCase();
+  return `${start}${text.slice(1)}${/[.!?…]$/.test(text) ? "" : "."}`;
+}
 
 /** What on GitHub makes a ticket open work again; null when nothing can. */
 const REOPEN: Record<GithubStatus, string | null> = {
@@ -341,6 +348,8 @@ export interface Finished {
   merges: boolean;
   /** The PR it waits for, if it does, is itself one to merge. */
   first: boolean;
+  /** The checks that are switched off or can't be read about, for which nothing merges by itself; or null. */
+  off?: ChecksOff | null;
   /** GitHub hasn't been asked about it yet, so it isn't that it couldn't be read. */
   asking?: boolean;
 }
@@ -359,7 +368,7 @@ function weighed({ risk: { level, raised } }: Readiness, passed: string): CatchU
 
 /** A finished PR: by what GitHub shows of it now. */
 export function checkPick(finished: Finished): CatchUpPick {
-  const { now, passed, one_way } = finished;
+  const { now, passed, one_way, off } = finished;
   const final = undone(one_way);
   if (!now) {
     const unread = finished.asking ? ASKING : UNREAD;
@@ -367,13 +376,26 @@ export function checkPick(finished: Finished): CatchUpPick {
   }
   const held = heldBack(now, finished);
   if (held) return held;
-  if (final) return none(`${passed} But ${final}, so whether to merge it is yours to weigh.`);
-  return weighed(now, passed);
+  const own = final
+    ? none(`${passed} But ${final}, so whether to merge it is yours to weigh.`)
+    : weighed(now, passed);
+  return withChecks(own, off ?? null);
 }
 
-/** A finished PR that changes tests. */
-export function labelPick(one_way: string | null): CatchUpPick {
-  const judge = "Whether the changed tests still check the right thing is yours to judge";
+/** That pick while iStack merges nothing for its checks. One the user merges anyway stays theirs to merge;
+ * any other goes on once the check is back on, unless nobody can tell whether one is off. */
+function withChecks({ pick: own, why }: CatchUpPick, off: ChecksOff | null): CatchUpPick {
+  const held = heldByChecks(off);
+  if (!held) return { pick: own, why };
+  if (own !== MERGE || !off?.off.length) return { pick: own, why: `${why} ${sentence(held)}` };
+  return pick(SWITCH_ON, `${sentence(held)} ${why} You can also merge it on GitHub yourself.`);
+}
+
+/** A finished PR that waits for the label; `tests` when it changes tests or checks themselves. */
+export function labelPick(one_way: string | null, tests = false): CatchUpPick {
+  const judge = tests
+    ? "Whether the changed tests or checks still check the right thing is yours to judge"
+    : "Whether what the test-change guard found is all right is yours to judge";
   const final = undone(one_way);
   return none(final ? `${judge}, and ${final}.` : `${judge}: iStack can't.`);
 }
@@ -413,6 +435,7 @@ export function ticketPick(
 /** The picks that a ticket's first button isn't the way to, by how they start. */
 const PRESS: [RegExp, Press][] = [
   [/^(?:Leave it|Don't merge it yet|File it again yourself)\./, "none"],
+  [/^Switch that check back on,/, "none"],
   [/^(?:Send it back|Answer it on the ticket|Change what its ticket asks for),/, "change"],
   [/^(?:Split it into smaller tickets\.|Correct what its issue says)/, "change"],
   [/^Ask for another review\./, "review_again"],
@@ -491,7 +514,7 @@ export const WHAT: Record<
   fix: "Its pull request was sent back for fixes, and making them needs your yes.",
   stopped: "Work on it stopped, and it came back to you.",
   check: "It is finished, and waits for you to try and merge it.",
-  label: "It is finished, but it changes existing tests, which only you may approve.",
+  label: "It is finished, but the test-change guard asks for your yes to what it changes.",
   resume: "It is built, but its review waits until you resume automatic reviews.",
   clash: "It is built, but it clashes with other work, so nothing checks it.",
   clash_late: "It is built, but it clashes with other work, so it can't be merged.",

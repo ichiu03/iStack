@@ -16,6 +16,7 @@ import {
   git as runGit,
   unsafePackages,
 } from "../conductor/isolation.ts";
+import { type ChangedFile, changedFiles } from "./diff.ts";
 
 const SAFE = [
   ...NO_MAINTENANCE,
@@ -34,6 +35,8 @@ export const hardened = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
 export interface PrCopy {
   clone: string;
   diff: string;
+  /** The files it touches. */
+  changed: ChangedFile[];
   /** Where the PR's branch left its base branch (the diff's left side). */
   mergeBase: string;
   /** With `both`: the merge base's files, like `clone`. */
@@ -144,12 +147,13 @@ export async function copyBranch(place: CopyPlace & { branch: string }): Promise
 
 type Git = (args: string[]) => Promise<string>;
 
-/** The diff between two commits, in `dir`. */
-async function writeDiff(git: Git, dir: string, from: string, to: string): Promise<string> {
+/** What two commits differ by: the diff, in `dir`, and the files it touches, real or planted alike. */
+async function writeChange(git: Git, dir: string, from: string, to: string) {
   const plain = ["--no-color", "--no-ext-diff", "--no-textconv"];
   const diff = join(dir, "diff.patch");
   await writeFile(diff, await git(["diff", ...plain, from, to]), { mode: 0o600 });
-  return diff;
+  const names = ["diff", "--name-status", "-z", "--find-renames", "--no-ext-diff"];
+  return { diff, changed: changedFiles(await git([...names, from, to])) };
 }
 
 /** The repo's review rules at a commit. */
@@ -171,13 +175,13 @@ export async function copyPr(request: CopyRequest): Promise<PrCopy> {
   if (fetched !== head) throw new Error(`the PR's head moved to ${fetched} (gh said ${head})`);
   const base = (await git(["rev-parse", "--verify", "refs/istack/base^{commit}"])).trim();
   const mergeBase = (await git(["merge-base", base, head])).trim();
-  const diff = await writeDiff(git, dir, mergeBase, head);
+  const change = await writeChange(git, dir, mergeBase, head);
   const rules = (await git(["rev-parse", "--verify", "refs/istack/rules^{commit}"])).trim();
   const read = await rulesAt(git, rules);
   const old: Partial<PrCopy> = both ? await oldVersion(git, dir, mergeBase, rules) : {};
   await keepFiles(head);
   if (old.before) await withoutPlants(old.before, clone);
-  return { clone, diff, mergeBase, rules: read, ...old };
+  return { clone, ...change, mergeBase, rules: read, ...old };
 }
 
 /** Files by path, and what the change would be called. */
@@ -214,10 +218,10 @@ export async function copyMade(
   const head = (await git([...who, "commit-tree", tree, "-p", base, "-m", title])).trim();
   await remove(made, { in: dir });
   await git(["read-tree", "--empty"]); // so that every file is written now, as in a real copy
-  const diff = await writeDiff(git, dir, base, head);
+  const change = await writeChange(git, dir, base, head);
   const rules = await rulesAt(git, base);
   const old = await oldVersion(git, dir, base, base);
   await keepFiles(head);
   await withoutPlants(old.before, clone);
-  return { clone, diff, mergeBase: base, rules, head, ...old };
+  return { clone, ...change, mergeBase: base, rules, head, ...old };
 }

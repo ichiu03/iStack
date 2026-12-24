@@ -18,15 +18,19 @@ import { markStale, postReview } from "../review/comment.ts";
 import { doneCheck, leftToUser } from "../review/done-check.ts";
 import { readFacts } from "../review/facts.ts";
 import { type PrView, readCi, viewPr } from "../review/gather.ts";
+import { ASKS, type Asked, GROUP } from "../review/group.ts";
 import { plain } from "../review/plain.ts";
 import type { Reviewer } from "../review/port.ts";
 import type { ReviewResult } from "../review/result.ts";
 import { reviewerNamed } from "../review/reviewers.ts";
 import { readNames } from "../settings.ts";
+import { keepPictures } from "../try/kept-pictures.ts";
+import { readChecksChanged } from "./check-lines.ts";
 import { NO_CHECKS } from "./clashes.ts";
 import { descendants, signal as signalAll } from "./claude-adapter.ts";
 import { removeTemp } from "./delete.ts";
 import { NEVER_FITS, startLimits } from "./dispatch.ts";
+import { groupFor } from "./group.ts";
 import { testsNote } from "./okayed-tests.ts";
 import { noteHead, prWaits } from "./pr-waits.ts";
 import { type Bill, failedReview, type Judged, judgeReview } from "./review-judge.ts";
@@ -41,6 +45,7 @@ import {
   applyVerdict,
   type ClaimTerms,
   claimReview,
+  dodgesFound,
   toReview,
   type VerdictContext,
 } from "./verdict.ts";
@@ -85,6 +90,8 @@ interface Claimed extends Watched {
   /** CI's result on the commit: no reviewer runs on red. */
   ci: "green" | "red";
   reviewer: Reviewer;
+  /** What to ask of the group; null for a ticket that gets one fresh agent. */
+  group: Asked | null;
   /** The one try a paused reviewer gets from each engine start: if it can review, resume. */
   trial: boolean;
 }
@@ -140,7 +147,19 @@ export async function evidence(
       ? { number: ticket.number, title: ticket.title, body }
       : undefined;
   const facts = await readFacts(gh, repo, pr, approved);
-  return doneCheck(facts, review?.pr === pr ? review.result : null);
+  const page = doneCheck(facts, review?.pr === pr ? review.result : null);
+  return ticket ? { ...page, flags: [...page.flags, ...dodgesFound(store, ticket)] } : page;
+}
+
+/** The done check on a PR, with what it does to the tests and checks, for the window. */
+export async function evidenceShown(
+  store: TicketStore,
+  gh: Gh,
+  repo: string,
+  pr: number,
+): Promise<EvidencePage> {
+  const page = await evidence(store, gh, repo, pr);
+  return { ...page, checks: await readChecksChanged(gh, repo, pr, page) };
 }
 
 /** Sends a ticket still in review to the user: its PR passed its review, and isn't all proven. */
@@ -154,11 +173,15 @@ export function unproven(
   toUser(store, { repo, number }, `PR #${pr} passed its review, but isn't all proven: ${why}`, now);
 }
 
-/** All a review of a ticket with this budget may cost: what is set aside for it when it is claimed. */
-const mayCost = ({ usd }: { usd: number }) => usd;
-/** The most that is set aside for any review, of a ticket of any size: a planted check leaves room for it. */
+/** All a review may cost: of a group, each asked twice, so that it never stops halfway for money. */
+const mayCost = ({ usd }: { usd: number }, group: Pick<Asked, "angles"> | null) =>
+  usd * (group ? group.angles.length * ASKS : 1);
+/**
+ * The most that is set aside for any review, of a ticket of any size: a whole group's. A planted check, which
+ * is always one agent, leaves room for it.
+ */
 export const mostCost = ({ budgets }: ReviewSettings) =>
-  Math.max(...Object.values(budgets).map((budget) => mayCost(budget)));
+  Math.max(...Object.values(budgets).map((budget) => mayCost(budget, { angles: GROUP })));
 
 /** Stands in where none is asked: CI red is a `fix` before any reviewer is. */
 const NONE: Reviewer = {
@@ -496,6 +519,21 @@ export class Reviews {
     }
   }
 
+  /**
+   * What to ask of the group for the PR as it is; null when one fresh agent will do, or CI's failure
+   * stands in for any. Throws when GitHub can't say what it changes.
+   */
+  async #group(review: NewReview, pr: PrView, ci: Claimed["ci"]): Promise<Asked | null> {
+    if (ci === "red") return null;
+    const now = { pr: review.pr, head: review.head, base: pr.baseRefName, body: pr.body };
+    const store = openStore(this.#deps.runner.deps.storeFile);
+    try {
+      return await groupFor(store, this.#gh, review, now);
+    } finally {
+      store.close();
+    }
+  }
+
   /** Settles whose commit the PR's head is: before its verdict counts as a try, and for the window. */
   async #noteHead(ticket: TicketKey, head: string, last: Review | undefined): Promise<void> {
     if (last?.head === head) return;
@@ -609,13 +647,17 @@ export class Reviews {
       started_at: this.#now().toISOString(),
     };
     this.#checkLater(review);
+    const group = await this.#group(review, pr, ci);
     if (await this.#secret(watched)) return;
     if (!(await this.#enabled())) return; // again, last: the user may have switched them off since
     if (this.#gaveUp(review, context)) return;
-    const usd = mayCost(reviewBudget(settings, size));
+    const usd = mayCost(reviewBudget(settings, size), group);
     const { daily_cap_usd: cap, hard_multiplier: hard } = await startLimits(this.#deps.runner.deps);
     const terms = { usd, cap, hard, unpaused: !asked.trial, names };
-    this.#claim({ ...watched, ...asked, ci, review, settings, context }, green ? terms : FREE);
+    this.#claim(
+      { ...watched, ...asked, ci, review, settings, context, group },
+      green ? terms : FREE,
+    );
   }
 
   /** Claims a review and starts it, unless it is taken or held up, or the engine is stopping. */
@@ -803,6 +845,9 @@ export class Reviews {
     const systemic = this.#systemic(claimed, judged, bill);
     if (systemic) return this.#broke(review, systemic, bill);
     const held = await this.#held(review, judged.result);
+    // Before its verdict shows, or the page would be read without them.
+    const { storeFile: ticketsFile } = this.#deps.runner.deps;
+    await keepPictures({ ...review, ticketsFile }, judged.pictures ?? []);
     const kept = this.#withStore((store) =>
       store.transaction(() => {
         const works = trial && bill.ran && judged.result.verdict !== "error";

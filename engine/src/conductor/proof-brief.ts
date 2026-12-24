@@ -27,7 +27,7 @@ on your finished code, ${tool ? "as `bug-after`" : "and say what came out"}.
 `
     : `
 ### This ticket is a bug: show it first
-Do step 1 of the playbook before you change anything:
+Do step 1 of pstack's \`bug-fix\` playbook before you change anything:
 1. ${tool ? `Write the steps that reach the bug, ending with one that fails because of it, such as \`see <target> "<what it should say>"\`, and run them on the old version: \`node ${PROVE} bug-before --at ${base} "<steps file>"\`. For a bug with nothing on screen: \`node ${PROVE} bug-before --at ${base} --run node "<script>"\`, with a script in \`"${outbox(log)}"\` that exits 1 on the bug, or \`--run node --test "<test file>"\` with a test kept there; it runs in the old version's folder. Never keep that script or test in your clone: the old version doesn't have it.` : "Run something that fails because of the bug, and keep the exact command and what it printed."}
 2. It must fail at the step that is the bug, and for that reason. Look at the ${tool ? "last picture or the output" : "output"} to be sure.
    A program, test file or module that isn't there shows nothing.

@@ -410,6 +410,10 @@ export interface CriterionEvidence {
   proof: Proof[];
   /** The reviewer's status and line for it, or null with no verdict. */
   review: string | null;
+  /** How the fresh agent checked it on this commit by running it, and what came out; only once met. */
+  checked?: string;
+  /** What it pictured then, as `data:` addresses, on a finished ticket's page (try/finished.ts). */
+  pictures?: string[];
 }
 
 /** A gate on the head commit: CI, or `test-guard` (which may fail only for want of the label). */
@@ -420,6 +424,41 @@ export interface Gate {
   /** In words: "run 123 concluded success", or the guard's own description. */
   summary: string;
   link: string | null;
+}
+
+/**
+ * What a finished PR does to one file of the tests and checks that judge it, as its diff has it: no word
+ * on whether they got looser. All of it is PR text made plain: text only.
+ */
+export interface ChangedCheck {
+  file: string;
+  /** What became of the file or a test in it, in sentences: "This file is gone." */
+  facts: string[];
+  changes: ChangedLines[];
+  /** `changes` has only its lines that silence a check, or that ended that: the rest is code, and free. */
+  lines_only?: true;
+  /** It is no test or check itself: the guard asks about it for what it could get past one. */
+  other?: true;
+}
+
+/** Lines that changed together, whole, how many, and up to two on each side of them as they are now. Null
+ * for none: "" is one blank line. What doesn't show in a line is marked, as in "⟨U+000D⟩". */
+export interface ChangedLines {
+  above: string | null;
+  before: string | null;
+  after: string | null;
+  below: string | null;
+  lines: number;
+}
+
+export interface ChecksChanged {
+  files: ChangedCheck[];
+  /** There are test files too that only moved, to where the tests are run from; else left out. */
+  moved?: true;
+  /** Nothing GitHub left out could make for more of them. */
+  all: boolean;
+  /** What its agent says of them, in quotation marks; null for nothing. */
+  says: string | null;
 }
 
 /**
@@ -458,6 +497,9 @@ export interface EvidencePage {
   criteria: CriterionEvidence[];
   /** The PR's "Test changes" section, as the worker wrote it. */
   testChanges: string;
+  /** What it does to the tests and checks that judge it. Null when GitHub couldn't say what the PR
+   * changes; left out by the done check alone. */
+  checks?: ChecksChanged | null;
   verdict: {
     verdict: string;
     reviewedHead: string;
@@ -763,6 +805,14 @@ export interface ReviewView {
   notes: string[];
 }
 
+/** The group of fresh agents on a high-risk or contested ticket, in plain words. */
+export interface CheckersView {
+  /** How many looked, and why several. */
+  title: string;
+  /** One for each of them. */
+  lines: string[];
+}
+
 /** A ticket that is running or in review, with its latest attempt and the end of its log. */
 export interface RunView extends RoutedTicket {
   attempt: Attempt;
@@ -957,6 +1007,8 @@ export interface BoardTicket extends RoutedTicket {
   taste?: TasteView[];
   /** With those: its PR ends in commits iStack didn't put there, which a change would go on top of. */
   others_commits?: true;
+  /** What each of the group of fresh agents came to; left out for a ticket that got one. */
+  checkers?: CheckersView;
   /** Whether a run of it that ended left a decision log (conductorDecisions); left out before one has. */
   decisions?: TicketDecisions;
   /** The user sent it back, and it waits for what to change, or to be put back; else left out. */
@@ -995,6 +1047,18 @@ export interface CopyQuestion {
   going: boolean;
 }
 
+/**
+ * The checks every change must pass that are switched off on GitHub: no longer required on the default
+ * branch, in a disabled workflow, or no longer reporting. Nothing merges by itself meanwhile. iStack
+ * looks only while merging by itself is on, so this is what the last look found.
+ */
+export interface ChecksOff {
+  /** Each in plain words, and when iStack first noticed (ISO). */
+  off: { what: string; since: string }[];
+  /** Why GitHub couldn't say whether they are on, and since when; null when it could. */
+  unread: { why: string; since: string } | null;
+}
+
 /** What became of the default branch after something the engine merged, while that isn't simply fine. */
 export interface MainView {
   /** It fails its checks, so nothing else is merged by itself; false when the engine can't tell. */
@@ -1030,6 +1094,9 @@ export interface Board {
   trying?: TryState;
   /** As GET dailyLimit; left out while it can't be read. */
   daily_limit?: DailyLimitSetting;
+  /** Left out while the checks are all on, as far as iStack knows, and while nothing merges by itself
+   * anyway. */
+  checks_off?: ChecksOff;
   /** As GET planted; left out while it can't be read. */
   planted?: PlantedSetting;
   /** The tickets with a saved conversation that iStack should have deleted and couldn't; else left out. */

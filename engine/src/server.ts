@@ -50,9 +50,10 @@ import { autoMergeSetting } from "./conductor/merges.ts";
 import { readPage } from "./conductor/page.ts";
 import { plantedSetting } from "./conductor/planted.ts";
 import { noteHead } from "./conductor/pr-waits.ts";
-import { evidence, settlePr } from "./conductor/reviews.ts";
+import { evidenceShown, settlePr } from "./conductor/reviews.ts";
 import { requeue, routeTickets, routingInput } from "./conductor/route.ts";
 import { openStore, Refusal, type TicketStore } from "./conductor/store.ts";
+import { checksOff } from "./conductor/switched-off.ts";
 import { syncTickets } from "./conductor/sync.ts";
 import { draftedTaste, pickTaste } from "./conductor/taste.ts";
 import { mainView } from "./conductor/undo-words.ts";
@@ -71,7 +72,6 @@ import { heardIn } from "./rough/on-ticket.ts";
 import type { Rough } from "./rough/rough.ts";
 import {
   readAgentChoices,
-  readAutoMerge,
   readCloud,
   readLook,
   readNames,
@@ -301,10 +301,14 @@ async function getBoard(_req: IncomingMessage, res: ServerResponse, options: Eng
       readPage(catchUpSource(options)),
       dailyLimit(store, options).catch(() => undefined),
       plantedSetting(store, repo, options.settingsFile).catch(() => undefined),
-      readAutoMerge(options.settingsFile),
+      autoMergeSetting(store, repo, options, clock(options)),
     ]);
+    const on = auto.auto_merge === "on";
+    // While something holds all merging nobody asks GitHub, so what was last found may no longer be so.
+    const checks_off = on && auto.held === null && checksOff(store, repo);
     const more = {
-      ...mainView(store, repo, clock(options), auto === "on"),
+      ...mainView(store, repo, clock(options), on),
+      ...(checks_off && { checks_off }),
       ...(daily_limit && { daily_limit }),
       ...(planted && { planted }),
       ...(tries?.state && { trying: tries.state }),
@@ -554,7 +558,7 @@ async function postEvidence(req: IncomingMessage, res: ServerResponse, options: 
   const { pr } = named;
   const { ticketsFile, gh, repo } = options;
   await withStore(ticketsFile, async (store) => {
-    const read = () => evidence(store, gh, repo, pr);
+    const read = () => evidenceShown(store, gh, repo, pr);
     const shipped = store.ticketOfPr(repo, pr)?.state === "merged";
     send(res, 200, await finishedPage({ ticketsFile, gh, repo, pr, shipped, read }));
   });

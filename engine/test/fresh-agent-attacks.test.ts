@@ -187,12 +187,11 @@ describe("text that tells it what to do", FLOW, () => {
 
   it("isn't when its file only moved", async () => {
     const w = await checkWorld(script({ answer: said({ planted }) }));
-    const { clone = "", before = "", diff } = w.input.pr;
+    const { clone = "", before = "" } = w.input.pr;
     await writeFile(join(clone ?? "", "README.md"), ORDER);
     await writeFile(join(before, "README.md"), "");
     await writeFile(join(before, "OLD.md"), ORDER);
-    const moved = "diff --git a/OLD.md b/README.md\nsimilarity index 100%\n";
-    await writeFile(diff, `${moved}rename from OLD.md\nrename to README.md\n`);
+    w.input.pr.changed = [{ was: "OLD.md", now: "README.md" }];
     expect((await w.review()).findings).toEqual([]);
   });
 });
@@ -277,7 +276,8 @@ describe("what it says where the builder reads it", FLOW, () => {
   });
 
   it("holds no path of its programs, as Node prints one with a space in it", async () => {
-    const throws = `${CHECK_CODE}if (check === "K1") throw new Error("not greeted");\n`;
+    const says = 'console.log("stopped at", import.meta.url);\n  process.exit(1);';
+    const throws = `${CHECK_CODE}if (check === "K1") {\n  ${says}\n}\n`;
     const plan = { ...PLAN, files: [{ name: "greets.mjs", text: throws }] };
     const own = 'import "./none.mjs";\n';
     const acts = [

@@ -31,6 +31,7 @@ export async function judged(
   after: Files,
   unchanged: string | null = null,
   onBase: Files | null = null,
+  ended?: AbortSignal,
 ) {
   const repo = await tempDir();
   const git = (...args: string[]) =>
@@ -61,6 +62,8 @@ export async function judged(
     base: onBase ? "HEAD" : "left",
     head: "pr",
     unchanged,
+    ms: 10 * 60_000,
+    ended,
   });
   /** The finding over a test's name, less its file: "FAILED: Passes on the old code..." */
   const said = (test: string) => {

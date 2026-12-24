@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { tempDir } from "../../test-support/ledger-fixtures.ts";
@@ -554,6 +554,169 @@ describe("the guard on a real repo", { timeout: 30_000 }, () => {
     publish(work("rev-parse", "HEAD"));
     event();
     expect(await guard()).toContain('"engine/test/SUM.test.ts"');
+    expect(verdict()).toBe("failure");
+  });
+
+  // In pieces, or this file would need the label itself.
+  const IGNORE = ["biome", "ignore lint: x"].join("-");
+  const wide = (text: string) => [...text].join("\0"); // UTF-16, which TypeScript reads too
+
+  it.each<[string, Record<string, string>]>([
+    ["a line comment", { "engine/src/new.ts": `// ${IGNORE}\ndebugger;\n` }],
+    ["a block comment", { "app/static/a.css": `a {\n  /* it's "so"\n   * ${IGNORE} */\n}\n` }],
+    ["in changed code", { "engine/src/sum.ts": `export const s = "'"; // @TS-${"no"}Check\n` }],
+    ["a line that begins as git's own headings do", { "engine/src/n.ts": `++ n; // ${IGNORE}\n` }],
+    ["a new test", { "engine/test/new.test.ts": `/* @ts-${"expect"}-error */\n` }],
+    [
+      "a file git takes for a binary one",
+      { "engine/src/new.ts": `\0// jscpd:${"ignore"}-start\n` },
+    ],
+    ["one in UTF-16", { "engine/src/new.ts": wide(`// @ts-${"ignore"}\n`) }],
+    ["a name git reads as a pattern", { ":!*.ts": `// ${IGNORE}\n` }],
+  ])("blocks one that adds a line that can silence a check: %s", async (_where, files) => {
+    await push(files);
+    const log = await guard();
+    expect(verdict()).toBe("failure");
+    expect(log).toContain(JSON.stringify(Object.keys(files)[0]));
+    expect(log).toContain("can silence a check");
+
+    label();
+    expect(await guard()).toContain("Approved by the user");
+    await push({ "engine/src/b.ts": `// ${IGNORE}: another\n` });
+    expect(await expectReset()).toContain('"engine/src/b.ts"');
+  });
+
+  it("blocks one that takes out the line that ended a silencer, which then goes on", async () => {
+    const [biome, jscpd] = [
+      `// ${IGNORE.split(" ")[0]}-end lint: x\n`,
+      `// jscpd:${"ignore"}-end\n`,
+    ];
+    await push({ "engine/src/a.ts": `${LONG}${biome}`, "engine/src/b.ts": `${LONG}${jscpd}` });
+    work("push", "-q", "-f", "origin", "HEAD:refs/heads/base-ends");
+    branch = `${branch}-next`; // the next PR, on top of what is there now
+    world.prs = { 8: newPr("base-ends") };
+    for (const file of ["engine/src/a.ts", "engine/src/b.ts"]) {
+      await commit({ [file]: LONG });
+      event({ pr: 8 });
+      expect(await guard()).toContain(JSON.stringify(file));
+      expect(verdict()).toBe("failure");
+    }
+  });
+
+  it("blocks a link, by which a check reads what is free where it stands", async () => {
+    await push({
+      "docs/x.md": `// @ts-${"no"}check\nconst a: string = 1;\n`,
+      "engine/src/b.ts": "export const b = 1;\n",
+    });
+    expect(await guard()).toContain("No existing tests or checks changed.");
+    const link = async (path: string) => {
+      const at = join(root, "work", path);
+      await rm(at, { force: true });
+      await symlink("../../docs/x.md", at);
+      await push({});
+      const log = await guard();
+      expect(log).toContain("adds links");
+      expect(log).toContain(JSON.stringify(path));
+      expect(verdict()).toBe("failure");
+    };
+    await link("engine/src/x.ts");
+    label();
+    expect(await guard()).toContain("Approved by the user");
+    await link("engine/src/b.ts"); // a file that was there before
+    expect(pr().labels).toEqual([]);
+  });
+
+  it("blocks code put where lint and the duplicate check don't look, not more of it there", async () => {
+    await push({ "engine/src/a.ts": LONG, "app/static/a.css": "a {}\n", "tools/a.md": "Hi\n" });
+    expect(await guard()).toContain("No existing tests or checks changed.");
+    const away = async (files: Record<string, string | null>, path: string) => {
+      await push(files);
+      const log = await guard();
+      expect(log).toContain("lint, the types or the duplicate check pass over");
+      expect(log).toContain(JSON.stringify(path));
+      expect(verdict()).toBe("failure");
+    };
+    await away({ "engine/src/a.ts": null, "tools/a.ts": LONG }, "tools/a.ts");
+    await away({ "app/static/a.css": null, "app/dist/a.css": "a {}\n" }, "app/dist/a.css");
+    await away({ "tools/a.ts": null, "engine/src/a.js": LONG }, "engine/src/a.js");
+    await away({ "engine/src/a.js": null, "engine/.env/a.ts": LONG }, "engine/.env/a.ts");
+    work("push", "-q", "-f", "origin", "HEAD:refs/heads/base-away");
+    branch = `${branch}-next`; // the next PR, on top of what is there now
+    world.prs = { 8: newPr("base-away") };
+    await commit({ "engine/.env/a.ts": null, "tools/b.ts": `${LONG}// more\n` });
+    event({ pr: 8 });
+    expect(await guard()).toContain("No existing tests or checks changed.");
+  });
+
+  it.each<[string, Record<string, string>]>([
+    ["changes that code", { "tools/a.ts": `${LONG}// more\n` }],
+    ["puts more there", { "tools/b.ts": LONG }],
+  ])("resets a yes to code no check looks at when a later push %s", async (_what, later) => {
+    await push({ "tools/a.ts": LONG });
+    label();
+    expect(await guard()).toContain("Approved by the user");
+    await push(later);
+    expect(await expectReset()).toContain(JSON.stringify(Object.keys(later)[0]));
+  });
+
+  it.each<[string, Record<string, string>]>([
+    ["the file", { "engine/src/x.ts": "../../docs/x.md" }],
+    ["the folder it is in", { "engine/src/x": "../../docs" }],
+    ["a link to that", { "engine/src/x.ts": "../../docs/l/x.md", "docs/l": "." }],
+    ["the folder above another's", { "engine/src/x.ts": "../../l/../x.md", l: "docs/deep" }],
+    ["a path from the top", { "engine/src/x.ts": "/home/runner/work/istack/istack/docs/x.md" }],
+    ["the file, in a test's place", { "engine/test/sum.test.ts": "../../docs/x.md" }],
+  ])("resets a yes to a link when what it leads to changes: %s", async (_how, all) => {
+    await write("docs/x.md", "Hi\n");
+    await write("docs/deep/y.md", "Hi\n");
+    for (const [name, to] of Object.entries(all)) {
+      const at = join(root, "work", name);
+      await mkdir(dirname(at), { recursive: true });
+      await rm(at, { force: true });
+      await symlink(to, at);
+    }
+    await push({});
+    label();
+    expect(await guard()).toContain("Approved by the user");
+    await guard(); // again, with nothing pushed
+    expect(verdict()).toBe("success");
+    await push({ "docs/x.md": "Hi there\n" });
+    expect(await expectReset()).toContain(JSON.stringify(Object.keys(all)[0]));
+  });
+
+  it("reads what a link leads to as code, Markdown too, once the link is there", async () => {
+    await write("docs/x.md", "export const a = 1;\n");
+    await mkdir(join(root, "work/engine/src"), { recursive: true });
+    await symlink("../../docs/x.md", join(root, "work/engine/src/x.ts"));
+    await push({ "docs/y.md": "Hi\n" });
+    work("push", "-q", "-f", "origin", "HEAD:refs/heads/base-led");
+    branch = `${branch}-next`; // the next PR, on top of what is there now
+    world.prs = { 8: newPr("base-led") };
+    await commit({ "docs/x.md": `// @ts-${"no"}check\nexport const a: string = 1;\n` });
+    event({ pr: 8 });
+    const log = await guard();
+    expect(log).toContain("can silence a check");
+    expect(log).toContain('"docs/x.md"');
+    expect(verdict()).toBe("failure");
+  });
+
+  it("takes one out, moves one or writes of one without the label, but not out of prose", async () => {
+    const text = `# Notes\n${LONG}// ${IGNORE}\n`;
+    await push({ "docs/notes.md": text });
+    expect(await guard()).toContain("No existing tests or checks changed.");
+    await commit({ "engine/src/c.ts": text });
+    branch = `${branch}-next`; // the next PR, on top of what is there now
+    work("push", "-q", "-f", "origin", "HEAD:refs/heads/base-c");
+    world.prs = { 8: newPr("base-c") };
+    await commit({ "engine/src/c.ts": null, "engine/src/d.ts": text });
+    event({ pr: 8 });
+    expect(await guard()).toContain("No existing tests or checks changed.");
+    await commit({ "engine/src/d.ts": LONG });
+    event({ pr: 8 });
+    expect(await guard()).toContain("No existing tests or checks changed.");
+    await commit({ "docs/notes.md": null, "engine/src/notes.ts": text });
+    event({ pr: 8 });
+    expect(await guard()).toContain('"engine/src/notes.ts"');
     expect(verdict()).toBe("failure");
   });
 

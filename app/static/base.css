@@ -123,6 +123,12 @@ button {
   margin: 14px 0;
 }
 
+/* On a ticket: why several fresh agents looked, over a line for each. */
+.checkers p {
+  margin: 0 0 6px;
+  overflow-wrap: anywhere;
+}
+
 /* --- Alfred's checklist --- the layout every look shares; its colours and type are the look's. */
 .tick-all {
   display: grid;
@@ -228,6 +234,46 @@ button {
 }
 .left-all details ul {
   margin-top: 8px;
+}
+
+/* --- What a change does to the tests and checks --- the layout every look shares, on a finished ticket. */
+.checks-changed {
+  min-width: 0;
+}
+.checks-changed p {
+  overflow-wrap: anywhere;
+}
+.checks-file {
+  margin: 10px 0;
+}
+.checks-file summary {
+  cursor: pointer;
+}
+.checks-change {
+  margin: 6px 0 10px;
+}
+.checks-side {
+  margin: 4px 0 0;
+}
+.checks-change pre {
+  margin: 0;
+  padding: 2px 0 2px 8px;
+  border-left: 2px solid currentColor;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.checks-beside pre {
+  border-left-style: dotted;
+}
+.checks-link {
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
 }
 
 /* --- What you missed --- and a decision log: the layout every look shares; its colours and type are the look's. */

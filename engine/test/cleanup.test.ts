@@ -22,13 +22,14 @@ import { lock } from "../../test-support/lock.ts";
 import type { GithubStatus, Ticket } from "../src/api.ts";
 import { CLOSED_MS, Cleanups } from "../src/conductor/cleanup.ts";
 import { CLAUDE_TEMP } from "../src/conductor/isolation.ts";
+import { placePlaybooks } from "../src/conductor/playbooks.ts";
 import { endLeft } from "../src/try/left.ts";
 
 vi.mock("../src/try/left.ts", { spy: true });
 
 const RUNS = { timeout: 60_000 };
-/** All four of what a helper made are there. */
-const EACH = [true, true, true, true];
+/** All of what waitingProofs and keptProofs made is there. */
+const [WAITING, KEPT] = [Array(4).fill(true), Array(5).fill(true)];
 let w: CleanupWorld;
 let x: CleanupWorld["x"];
 let cleanups: Cleanups;
@@ -131,8 +132,10 @@ describe("a ticket whose PR has merged", RUNS, () => {
     await w.twoRuns();
     const before = w.left();
     await w.leaveMore();
-    await mkdir(w.logOf().replace(/log$/, "playbooks/one"), { recursive: true });
-    await writeFile(w.logOf().replace(/log$/, "playbooks/one/x.md"), "x\n");
+    const pstack = w.logOf().replace(/log$/, "playbooks");
+    await placePlaybooks(pstack); // all of it, as a run gets it, with what Claude Code might leave there
+    await mkdir(join(pstack, ".claude-plugin/data"));
+    expect(existsSync(join(pstack, "agents/comment-sicko.md"))).toBe(true);
     expect(w.left().length).toBeGreaterThan(before.length + 4);
     await look();
     expect(w.left()).toEqual(before);
@@ -166,10 +169,10 @@ describe("a ticket whose PR has merged", RUNS, () => {
     const [waiting, kept] = [await w.waitingProofs(1), await w.keptProofs()];
     await look();
     // The app opened for a run is of no more use once that has ended.
-    expect([waiting(), kept()]).toEqual([[true, true, true, false], EACH]);
+    expect([waiting(), kept()]).toEqual([[true, true, true, false], KEPT]);
     merged7();
     await look();
-    expect([waiting(), kept()]).toEqual([[false, false, false, false], EACH]);
+    expect([waiting(), kept()]).toEqual([[false, false, false, false], KEPT]);
     expect([w.left(), failure()]).toEqual([[], undefined]);
   });
 
@@ -180,7 +183,7 @@ describe("a ticket whose PR has merged", RUNS, () => {
     merged7();
     await look();
     expect(x.attempts().map(({ ended_at }) => ended_at === null)).toEqual([false, true]);
-    expect([waiting(), kept()]).toEqual([EACH, EACH]);
+    expect([waiting(), kept()]).toEqual([WAITING, KEPT]);
   });
 
   it("ends what still runs in the app opened for a run before it deletes that", async () => {
