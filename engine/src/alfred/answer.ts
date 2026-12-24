@@ -11,6 +11,10 @@ import type { AlfredRequest, Draft } from "./rows.ts";
 
 /** The longest each may be, in characters. GitHub takes a body of 65,536. */
 export const CAPS = { say: 1500, question: 1000, choice: 120, title: 200, body: 30_000, drafts: 8 };
+/** What a ticket's `type:` label can say; `ticket-schema.md` has the same. */
+export const TYPES = [
+  ...["feature", "bugfix", "refactor", "chore", "test", "docs", "research", "migration"],
+];
 const CHOICES = { least: 2, most: 4 };
 
 const text = (maxLength: number): Schema => ({ type: "string", maxLength });
@@ -33,7 +37,11 @@ export const ANSWER_SCHEMA: Schema = object(
     drafts: {
       type: "array",
       maxItems: CAPS.drafts,
-      items: object({ title: text(CAPS.title), body: text(CAPS.body) }),
+      // Without a type he is told so (draftProblem), rather than made to write it all again.
+      items: object(
+        { title: text(CAPS.title), type: { type: "string", enum: TYPES }, body: text(CAPS.body) },
+        ["title", "body"],
+      ),
     },
   },
   ["say", "drafts"],
@@ -80,10 +88,11 @@ export function clean(raw: string, max: number, folders: string[], block = false
 const unquoted = (title: string) => title.replace(/^"(.*)"$/, "$1").replace(/^'(.*)'$/, "$1");
 
 /** What is wrong with a draft, or null. */
-function draftProblem({ title, body }: Draft, name: string, revises: boolean): string | null {
+function draftProblem({ title, body, type }: Draft, name: string, revises: boolean): string | null {
   const secret = findSecret(`${title}\n${body}`);
   if (secret) return `${name} holds what looks like ${secret}: leave it out`;
   if (!title) return `${name} has no title`;
+  if (!(type || revises || /^### Type$/m.test(body))) return `${name} has no "type"`;
   // The three the user is shown; the script checks the sections labels come from.
   if (ticketBrief(body).text !== null) {
     return `${name} needs the sections ### Goal, ### Why and ### Done criteria, as the schema has them`;
@@ -97,7 +106,8 @@ function drafted(raw: RawAnswer, { revises, folders }: AnswerTerms): Answer {
   if (revises && raw.drafts.length > 1) {
     return { problem: "this request changes one ticket: answer with that one draft" };
   }
-  const drafts = raw.drafts.map(({ title, body }) => ({
+  const drafts = raw.drafts.map(({ title, body, type }) => ({
+    ...(type && { type }),
     title: unquoted(clean(title, CAPS.title, folders)),
     body: clean(body, CAPS.body, folders, true),
   }));

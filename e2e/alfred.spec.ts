@@ -9,7 +9,7 @@ import { alfredWorld, draft } from "../test-support/alfred-bridge-fake.ts";
 import { issue } from "../test-support/github-fake.ts";
 import { DOCS_TICKET } from "../test-support/worker-fake.ts";
 import { engineEntry, launchApp } from "./build.ts";
-import { FITS, legible, misfits, moving } from "./checks.ts";
+import { FITS, lastYes, legible, misfits, moving } from "./checks.ts";
 
 let world: Awaited<ReturnType<typeof alfredWorld>>; // unset only when it failed to start
 let app: ElectronApplication | undefined;
@@ -169,7 +169,8 @@ for (const look of LOOKS) {
     world.alfred.refuse.add("Fast menus");
     await say(page, "Make search and menus fast");
     await page.getByTestId(IDS.file).click();
-    await expect(page.getByTestId(IDS.alfredError)).toContainText("Fast menus");
+    await expect(page.getByTestId(IDS.file)).toHaveText("Yes to 2 of 2");
+    await lastYes(page.getByTestId(IDS.file), () => world.alfred.sent("alfredFile"));
     await expect(status(page)).toContainText("Filed so far: #22");
     await page.getByTestId(IDS.file).click();
     await expect(status(page)).toContainText("2 tickets filed: #22, #23");

@@ -534,9 +534,9 @@ function yours(reading: Reading, ticket: BoardTicket): CatchUpWaiting | CatchUpR
 /** Where an approved ticket is. */
 function starting({ start }: BoardTicket, input: RoutingInput): string {
   if (!start) return "Approved. It starts when you press Run.";
-  return start.why
-    ? `Approved. Waiting: ${told(start.why, input)}.`
-    : "Approved. It is about to start.";
+  if (!start.why) return "Approved. It is about to start.";
+  const why = told(start.why, input);
+  return start.state === "ticket" ? `Approved, and ${why}.` : `Approved. Waiting: ${why}.`;
 }
 
 /** Where a PR in review that isn't finished is. */
@@ -882,7 +882,7 @@ export interface CatchUpSource {
 /** What a report names agents and models by: none of the registry's when it can't be read. */
 const NO_ROUTING: RoutingInput = {
   table: { models: {}, strengths: {}, fallbackOnly: [], budgets: {}, rules: [] },
-  ...{ unavailable: new Map(), effort: "medium" },
+  unavailable: new Map(),
 };
 
 async function withStore<T>(file: string, work: (store: TicketStore) => Promise<T>): Promise<T> {

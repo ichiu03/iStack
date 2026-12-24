@@ -9,7 +9,6 @@ import {
   type CatchUpAnswer,
   EFFORTS,
   type Effort,
-  type EffortSetting,
   ENGINE_NAME,
   type Health,
   LOOKS,
@@ -49,13 +48,11 @@ import { readRegistry } from "./registry.ts";
 import { viewPr } from "./review/gather.ts";
 import {
   readAgentChoices,
-  readEffort,
   readLook,
   readNames,
   readVoice,
   writeAgent,
   writeAutoMerge,
-  writeEffort,
   writeLook,
   writeNames,
   writeVoice,
@@ -154,20 +151,16 @@ function putOneOf<T extends string>(
   values: readonly T[],
   write: (file: string, value: T) => Promise<void>,
   read: Handler,
-  note = "",
 ): Handler {
   return async (req, res, options, url) => {
     const body = await readJson(req, res);
     if (!body) return;
     const value = values.find((one) => one === body[key]);
-    if (!value) return send(res, 400, { error: `${key} must be ${values.join(", ")}${note}` });
+    if (!value) return send(res, 400, { error: `${key} must be ${values.join(", ")}` });
     await write(options.settingsFile, value);
     await read(req, res, options, url);
   };
 }
-
-const getEffort: Handler = async (_req, res, { settingsFile }) =>
-  send(res, 200, { effort: await readEffort(settingsFile) } satisfies EffortSetting);
 
 const getLook: Handler = async (_req, res, { settingsFile }) =>
   send(res, 200, { look: await readLook(settingsFile) } satisfies LookSetting);
@@ -513,8 +506,6 @@ const HANDLERS: Record<string, Handler> = {
   [`GET ${ROUTES.agents}`]: async (_req, res, options) =>
     send(res, 200, await agentSwitches(options)),
   [`PUT ${AGENT_PATH}`]: putAgent,
-  [`GET ${ROUTES.effort}`]: getEffort,
-  [`PUT ${ROUTES.effort}`]: putOneOf("effort", EFFORTS, writeEffort, getEffort, "; never higher"),
   [`GET ${ROUTES.look}`]: getLook,
   [`PUT ${ROUTES.look}`]: putOneOf("look", LOOKS, writeLook, getLook),
   [`GET ${ROUTES.autoMerge}`]: plainly("read that setting", getAutoMerge),

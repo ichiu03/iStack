@@ -158,6 +158,13 @@ const STOPPED: [RegExp, CatchUpPick][] = [
     ),
   ],
   [
+    /; correct that on its issue, then try again$/, // waits.ts, `judgeWaits`
+    pick(
+      "Correct what its issue says it waits for, then try again.",
+      "As it is written, it can never start.",
+    ),
+  ],
+  [
     /^its issue was filed by /,
     none("Somebody else wrote it, so read it before you let an agent work by it."),
   ],

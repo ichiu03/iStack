@@ -96,6 +96,10 @@ describe("one that stopped", () => {
     ["the review of PR #7 didn't complete: x", /^Ask for another review/],
     ["CI failed: 1 job, after 2 fix rounds, the most", /^Change what its ticket asks for/],
     ["PR #7 holds what looks like a secret: a token", /^Check the pull request/],
+    [
+      "it waits for itself; correct that on its issue, then try again",
+      /^Correct what its issue says it waits for, then try again\.$/,
+    ],
   ])("goes by the reason the engine wrote: %s", (reason, pick) => {
     expect(ticketPick("stopped", ticket(), known({ reason }), null).pick).toMatch(pick);
   });

@@ -22,14 +22,9 @@ export interface Settings {
   voice: VoiceSetting;
 }
 
-/** Effort is low, medium or high, never higher; medium when nothing is saved. */
+/** How hard an agent works on a ticket: low, medium or high, never higher. */
 export const EFFORTS = ["low", "medium", "high"] as const;
 export type Effort = (typeof EFFORTS)[number];
-export const DEFAULT_EFFORT: Effort = "medium";
-
-export interface EffortSetting {
-  effort: Effort;
-}
 
 /** How the one-page window looks: one app, three skins. Midnight when nothing valid is saved. */
 export const LOOKS = ["arcade", "kitchen", "midnight"] as const;
@@ -484,10 +479,10 @@ export const UNDO_MS = 6_000;
  * An approval that starts the work (conductorApprove's `start`), until its run starts. `undo`: it
  * starts after `at` unless un-approved; `starting`: any moment now. The rest wait and start by
  * themselves: `slot` for a run to end, `daily_limit` for tomorrow, `retrying` after something
- * failed, such as reaching GitHub.
+ * failed, such as reaching GitHub, `ticket` for the tickets its issue says it waits for to merge.
  */
 export interface StartView {
-  state: "undo" | "starting" | "slot" | "daily_limit" | "retrying";
+  state: "undo" | "starting" | "slot" | "daily_limit" | "retrying" | "ticket";
   /** When its undo time ends (ISO). */
   at: string;
   /** What it waits for, in plain words; null in `undo` and `starting`. */
@@ -800,7 +795,7 @@ export interface AlfredMessage {
   at: string;
 }
 
-/** What Alfred asks: one question at a time. */
+/** What Alfred asks: one question on a call, a checklist of them when the user types. */
 export interface AlfredQuestion {
   /** Sent back with the answer, so an answer never lands on a later question. */
   id: string;
@@ -882,7 +877,7 @@ export interface AlfredRevise extends TicketKey {
   text: string;
 }
 
-/** POST alfredFile: the user's yes to the drafts as they saw them. */
+/** POST alfredFile: the user's yes to each of the drafts as they saw them. */
 export interface AlfredFile {
   request: string;
   version: string;
@@ -902,7 +897,6 @@ export interface AlfredCancel {
  * - GET settings: Settings. PUT settings {voice: "on" | "off"}: Settings
  * - GET agents: AgentSwitches. PUT `${agents}/<name>` {enabled: boolean}: AgentSwitches; 404
  *   for a name not in the registry
- * - GET effort: EffortSetting. PUT effort {effort}: EffortSetting
  * - GET look: LookSetting. PUT look {look}: LookSetting
  * - GET autoMerge: AutoMergeSetting. PUT autoMerge {auto_merge: "on" | "off"}: AutoMergeSetting. Once
  *   turning it off has answered, no merge starts; one already with GitHub still ends
@@ -931,7 +925,8 @@ export interface AlfredCancel {
  *   - POST conductorApprove {repo, number, version, start?}: to `approved`, `version` being the
  *     queue's (WaitingTicket); also 409 when the route changed since, its agent can't take work, or
  *     its issue isn't open. `start: true` also starts its run, once: `UNDO_MS` later, or when a
- *     slot and the daily limit allow (StartView), unless un-approved first; 503 as conductorDispatch.
+ *     slot, the daily limit and the tickets it waits for allow (StartView), unless un-approved first;
+ *     503 as conductorDispatch.
  *     Answers ApprovedTicket
  *   - POST conductorReassign {repo, number, agent, model?}: the agent and its model (a key under
  *     its `models:`, default "default"); 400 unless it is one of the queue's `choices`
@@ -947,7 +942,9 @@ export interface AlfredCancel {
  *     its Attempt once the run has started. 409 when the agent is at its concurrency, the day's
  *     spend has reached `daily_cap_usd`, or the ticket no longer fits its route (issue not open,
  *     agent off, labels changed, no budget), which also sends it back to `awaiting_approval`
- *     with the reason, or to `in_review` when the PR it was to fix merged or got new commits;
+ *     with the reason, or to `in_review` when the PR it was to fix merged or got new commits; also
+ *     when it waits for tickets that haven't merged, and then it starts by itself once they have,
+ *     or goes to `needs_user` when it never could (a circle, or one closed unmerged or missing);
  *     503 when this engine runs no workers, or has the sandbox off
  *   - POST conductorStop {repo, number}: ends the run of a `running` ticket, as `stopped`, and answers
  *     once that is recorded: the ticket is back in `awaiting_approval`, its cost so far kept, nothing
@@ -983,7 +980,6 @@ export const ROUTES = {
   health: "/health",
   settings: "/settings",
   agents: "/settings/agents",
-  effort: "/settings/effort",
   look: "/settings/look",
   autoMerge: "/settings/auto-merge",
   catchUp: "/catch-up",

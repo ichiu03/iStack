@@ -183,7 +183,6 @@ function view(look: Look, more: Partial<View> = {}, cards = CARDS): View {
         { id: "claude-code", label: "Claude Code", hint: null, on: true, disabled: false },
         { id: "codex", label: "Codex", hint: "Not connected yet", on: false, disabled: true },
       ],
-      efforts: ["low", "medium", "high"].map((id) => ({ id, label: id, on: id === "medium" })),
       names: { list: NAMES, starting: true, text: "", canAdd: false, error: null },
       ...{ synced: "Checked GitHub 2 minutes ago", syncing: false, error: null },
     },
