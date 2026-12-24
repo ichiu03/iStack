@@ -34,7 +34,7 @@ describe.each(LOOKS)("a question of taste, in %s", (look) => {
     expect(text(IDS.tasteSays)[0]).toMatch(/^Nothing waits for you here\. Pick another answer/);
     expect(text(IDS.tasteNow)).toEqual(["BlueMolly's pick"]);
     expect(picks.map(words)).toEqual(["Green", "Red"]);
-    expect(press(picks[1])).toEqual([{ do: "pickTaste", option: "2/0/2" }]);
+    expect(press(picks[1])).toEqual([{ do: "pickTaste", option: "2-0-2" }]);
     expect(note).toBe("");
   });
 

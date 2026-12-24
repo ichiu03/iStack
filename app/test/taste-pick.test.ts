@@ -43,20 +43,20 @@ beforeEach(async () => {
 afterEach(closeCore);
 
 test("goes to the engine once, for the ticket on show, unless it stands or isn't there", async () => {
-  await shown.press({ do: "pickTaste", option: "1/0/0" }, { do: "pickTaste", option: "3/0/1" });
-  await shown.press({ do: "pickTaste", option: "1/0/2" }, { do: "pickTaste", option: "1/0/2" });
+  await shown.press({ do: "pickTaste", option: "1-0-0" }, { do: "pickTaste", option: "3-0-1" });
+  await shown.press({ do: "pickTaste", option: "1-0-2" }, { do: "pickTaste", option: "1-0-2" });
   expect(given).toEqual([[7, { attempt: 1, place: 0, choice: 2 }]]);
   expect(shown.view().panel).toBeNull();
 });
 
 test("says why when the engine refuses it", async () => {
   does = "finish or cancel that one first";
-  await shown.press({ do: "pickTaste", option: "1/0/1" });
+  await shown.press({ do: "pickTaste", option: "1-0-1" });
   expect(shown.view().notice?.text).toBe("Couldn't change #7: finish or cancel that one first");
 });
 
 test("brings up Alfred's draft for work that has merged", async () => {
   does = "drafts";
-  await shown.press({ do: "pickTaste", option: "1/0/1" });
+  await shown.press({ do: "pickTaste", option: "1-0-1" });
   expect(shown.view().panel).toBe("alfred");
 });

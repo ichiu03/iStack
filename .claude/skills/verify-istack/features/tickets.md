@@ -39,7 +39,7 @@ Preconditions:
   changes the effort, and `board` keeps the ticket where it was.
 - **Plan first.** `click card:904`, `click ticket-action:approve`, `see ticket-action:approve "Okay the plan"`,
   `text ticket-plan`. Nothing is built yet: `github` has no new pull request.
-- **Taste.** `click card:3`, `text ticket-taste`, `click "ticket-taste-pick:1/0/1"`,
+- **Taste.** `click card:3`, `text ticket-taste`, `click ticket-taste-pick:1-0-1`,
   `see panel:alfred "Oldest"`. It is a draft: `github` has no new issue until File it.
 - **A run that fails.** `click card:903`, `click ticket-action:approve`,
   `see group:working/card:903`, then `see group:needs_yes/card:903`. The ticket should say its run

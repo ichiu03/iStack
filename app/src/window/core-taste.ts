@@ -43,7 +43,7 @@ function noteOf({ state }: BoardTicket, { went }: TasteView, wanted: string): st
 const markOf = ({ current, by }: TasteView): string =>
   current === 0 ? `${by ?? "Its agent"}'s pick` : "Your pick";
 
-const idOfTaste = ({ attempt, place }: TasteView) => `${attempt}/${place}`;
+const idOfTaste = ({ attempt, place }: TasteView) => `${attempt}-${place}`;
 
 function questionOf(ticket: BoardTicket, one: TasteView): TasteQuestion {
   const { question, options, current, picked, went } = one;
@@ -52,7 +52,7 @@ function questionOf(ticket: BoardTicket, one: TasteView): TasteQuestion {
     ...{ id: idOfTaste(one), question },
     options: options.map((label, i): TasteOption => {
       const mark = i === current ? markOf(one) : i === wanted ? "Your pick, next" : null;
-      return { id: `${idOfTaste(one)}/${i}`, label, on: i === current, mark };
+      return { id: `${idOfTaste(one)}-${i}`, label, on: i === current, mark };
     }),
     note: noteOf(ticket, one, options[picked ?? -1] ?? ""),
   };
@@ -92,7 +92,7 @@ export function tastePart({ state, ticket, ask, starts, drafted }: TasteDeps) {
       const offered = section?.questions.flatMap(({ options }) => options) ?? [];
       if (!on || !section?.canPick || !offered.some(({ id, mark }) => id === option && !mark))
         return;
-      const [attempt = 0, place = 0, choice = 0] = option.split("/").map(Number);
+      const [attempt = 0, place = 0, choice = 0] = option.split("-").map(Number);
       const answer = await ask(on, { attempt, place, choice });
       if (!answer) return;
       if ("alfred" in answer) drafted();
