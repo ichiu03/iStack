@@ -81,10 +81,11 @@ const calls: ToolCall[] = [
   bash(`${tool} add "${steps}"`),
   bash(`${tool} hunts "${script}"`),
 ];
-writeFileSync(
-  script,
-  `import { script } from ${JSON.stringify(join(repo, "hunt/hunt-web.mjs"))};\nexport default script;\n`,
-);
+// The run's box goes with the run, so what runs with no lock has its own.
+const freely = join(root, "hunts.mjs");
+const from = JSON.stringify(join(repo, "hunt/hunt-web.mjs"));
+for (const path of [script, freely])
+  writeFileSync(path, `import { script } from ${from};\nexport default script;\n`);
 
 const { shown, own } = await deskRun(run, {
   ...{ calls, print: [1, 4, 5], proof: "add", picture: "added.png", env },
@@ -102,7 +103,7 @@ check("it couldn't change the worker's clone", !existsSync(join(repo, "changed-b
 
 // The same script by the same tool with no lock, as this program: what a refusal above is told by.
 const free = join(root, "no-lock");
-const loose = spawn(process.execPath, [toolProgram(playbooks), "--dir", repo, "no-lock", script], {
+const loose = spawn(process.execPath, [toolProgram(playbooks), "--dir", repo, "no-lock", freely], {
   ...{ cwd: repo, stdio: "inherit" },
   env: {
     ...env,
