@@ -1469,9 +1469,11 @@ even a line nothing reads now, like the `effort=` an older version saved.
 - Both let the user finish, reframe each job, then grill until none of the user's choices is open: one
   question at a time in voice mode, a checklist when they type (`SKILL.md`, adapted from two MIT skills
   credited there). Five kinds of job skip the grilling, never the user's go. In the app a checklist is
-  one question's text, with choices that answer all of it. The reframe opens the first question's text,
-  so it shares that text's cap (`CAPS.question`). A change to drafts or to a filed ticket gets no
-  reframe, only the questions it opens.
+  one question's text, with 2 to 4 choices. `kind` says how they are answered: `tick_all`, his default,
+  when more than one could be true (checkboxes, his `recommended` ones marked and never ticked), or
+  `pick_one` when they exclude each other (buttons that answer all of it). The reframe opens the first
+  question's text, so it shares that text's cap (`CAPS.question`). A change to drafts or to a filed
+  ticket gets no reframe, only the questions it opens.
 - In a terminal, unfinished drafts and their open questions (`open.md`) wait in `.alfred/drafts/`, and the
   next session opens by reading them. In the app the request itself waits in the store.
 - Each ticket takes its own yes. In a terminal `file-drafts.sh --file --only <NN>` files the one that has
@@ -1573,6 +1575,10 @@ even a line nothing reads now, like the `effort=` an older version saved.
   Undo time is over it offers "Put it back" (the `tryAgain` action, which undoes the Send back) and
   "Say what to change" (`change`). The ticket says "You sent this back." (`reasonOf` in `core-stand.ts`)
   where the engine's reason has "by the user".
+- Ticks (`ticks.ts`) go with the typed words as one answer, in the question's order, and he is told what
+  was left `unticked` too; either alone is an answer. The window keeps them by the question's id, so they
+  outlive a refresh or a change of look, but not a restart, a new question or a cancel. A question with
+  no `kind` (voice mode, or saved by an older version) takes one choice.
 - After Send, a choice, File it, Cancel and the chip's x the caret goes back to the field: the pressed
   button is often gone, and the next key would press another.
 - When new tickets are filed the chat closes, the bar names them for 10 seconds, and the first is
