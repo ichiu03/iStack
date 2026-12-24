@@ -1,5 +1,5 @@
 # Risk levels for this project (docs/plans/layer-goals.md, Layer 3). Owned and edited by the user.
-# Status: proposed defaults, pending the user's confirmation and the risk research ticket.
+# Status: the high-risk paths, plan_approval and merge were agreed by the user on 2026-12-23.
 # Highest match wins; when unsure, go up a level. Risk is estimated at the ticket stage and
 # recalculated from the actual diff. A model only breaks ties.
 version: 1
@@ -11,17 +11,32 @@ levels:
     paths:
       - ".github/workflows/**"   # CI judges every change
       - ".istack/risk.yaml"      # changes the rules that judge risk
+      - ".istack/agents.yaml"    # money limits
+      - ".istack/prices.yaml"    # what the money limits count in
+      - "engine/src/registry.ts" # reads the money limits
+      - "engine/src/settings.ts" # the limit and merge switches
+      - "engine/src/conductor/run.ts"        # stops a run at its money limit
+      - "engine/src/conductor/cloud-*.ts"    # runs beside the Claude sign-in
+      - "engine/src/conductor/dispatch.ts"   # enforces the money limits
+      - "engine/src/conductor/merges.ts"     # merging
+      - "engine/src/conductor/verdict.ts"    # turns a check's verdict into the next step
+      - "engine/src/conductor/risk.ts"       # judges a finished change's risk
+      - "engine/src/conductor/claude-worker.ts"   # sign-in and what an agent may do
+      - "engine/src/conductor/secrets.ts"    # the secret scan
+      - "engine/src/conductor/isolation.ts"  # deletes agents' copies
+      - "engine/src/review/**"   # the checking agents
+      - "engine/src/work-skills.ts"          # the checking agents' rules
+      - "ci/**"                  # judges every change
   medium:
     areas: [other behaviour changes, new dependencies, changes across several areas, any test change]
     paths:
       - "AGENTS.md"
-      - ".istack/agents.yaml"
   low:
     areas: [docs, copy, config values, small isolated cleanups]
     paths: []
 
 # What each level means downstream.
 review_tier: {low: light, medium: standard, high: strong}
-plan_approval: {low: false, medium: true, high: true}
-merge: {low: auto-merge once trust is earned, medium: proof-packet skim, high: walkthrough}
-auto_merge_after: 2027-01-13   # nothing auto-merges for the first four weeks
+plan_approval: {low: false, medium: false, high: true}
+# With autopilot on, high merges once the group of fresh agents passes it.
+merge: {low: merges once the fresh agent passes it, medium: merges once the fresh agent passes it, high: walkthrough}
