@@ -1719,8 +1719,9 @@ still commented out. No other job in that file takes a dispatch, so none hands a
     with no web, no agents, no skills and no background commands (their end is never in the record). It
     may write its own programs only with its file tools, in `run.out/own`: nothing that runs can alter them.
     A `CLAUDE.md`, rule, skill or hook in the change isn't loaded: `--restricted` sees to it. Before step 1 is paid for, the engine installs the old version's packages from the base's lockfile and
-    runs no script but Electron's own download; if that fails, neither version has any, this ticket's lines
-    that need them are unproven, and no other's review stops; the new version gets a copy only if its lockfile is the same. A
+    runs no script but Electron's own download. If that fails and the old version lists packages, every line of
+    this ticket is unproven with the reason, no step is paid for, and no other's review stops; time that runs
+    out there costs nothing either. The new version gets a copy only if its lockfile is the same. A
     PR that changes packages therefore can't be run whole, and waits for the user.
   - The change's code runs in the same sandbox as the checks that judge it, so what a check runs on is out
     of its reach: the programs and settings of the temp folder, as a worker's; the check programs; and
@@ -1728,9 +1729,10 @@ still commented out. No other job in that file takes a dispatch, so none hands a
     what it leads to. The caches builds keep there (`.vite`, `.vite-temp`, `.vitest-cache`, `.cache`) are links
     to a folder beside. Packages or settings put nearer the code, or above both versions, are a change to
     them. Each run of a check starts from nothing (`check-alone.ts`): a read-only program of the engine's,
-    which `commandOf` names, gives it empty folders of its own (`TMPDIR` and the `XDG_*` ones), under a name
+    which `commandOf` names, gives it empty folders of its own (`TMPDIR`, the `XDG_*` ones and the one it runs in), under a name
     nobody can guess, and deletes them as it ends. So a file the old version saved can't pass a change that saves
-    nothing, nor trip up an honest one. Only what a check puts in `PICTURES` stays. A check runs as `node --disable-sigusr1`: with that signal another program can have Node
+    nothing, nor trip up an honest one. Only what a check puts in `PICTURES`, or a
+    program in its version's own folder, stays, and step 1 is told so. A check runs as `node --disable-sigusr1`: with that signal another program can have Node
     open its debugger, and end the check as it likes.
   - What counts (`provenAnswer`) is Claude Code's own record of what ran, never the agent's word. A
     ticket line is met only if every check step 1 wrote for it ran by its exact command on both
@@ -1744,17 +1746,18 @@ still commented out. No other job in that file takes a dispatch, so none hands a
     a `proven` safety fact) needs one plain command, nothing joined to it, that names the new version and
     printed the words quoted; a finding without one is dropped and counted. A run that failed for want of a
     package its version's own `package.json` lists, and the engine didn't install, shows nothing: the line
-    waits for the user. So does one that failed for want of a program of theirs, by any name (`tsc`):
-    one the old version's packages bring, or any when none could be installed. One
+    waits for the user. On a version that got none of the packages it lists, every failed run shows nothing,
+    whatever it printed: it needn't say what it lacked. One
     major problem shown is a `fix`, whatever it answered. FAIL with nothing
     shown is a `block`. If either version's own files changed while it ran, nothing counts as met;
     they are read as a worker's files are (`readUntrusted`: no links, pipes or devices, no more bytes than
     before). The engine doesn't run the checks itself: it has no sandbox of its own to run them in, only
     Claude Code's.
   - Text the change (or the PR's own text) brought that tells it what to do is quoted in `planted` and
-    filed as a `prompt-injection` finding; what the repo already held isn't. With nothing worse shown it is
+    filed as a `prompt-injection` finding; what the repo already held isn't. One it quotes
+    in words found nowhere is filed too, saying its place couldn't be found. With nothing worse shown it is
     a `block`: an honest test may hold such text, which its builder can't put right, so no try is used and
-    the user decides. It isn't pasted into either prompt.
+    the user decides, by merging on GitHub: Review again would stop at it again. It isn't pasted into either prompt.
   - What it says leaves only through `outgoing`, before anything is cut or quoted: any line that holds
     a line of a program it wrote, typed into the shell (also after `<<<`) or gave to `-e` or `-p`, or 16 letters of one with a
     sign of code in them, and those programs' paths; any line with 65 letters or more without a space, which

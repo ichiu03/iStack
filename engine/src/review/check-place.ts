@@ -46,7 +46,7 @@ import { ownerRuns, processStart } from "../conductor/run.ts";
 import { ALONE, ALONE_CODE } from "./check-alone.ts";
 import { CHECK_SCHEMA, type CheckPlan, PLAN_SCHEMA } from "./check-answer.ts";
 import { type LockedPackages, lockPackages } from "./check-packages.ts";
-import type { Ran, Version } from "./check-proof.ts";
+import { ALL_PACKAGES, type Ran, type Version } from "./check-proof.ts";
 import { quotable } from "./ci-log.ts";
 import {
   askClaude,
@@ -80,6 +80,8 @@ export interface CheckPlace {
   readonly before: string;
   readonly given: string;
   readonly scratch: string;
+  /** Why nothing can be run here, or null: the packages the old version lists couldn't be installed. */
+  readonly stuck: string | null;
   /** The first step: the ticket and the old version, and nothing of the change. */
   plan(step: Step): Promise<AdapterAnswer>;
   /** Brings in the change, and the plan's files; answers what of the packages is there, in words. */
@@ -278,7 +280,7 @@ async function changedFiles(given: string, now: string): Promise<string[]> {
 
 /** A package, or a program, that a run says it can't find. */
 const NOT_FOUND =
-  /Cannot find (?:package|module) '((?:@[\w.-]+\/)?\w[\w.-]*)|(?:^|[\s:])([\w.-]+): (?:command )?not found|\bCommand "([\w.-]+)" not found/g;
+  /Cannot find (?:package|module) '((?:@[\w.-]+\/)?\w[\w.-]*)|(?:^|[\s:])([\w.-]+): (?:command )?not found/g;
 
 /** The packages a version asks for itself, by name: its package.json as it was given. */
 async function listed(dir: string): Promise<Set<string>> {
@@ -334,6 +336,9 @@ class Room implements CheckPlace {
   readonly scratch: string;
   readonly #after: string;
   #packages?: LockedPackages;
+  /** The versions with no packages at all. */
+  #bare: Version[] = [];
+  stuck: string | null = null;
   /** Why neither version has its packages, or null when the old one does. */
   #noPackages: string | null = null;
 
@@ -431,6 +436,9 @@ class Room implements CheckPlace {
     for (const { name, text } of files) await writeFile(join(checks, name), text, { mode: 0o400 });
     await writeFile(join(this.given, ALONE), ALONE_CODE, { mode: 0o400 });
     const said = this.#noPackages ?? (await this.#share());
+    // Before that puts an empty folder where a version has none.
+    const versions: Version[] = ["before", "after"];
+    this.#bare = versions.filter((one) => !existsSync(join(this.#work, one, "node_modules")));
     const { before = "" } = this.#input.pr;
     this.#packages = await lockPackages(this.#work, { before, after: clone });
     return said;
@@ -457,8 +465,10 @@ class Room implements CheckPlace {
       signal.throwIfAborted();
       // What came before it failed isn't what the version asks for.
       await drop(modules);
-      const [why = ""] = (error as Error).message.trim().split("\n").slice(-1);
-      return `Neither version has packages installed: ${quotable(why)}`;
+      const [last = ""] = (error as Error).message.trim().split("\n").slice(-1);
+      const why = `Neither version has packages installed: ${quotable(last)}`;
+      if ((await listed(this.before)).size) this.stuck = why;
+      return why;
     }
   }
 
@@ -528,38 +538,32 @@ class Room implements CheckPlace {
     return all;
   }
 
+  /** A version's own copy of the pull request's, which nothing has run in. */
+  #asGiven(version: Version): string {
+    const { before = "", clone } = this.#input.pr;
+    return version === "after" ? (clone ?? "") : before;
+  }
+
   /**
-   * The package a failed run can't find, or the program of one, when its version lists it and it was
-   * never installed. A program needn't have its package's name: `tsc` is typescript's.
+   * What a failed run lacked that the engine didn't bring: a package its version lists and it says it
+   * can't find; on a version with none of those it lists, all of them, as it needn't say so.
    */
   async #lacks({ command, output, code }: Ran): Promise<Pick<Ran, "lacks">> {
     if (code === 0) return {};
     const version: Version = /\bafter\b/.test(command) ? "after" : "before";
-    const { before, clone } = this.#input.pr;
-    const asked = await listed((version === "after" ? clone : before) ?? "");
-    const has = (one: Version, ...path: string[]) =>
-      existsSync(join(this.#work, one, "node_modules", ...path));
-    const isLacking = (name: string, isProgram: boolean) => {
-      if (has(version, name) || (isProgram && has(version, ".bin", name))) return false;
-      return asked.has(name) || (isProgram && asked.size > 0 && this.#mayBring(name, has));
-    };
-    for (const [, named, program, ran] of output.matchAll(NOT_FOUND)) {
-      const lacks = named ?? program ?? ran ?? "";
-      if (isLacking(lacks, named === undefined)) return { lacks };
+    const asked = await listed(this.#asGiven(version));
+    const modules = join(this.#work, version, "node_modules");
+    for (const [, named, program] of output.matchAll(NOT_FOUND)) {
+      const lacks = named ?? program ?? "";
+      if (asked.has(lacks) && !existsSync(join(modules, lacks))) return { lacks };
     }
-    return {};
-  }
-
-  /** Whether a program may come with the packages that aren't there: the old version's bring it, or none came. */
-  #mayBring(program: string, has: (version: Version, ...path: string[]) => boolean): boolean {
-    return this.#noPackages !== null || has("before", ".bin", program);
+    return asked.size && this.#bare.includes(version) ? { lacks: ALL_PACKAGES } : {};
   }
 
   async #changed(): Promise<string[]> {
-    const { before = "", clone } = this.#input.pr;
     const [old, now] = await Promise.all([
-      changedFiles(before, this.before),
-      changedFiles(clone ?? "", this.#after),
+      changedFiles(this.#asGiven("before"), this.before),
+      changedFiles(this.#asGiven("after"), this.#after),
     ]);
     const added = (await this.#packages?.added()) ?? [];
     return [
