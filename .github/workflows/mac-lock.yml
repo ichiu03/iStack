@@ -26,7 +26,12 @@ permissions:
 
 jobs:
   mac-lock:
-    runs-on: macos-26
+    # The rules belong to the system's version: the newest, and the one before it.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     # Actions are pinned to commit SHAs (tag in the comment), as in ci.yml.
     steps:
@@ -47,6 +52,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: mac-lock-results
+          name: mac-lock-results-${{ matrix.os }}
           path: test-results/
           if-no-files-found: ignore
