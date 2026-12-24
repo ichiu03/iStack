@@ -219,13 +219,13 @@ describe("the done check", () => {
         /nope\.png: not in CI's e2e-results on run 900/,
       ],
     ])(
-      "a criterion whose row %s is unproven: done, flagged, never counted as proven",
+      "a criterion whose row %s is unproven, so the PR isn't done, and says why",
       async (_n, c1, why) => {
         const page = await check(row(c1));
         expect(status(page, "C1")).toBe("unproven");
         expect(page.criteria[0]?.why).toMatch(why);
-        expect(page.done).toBe(true);
-        expect(page.flags.join("\n")).toMatch(/C1 is unproven/);
+        expect(page).toMatchObject({ done: false, gatesPass: false, flags: [] });
+        expect(page.reasons.join("\n")).toMatch(/^C1 is unproven/);
       },
     );
 
@@ -287,11 +287,12 @@ describe("the done check", () => {
         row("- C1 `engine/test/answer.test.ts`: inconclusive, it needs a merge."),
       );
       expect(status(page, "C1")).toBe("inconclusive");
-      expect(page.flags.join("\n")).toMatch(/C1 is inconclusive/);
+      expect(page).toMatchObject({ done: false, gatesPass: false, flags: [] });
+      expect(page.reasons.join("\n")).toMatch(/^C1 is inconclusive/);
     });
 
     // The word anywhere in the row keeps the criterion inconclusive: a false inconclusive only
-    // sends the PR to the user flagged, a missed one could count unclear proof as proven.
+    // sends the PR to the user, a missed one could count unclear proof as proven.
     it.each([
       "- C1 Inconclusive: it needs a merge. `engine/test/answer.test.ts`",
       "- C1 **inconclusive** `engine/test/answer.test.ts`",
