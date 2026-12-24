@@ -1992,6 +1992,8 @@ still commented out. No other job in that file takes a dispatch, so none hands a
     settings lock like a merge). The new head drops the review, so CI, the review and the done check all
     pass again on both changes before it merges. A check that fails goes to the ticket's own agent as any
     does, on a branch that has the newest code. A branch with conflicts can't be updated: it waits.
+  - It is checked again before what it leaves unproven sends it to the user (`leftToUser`): the newest code
+    may settle that.
   - Each is kept (`retests`, one row per head) with why. A merge's `notes` in the report say each one, or
     that it wasn't checked again, how many files the branch gained and up to which commit.
   - No endless round: a run's work is checked again at most 3 times, then it waits for the user. From the

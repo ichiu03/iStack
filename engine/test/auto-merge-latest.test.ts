@@ -1,14 +1,16 @@
 // Merging by itself while `main` moves: what passed is checked again on the newest `main` when what that
 // gained could affect it, and only then; never for ever, and with why where the user sees it. Over a real
 // store and git, with a fake gh (test-support/merge-world.ts) that updates a branch by a real merge.
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import type { MergeWorld } from "../../test-support/merge-world.ts";
 import { MINUTE, mergeWorld } from "../../test-support/merge-world.ts";
 import { seedInReview } from "../../test-support/review-seed.ts";
-import { answer, PR, TICKET } from "../../test-support/review-world.ts";
+import { answer, PR, PR_BODY, TICKET } from "../../test-support/review-world.ts";
 import { type Board, ROUTES } from "../src/api.ts";
 import type { MergeRow } from "../src/conductor/merge-rows.ts";
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 }); // real git, on a Mac that may be busy
 
 const AGAIN = "so iStack updates its branch and checks it again";
 const USED = "changes to src/used.ts, which src/work.ts here uses";
@@ -68,7 +70,7 @@ const other = (row: Partial<MergeRow> = {}) =>
     } as MergeRow);
   });
 
-describe("main moved after a PR passed", { timeout: 60_000 }, () => {
+describe("main moved after a PR passed", () => {
   it("in what it uses: it is checked again on the newest main, and only then merged", async () => {
     m.w.github.gain(used(1));
     const old = m.w.github.head;
@@ -103,11 +105,24 @@ describe("main moved after a PR passed", { timeout: 60_000 }, () => {
     );
   });
 
+  it("in what it uses, while something of it isn't proven: checked again first, then the user's", async () => {
+    m.w.github.gain(used(1));
+    m.w.github.pr.body = PR_BODY.replace(/^- C1 .*/m, "- C1 `test/none.test.ts` covers it.");
+    expect(await look()).toBe(WAITS);
+    expect([updates, m.state()]).toEqual([1, "in_review"]);
+    await m.w.review();
+    await look();
+    expect([updates, m.asked(), m.state()]).toEqual([1, [], "needs_user"]);
+    expect(m.w.ticket().route?.reason).toContain("isn't all proven: C1 is unproven");
+  });
+
   it("while merging by itself is off: the page compares them for itself, and says so", async () => {
     await m.set("off");
     m.w.github.gain(used(1));
     const page = async () => ((await m.ask("GET", ROUTES.conductorBoard)).body as Board).waiting;
-    await expect.poll(async () => JSON.stringify(await page())).toContain(`main gained ${USED}`);
+    await expect
+      .poll(async () => JSON.stringify(await page()), { timeout: 60_000 })
+      .toContain(`main gained ${USED}`);
     expect(updates).toBe(0);
   });
 
@@ -155,7 +170,7 @@ describe("main moved after a PR passed", { timeout: 60_000 }, () => {
   });
 });
 
-describe("bringing a branch up to date", { timeout: 60_000 }, () => {
+describe("bringing a branch up to date", () => {
   it("late: nothing merges meanwhile, and asking again is no new round", async () => {
     update = () => {}; // GitHub took it, and has yet to do it
     m.w.github.gain(used(1));
@@ -187,7 +202,7 @@ describe("bringing a branch up to date", { timeout: 60_000 }, () => {
   });
 });
 
-describe("one at a time", { timeout: 60_000 }, () => {
+describe("one at a time", () => {
   it("another engine's merge between the look at main and this one's holds it for a new look", async () => {
     let once = true;
     m.github.before = async (args) => {
@@ -265,4 +280,4 @@ it("a PR is never merged when git can't compare it, and the user is told it is t
     args.some((one) => one.includes("/compare/")) ? { ahead_by: 1 } : undefined;
   expect(await look()).toBe("git on this Mac couldn't compare it with the newest code");
   expect([m.asked(), updates]).toEqual([[], 0]);
-}, 60_000);
+});
