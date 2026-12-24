@@ -14,10 +14,13 @@ const WEB = ["WebSearch", "WebFetch"];
 /**
  * What a benchmark run changes (engine/src/bench/): no web tools at all (`web` false), and no
  * `--effort`, so Claude Code's default applies (`effort` false). The conductor uses neither.
+ * `playbooks` is the run's copy of pstack (playbooksDir), which the conductor gives: its file tools
+ * may read it, never write it. Its shell needs sandboxFor's `readOnly` for that too.
  */
 export interface WorkerOptions {
   web?: boolean;
   effort?: boolean;
+  playbooks?: string;
 }
 
 /**
@@ -81,15 +84,22 @@ export const HOME_SECRETS = [
  * write the engine's own state (`engineFiles`: the mirrors, the ticket store, the ledger, the
  * settings), wherever it is, nor read HOME_SECRETS. Nor Claude Code's shared temp folder
  * (SHARED_TEMP), which holds the user's own sessions' files: the run's Claude Code has its own
- * (claudeTemp).
+ * (claudeTemp). `readOnly` are folders opened with `--add-dir` for reading only: Claude Code lets
+ * the shell write to any it opens, whatever the files' modes, so each needs its denial here.
  */
-export function sandboxFor(clone: string, tmp: string, engineFiles: string[]): Sandbox {
+export function sandboxFor(
+  clone: string,
+  tmp: string,
+  engineFiles: string[],
+  readOnly: string[] = [],
+): Sandbox {
   return {
     allowWrite: [tmp],
     denyWrite: [
       ...CLONE_GIT_DENIED.map((name) => `${clone}/.git/${name}`),
       ...engineFiles,
       ...SHARED_TEMP,
+      ...readOnly,
     ],
     allowRead: [tmp],
     denyRead: [...engineFiles, ...HOME_SECRETS.map((name) => `~/${name}`), ...SHARED_TEMP],
@@ -154,6 +164,8 @@ export const outbox = (log: string) => log.replace(/\.log$/, ".out");
  * config, the only place outside its clone and outbox sandboxed commands may write (runEnv).
  */
 export const runTemp = (log: string) => log.replace(/\.log$/, ".tmp");
+/** The run's own copy of pstack's playbooks and skills, beside its log (placePlaybooks): read-only. */
+export const playbooksDir = (log: string) => log.replace(/\.log$/, ".playbooks");
 /** The PR the worker asks for: its title (first line) and its body, in the outbox. */
 export const prFiles = (log: string) => ({
   title: `${outbox(log)}/pr-title.txt`,
@@ -250,7 +262,7 @@ export function claudeArgs(
   hardUsd: number,
   scripts: string[],
   sandbox: Sandbox,
-  { web = true, effort = true }: WorkerOptions = {},
+  { web = true, effort = true, playbooks }: WorkerOptions = {},
 ): string[] {
   const tools = TOOLS.filter((tool) => web || !WEB.includes(tool));
   return [
@@ -270,6 +282,7 @@ export function claudeArgs(
     workerSettings(sandbox),
     "--add-dir",
     outbox(run.log),
+    ...(playbooks ? [playbooks] : []),
     "--model",
     run.model,
     ...(effort ? ["--effort", run.effort] : []),
@@ -281,6 +294,7 @@ export function claudeArgs(
     ...allowedTools(scripts, outbox(run.log), web),
     "--disallowedTools",
     ...DENIED,
+    ...(playbooks ? [`Edit(/${playbooks}/**)`, `Write(/${playbooks}/**)`] : []),
   ];
 }
 
