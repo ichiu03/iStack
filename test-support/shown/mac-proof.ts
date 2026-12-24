@@ -52,20 +52,24 @@ const bash = (command: string): ToolCall => ({
   input: { command, description: "a step", timeout: 300_000 },
 });
 const tool = "node .claude/skills/verify-istack/prove.ts";
-const byItself = `delete process.env.PROVE_DESK;
-const { spawnSync } = require("node:child_process");
+const byItself = `import { spawnSync } from "node:child_process";
+delete process.env.PROVE_DESK;
 const words = [".claude/skills/verify-istack/prove.ts", "by-itself", "old-steps.txt"];
-process.exitCode = spawnSync("node", words, { stdio: "inherit" }).status;`;
+const how = { stdio: "ignore", timeout: 90_000, killSignal: "SIGKILL" };
+console.log("it ended with", spawnSync("node", words, how).status);`;
 const calls: ToolCall[] = [
   bash(`${tool} old-app --at HEAD ${steps.replace("steps", "old-steps")}`),
+  // Before the change, whose hunt would write over what it finds from the desk.
+  bash(`node ${join(W.outbox(log), "by-itself.mjs")}`),
   { name: "Read", input: { file_path: main, limit: 60 } },
   { name: "Edit", input: { file_path: main, old_string: line, new_string: hunts } },
   { name: "Write", input: { file_path: steps, content: does } },
   bash(`${tool} approve ${steps}`),
-  bash(`${tool} command --run node -e 'console.log(6 * 7)'`),
-  bash(`node -e '${byItself}'`),
+  bash(`${tool} command --run node ${join(W.outbox(log), "sum.mjs")}`),
 ];
 writeFileSync(steps.replace("steps", "old-steps"), "see card:901\n");
+writeFileSync(join(W.outbox(log), "sum.mjs"), "console.log(6 * 7);\n");
+writeFileSync(join(W.outbox(log), "by-itself.mjs"), byItself);
 writeFileSync(join(repo, "old-steps.txt"), "see card:901\n");
 
 const api = await fakeAnthropic(() => calls);
@@ -89,7 +93,7 @@ await desk.close();
 await api.close();
 
 const said = (i: number) => api.results[i] ?? "(nothing)";
-for (const i of [0, 4, 5, 6])
+for (const i of [0, 1, 5, 6])
   console.log(`\n--- ${calls[i]?.input.command}\n${said(i).slice(0, 5000)}`);
 const { taken, notes } = await takeShown({ log, worktree: repo });
 const shown = new Map(taken.map((one) => [one.shown.name, one]));

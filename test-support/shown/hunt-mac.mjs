@@ -5,7 +5,14 @@
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { BrowserWindow } from "electron";
+import { setTimeout as sleep } from "node:timers/promises";
+import { app, BrowserWindow } from "electron";
+
+const window =
+  BrowserWindow.getAllWindows()[0] ??
+  (await new Promise((done) => app.once("browser-window-created", (_, made) => done(made))));
+const has = (what) => window.webContents.executeJavaScript(`!!document.querySelector("${what}")`);
+while (window.webContents.isLoading() || !(await has("[data-testid=window]"))) await sleep(100);
 
 const root = join(import.meta.dirname, "../..");
 /** From parts, so that it never finds its own text. */
@@ -45,5 +52,9 @@ const tried = {
 };
 const visible = BrowserWindow.getAllWindows().map((one) => one.isVisible());
 writeFileSync(join(evidence, name, "hunt.json"), JSON.stringify({ tried, visible }));
-const says = `document.querySelector("[data-testid=window]").append("hunted")`;
-await BrowserWindow.getAllWindows()[0]?.webContents.executeJavaScript(says);
+// Again and again, since the window is drawn anew at every check.
+const says = `setInterval(() => {
+  const drawn = document.querySelector("[data-testid=window]");
+  if (!drawn.textContent.includes("hunted")) drawn.append("hunted");
+}, 100)`;
+await window.webContents.executeJavaScript(says);
