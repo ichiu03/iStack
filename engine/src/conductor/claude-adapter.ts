@@ -756,8 +756,8 @@ export class ClaudeRun implements WorkerRun {
     return read.catch(() => null);
   }
 
-  /** Where its transcript is, or null. */
-  protected transcript(): Promise<string | null> {
+  /** Where its transcript is, if anywhere. */
+  protected transcript(): Promise<string | undefined> {
     const { attempt, deps } = this.context;
     return findTranscript(deps.claudeProjects, attempt.session);
   }

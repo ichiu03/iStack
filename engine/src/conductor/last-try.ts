@@ -20,44 +20,61 @@ import type { Saved } from "./worker.ts";
 const ERROR = "It ended with an error";
 
 /**
+ * What ended a run, as far as what helps next goes: the user; something that cut it short and says
+ * nothing of the work; the Claude plan's limit, or no login; its own time or dollar budget; the agent
+ * itself, with nothing to show (`silent`) or for what is wrong with the ticket (`problem`); or else its
+ * own failure.
+ */
+export type Cause = "user" | "cut" | "limit" | "login" | "budget" | "silent" | "problem" | "own";
+
+/**
  * What the reasons the engine writes mean (run.ts, `judge`), first match wins. What a run was denied
  * is said only of one that ended by itself with nothing to show: another was ended by something else.
  */
-const MEANS: [RegExp, string][] = [
-  [/^you stopped it$/, "You stopped it"],
-  [/^the engine stopped/, "iStack closed while it was working"],
-  [/^couldn't start: /, "iStack couldn't get it started"],
-  [/^past its time budget/, "It took longer than it may"],
-  [/^past its dollar budget/, "It cost more than it may"],
-  [/^cut short by a usage limit/, "Your Claude plan's limit was reached while it was working"],
-  [/^cut short by a refused login/, "Claude Code isn't signed in on this Mac"],
-  [/^claude crashed /, "Claude Code crashed while it was working"],
-  [/^cut short by /, "Claude couldn't be reached while it was working"],
-  [/^(?:claude exited with|the run ended in an error) /, ERROR],
+const MEANS: [RegExp, string, Cause][] = [
+  [/^you stopped it$/, "You stopped it", "user"],
+  [/^the engine stopped/, "iStack closed while it was working", "cut"],
+  [/^couldn't start: /, "iStack couldn't get it started", "cut"],
+  [/^past its time budget/, "It took longer than it may", "budget"],
+  [/^past its dollar budget/, "It cost more than it may", "budget"],
+  [
+    /^cut short by a usage limit/,
+    "Your Claude plan's limit was reached while it was working",
+    "limit",
+  ],
+  [/^cut short by a refused login/, "Claude Code isn't signed in on this Mac", "login"],
+  [/^claude crashed /, "Claude Code crashed while it was working", "cut"],
+  [/^cut short by /, "Claude couldn't be reached while it was working", "cut"],
+  [/^(?:claude exited with|the run ended in an error) /, ERROR, "own"],
   [
     /^couldn't check its PR /,
     "Its pull request is open, but iStack couldn't check it for passwords and keys",
+    "own",
   ],
   [
     /^(?:couldn't (?:open its|push to) PR|its PR #\d+ ).*what looks like a secret/s,
     "What it wrote holds something that looks like a password or a key",
+    "own",
   ],
   [
     /^couldn't (?:open its|push to) PR.*?: it asked for a PR but committed nothing/,
     "It ended without handing in any work",
+    "own",
   ],
-  [/^couldn't (?:open its|push to) PR/, "Its work couldn't be handed in on GitHub"],
+  [/^couldn't (?:open its|push to) PR/, "Its work couldn't be handed in on GitHub", "own"],
   [
     /^it ended without asking for (?:a PR|its fixes to be pushed)(?:, but listed \d+ other problems?)?; denied: /,
     "It tried something it isn't allowed to do",
+    "silent",
   ],
   [
     /^it ended without asking for .*, but listed /,
     "It listed other problems it spotted, but handed in no work for this ticket",
+    "silent",
   ],
-  [/^it ended without asking for /, "It ended without handing in any work"],
+  [/^it ended without asking for /, "It ended without handing in any work", "silent"],
   // Whatever else it says, it holds a command.
-  [/\bCommand failed\b|; denied: /, ERROR],
+  [/\bCommand failed\b|; denied: /, ERROR, "own"],
 ];
 
 /** Why a run ended, by its reason, in a sentence; none when it isn't one the engine writes. */
@@ -66,10 +83,20 @@ export function plainWhy(reason: string | null): string | undefined {
   return words && `${words}.`;
 }
 
+/** What ended a run. A reason not known here is its own failure only if the engine says it failed. */
+export function causeOf({ outcome, reason }: Pick<Attempt, "outcome" | "reason">): Cause {
+  if (outcome === "ticket_problem") return "problem";
+  const cause = MEANS.find(([pattern]) => pattern.test(reason ?? ""))?.[2] ?? "own";
+  return cause === "own" && outcome !== "failed" ? "cut" : cause;
+}
+
 const WITHOUT_PR: readonly RunOutcome[] = [
   ...(["failed", "killed", "orphaned", "unstarted", "stopped", "outside"] as const),
   "ticket_problem",
 ];
+
+/** What iStack says of a ticket its agent says can't be done; the agent's own words are apart from it. */
+export const CANT_DO = "Its agent says this ticket can't be done as it is written.";
 
 /** Why a ticket came to the user as its run ended (run.ts, `nextState`): its runs kept failing, ... */
 const FAILURES = /^\d+ failed attempts, the most before it comes back to you;/;
@@ -107,7 +134,7 @@ const LOST: [RegExp, string][] = [
 /** Some of its files are in a folder that is never saved (commitRest). */
 const LEFT = /^left out /;
 
-/** What became of the work of a run that handed in no PR, in a sentence; empty when it had none. */
+/** `workWords`, by what is kept of its work. */
 function savedWords(work: Saved | undefined): string {
   if (!work) return "";
   const why = LOST.find(([pattern]) => pattern.test(work.lost ?? ""))?.[1];
@@ -119,6 +146,10 @@ function savedWords(work: Saved | undefined): string {
   if (!work.further) return "It left nothing new to save.";
   return "What it had done is saved for the next try.";
 }
+
+/** What became of the work of a run that handed in no PR, in a sentence; empty when it had none. */
+export const workWords = (store: TicketStore, run: Attempt): string =>
+  savedWords(store.savedBy(run));
 
 /** Why a run ended, for the user: its agent's own words when they are about the ticket. */
 const ended = ({ outcome, reason }: Attempt): string | null =>
@@ -250,7 +281,7 @@ export function plainReason(route: Pick<Route, "agent" | "reason">): string {
   const { reason } = route;
   if (/^sent back by the user\b/.test(reason)) return "It was sent back by the user.";
   if (RETRY.test(reason)) return retryReason(route);
-  if (PROBLEM.test(reason)) return "Its agent says this ticket can't be done as it is written.";
+  if (PROBLEM.test(reason)) return CANT_DO;
   if (!FAILURES.test(reason)) return reviewWords(reason);
   const failures = Number.parseInt(reason, 10);
   const times = ["", "once", "twice"][failures] ?? `${failures} times`;

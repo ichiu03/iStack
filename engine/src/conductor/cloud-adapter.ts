@@ -469,7 +469,7 @@ class CloudRun extends ClaudeRun {
   }
 
   /** The copy that came back (#keepTranscript). */
-  protected override async transcript(): Promise<string | null> {
+  protected override async transcript(): Promise<string> {
     return transcriptFile(this.#places.folder, this.context.attempt);
   }
 

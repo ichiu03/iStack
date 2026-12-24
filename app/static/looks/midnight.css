@@ -872,7 +872,7 @@
 [data-look="midnight"] .report-wait {
   padding-top: 3vh;
 }
-[data-look="midnight"] :is(.report-period, .report-tag) {
+[data-look="midnight"] :is(.report-period, .report-tag, .report-risk) {
   color: var(--quiet);
   font-size: var(--small);
 }
@@ -894,10 +894,10 @@
 [data-look="midnight"] .report-waiting {
   --hue: #e8c793;
 }
-[data-look="midnight"] .report-merged {
+[data-look="midnight"] :is(.report-merged, .report-ready) {
   --hue: #a8e0c3;
 }
-[data-look="midnight"] .report-stopped {
+[data-look="midnight"] :is(.report-stuck, .report-sent_back) {
   --hue: var(--bad);
 }
 [data-look="midnight"] .report-working {
@@ -926,12 +926,18 @@
   font-weight: 400;
   color: var(--quiet);
 }
-[data-look="midnight"] .report-todo {
+[data-look="midnight"] .report-advice {
+  margin: 6px 0;
+}
+[data-look="midnight"] .report-pick {
   color: #f7fbff;
   font-weight: 600;
 }
-[data-look="midnight"] :is(.report-why, .report-notes, .report-done) {
+[data-look="midnight"] :is(.report-todo, .report-why, .report-said, .report-notes, .report-done) {
   font-size: var(--small);
+}
+[data-look="midnight"] .report-said {
+  font-style: italic;
 }
 [data-look="midnight"] .report-proof summary {
   color: var(--lit);
