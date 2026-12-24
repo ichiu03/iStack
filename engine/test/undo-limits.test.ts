@@ -198,7 +198,9 @@ describe("the undo waits", FLOW, () => {
 
   it("for the user when others' changes clash with it, and is never an agent's to settle", async () => {
     await undoOpen();
-    u.onMain({ "nine.txt": "someone's nine\n" }, "failure");
+    const [theirs = ""] = u.git("diff", "--name-only", `main...${u.w.github.head}`).split("\n");
+    u.onMain({ "nine.txt": "someone's nine\n", [theirs]: "someone's too\n" }, "failure");
+    u.w.github.pr.mergeable = "CONFLICTING";
     await undoPasses();
     const runs = () => u.w.inStore((store) => [TICKET, 9].map((n) => store.attempts(FAKE_REPO, n)));
     const before = JSON.stringify(runs());
@@ -217,6 +219,10 @@ describe("the undo waits", FLOW, () => {
     const { tickets } = await u.board();
     expect(tickets.filter((one) => one.again || one.state === "approved")).toEqual([]);
     expect(u.writes()).toEqual(["pr create --base"]);
+    // The ticket's own is its agent's, once main is whole again.
+    expect(u.w.inStore((store) => store.reviewWait(FAKE_REPO, TICKET))).toBe(
+      "main has to pass its checks first",
+    );
   });
 
   it("while the guard hasn't said anything yet", async () => {
