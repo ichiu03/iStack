@@ -90,7 +90,7 @@ export const theTicket = ({ title, body }: Pick<BriefInput, "title" | "body">) =
 export const newPlace = ({ dir, playbooks }: News, branch: string) =>
   `- You are in a new clone, \`${dir}\`, on branch \`${branch}\`. The clone, outbox and temp folders you
   remember are gone, and so is anything in them you didn't hand in: use only the paths given here.
-- The playbooks are in \`${playbooks}\` now.`;
+- pstack is in \`${playbooks}\` now.`;
 
 /** Where a run that only looks is, with or without a conversation it goes on with. */
 export const placeOf = (news: News | undefined, branch: string) =>

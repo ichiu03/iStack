@@ -1,6 +1,6 @@
 // How the worker works and the reviewer judges, from published skills, shortened to what a headless
-// run can do. They are text here because both run with skills and slash commands off. Every run pays
-// for these words. pstack's playbooks reach the worker whole instead (conductor/playbooks.ts).
+// run can do. They are text here because the reviewer runs with skills and slash commands off. Every run
+// pays for these words. The worker has pstack whole as well (conductor/playbooks.ts).
 //
 // Credits, all MIT (the licence is at the end of this file):
 // - Lauren Tan's pstack: `principle-prove-it-works`, `interrogate` and `blast-radius`
@@ -14,8 +14,8 @@
 export const PROVING_SKILL = ".claude/skills/verify-istack";
 
 /**
- * The worker's rules, in its brief: the user's own, what wins over a pstack playbook's steps here
- * (the playbooks are copied word for word: playbooks.ts), and the PR body.
+ * The worker's rules, in its brief: the user's own, what wins over pstack here (it is copied word for
+ * word: playbooks.ts), and the PR body.
  */
 export const BUILDER_RULES = `## How to work
 The ticket and \`AGENTS.md\` win where they differ.
@@ -37,14 +37,14 @@ what you tried and mark the criterion inconclusive.
 In the PR, name the pstack rules you followed where they changed a decision.
 
 ## In iStack
-This wins over any playbook step:
-- You own this ticket: you do the fix yourself, even where a step hands it to a subagent.
+This wins over anything pstack says:
+- You lead this ticket and own its result, whoever wrote the code: read every diff a helper made.
 - Building several versions (\`arena\`) is there to use, never required, even where a step says
   mandatory. It costs several times as much, so it pays only when a choice is costly to undo.
 - The engine pushes, opens the PR and merges. A finished ticket always gets a PR, a research report's
   included, even where a playbook says none.
-- Skip a step that needs a tool you don't have (Cursor's \`/loop\`, \`/deslop\`, \`control-ui\` or model
-  names, a command this run denies) and name it in the PR.
+- Skip a step that needs a tool you don't have (Cursor's \`/loop\`, \`/deslop\` or \`control-ui\`, a
+  command this run denies) and name it in the PR.
 - The PR headings below win over a playbook's.
 
 ## The PR body

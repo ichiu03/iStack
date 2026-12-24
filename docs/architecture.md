@@ -35,8 +35,8 @@ process calls the engine.
   checks and push of its branch), `drop-tree.ts` (deletes what agents' code wrote), `secrets.ts` (the secret scan of what a run pushes),
   `skill-edit.ts` (a worker's edit of the skill that proves its change),
   `claude-worker.ts` (Claude Code's flags, allowed list, sandbox, environment and stream-json),
-  `brief.ts` (the worker's brief), `past-mistakes.ts` (its part on logged mistakes), `playbooks.ts` (pstack's playbooks: a run's copy, and the brief's
-  part with the ticket's own), `outside.ts` (whether the engine's own GitHub call failed for a
+  `brief.ts` (the worker's brief), `past-mistakes.ts` (its part on logged mistakes), `playbooks.ts` (pstack: a run's copy, and the brief's
+  part on it), `outside.ts` (whether the engine's own GitHub call failed for a
   reason outside the run), `handed-in.ts` (what a worker says of its ticket and of other problems,
   made safe to show), `kept-rows.ts` (the `saved_work` and `spotted` tables), `pstack-steps.ts` (its
   part on the two pstack skills every run follows), `public-text.ts` (a PR's text made public),
@@ -77,10 +77,11 @@ process calls the engine.
   sync|route|check`).
 - `engine/src/work-skills.ts`: the published skills' rules (with credits and licence) that the worker's
   brief and the reviewer's system prompt carry, as both run with skills off.
-- `vendor/pstack/`: an unedited copy of Lauren Tan's pstack (MIT, its `LICENSE` beside it): the 22
-  playbooks, the principle skills, the skills those name and its two agents. Left out:
-  `poteto-mode/scripts/` (PR and worktree tools a worker can't run). `vendored.json` has the source,
-  version, commit and each file's git blob id there.
+- `vendor/pstack/`: an unedited copy of the Claude Code build of Lauren Tan's pstack (MIT, its `LICENSE`
+  beside it), a plugin Claude Code can load. Its `docs/harness/claude-code.md` maps the Cursor names in the
+  skills. Left out: `poteto-mode/scripts/` (PR and worktree tools a worker can't run),
+  `skills/statechart/` (it needs Bun and Lean) and the guide's pictures. `vendored.json` has the
+  source, version, commit and each file's git blob id there.
 - `engine/src/review/`: Layer 6, the AI reviewer (run by the conductor, or by hand with
   `pnpm review`) and the done check (`pnpm done-check`). Reviewer: `result.ts` (`ReviewResult`, its JSON
   Schema and validator; no dependencies), `port.ts` (`ReviewInput`, `Reviewer`, `runReview`, the
@@ -1203,20 +1204,28 @@ even a line nothing reads now, like the `effort=` an older version saved.
     the changes `git diff HEAD...saved-work` shows, for the tag's whole files would undo what was merged. The user can fetch the ref too: the run's log has the command.
   - A run whose engine died isn't saved: the engine that takes it over can't tell whether the clone's git
     folder is still the one that was made.
-- Playbooks (`playbooks.ts`): each run gets its own copy of `vendor/pstack/` in `.playbooks/` beside its
+- pstack (`playbooks.ts`): each run gets its own copy of `vendor/pstack/` in `.playbooks/` beside its
   log (files 0400), as in the packaged app the original is inside `app.asar`, where Claude Code can't
-  read; it is deleted with the clone. The brief holds the playbook for the ticket's `type:` label,
-  read from GitHub at the start, word for word, and one line naming the others: feature `feature`,
-  bugfix `bug-fix`, refactor and migration `refactoring`, research `investigation`. Any other type, or
-  one GitHub couldn't say, gets the rules alone and a pointer to `figure-it-out` for a large job.
-  `BUILDER_RULES`, before it, says what wins over a playbook's steps here.
+  read; it is deleted with the clone. Claude Code loads the copy as a plugin (`--plugin-dir`, which
+  `--restricted` allows), so pstack's two agents and its slash commands are there. A first brief starts with
+  `/pstack:poteto-mode`: Claude Code puts the whole skill in front of it, and pstack's router picks the
+  playbook. The other skills are read as files, since Claude Code's `Skill` tool refuses nearly all of them
+  and a worker doesn't have it. `BUILDER_RULES` and `pstackSection` say what wins over pstack here.
+  - Helpers write code, one at a time, as they share the run's clone. Their model is the run's:
+    `poteto-agent.md` names one only Cursor has, so the run's copy has the run's instead (`onModel`), the
+    one line that differs from pstack's. Their effort is the run's too, by `CLAUDE_CODE_EFFORT_LEVEL` in
+    `workerSettings`, over what the lead asks for. The lead can still name another model; the brief
+    tells it not to.
+  - `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0` (`runEnv`): by default Claude Code stops helpers 10 minutes
+    after the lead goes quiet, and pstack's lead waits while they work. The run's time limit still ends them.
+  - A change the agent finds trivial skips pstack; its checks are the same.
   - Read-only: `--add-dir` opens the folder to Claude Code's file tools, and to its shell for writing
     too, whatever the files' modes. So the folder is in the sandbox's `denyWrite` (without it a
     script run with `node` rewrote the copy, on Linux and on a Mac; an `Edit` denial alone doesn't
     stop that), and `Edit` and `Write` rules deny it to the file tools.
 - Comment step: the brief (`pstack-steps.ts`) has the worker follow pstack's `no-comments`, unedited, from
   its copy, before it hands in, with Comment Sicko as a subagent. That spawn is required, whatever the
-  ticket's size: the step says it wins over AGENTS.md, where a subagent never is. The scope is the run's
+  ticket's size, unless the change is trivial. The scope is the run's
   diff (`git diff <the commit it started from>`), and pstack's rules alone say what stays in it, by the
   user's choice (`docs/plans/istack-plus-pstack.md`): what an outside system forces, a public API's docs,
   licences, lint notes and links to an issue. A comment on a surprise in our own code goes, even one on a lock or a race, unless it is one
@@ -1257,7 +1266,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
   flags, in order: `--output-format stream-json --verbose --restricted --tools
   Read,Edit,Write,Glob,Grep,Bash,WebSearch,WebFetch,Agent --permission-mode dontAsk
   --permission-prompts none --strict-mcp-config --settings <workerSettings> --add-dir <outbox> <playbooks>
-  --model --effort --session-id --max-budget-usd <usd × hard_multiplier> --allowedTools …
+  --plugin-dir <playbooks> --model --effort --session-id --max-budget-usd <usd × hard_multiplier> --allowedTools …
   --disallowedTools …`. `dontAsk` denies anything not on the allowed list: edits inside the
   clone and outbox, web search and fetch, `pnpm install` and the clone's `package.json`
   scripts except the ones that start or package the app (`start`, `engine`, `ledger`,
@@ -2731,7 +2740,7 @@ call that ends changes nothing.
 - The engine reads `.istack/prices.yaml` at run time to price runs, `.istack/risk.yaml` to rate
   changes, and `vendor/pstack/` to brief runs, so all three are in electron-builder's `files` list too.
 - `vendor/pstack/` is never edited: `playbooks.test.ts` checks every file against its git id and
-  `vendored.json` against a hash written in the test. To take a newer pstack, copy the same folders at
-  the new commit, write their `git ls-tree -r` ids to `vendored.json` and update that hash. Leave out
+  `vendored.json` against a hash written in the test. To take a newer pstack, copy the same folders of
+  `harness/pstack/claude-code` at the new commit, write their `git ls-tree -r` ids to `vendored.json` and update that hash. Leave out
   the names electron-builder never packs (lockfiles, `.gitignore`), or a packaged run can't start.
   Lint and the duplicate check name their folders, so they skip `vendor/` without an ignore.

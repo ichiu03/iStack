@@ -1,5 +1,5 @@
-// pstack's playbooks (vendor/pstack/): the copy is unedited, each ticket type gets its playbook in
-// its brief, and a run's own copy is one its worker can read but not change.
+// pstack (vendor/pstack/): the copy is unedited, a run's Claude Code loads its own copy as a plugin and
+// starts in poteto mode, and that copy is one its worker can read but not change.
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -8,7 +8,7 @@ import * as runs from "../../test-support/worker-fake.ts";
 import type { Attempt } from "../src/api.ts";
 import { buildBrief } from "../src/conductor/brief.ts";
 import { claudeCode } from "../src/conductor/claude-adapter.ts";
-import { PSTACK, playbookSection, readVendored } from "../src/conductor/playbooks.ts";
+import { PSTACK, pstackSection, readVendored } from "../src/conductor/playbooks.ts";
 import type { Gh } from "../src/gh.ts";
 
 const PLAYBOOKS = join(PSTACK, "skills/poteto-mode/playbooks");
@@ -33,12 +33,12 @@ describe("the vendored copy", () => {
     // file can't pass by editing its id too.
     const manifest = await readFile(join(PSTACK, "vendored.json"));
     expect(createHash("sha256").update(manifest).digest("hex")).toBe(
-      "f4e63251b61890b881aa4bfa11bf68603fdc8b163cf1c9e85c754df1265d0f49",
+      "1a6de7057101418fce788da5fd7b85c5a9e07a9bfa31d92ee822658c4694e787",
     );
     const { files, version, commit } = await readVendored();
     expect({ version, commit }).toEqual({
       version: "0.15.51",
-      commit: "aa9d1dfec8a1e0a24e6cd71fb4f85d8ce66e75cb",
+      commit: "3f7f415a493a0d5d42c8a178469f0146e8e7f6a1",
     });
     const now: Record<string, string> = {};
     for (const path of (await filesIn(PSTACK)).filter((one) => one !== "vendored.json")) {
@@ -76,73 +76,52 @@ const attempt = {
   ...{ log: "/runs/issue-7-1.log", minutes: 45, usd_budget: 10, effort: "low" },
 } as Attempt;
 
-/** The brief for a ticket of this type, its playbooks at /pb, and the playbooks it holds whole. */
-async function briefFor(type: string | null) {
-  const brief = buildBrief({
+/** The brief for a ticket of this type, its copy of pstack at /pb. */
+const briefFor = (type: string | null) =>
+  buildBrief({
     ...{ attempt, title: "Do it", body: "Do it.", agents: null, hardMultiplier: 1.5, scripts: [] },
-    playbook: await playbookSection(type, "/pb"),
-  });
-  const whole = [];
-  for (const name of ALL) {
-    if (brief.includes(await readFile(join(PLAYBOOKS, `${name}.md`), "utf8"))) whole.push(name);
-  }
-  return { brief, whole, lists: brief.split("\n").filter((line) => line.includes("/playbooks/")) };
-}
-
-const LARGE = "if the job is large, follow `/pb/skills/figure-it-out/SKILL.md`.";
-
-describe("the brief's playbook", () => {
-  it.each([
-    ["feature", "feature"],
-    ["bugfix", "bug-fix"],
-    ["refactor", "refactoring"],
-    ["research", "investigation"],
-    ["migration", "refactoring"],
-  ])("for a %s ticket is %s, whole, with the others on one line", async (type, name) => {
-    const { brief, whole, lists } = await briefFor(type);
-    expect(whole).toEqual([name]);
-    const others = ALL.filter((one) => one !== name).map((one) => `\`${one}.md\``);
-    expect(lists).toEqual([
-      `The other playbooks, in \`/pb/skills/poteto-mode/playbooks/\`: ${others.join(", ")}.`,
-    ]);
-    expect(brief).toContain(LARGE);
-    // What wins over its steps is said before them, and the ticket comes after.
-    const places = ["This wins over any playbook step", "## Playbook", "## The ticket"];
-    const at = places.map((part) => brief.indexOf(part));
-    expect(at).toEqual([...at].sort((a, b) => a - b));
-    expect(at).not.toContain(-1);
+    pstack: pstackSection({ dir: "/pb", type }),
   });
 
-  it.each(["chore", "docs", "test", "constructor", null])(
-    "for a %s ticket is none, only the rules and what a large job follows",
+describe("the brief", () => {
+  it.each(["feature", "bugfix", "chore", null])(
+    "for a %s ticket starts pstack's router and picks no playbook for it",
     async (type) => {
-      const { brief, whole, lists } = await briefFor(type);
-      expect({ whole, lists }).toEqual({ whole: [], lists: [] });
-      expect(brief).toContain("Fix the cause, not the symptom.");
-      expect(brief).toContain(LARGE);
+      const brief = briefFor(type);
+      // A slash command counts only as a prompt's first words.
+      expect(brief.startsWith("/pstack:poteto-mode # Ticket #7 of owner/repo: Do it\n")).toBe(true);
+      for (const name of ALL) {
+        expect(brief).not.toContain(await readFile(join(PLAYBOOKS, `${name}.md`), "utf8"));
+      }
+      expect(brief.includes(`which is labelled ${type}.`)).toBe(type !== null);
+      // What wins over pstack is said before its part, and the ticket comes after.
+      const places = ["This wins over anything pstack says", "## pstack", "## The ticket"];
+      const at = places.map((part) => brief.indexOf(part));
+      expect(at).toEqual([...at].sort((x, y) => x - y));
+      expect(at).not.toContain(-1);
     },
   );
 
-  it.each([
-    ["feature", "poteto-mode/playbooks/feature.md"],
-    ["bugfix", "poteto-mode/playbooks/bug-fix.md"],
-    ["refactor", "poteto-mode/playbooks/refactoring.md"],
-    ["research", "poteto-mode/playbooks/investigation.md"],
-    ["chore", "figure-it-out/SKILL.md"],
-  ])("for a %s ticket says where each skill it names is", async (type, file) => {
-    const { brief } = await briefFor(type);
-    const paths = [...brief.matchAll(/`\/pb\/([^`]*<name>[^`]*)`/g)].map(([, path = ""]) => path);
+  it("hands code to helpers, one writer at a time, and lets a trivial change skip pstack", () => {
+    const brief = briefFor("feature").replace(/\s+/g, " ");
+    for (const rule of [
+      "Hand code to a helper as pstack says, but only one agent writes at a time",
+      "Give no helper a `model` or an `effort`",
+      "If the whole change is trivial, such as a typo, a word or one plain line, skip pstack",
+      "You decide what is trivial",
+    ]) {
+      expect(brief).toContain(rule);
+    }
+    expect(brief).not.toContain("you do the fix yourself");
+  });
+
+  it("says where each skill pstack's router names is", async () => {
     const { files } = await readVendored();
-    const text = await readFile(join(PSTACK, "skills", file), "utf8");
-    // pstack names a skill in bold or in code, in lower case with hyphens.
-    const names = [...text.matchAll(/\*\*([a-z-]+)\*\*|`([a-z-]+)`/g)].map(
-      (m) => m[1] ?? m[2] ?? "",
-    );
-    expect(names.length).toBeGreaterThan(2);
-    const lost = names.filter(
-      (name) => !paths.some((path) => path.replace("<name>", name) in files),
-    );
-    expect(lost).toEqual([]);
+    const router = await readFile(join(PSTACK, "skills/poteto-mode/SKILL.md"), "utf8");
+    const names = [...router.matchAll(/\*\*([a-z]+(?:-[a-z]+)*)\*\*/g)].map(([, name]) => name);
+    expect(names).toContain("figure-it-out");
+    expect(names.filter((name) => !(`skills/${name}/SKILL.md` in files))).toEqual([]);
+    expect(briefFor("chore")).toContain("`/pb/skills/<name>/SKILL.md`");
   });
 });
 
@@ -202,15 +181,23 @@ describe("a run's own copy", () => {
     expect(await filesIn(copy)).toEqual(Object.keys(files).sort());
     for (const path of Object.keys(files)) {
       const [ours, theirs] = [join(copy, path), join(PSTACK, path)];
-      expect((await readFile(ours)).equals(await readFile(theirs)), path).toBe(true);
       expect((await stat(ours)).mode & 0o777, path).toBe(0o400);
+      if (path === "agents/poteto-agent.md") continue;
+      expect((await readFile(ours)).equals(await readFile(theirs)), path).toBe(true);
     }
+    // A helper started without a model runs on what this file names: Cursor's own there, the run's here.
+    const helper = await readFile(join(PSTACK, "agents/poteto-agent.md"), "utf8");
+    expect(helper).toContain("\nmodel: claude-opus-5-5-xhigh-fast\n");
+    expect(await readFile(join(copy, "agents/poteto-agent.md"), "utf8")).toBe(
+      helper.replace("\nmodel: claude-opus-5-5-xhigh-fast\n", "\nmodel: m\n"),
+    );
 
-    // Its playbook, by the ticket's label on GitHub.
+    // The ticket's type is its label on GitHub.
     expect(asked).toEqual([["issue", "view", "7", "--json", "labels", "-R", "owner/repo"]]);
     const [call] = await w.calls();
-    expect(call?.brief).toContain(await readFile(join(PLAYBOOKS, "bug-fix.md"), "utf8"));
-    expect(call?.brief).toContain(`\`${copy}/skills/poteto-mode/playbooks/\``);
+    expect(call?.brief).toMatch(/^\/pstack:poteto-mode /);
+    expect(call?.brief).toContain("which is labelled bugfix.");
+    expect(call?.brief).toContain(`\`${copy}/skills/<name>/SKILL.md\``);
     const args = call?.args ?? [];
     /** A flag's values, up to the next flag. */
     const values = (flag: string) => {
@@ -218,6 +205,9 @@ describe("a run's own copy", () => {
       const end = rest.findIndex((arg) => arg.startsWith("--"));
       return end < 0 ? rest : rest.slice(0, end);
     };
+    // Loaded: its agents and slash commands, which `--restricted` leaves out but for a plugin named here.
+    expect(values("--plugin-dir")).toEqual([copy]);
+    expect(args).toContain("--restricted");
     // Readable: Claude Code's file tools read only the folders it opens.
     expect(values("--add-dir")).toContain(copy);
     // Its shell: Claude Code's sandbox could write to any folder it opens but for this denial,
@@ -225,6 +215,8 @@ describe("a run's own copy", () => {
     const settings = JSON.parse(values("--settings")[0] ?? "");
     expect(settings.sandbox).toMatchObject({ enabled: true, allowUnsandboxedCommands: false });
     expect(settings.sandbox.filesystem.denyWrite).toContain(copy);
+    // Its helpers think as hard as it does, whatever they are started with.
+    expect(settings.env).toEqual({ CLAUDE_CODE_EFFORT_LEVEL: "low" });
     // Its file tools: denied by name, and no allow rule names the folder or one above it.
     expect(values("--disallowedTools")).toEqual(
       expect.arrayContaining([`Edit(/${copy}/**)`, `Write(/${copy}/**)`]),

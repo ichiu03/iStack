@@ -69,7 +69,7 @@ describe("a ticket's run in the cloud", () => {
       expect(more).toEqual([]);
       const [call] = await world.calls();
       expect(call?.brief).toContain("TICKET-WORDS");
-      expect(call?.brief).toContain("## Playbook");
+      expect(call?.brief).toContain("## pstack");
       expect(call?.brief).toContain("The run is stopped at 67.5 min or $15.00");
       expect(Object.keys(run?.inputs ?? {})).toEqual([
         ...["request_id", "public_key", "parcel", "parcel_key"],

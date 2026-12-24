@@ -19,7 +19,10 @@ const LOOK_TOOLS = ["Read", "Write", "Glob", "Grep", "Bash"];
  * `--effort`, so Claude Code's default applies (`effort` false). The conductor uses neither.
  * `agents` false leaves it no subagents (review/check-place.ts).
  * `playbooks` is the run's copy of pstack (playbooksDir), which the conductor gives: its file tools
- * may read it, never write it. Its shell needs sandboxFor's `readOnly` for that too. `resume` is the
+ * may read it, never write it. Its shell needs sandboxFor's `readOnly` for that too. `plugin` has Claude
+ * Code load that copy as a plugin, which `--restricted` still does for one named here: its agents, and
+ * its skills as slash commands. Its helpers then think as hard as the run does, whatever they are
+ * started with. `resume` is the
  * file of the conversation to go on with, as a copy under the run's own session. `look` is for a run that
  * only looks, the last look or one that plans: nothing but its outbox to write with any tool, and its
  * clone needs sandboxFor's `readOnly`.
@@ -29,6 +32,7 @@ export interface WorkerOptions {
   effort?: boolean;
   agents?: boolean;
   playbooks?: string;
+  plugin?: boolean;
   resume?: string;
   look?: boolean;
 }
@@ -143,10 +147,11 @@ export const SANDBOX_HOSTS = ["registry.npmjs.org"];
  * they start run in Claude Code's sandbox (https://code.claude.com/docs/en/sandboxing): writes
  * only in the clone, the outbox and `allowWrite`, never in `denyWrite`; reads never of `denyRead`
  * or the rest of the home folder; network only to SANDBOX_HOSTS; no command excluded, no unsandboxed retry, and a run refused rather than
- * unsandboxed if the sandbox can't start.
+ * unsandboxed if the sandbox can't start. `effort` holds for its helpers too, over what each is given.
  */
-export function workerSettings(sandbox: Sandbox): string {
+export function workerSettings(sandbox: Sandbox, effort?: string): string {
   return JSON.stringify({
+    ...(effort && { env: { CLAUDE_CODE_EFFORT_LEVEL: effort } }),
     permissions: {
       blockReadsOutsideWorkingDirectories: true,
       blockWritesOutsideWorkingDirectories: true,
@@ -316,8 +321,10 @@ export function claudeArgs(
   hardUsd: number,
   scripts: string[],
   sandbox: Sandbox,
-  { web = true, effort = true, agents = true, playbooks, resume, look = false }: WorkerOptions = {},
+  options: WorkerOptions = {},
 ): string[] {
+  const { web = true, effort = true, agents = true, look = false } = options;
+  const { playbooks, plugin = false, resume } = options;
   const tools = look
     ? LOOK_TOOLS
     : TOOLS.filter((tool) => (web || !WEB.includes(tool)) && (agents || tool !== "Agent"));
@@ -338,10 +345,11 @@ export function claudeArgs(
     "none",
     "--strict-mcp-config",
     "--settings",
-    workerSettings(sandbox),
+    workerSettings(sandbox, plugin && effort ? run.effort : undefined),
     "--add-dir",
     outbox(run.log),
     ...(playbooks ? [playbooks] : []),
+    ...(playbooks && plugin ? ["--plugin-dir", playbooks] : []),
     "--model",
     run.model,
     ...(effort ? ["--effort", run.effort] : []),
@@ -408,7 +416,9 @@ const wholePaths = (path = "") => path.split(delimiter).filter(isAbsolute);
  * npm's user config an empty file there; the `pnpm` there first on PATH, with the clone as its
  * workspace (it would otherwise look in folders the sandbox hides); and git told, whatever any
  * config says, to run no hooks and no fsmonitor. Claude Code sets its sandboxed commands' TMPDIR
- * to its own session temp folder whatever this says (probe 9).
+ * to its own session temp folder whatever this says (probe 9). Claude Code waits for helpers still at
+ * work in the background, however long the lead has been quiet: by default it stops them after 10
+ * minutes. The run's own time limit still ends them all.
  */
 export function runEnv(
   env: NodeJS.ProcessEnv,
@@ -420,6 +430,7 @@ export function runEnv(
   return {
     ...base,
     CLAUDE_CODE_TMPDIR: claudeTemp(session),
+    CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "0",
     PATH: [join(tmp, "bin"), ...wholePaths(base.PATH)].join(delimiter),
     pnpm_config_workspace_dir: clone,
     TMPDIR: join(tmp, "tmp"),

@@ -68,7 +68,7 @@ import {
 } from "./isolation.ts";
 import { isOutside } from "./outside.ts";
 import { mistakesSection, readMistakes } from "./past-mistakes.ts";
-import { placePlaybooks, playbookSection } from "./playbooks.ts";
+import { placePlaybooks, pstackSection } from "./playbooks.ts";
 import { pstackSteps, stepsAgain } from "./pstack-steps.ts";
 import { publicText } from "./public-text.ts";
 import { findSecret } from "./secrets.ts";
@@ -446,7 +446,7 @@ export class ClaudeRun implements WorkerRun {
         );
     this.context.log(`pre-install: ${packages}`);
     const playbooks = playbooksDir(attempt.log);
-    await placePlaybooks(playbooks);
+    await placePlaybooks(playbooks, attempt.model);
     // Beside them, in the one folder it may read and never write, which goes with the run.
     const rough = await this.context.rough?.(join(playbooks, "rough"));
     const seen = { dir: clone.dir, log: attempt.log };
@@ -460,7 +460,7 @@ export class ClaudeRun implements WorkerRun {
     const sandbox = sandboxFor(clone.dir, clone.tmp, this.context.engineFiles, readOnly);
     const start = async (told?: News) => {
       const text = await brief(told);
-      const options = { playbooks, look, resume: told && resume?.file };
+      const options = { playbooks, plugin: true, look, resume: told && resume?.file };
       const args = claudeArgs(attempt, attempt.usd_budget * hard, scripts, sandbox, options);
       return this.#spawn(clone, args, env, text);
     };
@@ -513,7 +513,7 @@ export class ClaudeRun implements WorkerRun {
         touched,
         this.context.corrected?.(),
       ),
-      playbook: await playbookSection(await this.#ticketType(), playbooks),
+      pstack: pstackSection({ dir: playbooks, type: await this.#ticketType() }),
       steps: pstackSteps({ dir: playbooks, log: seen.log, base: clone.base }),
       ...((await hasSkill(clone, tools)) && { skill: skillRule(seen.log) }),
     };
@@ -699,7 +699,9 @@ export class ClaudeRun implements WorkerRun {
       const issue = await gh(view, this.install.signal);
       return ticketLabels(JSON.parse(issue).labels).type;
     } catch (error) {
-      log(`no playbook: couldn't read the ticket's type: ${message(error).split("\n")[0]}`);
+      log(
+        `the brief leaves its type out: couldn't read the ticket's type: ${message(error).split("\n")[0]}`,
+      );
       return null;
     }
   }

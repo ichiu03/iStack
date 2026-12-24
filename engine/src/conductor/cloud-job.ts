@@ -561,8 +561,8 @@ const packageJson = async () =>
   };
 
 /** What a run finds in its clone and beside it: the playbooks, and what the engine sent. */
-async function furnish({ conversation, saved }: Partial<Parcel>): Promise<void> {
-  const files = JSON.stringify(await readPlaybooks());
+async function furnish({ conversation, saved }: Partial<Parcel>, model: string): Promise<void> {
+  const files = JSON.stringify(await readPlaybooks(model));
   await run(home, [process.execPath, "-e", WRITE_ALL, playbooks], { input: files });
   if (conversation) await write(earlier, conversation);
   if (!saved) return;
@@ -703,7 +703,7 @@ async function runAll(
   const scripts = scriptsOf(await packageJson());
   const sandbox = await sandboxHere([playbooks, ...(look ? [repo] : [])]);
   const command = (resume?: string) => {
-    const options = { playbooks, look, resume };
+    const options = { playbooks, plugin: true, look, resume };
     return [
       ...program,
       ...claudeArgs({ model, effort, session, log }, Number(usd), scripts, sandbox, options),
@@ -751,7 +751,7 @@ async function work(
   for (const name of ["SIGINT", "SIGTERM"] as const) process.on(name, stop);
   const program = await prepare(request, agent);
   await saved.save(); // so even a run stopped at once leaves a file that says so
-  await furnish(parcel);
+  await furnish(parcel, request.model);
   proxy = login ? await loginProxy(login, env.CLOUD_JOB_API) : undefined;
   const timer = setInterval(() => saved.save().catch(() => {}), saveMs);
   let late: () => void = () => {};
