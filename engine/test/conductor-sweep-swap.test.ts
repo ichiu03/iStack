@@ -8,12 +8,12 @@ import { afterEach, expect, it, vi } from "vitest";
 import { sweep } from "../src/conductor/claude-adapter.ts";
 
 /** Told of each path whose real one was asked for, once it is known. */
-const asked = vi.hoisted(() => ({ then: (_path: string) => {} }));
+const asked = vi.hoisted(() => ({ tell: (_path: string) => {} }));
 vi.mock("node:fs/promises", async (original) => {
   const real = await original<typeof import("node:fs/promises")>();
   const realpath = async (path: string) => {
     const answer = await real.realpath(path);
-    asked.then(path);
+    asked.tell(path);
     return answer;
   };
   return { ...real, realpath };
@@ -23,7 +23,7 @@ const place = realpathSync(mkdtempSync(join(tmpdir(), "istack-swap-")));
 let bystander: ChildProcess | undefined;
 
 afterEach(() => {
-  asked.then = () => {};
+  asked.tell = () => {};
   bystander?.kill("SIGKILL");
   rmSync(place, { recursive: true, force: true });
 });
@@ -46,7 +46,7 @@ function folders() {
 it("looks in the folder's own place when it was a link for a moment, and is a folder again", async () => {
   const { run, swap, back } = folders();
   let swapped = false;
-  asked.then = (path) => {
+  asked.tell = (path) => {
     if (path !== run || swapped) return; // it has just been seen to be a real folder
     swapped = true;
     swap();
