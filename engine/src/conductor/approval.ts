@@ -14,7 +14,7 @@ import {
   UNDO_MS,
   type WaitingTicket,
 } from "../api.ts";
-import { explainRoute, type RoutingInput } from "./route.ts";
+import { explainRoute, type RoutingInput, toUser } from "./route.ts";
 import { onTicket, Refusal, type TicketStore } from "./store.ts";
 import { fixesAsked } from "./verdict.ts";
 
@@ -121,9 +121,9 @@ function approvalRefusal(
 /**
  * Approves a waiting ticket as the user saw it (`version`, from the queue: its route and its
  * issue's body), if its agent can still take work and its issue is still open. Notes the body
- * approved, so a run refuses an issue edited since. With `start`, also queues its run for when the
- * undo time is up (starts.ts), and answers that start; without, nothing runs it until the user
- * presses Run.
+ * approved, so a run refuses an issue edited since, and the yes, which covers its next tries
+ * (again.ts). With `start`, also queues its run for when the undo time is up (starts.ts), and answers
+ * that start; without, nothing runs it until the user presses Run.
  */
 export const approve = (
   store: TicketStore,
@@ -139,15 +139,23 @@ export const approve = (
     if (refused) throw new Refusal(409, `ticket ${key.repo}#${key.number}'s ${refused}`);
     store.approveBody(key.repo, key.number);
     store.setState(key.repo, key.number, "approved", now);
+    store.keepYes(key);
     if (start) store.queueStart({ ...key, id: randomUUID(), due_at: at });
   });
   return start ? { ...approved, start: { state: "undo", at, why: null } } : approved;
 };
 
-/** Moves an approved ticket back to waiting, its route as it was and any start of it cancelled. */
+/**
+ * Moves an approved ticket back to waiting, its route as it was and any start of it cancelled, also one
+ * that iStack queued by itself: the yes is taken back. One whose tries are used up, and that only waits
+ * for its last look, goes to the user, as it would after that.
+ */
 export const unapprove = (store: TicketStore, key: TicketKey, now: Date) =>
-  onTicket(store, key, "approved", "only an approved ticket can be un-approved", () => {
+  onTicket(store, key, "approved", "only an approved ticket can be un-approved", (ticket) => {
+    const look = store.lastLook(key.repo, key.number);
     store.setState(key.repo, key.number, "awaiting_approval", now);
+    store.dropYes(key);
+    if (look) toUser(store, ticket, look.why, now);
   });
 
 /** The model id of `agent`'s `model`, if the user may reassign a ticket to it. */

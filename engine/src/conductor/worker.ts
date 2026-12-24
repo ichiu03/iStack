@@ -30,6 +30,17 @@ export class Superseded extends Error {}
  */
 export class Outside extends Error {}
 
+/** The conversation a run goes on with: that of an earlier run of its ticket, by the same agent. */
+export interface Resume {
+  /** The run it is from, and how that one and any since went, oldest first. */
+  attempt: number;
+  since: Pick<Attempt, "attempt" | "outcome" | "reason" | "pr">[];
+  /** Its file, which only the engine may read: nothing of it goes into a log, a brief or an error. */
+  file: string;
+  /** The log of the run it is from, to find what the engine noted of that run beside it. */
+  log: string;
+}
+
 /** What the engine gives a run's adapter, besides the attempt. */
 export interface WorkerContext {
   attempt: Attempt;
@@ -45,6 +56,20 @@ export interface WorkerContext {
   fix?: Fix;
   /** The work an earlier try of the ticket left without handing it in, for this one to use. */
   saved?: SavedWork;
+  /**
+   * The conversation to go on with, told only what is new. An agent that can't takes the whole brief
+   * instead, and the log says so.
+   */
+  resume?: Resume;
+  /** Says whether the run did go on with `resume`. */
+  resumed?(yes: boolean): void;
+  /**
+   * The last look after the ticket's last failed try: read-only, nothing of it is pushed or saved, and
+   * its answer is `looked`. How each try went, oldest first.
+   */
+  look?: { tries: string[] };
+  /** The agent's process is another one now, with this id. */
+  moved?(pid: number): void;
   /** Appends lines to the run's log. */
   log(...lines: string[]): void;
   /** The run's dollars so far (API list-price equivalent), as the adapter learns them. */
@@ -161,6 +186,13 @@ export interface WorkerRun {
    * when the adapter can't.
    */
   save?(): Promise<Saved | null>;
+  /** What a last look found, in the agent's words; null when it said nothing. */
+  looked?(): Promise<string | null>;
+  /**
+   * The file its conversation is in, once it has said something new, to keep for the ticket's next run;
+   * null when it hasn't. Absent when its agent can't go on with one.
+   */
+  conversation?(): Promise<string | null>;
   /** Removes its isolation; answers what couldn't be removed, or null. */
   discard(): Promise<string | null>;
   /** Its usage for the ledger; throws when there is none (it never got going). */

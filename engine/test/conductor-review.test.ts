@@ -71,25 +71,27 @@ describe("a ticket entering review", FLOW, () => {
     expect(w.github.comments).toHaveLength(1);
   });
 
-  it("with CI red gets fix without spending a review, and waits for approval to fix the same PR", async () => {
+  it("with CI red gets fix without spending a review, and goes on by itself to fix the same PR", async () => {
     const seen = await inReview();
     w.github.ci = "red";
     await w.review();
     expect(seen).toHaveLength(0);
     const ticket = w.ticket();
-    expect(ticket).toMatchObject({ state: "awaiting_approval", route: { effort: "medium" } });
+    expect(ticket).toMatchObject({ state: "approved", route: { effort: "medium" } });
     expect(ticket.route?.reason).toMatch(
       /^CI failed: 1 failing job \(PR #107, fix round 1 of 2\); any ticket/,
     );
-    expect((await w.waiting())?.why).toMatch(
-      /^Fixes PR #107, not a new run: CI failed: 1 failing job\./,
-    );
+    expect(await w.waiting()).toBeUndefined(); // no second yes
+    expect((await w.board()).tickets[0]?.again).toMatchObject({
+      ...{ try: 2, most: 2 },
+      why: "CI failed: 1 failing job (pull request #107).",
+    });
     expect(comment()).toContain("CI job check ended failure");
   });
 
   it.each([
     ["shipped", answer("ship")],
-    ["waiting for approval of a fix", answer("fix", ["blocker"])],
+    ["about to be fixed", answer("fix", ["blocker"])],
   ])("moves to merged when the user merges its PR, %s", async (_name, says) => {
     await inReview([says]);
     await w.review();
@@ -121,30 +123,33 @@ describe("the reviewer port", FLOW, () => {
   });
 });
 
+/** A registry that lets a ticket go on for longer than the usual two tries. */
+const FOUR_TRIES: WorldOptions = {
+  registry: (text) => text.replace("max_failed_attempts: 2", "max_failed_attempts: 4"),
+};
+
 describe("what a verdict does", FLOW, () => {
   it("never asks for a fix with less effort than the user gave the run it judged", async () => {
     await inReview([answer("fix", ["blocker"]), answer("fix", ["blocker"])]);
     await w.review();
     expect(w.ticket().route?.effort).toBe("medium"); // one step up from its low first run
+    await w.post(ROUTES.conductorUnapprove, w.key);
     await w.post(ROUTES.conductorEffort, { ...w.key, effort: "high" });
     expect(await w.run()).toEqual([200, 200]);
     expect(w.runs[1]).toMatchObject({ attempt: { attempt: 2, effort: "high" } });
     await w.review();
-    expect(w.ticket()).toMatchObject({ state: "awaiting_approval", route: { effort: "high" } });
+    expect(w.ticket()).toMatchObject({ state: "approved", route: { effort: "high" } });
     expect(w.ticket().route?.reason).toContain("fix round 2 of 2");
   });
 
-  it("fix, then ship: a run on the same PR after approval, a review round and not a failed attempt", async () => {
+  it("fix, then ship: a run on the same PR by itself, a review round and not a failed run", async () => {
     const seen = await inReview([answer("fix", ["blocker", "major"]), answer("ship")]);
     const first = w.github.head;
     await w.review();
-    expect(w.ticket().state).toBe("awaiting_approval");
+    expect(w.ticket().state).toBe("approved");
     expect(w.ticket().route?.reason).toMatch(
       /^review asked for fixes: 1 blocker, 1 major \(PR #107, fix round 1 of 2\)/,
     );
-    // Nothing runs until the user approves it.
-    expect((await w.dispatch()).status).toBe(409);
-    expect(w.runs).toHaveLength(1);
 
     expect(await w.run()).toEqual([200, 200]);
     expect(w.runs[1]).toMatchObject({
@@ -173,7 +178,7 @@ describe("what a verdict does", FLOW, () => {
 
   it("the third fix goes to the user, who requeues it for a fresh start", async () => {
     const fix = answer("fix", ["blocker"]);
-    await inReview([fix, fix, fix]);
+    await inReview([fix, fix, fix], FOUR_TRIES);
     for (const round of [1, 2]) {
       await w.review();
       expect(w.ticket().route?.reason).toContain(`fix round ${round} of 2`);
@@ -217,12 +222,12 @@ describe("what a verdict does", FLOW, () => {
   });
 
   it("a fix run that fails counts as a failed attempt, and its retry still fixes the same PR", async () => {
-    await inReview([answer("fix", ["blocker"])]);
+    await inReview([answer("fix", ["blocker"])], FOUR_TRIES);
     await w.review();
     w.failing.add(2);
     await w.run();
     expect(w.ticket()).toMatchObject({
-      state: "awaiting_approval",
+      state: "approved",
       attempts: [{}, { outcome: "failed", pr: null, fix_pr: PR }],
     });
     expect(w.ticket().route?.reason).toContain("attempt 2 (fixing PR #107) failed: it broke");
@@ -249,7 +254,7 @@ describe("a PR whose head moves", FLOW, () => {
     w.github.ci = "green";
     await w.review();
     expect(seen.map((input) => input.pr.head)).toEqual([old, head]);
-    expect(w.ticket().state).toBe("awaiting_approval");
+    expect(w.ticket().state).toBe("approved");
     expect(w.github.comments).toHaveLength(1);
     expect(comment()).not.toContain("**Stale:**");
   });
@@ -289,10 +294,9 @@ describe("a PR whose head moves", FLOW, () => {
     expect((await w.inReview())?.review).toMatchObject({ verdict: "ship", head: w.github.head });
   });
 
-  it("while a fix waits for approval: goes back to review, and an approval of the old fix can't run", async () => {
+  it("while a fix waits to start: goes back to review, and the old fix can't run", async () => {
     await inReview([answer("fix", ["blocker"]), answer("ship")]);
     await w.review();
-    await w.approve();
     await w.push({ "mine.md": "I fixed it myself\n" });
     const refused = await w.dispatch();
     expect([refused.status, (refused.body as { error: string }).error]).toEqual([
@@ -307,7 +311,6 @@ describe("a PR whose head moves", FLOW, () => {
   it("closed while a fix waits: the run is refused, saying how to start afresh", async () => {
     await inReview([answer("fix", ["blocker"])]);
     await w.review();
-    await w.approve();
     w.github.pr.state = "CLOSED";
     expect((await w.dispatch()).status).toBe(409);
     expect(w.ticket().state).toBe("awaiting_approval");
@@ -413,7 +416,7 @@ describe("an engine's reviews", FLOW, () => {
     expect(w.ticket().state).toBe("in_review");
     w.github.ci = "red";
     await w.review();
-    expect(w.ticket().state).toBe("awaiting_approval");
+    expect(w.ticket().state).toBe("approved");
   });
 
   it("keep their verdict when the comment can't be posted, and post it later without a new review", async () => {

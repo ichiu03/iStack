@@ -22,6 +22,7 @@ import {
   type Settings,
   type TicketKey,
 } from "./api.ts";
+import { isAgain } from "./conductor/again.ts";
 import {
   approvalQueue,
   approve,
@@ -371,6 +372,8 @@ const postStop = decision(async (store, key, _body, { dispatch }) => {
   const { repo, number } = key;
   const state = store.ticket(repo, number)?.state;
   if (!state) throw new Refusal(404, `no ticket ${repo}#${number}`);
+  // Between two tries: the next one, which iStack queued by itself, is what there is to stop.
+  if (state === "approved" && isAgain(store, key)) return unapprove(store, key, new Date());
   if (state !== "running") throw new Refusal(409, "no work is going on it now");
   if (!(await dispatch?.runner.stopRun(key))) {
     throw new Refusal(409, "another copy of iStack is working on it, or it is just ending");

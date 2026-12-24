@@ -123,7 +123,7 @@ describe("other problems a run spotted", () => {
     const { reason, outcome } = await x.run(`${drafts(LIST)}${ends()}`);
     expect(outcome).toBe("failed");
     expect(reason).toBe("it ended without asking for a PR, but listed 2 other problems");
-    expect((await x.shown()).last_try?.why).toBe(
+    expect((await x.shown()).again?.why).toBe(
       "It listed other problems it spotted, but handed in no work for this ticket.",
     );
     expect(await readFile(x.attempts()[0]?.log as string, "utf8")).toContain(
@@ -152,7 +152,7 @@ describe("what counts as a failed try", () => {
     const attempt = await x.run(`${WORK}${ASKS}${ends()}`);
     expect(attempt).toMatchObject({ outcome: "outside", pr: null });
     expect(x.failures()).toBe(0);
-    expect((await x.shown()).state).toBe("awaiting_approval");
+    expect((await x.shown()).state).toBe("approved"); // it goes on by itself
     expect(x.saved()).toContain("uncommitted.txt");
 
     // Not when it is the worker that says so, in its result or in the title it gave.
@@ -185,10 +185,9 @@ describe("what counts as a failed try", () => {
     await rm(x.file("hanging"));
     expect((await outOfTime(WORK))?.outcome).toBe("killed");
     expect(x.failures()).toBe(1);
-    expect((await x.shown()).last_try).toMatchObject({
-      outcome: "killed",
-      failures: 1,
-      saved: true,
+    expect((await x.shown()).again).toMatchObject({
+      try: 2,
+      why: "It took longer than it may. What it had done is saved for the next try.",
     });
   });
 
@@ -210,9 +209,7 @@ describe("the work of a run that was cut short", () => {
     expect(x.saved()).toEqual(expect.arrayContaining(["committed.txt", "uncommitted.txt"]));
     const log = await readFile(attempt?.log as string, "utf8");
     expect(log).toContain(`saved its work: git fetch ${x.mirror} refs/istack/saved/7-1`);
-    expect((await x.shown()).last_try?.why).toContain(
-      "What it had done is saved for the next try.",
-    );
+    expect((await x.shown()).again?.why).toContain("What it had done is saved for the next try.");
 
     await x.run(
       `git show saved-work:uncommitted.txt > "$here/seen"\nls > "$here/files"\n${ends()}`,
@@ -243,7 +240,7 @@ describe("the work of a run that was cut short", () => {
     const attempt = await outOfTime(`${WORK}echo 'key = "${TOKEN}"' > .config\n`);
     expect(x.saved()).toContain("committed.txt");
     expect(x.saved()).not.toContain("uncommitted.txt");
-    expect((await x.shown()).last_try?.why).toContain(
+    expect((await x.shown()).again?.why).toContain(
       "What it had committed is saved for the next try. The rest couldn't be saved: it holds something that looks like a password or a key.",
     );
     expect(await readFile(attempt?.log as string, "utf8")).not.toContain(TOKEN);
@@ -254,9 +251,7 @@ describe("the work of a run that was cut short", () => {
     await outOfTime(secret);
     expect(x.inMirror("for-each-ref", "refs/istack/saved")).toBe("");
     expect(x.failures()).toBe(1);
-    expect((await x.shown()).last_try?.why).toContain(
-      "What it had done couldn't be saved: it holds",
-    );
+    expect((await x.shown()).again?.why).toContain("What it had done couldn't be saved: it holds");
   });
 
   it("leaves out ignored files, packages and repositories inside it", async () => {
@@ -284,7 +279,7 @@ ln -s "$here/private.txt" link
     await x.run(`${script}git config filter.evil.clean "$PWD/run.sh"
 git config core.fsmonitor "$PWD/run.sh"
 ${ends()}`);
-    expect((await x.shown()).last_try?.why).toContain("What it had done couldn't be saved");
+    expect((await x.shown()).again?.why).toContain("What it had done couldn't be saved");
     expect(existsSync(x.file("ran"))).toBe(false);
   });
 
@@ -293,7 +288,7 @@ ${ends()}`);
     await x.run(`${WORK}ln "$here/private.txt" hard.txt\n${ends()}`);
     expect(x.saved()).toContain("committed.txt");
     expect(x.saved()).not.toContain("hard.txt");
-    expect((await x.shown()).last_try?.why).toContain(
+    expect((await x.shown()).again?.why).toContain(
       "The rest couldn't be saved: iStack couldn't read it safely.",
     );
   });
@@ -305,7 +300,7 @@ git add sub 2>/dev/null && ${COMMITS}echo rest > uncommitted.txt
 ${ends()}`);
     expect(x.saved()).toContain("sub");
     expect(x.saved()).not.toContain("uncommitted.txt");
-    expect((await x.shown()).last_try?.why).toContain("What it had committed is saved");
+    expect((await x.shown()).again?.why).toContain("What it had committed is saved");
   });
 
   it("leaves nothing of the saving behind in the mirror", async () => {

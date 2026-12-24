@@ -14,6 +14,8 @@ export interface TranscriptQuery {
   from?: Date;
   /** Keep entries before this time. */
   to?: Date;
+  /** Leave out these messages (messageIds): those of an earlier run whose conversation this one is on. */
+  without?: ReadonlySet<string>;
 }
 
 export interface AttemptUsage {
@@ -58,7 +60,7 @@ async function readUsage(projectsDir: string, query: TranscriptQuery): Promise<A
   const { transcript, branch } = query;
   const files = transcript ? await withSubagents(transcript) : await allTranscripts(projectsDir);
   const needle = `"gitBranch":${JSON.stringify(branch)}`;
-  const totals = new Totals();
+  const totals = new Totals(query.without);
   for (const file of files) {
     const text = await readFile(file, "utf8");
     if (!transcript && !text.includes(needle)) continue;
@@ -112,6 +114,27 @@ export async function findTranscript(projectsDir: string, session: string) {
   return undefined;
 }
 
+/**
+ * The ids of every message a model wrote in a conversation's file, but for a last line cut off in the
+ * middle, as a stopped run may leave one. Throws, with nothing of it in the
+ * error, when it isn't one: a line that isn't JSON, or no such message.
+ */
+export async function messageIds(file: string): Promise<Set<string>> {
+  const text = await readFile(file, "utf8").catch(() => "");
+  const ids = new Set<string>();
+  try {
+    for (const line of text.split("\n").slice(0, -1)) {
+      const { type, message } = line.trim() ? (JSON.parse(line) as Entry) : {};
+      const wrote = type === "assistant" && message?.model !== "<synthetic>";
+      if (wrote && message?.id) ids.add(message.id);
+    }
+  } catch {
+    throw new Error("it can't be read");
+  }
+  if (!ids.size) throw new Error("it holds no answer of the agent's");
+  return ids;
+}
+
 async function allTranscripts(projectsDir: string): Promise<string[]> {
   const files: string[] = [];
   for (const folder of await readdir(projectsDir, { withFileTypes: true })) {
@@ -158,6 +181,8 @@ function pushNew(list: string[], value: string | undefined): void {
  * conductor also feeds it a run's stream-json events, which have the same `assistant` shape.
  */
 export class Totals {
+  /** Messages that don't count here: another run's, paid for already. */
+  readonly #without: ReadonlySet<string>;
   seen = new Set<string>();
   models: string[] = [];
   effort: string[] = [];
@@ -166,7 +191,12 @@ export class Totals {
   first = Number.POSITIVE_INFINITY;
   last = Number.NEGATIVE_INFINITY;
 
+  constructor(without: ReadonlySet<string> = new Set()) {
+    this.#without = without;
+  }
+
   add(entry: Entry): void {
+    if (this.#without.has(entry.message?.id ?? "")) return;
     const at = Date.parse(entry.timestamp ?? "");
     if (!Number.isNaN(at)) {
       this.first = Math.min(this.first, at);
