@@ -62,6 +62,7 @@ process calls the engine.
   (its `one_ways` table), `named-tests.ts` (the existing tests a ticket says change, which the
   user's yes covers: read, and told to the worker), `okayed-tests.ts` (a finished PR compared with them), `clashes.ts` (open PRs that changed the same file),
   `gh-problem.ts` (a gh failure in plain words), `catch-up.ts` (the catch-up report),
+  `page.ts` and `live-reads.ts` (the main page's lists, and what GitHub last showed of each PR),
   `catch-up-picks.ts` (what it recommends, and what comes first), `last-words.ts` (an agent's final
   message, from its run's log), `catch-up-rows.ts` (its `moves` and `catch_ups` tables), `cli.ts`
   (`pnpm conductor sync|route|check`).
@@ -209,9 +210,10 @@ process calls the engine.
     ticket of the repo once, with its category, `brief`, plain names, start, last run and PR. The
     queue and runs routes keep their shapes for today's window. The window can't import `api.ts` at
     run time (it has no Node), so the engine sends what the pure functions there work out.
-  - Category (`ticketCategory` in `api.ts`): Needs your yes (`awaiting_approval`, `needs_user`),
-    Working (`approved`, `running`, `in_review` until it is ready), Ready to check, Shipped
-    (`merged`). In review is ready once the done check passes or, with reviews off, once CI has
+  - Category (`ticketCategory` in `api.ts`): `needs_yes` (`awaiting_approval`, `needs_user`),
+    `working` (`approved`, `running`, `in_review` until it is ready), `ready`, `shipped`
+    (`merged`). Where the page shows a ticket is not its category but the list it is on: "The main
+    page" below. In review is ready once the done check passes or, with reviews off, once CI has
     finished on the PR's head, passed or not. A `new` ticket is in none and isn't sent.
   - `brief` (`ticketBrief` in `review/markdown.ts`): the issue's `### Goal`, `### Why` and
     `### Done criteria`, plain and length capped, with its own text when it lacks one. From
@@ -250,14 +252,12 @@ process calls the engine.
     A refusal that names a ticket's state (`onTicket`) reads "it has moved on" in the window, and a
     running ticket's line is "Finishing up" once the engine logs how it closes the run (`CLOSING`,
     `core-stand.ts`): a new closing line there needs its pattern.
-  - Order: Needs your yes, Working, Ready to check, Shipped. Midnight's groups are one list, so there
-    Ready to check comes first while it has tickets (`shownOrder` in `core-view.ts`); J and K follow
-    what is on screen, and what opens by itself is still the first that needs a yes. A group's heading
-    is a button to its first ticket (`looks/group-parts.ts`), or plain text while it has none.
+  - Order, and what opens by itself: "The main page" below. A group's heading is a button to its
+    first ticket (`looks/group-parts.ts`), or plain text while it has none.
   - The app opens on the ticket Alfred is at a change to, else the last one the user picked or did
     something with (`last-ticket` beside the settings file, `app/src/kept.ts`), else as above
     (`takePlace` in `core.ts`). One that was only on show by itself isn't kept.
-  - A ticket that is ready to check says what was done (`core-finished.ts`): its PR's title unless it
+  - A ticket that is ready to try says what was done (`core-finished.ts`): its PR's title unless it
     is the ticket's, what the PR's description says changed, and whether its checks and review passed
     or what isn't proven, from the proof page the window reads. The description's words are its first
     sentence or two of "Summary" or "What and why" (`changedWords` in `engine/src/review/prose.ts`):
@@ -913,8 +913,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
   - Withdrawal: in the same pass, an `awaiting_approval` ticket whose `github` is no longer
     `open` (closed, unlabelled or gone) goes back to `new` and loses its route, leaving the
     approval queue; relabelled, it is routed again. An `approved` ticket whose issue closed is
-    withdrawn the same way. `running` and `in_review` tickets keep their state.
-  - Requeue (`requeue`, `POST /conductor/requeue`): the only way from `needs_user` back to `new`,
+    withdrawn the same way, and a `needs_user` one, whose failures no longer count (below, `github`). `running` and `in_review` tickets keep their state.
+  - Requeue (`requeue`, `POST /conductor/requeue`): the user's way from `needs_user` back to `new`,
     dropping the route and setting the ticket's attempts uncounted. The app's Requeue button calls it, then syncs and routes. Sync never
     changes `state`, so relabelling alone doesn't requeue. With `undo: true` it undoes a Send back
     instead (`undoSendBack`): straight back to `awaiting_approval` with the route kept in `sent_back`,
@@ -966,14 +966,17 @@ even a line nothing reads now, like the `effort=` an older version saved.
   | `in_review` | `merged` | the review watch saw its PR merged, or the engine merged it itself |
   | `needs_user` | `awaiting_approval` | the user's Send back is undone, its route as it was |
   | `needs_user` | `new` | requeued through `POST /conductor/requeue` once the user fixed the ticket (route in 2, called by the app in 3) |
+  | `needs_user` | `new` | put away with no failures counted: its issue isn't open work any more, and no PR of it merged |
 
   - `merged` is final. On engine restart, an orphaned `running` ticket goes on by itself; only a failed try counts toward `max_failed_attempts` ("End", in Runs).
   - `approved` → `needs_user` (through `awaiting_approval`, in one transaction): Run on an issue
     filed by someone other than the repo's owner or gh's login (4), and a start of a ticket that waits
     for others and never could start (see "Runs", Waiting for other tickets).
   - `github` is separate from `state`, and sync never changes `state`. Routing acts on it: a `new`
-    ticket that isn't `open` is not routed, and an `awaiting_approval` or `approved` one is
-    withdrawn to `new`. A run checks it again as it starts. `running` and `in_review` ignore it.
+    ticket that isn't `open` is not routed, and an `awaiting_approval`, `approved` or `needs_user` one is
+    withdrawn to `new` (`withdraw`). A `needs_user` one with a PR is left to the review watch
+    (`#putAway`), which first sees whether that PR merged and so closed the issue. A run checks it again
+    as it starts. `running` and `in_review` ignore it.
 
 ## Runs
 - The worker port (`worker.ts`): every agent runs through a `WorkerAdapter`, whose `run` gives a
@@ -1778,9 +1781,48 @@ still commented out. No other job in that file takes a dispatch, so none hands a
 - The window's switch is "Merge by itself" in every look's settings, among `settings.toggles` (id
   `auto_merge`). Its line says who merges, or `held`, which is read again each time the settings open.
 
+## The main page
+Every look shows one page with four parts, in this order in the markup too, each a named region: Needs
+you, Working, Finished work to try (Ready to try, then Shipped) and, while a call has saved something,
+Tickets forming, from your calls and your agents. A look only places and draws them (`looks/group-parts.ts`,
+`looks/call-parts.ts`).
+
+- **One list.** Needs you is the catch-up report's `waiting`: `forYou` (`catch-up.ts`) makes both, so
+  what is in it, its order (`byUrgency`), its picks and why it didn't go on by itself can't differ. A
+  ticket that goes on by itself is Working, however its last try went. `GET /conductor/board` sends the
+  list as `waiting`, and what passed and iStack goes on with as `ready` (`conductor/page.ts`,
+  `readPage`). While merging by itself is off, a finished ticket waits for the user, so it is in Needs
+  you and Ready to try holds only what iStack merges next. `core-order.ts` puts each ticket in its part
+  and ranks nothing.
+- **What else needs the user.** A finished PR stays theirs while it is open, whatever GitHub shows of it
+  later (`finished`). So is work held up until they act (`heldUp`): a PR that clashes before its checks
+  ran (`clash`: GitHub can't settle a real conflict and no agent is told to, so it is "Update its branch
+  on GitHub"), and a run or review whose most dollars are over the whole daily limit (`limit`, with a
+  button to the settings). One that only waits for room or for tomorrow is Working. When Ready to try is
+  empty but finished work waits under Needs you, it says so (`Group.elsewhere`).
+- **GitHub.** The page is read every second, so it never waits for GitHub: `live-reads.ts` keeps what
+  GitHub last showed of each finished PR, and a report's own read counts too. It counts until the ticket
+  changes, and is asked for again after 10 minutes, after a check of GitHub's tickets (the five oldest,
+  since each takes about ten calls), and after one minute for a PR that waits for the label (longer when
+  more than two do). One that hasn't been read yet has no pick: "iStack is checking on GitHub".
+- **Whose words.** What an agent or a reviewer said is named and quoted wherever it stands (`ownWords`
+  in `last-try.ts`, `quoted` in `core-names.ts`), and its own curly quotes are made plain, so only iStack
+  closes them.
+- **One button.** The open ticket says the pick and why, and the button for it stands out (`pressFor`
+  in `catch-up-picks.ts`, `pressed` in `core-stand.ts`): in its place, or first when the ticket had
+  none. None does for "Leave it" and "Don't merge it yet". For Alfred's corrected ticket (`draft`)
+  it is the button to his draft, where that already stands. A run whose PR holds something like a secret
+  failed, so its ticket has no `pr`: what waits names that PR (`secretPr`), and the button opens it. A
+  new pick that a ticket's first button isn't the way to needs a line in `PRESS`.
+- **It holds still.** While the user is at the window (moved, scrolled, typed or pressed in the last
+  minute), cards keep their places and a new one goes last in its part (`takeOrder`). The engine's order
+  comes back a minute after, or at once when they do something to a ticket.
+- **Large text.** The looks are laid out for 1100 by 720, in `var(--vh)` and `var(--vw)`, never `vh` and
+  `vw`. With the text zoomed fewer pixels than that fit, and the page scrolls (`base.css`).
+
 ## Catch-up report
 - It opens with what waits on the user, most urgent first (`byUrgency`): paused reviews, which hold up
-  the rest; finished PRs; what stopped; another try or a fix; a first yes; what they sent back. Of two
+  the rest; finished PRs; what stopped or is held up; another try or a fix; a first yes; what they sent back. Of two
   alike the riskier, then the longest waiting. Each says what it is, one recommended pick and why
   (`CatchUpPick`), its risk, all the user can do, and its links. Then what changed: merged by iStack,
   by the user, ready to try, stuck, sent back, being worked on, and the cost. This order, and the rule
@@ -1794,7 +1836,7 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   first names that one as the one to merge only when its own pick is to merge it. One held only because
   not all of it is proven came back to the user as a `block`: it is to be looked at first, with its real
   risk and whether it can be undone, and its reason is iStack's own line, with the reviewer's summary
-  apart (`apart`, by the stored review; a fixed sentence when the two can't be told apart). An approved ticket held by another is
+  apart (`blockedWords`, by the stored review; a fixed sentence when the two can't be told apart). An approved ticket held by another is
   being worked on, with what it waits for; one that can never start as written is with the user, to have its
   issue corrected. `STOPPED` matches reasons as `route.ts`, `verdict.ts`
   and the rest write them: a new reason there needs a rule here, or it gets no pick.

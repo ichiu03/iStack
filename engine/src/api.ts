@@ -653,7 +653,7 @@ export interface CiFinished {
   passed: boolean;
 }
 
-/** The window's four categories, in order: Needs your yes, Working, Ready to check, Shipped. */
+/** Where a ticket is by its own state, in order. Whether it waits for the user is `Board.waiting`. */
 export const CATEGORIES = ["needs_yes", "working", "ready", "shipped"] as const;
 export type Category = (typeof CATEGORIES)[number];
 
@@ -775,6 +775,8 @@ export interface BoardTicket extends RoutedTicket {
   again?: AgainView;
   /** Why it didn't go on by itself after its last run, while it waits for a new yes; else left out. */
   yes_again?: string;
+  /** Why the user's last yes started nothing, while it waits for another; else left out. */
+  not_started?: string;
   /** While it is with the user because its tries are used up; else left out. */
   last_look?: LastLookView;
   /** Whether a run of it that ended left a decision log (conductorDecisions); left out before one has. */
@@ -797,6 +799,13 @@ export interface Board {
   repo: string;
   /** Each routed ticket once, by number; of the shipped ones, the last `SHIPPED_SHOWN` to change. */
   tickets: BoardTicket[];
+  /**
+   * What waits for the user, most urgent first, each with one pick: the list, the order and the picks a
+   * catch-up made now would have, by what GitHub showed when this engine last read it.
+   */
+  waiting: BoardWaiting[];
+  /** The finished PRs iStack merges by itself, as a catch-up made now would have them. */
+  ready: CatchUpReady[];
   /** How many tickets have shipped in all. */
   shipped: number;
   /** The agents and models a ticket may be reassigned to, each with its model in plain words. */
@@ -811,6 +820,18 @@ export interface Board {
 }
 
 export const SHIPPED_SHOWN = 50;
+
+/**
+ * What to press for a pick, when that isn't the ticket's first button; `none` when it is to leave it as
+ * it is.
+ */
+export type Press =
+  "change" | "review_again" | "open_pr" | "try" | "resume" | "settings" | "draft" | "none";
+
+export interface BoardWaiting extends CatchUpWaiting {
+  /** Null for the ticket's first button. */
+  press: Press | null;
+}
 
 /*
  * The catch-up: first what waits on the user, then what happened since they last read one. Made only
@@ -830,6 +851,7 @@ export interface CatchUpTicket {
   number: number;
   title: string;
   link: string;
+  /** The PR its runs opened, or the one that its last run left something like a secret in. */
   pr: number | null;
   pr_link: string | null;
 }
@@ -867,11 +889,12 @@ export interface CatchUpPick {
 /**
  * What waits for the user now: their `yes` to start, a look at why it `stopped`, a finished PR to
  * `check`, the `tests-approved` `label`, which only they may add, a press of Resume reviews
- * (`resume`): automatic reviews are paused, so its PR isn't reviewed; or what to change in a ticket
- * they `sent_back`. A PR iStack is about to merge isn't here but in `ready`.
+ * (`resume`): automatic reviews are paused, so its PR isn't reviewed; a PR with a `clash`, which nothing
+ * checks until its branch is brought up to date; work that can never fit the daily `limit`; or what to
+ * change in a ticket they `sent_back`. A PR iStack is about to merge isn't here but in `ready`.
  */
 export interface CatchUpWaiting extends CatchUpTicket {
-  for: "yes" | "stopped" | "check" | "label" | "resume" | "sent_back";
+  for: "yes" | "stopped" | "check" | "label" | "resume" | "clash" | "limit" | "sent_back";
   /** What it is, in one sentence. */
   what: string;
   /** The first sentence of the ticket's goal; null when it has none. */
@@ -904,6 +927,8 @@ export interface CatchUpReady extends CatchUpTicket {
   why: string;
   /** Where its merge is. */
   next: string;
+  /** What the done check flagged; left out in reports from before it was kept. */
+  notes?: string[];
 }
 
 /** What went wrong with a ticket since, though nothing of it waits for the user now. */
@@ -1297,7 +1322,7 @@ export interface AgentDraftPick {
  *     With the id of a `failed` request it tries that one again (AlfredSend); if that was to change a
  *     ticket, 409 once the ticket isn't `needs_user` any more, as for alfredRevise
  *   - POST alfredRevise AlfredRevise: on a `needs_user` ticket; filing it changes the issue, then
- *     puts the ticket through routing again, so it comes back to Needs your yes
+ *     puts the ticket through routing again, so it comes back to Needs you
  *   - POST alfredFile AlfredFile: the only write that reaches GitHub. Filing the same version again
  *     files nothing twice
  *   - POST alfredCancel AlfredCancel: ends the request, at any phase before `filing` or once

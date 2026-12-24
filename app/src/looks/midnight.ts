@@ -13,7 +13,7 @@ import {
 } from "../window/view.ts";
 import { changing, field, filedNews } from "./alfred-parts.ts";
 import { callCard } from "./call-parts.ts";
-import { groupHeading } from "./group-parts.ts";
+import { groupBox, groupHeading, parts } from "./group-parts.ts";
 import { dial, icon, light } from "./midnight-art.ts";
 import { page, sheet } from "./midnight-panels.ts";
 import { button } from "./midnight-parts.ts";
@@ -76,12 +76,9 @@ const resultsRow = (view: View, act: Act): VNode => {
 };
 
 const group = (one: Group, view: View, act: Act): VNode =>
-  h(
-    "section",
-    {
-      ...{ key: one.category, class: "group", "aria-label": one.label },
-      ...{ "data-testid": IDS.group, "data-category": one.category },
-    },
+  groupBox(
+    one,
+    { class: "group" },
     groupHeading(
       one,
       "head",
@@ -89,6 +86,13 @@ const group = (one: Group, view: View, act: Act): VNode =>
       h("span", { class: "count", "data-testid": IDS.groupCount }, one.count),
       h("span", null, one.label),
     ),
+    !one.cards.length &&
+      one.elsewhere &&
+      h(
+        "p",
+        { key: "elsewhere", class: "elsewhere" },
+        `${one.elsewhere} finished, waiting for you under Needs you`,
+      ),
     h(
       "ul",
       null,
@@ -228,8 +232,8 @@ export const midnight: LookModule = {
       ),
       h(
         "nav",
-        { class: "list", "aria-label": "Tickets by category" },
-        view.groups.map((one) => group(one, view, act)),
+        { class: "list", "aria-label": "Tickets" },
+        parts(view.groups, (one) => group(one, view, act)),
       ),
       callCard(view.call, act, "soft small"),
       stage(view, act),

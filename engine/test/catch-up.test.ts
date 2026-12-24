@@ -115,12 +115,15 @@ describe("the report", FLOW, () => {
     expect(await waits()).toMatchObject([{ for: "check", not_merged: (await m.setting()).held }]);
     m.w.inStore((store) => store.resumeReviews(FAKE_REPO));
 
-    // CI failing since makes it no one's to merge: it is being worked on again.
+    // CI failing since leaves it with the user, as nobody works on it.
     m.w.github.ci = "red";
     const { waiting, working } = await m.catchUp();
-    expect(waiting).toEqual([]);
-    expect(working).toMatchObject([
-      { ...OURS, doing: expect.stringContaining("isn't ready: CI hasn't passed") },
+    expect(working).toEqual([]);
+    expect(waiting).toMatchObject([
+      {
+        ...{ ...OURS, for: "check", recommended: { pick: "Don't merge it yet." } },
+        not_merged: expect.stringContaining("the done check didn't pass: CI hasn't passed"),
+      },
     ]);
     m.w.github.pr.state = "MERGED";
     expect((await m.catchUp()).working[0]?.doing).toMatch(/^Its PR is merged on GitHub/);
