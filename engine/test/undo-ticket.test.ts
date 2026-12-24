@@ -14,9 +14,13 @@ import { oneOwnerWorld } from "../../test-support/one-owner-world.ts";
 import { PR, switchReviews, TICKET } from "../../test-support/review-world.ts";
 import { type UndoWorld, undoWorld } from "../../test-support/undo-world.ts";
 import { REGISTRY } from "../../test-support/worker-fake.ts";
+import type { RoutedTicket } from "../src/api.ts";
 import { triesOf } from "../src/conductor/last-try.ts";
+import { routingInput } from "../src/conductor/route.ts";
 import { Runner } from "../src/conductor/run.ts";
 import { Undos } from "../src/conductor/undo.ts";
+import { applyVerdict } from "../src/conductor/verdict.ts";
+import type { ReviewResult } from "../src/review/result.ts";
 
 const FLOW = { timeout: 90_000 };
 
@@ -31,11 +35,18 @@ const world = async () => {
   return u;
 };
 
+/** The ticket's next run is over, and its PR in review. */
+const ranAgain = ({ w, m }: UndoWorld) =>
+  w.inStore((store) => {
+    for (const state of ["running", "in_review"] as const)
+      store.setState(FAKE_REPO, TICKET, state, m.now());
+  });
+
 /** The ticket has one failed try, which is that its merge broke main. */
 const triedOnce = ({ w }: UndoWorld) => {
   expect(w.inStore((store) => store.failedTries(FAKE_REPO, TICKET))).toBe(1);
   expect(w.inStore((store) => triesOf(store, w.key))).toEqual([
-    "Its pull request #107 broke main once it was merged, so that was undone.",
+    "Main broke after its pull request #107 was merged, so that was undone.",
   ]);
 };
 
@@ -49,7 +60,7 @@ describe("the ticket", FLOW, () => {
     const shown = (await w.board()).tickets.find((one) => one.number === TICKET);
     expect(shown?.again).toMatchObject({
       try: 2,
-      why: "Its pull request #107 broke main once it was merged, so that was undone.",
+      why: "Main broke after its pull request #107 was merged, so that was undone.",
     });
     await w.w.dispatch();
     await w.w.runner.idle();
@@ -57,6 +68,44 @@ describe("the ticket", FLOW, () => {
     expect(w.w.runs[1]?.undone).toMatchObject({ pr: PR, undo: 201, commit });
     expect(w.w.runs[1]?.undone?.broke).toContain("expected 1 page, got 2");
     expect(w.w.runs[1]?.fix).toBeUndefined(); // new work on a new branch, not a fix of the old PR
+  });
+
+  it("has what it does next taken for iStack's own work, so a fix of that needs no yes", async () => {
+    const w = await world();
+    await w.merge107();
+    await w.settle();
+    await w.w.dispatch();
+    await w.w.runner.idle();
+    const { registryFile, settingsFile } = w.w.runner.deps;
+    const input = await routingInput(registryFile, settingsFile, w.w.runner.agents);
+    const review = {
+      pr: PR,
+      result: { verdict: "fix", findings: [], criteria: [] } as unknown as ReviewResult,
+    };
+    const terms = { input, most: 2, tries: 3, held: null, now: w.m.now() };
+    const judged = (head: string) =>
+      w.w.inStore((store) => {
+        const ticket = store.routedTicket(FAKE_REPO, TICKET) as RoutedTicket;
+        applyVerdict(store, ticket, { ...review, head }, terms);
+        return store.ticket(FAKE_REPO, TICKET)?.state;
+      });
+    expect(w.state()).toBe("in_review");
+    expect(judged(w.w.github.head)).toBe("approved");
+    ranAgain(w);
+    // Only on top of somebody else's commit does it wait.
+    expect(judged(w.undo()?.head ?? "")).toBe("awaiting_approval");
+  });
+
+  it("never has its undo reviewed, sent back or held as somebody's work on the ticket", async () => {
+    const w = await world();
+    await w.merge107();
+    await w.look(3);
+    await w.w.review();
+    await w.settle();
+    expect(w.undo()?.state).toBe("MERGED");
+    const { pr, head } = w.w.inStore((store) => store.latestReview(FAKE_REPO, TICKET)) ?? {};
+    expect(pr).toBe(PR);
+    expect(head).not.toBe(w.undo()?.head);
   });
 
   it("has one failed try for a run, though what it made both failed and broke main", async () => {
@@ -83,16 +132,13 @@ describe("the ticket", FLOW, () => {
     const w = await world();
     await w.merge107();
     await w.settle();
-    w.w.inStore((store) => {
-      for (const state of ["running", "in_review"] as const)
-        store.setState(FAKE_REPO, TICKET, state, w.m.now());
-    });
-    w.merged(TICKET, { "again.txt": "x" }, "failure", 307);
+    ranAgain(w);
+    w.merged(TICKET, { "again.txt": "x" }, "failure", { pr: 307 });
     await w.settle();
     expect(w.undo()).toMatchObject({ branch: "istack/undo-307", state: "MERGED" });
     expect(w.state()).toBe("needs_user");
     expect(w.w.ticket().route?.reason).toContain(
-      "pull request #307 broke main, so pull request #202 undid it. Its pull request #107 had broken main before it",
+      "main broke after pull request #307 was merged, so pull request #202 undid it. That happened with its pull request #107 too",
     );
     const writes = w.writes();
     await w.settle();

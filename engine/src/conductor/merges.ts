@@ -266,8 +266,9 @@ export async function autoMergeSetting(
   store: TicketStore,
   repo: string,
   { registryFile, settingsFile }: { registryFile: string; settingsFile: string },
+  now: Date,
 ): Promise<AutoMergeSetting> {
-  const held = (await reviewsHold(store, repo, registryFile)) ?? mainHolds(store, repo);
+  const held = (await reviewsHold(store, repo, registryFile)) ?? mainHolds(store, repo, now);
   return { auto_merge: await readAutoMerge(settingsFile), held };
 }
 
@@ -313,7 +314,7 @@ function claim(store: TicketStore, { head, ...of }: Candidate, { base, proof }: 
     const inReview = ticket?.state === "in_review" && ticket.github === "open";
     if (!inReview || prOf(store, of) !== pr) return false;
     const judged = unreviewed(shipReview(store, of, pr), head, base) === null;
-    return judged && store.reviewPause(repo) === undefined && mainHolds(store, repo) === null;
+    return judged && store.reviewPause(repo) === undefined && mainHolds(store, repo, now) === null;
   };
   return store.transaction((): MergeRow | null => {
     const had = store.merge(repo, pr);
@@ -378,7 +379,12 @@ export class Merges extends Watch<MergesDeps> {
   async #on(): Promise<boolean> {
     const store = openStore(this.#with.storeFile);
     try {
-      const setting = await autoMergeSetting(store, this.deps.repo, this.#with);
+      const setting = await autoMergeSetting(
+        store,
+        this.deps.repo,
+        this.#with,
+        this.deps.runner.now(),
+      );
       return setting.auto_merge === "on" && setting.held === null;
     } finally {
       store.close();

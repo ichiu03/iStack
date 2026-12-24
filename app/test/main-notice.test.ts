@@ -1,5 +1,4 @@
-// The notice that something iStack merged broke main (`Board.main` in engine/src/api.ts), only while
-// merging by itself is on.
+// The notice that something iStack merged broke main (`Board.main` in engine/src/api.ts).
 import { expect, it } from "vitest";
 import type { AutoMergeSetting, Board } from "../../engine/src/api.ts";
 import { firstState } from "../src/window/core-state.ts";
@@ -15,8 +14,9 @@ function shown(
   main: Board["main"],
   auto_merge: AutoMergeSetting["auto_merge"] = "on",
   why: string | null = null,
+  state = why ? "off" : "on",
 ) {
-  const reviews = { state: why ? "off" : "on", why };
+  const reviews = { state, why };
   const board = { repo: "owner/repo", tickets: [], shipped: 0, choices: [], reviews, main };
   const autoMerge = { auto_merge, held: null };
   return noticeOf({ ...firstState(), autoMerge, board: board as unknown as Board });
@@ -33,8 +33,17 @@ it("is only a remark while the engine can't tell, after what is wrong with the r
   expect(shown(UNSURE, "on", "no reviewer")?.kind).toBe("off");
 });
 
-it("isn't there while merging by itself is off, or when the engine has nothing to say", () => {
-  expect(shown(BROKEN, "off")).toBeNull();
-  expect(shown(UNSURE, "off")).toBeNull();
+it("is there too while merging by itself is off, since main is broken all the same", () => {
+  expect(shown(BROKEN, "off")?.notice?.text).toBe(BROKEN.says);
   expect(shown(undefined)).toBeNull();
+});
+
+it("isn't hidden while reviews are paused, which keep their button", () => {
+  const paused = shown(BROKEN, "on", "you paused them", "paused");
+  expect(paused?.kind).toBe("paused");
+  expect(paused?.notice).toMatchObject({
+    text: `${BROKEN.says} Automatic reviews are paused: you paused them`,
+    action: "Resume",
+  });
+  expect(shown(UNSURE, "on", "you paused them", "paused")?.notice?.text).not.toContain("#7");
 });

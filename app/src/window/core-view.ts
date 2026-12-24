@@ -142,9 +142,9 @@ interface Notice {
   notice: View["notice"];
 }
 
-/** What a merge of the engine's did to the default branch, while it may merge by itself. */
-function mainNotice({ autoMerge, board }: State, broken: boolean): Notice | null {
-  const main = autoMerge?.auto_merge === "on" ? board?.main : undefined;
+/** What a merge of the engine's did to the default branch, in the engine's words. */
+function mainNotice({ board }: State, broken: boolean): Notice | null {
+  const main = board?.main;
   if (main?.broken !== broken) return null;
   return {
     kind: "main",
@@ -190,8 +190,10 @@ export function noticeOf(state: State): Notice | null {
     return { kind: "sync", notice: error(text, "Try again") };
   }
   if (reviews === "paused") {
-    const text = `Automatic reviews are paused${because ? `: ${because}` : "."}`;
-    return { kind: "paused", notice: error(text, "Resume") };
+    // Beside a broken main, never instead of it: only the pause has a button.
+    const main = mainNotice(state, true)?.notice?.text;
+    const paused = `Automatic reviews are paused${because ? `: ${because}` : "."}`;
+    return { kind: "paused", notice: error([main, paused].filter(Boolean).join(" "), "Resume") };
   }
   return mainNotice(state, true) ?? leftNotice(state) ?? lesserNotice(state);
 }

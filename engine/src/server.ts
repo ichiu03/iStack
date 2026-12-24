@@ -43,6 +43,7 @@ import { evidence } from "./conductor/reviews.ts";
 import { requeue, routeTickets, routingInput } from "./conductor/route.ts";
 import { openStore, Refusal, type TicketStore } from "./conductor/store.ts";
 import { syncTickets } from "./conductor/sync.ts";
+import { mainView } from "./conductor/undo-words.ts";
 import { reviewAgain, reviewsState } from "./conductor/verdict.ts";
 import { ADAPTERS } from "./conductor/workers.ts";
 import type { Gh } from "./gh.ts";
@@ -54,6 +55,7 @@ import { readRegistry } from "./registry.ts";
 import { viewPr } from "./review/gather.ts";
 import {
   readAgentChoices,
+  readAutoMerge,
   readLook,
   readNames,
   readVoice,
@@ -271,11 +273,13 @@ async function getBoard(_req: IncomingMessage, res: ServerResponse, options: Eng
   const input = await routing(options);
   const { ticketsFile, repo, registryFile, tries } = options;
   await withStore(ticketsFile, async (store) => {
-    const [board, daily_limit] = await Promise.all([
+    const [board, daily_limit, auto] = await Promise.all([
       readBoard(store, repo, input, registryFile, clock(options)),
       dailyLimit(store, options).catch(() => undefined),
+      readAutoMerge(options.settingsFile),
     ]);
     const more = {
+      ...mainView(store, repo, clock(options), auto === "on"),
       ...(daily_limit && { daily_limit }),
       ...(tries?.state && { trying: tries.state }),
     };
@@ -496,7 +500,7 @@ const plainly =
 
 const getAutoMerge: Handler = (_req, res, options) =>
   withStore(options.ticketsFile, async (store) => {
-    send(res, 200, await autoMergeSetting(store, options.repo, options));
+    send(res, 200, await autoMergeSetting(store, options.repo, options, clock(options)));
   });
 
 /** What a report is made from, as this engine has it. */

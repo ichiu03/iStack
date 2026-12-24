@@ -14,6 +14,8 @@ export interface Checks {
   state: "green" | "red" | "pending" | "none" | "unknown";
   /** For `red` and `unknown`: which check, and how it ended, in plain words. */
   why: string;
+  /** For `unknown`: what the user does about it. */
+  todo?: string;
   /** For `red`: every job that failed in those runs. */
   failed: CiJob[];
 }
@@ -34,17 +36,20 @@ interface Rule {
   parameters?: { required_status_checks?: { context: string }[] };
 }
 
-/** How a check that didn't pass or fail ended, in words; any other conclusion says itself. */
-const ENDED: Record<string, string> = {
+/** How a check that was cut short ended, in words. */
+const CUT: Record<string, string> = {
   cancelled: "was cancelled",
   timed_out: "ran out of time",
 };
-const PASSED: readonly (string | null)[] = ["success", "neutral", "skipped"];
+/** GitHub lets a skipped check pass, but it says nothing of the code. */
+const ENDED: Record<string, string> = { ...CUT, skipped: "was skipped" };
+/** What ends it when the checks of the default branch's newest commit gave no answer. */
+export const RUN_THEM = "run its checks again on GitHub";
 
 const named = (jobs: Job[]) => jobs.map(({ name }) => `"${plain(name, 80)}"`).join(", ");
 
 const didFail = (job: Job) => job.conclusion === "failure";
-const wasCut = ({ conclusion }: Job) => conclusion !== null && conclusion in ENDED;
+const wasCut = ({ conclusion }: Job) => conclusion !== null && conclusion in CUT;
 
 /**
  * One run's jobs that count: its required checks, or what one stands for when it failed. `check` in
@@ -65,13 +70,14 @@ function judged(jobs: Job[], running: boolean): Omit<Checks, "failed"> {
   if (failed.length) return { state: "red", why: `${named(failed)} failed` };
   if (running || jobs.some((job) => job.status !== "completed"))
     return { state: "pending", why: "" };
-  const odd = jobs.find((job) => !PASSED.includes(job.conclusion));
+  const odd = jobs.find((job) => job.conclusion !== "success");
   if (odd) {
     const how = ENDED[odd.conclusion ?? ""] ?? "ended without an answer";
-    return { state: "unknown", why: `${named([odd])} ${how}` };
+    return { state: "unknown", why: `${named([odd])} ${how}`, todo: RUN_THEM };
   }
   if (jobs.length) return { state: "green", why: "" };
-  return { state: "unknown", why: "none of the checks GitHub requires ran on it" };
+  const why = "none of the checks GitHub requires ran on it";
+  return { state: "unknown", why, todo: RUN_THEM };
 }
 
 /**
@@ -96,7 +102,10 @@ export async function checksOn(
     ),
   );
   if (!required.size)
-    return { state: "unknown", why: `GitHub requires no checks on ${branch}`, failed: [] };
+    return {
+      ...{ state: "unknown", why: `GitHub requires no checks on ${branch}`, failed: [] },
+      todo: "have GitHub require them again",
+    };
   const ours = workflow_runs.filter(
     (run) =>
       run.head_sha === sha &&

@@ -286,8 +286,8 @@ process calls the engine.
   (test config, `package.json`, `ci/`), and the rules
   agents work under (`.istack/` `agents.yaml`, `prices.yaml` and `risk.yaml`, `AGENTS.md`,
   `engine/src/registry.ts`, `engine/src/review/` and, in
-  `engine/src/conductor/`, `dispatch.ts`, `merges.ts`, `risk.ts`, `verdict.ts`, `claude-worker.ts`,
-  `secrets.ts`, `isolation.ts` (it runs the secret scan) and every `cloud-*.ts`), listed as
+  `engine/src/conductor/`, `dispatch.ts`, `merges.ts`, `undo.ts`, `undo-git.ts`, `main-checks.ts`,
+  `risk.ts`, `verdict.ts`, `claude-worker.ts`, `secrets.ts`, `isolation.ts` (it runs the secret scan) and every `cloud-*.ts`), listed as
   `PROTECTED` in the script. Added files pass, except those in `ALWAYS`, which could fake or switch
   off a check or steer an agent (workflows, `.github/actions/`, `.node-version`; `.gitignore` and
   `.ignore`, Biome config, `tsconfig*.json` and `jsconfig*.json`, in any folder, since the nearest one counts;
@@ -300,6 +300,13 @@ process calls the engine.
   - The conductor's `run.ts` isn't protected, though it calls the limits: too many tickets touch it,
     so nearly every one would need the label. A change there that skips a limit is the reviewer's to
     catch.
+  One change needs no label (`undoOfBroken`; the user's decision of 2026-12-23): the exact undo of one
+  merge that broke the base branch. The guard works that out itself (`ci/exact-undo.ts`, the rule the engine
+  uses too), from commits only: the last commit of the base branch's own to touch a file is a merge with two
+  parents, every file it touched is on the base just as it left it, the PR gives each back exactly as it was
+  before, and nothing else changes. GitHub's own `push` runs on that merge must also show a failure, so a
+  merge that broke nothing can't have its tests taken out this way. Nothing under `.github/` is ever
+  exempt, and whatever can't be worked out needs the label.
   Approval is tied to a commit and worked out afresh on every run, from GitHub's own records
   only: the approved head is that of the PR's latest trigger run started before the label last
   went on, the head the user saw. Only a person's label counts (a `labeled` event whose actor is a
@@ -1674,7 +1681,9 @@ even a line nothing reads now, like the `effort=` an older version saved.
 ## When main breaks
 - `Undos` (`conductor/undo.ts`) watches what each merge the engine made does to the default branch. The
   merge and its row in `main_watches` are written in one transaction, so none is missed; one the user made
-  has no row and is never touched. It runs only while merging by itself is on and reviews aren't held.
+  has no row and is never touched. It looks and records whatever the settings are. What it does on GitHub
+  needs merging by itself to be on, asked under the settings lock; reviews may be off or paused, since an
+  undo rests on none. While merging is off the window says what to do instead of promising an undo.
 - The checks (`checksOn`, `main-checks.ts`) are the ones the branch's rules require, read from the Actions
   runs that `push` started on that commit: GitHub also hangs other PRs' `workflow_run` jobs on the branch's
   newest commit, so a check of the right name there proves nothing. A required check that never runs on the
@@ -1683,27 +1692,42 @@ even a line nothing reads now, like the `effort=` an older version saved.
 - `check` in `ci.yml` only gathers other jobs, and GitHub calls it a failure too when one of those was
   cancelled or ran out of time. So a failed required check counts as what it stands for (`counting`): red
   only if no other job of its run was cut short, or one really failed.
+- Only `success` counts as passed: a skipped or neutral check is unknown, as a cancelled one is.
 - A merge is blamed only if a required check failed on its commit and all passed on its first parent. Red
-  before it too, cancelled, out of time, never run, or GitHub not answering: it says which, blames nothing
-  and undoes nothing. A merge whose checks give no answer is looked at for a day, then left.
+  before it too, cancelled, out of time, skipped, never run, or GitHub not answering: it says which, blames
+  nothing and undoes nothing. Nor is it blamed when its files are those of its PR's head, on which the same
+  checks had passed: then the check is what changed its mind, so others are held and the user is told to run
+  it again. A merge whose checks give no answer is given up on only by a look made more than a day after
+  it that GitHub answered, never because the Mac slept that long.
+  - Known limit: where others' work went in between, the files differ from the PR's, and one flaky failure
+    can't be told from a real break. That undoes good work, whose ticket then goes back to its agent.
 - `red` on a row holds every other merge (`mainHolds`, asked inside `claim`'s transaction), blamed or not,
   from the moment the merge's checks failed until the branch's newest commit passes. Merges made in
-  the minutes before that aren't held back: each is judged by itself.
+  the minutes before that aren't held back: each is judged by itself. A merge nobody could look at for
+  10 minutes (`seen_at`: the Mac slept, or no network) holds the others too, until a look got an answer.
+- `stuck` on a red row says why the newest commit can't pass by itself, and what ends that: its check was cut
+  short, none started within 10 minutes, or GitHub requires none any more.
 - The undo is made in the engine's mirror (`undo-git.ts`): `git revert -m 1` on the newest commit in a
   throwaway repo, as one commit, scanned like a run's push, on `istack/undo-<pr>`. That is the only branch
   it pushes, never by force: once the default branch moves on, the next undo is made on top of the last.
   Nothing is made while the newest commit is still being checked, for it may be the repair.
-- It is exact (`isExact`) when its files are those from before the merge, or each run of lines it changes
-  is one the merge changed, backwards, in the same file. Both are read from git's objects, never from
-  the PR. Before each merge the engine asks again: the PR's head is the commit it made, that starts
-  from the newest commit, it is exact, its own required checks passed, and GitHub says `CLEAN` or
-  `HAS_HOOKS`. The merge is claimed and asked for under the settings lock, with `--match-head-commit`,
+- It is exact (`isExactUndo` in `ci/exact-undo.ts`, the guard's rule too) when every file the merge touched
+  is on the newest commit just as the merge left it, and the undo gives each back just as it was before,
+  modes included, and changes nothing else. So a file anyone changed since, wherever in it, makes it wait
+  for the user: git can put a change back in another block that looks the same. It is read from git's
+  objects, never from the PR. Before each merge the engine asks again: the PR's head is the commit it made,
+  that starts from the newest commit, it is exact, its own required checks passed, and GitHub says `CLEAN`
+  or `HAS_HOOKS`. The merge is claimed and asked for under the settings lock, with `--match-head-commit`,
   like any other. What is left is a push to the default branch in the second between that and the merge:
   GitHub merges the two then, and the engine doesn't look at that mix before it is in.
-- Not exact, clashing, with someone's commits on its branch, or failing its own checks: it waits for the
-  user, and the window says which. So does one `test-guard` stops, as it does whenever the merge added or
-  changed a test or a check: that needs `tests-approved`, which only the user adds, and the window asks for just that, by the undo's number. The engine reads that status and
-  does nothing about it.
+- Not exact, clashing, bringing back what looks like a secret, with someone's commits on its branch, a draft,
+  or failing its own checks: it waits for the user, and the window says which and the one thing to do. So
+  does one that changes anything in `.github/`, until the guard says the user approved it.
+- `test-guard` passes an exact undo without the label (Features, "Test-change guard"). While it doesn't, as
+  before that rule is on the default branch, the undo waits, and the window asks for just that label, by the
+  undo's number. The engine reads that status and does nothing about it.
+- A refused secret and a git that fails on this Mac (`GitFailed`) are told as what they are, not as GitHub's
+  doing, and tried again every 5 minutes.
 - The ticket: once GitHub shows the undo merged, by whoever, its issue is opened again and `nextTry` sends
   it to its agent, with what the checks printed (quoted, as untrusted), the undo and the merge's commit in
   the brief (`undoneFor`). The merge counts as a failed try. A second merge of the same ticket that breaks
@@ -1711,9 +1735,11 @@ even a line nothing reads now, like the `effort=` an older version saved.
 - One undo per merge, whatever stops or runs beside it: a row moves on only from the state it was read in,
   the undo's commit is noted before it is pushed, its branch's name goes by the merged PR, GitHub allows
   one open PR per branch, and what became of the PR is read from GitHub, never assumed. A PR the user
-  closed isn't opened again.
-- It stands down once the newest commit passes without the undo: the user reverted or fixed it. It closes
-  its own PR with a word on why, unless someone added to its branch, and the ticket stays merged.
+  closed isn't opened again, but goes on if they open it.
+- It stands down once the newest commit passes without the undo, and closes its own PR with a word on why,
+  unless someone added to its branch. If the merge's changes are out (`isOut`, asked of git), however that
+  came, its ticket goes back as after an undo. If main was repaired with them in, the ticket stays merged,
+  and the merge is looked at each hour for a week, since its undo may still be opened again and merged.
 - An undo is no merge of a ticket, so it has no row, and an undo is never undone. If the branch still fails
   after it, that is said, everything stays held, and the user looks at it.
 - `Board.main` is what the window says of it, above everything but failures and a pause; left out when

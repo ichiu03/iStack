@@ -20,7 +20,7 @@ import { answer, PR, TICKET, type WorldOptions } from "./review-world.ts";
  * it failed for one of the jobs it gathers, as `check` does in ci.yml: which was cut short, or failed.
  */
 export type Check =
-  | ("success" | "failure" | "cancelled" | "timed_out" | "running" | "none")
+  | ("success" | "failure" | "cancelled" | "timed_out" | "skipped" | "neutral" | "running" | "none")
   | ("part cancelled" | "part timed_out" | "part failure");
 
 interface UndoPull {
@@ -32,6 +32,9 @@ interface UndoPull {
   base: string;
   head: string;
   labelled: boolean;
+  draft: boolean;
+  /** It comes from someone's fork. */
+  fork: boolean;
 }
 
 const API = `repos/${FAKE_REPO}/`;
@@ -90,6 +93,7 @@ export async function undoWorld(options: WorldOptions & { answers?: unknown[] } 
     at("fetch", "-q", "origin", "main");
     at("checkout", "-q", "-B", "main", "origin/main");
     at("fetch", "-q", "origin", from);
+    github.heads.add(at("rev-parse", "FETCH_HEAD"));
     at("merge", "-q", "--no-ff", "-m", `Merge pull request #${pr}`, "FETCH_HEAD");
     land("main");
     return tip();
@@ -101,6 +105,12 @@ export async function undoWorld(options: WorldOptions & { answers?: unknown[] } 
     other: "success" as Check,
     /** What it comes to on an undo's PR. */
     onUndo: "success" as Check,
+    /** The last commits of the other PRs merged, whose checks had passed there. */
+    heads: new Set<string>(),
+    /** When each commit was made, for the test's clock: when it was first asked for. */
+    made: new Map<string, string>(),
+    /** What the guard says of an undo's head; by default its own rule for a PR nobody labelled. */
+    guard: null as { state: string; description: string } | null,
     required: ["check", "test-guard"],
     pulls: [] as UndoPull[],
     merged: new Map<number, string>(),
@@ -129,8 +139,10 @@ export async function undoWorld(options: WorldOptions & { answers?: unknown[] } 
     if (pull.state === "OPEN" && now) pull.head = now;
     return pull.head;
   };
-  const checkOf = (sha: string, event: string) =>
-    event === "push" ? (github.main.get(sha) ?? github.other) : github.onUndo;
+  const checkOf = (sha: string, event: string) => {
+    if (event === "push") return github.main.get(sha) ?? github.other;
+    return github.heads.has(sha) ? "success" : github.onUndo;
+  };
   const runsOn = (sha: string, event: string) => {
     const check = checkOf(sha, event);
     const done = check !== "running";
@@ -147,11 +159,12 @@ export async function undoWorld(options: WorldOptions & { answers?: unknown[] } 
       return [{ id: 1, name: "test-guard", status: "completed", conclusion: "failure" }];
     const all = [...git("rev-list", "--all").split("\n")];
     const sha = all.find((one) => Number.parseInt(one.slice(0, 7), 16) === id) as string;
-    const undo = github.pulls.some((pull) => headOf(pull) === sha);
-    const check = checkOf(sha, undo ? "pull_request" : "push");
+    const onPull = github.heads.has(sha) || github.pulls.some((pull) => headOf(pull) === sha);
+    const check = checkOf(sha, onPull ? "pull_request" : "push");
     return jobsAt(id, check);
   };
   const guardOf = (pull: UndoPull) => {
+    if (github.guard) return github.guard;
     const files = git("diff", "--name-status", "-z", "-M", `main...${headOf(pull)}`);
     const passes = pull.labelled || protectedChanges(files).length === 0;
     return passes ? { state: "success", description: "Fine." } : NEEDS_LABEL;
@@ -159,7 +172,8 @@ export async function undoWorld(options: WorldOptions & { answers?: unknown[] } 
   const view = (pull: UndoPull) => {
     const open = github.onUndo === "success" && guardOf(pull).state === "success";
     return {
-      ...{ number: pull.number, state: pull.state, isDraft: false, isCrossRepository: false },
+      ...{ number: pull.number, state: pull.state, isDraft: pull.draft },
+      isCrossRepository: pull.fork,
       ...{ baseRefName: pull.base, headRefName: pull.branch, headRefOid: headOf(pull) },
       ...{ mergeable: "MERGEABLE", mergeStateStatus: open ? "CLEAN" : "BLOCKED", labels: [] },
       ...{ mergedAt: null, body: pull.body },
@@ -184,7 +198,8 @@ export async function undoWorld(options: WorldOptions & { answers?: unknown[] } 
     [
       /^actions\/runs\?head_sha=([0-9a-f]{40})&event=(\w+)/,
       (sha = "", event = "") => {
-        const known = event === "push" || github.pulls.some((one) => headOf(one) === sha);
+        const pulled = github.heads.has(sha) || github.pulls.some((one) => headOf(one) === sha);
+        const known = event === "push" || pulled;
         return known ? { workflow_runs: runsOn(sha, event) } : undefined;
       },
     ],
@@ -204,8 +219,11 @@ export async function undoWorld(options: WorldOptions & { answers?: unknown[] } 
     [
       /^commits\/([\w-]+)$/,
       (ref = "") => {
-        const [own, ...parents] = git("rev-list", "--parents", "-1", ref).split(" ");
-        return { sha: own, parents: parents.map((one) => ({ sha: one })) };
+        const [own = "", ...parents] = git("rev-list", "--parents", "-1", ref).split(" ");
+        if (!github.made.has(own)) github.made.set(own, m.now().toISOString());
+        const committer = { date: github.made.get(own) };
+        const commit = { tree: { sha: git("rev-parse", `${own}^{tree}`) }, committer };
+        return { sha: own, parents: parents.map((one) => ({ sha: one })), commit };
       },
     ],
   ];
@@ -240,7 +258,8 @@ export async function undoWorld(options: WorldOptions & { answers?: unknown[] } 
       const number = 201 + github.pulls.length;
       const said = { title: flag(args, "--title"), body: flag(args, "--body") };
       const base = flag(args, "--base");
-      github.pulls.push({ number, branch, ...said, state: "OPEN", base, head, labelled: false });
+      const plain = { labelled: false, draft: false, fork: false };
+      github.pulls.push({ number, branch, ...said, state: "OPEN", base, head, ...plain });
       return `https://github.com/${FAKE_REPO}/pull/${number}\n`;
     },
     "pr merge": (args) => {
@@ -283,6 +302,7 @@ export async function undoWorld(options: WorldOptions & { answers?: unknown[] } 
     new Undos({ runner: new Runner({ ...w.runner.deps, gh }), repo: FAKE_REPO, pollMs: 20 });
 
   let undos = newUndos();
+  let moves = 0;
   const world = {
     ...{ m, w, github, gh, git, tip, change, at, newUndos },
     pass: (ms: number) => m.pass(ms),
@@ -301,6 +321,11 @@ export async function undoWorld(options: WorldOptions & { answers?: unknown[] } 
       land("main");
       github.main.set(tip(), check);
       return tip();
+    },
+    /** Others' work goes into the default branch, whose checks stay what they were. */
+    moveOn() {
+      const check = checkOf(tip(), "push");
+      world.onMain({ "others.txt": `${++moves}\n` }, check, "Others' work");
     },
     /** The user takes a merge out themselves. */
     revertByHand(commit: string, check: Check = "success") {
@@ -328,18 +353,20 @@ export async function undoWorld(options: WorldOptions & { answers?: unknown[] } 
     },
     /**
      * A ticket whose PR (`number + 100`) iStack merged, with the user's yes still standing: `files` on
-     * top of the default branch, whose checks then come to `check`.
+     * top of the default branch, whose checks then come to `check`. Others' work went in before it, unless
+     * it is to have its PR's very files (`alone`).
      */
     merged(
       number: number,
       files: Record<string, string | null>,
       check: Check = "failure",
-      pr = number + 100,
+      { pr = number + 100, alone = false } = {},
     ) {
       at("fetch", "-q", "origin", "main");
       at("checkout", "-q", "-B", "work", "origin/main");
       change(files, `Work of #${number}`);
       land(`work-${number}`);
+      if (!alone) world.moveOn();
       const commit = merge(`work-${number}`, pr);
       git("update-ref", "-d", `refs/heads/work-${number}`);
       github.main.set(commit, check);
@@ -378,6 +405,14 @@ export async function undoWorld(options: WorldOptions & { answers?: unknown[] } 
         m.pass(5 * MINUTE);
       }
     },
+    /** Looks while there is no network. */
+    async lookOffline(times = 1) {
+      github.before = async () => {
+        throw new Error("dial tcp: no route to host");
+      };
+      await world.look(times);
+      github.before = async () => undefined;
+    },
     /** Looks until a look asks GitHub for nothing new and changes nothing. */
     settle: () => world.look(8),
     /** Another engine takes over from this one, which is gone. */
@@ -399,14 +434,39 @@ export async function undoWorld(options: WorldOptions & { answers?: unknown[] } 
             .filter((line) => line && !line.startsWith("refs/heads/istack/7/"))
             .map((line) => line.split(" ") as [string, string, string])
         : [],
+    /** Ticket #9's merge breaks main; answers it once its undo's PR is open, whose own checks still run. */
+    async withUndo(files: Record<string, string | null> = { "nine.txt": "9" }) {
+      const commit = world.merged(9, files);
+      github.onUndo = "running";
+      await world.look(4);
+      if (world.undo()?.state !== "OPEN") throw new Error("its undo isn't open");
+      return commit;
+    },
+    /** What the engine did that it never may: a push but to an undo's branch, or by force; a label. */
+    beyond: () => [
+      ...world.pushes().filter(([ref, old, now]) => {
+        const added = /^0+$/.test(old) || git("merge-base", old, now) === old;
+        return !/^refs\/heads\/istack\/undo-\d+$/.test(ref) || !added;
+      }),
+      ...github.calls.filter(
+        (args) =>
+          args.some((arg) => /^--(admin|auto|force)$/.test(arg)) ||
+          (args[0] === "pr" && args[1] === "edit") ||
+          (args[0] === "api" && args.includes("-X")),
+      ),
+    ],
     held: async () => (await m.setting()).held,
     board: async () => (await m.ask("GET", ROUTES.conductorBoard)).body as Board,
+    /** Throws when the engine did anything it never may. */
     async close() {
+      const beyond = JSON.stringify(world.beyond());
       await undos.stop();
       await m.close();
+      if (beyond !== "[]") throw new Error(`the engine did what it may not: ${beyond}`);
     },
   };
   await m.set("on");
+  world.moveOn(); // since #7's PR was made
   return world;
 }
 

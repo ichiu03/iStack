@@ -15,8 +15,10 @@ export const UNDO_TABLES = `CREATE TABLE IF NOT EXISTS main_watches (
     counted INTEGER NOT NULL,
     started_at TEXT NOT NULL,
     next_at TEXT NOT NULL,
+    seen_at TEXT NOT NULL,
     merge_commit TEXT,
     why TEXT,
+    stuck TEXT,
     broke TEXT,
     undo_head TEXT,
     undo_pr INTEGER,
@@ -30,8 +32,8 @@ export interface WatchRow extends TicketKey {
   /**
    * `watching`: the checks on its merge aren't known yet. `unsure`: they never will be. `fine`: they
    * passed. `broke`: they failed, and passed on the commit before, so it is to be undone. `red`: they
-   * failed, and nobody knows that it was this merge, or its undo is no longer the engine's to make.
-   * `undone`: its undo is merged, and its ticket hasn't gone back yet. `returned`: that is done too.
+   * failed, and nobody knows that it was this merge, or it was repaired with the merge still in.
+   * `undone`: the merge is out again, and its ticket hasn't gone back yet. `returned`: that is done too.
    */
   state: "watching" | "unsure" | "fine" | "broke" | "red" | "undone" | "returned";
   /** The default branch hasn't passed its checks since this merge failed them: nothing else merges. */
@@ -42,10 +44,14 @@ export interface WatchRow extends TicketKey {
   started_at: string;
   /** When to look at it again (ISO). */
   next_at: string;
+  /** When GitHub last answered a look at it (ISO); at first, when it was merged. */
+  seen_at: string;
   /** The commit GitHub made of the merge, once known. */
   merge_commit: string | null;
   /** What it waits for, in plain words. */
   why: string | null;
+  /** While `red`: why the default branch's newest commit can't pass by itself, and what ends that. */
+  stuck: string | null;
   /** The checks that failed, and what they printed, for its ticket's agent. */
   broke: string | null;
   /** The commit the engine made, or is about to push, as the head of its undo. */
@@ -86,8 +92,8 @@ export function undoStore(db: DatabaseSync): UndoStore {
   const key = "WHERE repo = :repo AND pr = :pr";
   const ticket = "WHERE repo = :repo AND number = :number";
   const add = db.prepare(
-    `INSERT OR IGNORE INTO main_watches (repo, pr, number, state, red, counted, started_at, next_at)
-      VALUES (:repo, :pr, :number, 'watching', 0, 1, :now, :now)`,
+    `INSERT OR IGNORE INTO main_watches (repo, pr, number, state, red, counted, started_at, next_at, seen_at)
+      VALUES (:repo, :pr, :number, 'watching', 0, 1, :now, :now, :now)`,
   );
   const one = db.prepare(`SELECT * FROM main_watches ${key}`);
   const all = db.prepare(
@@ -95,6 +101,7 @@ export function undoStore(db: DatabaseSync): UndoStore {
   );
   const put = db.prepare(
     `UPDATE main_watches SET state = :state, red = :red, counted = :counted, next_at = :next_at,
+      seen_at = :seen_at, stuck = :stuck,
       merge_commit = :merge_commit, why = :why, broke = :broke, undo_head = :undo_head,
       undo_pr = :undo_pr, claimed_at = :claimed_at ${key}`,
   );

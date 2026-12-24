@@ -5,11 +5,11 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { changedFiles, inGithub, isExactUndo } from "../../../ci/exact-undo.ts";
 import { toolEnv } from "./claude-worker.ts";
 import {
   freshMirror,
   git,
-  gitBytes,
   hardened,
   type IsolationPlaces,
   mirrorOf,
@@ -34,14 +34,19 @@ export interface Merged {
 }
 
 /**
- * An undo of a merge as one commit on the default branch's newest commit, `tip`: whether it is exact;
- * or why there is none: what the merge brought is `gone` from the branch already, or taking it out
- * `clashes` with what came since.
+ * An undo of a merge as one commit on the default branch's newest commit; or why there is none: what the
+ * merge brought is `gone` from the branch already, taking it out `clashes` with what came since, or that
+ * would push what looks like a `secret`, which `found` names.
  */
-export type Undo = { tip: string } & (
-  | { head: string; exact: boolean }
-  | { none: "gone" | "clashes" }
-);
+export type Undo =
+  { head: string } | { none: "gone" | "clashes" } | { none: "secret"; found: string };
+
+/** Git, or the disk under it, failed on this Mac: nothing GitHub said. */
+export class GitFailed extends Error {}
+
+/** How git says that it is GitHub, or the way there, that failed. */
+const REMOTE =
+  /unable to access|could not (?:resolve|read from remote)|connection|timed out|HTTP|remote:|remote end/i;
 
 /** The undo's branch: one name per merge, so that GitHub never has two of them. */
 export const undoBranch = (pr: number) => `istack/undo-${pr}`;
@@ -57,10 +62,15 @@ function onMirror<T>(
 ): Promise<T> {
   const tools = toolEnv(env);
   return serial(mirrorOf(isolation, repo), async () => {
-    const { mirror, branch } = await freshMirror(isolation, repo, tools);
-    const g: Run = async (...args) =>
-      (await git(["-C", mirror, ...SAFE, ...args], hardened(tools))).trim();
-    return work(g, mirror, branch);
+    try {
+      const { mirror, branch } = await freshMirror(isolation, repo, tools);
+      const g: Run = async (...args) =>
+        (await git(["-C", mirror, ...SAFE, ...args], hardened(tools))).trim();
+      return await work(g, mirror, branch);
+    } catch (error) {
+      const { message } = error as Error;
+      throw REMOTE.test(message) ? error : new GitFailed(message);
+    }
   });
 }
 
@@ -73,59 +83,20 @@ const holds = (asked: Promise<string>) =>
 const isAncestor = (g: Run, old: string, of: string) =>
   holds(g("merge-base", "--is-ancestor", old, of));
 
-const DIFF = [
-  ...["diff", "-U0", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color"],
-  ...["--full-index", "--binary"],
-];
+/** Git on a mirror, as `exact-undo.ts` runs it: its output whole. */
+const raw = (mirror: string, env: NodeJS.ProcessEnv) => (args: string[]) =>
+  git(["-C", mirror, ...SAFE, ...args], hardened(env));
 
 /**
- * What changes from one commit to another, as one text per run of changed lines with its file's name and
- * mode, and how often each is there. Where in the file it is doesn't count, since others may have added
- * lines above it; nor do blob ids, which name the whole file.
+ * What `use` makes of the files as they are on `tip` with the merge taken out, a tree; null when that
+ * clashes. Done in a throwaway repo that reads the mirror's objects and writes only its own.
  */
-async function changes(mirror: string, env: NodeJS.ProcessEnv, from: string, to: string) {
-  const bytes = await gitBytes(["-C", mirror, ...SAFE, ...DIFF, from, to], hardened(env));
-  const found = new Map<string, number>();
-  const add = (one: string) => found.set(one, (found.get(one) ?? 0) + 1);
-  // As latin1, which keeps every byte. A changed line starts with + or -, so none reads as a header.
-  for (const file of bytes.toString("latin1").split(/^(?=diff --git )/m)) {
-    if (!file) continue;
-    const [head = "", ...parts] = file.split(/^@@ .*\n/m);
-    const header = head.replace(/^index .*\n/m, "");
-    if (!parts.length) add(header);
-    for (const part of parts) add(`${header}${part}`);
-  }
-  return found;
-}
-
-/**
- * Whether `head` is an exact undo of the merge on top of `tip`: the files are as they were before that
- * merge, or every change it makes is one the merge made, backwards.
- */
-async function isExact(
-  g: Run,
+async function reverted<T>(
   mirror: string,
   env: NodeJS.ProcessEnv,
-  { commit, tip, head }: { commit: string; tip: string; head: string },
-): Promise<boolean> {
-  const tree = (of: string) => g("rev-parse", "--verify", `${of}^{tree}`);
-  if ((await tree(head)) === (await tree(`${commit}^1`))) return true;
-  const back = await changes(mirror, env, commit, `${commit}^1`);
-  const made = await changes(mirror, env, tip, head);
-  return [...made].every(([one, times]) => times <= (back.get(one) ?? 0));
-}
-
-/**
- * The files as they are on `tip` with the merge taken out, as a tree in the mirror's objects; null when
- * that clashes. Done in a throwaway repo that reads the mirror's objects and writes only its own.
- */
-async function revert(
-  mirror: string,
-  env: NodeJS.ProcessEnv,
-  { pr, commit }: Merged,
-  tip: string,
-  commitOn: (g: Run, tree: string) => Promise<string>,
-): Promise<string | null> {
+  { commit, tip }: { commit: string; tip: string },
+  use: (g: Run, tree: string, dir: string) => Promise<T>,
+): Promise<T | null> {
   const dir = await mkdtemp(join(tmpdir(), "istack-undo-"));
   try {
     const own = { ...hardened(env), ...SAVER };
@@ -139,15 +110,24 @@ async function revert(
       if (await g("ls-files", "--unmerged")) return null;
       throw error;
     }
-    const head = await commitOn(g, await g("write-tree"));
-    const ref = undoRef(pr);
-    await g("update-ref", ref, head);
-    const fetch = ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", dir, `+${ref}:${ref}`];
-    await git(["-C", mirror, ...SAFE, ...fetch], hardened(env));
-    return head;
+    return await use(g, await g("write-tree"), dir);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+}
+
+const tipOf = (g: Run, branch: string) =>
+  g("rev-parse", "--verify", `refs/heads/${branch}^{commit}`);
+
+/** Whether what the merge brought is out of the default branch's newest commit, however that came. */
+export function isOut(place: UndoPlace, { commit }: Merged): Promise<boolean> {
+  const env = toolEnv(place.env);
+  return onMirror(place, async (g, mirror, branch) => {
+    const tip = await tipOf(g, branch);
+    if (!(await isAncestor(g, commit, tip))) return true;
+    const now = await g("rev-parse", `${tip}^{tree}`);
+    return (await reverted(mirror, env, { commit, tip }, async (_, tree) => tree === now)) ?? false;
+  });
 }
 
 /**
@@ -158,38 +138,44 @@ export function makeUndo(place: UndoPlace, merged: Merged, onto?: string): Promi
   const env = toolEnv(place.env);
   return onMirror(place, async (g, mirror, branch) => {
     const { pr, commit } = merged;
-    const tip = await g("rev-parse", "--verify", `refs/heads/${branch}^{commit}`);
-    if (!(await isAncestor(g, commit, tip))) return { tip, none: "gone" };
+    const tip = await tipOf(g, branch);
+    if (!(await isAncestor(g, commit, tip))) return { none: "gone" };
     const said = `Undo pull request #${pr}\n\n${branch} stopped passing its checks with it. This reverts its merge, ${commit}.`;
-    const head = await revert(mirror, env, merged, tip, (own, tree) => {
+    const head = await reverted(mirror, env, { commit, tip }, async (own, tree, dir) => {
       const parents = [...(onto ? [onto] : []), tip].flatMap((one) => ["-p", one]);
-      return own("commit-tree", tree, ...parents, "-m", said);
+      const made = await own("commit-tree", tree, ...parents, "-m", said);
+      const ref = undoRef(pr);
+      await own("update-ref", ref, made);
+      const from = ["--quiet", "--no-tags", "--no-write-fetch-head", dir, `+${ref}:${ref}`];
+      await g("fetch", ...from);
+      return made;
     });
-    if (head === null) return { tip, none: "clashes" };
-    if ((await g("diff", "--name-only", "--no-ext-diff", tip, head)) === "")
-      return { tip, none: "gone" };
-    const secret = await scanObjects(mirror, `${tip}..${head}`, env);
-    if (secret) throw new Error(`its undo would push what looks like a secret: ${secret}`);
-    return { tip, head, exact: await isExact(g, mirror, env, { commit, tip, head }) };
+    if (head === null) return { none: "clashes" };
+    if (!(await changedFiles(raw(mirror, env), tip, head)).length) return { none: "gone" };
+    const found = await scanObjects(mirror, `${tip}..${head}`, env);
+    return found ? { none: "secret", found } : { head };
   });
 }
 
 /** What git says of an undo on GitHub now. */
 export interface UndoJudged {
-  tip: string;
   /** It starts from the default branch's newest commit, so merging it gives exactly its own files. */
   current: boolean;
+  /** By the rule in `ci/exact-undo.ts`. */
   exact: boolean;
+  /** It changes something in `.github/`. */
+  github: boolean;
 }
 
 /** Judges the commit `head`, which has to be on GitHub, as the undo of a merge. */
 export function judgeUndo(place: UndoPlace, merged: Merged, head: string): Promise<UndoJudged> {
   const env = toolEnv(place.env);
   return onMirror(place, async (g, mirror, branch) => {
-    const tip = await g("rev-parse", "--verify", `refs/heads/${branch}^{commit}`);
-    const current = await isAncestor(g, tip, head);
-    const of = { commit: merged.commit, tip, head };
-    return { tip, current, exact: current && (await isExact(g, mirror, env, of)) };
+    const tip = await tipOf(g, branch);
+    if (!(await isAncestor(g, tip, head))) return { current: false, exact: false, github: false };
+    const git = raw(mirror, env);
+    const exact = await isExactUndo(git, { merge: merged.commit, tip, head });
+    return { current: true, exact, github: inGithub(await changedFiles(git, tip, head)) };
   });
 }
 

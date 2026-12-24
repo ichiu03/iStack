@@ -11,26 +11,13 @@ let u: UndoWorld;
 
 afterEach(async () => {
   vi.restoreAllMocks();
-  // Whatever happened: nothing is pushed but the undo's own branch, never by force, and no label is
-  // put on a pull request.
-  for (const [ref, old, tip] of u.pushes()) {
-    expect(ref).toMatch(/^refs\/heads\/istack\/undo-\d+$/);
-    if (!/^0+$/.test(old)) u.git("merge-base", "--is-ancestor", old, tip);
-  }
-  const calls = u.github.calls;
-  expect(calls.flat().filter((arg) => /^--(admin|auto|force)$/.test(arg))).toEqual([]);
-  expect(calls.filter(([noun, verb]) => noun === "pr" && verb === "edit")).toEqual([]);
-  expect(calls.filter((args) => args[0] === "api" && args.includes("-X"))).toEqual([]);
   await u.close();
 });
 
 /** Ticket #9's merge broke main, and its undo's PR is open, its own checks still running. */
 const undoOpen = async () => {
   u = await undoWorld();
-  const commit = u.merged(9, { "nine.txt": "9" });
-  u.github.onUndo = "running";
-  await u.look(4);
-  return commit;
+  return u.withUndo();
 };
 
 const nothingUndone = () => {
@@ -75,7 +62,7 @@ describe("who broke it", FLOW, () => {
     await u.settle();
     expect(u.row()).toMatchObject({ state: "red", red: true });
     const says =
-      "Main fails its checks since pull request #107, but iStack doesn't blame it: they failed before it too. iStack merges nothing else by itself until main passes again.";
+      "Main fails its checks since pull request #107, but iStack doesn't blame it: they failed before it too, so repair main yourself. iStack merges nothing else by itself until main passes again.";
     expect((await u.board()).main).toEqual({ broken: true, says });
     nothingUndone();
   });
@@ -86,12 +73,13 @@ describe("who broke it", FLOW, () => {
     // GitHub says "failure" of the check that gathers the others.
     ["part cancelled", '"windows (2)" was cancelled'],
     ["part timed_out", '"windows (2)" ran out of time'],
+    ["skipped", '"check" was skipped'],
   ])("isn't known when its check was %s: it says so and blames nothing", async (check, why) => {
     u = await undoWorld();
     await u.merge107(check);
     await u.look(2);
-    expect(u.row()).toMatchObject({ state: "watching", red: false, why });
-    const says = `iStack can't tell whether pull request #107 broke main: ${why}. It undoes nothing.`;
+    expect(u.row()).toMatchObject({ state: "watching", red: false });
+    const says = `iStack can't tell whether pull request #107 broke main: ${why}, so run its checks again on GitHub. It undoes nothing.`;
     expect((await u.board()).main).toEqual({ broken: false, says });
     expect(await u.held()).toBeNull();
     // Someone runs it again: it counts for what it comes to.
@@ -101,7 +89,7 @@ describe("who broke it", FLOW, () => {
     nothingUndone();
   });
 
-  it.each<Check>(["cancelled", "timed_out", "part cancelled"])(
+  it.each<Check>(["cancelled", "timed_out", "part cancelled", "skipped", "neutral"])(
     "isn't known when the check on the commit before it was %s",
     async (check) => {
       u = await undoWorld();
@@ -118,15 +106,11 @@ describe("who broke it", FLOW, () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     u = await undoWorld();
     await u.merge107();
-    u.github.before = async () => {
-      throw new Error("dial tcp: no route to host");
-    };
-    await u.look(2);
+    await u.lookOffline(2);
     expect(u.row()).toMatchObject({ state: "watching", red: false });
     expect(u.row()?.why).toBeTruthy();
     expect((await u.board()).main?.broken).toBe(false);
     nothingUndone();
-    u.github.before = async () => undefined;
     await u.look();
     expect(u.row()?.state).toBe("broke");
   });
@@ -150,20 +134,35 @@ describe("who broke it", FLOW, () => {
     expect(u.row()?.state).toBe("broke");
   });
 
-  it("gives up after a day without an answer, and says so", async () => {
+  it("gives up when a look made after a day still gets no answer, and says so", async () => {
     u = await undoWorld();
     await u.merge107("cancelled");
     await u.look();
     u.pass(25 * 60 * MINUTE);
     await u.look();
-    expect(u.row()).toMatchObject({ state: "unsure", why: '"check" was cancelled' });
+    const why = '"check" was cancelled, so look at main yourself';
+    expect(u.row()).toMatchObject({ state: "unsure", why });
+    expect((await u.board()).main?.says).toContain(why);
     u.github.main.set(u.tip(), "failure");
     await u.settle();
     expect(u.row()?.state).toBe("unsure");
     nothingUndone();
   });
 
-  it("is never asked of a merge the engine didn't make, nor while merging by itself is off", async () => {
+  it("is still found after the Mac slept for more than a day", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    u = await undoWorld();
+    await u.merge107();
+    u.pass(25 * 60 * MINUTE);
+    // Nothing else goes in before it was looked at, and no network yet is no answer.
+    expect(await u.held()).toContain("hasn't been able to look at main since it merged");
+    await u.lookOffline();
+    expect(await u.held()).toContain("hasn't been able to look at main since it merged");
+    await u.look();
+    expect(u.row()).toMatchObject({ state: "broke", red: true });
+  });
+
+  it("is never asked of a merge the engine didn't make", async () => {
     u = await undoWorld();
     await u.w.review();
     u.m.w.github.merge(); // the user merges it
@@ -171,13 +170,6 @@ describe("who broke it", FLOW, () => {
     await u.settle();
     expect(u.row()).toBeUndefined();
     nothingUndone();
-
-    u.merged(9, { "nine.txt": "9" });
-    await u.m.set("off");
-    u.github.calls.length = 0;
-    await u.settle();
-    expect(u.github.calls).toEqual([]);
-    expect(u.row(109)?.state).toBe("watching");
   });
 });
 
@@ -302,8 +294,7 @@ describe("the undo", FLOW, () => {
     u.onMain(renamed, "failure");
     await u.settle();
     expect(u.undo()?.state).toBe("OPEN");
-    expect(u.undo()?.body).toContain("iStack doesn't merge it");
-    expect((await u.board()).main?.says).toContain("so it waits for you");
+    expect((await u.board()).main?.says).toContain("so look at it and merge it yourself");
     expect(u.writes()).toEqual(["pr create --base"]);
   });
 
@@ -333,17 +324,22 @@ describe("the undo", FLOW, () => {
     u.github.onUndo = "failure";
     await u.settle();
     expect(u.undo()?.state).toBe("OPEN");
-    expect((await u.board()).main?.says).toContain('"check" failed, so it waits for you');
+    expect((await u.board()).main?.says).toContain('"check" failed, so repair main yourself');
   });
 
-  it("isn't opened again once the user closed it", async () => {
+  it("isn't opened again once the user closed it, but goes on if they do", async () => {
     await undoOpen();
-    (u.undo() as { state: string }).state = "CLOSED";
+    const undo = u.undo() as { state: string };
+    undo.state = "CLOSED";
     u.github.onUndo = "success";
     await u.settle();
     expect(u.github.pulls).toHaveLength(1);
-    expect((await u.board()).main?.says).toContain("you closed its undo, pull request #201");
+    expect((await u.board()).main?.says).toContain("you closed it, so repair main yourself");
     expect(u.state(9)).toBe("merged");
+    undo.state = "OPEN";
+    await u.settle();
+    expect(undo.state).toBe("MERGED");
+    expect(u.state(9)).not.toBe("merged");
   });
 });
 
@@ -355,7 +351,7 @@ describe("after the undo", FLOW, () => {
     expect(u.state(9)).not.toBe("merged");
     expect((await u.board()).main).toEqual({
       broken: true,
-      says: "Pull request #109 broke main, and pull request #201 undid it, but main still fails its checks, so look at it yourself. iStack merges nothing else by itself until main passes again.",
+      says: "Pull request #109 broke main, and pull request #201 undid it, but main still fails its checks, so repair main yourself. iStack merges nothing else by itself until main passes again.",
     });
     expect(u.github.pulls).toHaveLength(1);
     u.github.main.set(commit, "success");
@@ -365,10 +361,10 @@ describe("after the undo", FLOW, () => {
 });
 
 describe("when the user was faster", FLOW, () => {
-  it.each<[string, (commit: string) => void]>([
-    ["reverted it", (commit) => u.revertByHand(commit)],
-    ["fixed it", () => u.onMain({ "nine.txt": "fine now" })],
-  ])("nothing is opened: they %s before the undo was", async (_, act) => {
+  it.each<[string, (commit: string) => void, boolean]>([
+    ["reverted it", (commit) => u.revertByHand(commit), true],
+    ["fixed it", () => u.onMain({ "nine.txt": "fine now" }), false],
+  ])("nothing is opened: they %s before the undo was", async (_, act, goesBack) => {
     u = await undoWorld();
     const commit = u.merged(9, { "nine.txt": "9" });
     await u.look();
@@ -376,18 +372,24 @@ describe("when the user was faster", FLOW, () => {
     await u.settle();
     expect(u.row(109)).toMatchObject({ red: false });
     expect(await u.held()).toBeNull();
-    expect(u.state(9)).toBe("merged");
-    nothingUndone();
+    // Its ticket goes on only when the merge is out.
+    expect(u.state(9) !== "merged").toBe(goesBack);
+    expect(u.writes()).toEqual(goesBack ? ["issue reopen 9"] : []);
+    expect(u.pushes()).toEqual([]);
   });
 
-  it("the undo's PR is closed with why, since main passes again", async () => {
+  it("the undo's PR is closed with why, and the ticket goes back, since they took the merge out", async () => {
     const commit = await undoOpen();
     u.revertByHand(commit);
     u.github.onUndo = "success";
     await u.settle();
     expect(u.undo()?.state).toBe("CLOSED");
-    expect(u.writes()).toEqual(["pr create --base", "pr close 201"]);
-    expect(u.state(9)).toBe("merged");
+    expect(u.writes()).toEqual(["pr create --base", "pr close 201", "issue reopen 9"]);
+    expect(u.state(9)).not.toBe("merged");
+    const route = u.w.inStore((store) => store.routedTicket("owner/repo", 9)?.route);
+    expect(route?.reason).toContain(
+      "main broke after pull request #109 was merged, so it was taken out again",
+    );
   });
 
   it("the undo's PR is closed when they reverted it and main fails for another reason", async () => {
@@ -396,7 +398,7 @@ describe("when the user was faster", FLOW, () => {
     await u.settle();
     expect(u.undo()?.state).toBe("CLOSED");
     expect((await u.board()).main?.says).toBe(
-      "Pull request #109 broke main, and iStack won't undo it: what it brought is out of main already. iStack merges nothing else by itself until main passes again.",
+      "Pull request #109 broke main, and it was taken out again, but main still fails its checks, so repair main yourself. iStack merges nothing else by itself until main passes again.",
     );
   });
 

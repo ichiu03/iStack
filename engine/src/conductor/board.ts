@@ -30,7 +30,6 @@ import type { AgentWork } from "./name-rows.ts";
 import { reviewWords } from "./review-words.ts";
 import type { RoutingInput } from "./route.ts";
 import type { TicketStore } from "./store.ts";
-import { mainView } from "./undo-words.ts";
 import { reviewsState, reviewView } from "./verdict.ts";
 
 /** A running or in-review ticket's last run, with its review; null for one with no attempt. */
@@ -230,7 +229,6 @@ export async function readBoard(
     shipped: merged.length,
     choices: agentChoices(input).map((one) => ({ ...one, name: modelName(one.id) })),
     reviews: { ...reviews, why: paused ? reviewWords(paused) : reviews.why },
-    ...mainView(store, repo, now),
     ...(left.length && { left_conversations: left }),
   };
 }

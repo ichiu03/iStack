@@ -1,9 +1,10 @@
 // Whether an undo is exact, with real git: it takes out one merge and nothing else, judged from the
 // engine's own mirror. GitHub is a local bare repo here.
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { undoneMerge } from "../../ci/exact-undo.ts";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { type UndoWorld, undoWorld } from "../../test-support/undo-world.ts";
-import { judgeUndo, makeUndo, pushUndo } from "../src/conductor/undo-git.ts";
+import { isOut, judgeUndo, makeUndo, pushUndo } from "../src/conductor/undo-git.ts";
 
 let u: UndoWorld;
 beforeEach(async () => {
@@ -21,9 +22,11 @@ async function undo(commit: string) {
   const made = await makeUndo(place(), merged);
   if ("none" in made) return made;
   await pushUndo(place(), 109, made.head);
-  const judged = await judgeUndo(place(), merged, made.head);
-  expect(judged.exact).toBe(made.exact);
-  return { ...made, files: u.files(made.head) };
+  const { exact } = await judgeUndo(place(), merged, made.head);
+  // The guard finds the merge by itself, from the undo alone, or none.
+  const git = (args: string[]) => u.git(...args);
+  expect(await undoneMerge(git, "refs/heads/main", made.head)).toBe(exact ? commit : null);
+  return { ...made, exact, files: u.files(made.head) };
 }
 const LINES = Array.from({ length: 30 }, (_, i) => `line ${i}\n`);
 const text = (change: Record<number, string> = {}) =>
@@ -31,25 +34,41 @@ const text = (change: Record<number, string> = {}) =>
 
 it("is exact when its files are as they were before the merge", async () => {
   u.onMain({ "a.txt": text(), "old.txt": "old\n" });
-  const before = u.files();
   const commit = u.merged(9, {
     "a.txt": text({ 3: "broken\n" }),
     "new.txt": "x\n",
     "old.txt": null,
   });
-  expect(await undo(commit)).toMatchObject({ exact: true, files: before });
+  expect(await undo(commit)).toMatchObject({ exact: true, files: u.files(`${commit}^1`) });
 });
 
-it("is exact when others merged since, and it changes only what that merge changed", async () => {
+it("is exact when others changed other files since, and keeps those", async () => {
   u.onMain({ "a.txt": text() });
   const commit = u.merged(9, { "a.txt": text({ 20: "broken\n" }), "new.txt": "x\n" });
-  // Above the merge's own lines, so those have moved, and in another file.
-  u.onMain({ "a.txt": `top\n${text({ 20: "broken\n" })}`, "b.txt": "theirs\n" });
+  u.onMain({ "b.txt": "theirs\n" });
   const made = await undo(commit);
   expect(made).toMatchObject({ exact: true });
   const { files } = made as { files: Record<string, string> };
-  expect(files).toMatchObject({ "a.txt": `top\n${text()}`.trim(), "b.txt": "theirs" });
+  expect(files).toMatchObject({ "a.txt": text().trim(), "b.txt": "theirs" });
   expect(files).not.toHaveProperty("new.txt");
+});
+
+it("isn't exact when anyone changed one of its files since, wherever in it", async () => {
+  u.onMain({ "a.txt": text() });
+  const commit = u.merged(9, { "a.txt": text({ 20: "broken\n" }) });
+  u.onMain({ "a.txt": `top\n${text({ 20: "broken\n" })}` });
+  // git takes out just the merge's own lines, but nobody asked for the file as it is then.
+  expect(await undo(commit)).toMatchObject({ exact: false });
+});
+
+it("isn't exact when git takes the merge's lines out of another block like it", async () => {
+  const block = (last: string) => ["a", "b", "c", last, "d", "e", "f"].join("\n");
+  const blocks = (...lasts: string[]) => `${lasts.map(block).join("\n")}\n`;
+  u.onMain({ "a.txt": blocks("on") });
+  const commit = u.merged(9, { "a.txt": blocks("off") });
+  // Someone repairs that block, and adds one like it that is meant to be off.
+  u.onMain({ "a.txt": `${blocks("off")}${"x\n".repeat(20)}${blocks("on")}` });
+  expect(await undo(commit)).toMatchObject({ exact: false });
 });
 
 it("isn't exact when it reaches a file the merge never touched", async () => {
@@ -66,8 +85,17 @@ it("there is none when what others changed since clashes, or when it is out alre
   const commit = u.merged(9, { "a.txt": text({ 20: "broken\n" }) });
   u.onMain({ "a.txt": text({ 20: "theirs\n" }) });
   expect(await undo(commit)).toMatchObject({ none: "clashes" });
+  expect(await isOut(place(), { pr: 109, commit })).toBe(false);
   u.onMain({ "a.txt": text() });
   expect(await undo(commit)).toMatchObject({ none: "gone" });
+  expect(await isOut(place(), { pr: 109, commit })).toBe(true);
+});
+
+it("a merge whose lines are still there isn't out, whatever was changed beside them", async () => {
+  u.onMain({ "a.txt": text() });
+  const commit = u.merged(9, { "a.txt": text({ 20: "broken\n" }), "b.txt": "b\n" });
+  u.onMain({ "a.txt": text() }); // half of it was taken out
+  expect(await isOut(place(), { pr: 109, commit })).toBe(false);
 });
 
 it("goes by the commit's own files, whatever its message or branch says", async () => {
@@ -96,8 +124,10 @@ it("is made again on top of itself when the default branch moves on, never by fo
   expect((await judgeUndo(place(), merged, first.head)).current).toBe(false);
   const second = await makeUndo(place(), merged, first.head);
   if ("none" in second) throw new Error(second.none);
-  expect(second).toMatchObject({ tip, exact: true });
   expect(await pushUndo(place(), 109, second.head)).toBe("pushed");
-  expect(u.git("merge-base", "--is-ancestor", first.head, second.head)).toBe("");
-  expect((await judgeUndo(place(), merged, second.head)).current).toBe(true);
+  for (const old of [first.head, tip])
+    expect(u.git("merge-base", "--is-ancestor", old, second.head)).toBe("");
+  expect(await judgeUndo(place(), merged, second.head)).toMatchObject({
+    ...{ current: true, exact: true },
+  });
 });

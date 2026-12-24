@@ -914,7 +914,7 @@ export async function makeCatchUp(
   // GitHub first, so the rest is as it is now, not as it was before a wait.
   const now = deps.now();
   const board = await readBoard(store, repo, input, registryFile, now);
-  const auto = await autoMergeSetting(store, repo, deps);
+  const auto = await autoMergeSetting(store, repo, deps, now);
   const limits = await startLimits(deps).catch(() => null);
   const costs = await readCostKinds(registryFile).catch(() => ({}));
   const words = await readWords(store, ours());

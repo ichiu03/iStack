@@ -1,5 +1,5 @@
-// When something iStack merged breaks main, the window says so in plain words, in every look, while
-// merging by itself is on: which pull request, its undo, and that nothing else is merged.
+// When something iStack merged breaks main, the window says so in plain words, in every look:
+// which pull request, its undo and the one thing to do. While merging by itself is off it promises nothing.
 import { LABEL } from "../engine/src/conductor/undo-words.ts";
 import { issue } from "../test-support/github-fake.ts";
 import { seedInReview } from "../test-support/review-seed.ts";
@@ -9,6 +9,9 @@ import { BODY, expect, IDS, LOOKS, REPO, type Setup, test } from "./window.ts";
 
 const SAYS =
   "Pull request #133 broke main: add the tests-approved label to pull request #140 to undo it. iStack merges nothing else by itself until main passes again.";
+
+const OFF =
+  "Pull request #133 broke main. Merging by itself is off, so merge its undo, pull request #140, yourself.";
 
 /** A merge that broke main, its undo open, and not due another look while the test runs. */
 const seed: Setup["seed"] = (store, dir) => {
@@ -31,7 +34,7 @@ for (const look of LOOKS) {
     const s = await open({ look, issues: [{ ...issue(21, DOCS_TICKET), body: BODY }], seed });
     await s.page.emulateMedia({ reducedMotion: "reduce" });
     await expect(s.card(21)).toBeVisible();
-    await expect(s.by(IDS.notice)).toHaveCount(0); // it merges nothing by itself: nothing to say
+    await expect(s.by(IDS.notice)).toContainText(OFF);
     await s.by(IDS.openSettings).click();
     await s.option(IDS.toggle, "auto_merge").click();
     await s.page.keyboard.press("Escape");
