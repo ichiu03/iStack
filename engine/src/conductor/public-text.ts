@@ -1,6 +1,7 @@
 // A PR's title and body as they may be public: no home folder, the run's files named as in the repo,
 // and no markdown link to something on this machine. Code is quoted as it is, but for those paths.
-import { inRepo, noHome } from "./handed-in.ts";
+import { inRepo } from "./handed-in.ts";
+import { noHome } from "./review-words.ts";
 
 /** What a link goes to when only this machine has it: a file, by its path or URL, or a local server. */
 const LOCAL = String.raw`(?:file:|~\/|\/(?:Users|home|root|private|var|tmp)\/|https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])[:/])`;
