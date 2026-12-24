@@ -195,6 +195,8 @@ const FLAGS = [
   "--add-dir",
   expect.stringMatching(/\/runs\/owner\/repo\/issue-7-1\.out$/),
   expect.stringMatching(/\/runs\/owner\/repo\/issue-7-1\.playbooks$/),
+  "--plugin-dir",
+  expect.stringMatching(/\/runs\/owner\/repo\/issue-7-1\.playbooks$/),
   "--model",
   "claude-opus-5-5",
   "--effort",
@@ -286,10 +288,16 @@ describe(`POST ${ROUTES.conductorDispatch}`, RUNS, () => {
     const onMac = process.platform === "darwin"; // where the engine opens the app for it (proof-desk.ts)
     const desk = onMac ? [join(file("runs"), "owner", "repo", "issue-7-1.desk", "answers")] : [];
     const sandbox = sandboxFor(CLONE(), tmp, engine, readOnly, desk);
-    expect(settings).toEqual(JSON.parse(workerSettings(sandbox)));
+    expect(settings).toEqual(
+      JSON.parse(workerSettings(sandbox, { model: "claude-opus-5-5", effort: "low" })),
+    );
     // The engine's Claude Code session variables and API key stay out; the plan's login stays in,
     // with the run's own temp folder for Claude Code.
-    expect(call?.claudeEnv.sort()).toEqual(["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_TMPDIR"]);
+    expect(call?.claudeEnv.sort()).toEqual([
+      "CLAUDE_CODE_OAUTH_TOKEN",
+      "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS",
+      "CLAUDE_CODE_TMPDIR",
+    ]);
     // Nothing else of the engine's: only the variables a worker is allowed and the run's own.
     const run = Object.keys(runEnv({}, "/t", "/c", "s"));
     const shell = ["PWD", "OLDPWD", "SHLVL", "_", "__CF_USER_TEXT_ENCODING"];
@@ -845,6 +853,7 @@ describe("the worker's sandbox", () => {
         blockWritesOutsideWorkingDirectories: true,
         disableBypassPermissionsMode: "disable",
       },
+      disableAllHooks: true, // a plugin's would run outside the sandbox
       disableAutoMode: "disable",
       attribution: { commit: "", pr: "" },
     });
@@ -888,6 +897,7 @@ describe("the worker's sandbox", () => {
     expect(runEnv(from, "/t", "/w/c", "0123456789ab")).toEqual({
       ...base,
       CLAUDE_CODE_TMPDIR: "/tmp/ist-01234567",
+      CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "0",
       PATH: `/t/bin:${base.PATH}`,
       pnpm_config_workspace_dir: "/w/c",
       TMPDIR: "/t/tmp",
