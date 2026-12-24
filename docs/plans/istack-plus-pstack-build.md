@@ -585,3 +585,5 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
   done, and are being joined and attacked again. The files that decide what a merge waits for now count as high risk.
 - 2026-12-24: Four new tests that would have passed without their change now first see what they say goes away (two in
   `app/test/planted.test.ts`, one each in `report-taste` and `alfred-checklist`).
+- 2026-12-24: The combined branch's unit tests failed once in CI: a planted-check test counted a temp folder another test file
+  made at that moment. It now looks in a folder of its own, and still fails when iStack leaves one behind.
