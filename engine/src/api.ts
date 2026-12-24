@@ -1136,6 +1136,52 @@ export interface CallAnswer {
   answer: string;
 }
 
+/** Where a draft made of what an agent reported stands (engine/src/problems/rows.ts). */
+export type AgentDraftState =
+  "waiting" | "writing" | "ready" | "raw" | "filing" | "filed" | "known";
+
+/** A draft Alfred made of what an agent reported, or the agent's own words until he has. */
+export interface AgentDraft {
+  id: string;
+  /** The ticket whose agent reported it. */
+  from: { number: number; title: string };
+  /** The ticket it would change, the same one; null for a new ticket. */
+  changes: number | null;
+  /**
+   * `raw`: Alfred wrote none, so the agent's words are all there is. `filed` stays a few minutes, to say
+   * what came of the user's yes. `known`: an open ticket covers it, by Alfred's judgement (`note` says
+   * which), so there is no draft; it stays until the user has seen that.
+   */
+  state: AgentDraftState;
+  title: string;
+  /** The ticket's whole text as it would read; null until there is a draft. */
+  body: string | null;
+  /** What Alfred changed and why, or why it is worth a ticket. */
+  what: string | null;
+  /** What the engine itself reads off the draft: its labels, what it waits for, what can't be undone, ... */
+  facts: string[];
+  /** The agent's own words, and those of other runs that reported the same. */
+  said: string;
+  also: { number: number; said: string }[];
+  /** What it waits for, or what went wrong, in a sentence. */
+  note: string | null;
+  /** Stands for exactly this draft: a yes names it. Null when there is nothing to say yes to. */
+  version: string | null;
+  /** When it was reported (ISO). */
+  at: string;
+}
+
+export interface AgentDrafts {
+  /** The oldest first, but what is wrong with a ticket before the rest. */
+  drafts: AgentDraft[];
+}
+
+/** POST draftFile. */
+export interface AgentDraftPick {
+  id: string;
+  version: string;
+}
+
 /**
  * The engine's routes. Answers are JSON; a write needs `content-type: application/json` and
  * answers 400 for a value it won't store, leaving the file unchanged.
@@ -1236,6 +1282,13 @@ export interface CallAnswer {
  *   - POST callAnswer CallAnswer: keeps an answer typed to one of their open questions, for the call to
  *     read, and answers CallsView. Never a yes to file a ticket. 404 when nothing is open in that folder
  *     any more, 409 when it can't be written there
+ * - Drafts Alfred makes by himself of what agents reported (engine/src/problems). Each write answers
+ *   AgentDrafts, 404 for no such draft, 409 once it has moved on or changed since `version`:
+ *   - GET drafts: AgentDrafts
+ *   - POST draftFile AgentDraftPick: the user's yes. A new ticket is filed and waits for its own yes to
+ *     start; a changed one gets its new text, which this yes approves, and starts. Twice files once
+ *   - POST draftDrop {id}: never comes back. POST draftRetry {id}: Alfred tries a `raw` one again.
+ *     POST draftSeen {id}: the user has seen a `known` one
  * Every write answers 400 for a body that isn't a JSON object.
  */
 export const ROUTES = {
@@ -1276,6 +1329,11 @@ export const ROUTES = {
   alfredCancel: "/alfred/cancel",
   calls: "/calls",
   callAnswer: "/calls/answer",
+  drafts: "/drafts",
+  draftFile: "/drafts/file",
+  draftDrop: "/drafts/drop",
+  draftRetry: "/drafts/retry",
+  draftSeen: "/drafts/seen",
 } as const;
 
 /** The engine's port: ISTACK_ENGINE_PORT if set, else DEFAULT_PORT. */

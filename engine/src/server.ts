@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { type Alfred, IDLE } from "./alfred/alfred.ts";
 import { wordsOf } from "./alfred/words.ts";
 import {
+  type AgentDrafts,
   type AgentSwitches,
   type AlfredState,
   type Board,
@@ -51,6 +52,7 @@ import { errorWords, inWords } from "./gh-words.ts";
 import { readLedger } from "./ledger/ledger.ts";
 import { buildReport, results } from "./ledger/report.ts";
 import { cleanNames, faultOf } from "./names.ts";
+import type { Problems } from "./problems/problems.ts";
 import { readRegistry } from "./registry.ts";
 import { viewPr } from "./review/gather.ts";
 import {
@@ -89,6 +91,8 @@ export interface EngineOptions {
   dispatch?: Workers;
   /** Alfred; without him, his writes answer 503. */
   alfred?: Alfred;
+  /** The drafts of what agents reported; without them there are none, and their writes answer 503. */
+  problems?: Problems;
   /** What opens a PR's version to try; without it, that answers 503. */
   tries?: Tries;
 }
@@ -545,8 +549,8 @@ function alfredOf({ alfred }: EngineOptions): Alfred {
   return alfred;
 }
 
-/** Answers where Alfred's request stands, or in plain words why not: never with a path. */
-async function alfredAnswer(res: ServerResponse, work: () => Promise<AlfredState>) {
+/** Answers what Alfred has, or in plain words why not: never with a path. */
+async function alfredAnswer(res: ServerResponse, work: () => Promise<AlfredState | AgentDrafts>) {
   try {
     send(res, 200, await work());
   } catch (error) {
@@ -559,6 +563,23 @@ type AlfredWrite = (
   body: Record<string, unknown>,
   options: EngineOptions,
 ) => Promise<AlfredState>;
+
+/** A POST about a draft of what an agent reported: answers them all as they then are. */
+const draftWrite =
+  (
+    write: (
+      problems: Problems,
+      body: Record<string, unknown>,
+    ) => AgentDrafts | Promise<AgentDrafts>,
+  ): Handler =>
+  async (req, res, { problems }) => {
+    const body = await readJson(req, res);
+    if (!body) return;
+    await alfredAnswer(res, async () => {
+      if (!problems) throw new Refusal(503, "this engine doesn't draft what agents report");
+      return write(problems, body);
+    });
+  };
 
 /** A POST about Alfred's request: answers where it stands at once. */
 function alfredWrite(write: AlfredWrite): Handler {
@@ -632,6 +653,12 @@ const HANDLERS: Record<string, Handler> = {
   [`POST ${ROUTES.conductorStop}`]: postStop,
   [`GET ${ROUTES.conductorRuns}`]: getRuns,
   [`POST ${ROUTES.evidence}`]: postEvidence,
+  [`GET ${ROUTES.drafts}`]: async (_req, res, { problems }) =>
+    alfredAnswer(res, async () => problems?.look() ?? { drafts: [] }),
+  [`POST ${ROUTES.draftFile}`]: draftWrite((problems, body) => problems.file(body)),
+  [`POST ${ROUTES.draftDrop}`]: draftWrite((problems, body) => problems.drop(body)),
+  [`POST ${ROUTES.draftRetry}`]: draftWrite((problems, body) => problems.retry(body)),
+  [`POST ${ROUTES.draftSeen}`]: draftWrite((problems, body) => problems.seen(body)),
   [`POST ${ROUTES.tryStart}`]: postTryStart,
   [`POST ${ROUTES.tryStop}`]: postTryStop,
   [`GET ${ROUTES.alfred}`]: async (_req, res, { alfred }) =>
