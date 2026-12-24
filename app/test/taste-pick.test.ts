@@ -42,15 +42,11 @@ beforeEach(async () => {
 });
 afterEach(closeCore);
 
-test("goes to the engine once, for the ticket on show", async () => {
+test("goes to the engine once, for the ticket on show, unless it stands or isn't there", async () => {
+  await shown.press({ do: "pickTaste", option: "1/0/0" }, { do: "pickTaste", option: "3/0/1" });
   await shown.press({ do: "pickTaste", option: "1/0/2" }, { do: "pickTaste", option: "1/0/2" });
   expect(given).toEqual([[7, { attempt: 1, place: 0, choice: 2 }]]);
   expect(shown.view().panel).toBeNull();
-});
-
-test("is nothing for the answer that stands, or one that isn't there", async () => {
-  await shown.press({ do: "pickTaste", option: "1/0/0" }, { do: "pickTaste", option: "3/0/1" });
-  expect(given).toEqual([]);
 });
 
 test("says why when the engine refuses it", async () => {

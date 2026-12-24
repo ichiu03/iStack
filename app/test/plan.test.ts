@@ -32,6 +32,7 @@ const start: StartView = { state: "undo", at: "2026-12-24T12:00:06Z", why: null 
 const agent = (working: boolean) => ({ builder: { name: "Molly", working } });
 
 it("takes as long a change as the engine does", () => {
+  expect(MOST_PLAN_TEXT).toBeGreaterThan(0);
   expect(MOST_PLAN_TEXT).toBe(MOST_PLAN_CHANGE);
 });
 
