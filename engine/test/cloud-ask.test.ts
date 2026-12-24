@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { KEY } from "../../test-support/cant-do-world.ts";
 import { deafFile, logFile, offFile, unlistedFile } from "../../test-support/cloud-github.ts";
 import { type CloudWorld, cloudWorld, ghFails, isAsk } from "../../test-support/cloud-world.ts";
+import { issue } from "../../test-support/github-fake.ts";
+import { DOCS_TICKET } from "../../test-support/worker-fake.ts";
 import { lastTry } from "../src/conductor/last-try.ts";
 
 const SLOW = 60_000;
@@ -410,6 +412,24 @@ describe("what isn't ready on GitHub", () => {
       expect(world.attempts()).toMatchObject([{ outcome: "pr" }]);
       expect(world.place()).toBeUndefined();
       expect(world.read((store) => store.cloudRefusal(KEY.repo, KEY.number))).toBe(why);
+    },
+    SLOW,
+  );
+
+  it.each(cases)(
+    "has a high-risk ticket planned on the Mac, and built only after the okay: %s",
+    async (_name, _why, make) => {
+      world = await cloudWorld({ plan: ["plans", "pr"] });
+      make();
+      const high = DOCS_TICKET.map((one) => (one.startsWith("risk:") ? "risk:high" : one));
+      world.github.issue = issue(KEY.number, high);
+      await world.sync();
+      await world.approve();
+      await world.go(3);
+      expect(world.attempts()).toMatchObject([{ attempt: 1, outcome: "planned" }]);
+      const [ticket] = (await world.board()).tickets;
+      expect(ticket).toMatchObject({ state: "awaiting_approval", plan: { step: "waits" } });
+      expect(world.place()).toBeUndefined();
     },
     SLOW,
   );

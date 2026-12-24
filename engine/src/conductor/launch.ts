@@ -70,7 +70,11 @@ async function changedPr(store: TicketStore, gh: Gh, key: TicketKey): Promise<Fi
   return "review" in change ? fixedPr(store, gh, key, change) : viewPr(gh, key.repo, change.pr);
 }
 
-/** The PR a fix would run on, as GitHub has it now. */
+/**
+ * The PR a fix would run on, as GitHub has it now. What it changes is read for every fix, one the user just
+ * said yes to as well: that is what notes a high risk, which needs a plan first, and the start waits while
+ * GitHub can't say.
+ */
 async function fixedPr(
   store: TicketStore,
   gh: Gh,
@@ -79,8 +83,8 @@ async function fixedPr(
 ): Promise<FixedPr> {
   const view = await viewPr(gh, key.repo, pr);
   const ciPassed = review.adapter === "ci" && (await readCi(gh, key.repo, head)).state === "green";
-  const waits = isAgain(store, key) && view.state === "OPEN" && !ciPassed;
-  return { ...view, ciPassed, waits: waits ? await prWaits(store, gh, key, pr) : null };
+  const waits = view.state === "OPEN" && !ciPassed ? await prWaits(store, gh, key, pr) : null;
+  return { ...view, ciPassed, waits: isAgain(store, key) ? waits : null };
 }
 
 /**

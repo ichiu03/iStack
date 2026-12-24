@@ -583,6 +583,8 @@ export interface PlanView {
   changed?: true;
   /** Its run committed changes all the same, which iStack threw away; else left out. */
   thrown_away?: true;
+  /** Its run was stopped before it ended, so there may be more to it: why, in a sentence; else left out. */
+  cut_short?: string;
   /** The name of the agent whose plan it is; left out when it had none. */
   by?: string;
   /** Why it counts as high risk though its label says otherwise; else left out. */
