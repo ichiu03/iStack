@@ -65,7 +65,7 @@ function withoutFences(all: string[]): string[] {
 }
 
 /** The body as lines, without HTML comments or fenced code blocks. */
-const lines = (body: string) =>
+export const lines = (body: string): string[] =>
   withoutFences(withoutComments(body).replace(/\r\n?/g, "\n").split("\n"));
 
 /** The lines under `heading` (`### Goal`), up to the next heading at its level or above; null if none. */

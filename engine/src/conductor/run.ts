@@ -8,13 +8,14 @@ import { chmod, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promises";
 import { rowOf } from "../alfred/correction-rows.ts";
-import type { Attempt, RoutedTicket, RunOutcome, Ticket, TicketKey } from "../api.ts";
+import type { Attempt, PlanWords, RoutedTicket, RunOutcome, Ticket, TicketKey } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
 import { type AttemptRow, appendRow, SCHEMA_VERSION } from "../ledger/ledger.ts";
 import type { PriceTable } from "../ledger/prices.ts";
 import { type RunLimits, readRunLimits } from "../registry.ts";
 import { readCloud, readCloudKey } from "../settings.ts";
 import { afterLastLook, nextTry } from "./again.ts";
+import { agentLine, planWords } from "./agent-words.ts";
 import { claudeCode, command } from "./claude-adapter.ts";
 import { cloudBeside, forgetOthers } from "./cloud-kept.ts";
 import { endStray } from "./cloud-strays.ts";
@@ -26,15 +27,20 @@ import { type Draft, handedText, MOST_DRAFTS, problemText, readDrafts } from "./
 import { type IsolationPlaces, mirrorOf, savedRef } from "./isolation.ts";
 import { plainWhy, triesOf } from "./last-try.ts";
 import { isOutside } from "./outside.ts";
+import { afterPlan, PLANNED } from "./plan.ts";
 import { routingInput, toUser } from "./route.ts";
-import { secretInPr } from "./secrets.ts";
+import { findSecret, secretInPr } from "./secrets.ts";
 import { keyOf, openStore, type TicketStore } from "./store.ts";
+import { afterTaste, keepLeft, leftOf, picksOf, queuedTastes, readTastes } from "./taste.ts";
+import type { Asked } from "./taste-rows.ts";
 import {
   type CloudPlaces,
   type Fix,
+  type Left,
   NoCloud,
   NothingRan,
   Outside,
+  type PlanAgain,
   type Resume,
   type Saved,
   type SavedWork,
@@ -134,14 +140,24 @@ interface Live {
   problem?: string;
   /** Other problems it spotted. */
   drafts: Draft[];
+  /** Questions of taste it answered itself. */
+  tastes: Asked[];
   /** The work an earlier try left, for this one. */
   saved?: SavedWork;
-  /** The review it answers, for a fix run. */
+  /** The questions of taste already left on what its ticket's PR holds. */
+  leftBefore?: Left[];
+  /** What it changes its PR for, for a fix run. */
   fix?: Fix;
   /** The conversation it goes on with. */
   resume?: Resume;
   /** It is its ticket's last look, and how each try before it went. */
   look?: { tries: string[] };
+  /** It only plans, from the plan before it, if there is one. */
+  plan?: { before?: PlanAgain };
+  /** The plan it handed in, or why there is none to show the user, and that it committed changes too. */
+  planned?: { words: PlanWords | null; why?: string; committed: boolean };
+  /** The plan the user okayed, which it builds. */
+  okayed?: PlanWords;
   /** What that look found, in its agent's words. */
   found?: string;
   /** Why a fix run's PR moved on without it (Superseded). */
@@ -284,7 +300,17 @@ export class Runner {
     const over = Promise.withResolvers<void>();
     const { usd } = attempt; // a cloud run's is its whole budget from the start
     const started = Date.now();
-    return { attempt, title, usd, hard: 1, worked: false, started, over, drafts: [] };
+    return {
+      attempt,
+      title,
+      usd,
+      hard: 1,
+      worked: false,
+      started,
+      over,
+      drafts: [],
+      tastes: [],
+    };
   }
 
   /** Opens the run's log, private to the user. */
@@ -316,11 +342,14 @@ export class Runner {
       hard: live.hard,
       fix: live.fix,
       saved: live.saved,
+      left: live.leftBefore,
       resume: live.resume,
       resumed: (yes) => this.#withStore((s) => s.setResumed(attempt, yes)),
       pushing: (commit) =>
         this.#withStore((s) => s.keepOwnCommit(attempt, commit, attempt.attempt)),
       look: live.look,
+      plan: live.plan,
+      okayed: live.okayed,
       moved: (pid) => this.#withStore((s) => s.setAttemptPid(keyOf(attempt), pid)),
       log: (...lines) => this.#write(live, ...lines),
       spent: (usd) => {
@@ -381,10 +410,14 @@ export class Runner {
     const live = this.#newLive(attempt, ticket.title);
     if (this.#stopping) live.stopped = ENGINE_STOPPED;
     if (attempt.fix_pr) {
-      live.fix = this.#withStore((s) => s.pendingFix(attempt.repo, attempt.number)) ?? undefined;
+      live.fix = this.#withStore((s) => changeFor(s, attempt));
     }
     live.saved = this.#withStore((store) => savedFor(store, attempt));
-    live.look = this.#withStore((store) => lookFor(store, attempt));
+    live.leftBefore = this.#withStore((store) => leftOf(store, attempt));
+    Object.assign(
+      live,
+      this.#withStore((store) => asked(store, attempt)),
+    );
     this.live.set(id(attempt), live);
     let ended: Promise<void> | undefined;
     try {
@@ -422,7 +455,8 @@ export class Runner {
       if (!kept || !from) return "no earlier conversation on this ticket is kept";
       if (from.agent !== agent) return "another agent had the earlier conversation";
       const since = before.filter((one) => one.attempt >= from.attempt);
-      return { attempt: from.attempt, file: kept.file, log: from.log, since };
+      const planned = this.#withStore((store) => store.isPlanRun(from));
+      return { attempt: from.attempt, file: kept.file, log: from.log, since, planned };
     } catch (error) {
       return `its earlier conversation can't be used: ${message(error)}`;
     }
@@ -681,6 +715,7 @@ export class Runner {
     const decisions = await this.#decisions(live, exit);
     const pr = await this.#pr(live, exit, outcome);
     const verdict = withSecret(live, judge(live, exit, outcome, pr));
+    const picked = await this.#picksMade(live, pr);
     const saved = verdict.outcome === "pr" ? null : await this.#save(live);
     await this.#keepConversation(live);
     const left = (await work?.discard()) ?? null;
@@ -691,9 +726,7 @@ export class Runner {
     const claimed = this.#withStore((store) =>
       store.transaction(() => {
         if (!store.endAttempt(keyOf(attempt), end)) return false;
-        if (decisions) store.keepDecisions(keyOf(attempt), decisions);
-        store.keepSpotted(attempt, live.drafts);
-        if (saved) store.keepSaved(attempt, saved);
+        keepSaid(store, live, { outcome: end.outcome, picked, decisions, saved });
         return true;
       }),
     );
@@ -714,17 +747,28 @@ export class Runner {
   async #said(live: Live): Promise<void> {
     if (live.look) return this.#looked(live);
     const { worktree } = live.attempt;
-    const { problem = null, drafts = null } = (await live.work?.said?.()) ?? {};
+    const { problem = null, drafts = null, taste = null } = (await live.work?.said?.()) ?? {};
     if (problem !== null) {
       live.problem = problemText(problem, worktree);
       this.#write(live, "it says the ticket has a problem");
     }
     const listed = drafts === null ? [] : readDrafts(drafts, worktree);
     live.drafts = listed.slice(0, MOST_DRAFTS);
+    live.tastes = readTastes(taste, worktree);
+    if (live.plan) await this.#planned(live);
     if (listed.length) {
       const most = listed.length > MOST_DRAFTS ? `, of which ${MOST_DRAFTS} are kept` : "";
       this.#write(live, `it listed ${problems(listed.length)}${most}`);
     }
+  }
+
+  /** Reads the plan of a run that only plans: one that may hold a secret is no plan the user can okay. */
+  async #planned(live: Live): Promise<void> {
+    const { text = null, committed = null } = (await live.work?.planned?.()) ?? {};
+    live.planned = { ...readPlan(text, live.attempt.worktree), committed: committed === true };
+    if (live.planned.words) this.#write(live, "it handed in its plan");
+    if (committed)
+      this.#write(live, "it committed changes too, which are thrown away: it only plans");
   }
 
   /** Reads what a last look found. */
@@ -733,9 +777,12 @@ export class Runner {
     if (said) live.found = handedText(said, live.attempt.worktree) || undefined;
   }
 
-  /** The decision log it left, however it ended, or why there is none; null when it never started, or for a last look, which isn't asked for one. */
+  /**
+   * The decision log it left, however it ended, or why there is none; null when it never
+   * started, or for a last look or a plan, which aren't asked for one.
+   */
   async #decisions(live: Live, exit: Exit): Promise<KeptLog | null> {
-    if (exit.unstarted || !live.work || live.look) return null;
+    if (exit.unstarted || !live.work || live.look || live.plan) return null;
     const kept = await takeDecisions(live.attempt);
     if (kept.log === null) this.#write(live, `no decision log: ${kept.note}`);
     return kept;
@@ -744,7 +791,8 @@ export class Runner {
   /** Has its adapter save the work of a run that handed in no PR, before its clone goes. */
   async #save(live: Live): Promise<Saved | null> {
     const { attempt, work } = live;
-    if (live.look) return null;
+    // Half of a change of taste is of no use to a later run.
+    if (live.look || live.plan || (live.fix && "picks" in live.fix)) return null;
     const saved = await Promise.resolve(work?.save?.()).then(
       (one) => one ?? null,
       (error): Saved => ({ saved: null, lost: message(error), further: false }),
@@ -764,7 +812,8 @@ export class Runner {
    * goes to review.
    */
   async #pr(live: Live, exit: Exit, outcome: WorkerOutcome): Promise<number | null> {
-    if (exit.unstarted || !live.work || live.look) return null; // a last look can never have one
+    // A last look, or a run that only plans, can never have one.
+    if (exit.unstarted || !live.work || live.look || live.plan) return null;
     let pr: number | null;
     live.handingIn = true;
     try {
@@ -784,17 +833,35 @@ export class Runner {
     return this.#withStore((store) => store.hasPushed(attempt)) ? (attempt.fix_pr ?? null) : null;
   }
 
+  /** The PR's newest commit, as GitHub has it now; undefined when it can't say. */
+  #headOf(repo: string, pr: number): Promise<string | undefined> {
+    const view = ["pr", "view", String(pr), "--json", "headRefOid"];
+    return forRepo(
+      this.deps.gh,
+      repo,
+    )(view)
+      .then((text) => (JSON.parse(text) as { headRefOid?: string }).headRefOid)
+      .catch(() => undefined);
+  }
+
   /** Notes the PR's commit as the run's own, for an adapter that didn't say what it pushed. */
   async #notePushed({ attempt }: Live, pr: number): Promise<void> {
     if (this.#withStore((store) => store.hasPushed(attempt))) return;
-    const view = ["pr", "view", String(pr), "--json", "headRefOid"];
-    const head = await forRepo(
-      this.deps.gh,
-      attempt.repo,
-    )(view)
-      .then((text) => (JSON.parse(text) as { headRefOid?: string }).headRefOid)
-      .catch(() => undefined); // then a fix of it waits for the user (onOthers)
+    const head = await this.#headOf(attempt.repo, pr); // without it a fix waits for the user (onOthers)
     if (head) this.#withStore((s) => s.keepOwnCommit(attempt, head, attempt.attempt));
+  }
+
+  /**
+   * Whether the run put the user's picks on its PR: it says so, or the PR ends in the commit it pushed though
+   * it never got to say so, as after a crash. Not when that PR holds a secret, which comes first.
+   */
+  async #picksMade({ attempt, superseded, secret }: Live, pr: number | null): Promise<boolean> {
+    const { repo, fix_pr } = attempt;
+    if (secret || !fix_pr || !this.#withStore((store) => store.isTasteRun(attempt))) return false;
+    if (pr !== null && !superseded) return true;
+    if (!this.#withStore((store) => store.hasPushed(attempt))) return false;
+    const head = await this.#headOf(repo, fix_pr);
+    return head !== undefined && this.#withStore((store) => store.hasPushed(attempt, head));
   }
 
   /**
@@ -903,8 +970,8 @@ export class Runner {
   /**
    * Moves the ticket of an attempt that just ended, if it is still `running`: to `in_review`
    * with a PR; to the user as soon as the worker says the ticket has a problem, labelling the issue
-   * `status:needs-user`; otherwise on to its next try, or its last look (again.ts). Only for the
-   * ticket's last run, so a run settled late never moves a ticket that has gone on since.
+   * `status:needs-user`; to the user's okay after a run that only planned (plan.ts); otherwise on to
+   * its next try, or its last look (again.ts). Only for the ticket's last run, so a run settled late never moves a ticket that has gone on since.
    */
   async #settle(attempt: Attempt, end: Verdict & { pr: number | null }) {
     const [limits, input] = await Promise.all([
@@ -979,7 +1046,7 @@ export class Runner {
       worked: attempt.pid !== null || attempt.usd > 0,
       started: Date.parse(attempt.started_at),
       stopped: { outcome: "orphaned", why: "the engine stopped or restarted mid-run" },
-      look: this.#withStore((store) => lookFor(store, attempt)),
+      ...this.#withStore((store) => asked(store, attempt)),
       resume: typeof earlier === "string" ? undefined : earlier,
     };
     const work = this.#work(live, "", true);
@@ -1051,7 +1118,7 @@ const unsettled = (store: TicketStore): Attempt[] =>
 const ticketId = ({ repo, number }: TicketKey) => `${repo}#${number}`;
 
 /** How the engine's reason starts for a run whose PR, on GitHub already, holds a secret (withSecret). */
-const SECRET_IN_PR = /^its PR #\d+ holds what looks like a secret/;
+const SECRET_IN_PR = /^its PR #\d+ holds what looks like a secret/m;
 const SECRET_STOPS =
   "its pull request on GitHub holds something that looks like a password or a key, so replace that one and close the pull request first";
 
@@ -1073,6 +1140,25 @@ const isOver = ({ state, github }: Ticket) =>
 function lookFor(store: TicketStore, attempt: Attempt): Live["look"] {
   const look = store.lastLook(attempt.repo, attempt.number);
   return look?.attempt === attempt.attempt ? { tries: triesOf(store, attempt) } : undefined;
+}
+
+/** What a run is for, but its ticket's work: its last look, a plan, or the work as an okayed plan has it. */
+function asked(store: TicketStore, attempt: Attempt): Pick<Live, "look" | "plan" | "okayed"> {
+  const look = lookFor(store, attempt);
+  if (look) return { look };
+  if (store.isTasteRun(attempt)) return {};
+  const { words, asked: change, okayed, same } = store.plan(attempt.repo, attempt.number) ?? {};
+  if (store.isPlanRun(attempt)) {
+    return { plan: words ? { before: { words, asked: change ?? null } } : {} };
+  }
+  return okayed && same ? { okayed: words } : {};
+}
+
+/** What a fix run that starts changes its PR for. */
+function changeFor(store: TicketStore, attempt: Attempt): Fix | undefined {
+  const picks = picksOf(store, attempt);
+  if (!picks.length) return store.pendingFix(attempt.repo, attempt.number) ?? undefined;
+  return { pr: attempt.fix_pr as number, picks };
 }
 
 /** The saved work the ticket's next run gets, and how the run that left it ended. */
@@ -1110,6 +1196,53 @@ function lookEnd(
   return { outcome: "looked", reason: live.found ?? null };
 }
 
+/** How a run ended, for what it leaves: whether it made the user's picks, and its log and unfinished work. */
+interface Leaves {
+  outcome: RunOutcome;
+  picked: boolean;
+  decisions: KeptLog | null;
+  saved: Saved | null;
+}
+
+/** Keeps what a run handed in besides its work, by how it ended. */
+function keepSaid(store: TicketStore, live: Live, how: Leaves): void {
+  const { attempt, drafts, tastes, planned } = live;
+  const { outcome, picked, decisions, saved } = how;
+  if (picked) store.madeTastes(attempt);
+  if (decisions) store.keepDecisions(keyOf(attempt), decisions);
+  if (saved) store.keepSaved(attempt, saved);
+  store.keepSpotted(attempt, drafts);
+  if (outcome === "pr") keepLeft(store, attempt, tastes);
+  if (outcome === "planned" && planned?.words) {
+    store.keepPlan(attempt, planned.words, planned.committed);
+  }
+}
+
+/** What a plan's file holds for the user, or why it is no plan they can okay. */
+function readPlan(text: string | null, clone: string): { words: PlanWords | null; why?: string } {
+  const secret = findSecret(text ?? "");
+  if (secret) return { words: null, why: `its plan holds what looks like a secret: ${secret}` };
+  return { words: text === null ? null : planWords(text, clone) };
+}
+
+/**
+ * How a run that only plans ended: with its plan, however it was stopped after it wrote that; cut short, to
+ * be done again; or without one.
+ */
+function planEnd(
+  { planned, stopped }: Live,
+  outcome: WorkerOutcome,
+  why: (main: string) => string | null,
+): Verdict {
+  if (planned?.words) return { outcome: "planned", reason: null };
+  if (stopped?.outcome === "orphaned") return { outcome: "orphaned", reason: stopped.why };
+  if (outcome.cause === "outside") {
+    return { outcome: "outside", reason: why(outcome.failure ?? "") };
+  }
+  const main = planned?.why ?? stopped?.why ?? outcome.failure ?? "it ended without a plan";
+  return { outcome: "unplanned", reason: why(main) };
+}
+
 /** How a run ended, and why, from how it exited, what its adapter says and whether it has a PR. */
 function judge(live: Live, exit: Exit, outcome: WorkerOutcome, pr: number | null): Verdict {
   const { denied: actions } = outcome;
@@ -1119,13 +1252,26 @@ function judge(live: Live, exit: Exit, outcome: WorkerOutcome, pr: number | null
   if (exit.unstarted) return { outcome: "unstarted", reason: why(exit.unstarted) };
   if (live.look) return lookEnd(live, outcome, why);
   if (live.problem !== undefined) return { outcome: "ticket_problem", reason: live.problem };
+  if (live.plan) return planEnd(live, outcome, why);
   if (live.stopped) return { outcome: live.stopped.outcome, reason: why(live.stopped.why) };
-  if (outcome.failure) {
-    return { outcome: CAUSED[outcome.cause ?? "own"], reason: why(outcome.failure) };
-  }
+  return builtEnd(live, outcome, pr, why);
+}
+
+/** How a run that was to build, and ended by itself, ended. */
+function builtEnd(
+  live: Live,
+  { failure, cause }: WorkerOutcome,
+  pr: number | null,
+  why: (main: string) => string | null,
+): Verdict {
+  if (failure) return { outcome: CAUSED[cause ?? "own"], reason: why(failure) };
   if (live.superseded) return { outcome: "superseded", reason: why(live.superseded) };
   return pr === null ? noPr(live, why) : { outcome: "pr", reason: why("") };
 }
+
+/** Why the user is needed at once after a run that ended so (Next.stops), or null. */
+const stopsBy = ({ reason }: Verdict) =>
+  STOPS.find(([pattern]) => pattern.test(reason ?? ""))?.[1] ?? null;
 
 /**
  * How a run ended, with the secret in its PR told first, however it ended: the reason is what the store
@@ -1144,6 +1290,36 @@ interface Context {
   now: Date;
 }
 
+/** Why a run didn't make the user's picks, for them to read; null when there is nothing plain to say. */
+function whyMissed({ outcome, reason }: Verdict): string | null {
+  if (outcome === "ticket_problem") return `Its agent says: “${agentLine(reason ?? "", "", 400)}”`;
+  if (outcome === "superseded") return "Other commits came into its pull request meanwhile.";
+  return plainWhy(reason) ?? null;
+}
+
+/**
+ * Whether a run that ended was to change its PR to the answers the user picked, and that is all that
+ * comes of it: a problem its agent has with that is no problem with finished work. Not when the PR holds a
+ * secret, which the user must see to first.
+ */
+function tasteSettles(
+  store: TicketStore,
+  ticket: RoutedTicket,
+  attempt: Attempt,
+  end: Verdict,
+  { input, now }: Pick<Context, "input" | "now">,
+): boolean {
+  if (!store.isTasteRun(attempt)) return false;
+  if (SECRET_IN_PR.test(end.reason ?? "")) {
+    store.missTastes(ticket, null);
+    return false;
+  }
+  const built = !queuedTastes(store, ticket).length;
+  const stops = stopsBy(end) !== null;
+  afterTaste(store, ticket, { built, why: whyMissed(end), stops, input, now });
+  return true;
+}
+
 /** Moves a ticket whose run just ended; answers whether the issue needs the needs-user label. */
 function nextState(
   store: TicketStore,
@@ -1153,6 +1329,7 @@ function nextState(
   { limits, input, now }: Context,
 ): boolean {
   const { repo, number } = ticket;
+  if (tasteSettles(store, ticket, attempt, end, { input, now })) return false;
   if (end.outcome === "ticket_problem") {
     const says = `attempt ${attempt.attempt} says the ticket is wrong, unclear or impossible`;
     toUser(store, ticket, `${says}: ${end.reason}`, now);
@@ -1163,6 +1340,10 @@ function nextState(
     store.setState(repo, number, "in_review", now);
     return false;
   }
+  if (PLANNED.includes(end.outcome)) {
+    afterPlan(store, ticket, now);
+    return false;
+  }
   const look = store.lastLook(repo, number);
   if (look?.attempt === attempt.attempt) {
     return afterLastLook(store, ticket, { why: look.why, input, now });
@@ -1170,6 +1351,12 @@ function nextState(
   const fixing = attempt.fix_pr ? ` (fixing PR #${attempt.fix_pr})` : "";
   const what = `attempt ${attempt.attempt}${fixing} ${end.outcome}: ${end.reason ?? "no reason given"}`;
   const most = limits.max_failed_attempts;
-  const stops = STOPS.find(([pattern]) => pattern.test(end.reason ?? ""))?.[1] ?? null;
-  return nextTry(store, ticket, { what, before: "retry after ", most, input, stops, now });
+  return nextTry(store, ticket, {
+    what,
+    before: "retry after ",
+    most,
+    input,
+    stops: stopsBy(end),
+    now,
+  });
 }
