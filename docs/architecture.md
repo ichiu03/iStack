@@ -295,7 +295,11 @@ process calls the engine.
   reason, and no other ticket has it. One that changes existing tests names each there too, in a line
   ``**Changes tests:** `path`: why; `path`: why``; `file-drafts.sh` refuses a path that isn't a file on
   the default branch, asking GitHub (`namedTests` in `conductor/named-tests.ts` reads the same line, and
-  a test holds the two together). The type is only a label, from the draft's front matter; a
+  a test holds the two together). Both refuse the whole line when any part of it can't be read, such as a
+  second test after a comma instead of "; ". The window shows the tests it names, with why, wherever the
+  user says yes: on the ticket, from the text approving locks, and on Alfred's drafts (`tests` in
+  `engine/src/api.ts`, from `shownTests`; drawn by `app/src/looks/tests-part.ts` in every look). It warns
+  when the line can't be read. The type is only a label, from the draft's front matter; a
   `type:research` ticket's done criteria name the report that is its result.
 - CI proof comment (Layer 5): when CI finishes on a PR, `.github/workflows/proof.yml` runs
   `ci/post-proof.ts`, which posts one comment on the PR, starting with the marker

@@ -285,6 +285,13 @@ export interface TicketBrief {
   text: string | null;
 }
 
+/** An existing test a ticket names as changing, and why it does. */
+export interface NamedTest {
+  /** From the repo's root. */
+  path: string;
+  why: string;
+}
+
 /** What a PR names as proof of a done criterion, and whether GitHub bears it out. */
 export interface Proof {
   /** A test file at the head, a CI job or step, or a screenshot in CI's `e2e-results`. */
@@ -613,6 +620,12 @@ export interface AgentTag {
 export interface BoardTicket extends RoutedTicket {
   category: Category;
   brief: TicketBrief;
+  /**
+   * The existing tests its issue names as changing, from the text `brief` is of: a yes to the ticket
+   * okays these and no others. Null when that line can't be read, so it okays none; left out when the
+   * issue has no such line. Plain, length-capped text.
+   */
+  tests?: NamedTest[] | null;
   /** The route's model in plain words ("Opus 5.5"); null for a ticket with none. */
   model: string | null;
   /** The route's reason with plain names: for `needs_user`, why it stopped. */
@@ -806,6 +819,8 @@ export interface AlfredDraft {
   goal: string;
   reasoning: string;
   done: DoneItem[];
+  /** As BoardTicket's `tests`. */
+  tests?: NamedTest[] | null;
   /** The whole issue body as it would be filed: on a public repo, what everyone will read. */
   body: string;
   /** The issue it changes; null for a new one. */

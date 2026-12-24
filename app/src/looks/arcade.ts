@@ -20,6 +20,7 @@ import { alfredFace, box, icon, type Mark, mark, robot } from "./arcade-art.ts";
 import { bar, howChecked, options, panel, press, section } from "./arcade-panels.ts";
 import { groupHeading } from "./group-parts.ts";
 import { repoName } from "./repo-name.ts";
+import { TESTS, testsPart } from "./tests-part.ts";
 
 export const arcade: LookModule = {
   id: "arcade",
@@ -294,6 +295,7 @@ function board(ticket: TicketView, open: View["panel"], act: Act): VNode {
         ),
       ticket.text && h("p", { class: "arc-text", "data-testid": IDS.text }, ticket.text),
       sections(ticket),
+      ticket.tests && section(TESTS, "arc-tests", testsPart(ticket.tests)),
       ticket.model || ticket.why ? footer(ticket, act) : null,
     ),
   );

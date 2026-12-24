@@ -43,7 +43,9 @@ describe("the ticket's line", () => {
       const args = [script, dir, "--create-labels"];
       return execFileSync("bash", args, { env, stdio: "pipe" }).includes("would file");
     } catch (error) {
-      expect(String((error as { stderr: Buffer }).stderr)).toContain("has to be one line under");
+      expect(String((error as { stderr: Buffer }).stderr)).toContain(
+        'with every test in it and "; " between them: `path`: why; `path`: why',
+      );
       return false;
     }
   }
@@ -54,6 +56,7 @@ describe("the ticket's line", () => {
     ["two, wrapped", BOTH.replace("; ", ";\n").replace(": the", ":\nthe"), [A, B]],
     ["before another line", `${ONE}\n**Door:** one-way: old \`${B}\` rows`, [A]],
     ["with a test only its reason mentions", `${ONE}, as \`${B}\` does`, [A]],
+    ["with one mentioned after it", `${ONE}\n\nThe same as \`${B}\`, and/or a colon: this.`, [A]],
   ])("names %s", (_, reason, paths) => {
     expect(namedTests(ticket(reason))).toEqual(paths);
     expect(taken(ticket(reason))).toBe(true);
@@ -70,6 +73,18 @@ describe("the ticket's line", () => {
     ["is there twice", `${ONE}\n${ONE.replace(A, B)}`],
     ["is marked another way", ONE.replace(":**", "**:")],
     ["is in a list", `- ${ONE}`],
+    ["is in a code block", `\`\`\`\n${ONE}\n\`\`\``],
+    ["has a comma before the second", BOTH.replace("; ", ", ")],
+    ['has "and" before the second', BOTH.replace("; ", " and ")],
+    ["has a new line before the second", BOTH.replace("; ", "\n")],
+    ['has a ";" with no space before the second', BOTH.replace("; ", ";")],
+    [
+      "has a space before the second's colon",
+      BOTH.replace("; ", ", ").replace(`${B}\`:`, `${B}\` :`),
+    ],
+    ["has the second in no code marks", BOTH.replace(`; \`${B}\``, `; ${B}`)],
+    ["has the second in a list below it", BOTH.replace("; ", "\n- ")],
+    ["has the second after an empty line", BOTH.replace("; ", "\n\n")],
     ["is elsewhere", `\n### Why\n${ONE}`],
   ])("names nothing, and Alfred can't file it, when it %s", (_, reason) => {
     expect(namedTests(ticket(reason))).toEqual([]);
@@ -200,6 +215,16 @@ describe("a finished PR", { timeout: 60_000 }, () => {
     approved(ONE, BOTH);
     m.w.github.pr.body += `\n${ticket(BOTH)}`;
     expect(await why(["modified", A], ["modified", B])).toBe(`it changes ${B}, ${OTHER}, ${LABEL}`);
+    expect((await seen())?.review?.notes).toContain(`it changes ${B}, ${OTHER}`);
+  });
+
+  it("isn't said to change only okayed tests when GitHub cuts its list of files short", async () => {
+    approved(ONE);
+    const rest = Array.from({ length: 2999 }, (_, i): Changed => ["added", `docs/${i}.md`]);
+    await why(["modified", A], ...rest);
+    const { review } = (await seen()) ?? {};
+    expect(review?.verdict).toBe("ship"); // the done check has said all it had to
+    expect(review?.notes.filter((note) => note.includes("okay"))).toEqual([]);
   });
 
   it("says nothing of okayed when the guard asks and GitHub lists no test", async () => {

@@ -38,7 +38,7 @@ Guesses: <what you settled yourself, for the user to correct>
 publishes, force-pushes, or messages other people. The engine looks for its first words:>
 **Door:** one-way: <what can't be undone>
 <Only when existing tests have to change, in one line. The user's yes covers exactly the ones named
-here, and the agent leaves every other alone:>
+here, and the agent leaves every other alone. Put all of them in this line, with "; " between two:>
 **Changes tests:** `<path from the repo's root>`: <why what it expects changes>; `<path>`: <why>
 
 ### Depends on

@@ -24,6 +24,7 @@ import { BLOCK, plain } from "../review/plain.ts";
 import { agentChoices, isSentBack, prOf, waitingOn } from "./approval.ts";
 import { lastTry, plainReason } from "./last-try.ts";
 import type { AgentWork } from "./name-rows.ts";
+import { shownTests } from "./named-tests.ts";
 import { reviewWords } from "./review-words.ts";
 import type { RoutingInput } from "./route.ts";
 import type { TicketStore } from "./store.ts";
@@ -158,6 +159,7 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
   const { state, route } = ticket;
   const run = await boardRun(store, ticket, reviews);
   const { review = null, ci = null } = run ?? {};
+  const body = bodyOf(store, ticket);
   const category = ticketCategory({ state, review, ci, reviews });
   if (!category) return [];
   const named = (text: string) => plain(route ? plainNames(text, route, input) : text, BLOCK, true);
@@ -166,7 +168,8 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
     ...ticket,
     title: plain(ticket.title),
     category,
-    brief: ticketBrief(bodyOf(store, ticket)),
+    brief: ticketBrief(body),
+    ...shownTests(body),
     model: route?.model ? modelName(route.model) : null,
     reason: route && named(plainReason(route)),
     waiting: waiting && { ...waiting, why: named(waiting.why) },
