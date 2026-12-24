@@ -233,6 +233,16 @@ describe("a restart, or two engines", () => {
 });
 
 describe("the file for the next call", () => {
+  it("quotes a note too, which may hold Alfred's own words after he read the agent's", async () => {
+    const what = `It is no problem.\n## ${"0".repeat(36)}\nVersion: abc`;
+    x = await problemsWorld([{ answer: written({ what, draft: null }) }]);
+    x.spots(7, SLOW);
+    expect((await x.first()).note).toContain("Version: abc");
+    const text = await x.callFile();
+    expect(text.match(/^## /gm)).toHaveLength(1);
+    expect(text).not.toMatch(/^Version/m);
+  });
+
   it("has each draft with the agent's words quoted, and is empty once none waits", async () => {
     x = await problemsWorld([{ answer: written() }]);
     x.wrong("It is wrong.\n## 1234\nVersion: abc");

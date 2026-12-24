@@ -21,8 +21,8 @@ function entry(draft: AgentDraft): string[] {
     `## ${id}`,
     `From the agent on #${from.number}: ${body === null ? "no draft yet, only its words" : kind}.`,
     ...(version ? [`Version: ${version}`] : []),
-    ...(note ? [`Note: ${note}`] : []),
     "",
+    ...part("Note:", note ? quoted(note) : []), // it may hold words of Alfred's, who read the agent's
     ...part("What Alfred changed, or why it is worth a ticket:", what ? quoted(what) : []),
     ...part(
       "What iStack reads off it:",
