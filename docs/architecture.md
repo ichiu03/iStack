@@ -373,8 +373,8 @@ process calls the engine.
     changes only tests, their helpers and docs (`onlyTests`), a new test must pass on the old code instead, then fail in a copy that can be broken: every answer,
     condition, step and exported constant gets a switch (`breaks.ts`). The breaks a file's tests reach
     are turned on one at a time, first for all of them together, then for each test that noticed none,
-    up to 25 each, in each test's share of the time the check has left (`broken-copy.ts`). Only a check
-    that notices counts; a crash doesn't. A test the time ran out for is "Not reached", which is
+    up to 25 each (`broken-copy.ts`). Each test has its share of the time the check has left, and what
+    others leave of theirs goes to those that need more. Only a check that notices counts; a crash doesn't. A test the time ran out for is "Not reached", which is
     inconclusive, however it failed on the old code.
   - Skipped, focused with `.only`, without an assertion, failing on the PR's own code, sharing its full
     name with another test in its file, or run by neither Vitest nor Playwright: it proves nothing, and

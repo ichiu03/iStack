@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../test-support/ledger-fixtures.ts";
+import { BrokenCopy } from "../new-tests/broken-copy.ts";
 import { Clock } from "../new-tests/clock.ts";
 import { cantLoad, failsThere, newRow, onBrokenCode, overall } from "../new-tests/verdicts.ts";
 import { judged, VITEST } from "./new-tests-repo.ts";
@@ -43,6 +44,35 @@ it("checks nothing", () => { size(); });${stuck}`,
     expect(result).toBe("inconclusive");
     expect(text).toMatch(/^Inconclusive, which isn't a pass[\s\S]*Its 10 minutes weren't enough/);
     expect(left).toEqual([]);
+  }, 120_000);
+
+  it("gives a test whose share of it ran out what the others leave, from where it was", async () => {
+    const tried: number[] = [];
+    const real = BrokenCopy.prototype.try;
+    const asked = vi.spyOn(BrokenCopy.prototype, "try");
+    asked.mockImplementation(async function (this: BrokenCopy, group) {
+      const found = await real.call(this, group, 1e12); // so a share is over at once
+      tried.push([...found.values()][0]?.tried ?? 0);
+      return found;
+    });
+    onTestFinished(() => asked.mockRestore());
+    const { result, said } = await judged(
+      { "src/size.ts": size(1) },
+      {
+        "src/tax.ts": `export function tax(n: number) {
+  const due = n * 2;
+  const isBig = n > 100;
+  const isOdd = n % 2 === 1;
+  return { due, isBig, isOdd };
+}\n`,
+        "test/tax.test.ts": `${VITEST}import { tax } from "../src/tax.ts";
+it("is due", () => { expect(tax(1).due).toBe(2); });\n`,
+      },
+    );
+    expect(said("is due")).toMatch(/^ok: .* it fails once the code is broken/);
+    expect(result).toBe("proved");
+    expect(tried.length).toBeGreaterThan(1);
+    expect(tried).toEqual([...tried].sort((a, b) => a - b)); // it never starts again
   }, 120_000);
 
   const slow = [{ message: "tax is not a function", assertion: false }];

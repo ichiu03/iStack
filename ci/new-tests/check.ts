@@ -311,19 +311,32 @@ class Check {
   async #breakCode(tests: Doubted[]): Promise<void> {
     const broken = new BrokenCopy(this.#copies, this.#clock);
     if (needsApp(tests.map(({ one }) => one)) && !(await this.#built([broken.dir]))) return;
+    // Each has its share of the time; what others leave of theirs goes to those that need more.
+    let waiting = tests;
+    while (waiting.length > 0) waiting = await this.#breakFor(waiting, broken);
+  }
+
+  /** One round of that; gives the tests whose share ran out while there is time left. */
+  async #breakFor(tests: Doubted[], broken: BrokenCopy): Promise<Doubted[]> {
     const groups = Object.values(
       Object.groupBy(tests, ({ one, why }) => JSON.stringify([one.file, why.own])),
     ) as Doubted[][];
     let left = tests.length;
+    const cut: Doubted[] = [];
     for (const group of groups) {
       const runs = group.map(({ one }) => one.test);
       const [{ one, why }] = group;
       const ask: Group = { file: one.file, tests: runs, testMs: patience(runs), own: why.own };
-      const tries = await broken.try(ask, left);
+      const found = await broken.try(ask, left);
       left -= group.length;
-      for (const { one, why } of group)
-        this.#say(one.file, one.test.name, onBrokenCode(tries.get(one.test.name) ?? null, why));
+      for (const doubted of group) {
+        const { file, test } = doubted.one;
+        const tries = found.get(test.name) ?? null;
+        if (tries?.stopped === "time" && !this.#clock.over) cut.push(doubted);
+        else this.#say(file, test.name, onBrokenCode(tries, doubted.why));
+      }
     }
+    return cut;
   }
 }
 
