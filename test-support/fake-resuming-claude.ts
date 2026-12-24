@@ -55,7 +55,10 @@ function handIn(act: Act, call: number) {
 const failures = (before: string): Partial<Record<Act, object>> => ({
   refuses: { said: `can't go on with: ${before}\n` },
   "too-long": { result: `Prompt is too long: ${before}`, terminal_reason: "error" },
-  limit: { terminal_reason: "api_error", api_error_status: 429, result: "limit reached" },
+  limit: {
+    ...{ terminal_reason: "api_error", api_error_status: 429, result: "limit reached" },
+    total_cost_usd: 0, // no word came, so there is no usage to price: this is what it counts at
+  },
 });
 
 function run() {
