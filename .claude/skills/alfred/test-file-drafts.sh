@@ -4,6 +4,7 @@ set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 t="$(mktemp -d "${TMPDIR:-/tmp}/alfred.XXXXXX")"; trap 'rm -rf "$t"' EXIT
 mkdir -p "$t/bin"
+export ISTACK_SETTINGS="$t/settings"  # never the user's own, which may name another repo
 cat > "$t/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 # Fake gh. An issue reads as it was last written. FAKE_LABELS: labels that exist, then those in the file MORE_LABELS. FAIL_CREATE_AT: fail the Nth issue create. LABEL_FAIL: fail label list. FAKE_FILES: files on the default branch; API_FAIL: fail to look for one.

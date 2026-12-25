@@ -17,6 +17,7 @@ repo="\${GH_REPO:-$(git config remote.origin.url | sed -E 's|.*github.com/(.*)\\
 echo "$1 $2 in $repo" >> "$HOME/calls"
 case "$1 $2" in
   "api repos/{owner}/{repo}") [ -z "$OFFLINE" ] || { echo '{"message": "Not Found"}'; exit 1; }
+    [ -z "$ODD" ] || { echo "$repo null"; exit; }
     case "$repo" in octo/demo) echo "$repo public" ;; *) echo "$repo private" ;; esac ;;
   "label list") printf '%s\\n' type:docs risk:low status:triage ;;
   "issue create") echo "https://github.com/$repo/issues/41" ;;
@@ -103,10 +104,30 @@ it("files nothing while GitHub doesn't say which repo it is", async () => {
   expect(await call.created()).toEqual([]);
 });
 
-it("with one repo it asks and says nothing of that, and needs no name", async () => {
+it("files nothing while GitHub doesn't say who can read it", async () => {
+  const call = await callIn(OURS, `repo.${SECOND}=on\n`);
+  const { status, said } = call.file(["--file", "--to", OURS], { ODD: "1" });
+  expect([status, said]).toEqual([1, expect.stringContaining("didn't say who can read")]);
+  expect(await call.created()).toEqual([]);
+});
+
+it("files nothing while the settings can't be reached: they may name another repo", async () => {
+  const call = await callIn(OURS, `repo.${SECOND}=on\n`);
+  // Below a file, which no user can look into, root included.
+  const { status, said } = call.file(["--file"], { ISTACK_SETTINGS: join(dir, "gh/settings") });
+  expect([status, said]).toEqual([1, expect.stringContaining("settings can't be read")]);
+  expect(await call.created()).toEqual([]);
+});
+
+it("asks and says which repo only once there is another, and then files no folder in two", async () => {
   const call = await callIn(OURS, "voice=on\n");
   expect(call.file([]).said).not.toContain("goes to");
-  expect(call.file(["--file"])).toMatchObject({ status: 0 });
-  expect(await call.created()).toEqual([`issue create in ${OURS}`]);
   expect(await call.looked()).toEqual([]);
+
+  await writeFile(join(dir, "settings"), `repo.${SECOND}=on\n`);
+  expect(call.file(["--file", "--to", OURS])).toMatchObject({ status: 0 });
+  // Its #41 is no issue of the other repo's.
+  const { status, said } = call.file(["--file", "--to", SECOND], { GH_REPO: SECOND });
+  expect([status, said]).toEqual([1, expect.stringContaining(`went to ${OURS}`)]);
+  expect(await call.created()).toEqual([`issue create in ${OURS}`]);
 });

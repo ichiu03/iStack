@@ -33,21 +33,29 @@ if [ -z "${ISTACK_NAMES_CHECKED:-}" ]; then
   source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/whose.sh"
 else no_other_repo() { cat > /dev/null; }; fi
 # Which repo these go to: a call goes by its folder, which may not be the repo the user has in mind.
+goes=""
 name_repo() {
-  local others goes seen
+  local others seen
   others="$(other_repos)" || return 1
   [ -n "$others$to" ] || return 0
   whose > /dev/null || return 1
   goes="$(gh api 'repos/{owner}/{repo}' --jq '.full_name + " " + .visibility' < /dev/null)" || {
     echo "gh api failed: GitHub didn't say which repo these go to. Nothing was filed." >&2; return 1; }
   read -r goes seen <<< "$goes"
-  if [ "$seen" = public ]; then seen="public: anyone can read it"; else seen="$seen: only those let in can read it"; fi
+  case "$seen" in
+    public) seen="public: anyone can read it" ;;
+    private) seen="private: only those let in can read it" ;;
+    internal) seen="internal: everyone in its organisation can read it" ;;
+    *) echo "GitHub didn't say who can read $goes. Nothing was filed." >&2; return 1 ;;
+  esac
   export GH_REPO="$goes"  # what is said here is where they go
   echo "goes to: $goes, which is $seen"
   if [ -z "$to" ] && ! $do_file; then return 0; fi
   [ "$(lower <<< "$to")" != "$(lower <<< "$goes")" ] || return 0
-  if [ -n "$to" ]; then echo "These go to $goes, not $to. Nothing was filed. If they are for $to, the user makes them in the window, with that repo on show." >&2
-  else echo "Nothing was filed. Say to the user that these go to $goes; once they say yes to that, add --to $goes" >&2; fi
+  if [ -z "$to" ]; then echo "Nothing was filed. Say to the user that these go to $goes; once they say yes to that, add --to $goes" >&2
+  elif { own_repo; echo "$others"; } | grep -cxF -- "$(lower <<< "$to")" > /dev/null; then
+    echo "These go to $goes, not $to. Nothing was filed. If they are for $to, the user makes them in the window, with that repo on show." >&2
+  else echo "These go to $goes, not $to. Nothing was filed, and $to isn't one of the repos in iStack's settings." >&2; fi
   return 1
 }
 [ -n "${ISTACK_NAMES_CHECKED:-}" ] || name_repo
@@ -60,6 +68,11 @@ sections="$(sed -n '/^Label sections:/{s/^Label sections:[[:space:]]*//p;q;}' "$
 fixed="$(sed -n '/^Fixed labels:/{s/^Fixed labels:[[:space:]]*//p;q;}' "$schema")"   # optional
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/alfred.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT
 state="$dir/filed.txt"; touch "$state"
+if [ -n "$goes" ]; then  # a number in filed.txt is an issue of one repo, and no other's
+  went="$(cat "$dir/repo.txt" 2>/dev/null || echo "$goes")"
+  [ "$went" = "$goes" ] || { echo "The drafts in this folder went to $went, so none can go to $goes: put them in a folder of their own. Nothing was filed." >&2; exit 1; }
+  if $do_file; then echo "$goes" > "$dir/repo.txt"; fi
+fi
 drafts=("$dir"/[0-9]*.md)
 [ -e "${drafts[0]}" ] || { echo "no NN-*.md drafts in $dir" >&2; exit 1; }
 

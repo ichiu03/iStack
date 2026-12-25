@@ -81,7 +81,10 @@ it("he is told what is true of a filed ticket, of what waits and of limits", asy
   const prompt = await told();
   expect(prompt).toContain("say that work starts once they approve it in the window");
   expect(prompt).toContain(
-    "finished work, plans, stopped tickets and the daily limit are only in the window",
+    "tickets to approve, plans, finished work, stopped tickets, a broken `main` and the daily limit are only in",
+  );
+  expect(prompt).toContain(
+    "Before you change a filed ticket, read it and say its title, and its repo",
   );
   expect(prompt).toContain("say that repo and who can read it as you ask");
   // No request, draft or rough version has a dollar limit of its own on this machine.

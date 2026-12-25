@@ -4066,7 +4066,7 @@ never talks to it and can't tell whether one is on: it reads the drafts folders 
   it was moved, or whose `.alfred` is a link, which the engine doesn't follow. An answer is taken once, by
   whichever call does so first, so the skill has a call leave those of another copy unless it picked that
   work up.
-- **Who owns which file.** The call owns `open.md`, the drafts, `filed.txt` and `taken.txt`; the engine
+- **Who owns which file.** The call owns `open.md`, the drafts, `filed.txt`, `repo.txt` (the repo those went to) and `taken.txt`; the engine
   owns `answers.md` and writes nothing else. It only adds to it, one whole entry in one write at the end
   of the file. An entry is read, by the engine and by the script, once its last line (`End <id>`) is in,
   and the answer's lines are quoted, so no text can pass for an entry. A file caught half written shows
