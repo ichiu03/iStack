@@ -6,8 +6,8 @@
 #        autopilot.sh --on <version> "<words>"   on, only after the user's own yes to that: <words> is
 #                                                what they said on this call, as they said it
 #        autopilot.sh --off                      off, whenever they say so
-# It covers iStack's own tickets alone, so a call about another repo (whose.sh) hears of none and can only turn
-# it off.
+# It is about the tickets of the repo this call is about (whose.sh) and no other's. Where that can't be told, it
+# only turns iStack's own off.
 set -euo pipefail
 
 usage() { sed -nE 's/^# (Usage: |       )//p' "$0" >&2; exit 2; }
@@ -27,10 +27,11 @@ tell() { ASKED="$1" perl -MJSON::PP -0777 -e 'binmode STDOUT, ":utf8"; my $now =
   push @said, "No ticket is approved, so there is nothing for it to cover." if $ENV{ASKED} && !$on && !$offer;
   print map { "$_\n" } grep { defined } @said, $now->{held}'; }
 
-own=yes
-if ! of="$(whose)"; then own=""
-elif [ -n "$of" ]; then own=""; echo "Autopilot is for iStack's own tickets, and this call is about another of your repos." >&2; fi
-[ -n "$own" ] || [ "${1:-}" = --off ] || exit 1
+if about="$(whose)"; then
+  [ -z "$(other_repos)" ] || echo "This is about ${about:-$(own_repo)} alone, none of your other repos."
+elif [ "$*" = --off ]; then echo '{}' | ask /autopilot/off > /dev/null
+  echo "Autopilot is off."; echo "That is for iStack's own tickets alone. For another repo's, the window does it with that repo on show."; exit 0
+else exit 1; fi
 case "${1:-}" in
   "") said="$(ask /autopilot < /dev/null)" ;;
   --on) [ $# -eq 3 ] || usage
@@ -39,5 +40,4 @@ case "${1:-}" in
     said="$(echo '{}' | ask /autopilot/off)" ;;
   *) usage ;;
 esac
-[ -n "$own" ] || { echo "Autopilot is off."; exit 0; }
 tell "$([ $# -gt 0 ] || echo 1)" <<< "$said"

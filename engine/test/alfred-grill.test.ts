@@ -77,6 +77,17 @@ it("what is off the ticket is gone from what he is told", async () => {
   );
 });
 
+it("he is told what is true of a filed ticket, of what waits and of limits", async () => {
+  const prompt = await told();
+  expect(prompt).toContain("say that work starts once they approve it in the window");
+  expect(prompt).toContain(
+    "finished work, plans, stopped tickets and the daily limit are only in the window",
+  );
+  expect(prompt).toContain("say that repo and who can read it as you ask");
+  // No request, draft or rough version has a dollar limit of its own on this machine.
+  expect(prompt).not.toMatch(/\$\d|dollars|autonomous-run|autopilot-full/);
+});
+
 it("he asks one question on a call, and a checklist when the user types", async () => {
   expect(await told()).toMatch(/Voice mode is off: the user types\..*one checklist/);
   await a?.close();

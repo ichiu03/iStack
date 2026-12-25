@@ -3377,8 +3377,7 @@ who the user named for the other. A line of its own for another repo can come on
 
 ## Autopilot
 While autopilot is on, the user's yes to a merge isn't asked for on the tickets it covers, whatever
-merging by itself is set to. How to work through a night is pstack's (`autonomous-run`, `autopilot-full` in
-`vendor/pstack/skills/poteto-mode/playbooks/`); iStack adds the limits below.
+merging by itself is set to. The engine does all of a night's work, within the limits below.
 - **What it covers** is the tickets approved, running or in review when it was turned on, whose issue is
   open and still reads as the user approved it. The list is written once (`autopilots` and
   `autopilot_tickets`, made when missing, `autopilot-rows.ts`) with each ticket's title, labels and the
@@ -3464,7 +3463,7 @@ merging by itself is set to. How to work through a night is pstack's (`autonomou
   becomes of it. An offer that changed in the last second takes no yes, nor does anything in the
   second after the window showed it going off, whoever or whatever ended it, and the second press of a double-click never lands on what took a button's place.
   On a call it is `.claude/skills/alfred/autopilot.sh`, which also offers a night in bed, or tickets approved since,
-  while it is on.
+  while it is on. It asks about the repo of the call's folder, and says which that is when there are others.
 
 ## Changed tests and checks
 - One gate: the test-change guard. What it protects, and a new line that can silence a check, needs the
@@ -3842,8 +3841,9 @@ measures iStack, not them, so no page shows the time while it is read.
 - In a terminal, unfinished drafts and their open questions (`open.md`) wait in `.alfred/drafts/`, and the
   next session opens by reading them. In the app the request itself waits in the store.
 - Each ticket takes its own yes. In a terminal `file-drafts.sh --file --only <NN>` files the one that has
-  it. In the window File it counts a yes per draft (`yesFor` in `alfred-view.ts`) and only the last one
-  sends `POST /alfred/file`, so until then any draft can still be changed, which starts the count again.
+  it, in the repo of the folder it runs in. So with another repo in the settings, on or off, its dry run asks
+  GitHub which repo that is and who can read it, and it files nothing unless `--to` names that one. In the window
+  File it counts a yes per draft (`yesFor` in `alfred-view.ts`) and only the last one sends `POST /alfred/file`, so until then any draft can still be changed, which starts the count again.
 - One request at a time per repo: `thinking` to `asking` or `drafted`, to `filing`, to `filed`, or
   `cancelled` or `failed`. Each write is one store transaction that gives the request a new piece of
   work (`work`, an id) and answers at once; the work changes the request only while it still has that

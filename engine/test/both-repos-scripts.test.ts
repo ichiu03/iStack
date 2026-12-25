@@ -14,8 +14,10 @@ import { OWN, SECOND } from "../../test-support/repo-pair.ts";
 import { seedProblem } from "../../test-support/review-seed.ts";
 import { callCopy } from "../../test-support/rough-claude.ts";
 import { runSkillScript } from "../../test-support/skill-script.ts";
+import { REGISTRY } from "../../test-support/worker-fake.ts";
 import { type AgentDrafts, type AutopilotView, type OpenQuestions, ROUTES } from "../src/api.ts";
 import { takeQuestions } from "../src/conductor/questions.ts";
+import { readRepo } from "../src/registry.ts";
 
 const SCRIPTS = { timeout: 90_000 };
 let b: BothRepos | undefined;
@@ -24,11 +26,12 @@ afterEach(async () => {
   b = undefined;
 });
 
-/** Both repos on, and what a call in a copy of the second gets from a script. */
-async function theirCall(options: BothOptions = {}) {
+const theirCall = (options?: BothOptions) => callIn(SECOND, options);
+/** Both repos on, and what a call in a copy of `repo` gets from a script. */
+async function callIn(repo: string, options: BothOptions = {}) {
   const world = await bothRepos({ held: true, ...options });
   b = world;
-  const copy = await callCopy(world.file("theirs"), "Octo/Second");
+  const copy = await callCopy(world.file("call"), repo === SECOND ? "Octo/Second" : repo);
   const env = { GIT_DIR: `${copy}/.git`, ISTACK_SETTINGS: world.file("settings") };
   const say = (name: string, args: string[], input?: string) =>
     runSkillScript(name, args, world.engine().port, env, input);
@@ -88,16 +91,33 @@ it("is told that a rough version is made now, unless iStack is off there", SCRIP
   expect((await ask()).said).toContain(`iStack is on ${OWN} and this is about another repo`);
 });
 
-it("still turns iStack's own autopilot off, and not its own repo's", SCRIPTS, async () => {
-  const { b, say } = await theirCall();
-  await b.sync();
-  await approveBoth(b);
-  for (const repo of [OWN, SECOND]) {
+it.each([
+  ["another repo's copy", SECOND, OWN],
+  ["iStack's own copy", OWN, SECOND],
+])(
+  "going to bed on a call in %s is about that repo, and says so",
+  SCRIPTS,
+  async (_in, repo, other) => {
+    const { b, say } = await callIn(repo);
+    await b.sync();
+    await approveBoth(b);
+    const on = (of: string) => b.inStore((s) => s.autopilot(of));
+    // The scripts take iStack's own name from the copy of iStack that they are in, not from the pretend engine.
+    const named = repo === OWN ? (await readRepo(REGISTRY)).toLowerCase() : repo;
+    const alone = `This is about ${named} alone, none of your other repos.`;
     const { offer } = await b.get<AutopilotView>(ROUTES.autopilot, repo);
-    await b.post(ROUTES.autopilotOn, { repo, version: offer?.version, bed: false });
-  }
-  const on = () => [OWN, SECOND].map((repo) => !!b.inStore((s) => s.autopilot(repo)));
-  expect(on()).toEqual([true, true]);
-  expect(await say("autopilot.sh", ["--off"])).toMatchObject({ code: 0 });
-  expect(on()).toEqual([false, true]);
-});
+    const { said } = await say("autopilot.sh", []);
+    expect(said).toContain(`${alone}\nAutopilot is off.\n`);
+    expect(said).toContain(`Say this back, and wait for their yes: ${offer?.says}`);
+    const words = "I'm going to bed";
+    const turned = await say("autopilot.sh", ["--on", offer?.version ?? "", words]);
+    expect(turned).toMatchObject({ code: 0, said: expect.stringContaining(alone) });
+    expect(on(repo)).toMatchObject({ bed: true, words });
+    expect(on(other)).toBeFalsy();
+
+    const theirs = await b.get<AutopilotView>(ROUTES.autopilot, other);
+    await b.post(ROUTES.autopilotOn, { repo: other, version: theirs.offer?.version, bed: false });
+    expect((await say("autopilot.sh", ["--off"])).said).toContain(`${alone}\nAutopilot is off.`);
+    expect([!!on(repo), !!on(other)]).toEqual([false, true]);
+  },
+);

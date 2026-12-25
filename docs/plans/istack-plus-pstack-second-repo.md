@@ -114,7 +114,7 @@ All wait for 10.4 and the open PRs that touch the same files (#143, #146, #150, 
 
 **3. Both at once.** Loops per repo, traps 1 to 4, routes that name the repo, `--repo`. Built, on pretend repos (`engine/test/both-repos-*.test.ts`);
 each goes by its own risk rules (piece 1). For piece 4: `GET /repos` gives the switch its list and what waits in each, and every
-route takes the repo. Autopilot by voice (`autopilot.sh`) is still iStack's own only.
+route takes the repo. Autopilot by voice (`autopilot.sh`) is about the repo of the call's folder.
 - Pass: tickets with the **same number** in two repos run at once, each by its own rules, and end with their own PR, review, ledger row and merge.
 - Pass: a running review in one repo survives every look by the other, and a restart.
 - Pass: with the limit of one review, only one runs across both repos.
