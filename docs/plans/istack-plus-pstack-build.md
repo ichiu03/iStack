@@ -766,8 +766,10 @@ change 4.2; those stay as built until their replacement is in.
   that gets past the group; three small notes come as a follow-up. #168's last check found no way to merge what should have waited, but wrong
   words (a change its files make medium was called high, and got the whole group) and checks paid for twice: fixed there with the join. After it, on its own: the
   group is told the ticket's label and not what the files make of it, so for a high change nobody is asked what makes it safe.
-  "Try it" for web apps (#169) waits, though the required checks pass: a real Vite app didn't open once on GitHub's macOS 26, after three times that it did.
-  On the user's Mac, also macOS 26, it opened 225 of 225 times behind the same lock, with Vite's packages there already. The test didn't print why; it does now, and a throwaway branch
-  opens it 50 times on GitHub to find out.
+  "Try it" for web apps (#169) waits, though the required checks pass: a real Vite app didn't open on GitHub's macOS 26, where it had been tried once before and did.
+  On the user's Mac, also macOS 26, it opened 225 of 225 times behind the same lock, with Vite's packages there already. The test didn't print why; it does now. By itself it
+  opened 25 of 25 times on GitHub too, so a throwaway branch now runs its whole file many times there.
+  GitHub's tests also caught that the checker of a planted mistake wasn't told the names of earlier ones, by which it could tell the two apart (#173): fixed.
+  The three small notes of #146 are up as #174.
   Going on from the save (10.4, first step) is up as #172, and row 18's two parts, joined under one name, as #173 in place of #170 and #171. Each has one
   fresh checker. The daily limit as the only limit (10.2) starts on top of #172. The trivial path (10.5) is read again and waits for #168.
