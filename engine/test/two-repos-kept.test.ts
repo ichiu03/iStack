@@ -3,14 +3,13 @@
 // without its words; an undo waits. And whoever changes what keeps two repos apart needs the user.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { protectedChanges } from "../../ci/test-guard.ts";
 import { ASKS, type CantDoWorld, cantDoWorld, ends } from "../../test-support/cant-do-world.ts";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { type GroupWorld, groupWorld, PLAIN } from "../../test-support/group-world.ts";
+import { changing } from "../../test-support/needs-label.ts";
 import { answer, fixClaude, openedWorld, PR_BODY } from "../../test-support/review-world.ts";
 import { type UndoWorld, undoWorld } from "../../test-support/undo-world.ts";
 import type { IsolationPlaces } from "../src/conductor/isolation.ts";
-import { changeRisk } from "../src/conductor/risk.ts";
 import { readLedger } from "../src/ledger/ledger.ts";
 import { apart, guarded } from "../src/private-names.ts";
 import { type Repos, readRepos } from "../src/repos.ts";
@@ -170,9 +169,6 @@ it.each([
 ])(
   "a change to %s, which keeps two repos apart, is high risk and needs the label",
   async (path) => {
-    expect(await readFile(new URL(`../../${path}`, import.meta.url), "utf8")).not.toBe("");
-    const file = { filename: path, status: "modified", patch: "" };
-    expect(await changeRisk("low", [file])).toMatchObject({ level: "high" });
-    expect(protectedChanges(`M\0${path}\0`)).toHaveLength(1);
+    expect(await changing(path)).toEqual({ level: "high", label: true });
   },
 );

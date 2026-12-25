@@ -6,7 +6,13 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { callCopy } from "../../test-support/rough-claude.ts";
-import { commitFiles, gitIn, type RunClone, runClone } from "../../test-support/run-clone.ts";
+import {
+  commitFiles,
+  gitIn,
+  mergedSince,
+  type RunClone,
+  runClone,
+} from "../../test-support/run-clone.ts";
 import { bringBase } from "../src/conductor/clash-run.ts";
 import { checkIncoming, harvest, pushIncoming } from "../src/conductor/isolation.ts";
 import type { Gh } from "../src/gh.ts";
@@ -244,9 +250,7 @@ describe("a push that settles a clash", () => {
     async () => {
       const run = await runClone(OURS, "istack/7/claude-code/1");
       run.clone.apart = () => over(PRIVATE)(OURS);
-      const newest = await commitFiles(run.machine, [["a.md", `As ${SECOND}, theirs.\n`]]);
-      gitIn(run.machine, "push", "-q", "origin", "HEAD:main");
-      gitIn(run.clone.mirror, "fetch", "-q", run.origin, "+refs/heads/main:refs/heads/main");
+      const newest = await mergedSince(run, [["a.md", `As ${SECOND}, theirs.\n`]]);
       await commitFiles(run.clone.dir, [["a.md", "ours\n"]]);
       await bringBase(run.clone, newest, process.env);
       const settle = async (files: Record<string, string>) => {

@@ -663,6 +663,18 @@ async function commitRest(
   const g = async (...args: string[]) => (await git([...paths, ...args], own, timeoutMs)).trim();
   const files = async (...args: string[]) =>
     (await git([...paths, "ls-files", "-z", ...args], own, timeoutMs)).split("\0").filter(Boolean);
+  // The names nobody tracks and the repo doesn't ignore, letter for letter, whatever the disk takes for one.
+  const fresh = async () => {
+    const list = [
+      "-c",
+      "core.ignorecase=false",
+      "ls-files",
+      "-z",
+      "--others",
+      "--exclude-standard",
+    ];
+    return new Set((await git([...paths, ...list, ...work], own, timeoutMs)).split("\0"));
+  };
   if (!(await lstat(dir)).isDirectory()) throw new Refused("its clone was replaced");
   if (/^160000 /m.test(await g("ls-tree", "-r", tip)))
     throw new Refused("its branch has a submodule");
@@ -681,9 +693,10 @@ async function commitRest(
   const never = [...inner, ...(kept[0] ? [kept[0]] : [])];
   const renamed = await newCase(dir, await files("--cached"));
   const old = new Set(renamed.map(({ was }) => was));
+  const wanted = old.size ? await fresh() : old;
   const all = [
     ...changed.filter((path) => !old.has(path)),
-    ...renamed.map(({ now }) => now),
+    ...renamed.map(({ now }) => now).filter((path) => wanted.has(path)),
     ...special,
   ];
   const refused = all.filter((path) => without?.test(path));
