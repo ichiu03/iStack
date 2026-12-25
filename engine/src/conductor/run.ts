@@ -10,10 +10,12 @@ import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promi
 import { rowOf } from "../alfred/correction-rows.ts";
 import type { Attempt, PlanWords, RoutedTicket, RunOutcome, TicketKey } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
-import { type AttemptRow, appendRow, SCHEMA_VERSION } from "../ledger/ledger.ts";
+import { othersPlaces } from "../kept-places.ts";
+import { type AttemptRow, appendRow, rowRepo, SCHEMA_VERSION } from "../ledger/ledger.ts";
 import type { PriceTable } from "../ledger/prices.ts";
 import { pstackHome, pstackInUse } from "../pstack/in-use.ts";
-import { type RunLimits, readRunLimits } from "../registry.ts";
+import { type RunLimits, readRepo, readRunLimits } from "../registry.ts";
+import { reposOf } from "../repos.ts";
 import { roughHome } from "../rough/kept.ts";
 import { forRun, namedIn } from "../rough/on-ticket.ts";
 import { readCloud, readCloudKey } from "../settings.ts";
@@ -212,6 +214,8 @@ interface Live {
   refused?: string;
   /** Why a fix run's PR moved on without it (Superseded). */
   superseded?: string;
+  /** Other repos' folders, which it may not read. */
+  shut: string[];
 }
 
 /** How long a kept clone's work waits after it was tried again in vain: twice as long each time, up to the most. */
@@ -378,6 +382,7 @@ export class Runner {
       over,
       drafts: [],
       tastes: [],
+      shut: [],
     };
   }
 
@@ -455,6 +460,7 @@ export class Runner {
         this.evidence.folder,
         this.#cloudFolder,
       ],
+      shut: live.shut,
       deps: {
         gh: deps.gh,
         env: deps.env,
@@ -514,6 +520,7 @@ export class Runner {
       if (this.#withStore((store) => store.keptClones()).some(isOf(attempt)))
         await this.#saveKept(attempt);
       live.saved = this.#withStore((store) => savedFor(store, attempt));
+      live.shut = await this.#shut(attempt);
       await this.#resume(live);
       if (!live.stopped) {
         const work = this.#work(live, body);
@@ -528,6 +535,12 @@ export class Runner {
     }
     if (!ended) return this.#end(live, {}); // stopped before it had a worker: it never gets one
     this.#track(this.#watch(live, ended));
+  }
+
+  /** The folders that other repos' work is in, too. */
+  async #shut(attempt: Attempt): Promise<string[]> {
+    const { settingsFile, registryFile } = this.deps;
+    return othersPlaces(attempt, settingsFile, await reposOf(settingsFile, registryFile));
   }
 
   /**
@@ -1336,6 +1349,7 @@ export class Runner {
         recorded_at: ended.toISOString(),
         ticket: attempt.number,
         pr,
+        ...rowRepo(attempt.repo, await readRepo(this.deps.registryFile)),
         type: ticket?.type ?? null,
         risk: ticket?.risk ?? null,
         size: ticket?.size ?? null,

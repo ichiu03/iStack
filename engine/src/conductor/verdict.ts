@@ -107,28 +107,41 @@ export function applyVerdict(
 export interface ClaimTerms {
   /** The daily limit; null while the user has it off, or for one that costs nothing. */
   cap: number | null;
+  /** The most reviews at once, over all repos; no limit when left out. */
+  most?: number;
   unpaused?: boolean;
   /** The names agents go by (NamesSetting), for a reviewer; none when no agent reviews. */
   names?: readonly string[];
 }
 
 /**
+ * Whether a head has a verdict that stands, its ticket is being reviewed, or `most` tickets are, of whatever
+ * repo: they are all checked on one Mac.
+ */
+function isTaken(store: TicketStore, review: NewReview, most = Number.POSITIVE_INFINITY): boolean {
+  const had = store.review(review);
+  if (had?.verdict && !had.stale && had.counted) return true;
+  const going = store.openReviews();
+  const { repo, number } = review;
+  return going.length >= most || going.some((one) => one.repo === repo && one.number === number);
+}
+
+/**
  * Claims the review of a ticket's PR at a head, in one write transaction, so two engines never
  * review one ticket at once: the ticket is in review, nothing reviews it now, and this head has no
- * verdict that stands. Once the day's dollars have reached the daily `cap` it waits, and one with `unpaused` set isn't claimed while reviews are paused.
+ * verdict that stands. Once the day's dollars have reached the daily `cap` it waits, and so does one with
+ * `most` going on already, in whatever repo; one with `unpaused` set isn't claimed while reviews are paused.
  */
 export function claimReview(
   store: TicketStore,
   review: NewReview,
-  { cap, unpaused, names = [] }: ClaimTerms,
+  { cap, most, unpaused, names = [] }: ClaimTerms,
   now: Date,
 ): "claimed" | "busy" | "capped" {
   const { repo, number } = review;
   return store.transaction(() => {
-    const had = store.review(review);
-    const judged = had?.verdict && !had.stale && had.counted;
-    const open = store.openReviews().some((one) => one.repo === repo && one.number === number);
-    if (store.ticket(repo, number)?.state !== "in_review" || judged || open) return "busy";
+    if (store.ticket(repo, number)?.state !== "in_review") return "busy";
+    if (isTaken(store, review, most)) return "busy";
     if (unpaused && store.reviewPause(repo) !== undefined) return "busy";
     if (moneyLimit(store, { daily_cap_usd: cap }, now)) return "capped";
     store.startReview(review, 0);

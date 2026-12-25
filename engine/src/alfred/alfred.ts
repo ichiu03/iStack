@@ -37,7 +37,14 @@ import {
   userText,
   versionOf,
 } from "./answer.ts";
-import { alreadyFiled, dryRun, type FilingRun, readFiled, runScript } from "./filing.ts";
+import {
+  alreadyFiled,
+  dryRun,
+  type FilingRun,
+  readFiled,
+  refuseDrafts,
+  runScript,
+} from "./filing.ts";
 import { changeIssue, type Hands, readBase, routeFiled } from "./issues.ts";
 import { clearFolder, keepOnly, newFolder, removeFolder } from "./leftovers.ts";
 import {
@@ -96,6 +103,8 @@ export interface AlfredDeps {
   settingsFile: string;
   /** The GitHub repo the conductor works on. */
   repo: string;
+  /** iStack's own repo, whose call files are where they always were; `repo` by default. */
+  own?: string;
   gh: Gh;
   env: NodeJS.ProcessEnv;
   /** His rules' folder; see rulesPath. */
@@ -902,6 +911,7 @@ export class Alfred {
         .map(({ title, body }) => findSecret(`${title}\n${body}`))
         .find((one) => one !== null);
       if (secret) throw new Shown(`Nothing was filed: a draft holds what looks like ${secret}.`);
+      await refuseDrafts(this.#deps, request);
       if (request.revises === null) await this.#fileNew(request, run);
       else await this.#fileChange(request, request.revises, run);
       return { phase: "filed", error: null };

@@ -28,6 +28,7 @@ import {
   claudeArgs,
   claudeTemp,
   HOME_SECRETS,
+  letIn,
   outbox,
   parseEvent,
   runEnv,
@@ -105,6 +106,8 @@ export interface PlaceOptions {
   env: NodeJS.ProcessEnv;
   /** The engine's state files, denied to the agent and all it runs. */
   engineFiles: string[];
+  /** Folders all it runs may not read but for its own places in them, while there is another repo (kept-places.ts). */
+  shut?: (() => Promise<string[]>) | undefined;
   /** The sandbox as this machine can enforce it (bench/container.ts's linuxSandbox). */
   confine?: (sandbox: Sandbox, work: string) => Sandbox;
 }
@@ -530,7 +533,7 @@ class Room implements CheckPlace {
   }
 
   async check({ system, brief, spent }: Step): Promise<Checked> {
-    const { model, effort, command, engineFiles, confine } = this.#options;
+    const { model, effort, command, engineFiles, shut, confine } = this.#options;
     const heard = new Heard(this.wrote);
     const count = spent && meter(spent);
     const run = { model, effort: effort as never, session: this.#session, log: this.#log };
@@ -538,7 +541,9 @@ class Room implements CheckPlace {
     const own = [this.given, this.#own, ...denyWrite];
     const answers = this.#desk ? [answersDir(this.#log)] : [];
     const worker = sandboxFor(this.#work, this.#tmp, engineFiles, own, answers);
-    const sandbox = { ...worker, allowWrite: [...worker.allowWrite, ...allowWrite] };
+    const mine = [this.#work, this.#tmp, this.given, outbox(this.#log), claudeTemp(this.#session)];
+    const open = { ...worker, allowWrite: [...worker.allowWrite, ...allowWrite] };
+    const sandbox = letIn(open, (await shut?.()) ?? [], mine);
     const args = [
       ...claudeArgs(run, await this.#scripts(), confine?.(sandbox, this.#work) ?? sandbox, {
         web: false,

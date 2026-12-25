@@ -10,6 +10,7 @@ import {
   commitFiles,
   gitGiven,
   gitIn,
+  mergedSince,
   type RunClone,
   runClone,
 } from "../../test-support/run-clone.ts";
@@ -129,13 +130,11 @@ describe("the work of a run that settles a clash", { timeout: GIT_HEAVY }, () =>
   beforeEach(async () => {
     run = await runClone("owner/repo", "istack/7/claude-code/1");
     // Merged on GitHub since: another line for the same file, and what the run itself mustn't bring.
-    newest = await commitFiles(run.machine, [
+    newest = await mergedSince(run, [
       ["a.md", "theirs\n"],
       [".github/workflows/x.yml", "on: push\n"],
       [SECRET, `${github}\n`],
     ]);
-    gitIn(run.machine, "push", "-q", "origin", "HEAD:main");
-    gitIn(run.clone.mirror, "fetch", "-q", run.origin, "+refs/heads/main:refs/heads/main");
     await commitFiles(run.clone.dir, [["a.md", "ours\n"]]);
     await bringBase(run.clone, newest, process.env);
   });

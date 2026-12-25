@@ -71,6 +71,11 @@ levels:
       - "engine/src/pstack/**"   # which text from outside steers every agent
       - "engine/src/try/lock.ts" # the sandbox a pull request is tried in
       - "engine/src/work-skills.ts"          # the checking agents' rules
+      - "engine/src/repos.ts"                # says which other repos there are
+      - "engine/src/private-names.ts"        # keeps one repo's name out of another
+      - "engine/src/kept-places.ts"          # which of another repo's folders no agent may read
+      - ".claude/skills/alfred/whose.sh"     # the same for a call
+      - ".claude/skills/alfred/file-drafts.sh"    # files tickets from a call
       - "ci/**"                  # judges every change
   medium:
     areas: [other behaviour changes, new dependencies, changes across several areas, any test change]

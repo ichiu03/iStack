@@ -119,6 +119,11 @@ const MEANS: [RegExp, string, Cause][] = [
     "It didn't settle what clashes with the changes merged since",
     "own",
   ],
+  [
+    /^couldn't (?:open its|push to) PR.*?: (?:its commits|its PR's title or body) names? another of your repos/,
+    "What it made names another of your repos, so iStack sent none of it to GitHub",
+    "own",
+  ],
   [/^couldn't (?:open its|push to) PR/, "Its work couldn't be handed in on GitHub", "own"],
   [
     /^it ended without asking for (?:a PR|its fixes to be pushed)(?:, but listed \d+ other problems?)?; denied: /,

@@ -3,6 +3,7 @@
 // fresh agents settles the first one, of what one agent found; any other is the user's. See
 // docs/architecture.md, "The group".
 import type { Attempt, TicketKey } from "../api.ts";
+import { LEFT_OUT } from "../review/comment.ts";
 import { plain } from "../review/plain.ts";
 import { CLASH, type ReviewResult } from "../review/result.ts";
 import { findings, quoted } from "./brief.ts";
@@ -74,12 +75,15 @@ ${quoted(words, 4_000)}`;
 export const disputeMarker = ({ number }: TicketKey, { attempt }: Dispute) =>
   `<!-- istack:dispute ${number}/${attempt} -->`;
 
-/** What the pull request says of a dispute, in a comment: the builder's words, with no mention and closing nothing. */
-export function disputeComment(key: TicketKey, one: Dispute): string {
+/**
+ * What the pull request says of a dispute, in a comment: the builder's words, with no mention and closing
+ * nothing; or, not `whole`, that there is one.
+ */
+export function disputeComment(key: TicketKey, one: Dispute, whole = true): string {
   const words = closingOnly(unmentioned(one.words), key.repo, key.number).text;
   return `${disputeMarker(key, one)}
-The agent that built this pull request says that what a check found isn't a problem. iStack puts its words here:
-
-${quoted(words, 5_000)}
+The agent that built this pull request says that what a check found isn't a problem. ${
+    whole ? `iStack puts its words here:\n\n${quoted(words, 5_000)}` : LEFT_OUT
+  }
 `;
 }

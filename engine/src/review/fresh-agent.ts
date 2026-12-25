@@ -10,7 +10,13 @@ import { pathToFileURL } from "node:url";
 import { AT_LIMIT, SIGNED_OUT } from "../claude-words.ts";
 import { ALONE } from "./check-alone.ts";
 import { answerProblem, type CheckAnswer, type CheckPlan, planProblem } from "./check-answer.ts";
-import { type Checked, type CheckPlace, type OpenPlace, onThisMachine } from "./check-place.ts";
+import {
+  type Checked,
+  type CheckPlace,
+  type OpenPlace,
+  onThisMachine,
+  type PlaceOptions,
+} from "./check-place.ts";
 import { commandOf, provenAnswer, type Witness } from "./check-proof.ts";
 import { checkBrief, checkSystem, planBrief, planSystem } from "./check-words.ts";
 import { quotable } from "./ci-log.ts";
@@ -259,6 +265,8 @@ export interface FreshAgentOptions extends Runs {
   command?: string;
   env?: NodeJS.ProcessEnv;
   engineFiles?: string[];
+  /** What else its shell may not read (PlaceOptions). */
+  shut?: PlaceOptions["shut"];
   /** Where its rooms are made (check-place.ts): the engine's own home. */
   checksDir: string;
   /** Where it works; this machine by default. */
@@ -267,9 +275,9 @@ export interface FreshAgentOptions extends Runs {
 
 export function freshAgent({ place, ...options }: FreshAgentOptions): Reviewer {
   const here: OpenPlace = async (input, started) => {
-    const { command = "claude", env = process.env, engineFiles = [], checksDir } = options;
+    const { command = "claude", env = process.env, engineFiles = [], shut, checksDir } = options;
     const terms = await termsOf(options);
-    return onThisMachine({ ...terms, command, env, engineFiles, checksDir })(input, started);
+    return onThisMachine({ ...terms, command, env, engineFiles, shut, checksDir })(input, started);
   };
   const open = place ?? here;
   return {
