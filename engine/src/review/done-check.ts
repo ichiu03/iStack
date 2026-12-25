@@ -8,6 +8,7 @@
 import { isCollected } from "../../../ci/check-files.ts";
 import { BOT, type Job, MARKER, type Step } from "../../../ci/proof-comment.ts";
 import type { CriterionEvidence, EvidencePage, Gate, Proof } from "../api.ts";
+import { NOT_STARTED, neverStarted } from "./ci-end.ts";
 import type { PrFacts } from "./facts.ts";
 import {
   type Criterion,
@@ -80,14 +81,19 @@ function emptyPass({ jobs, more_jobs }: PrFacts): string | null {
 
 /** What to call a CI that didn't pass: that it failed, or what is missing from a run that succeeded. */
 export const ciFailed = ({ summary }: Gate): string =>
-  summary?.includes(" concluded success, but ") ? `CI ${summary}` : "CI failed";
+  summary?.endsWith(NOT_STARTED)
+    ? NOT_STARTED
+    : summary?.includes(" concluded success, but ")
+      ? `CI ${summary}`
+      : "CI failed";
 
 function ciGate(facts: PrFacts, link: Links): Gate {
   const { run, head } = facts;
   if (!run) return { state: "missing", summary: `CI hasn't run on ${short(head)}`, link: null };
   const result = run.conclusion ?? run.status;
   const summary = `run ${run.id} ${run.status === "completed" ? "concluded" : "is"} ${plain(result, 30)}`;
-  const but = result === "success" && emptyPass(facts);
+  const unrun = result === "failure" && neverStarted(facts.jobs) && NOT_STARTED;
+  const but = result === "success" ? emptyPass(facts) : unrun;
   if (but) return { state: "failure", summary: `${summary}, but ${but}`, link: link.run(run.id) };
   const state =
     run.status !== "completed" ? "pending" : result === "success" ? "success" : "failure";
@@ -347,13 +353,23 @@ const CI_GOES_ON = /^CI hasn't passed on the head: (?:CI hasn't run on |run \d+ 
 export const staysUndone = (reasons: string[]): string[] =>
   reasons.some((one) => CI_GOES_ON.test(one)) ? [] : reasons.filter((one) => STAYS.test(one));
 
+/** Ends why a PR is the user's for what CI never brought. */
+const LATE = ", an hour after its CI ended";
+
 /**
  * Why a PR the done check doesn't call done is the user's, or null when that may still pass by itself:
  * CI, `test-guard` and CI's proof comment are all in for the head, so what is left against it is
- * something nobody proved, and only a person can settle that.
+ * something nobody proved, and only a person can settle that. So it is for what isn't in once CI brings
+ * nothing more (`ended`), but not for a check that failed: that may be run again.
  */
-export function leftToUser({ done, reasons, ci, guard, proofComment: comment }: EvidencePage) {
-  return done || gateProblems(ci, guard, comment).length ? null : reasons.join("; ");
+export function leftToUser(page: EvidencePage): string | null {
+  const { done, reasons, ci, guard, proofComment: comment, ended } = page;
+  if (done) return null;
+  const all = reasons.join("; ");
+  if (!gateProblems(ci, guard, comment).length) return all;
+  if (!ended) return null;
+  if (ended.why) return ended.why;
+  return ci.state !== "success" || guard.state === "failure" ? null : `${all}${LATE}`;
 }
 
 /** The done check on these facts, with the review verdict (or why it didn't parse) if there is one. */
@@ -405,6 +421,7 @@ export function doneCheck(
     ci,
     guard,
     proofComment: comment,
+    ...(facts.ended && { ended: facts.ended }),
     criteria: evidence,
     testChanges: plain(testChanges(facts.body), BLOCK, true),
     verdict: review && {

@@ -69,7 +69,7 @@ function runsOn(head_sha: string, event: string) {
 /** The jobs of one: the required check, `job` in place of it, or a job cut short that it gathers. */
 function jobsOf(run: number) {
   const { conclusion = "success", job = "check", cut } = runs[run - 100] ?? {};
-  const one = { id: 1, status: "completed", steps: [] };
+  const one = { id: 1, status: "completed", steps: [{}] }; // as of a job that ran
   const passed = job === "check" ? [] : [{ ...one, name: "check", conclusion: "success" }];
   const part = cut ? [{ ...one, name: "windows", conclusion: cut }] : [];
   return { jobs: [{ ...one, name: job, conclusion }, ...passed, ...part] };

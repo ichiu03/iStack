@@ -92,6 +92,9 @@ function whereOn(off: ChecksOff["off"]): string {
 }
 
 function offWords({ off, unread }: ChecksOff): string {
+  // FREE_PLAN (engine/src/api.ts): not something to wait for, or to switch on.
+  if (!off.length && unread?.why.startsWith("GitHub's free plan "))
+    return `Nothing merges by itself: ${unread.why}, so you merge there on GitHub.`;
   if (!off.length)
     return `Nothing merges by itself: iStack couldn't read from GitHub whether its checks are on (${unread?.why}), since ${when(unread?.since ?? "")}. They are ${EVERYWHERE}. ${BY_HAND}`;
   const named = off.slice(0, NAMED).map(({ what, since }) => `${what} (noticed ${when(since)})`);

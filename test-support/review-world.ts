@@ -64,7 +64,8 @@ Closes #${TICKET}
 None
 `;
 
-type Ci = "green" | "red" | "pending" | "cancelled";
+/** `missing`: GitHub started none. `unstarted`: it ended the job before its first step. */
+type Ci = "green" | "red" | "pending" | "cancelled" | "missing" | "unstarted";
 
 interface Comment {
   id: number;
@@ -72,7 +73,10 @@ interface Comment {
   user: { login: string };
 }
 
-const CONCLUSION = { green: "success", red: "failure", pending: null, cancelled: "cancelled" };
+const CONCLUSION = {
+  ...{ green: "success", red: "failure", pending: null, cancelled: "cancelled" },
+  ...{ missing: null, unstarted: "failure" },
+};
 
 /** GitHub, as far as a review looks: one PR's state (107's), CI per commit, its comments. */
 export class ReviewGithub {
@@ -90,7 +94,12 @@ export class ReviewGithub {
   /** What the reviews and the conductor wrote; CI's own proof comment is made per head. */
   readonly comments: Comment[] = [];
   /** test-guard's status, as the review watch reads it. */
-  guard = { state: "success", description: "No existing tests or checks changed." };
+  guard: { state: string; description: string } | null = {
+    ...{ state: "success", description: "No existing tests or checks changed." },
+  };
+  /** When CI ended, and when anything last happened on the pull request; left out until a test says. */
+  ended?: string;
+  touched?: string;
   readonly calls: string[][] = [];
   /** The labels on the PR, and who put each on, as its events say. */
   labels: { name: string; by: string }[] = [];
@@ -205,7 +214,8 @@ export class ReviewGithub {
       return "";
     },
     "run list": (args) => {
-      const run = this.#run(args[args.indexOf("--commit") + 1] as string);
+      const [run] = this.#runsOn(args[args.indexOf("--commit") + 1] as string);
+      if (!run) return "[]";
       return JSON.stringify([{ ...run, databaseId: run.id, createdAt: "2026-12-18T00:00:00Z" }]);
     },
     "run view": () =>
@@ -222,6 +232,7 @@ export class ReviewGithub {
       ...{ number: this.number, headRefOid: this.head, baseRefName: "main", ...this.pr },
       // As on GitHub: where `main` was as the PR was opened, not where it is now.
       baseRefOid: this.#opened,
+      ...{ updatedAt: this.touched, url: `https://github.com/${FAKE_REPO}/pull/${this.number}` },
       labels: this.labels.map(({ name }) => ({ name })),
       closingIssuesReferences: [...this.pr.body.matchAll(/Closes #(\d+)/g)].map(([, n]) => ({
         number: Number(n),
@@ -230,18 +241,23 @@ export class ReviewGithub {
     };
   }
 
+  #ciOn = (sha: string): Ci => this.ciOf.get(sha) ?? this.ci;
+  #runsOn = (sha: string) => (this.#ciOn(sha) === "missing" ? [] : [this.#run(sha)]);
+
   #run(sha: string) {
-    const ci = this.ciOf.get(sha) ?? this.ci;
+    const ci = this.#ciOn(sha);
     return {
       ...{ id: 900, run_attempt: 1, event: "pull_request", path: ".github/workflows/ci.yml" },
       ...{ head_sha: sha, head_repository: { full_name: FAKE_REPO } },
       ...{ status: ci === "pending" ? "in_progress" : "completed", conclusion: CONCLUSION[ci] },
+      updated_at: this.ended,
     };
   }
 
   #jobs(sha: string) {
     const { conclusion } = this.#run(sha);
-    const steps = [{ number: 1, name: "Run pnpm test", status: "completed", conclusion }];
+    const step = { number: 1, name: "Run pnpm test", status: "completed", conclusion };
+    const steps = this.#ciOn(sha) === "unstarted" ? [] : [step];
     return [{ id: 31, name: "check", status: "completed", conclusion, steps }];
   }
 
@@ -322,11 +338,16 @@ export class ReviewGithub {
     return from && to ? this.#compare(from, to) : this.#about(path);
   }
 
+  #statuses() {
+    const { guard } = this;
+    return { statuses: guard ? [{ context: "test-guard", target_url: "", ...guard }] : [] };
+  }
+
   #about(path: string): unknown {
     // Any other branch that a test only names is where `main` is.
     if (/^commits\/(?![0-9a-f]{40})/.test(path)) return this.#commitOf("main");
     const sha = /[0-9a-f]{40}/.exec(path)?.[0] ?? "";
-    if (path.startsWith("actions/runs?")) return { workflow_runs: [this.#run(sha)] };
+    if (path.startsWith("actions/runs?")) return { workflow_runs: this.#runsOn(sha) };
     if (path.startsWith("actions/runs/900/jobs")) return { jobs: this.#jobs(this.head) };
     if (path === `commits/${sha}`) return this.#commitOf(sha);
     if (path === `git/trees/${sha}?recursive=1`) {
@@ -337,9 +358,7 @@ export class ReviewGithub {
       });
       return { truncated: false, tree };
     }
-    if (path === `commits/${sha}/status`) {
-      return { statuses: [{ context: "test-guard", target_url: "", ...this.guard }] };
-    }
+    if (path === `commits/${sha}/status`) return this.#statuses();
     const lists: Record<string, () => unknown[]> = {
       [`issues/${this.number}/comments`]: () => [
         ...(this.proofPosted ? [this.#proofComment()] : []),

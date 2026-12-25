@@ -1,6 +1,7 @@
 // What went wrong with a `gh` call, in plain words: gh's own message holds the whole command, and may
 // hold paths of this Mac or a token.
 
+import { FREE_PLAN } from "../api.ts";
 import { OddSettings } from "../repos.ts";
 
 export interface GhProblem {
@@ -26,6 +27,7 @@ const PROBLEMS: [RegExp, string][] = [
     "GitHub's rules for the branch don't allow it yet",
   ],
   [/merge commits are not allowed/i, "this repository doesn't allow merge commits"],
+  [/Upgrade to GitHub/, FREE_PLAN],
   [/HTTP 403|resource not accessible|must have \w+ (?:rights|access)/i, "this login may not do it"],
 ];
 

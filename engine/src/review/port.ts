@@ -41,11 +41,12 @@ export interface CiJob {
 
 /**
  * CI's results for the head commit, read from the Actions API by workflow path: `green` only when
- * its run concluded `success`; `pending` while it runs; `missing` when no run is found. A `green`
+ * its run concluded `success`; `pending` while it runs; `missing` when no run is found; `unstarted` when GitHub ended
+ * its jobs before their first step. A `green`
  * with no `runId` is the benchmark's, which has no CI (engine/src/bench/judge.ts).
  */
 export interface CiResult {
-  state: "green" | "red" | "pending" | "missing";
+  state: "green" | "red" | "pending" | "missing" | "unstarted";
   runId: number | null;
   conclusion: string | null;
   jobs: CiJob[];

@@ -8,7 +8,7 @@ import { FAKE_REPO, issue, world } from "./github-fake.ts";
 import { TICKET_BODY } from "./review-world.ts";
 import { DOCS_TICKET, FAKE_LOGIN, fakeRunGh, type RunIssue } from "./worker-fake.ts";
 
-type Ci = "green" | "red" | "pending" | "missing" | "cancelled";
+type Ci = "green" | "red" | "pending" | "missing" | "cancelled" | "unstarted";
 
 export interface FakePr {
   number: number;
@@ -30,7 +30,7 @@ interface State {
 
 const DONE = {
   ...{ green: "success", red: "failure", cancelled: "cancelled" },
-  ...{ pending: null, missing: null },
+  ...{ pending: null, missing: null, unstarted: "failure" },
 };
 
 export class PieceGithub {
@@ -194,8 +194,9 @@ export class PieceGithub {
       const pr = this.prs.find(
         (one) => Number.parseInt(one.sha.slice(0, 8), 16) === Number(args[2]),
       );
-      const conclusion = DONE[this.#ciOf(pr?.sha ?? "")];
-      const steps = [{ number: 1, name: "Run pnpm test", conclusion }];
+      const ci = this.#ciOf(pr?.sha ?? "");
+      const conclusion = DONE[ci];
+      const steps = ci === "unstarted" ? [] : [{ number: 1, name: "Run pnpm test", conclusion }];
       return JSON.stringify({ jobs: [{ databaseId: 31, name: "check", conclusion, steps }] });
     },
   };

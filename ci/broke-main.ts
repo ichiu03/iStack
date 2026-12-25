@@ -57,8 +57,11 @@ export const RUN_THEM = "run its checks again on GitHub";
 
 const named = (jobs: Job[]) => jobs.map(({ name }) => `"${name.slice(0, 80)}"`).join(", ");
 
-const didFail = (job: Job) => job.conclusion === "failure";
-const wasCut = ({ conclusion }: Job) => conclusion !== null && conclusion in CUT;
+/** Whether GitHub ended a job before its first step, as when an account has no minutes left. */
+export const neverRan = ({ conclusion, steps }: { conclusion: string | null; steps?: unknown[] }) =>
+  conclusion === "failure" && !steps?.length;
+const didFail = (job: Job) => job.conclusion === "failure" && !neverRan(job);
+const wasCut = (job: Job) => neverRan(job) || (job.conclusion !== null && job.conclusion in CUT);
 
 /**
  * One run's jobs that count: its required checks, or what one stands for when it failed. `check` in
@@ -68,7 +71,9 @@ const wasCut = ({ conclusion }: Job) => conclusion !== null && conclusion in CUT
 function counting(jobs: Job[], required: Set<string>): Job[] {
   const checks = jobs.filter((job) => required.has(job.name));
   const others = jobs.filter((job) => !required.has(job.name));
-  if (!checks.some(didFail) || others.some(didFail)) return checks;
+  const broke = others.filter(didFail);
+  if (checks.some(neverRan) && broke.length) return broke;
+  if (!checks.some(didFail) || broke.length) return checks;
   const cut = others.filter(wasCut);
   return cut.length ? [...checks.filter((job) => !didFail(job)), ...cut] : checks;
 }
@@ -81,7 +86,8 @@ function judged(jobs: Job[], running: boolean): Omit<Checks, "failed"> {
     return { state: "pending", why: "" };
   const odd = jobs.find((job) => job.conclusion !== "success");
   if (odd) {
-    const how = ENDED[odd.conclusion ?? ""] ?? "ended without an answer";
+    const ended = ENDED[odd.conclusion ?? ""] ?? "ended without an answer";
+    const how = neverRan(odd) ? "was never started by GitHub" : ended;
     return { state: "unknown", why: `${named([odd])} ${how}`, todo: RUN_THEM };
   }
   if (jobs.length) return { state: "green", why: "" };

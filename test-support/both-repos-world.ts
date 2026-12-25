@@ -52,6 +52,8 @@ export class RepoGithub {
   readonly github: ReviewGithub;
   trouble: Trouble | null = null;
   mergedAt: string | null = null;
+  /** What GitHub calls it, when that isn't what the test does. */
+  called: string | null = null;
   /** The files of its pull request, once that is merged: GitHub still lists them, though `main` has them now. */
   #mergedFiles: string | null = null;
   /** The risk rules on its default branch; iStack's own go by its files. */
@@ -71,17 +73,19 @@ export class RepoGithub {
   #standing(path: string): string | undefined {
     const why = this.trouble && (TROUBLE[this.trouble] as Record<string, string>)[path];
     if (why) throw new Error(why);
-    if (path === "") return JSON.stringify({ permissions: { push: true } });
+    if (path === "") return JSON.stringify({ full_name: FAKE_REPO, permissions: { push: true } });
     return ["/commits?per_page=1", "/contents/pnpm-lock.yaml"].includes(path) ? "[]" : undefined;
   }
 
   /** As if the repo were the one that review-world.ts knows. */
   readonly gh: Gh = async (args) => {
     this.calls.push(args);
-    const said = await this.#answer(args.map((arg) => arg.replaceAll(this.repo, FAKE_REPO)));
-    const [owner, name] = this.repo.split("/");
+    const said = await this.#answer(
+      args.map((arg) => arg.replaceAll(new RegExp(this.repo, "gi"), FAKE_REPO)),
+    );
+    const [owner, name] = (this.called ?? this.repo).split("/");
     return said
-      .replaceAll(FAKE_REPO, this.repo)
+      .replaceAll(FAKE_REPO, this.called ?? this.repo)
       .replaceAll(
         '"name":"repo","owner":{"login":"owner"}',
         `"name":"${name}","owner":{"login":"${owner}"}`,

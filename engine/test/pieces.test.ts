@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { KEY } from "../../test-support/cant-do-world.ts";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { sqlOn } from "../../test-support/one-owner-world.ts";
 import {
@@ -246,6 +247,23 @@ describe("no answer to a small pull request", LONG, () => {
     expect(w.pieces()).toEqual(["1 landed", "2 open", "3 handed"]);
     w.pass(20 * 60_000);
     await inTheBig(w);
+  });
+
+  it("does so too when GitHub ended its CI before the first step, which is no answer to it", async () => {
+    const w = await ranWorld([`${THREE}${WHOLE}`]);
+    w.github.ci(PART_2, "unstarted");
+    await inTheBig(w);
+    expect(w.read((s) => s.ticketPieces(KEY))[1]?.reason).toBe("GitHub didn't start its checks");
+  });
+
+  it("is the user's then when nothing else is to come of its run, and no other run is paid", async () => {
+    const w = await ranWorld([part(1)]);
+    w.github.ci("Part 1", "unstarted");
+    await w.settle();
+    expect([w.state(), w.attempts().length, w.seen.length]).toEqual(["needs_user", 1, 0]);
+    expect(w.read((s) => s.routedTicket(FAKE_REPO, 7))?.route?.reason).toMatch(
+      /^PR #\d+ can't be checked: GitHub didn't start its checks: https:\/\/github\.com\/owner\/repo\/actions\/runs\/\d+$/,
+    );
   });
 
   it("does so too when its CI was cancelled, or has no end after an hour and a half", async () => {

@@ -204,7 +204,7 @@ describe("a branch GitHub requires no checks on", () => {
       ...{ id: Number(sha), path: "ci.yml", head_sha: sha, event },
       ...{ head_branch: "main", status: "completed" },
     });
-    const done = { id: 1, status: "completed", steps: [], name: job };
+    const done = { id: 1, status: "completed", steps: [{}], name: job }; // as of a job that ran
     const reads: [RegExp, (...found: string[]) => unknown][] = [
       [/^rules\//, rules],
       [

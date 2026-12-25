@@ -86,7 +86,8 @@ All five are done; `docs/architecture.md`, "More than one repo", says how.
 
 - Each job is rounded to whole minutes, at $0.006 a minute on 2-core Linux ([docs](https://docs.github.com/en/billing/reference/actions-runner-pricing)). With no payment method, Actions stop when the allowance is used.
 - An hour-long cloud agent uses 60 of those minutes. Public iStack pays nothing.
-- **Unchecked:** which plan the account has (GitHub wouldn't tell this login), Pro's price, and what the rules API answers on a private Free repo.
+- iStack takes it that the rules API answers a private Free repo with "Upgrade to GitHub Pro", and that a job without minutes fails with no step: `docs/architecture.md`, "Switched-off checks", says what iStack makes of it, and "When checks never come" what it does when minutes run out.
+- **Unchecked:** those two answers, live; which plan the account has (GitHub wouldn't tell this login), and Pro's price.
 - **Ruled out:** the Claude login as a plain repo secret (the plan forbids it), and running private jobs in the public repo (breaks criterion b).
 
 **On Free**, pieces 1 to 4 still work on the Mac, and the engine's own done check still demands green CI and the guard. But nothing stops a hand merge with red checks, and nothing merges by itself, so no merge is watched either (section 1C, "Broken main").

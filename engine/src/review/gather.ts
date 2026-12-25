@@ -3,6 +3,7 @@
 // by workflow path, `test-guard`'s status, the ticket the PR closes, and a clean copy of the head.
 // Everything read here is data for the reviewer, never instructions to the engine.
 import { forRepo, type Gh, ticketLabels } from "../gh.ts";
+import { neverStarted } from "./ci-end.ts";
 import { withOutput } from "./ci-log.ts";
 import { copyPr } from "./clone.ts";
 import { withScreenshots } from "./facts.ts";
@@ -150,7 +151,8 @@ export async function readCi(gh: Gh, repo: string, head: string): Promise<CiResu
   }));
   // Cancelled (by a newer push, or by hand) says nothing of the code: it hasn't finished.
   const done = run.status === "completed" && run.conclusion !== "cancelled";
-  const state = !done ? "pending" : run.conclusion === "success" ? "green" : "red";
+  const failed = neverStarted(jobs) ? "unstarted" : "red";
+  const state = !done ? "pending" : run.conclusion === "success" ? "green" : failed;
   return { state, runId: run.databaseId, conclusion: run.conclusion || null, jobs };
 }
 

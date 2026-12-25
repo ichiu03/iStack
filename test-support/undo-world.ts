@@ -22,7 +22,8 @@ import { answer, PR, TICKET, type WorldOptions } from "./review-world.ts";
  */
 export type Check =
   | ("success" | "failure" | "cancelled" | "timed_out" | "skipped" | "neutral" | "running" | "none")
-  | ("part cancelled" | "part timed_out" | "part failure");
+  | ("part cancelled" | "part timed_out" | "part failure")
+  | ("unstarted" | "part unstarted" | "unstarted, part failure"); // GitHub ended it before its first step
 
 interface UndoPull {
   number: number;
@@ -44,16 +45,28 @@ const flag = (args: string[], name: string) => args[args.indexOf(name) + 1] ?? "
 
 /** The jobs of a run whose required check came to `check`. */
 function jobsAt(id: number, check: Check) {
-  const part = /^part (\w+)$/.exec(check)?.[1];
-  const conclusion = check === "running" ? null : part ? "failure" : check;
+  const part = /part (\w+)$/.exec(check)?.[1];
+  const unstarted = check.startsWith("unstarted");
+  const conclusion = check === "running" ? null : part || unstarted ? "failure" : check;
+  const stepped = <T>(ran: boolean, step: T) => (ran ? [step] : []);
   // Not a required check: what it comes to counts only for why a required one failed.
-  const other = { status: "completed", conclusion: part ?? "failure" };
+  const other = {
+    status: "completed",
+    conclusion: !part || part === "unstarted" ? "failure" : part,
+  };
+  const partRan = part ? part !== "unstarted" : !unstarted;
   return [
     {
       ...{ id: id + 1, name: "check", status: conclusion ? "completed" : "in_progress" },
-      ...{ conclusion, steps: [{ number: 1, name: "Run pnpm test", conclusion }] },
+      ...{
+        conclusion,
+        steps: stepped(!unstarted, { number: 1, name: "Run pnpm test", conclusion }),
+      },
     },
-    { id: id + 2, name: "windows (2)", ...other, steps: [{ ...other, name: "Run pnpm e2e" }] },
+    {
+      ...{ id: id + 2, name: "windows (2)", ...other },
+      steps: stepped(partRan, { ...other, name: "Run pnpm e2e" }),
+    },
   ];
 }
 

@@ -79,6 +79,7 @@ process calls the engine.
   reviewer), `outside-review-rows.ts` (its `outside_waits` and `outside_skips` tables),
   `check-lines.ts` (what a change does to the tests and checks, line by line),
   `switched-off.ts` (checks switched off on GitHub) and `switched-off-rows.ts` (its `checks_off` table),
+  `no-checks.ts` (`NoChecks`: the watch that gives the user a PR CI will never have a result on),
   `clashes.ts` (open PRs that changed the same file, whose clash is settled first), `clash-run.ts` (what a PR
   clashes on or settled, and the merge its agent ends), `settled.ts` (whether it is settled, and what was done by hand),
   `clash-turns.ts` (whose clash is settled next), `latest.ts` (whether a PR's verdict still stands on the
@@ -128,7 +129,7 @@ process calls the engine.
   claude), `fake.ts`, `gather.ts` and `clone.ts` (the input
   from gh and git), `planted-changes.ts` (the changes that are wrong on purpose: data, for any test of
   what a check catches too) and `plant.ts` (one of them made into that input), `ci-log.ts` (what a failed CI step printed, made safe to quote), `comment.ts` (the PR comment), `diff.ts`, `review-cli.ts`. See "Reviewer"
-  below. Done check: `done-check.ts` (the rules, pure), `plain.ts` (makes PR and reviewer text plain), `outside.ts` (what the outside reviewer says of a PR),
+  below. Done check: `done-check.ts` (the rules, pure), `ci-end.ts` (whether CI brings anything more), `plain.ts` (makes PR and reviewer text plain), `outside.ts` (what the outside reviewer says of a PR),
   `outside-login.ts` (who may be it),
   `facts.ts` (reads the PR, ticket, CI, guard and proof comment through gh), `markdown.ts` (the
   ticket's goal, reasoning and done criteria, and the PR body's proof rows), `prose.ts` (the body's own
@@ -961,6 +962,13 @@ on this Mac: this repo is public, so no other repo's name is ever written in it.
   it is looked at again every 30 seconds. A step that fails there asks the same first (`isOutsideOn`, `wrong-with.ts`), and
   counts as stopped from outside, so a run or a small pull request that is under way loses none either. GitHub's limit
   on asking says nothing of the repo. It holds up nothing in another repo but planted checks, while a change of its waits for a check.
+- **Its name is GitHub's, letter for letter.** GitHub answers to another case, and to the name from before a repo was
+  renamed, but writes its own name in its runs and links. So every look compares that (`full_name`) with the line in the settings, and until the
+  user corrects the line its runs wait with "GitHub calls it octo/second: write it so in the settings file". No restart is
+  needed after that. What was under way goes on to its end meanwhile: the done check goes by the name in the PR's own link.
+- **After a repo is renamed on GitHub,** let what is in review or running there end, then write the new name in the
+  settings in place of the old. Its open tickets come in anew under it, to be said yes to again; what iStack kept of
+  the old name's tickets stays with that name, on this Mac only.
 - **Which repo a request is about** (`which-repo.ts`): a read says `?repo=`, a write `repo` in its body, and with
   neither it is iStack's own. One that isn't on is refused, whatever the route. The daily limit, the names, the
   roles and the other settings are for all repos at once. `GET /repos` lists the repos, with what waits for the
@@ -1969,7 +1977,8 @@ Design: `docs/plans/istack-plus-pstack-big-pr.md`; this is its step 2, so they l
   what landed, with the reason quoted in its brief (`piecesNews`). It counts as a failed try, but the count starts again
   once something landed. After 10 runs of one yes that handed in parts, however they ended but for a pause, the user is asked again; one that only asked them something isn't counted.
 - **No answer** (no CI after 20 minutes, CI cancelled or without an end after 90, the agent couldn't tell twice, or a step failed twice for a reason other than GitHub or the network being away) is no no:
-  that piece and those above go into the big one, whose checks are harder.
+  that piece and those above go into the big one, whose checks are harder. So it is when GitHub didn't start its CI ("When checks never come"); where no big one
+  is to come, the ticket is the user's then.
 - **Someone else's hand in it** (a push to a small PR, closing it, another base, or a push to the ticket's branch) gives the ticket to the user,
   and nothing of theirs is overwritten. What they pushed to a small one isn't in the big one unless they merge it into the ticket's branch:
   the ticket says so, and so does the next run's brief (`added`). That one stays open until the ticket is over. A run doesn't start on a ticket's branch someone moved; sent back
@@ -2613,7 +2622,7 @@ skips nothing else: CI, the fresh agent, the newest code and the high-risk list 
     named test that isn't in the head, a screenshot CI didn't take, a row edited since, a PR that
     closes another ticket) goes to `needs_user` too, with that as its reason (`leftToUser`), from the
     review's check or the merge's own last look; while what is missing may still come by itself (CI, the
-    guard, CI's proof comment) it stays `in_review`. CI red is a `fix` and counts as a round, though no reviewer ran; if CI is re-run
+    guard, CI's proof comment) it stays `in_review`, until CI brings nothing more ("When checks never come"). CI red is a `fix` and counts as a round, though no reviewer ran; if CI is re-run
     to green on that commit before the fix starts, the round is withdrawn and the head reviewed.
     A `fix` is a failed try of the run whose PR it judged, so at the default limits `max_review_rounds` is
     never reached; it stops a repo whose `max_failed_attempts` is higher.
@@ -3473,6 +3482,23 @@ merging by itself is set to. How to work through a night is pstack's (`autonomou
 - Known limits: a check whose job was emptied but still reports passes here (that change needs the label),
   and one that stopped reporting shows only after new pull requests.
 
+- **On GitHub's free plan** a private repo has no required checks to read: GitHub is taken to answer "Upgrade to GitHub Pro" (not seen live). That is said as it is
+  (`FREE_PLAN`), not as a login that may not ask: nothing merges by itself there, and the user merges on GitHub.
+
+## When checks never come
+A pull request may wait for something GitHub will never bring, as in a repo that isn't all set up. Each such wait has an end, where the
+ticket is the user's with the reason. `ciEnd` (`review/ci-end.ts`) says when CI on a commit brings nothing more by itself:
+- **No CI started,** an hour after anything last happened on the PR ("GitHub started no CI on it"), but for one that
+  clashes: GitHub runs none on that.
+- **GitHub ended its jobs before their first step,** as when the account has no minutes left: at once ("GitHub didn't start its checks", with
+  the run's link). A failed job with no steps says nothing of the code (`neverRan`, `ci/broke-main.ts`), and so nor does
+  `check` when that failed only for one. `readCi` calls it `unstarted`, not red: no fix run is paid for, a small pull request gets no
+  no, and main isn't called broken for it.
+- **CI has been over for an hour,** cancelled, or with a result.
+Before a review, `NoChecks` (`conductor/no-checks.ts`, every 5 minutes, reviews on or off) acts on the ones with no result. After one that
+passed, `leftToUser` counts a missing guard, proof comment or CI as the user's from then on. A check that failed stays
+as it was: it may be run again. The user runs the checks again on GitHub, then asks for another review.
+
 ## When main breaks
 - `Undos` (`conductor/undo.ts`) watches what each merge the engine made does to the default branch. The
   merge and its row in `main_watches` are written in one transaction, so none is missed; one the user made
@@ -3488,7 +3514,7 @@ merging by itself is set to. How to work through a night is pstack's (`autonomou
   a merge that broke the branch is still noticed. In iStack's own repo the window goes on to ask for the checks to be required again;
   in another it doesn't, as its plan may not let it.
 - `check` in `ci.yml` only gathers other jobs, and GitHub calls it a failure too when one of those was
-  cancelled or ran out of time. So a failed required check counts as what it stands for (`counting`): red
+  cancelled, ran out of time or was never started. So a failed required check counts as what it stands for (`counting`): red
   only if no other job of its run was cut short, or one really failed.
 - Only `success` counts as passed: a skipped or neutral check is unknown, as a cancelled one is.
 - A merge is blamed (`blame`, there too) only if a required check failed on its commit and all passed on its first parent. Red

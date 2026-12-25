@@ -7,6 +7,7 @@ import {
   type BoardTicket,
   type ChecksOff,
   type EvidencePage,
+  FREE_PLAN,
   LOOKS,
 } from "../../engine/src/api.ts";
 import { lookViews } from "../../test-support/look-views.ts";
@@ -190,6 +191,13 @@ describe("a check that is switched off on GitHub", () => {
     );
     expect(told({ off: [GUARD], unread }, {}).notice?.text).toBe(
       `A check is switched off on GitHub: ${GUARD.what} (noticed ${when(AT)}). iStack couldn't read whether the others are on: GitHub couldn't be reached. Nothing merges by itself until it is back on. That is under Settings, Rules. ${BY_HAND}`,
+    );
+  });
+
+  it("says of a private repo on GitHub's free plan that merging is the user's, and nothing to switch on", () => {
+    const unread = { why: FREE_PLAN, since: AT };
+    expect(told({ off: [], unread }, {}).notice?.text).toBe(
+      "Nothing merges by itself: GitHub's free plan has no required checks for a private repo, so you merge there on GitHub.",
     );
   });
 

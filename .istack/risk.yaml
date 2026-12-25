@@ -39,6 +39,7 @@ levels:
       - "engine/src/conductor/check-lines.ts"    # finds the changed lines of a check
       - "engine/src/conductor/named-tests.ts"    # says which tests a ticket names
       - "engine/src/conductor/clashes.ts"        # holds a review and a merge while files clash
+      - "engine/src/conductor/no-checks.ts"      # gives the user a change that no check will ever judge
       - "engine/src/conductor/switched-off.ts"   # holds merges while a check is off
       - "engine/src/conductor/switched-off-rows.ts"   # keeps which checks are off
       - "engine/src/conductor/reviews.ts"        # runs the check that judges every change

@@ -54,7 +54,8 @@ describe("pnpm review", { timeout: 60_000 }, () => {
   it("with CI red, posts fix with the failing jobs and runs no adapter", async () => {
     const { gh, world } = await setUp();
     Object.assign(ciRun(world), { conclusion: "failure" });
-    ciRun(world).jobs = [{ databaseId: 9, name: "e2e", conclusion: "failure", steps: [] }];
+    const steps = [{ number: 1, name: "Run pnpm e2e", conclusion: "failure" }];
+    ciRun(world).jobs = [{ databaseId: 9, name: "e2e", conclusion: "failure", steps }];
     const out = await main(["--pr", "7", "--adapter", "claude", "--post"], gh);
     expect(JSON.parse(out.slice(0, out.lastIndexOf("}") + 1))).toMatchObject({
       verdict: "fix",

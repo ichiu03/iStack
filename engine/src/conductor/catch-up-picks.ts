@@ -286,6 +286,21 @@ const STOPPED: [RegExp, CatchUpPick][] = [
     /^PR #\d+ was closed without merging$/,
     none("Its pull request was closed by hand, so only you know whether it should go on."),
   ],
+  [
+    // review/ci-end.ts, as no-checks.ts and pieces.ts write it, or the done check after a review
+    /^PR #\d+ (?:can't be checked|passed its review, but isn't all proven): (?:GitHub (?:didn't start|started no)|its CI was cancelled)/,
+    pick(
+      "Run its checks again on GitHub, then ask for another review.",
+      "GitHub never said whether they pass, and iStack can't go on without that.",
+    ),
+  ],
+  [
+    /, an hour after its CI ended$/,
+    pick(
+      "Check the pull request for what is missing on GitHub.",
+      "Its review found nothing that must be fixed, but nothing more comes by itself.",
+    ),
+  ],
   [/^PR #\d+ holds what looks like a secret: /, SECRET],
   [
     /; correct that on its issue, then try again$/, // waits.ts, `judgeWaits`
@@ -492,7 +507,7 @@ const PRESS: [RegExp, Press][] = [
   [/^Ask for another review\./, "review_again"],
   [/^Let it go on without that review\./, "without_outside"],
   [
-    /^(?:Look at what isn't proven|Read that review on|Check the pull request for|Update its branch on)/,
+    /^(?:Look at what isn't proven|Run its checks again on|Read that review on|Check the pull request for|Update its branch on)/,
     "open_pr",
   ],
   [/^Close or merge #/, "open_first"],

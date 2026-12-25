@@ -7,6 +7,7 @@ import { Alfred, type AlfredDeps } from "./alfred/alfred.ts";
 import { AutopilotWatch } from "./conductor/autopilot-watch.ts";
 import type { Workers } from "./conductor/launch.ts";
 import { Merges } from "./conductor/merges.ts";
+import { NoChecks } from "./conductor/no-checks.ts";
 import { Pieces } from "./conductor/pieces.ts";
 import { Plants } from "./conductor/planted.ts";
 import { ReviewMinutes } from "./conductor/review-minutes.ts";
@@ -98,6 +99,11 @@ export class RepoWork {
       }), // now and then a change that is wrong on purpose, to see whether they catch it
       "the small pull requests": new Pieces({ ...checked, ...(pollMs && { pollMs }) }), // the small pull requests that runs hand in, then the big one
       merges: new Merges({ ...watched, ...(pollMs && { pollMs }) }), // what passed everything, while the user's setting is on
+      "the checks that never come": new NoChecks({
+        runner,
+        repo: this.repo,
+        ...(pollMs && { pollMs }),
+      }),
       autopilot: this.autopilot,
       "undoing merges": new Undos(watched), // what those merges do to the default branch
       "the review minutes": new ReviewMinutes({ ...watched, ...(own && { own }) }), // the time the user looked at a change, once they have answered

@@ -17,6 +17,7 @@ import {
 import { removeTemp } from "../conductor/delete.ts";
 import { forRepo, type Gh } from "../gh.ts";
 import { isOwnRepo } from "../repos.ts";
+import { type CiEnd, ciEnd } from "./ci-end.ts";
 import { proofRefs, proofRows } from "./markdown.ts";
 
 export interface CommitStatus {
@@ -51,6 +52,8 @@ export interface PrFacts {
   jobs: Job[];
   /** GitHub says that the run has more jobs than those. */
   more_jobs?: boolean;
+  /** Set once CI brings nothing more by itself. */
+  ended?: CiEnd;
   statuses: CommitStatus[];
   comments: IssueComment[];
   /** Every file at the head, read only when a row names a test; null otherwise. */
@@ -68,18 +71,28 @@ interface JobsPage {
 
 const NO_JOBS: JobsPage = { jobs: [] };
 
-interface PullView {
+/** A pull request as GitHub has it now, for its CI. */
+export interface PrOnGithub {
+  headRefOid: string;
+  updatedAt?: string;
+  url?: string;
+}
+
+interface PullView extends PrOnGithub {
   number: number;
   title: string;
   body: string;
-  headRefOid: string;
   closingIssuesReferences: {
     number: number;
     repository: { name: string; owner: { login: string } };
   }[];
 }
 
-const PR_FIELDS = "number,title,body,headRefOid,closingIssuesReferences";
+const PR_FIELDS = "number,title,body,headRefOid,updatedAt,url,closingIssuesReferences";
+
+/** The repo's name as GitHub writes it now: iStack may have it in another case, or from before it was renamed. */
+const nameOn = ({ url = "" }: PrOnGithub, repo: string) =>
+  /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\//.exec(url)?.[1] ?? repo;
 
 /** `gh api` on an endpoint of this repo, every page of it, parsed. */
 function api(gh: Gh, repo: string) {
@@ -90,12 +103,23 @@ function api(gh: Gh, repo: string) {
 }
 
 /** CI's latest run of `ci.yml` on the head, for a PR from this repo; matched by path, not name. */
-async function ciRun(get: ReturnType<typeof api>, repo: string, head: string) {
+async function ciRun(get: ReturnType<typeof api>, named: string, head: string) {
   const { workflow_runs } = await get<{ workflow_runs: Run[] }>(
     `actions/runs?head_sha=${head}&event=pull_request&per_page=100`,
   );
-  const runs = workflow_runs.filter((run) => !skipReason(run, repo) && run.head_sha === head);
+  const runs = workflow_runs.filter((run) => !skipReason(run, named) && run.head_sha === head);
   return runs.sort((a, b) => b.id - a.id)[0] ?? null;
+}
+
+/** CI on a pull request's head: its latest run, that run's jobs, and whether anything more comes of it. */
+export async function ciOn(gh: Gh, repo: string, pr: PrOnGithub, now: Date) {
+  const get = api(gh, repo);
+  const run = await ciRun(get, nameOn(pr, repo), pr.headRefOid);
+  const { jobs, total_count = 0 } = run
+    ? await get<JobsPage>(`actions/runs/${run.id}/jobs?filter=latest&per_page=100`)
+    : NO_JOBS;
+  const ended = ciEnd(repo, { run, jobs }, pr.updatedAt, now);
+  return { run, jobs, more_jobs: total_count > jobs.length, ...(ended && { ended }) };
 }
 
 /** Every file in the head commit. */
@@ -176,33 +200,34 @@ export async function readFacts(
   repo: string,
   number: number,
   approved?: NonNullable<PrFacts["ticket"]>,
+  now = new Date(),
 ): Promise<PrFacts> {
   const cli = forRepo(gh, repo);
   const get = api(gh, repo);
   const pr = JSON.parse(await cli(["pr", "view", String(number), "--json", PR_FIELDS])) as PullView;
   const head = pr.headRefOid;
   if (!/^[0-9a-f]{40}$/.test(head)) throw new Error(`gh gave PR #${number} no head commit`);
+  const named = nameOn(pr, repo);
   const closes = pr.closingIssuesReferences
-    .filter((ref) => `${ref.repository.owner.login}/${ref.repository.name}` === repo)
+    .filter((ref) => `${ref.repository.owner.login}/${ref.repository.name}` === named)
     .map((ref) => ref.number);
   const refs = proofRows(pr.body).map(proofRefs);
-  const named = (kind: "tests" | "screenshots") => refs.some((ref) => ref[kind].length > 0);
+  const names = (kind: "tests" | "screenshots") => refs.some((ref) => ref[kind].length > 0);
   // Independent reads go together: a gh call takes a while, and these are many.
-  const [ticket, run, status, comments, files] = await Promise.all([
+  const [ticket, ci, status, comments, files] = await Promise.all([
     approved
       ? approved
       : closes.length === 1
         ? cli(["issue", "view", String(closes[0]), "--json", "number,title,body"]).then(JSON.parse)
         : null,
-    ciRun(get, repo, head),
+    ciOn(gh, repo, pr, now),
     get<{ statuses: CommitStatus[] }>(`commits/${head}/status`),
     get<IssueComment[][]>(`issues/${number}/comments?per_page=100`, true),
-    named("tests") ? headFiles(get, head) : null,
+    names("tests") ? headFiles(get, head) : null,
   ]);
-  const [{ jobs, total_count = 0 }, shots] = await Promise.all([
-    run ? get<JobsPage>(`actions/runs/${run.id}/jobs?filter=latest&per_page=100`) : NO_JOBS,
-    run && named("screenshots") ? withScreenshots(gh, repo, run.id, (shots) => shots) : null,
-  ]);
+  const { run } = ci;
+  const shots =
+    run && names("screenshots") ? await withScreenshots(gh, repo, run.id, (one) => one) : null;
   return {
     repo,
     is_own: await isOwnRepo(repo),
@@ -213,9 +238,7 @@ export async function readFacts(
     closes,
     ticket,
     routed: approved?.number,
-    run,
-    jobs,
-    more_jobs: total_count > jobs.length,
+    ...ci,
     statuses: status.statuses,
     comments: comments.flat(),
     files,

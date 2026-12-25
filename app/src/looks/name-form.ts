@@ -59,6 +59,16 @@ export const nameForm = ({ text, canAdd }: NamesView, act: Act, classes: Classes
     classes,
   );
 
+/** How another repo is added, which only the user does, by hand. */
+export const moreRepos = (hint: string): VNode =>
+  h(
+    "p",
+    { key: "more-repos", class: hint, "data-testid": IDS.moreRepos },
+    "To add another repo, write ",
+    h("b", { class: "unbroken" }, "repo.<owner>/<name>=on"),
+    ", with its name as on GitHub, on a line of its own in ~/.istack/settings.",
+  );
+
 /** The outside reviewer: who it is, and what that means; nothing until the engine has said. */
 export const outsider = (
   view: OutsiderView | null | undefined,

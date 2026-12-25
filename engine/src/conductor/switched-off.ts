@@ -6,8 +6,9 @@
 import { CI_WORKFLOW } from "../../../ci/proof-comment.ts";
 import { isPieceBranch } from "../../../ci/small-pr.ts";
 import { CONTEXT, TRIGGER_WORKFLOW } from "../../../ci/test-guard.ts";
-import type { ChecksOff } from "../api.ts";
+import { type ChecksOff, FREE_PLAN } from "../api.ts";
 import { type Gh, listed } from "../gh.ts";
+import { sameRepo } from "../repos.ts";
 import { plain, quoted } from "../review/plain.ts";
 import { ghProblem } from "./gh-problem.ts";
 import type { TicketStore } from "./store.ts";
@@ -99,7 +100,8 @@ interface PullRun {
  * runs have ended. Not of a ticket's small pull requests, which the guard leaves to the big one. */
 function headsOf(runs: PullRun[], repo: string): { sha: string; ended: boolean }[] {
   const ours = runs.filter(
-    (run) => run.head_repository?.full_name === repo && !isPieceBranch(run.head_branch ?? ""),
+    ({ head_repository: from, head_branch }) =>
+      from && sameRepo(from.full_name, repo) && !isPieceBranch(head_branch ?? ""),
   );
   return [...Map.groupBy(ours, (run) => run.head_branch).values()].map((ofBranch) => {
     const sha = ofBranch[0]?.head_sha ?? "";
@@ -222,6 +224,8 @@ export const isHeldByChecks = (why: string) => why.includes("so nothing merges b
 export function heldByChecks(checks: ChecksOff | null): string | null {
   if (!checks || isOn(checks)) return null;
   const { off, unread } = checks;
+  if (!off.length && unread?.why === FREE_PLAN)
+    return `${FREE_PLAN}, so nothing merges by itself until it has them, and you merge there on GitHub`;
   if (!off.length)
     return `iStack couldn't read from GitHub whether its checks are still on (${unread?.why}), so nothing merges by itself until it can`;
   const [are, back] =
