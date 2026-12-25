@@ -112,7 +112,9 @@ export class ReviewGithub {
   }
 
   git(...args: string[]): string {
-    return execFileSync("git", ["-C", this.origin, ...args], { encoding: "utf8" }).trim();
+    // Who runs the tests may have git name them as the committer: here that is who GitHub says it is.
+    const env = { ...process.env, GIT_COMMITTER_NAME: undefined };
+    return execFileSync("git", ["-C", this.origin, ...args], { encoding: "utf8", env }).trim();
   }
 
   /** The PR branch's commit (the last one known once the branch is gone), also as its pull ref. */

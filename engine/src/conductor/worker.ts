@@ -165,6 +165,11 @@ export interface WorkerContext {
    * answers its brief's part on them; "" for none. They never leave this Mac.
    */
   rough?(dir: string): Promise<string>;
+  /**
+   * The folder of the pstack the run works by (pstack/newest.ts); the one iStack ships when left out. For one
+   * that goes on with a conversation, the one that began with, the commit `began`, while runs may work by it.
+   */
+  pstack?(began?: string): Promise<string>;
   /** The engine's own files a worker may neither read nor write. */
   engineFiles: string[];
   /** The engine's places, tools and environment (see RunnerDeps). */
