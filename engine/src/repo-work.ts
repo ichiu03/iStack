@@ -24,6 +24,8 @@ export interface Shared {
   asAlfred: Omit<AlfredDeps, "repo" | "url" | "holds" | "rough">;
   /** Where a repo is fetched from, when that isn't GitHub (tests). */
   remote?: (repo: string) => string;
+  /** How often the reviews, planted checks and merges look, in tests; else each at its own pace. */
+  pollMs?: number;
 }
 
 /** The repo of a set, and what keeps new work from it; nothing does from iStack's own. */
@@ -43,13 +45,15 @@ export class RepoWork {
   readonly rough: Rough;
   readonly autopilot: AutopilotWatch;
   readonly #runs: Workers;
+  readonly #pollMs: number | undefined;
   readonly #off: { holds?: Holds };
   #loops: { stop(): Promise<void> }[] = [];
 
-  constructor({ runs, asAlfred, remote }: Shared, { repo, off, noRun }: OfRepo) {
+  constructor({ runs, asAlfred, remote, pollMs }: Shared, { repo, off, noRun }: OfRepo) {
     this.repo = repo;
     this.noRun = noRun;
     this.#runs = runs;
+    this.#pollMs = pollMs;
     this.#off = off ? { holds: off } : {};
     const deps = { ...asAlfred, ...this.#off, repo, ...(remote && { url: remote(repo) }) };
     const sandbox = runs.runner.deps.sandbox === true;
@@ -65,12 +69,13 @@ export class RepoWork {
     const watched = { runner, repo: this.repo, ...this.#off };
     // One list for both, so that a planted change is checked as any other.
     const checked = { ...watched, reviewers };
+    const pollMs = this.#pollMs;
     const watches = [
       // First, so that `stop` ends it first: from then on it claims no run.
       new Starts({ ...this.#runs, repo: this.repo, ...(this.noRun && { holds: this.noRun }) }),
-      new Reviews(checked),
-      new Plants(checked), // now and then a change that is wrong on purpose, to see whether they catch it
-      new Merges(watched), // what passed everything, while the user's setting is on
+      new Reviews({ ...checked, ...(pollMs && { timing: { pollMs, recheckMs: 0 } }) }),
+      new Plants({ ...checked, ...(pollMs && { timing: { pollMs, againMs: 0 } }) }), // now and then a change that is wrong on purpose, to see whether they catch it
+      new Merges({ ...watched, ...(pollMs && { pollMs }) }), // what passed everything, while the user's setting is on
       this.autopilot,
       new Undos(watched), // what those merges do to the default branch
       new ReviewMinutes(watched), // the time the user looked at a change, once they have answered
