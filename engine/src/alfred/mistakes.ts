@@ -8,6 +8,7 @@ import { noPaths } from "../conductor/review-words.ts";
 import type { TicketStore } from "../conductor/store.ts";
 import { MISTAKES_FILE, type Row, readRows, rowLine, shortRow } from "../mistakes.ts";
 import { BLOCK, LINE } from "../review/plain.ts";
+import { STOPS_IN_ORDER } from "../work-skills.ts";
 import type { Drafted } from "./answer.ts";
 import { type Correction, type KeptCorrection, rowOf } from "./correction-rows.ts";
 import { offered } from "./requests.ts";
@@ -233,19 +234,19 @@ const checkDraft = (kind: string, cases: string, about: OfCheck, after: number[]
     {
       ...{ title: `Add a check for: ${kind}`, type: "chore" },
       body: body({
-        Goal: `A check catches this mistake before the user has to: ${kind}.`,
+        Goal: `This mistake can't be made again, or a check catches it before the user has to: ${kind}.`,
         Why: [
           "The user corrected it twice, so it gets a check, not another line of advice.",
           cases,
         ].join("\n\n"),
         "Done criteria": [
-          "- [ ] A lint rule, a hook or a test catches this kind of mistake. Check: the PR names it, and CI or the hook runs it.",
-          "- [ ] It fails on the real mistake, as it was made in case 2, and passes once that is put right. Check: both outputs, under Evidence in the PR.",
+          `- [ ] This kind of mistake is stopped by the first of these that works: ${STOPS_IN_ORDER}. Check: the PR names the one it took and, for each before it, why that can't work here.`,
+          "- [ ] It fails on the real mistake, as it was made in case 2: the compiler, lint or a test refuses that, and passes once it is put right. Check: both outputs, under Evidence in the PR.",
         ].join("\n"),
         "Proof wanted":
-          "The real output of the check, failing on case 2 and passing once that is put right.",
+          "The real output of what refuses it (the compiler, lint or a test) on case 2, and of the same passing once that is put right.",
         Limits:
-          "Out of scope: the words of `AGENTS.md`, `CLAUDE.md`, a skill or a playbook, and everything in `vendor/pstack`. If one should change too, list it as a draft ticket.",
+          "Out of scope: the words of `AGENTS.md`, `CLAUDE.md`, a skill or a playbook, everything in `vendor/pstack`, and a redesign that reaches far past the files of both cases: take the next that works here. If one should change too, list it as a draft ticket.",
         ...{ Risk: "medium", "Risk reason": "Any test change is medium. Can be undone." },
         "Depends on": waitsFor(after),
       }),

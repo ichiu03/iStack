@@ -180,7 +180,7 @@ is in the PR and the job that runs it passed", which the page says plainly.
 **Repeat mistakes:** every finding carries a `category`. When one category is flagged on two
 different PRs, the app shows it under "repeat mistakes" with a ready ticket draft ("make
 <category> a lint rule, else a hook") for the user to file through Alfred. Strongest fix first:
-lint rule, hook, reviewer rule in `REVIEW.md`, rules-file line last.
+code that leaves no way to make it, types, a lint rule or a hook, a test, a reviewer rule in `REVIEW.md`, rules-file line last.
 
 ### 5. Security (slow-down area)
 - **No write access.** The Claude reviewer has only Read, Glob and Grep, confined to its review
