@@ -113,7 +113,7 @@ export class Starts {
 
   /**
    * Now and then, and without holding up a start: a run whose engine is gone is taken over by any
-   * engine still here, so its ticket goes on; and the conversations of tickets that are over go.
+   * engine still here, so its ticket goes on; and the conversations and saved work of tickets that are over go.
    */
   #tidy(): void {
     const { runner } = this.#deps;
@@ -124,6 +124,7 @@ export class Starts {
       runner
         .recover()
         .then(() => runner.dropConversations())
+        .then(() => runner.dropSaves())
         .then(() => runner.tidyEvidence()),
     );
   }
