@@ -175,7 +175,7 @@ export class AutopilotWatch {
     const { repo, runner } = this.#deps;
     const [limits, cloud, setting, held, review] = await Promise.all([
       startLimits(runner.deps),
-      runner.cloudRoom(),
+      runner.cloudRoom(repo),
       readAutoMerge(runner.deps.settingsFile),
       reviewsHold(store, repo, runner.deps.registryFile),
       readReviewSettings(runner.deps.registryFile),

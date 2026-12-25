@@ -15,7 +15,7 @@ import { type AttemptRow, appendRow, rowRepo, SCHEMA_VERSION } from "../ledger/l
 import type { PriceTable } from "../ledger/prices.ts";
 import { pstackHome, pstackInUse } from "../pstack/in-use.ts";
 import { type RunLimits, readRepo, readRunLimits } from "../registry.ts";
-import { reposOf } from "../repos.ts";
+import { reposOf, sameRepo } from "../repos.ts";
 import { roughHome } from "../rough/kept.ts";
 import { forRun, namedIn } from "../rough/on-ticket.ts";
 import { readCloud, readCloudKey } from "../settings.ts";
@@ -292,8 +292,12 @@ export class Runner {
     return cloudBeside(this.deps.storeFile);
   }
 
-  /** The room there is in the cloud; undefined while the user has it off. */
-  async cloudRoom(): Promise<CloudRoom | undefined> {
+  /**
+   * The room there is in the cloud for a repo's runs; undefined while the user has it off, and for any repo but
+   * iStack's own, which is the only one with a key and a workflow for it.
+   */
+  async cloudRoom(repo: string): Promise<CloudRoom | undefined> {
+    if (!sameRepo(repo, await readRepo(this.deps.registryFile))) return undefined;
     const { cloud, at_once } = await readCloud(this.deps.settingsFile);
     if (cloud === "off") return undefined;
     const agents = (this.deps.adapters ?? WORKERS).filter((one) => one.cloud);

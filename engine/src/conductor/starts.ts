@@ -4,6 +4,7 @@
 // its row inside its own transaction, so one approval never starts two runs. See
 // docs/architecture.md, "Starts".
 import { errorWords } from "../gh-words.ts";
+import type { Holds } from "../repos.ts";
 import { plain } from "../review/plain.ts";
 import {
   type Limit,
@@ -24,6 +25,8 @@ import { watch } from "./watch.ts";
 export interface StartsDeps extends Workers {
   /** The GitHub repo the conductor works on. */
   repo: string;
+  /** What keeps new work from that repo; nothing when left out. */
+  holds?: Holds;
 }
 
 const POLL_MS = 1_000;
@@ -220,7 +223,7 @@ export class Starts {
     const { registryFile, settingsFile } = runner.deps;
     const [limits, cloud, input] = await Promise.all([
       startLimits(runner.deps),
-      runner.cloudRoom(),
+      runner.cloudRoom(start.repo),
       routingInput(registryFile, settingsFile, runner.agents),
     ]);
     const ticket = store.routedTicket(start.repo, start.number);

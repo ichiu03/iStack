@@ -6,7 +6,7 @@ import { REPORT_WINDOWS, type ReportWindow, settingsPath } from "../api.ts";
 import { runCli } from "../cli-run.ts";
 import { runGh } from "../gh.ts";
 import { registryPath } from "../registry.ts";
-import { reposOf, reposOn, sameRepo } from "../repos.ts";
+import { askedRepo, reposOf } from "../repos.ts";
 import { claudeCodeReader } from "./claude-code.ts";
 import { ledgerPath, type Outcome, readLedger } from "./ledger.ts";
 import { loadPrices } from "./prices.ts";
@@ -48,12 +48,7 @@ async function whose(
   asked: string | undefined,
 ): Promise<{ repo: string; own: string; several: boolean }> {
   const repos = await reposOf(settingsPath(process.env), registryPath(import.meta.dirname));
-  const repo = asked ? reposOn(repos).find((one) => sameRepo(one, asked)) : repos.own;
-  return {
-    repo: repo ?? fail(`--repo must be one iStack is on for, not ${asked}`),
-    own: repos.own,
-    several: repos.others.length > 0,
-  };
+  return { repo: askedRepo(repos, asked), own: repos.own, several: repos.others.length > 0 };
 }
 
 async function main(argv: string[]): Promise<string> {

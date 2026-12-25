@@ -4,6 +4,9 @@
 import { readLines } from "./lines.ts";
 import { readRepo } from "./registry.ts";
 
+/** Asks why nothing new starts on a repo now, a sentence with no end stop; null while work may start there. */
+export type Holds = () => Promise<string | null>;
+
 export interface Repos {
   /** iStack's own, as the registry names it. */
   own: string;
@@ -58,6 +61,22 @@ export async function readRepos(settingsFile: string, own: string): Promise<Repo
 /** The same, with iStack's own name read from its registry. */
 export const reposOf = async (settingsFile: string, registryFile: string): Promise<Repos> =>
   readRepos(settingsFile, await readRepo(registryFile));
+
+/**
+ * Where a repo is fetched from by ISTACK_REMOTE_URL, which is for tests: `{repo}` in it stands for the repo's
+ * name, and without that all repos are fetched from one place. Undefined for GitHub.
+ */
+export function remoteUrl(env: NodeJS.ProcessEnv): ((repo: string) => string) | undefined {
+  const { ISTACK_REMOTE_URL: url } = env;
+  return url ? (repo) => url.replaceAll("{repo}", repo) : undefined;
+}
+
+/** The repo a command is about: iStack's own, or the one of its `--repo`, which must be on. */
+export function askedRepo(repos: Repos, asked: string | undefined): string {
+  const repo = asked ? reposOn(repos).find((one) => sameRepo(one, asked)) : repos.own;
+  if (!repo) throw new Error(`--repo must be one iStack is on for, not ${asked}`);
+  return repo;
+}
 
 /** The repos that are on, iStack's own first. */
 export const reposOn = ({ own, others }: Repos): string[] => [

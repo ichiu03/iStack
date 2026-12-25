@@ -2,32 +2,24 @@
 import type { ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { Alfred } from "./alfred/alfred.ts";
 import { rulesPath } from "./alfred/rules.ts";
 import { buildId, enginePort, settingsPath } from "./api.ts";
-import { AutopilotWatch } from "./conductor/autopilot-watch.ts";
-import { Merges } from "./conductor/merges.ts";
-import { Plants } from "./conductor/planted.ts";
-import { ReviewMinutes } from "./conductor/review-minutes.ts";
-import { Reviews } from "./conductor/reviews.ts";
 import { Runner } from "./conductor/run.ts";
-import { Starts } from "./conductor/starts.ts";
 import { storePath } from "./conductor/store.ts";
-import { Undos } from "./conductor/undo.ts";
 import { runGh } from "./gh.ts";
 import { everyPlace, othersTemps } from "./kept-places.ts";
 import { ledgerPath } from "./ledger/ledger.ts";
 import { loadPrices } from "./ledger/prices.ts";
+import { OtherRepos } from "./other-repos.ts";
 import { type Apart, apart, guarded } from "./private-names.ts";
-import { Problems } from "./problems/problems.ts";
 import { PSTACK_URL } from "./pstack/copy.ts";
 import { Newest } from "./pstack/newest.ts";
 import { readRepo, registryPath } from "./registry.ts";
-import { readRepos } from "./repos.ts";
+import { RepoWork } from "./repo-work.ts";
+import { readRepos, remoteUrl } from "./repos.ts";
 import { dropLeft } from "./review/check-place.ts";
 import { reviewers } from "./review/reviewers.ts";
 import { roleTerms } from "./roles.ts";
-import { Rough } from "./rough/rough.ts";
 import { type EngineOptions, startEngine } from "./server.ts";
 import { Tries } from "./try/runner.ts";
 
@@ -44,19 +36,20 @@ const engineFiles = everyPlace({ ticketsFile, settingsFile, ledgerFile });
 const home = dirname(ticketsFile);
 const checksDir = join(home, "checks");
 
+/** Where repos are fetched from, when ISTACK_REMOTE_URL (for tests) names that instead of GitHub. */
+const remote = remoteUrl(process.env);
+
 /**
  * What runs workers. Beside the ticket store (`~/.istack`): `mirrors/` (the engine's own mirror
  * of each repo, from GitHub), `work/` (each run's private clone) and `runs/` (logs). The engine
- * never touches the user's checkout. ISTACK_REMOTE_URL, for tests, names the repo's origin
- * instead of GitHub.
+ * never touches the user's checkout.
  */
 function dispatch(gh: EngineOptions["gh"], names: Apart): NonNullable<EngineOptions["dispatch"]> {
-  const remoteUrl = process.env.ISTACK_REMOTE_URL;
   const isolation = {
     mirrorsDir: join(home, "mirrors"),
     workDir: join(home, "work"),
     apart: names,
-    ...(remoteUrl && { remote: () => remoteUrl }),
+    ...(remote && { remote }),
   };
   const claudeHome = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
   const runner = new Runner({
@@ -100,17 +93,17 @@ try {
   // holds the port, so an engine that fails to start never touches another's runs.
   const left = leftOpen(runs);
   const asAlfred = {
-    ...{ storeFile: ticketsFile, registryFile, settingsFile, repo, gh, env: process.env },
+    ...{ storeFile: ticketsFile, registryFile, settingsFile, gh, env: process.env },
     ...{ own: repo, rulesDir: rulesPath(import.meta.dirname), engineFiles },
     owner: () => runs.runner.owner(),
     agents: runs.runner.agents,
-    ...(process.env.ISTACK_REMOTE_URL && { url: process.env.ISTACK_REMOTE_URL }),
   };
-  const rough = new Rough({ ...asAlfred, sandbox: runs.runner.deps.sandbox === true });
-  const alfred = new Alfred({ ...asAlfred, rough });
-  const problems = new Problems({ ...asAlfred, starts: runs.runner.deps.sandbox === true });
+  // All that is done for iStack's own repo, and the same for each other one that the settings name.
+  const shared = { runs, asAlfred, ...(remote && { remote }) };
+  const work = new RepoWork(shared, { repo });
+  const others = new OtherRepos({ shared, repos });
+  const { alfred, problems, rough, autopilot } = work;
   const tries = new Tries({ env: process.env });
-  const autopilot = new AutopilotWatch({ runner: runs.runner, repo });
   const server = await startEngine({
     port,
     settingsFile,
@@ -122,7 +115,7 @@ try {
     build: await buildId(import.meta.dirname),
     dispatch: runs,
     ...{ alfred, problems, rough },
-    ...{ tries, autopilot },
+    ...{ tries, autopilot, others },
   });
   // Said once, as it starts: from then on whatever would write to GitHub refuses, saying the same.
   await repos().then(
@@ -131,18 +124,15 @@ try {
       console.error(`istack engine: ${message}. Nothing goes to GitHub until it is put right`),
   );
   console.log(`istack engine listening on http://127.0.0.1:${port} (settings: ${settingsFile})`);
-  // Only once it holds the port, as for runs: reviews what comes into review from here on.
+  // Only once it holds the port, as for runs: from here on it works on what is there and what comes.
   const checkers = reviewers({
     engineFiles,
     shut: () => othersTemps(repos),
     checksDir,
     terms: () => roleTerms("checker", { registryFile, settingsFile }),
   });
-  const reviews = new Reviews({ runner: runs.runner, repo, reviewers: checkers });
-  reviews.start();
-  // Likewise: now and then, a change that is wrong on purpose, to see whether they catch it.
-  const plants = new Plants({ runner: runs.runner, repo, reviewers: checkers });
-  plants.start();
+  work.start({ reviewers: checkers });
+  others.begin({ reviewers: checkers });
   // Likewise, whether it reviews or not: what the fresh agent of an engine that died left behind.
   void dropLeft(checksDir).catch((error: Error) =>
     console.error(`istack engine: the checks' folder: ${error.message}`),
@@ -154,26 +144,6 @@ try {
     ? new Newest({ runner: runs.runner, url: pstackUrl, engineFiles })
     : undefined;
   pstack?.start();
-  // Likewise: starts the work of approvals that asked for it, those left by the last engine too.
-  const starts = new Starts({ ...runs, repo });
-  starts.start();
-  // Likewise: merges by itself what passed everything, while the user's setting is on.
-  const merges = new Merges({ runner: runs.runner, repo });
-  merges.start();
-  // Likewise: goes on with autopilot, if the user has it on.
-  autopilot.start();
-  // Likewise: watches what those merges do to the default branch, and undoes one that breaks it.
-  const undos = new Undos({ runner: runs.runner, repo });
-  undos.start();
-  // Likewise: puts the time the user looked at a change in the ledger once they have answered.
-  const minutes = new ReviewMinutes({ runner: runs.runner, repo });
-  minutes.start();
-  // Likewise: settles what a stopped engine left Alfred doing.
-  void alfred.start();
-  // Likewise: makes drafts of what agents report.
-  problems.start();
-  // Likewise: makes the rough versions that were asked for.
-  rough.start();
   if (left.length) {
     // The engine is up by now: a failure here is reported, never a reason to exit.
     await runs.runner
@@ -202,18 +172,10 @@ try {
       for (const res of answering) if (!res.headersSent) res.setHeader("connection", "close");
       // Starts first: from this call on it claims no run, so shutdown sees every one there is.
       const ended = Promise.all([
-        starts.stop(),
-        merges.stop(),
-        autopilot.stop(),
-        undos.stop(),
-        minutes.stop(),
+        work.stop(),
+        others.stop(),
         runs.runner.shutdown(20_000),
-        reviews.stop(),
-        plants.stop(),
         pstack?.stop(),
-        alfred.stop(),
-        problems.stop(),
-        rough.stop(),
         tries.close(),
       ]);
       const late = new Promise((done) => setTimeout(done, 20_000));

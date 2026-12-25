@@ -145,6 +145,7 @@ export class Plants {
         if (!due || wanted) this.#running.abort.abort();
         return;
       }
+      if (await this.#deps.holds?.()) return;
       if (due && this.#isDue(due) && this.#now().getTime() >= this.#after) this.#begin(due);
     } catch (error) {
       this.#say(message(error));
@@ -220,7 +221,8 @@ export class Plants {
         ...{ owner_pid: owner.pid, owner_started: owner.started },
         started_at: this.#now().toISOString(),
       };
-      const id = signal.aborted ? null : this.#claim(due, plant);
+      const held = await this.#deps.holds?.();
+      const id = signal.aborted || held ? null : this.#claim(due, plant);
       if (id !== null) await this.#check(id, due.reviewer, input);
     } finally {
       await rm(dir, { recursive: true, force: true });
