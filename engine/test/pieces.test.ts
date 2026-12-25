@@ -57,6 +57,8 @@ describe("a run's small pull requests", LONG, () => {
       "The change does what its title says, all of it.",
       "Nothing that worked before the change stops working.",
     ]);
+    // The ticket's own title, for a rule goes by it: a piece called a refactor makes none of the ticket.
+    expect(w.seen[1]?.ticket?.title).toBe(w.read((s) => s.ticket(FAKE_REPO, 7)?.title));
     expect(w.seen[1]?.ticket?.known).toContain("> ### Done criteria");
     expect(w.seen[1]?.transcript).toBeNull(); // so it judges the work, not what its author said of it
     const [small, , , big] = w.github.prs;
@@ -106,18 +108,12 @@ describe("a run's small pull requests", LONG, () => {
   it("are at most two in all, and one for each ticket", async () => {
     const w = await ranWorld([`${part(1)}${part(2)}${WHOLE}`]);
     w.github.ci("Part 1", "pending");
-    const other = (number: number) =>
-      sqlOn(
-        w.file("conductor.db"),
-        `PRAGMA foreign_keys = OFF;
-        INSERT INTO pieces (repo, number, attempt, n, title, body, checks, state, pr, over)
-          SELECT repo, ${number}, 1, 1, 't', '', '[]', 'open', ${number}, 0 FROM pieces LIMIT 1`,
-      );
-    other(8);
-    other(9);
-    await w.look(2);
+    w.another(8);
+    w.another(9);
+    await w.look(3);
     expect(w.pieces()).toEqual(["1 handed", "2 handed"]);
-    sqlOn(w.file("conductor.db"), "UPDATE pieces SET state = 'landed', over = 1 WHERE number = 9");
+    // One the user holds may never go on, so it keeps nobody waiting.
+    w.read((s) => s.setState(FAKE_REPO, 9, "awaiting_approval", w.clock.now));
     await w.look(3);
     expect(w.pieces()).toEqual(["1 open", "2 handed"]);
   });
@@ -225,6 +221,20 @@ describe("no answer to a small pull request", LONG, () => {
     await w.settle();
     expect(w.pieces()).toEqual(["1 landed", "2 open", "3 handed"]);
     w.pass(20 * 60_000);
+    await inTheBig(w);
+  });
+
+  it("does so too when its CI was cancelled, or has no end after an hour and a half", async () => {
+    const cancelled = await ranWorld([`${THREE}${WHOLE}`]);
+    cancelled.github.ci(PART_2, "cancelled");
+    await inTheBig(cancelled);
+    const w = await ranWorld([`${THREE}${WHOLE}`]);
+    w.github.ci(PART_2, "pending");
+    await w.settle();
+    w.pass(89 * 60_000);
+    await w.look(2);
+    expect(w.pieces()).toEqual(["1 landed", "2 open", "3 handed"]);
+    w.pass(60_000);
     await inTheBig(w);
   });
 

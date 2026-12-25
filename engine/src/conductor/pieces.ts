@@ -12,7 +12,7 @@ import {
   reviewBudget,
 } from "../registry.ts";
 import { type PrView, readCi, viewPr } from "../review/gather.ts";
-import type { Reviewer } from "../review/port.ts";
+import type { CiResult, Reviewer } from "../review/port.ts";
 import { reviewerNamed } from "../review/reviewers.ts";
 import { toolEnv } from "./claude-worker.ts";
 import { moneyLimit, startLimits } from "./dispatch.ts";
@@ -23,15 +23,17 @@ import {
   branchOf,
   closePiece,
   type GithubDeps,
+  Held,
   headOfItsOwn,
   isLanded,
   makeBranch,
   moveBranch,
   openPiece,
   openWhole,
+  pushWhole,
   Theirs,
 } from "./piece-github.ts";
-import { afterPieces, askAgain, piecesHeld } from "./piece-next.ts";
+import { afterNoPr, afterPieces, askAgain, piecesHeld } from "./piece-next.ts";
 import type { PieceRow, TicketBranch } from "./piece-rows.ts";
 import { isPending, piecesWaiting, type Waiting } from "./piece-words.ts";
 import { stopLeft } from "./reviews.ts";
@@ -44,6 +46,8 @@ import { Watch } from "./watch.ts";
 const POLL_MS = 30_000;
 /** How long GitHub may take to start CI on a small pull request, before the rest goes into the big one. */
 const NO_CI_MS = 20 * 60_000;
+/** How long its CI may take then, with the wait for a machine: every job of it has a limit well below. */
+const LONG_CI_MS = 90 * 60_000;
 /** How long GitHub gets to show a landed one as merged, before the engine closes it. */
 const MERGED_MS = 2 * 60_000;
 /** The most small pull requests in CI or a check at once, over all tickets. A ticket has one. */
@@ -69,6 +73,13 @@ interface Over {
   state: "landed" | "no" | "folded" | "theirs";
   reason?: string;
   user?: string;
+}
+
+/** Why CI that has no result after `waited` gives none; null while it may still come. */
+function noCi({ state, conclusion }: CiResult, waited: number): string | null {
+  if (state === "missing") return waited < NO_CI_MS ? null : "GitHub started no CI on it";
+  if (conclusion === "cancelled") return "its CI was cancelled";
+  return waited < LONG_CI_MS ? null : "its CI came to no end";
 }
 
 /** Notes that a piece is over, and what that makes of those above it. */
@@ -139,9 +150,20 @@ export class Pieces extends Watch<PiecesDeps> {
     console.error(`istack engine: small pull requests (${what}): ${words}`);
   }
 
-  get #github(): GithubDeps {
+  /** GitHub and git for one step of a ticket, each push and pull request only while it still waits for that. */
+  async #github(waiting: Waiting): Promise<GithubDeps> {
     const { gh, isolation, env } = this.deps.runner.deps;
-    return { gh, isolation, env: toolEnv(env) };
+    const input = await this.#input();
+    const { repo, number } = waiting.run;
+    const still = () => {
+      const may = this.#withStore((store) => {
+        const ticket = store.routedTicket(repo, number);
+        if (!ticket || !this.#waiting(store, ticket, waiting)) return false;
+        return piecesHeld(store, ticket, input) === null;
+      });
+      if (!may || this.stopped) throw new Held(`#${number} may not go on now`);
+    };
+    return { gh, isolation, env: toolEnv(env), still };
   }
 
   async #login(): Promise<string> {
@@ -190,6 +212,7 @@ export class Pieces extends Watch<PiecesDeps> {
       await (waiting.piece ? this.#step(waiting.piece, waiting) : this.#whole(waiting));
       this.#said.delete(what);
     } catch (error) {
+      if (error instanceof Held) return;
       this.#say(what, message(error));
       await this.#failed(waiting, error).catch((again) => this.#say(what, message(again)));
     }
@@ -210,7 +233,7 @@ export class Pieces extends Watch<PiecesDeps> {
   /**
    * A step that threw: the user's where someone else had a hand in it. What GitHub or the network being away
    * can't explain is tried once more, and then goes without: a piece into the big pull request, and the big
-   * one to the user.
+   * one back to its agent, who hears why.
    */
   async #failed(waiting: Waiting, error: unknown): Promise<void> {
     const { run, piece } = waiting;
@@ -230,8 +253,24 @@ export class Pieces extends Watch<PiecesDeps> {
     const own = this.#branchOf(run);
     this.#tx((store) => store.changeBranch(own, { tries: own.tries + 1 }));
     if (own.tries + 1 >= MOST_TRIES) {
-      await this.#toUser(waiting, `its one big pull request couldn't be opened: ${why}`);
+      await this.#noPr(waiting, `its one big pull request couldn't be opened: ${why}`);
     }
+  }
+
+  /** Has the ticket go on after a run whose big pull request can't be opened. */
+  async #noPr(waiting: Waiting, why: string): Promise<void> {
+    const { run } = waiting;
+    const [limits, input] = await Promise.all([
+      readRunLimits(this.deps.runner.deps.registryFile),
+      this.#input(),
+    ]);
+    const after = { most: limits.max_failed_attempts, input, now: this.#now() };
+    const isUsers = this.#tx((store) => {
+      const ticket = store.routedTicket(run.repo, run.number);
+      if (!ticket || !this.#waiting(store, ticket, waiting)) return false;
+      return afterNoPr(store, ticket, { run, why }, after);
+    });
+    if (isUsers) await this.#label(run.number);
   }
 
   /** Gives the ticket to the user, unless it has gone on since. */
@@ -296,7 +335,10 @@ export class Pieces extends Watch<PiecesDeps> {
     const login = await this.#login();
     const claimed = this.#tx((store) => {
       if (!this.#waiting(store, piece, waiting)) return false;
-      const others = store.openPieces(piece.repo).filter((one) => one.number !== piece.number);
+      // Not those of a ticket that is held: it may never go on.
+      const others = store
+        .openPieces(piece.repo)
+        .filter((one) => one.number !== piece.number && this.#waiting(store, one));
       if (others.length >= MOST_OPEN) return false;
       store.changePiece(piece, { state: "opening" });
       return true;
@@ -304,12 +346,13 @@ export class Pieces extends Watch<PiecesDeps> {
     if (!claimed) return;
     piece.state = "opening";
     const own = this.#branchOf(piece);
+    const github = await this.#github(waiting);
     if (!own.on_github) {
-      await makeBranch(this.#github, own);
+      await makeBranch(github, own);
       this.#tx((store) => store.changeBranch(own, { on_github: true }));
       own.on_github = true;
     }
-    const pr = await openPiece(this.#github, login, { piece, own, run: waiting.run });
+    const pr = await openPiece(github, login, { piece, own, run: waiting.run });
     const opened_at = this.#now().toISOString();
     this.#tx((store) =>
       store.changePiece(piece, { state: "open", pr, opened_at, over: false, tries: 0 }),
@@ -333,14 +376,12 @@ export class Pieces extends Watch<PiecesDeps> {
     const { repo, pr } = piece;
     await this.#asPushed(piece, this.#branchOf(piece));
     const ci = await readCi(gh, repo, piece.tip as string);
-    if (ci.state === "missing") {
+    if (ci.state === "missing" || ci.state === "pending") {
       const waited = this.#now().getTime() - Date.parse(piece.opened_at ?? "");
-      if (waited < NO_CI_MS) return;
-      const reason = "GitHub started no CI on it";
-      await this.#over(waiting, { state: "folded", reason });
+      const reason = noCi(ci, waited);
+      if (reason) await this.#over(waiting, { state: "folded", reason });
       return;
     }
-    if (ci.state === "pending") return;
     const secret = await secretInPr(forRepo(gh, repo), pr as number);
     if (secret) {
       const what = `its PR #${pr} holds what looks like a secret: ${secret}`;
@@ -466,21 +507,15 @@ export class Pieces extends Watch<PiecesDeps> {
 
   /**
    * Moves the ticket's branch to the piece's commit, while its pull request is still what was checked and the
-   * ticket still waits: read last, just before the push.
+   * ticket still waits.
    */
   async #land(piece: PieceRow, waiting: Waiting): Promise<void> {
     const own = this.#branchOf(piece);
     const tip = piece.tip as string;
-    if (!(await isLanded(this.#github, own, tip))) {
+    const github = await this.#github(waiting);
+    if (!(await isLanded(github, own, tip))) {
       await this.#asPushed(piece, own);
-      const input = await this.#input();
-      const may = this.#withStore((store) => {
-        const ticket = store.routedTicket(piece.repo, piece.number);
-        if (!ticket || !this.#waiting(store, ticket, waiting)) return false;
-        return piecesHeld(store, ticket, input) === null;
-      });
-      if (!may || this.stopped) return;
-      await moveBranch(this.#github, own, tip);
+      await moveBranch(github, own, tip);
     }
     this.#tx((store) => store.changeBranch(own, { landed: tip }));
     await this.#over(waiting, { state: "landed" });
@@ -492,12 +527,14 @@ export class Pieces extends Watch<PiecesDeps> {
     const { repo, number } = run;
     const own = this.#branchOf(run);
     const login = await this.#login();
+    const github = await this.#github(waiting);
+    // Also one that GitHub never showed: it may have been opened.
     const small = this.#withStore((store) => store.ticketPieces(run)).some(
-      (one) => one.pr !== null && one.tip === own.tip,
+      (one) => (one.pr !== null || one.tries > 0) && one.tip === own.tip,
     );
     let tip = own.tip as string;
-    if (small || tip === own.landed) {
-      tip = await headOfItsOwn(this.#github, run, tip);
+    if (small) {
+      tip = await headOfItsOwn(github, run, tip);
       this.#tx((store) => store.changeBranch(own, { tip }));
     }
     const may = this.#tx((store) => {
@@ -506,7 +543,9 @@ export class Pieces extends Watch<PiecesDeps> {
       return true;
     });
     if (!may) return;
-    const pr = await openWhole(this.#github, login, { own, run, tip });
+    await pushWhole(github, own, tip);
+    this.#tx((store) => store.changeBranch(own, { landed: tip, on_github: true }));
+    const pr = await openWhole(github, login, { own, run });
     const secret = await secretInPr(forRepo(this.deps.runner.deps.gh, repo), pr);
     if (secret) {
       return this.#toUser(waiting, `its PR #${pr} holds what looks like a secret: ${secret}`);
@@ -515,7 +554,7 @@ export class Pieces extends Watch<PiecesDeps> {
       const ticket = store.routedTicket(repo, number);
       if (!ticket || !this.#waiting(store, ticket, waiting)) return;
       store.handedInAs(run, pr);
-      store.changeBranch(own, { pr, landed: tip, on_github: true });
+      store.changeBranch(own, { pr });
       const now = this.#now();
       store.setState(repo, number, "running", now);
       noteUnshown(store, ticket, own.body?.includes(NOT_SHOWN) === true);

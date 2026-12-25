@@ -383,6 +383,8 @@ export interface Handed {
   base: string;
   pieces: NewPiece[];
   whole: Whole | null;
+  /** Why the whole it asked for can't be taken, though its pieces can. */
+  problem?: string;
 }
 
 /** An agent the conductor can run: the one thing to add, beside its registry entry. */

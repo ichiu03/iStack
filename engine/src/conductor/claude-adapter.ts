@@ -1263,11 +1263,24 @@ export class ClaudeRun implements WorkerRun {
       const made = await harvest(clone, attempt, env, deps.fetchMs);
       const pieces = await checkPieces(clone, made, asked, env);
       const good = well && !pieces.some(({ problem }) => problem !== undefined);
-      const whole = good ? await this.#whole(clone, made, note) : null;
+      const { whole, problem } = good
+        ? await this.#wholeOf(clone, made, pieces.length > 0, note)
+        : { whole: null };
       const tip = whole?.tip ?? pieces.findLast((one) => one.tip !== null)?.tip;
       if (tip) await keepHanded(clone, attempt, tip, env);
-      return pieces.length || whole ? { base: clone.base, pieces, whole } : null;
+      const handed = { base: clone.base, pieces, whole, ...(problem && { problem }) };
+      return pieces.length || whole ? handed : null;
     });
+  }
+
+  /** The whole, or why it can't be taken: that loses none of the pieces below it. Without any, it throws. */
+  async #wholeOf(clone: Clone, made: string, hasPieces: boolean, note?: string) {
+    try {
+      return { whole: await this.#whole(clone, made, note) };
+    } catch (error) {
+      if (!hasPieces) throw error;
+      return { whole: null, problem: (error as Error).message };
+    }
   }
 
   /** The big pull request its ticket's branch is to be, if it asked for one. */

@@ -45,6 +45,8 @@ export const PIECE_TABLES = `CREATE TABLE IF NOT EXISTS pieces (
     tip TEXT,
     pr INTEGER,
     tries INTEGER NOT NULL DEFAULT 0,
+    problem TEXT,
+    retake INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (repo, branch),
     FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
   ) STRICT`;
@@ -62,6 +64,9 @@ export type PieceState =
 const PENDING = "('handed', 'opening', 'open', 'checking', 'landing')";
 /** Those with a PR open, which is one in CI or in a check. */
 const OPEN = "('opening', 'open', 'checking', 'landing')";
+
+/** Why a piece that was never answered is over: for the agent, beside its state. */
+const TAKEN_BACK = "the user took the ticket back before it was answered";
 
 export type RunKey = TicketKey & { attempt: number };
 
@@ -105,6 +110,10 @@ export interface TicketBranch extends TicketKey {
   pr: number | null;
   /** How often opening that came to nothing. */
   tries: number;
+  /** Why what its last run asked for as the whole couldn't be taken, or opened as a pull request. */
+  problem: string | null;
+  /** The user sent the ticket on again: its next run takes the branch as GitHub has it, whoever changed it. */
+  retake: boolean;
 }
 
 /** What a run hands in. */
@@ -124,7 +133,15 @@ export interface PieceStore {
     pieces: readonly NewPiece[],
     whole: Whole | null,
     at: string,
+    problem?: string,
   ): void;
+  /**
+   * Ends what the ticket waits for, as the user sent it back or its issue closed: what isn't answered won't
+   * be, and its next run starts from the branch as GitHub has it by then.
+   */
+  dropWaiting(key: TicketKey, at: string): void;
+  /** Makes a run whose whole couldn't be opened as a pull request a failed one, for that reason. */
+  failHanded(run: RunKey, reason: string, at: string): void;
   /** What a run handed in, lowest first. */
   piecesOf(run: RunKey): PieceRow[];
   /** All of a ticket's, oldest first. */
@@ -149,8 +166,9 @@ const asPiece = (row: unknown): PieceRow => {
   return { ...rest, checks: JSON.parse(checks) as string[], over: over === 1 };
 };
 const asBranch = (row: unknown): TicketBranch => {
-  const { on_github, ...rest } = row as Omit<TicketBranch, "on_github"> & { on_github: number };
-  return { ...rest, on_github: on_github === 1 };
+  type Flags = { on_github: number; retake: number };
+  const { on_github, retake, ...rest } = row as Omit<TicketBranch, keyof Flags> & Flags;
+  return { ...rest, on_github: on_github === 1, retake: retake === 1 };
 };
 
 /** A value as SQLite has it. */
@@ -218,6 +236,21 @@ export function pieceStore(db: DatabaseSync): PieceStore {
     `UPDATE attempts SET outcome = 'pr', pr = :pr
       WHERE ${ticket} AND attempt = :attempt AND outcome = 'waiting'`,
   );
+  const end = db.prepare(
+    `UPDATE pieces SET state = 'stopped', reason = '${TAKEN_BACK}', answered_at = :at
+      WHERE ${ticket} AND state IN ${PENDING}`,
+  );
+  const retake = db.prepare(
+    `UPDATE ticket_branches SET attempt = NULL, tip = NULL, retake = 1 WHERE ${ticket} AND pr IS NULL`,
+  );
+  const failed = db.prepare(
+    `UPDATE attempts SET outcome = 'failed', reason = :reason, ended_at = :at
+      WHERE ${ticket} AND attempt = :attempt AND outcome = 'waiting'`,
+  );
+  const notWhole = db.prepare(
+    `UPDATE ticket_branches SET attempt = NULL, tip = NULL, problem = :reason
+      WHERE ${ticket} AND attempt = :attempt`,
+  );
   const ticketBranch = (key: TicketKey) => {
     const row = current.get(only(key));
     return row && asBranch(row);
@@ -226,7 +259,7 @@ export function pieceStore(db: DatabaseSync): PieceStore {
     change("ticket_branches", "repo = :repo AND branch = :branch", { repo, branch }, to);
   return {
     ticketBranch,
-    takePieces(key, { branch, base }, pieces, whole, at) {
+    takePieces(key, { branch, base }, pieces, whole, at, problem) {
       make.run({ ...only(key), branch, base });
       const now = ticketBranch(key);
       // Nothing of it is on GitHub, so it starts where this run did.
@@ -236,7 +269,15 @@ export function pieceStore(db: DatabaseSync): PieceStore {
       const done = whole
         ? { attempt: key.attempt, tries: 0, ...whole }
         : { attempt: null, tip: null };
-      changeBranch({ repo: key.repo, branch }, done);
+      changeBranch({ repo: key.repo, branch }, { ...done, problem: problem ?? null });
+    },
+    dropWaiting(key, at) {
+      end.run({ ...only(key), at });
+      retake.run(only(key));
+    },
+    failHanded(key, reason, at) {
+      failed.run({ ...run(key), reason, at });
+      notWhole.run({ ...run(key), reason });
     },
     piecesOf: (key) => ofRun.all(run(key)).map(asPiece),
     ticketPieces: (key) => all.all(only(key)).map(asPiece),

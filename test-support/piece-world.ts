@@ -6,18 +6,20 @@ import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { BoardTicket } from "../engine/src/api.ts";
-import { stopTicket, unapprove } from "../engine/src/conductor/approval.ts";
+import { sendBack, stopTicket, unapprove } from "../engine/src/conductor/approval.ts";
 import { launch } from "../engine/src/conductor/launch.ts";
 import type { PieceRow } from "../engine/src/conductor/piece-rows.ts";
 import { Pieces } from "../engine/src/conductor/pieces.ts";
-import { routingInput } from "../engine/src/conductor/route.ts";
+import { requeue, routeTickets, routingInput } from "../engine/src/conductor/route.ts";
 import { Runner } from "../engine/src/conductor/run.ts";
 import { Starts } from "../engine/src/conductor/starts.ts";
 import type { Reviewer, ReviewInput } from "../engine/src/review/port.ts";
 import type { ReviewerOutput } from "../engine/src/review/result.ts";
 import { KEY, storeAt } from "./cant-do-world.ts";
 import { FAKE_REPO } from "./github-fake.ts";
+import { sqlOn } from "./one-owner-world.ts";
 import { PieceGithub } from "./piece-github.ts";
 import { switchReviews } from "./review-world.ts";
 import { REGISTRY, runWorld } from "./worker-fake.ts";
@@ -225,6 +227,34 @@ exit $code
     async sayYes() {
       store.sayYes(await input(), clock.now, true);
     },
+    /** The user sends the ticket back unless they have it already, sends it on again, and says yes to it. */
+    async sendOn() {
+      const routing = await input();
+      read((s) => {
+        if (s.ticket(KEY.repo, KEY.number)?.state !== "needs_user") sendBack(s, KEY, clock.now);
+        requeue(s, KEY.repo, KEY.number, clock.now);
+        routeTickets(s, KEY.repo, routing, clock.now);
+      });
+      store.sayYes(routing, clock.now, true);
+    },
+    /** Another ticket, as this one is, whose small pull request is open; GitHub can't be asked about it. */
+    another(number: number) {
+      const db = file("conductor.db");
+      const copied = COPIED.map((table) => {
+        const columns = columnsOf(db, table).filter((name) => name !== "number");
+        const values = columns.map((name) =>
+          table === "ticket_branches" && name === "branch" ? `branch || ${number}` : name,
+        );
+        return `INSERT INTO ${table} (number, ${columns}) SELECT ${number}, ${values} FROM ${table} WHERE number = 7;`;
+      });
+      const open = `UPDATE pieces SET state = 'open', over = 0, pr = ${number} WHERE number = ${number} AND n = 1;`;
+      sqlOn(db, `PRAGMA foreign_keys = OFF; ${copied.join(" ")} ${open}`);
+      const { before } = github;
+      github.before = (args) => {
+        before(args);
+        if (args[1] === "view" && args[2] === String(number)) throw new Error("connection reset");
+      };
+    },
     subjects: (branch: string) =>
       github
         .git("log", "--topo-order", "--reverse", "--format=%s", branch, "^main")
@@ -254,6 +284,16 @@ exit $code
       await engine.runner.idle();
     },
   };
+}
+
+/** The tables that hold what a ticket waits with. */
+const COPIED = ["tickets", "routes", "yeses", "bodies", "attempts", "pieces", "ticket_branches"];
+
+function columnsOf(path: string, table: string): string[] {
+  const db = new DatabaseSync(path);
+  const columns = db.prepare(`SELECT name FROM pragma_table_info('${table}')`).all();
+  db.close();
+  return columns.map(({ name }) => String(name));
 }
 
 export type PieceWorld = Awaited<ReturnType<typeof pieceWorld>>;

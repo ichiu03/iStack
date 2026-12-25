@@ -21,11 +21,19 @@ import {
 import type { PieceRow, TicketBranch } from "./piece-rows.ts";
 import { closingOnly } from "./public-text.ts";
 
-export interface GithubDeps {
-  gh: Gh;
+export interface GitDeps {
   isolation: IsolationPlaces;
   env: NodeJS.ProcessEnv;
 }
+
+export interface GithubDeps extends GitDeps {
+  gh: Gh;
+  /** Throws `Held` once the ticket may not go on: asked right before each push and each pull request. */
+  still(): void;
+}
+
+/** The ticket may not go on just now: it was held or stopped, or the engine is closing. Nothing is wrong. */
+export class Held extends Error {}
 
 /** Someone else had a hand in it, and what they did: "pushed to small pull request #7". */
 export class Theirs extends Error {}
@@ -52,17 +60,20 @@ async function findPr(gh: Gh, login: string, head: string, base?: string) {
 
 /** Finds the pull request, or opens it; answers its number and whether it is still open. */
 async function openPr(
-  gh: Gh,
+  { gh, still }: Pick<GithubDeps, "gh" | "still">,
   login: string,
   { head, base, title, file }: { head: string; base?: string; title: string; file: string },
 ): Promise<{ number: number; open: boolean }> {
   const there = await findPr(gh, login, head, base);
   if (there) return { number: there.number, open: there.state === "OPEN" };
   const into = base ? ["--base", base] : [];
-  await gh(["pr", "create", ...into, "--head", head, "--title", title, "--body-file", file]);
-  const made = await findPr(gh, login, head, base);
+  still();
+  const create = ["pr", "create", ...into, "--head", head, "--title", title, "--body-file", file];
+  // By what it answers: GitHub's list can be a while behind.
+  const number = Number(/\/pull\/(\d+)\s*$/.exec(await gh(create))?.[1]);
+  const made = number || (await findPr(gh, login, head, base))?.number;
   if (!made) throw new Error(`GitHub doesn't show the pull request it opened from ${head}`);
-  return { number: made.number, open: true };
+  return { number: made, open: true };
 }
 
 /**
@@ -91,7 +102,7 @@ export const EVERY = [
 ];
 
 /** The ticket's branch as GitHub has it now, null for none, in a mirror that is up to date. */
-async function branchNow({ isolation, env }: GithubDeps, { repo, branch }: TicketBranch) {
+async function branchNow({ isolation, env }: GitDeps, { repo, branch }: TicketBranch) {
   const { mirror } = await freshMirror(isolation, repo, env);
   const g = (...args: string[]) => git(["-C", mirror, ...SAFE, ...args], hardened(env));
   const read = g("rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`);
@@ -112,6 +123,7 @@ export async function makeBranch(deps: GithubDeps, own: TicketBranch): Promise<v
     const { mirror, now } = await branchNow(deps, own);
     if (now === own.landed) return; // an engine that died had made it
     asLeft(own, now);
+    deps.still();
     await pushFrom(mirror, own.landed, { branch: own.branch, from: null }, deps.env);
   });
 }
@@ -122,19 +134,20 @@ export async function openPiece(
   login: string,
   { piece, own, run }: { piece: PieceRow; own: TicketBranch; run: Attempt },
 ): Promise<number> {
-  const gh = forRepo(deps.gh, piece.repo);
+  const on = { gh: forRepo(deps.gh, piece.repo), still: deps.still };
   const branch = branchOf(piece);
   const tip = piece.tip as string;
   await serial(mirrorOf(deps.isolation, piece.repo), async () => {
     const { mirror, now } = await branchNow(deps, { ...own, branch });
     if (now === tip) return;
     if (now) throw new Theirs(`pushed to ${branch}, the branch of small part ${piece.n}`);
+    deps.still();
     await pushFrom(mirror, tip, { branch, from: null }, deps.env);
   });
   const file = run.log.replace(/\.log$/, `.piece-${piece.n}.md`);
   await writeFile(file, smallBody(piece, piece.repo), { mode: 0o600 });
   const { title } = piece;
-  const { number, open } = await openPr(gh, login, { head: branch, base: own.branch, title, file });
+  const { number, open } = await openPr(on, login, { head: branch, base: own.branch, title, file });
   if (!open) throw new Theirs(`closed small pull request #${number}`);
   return number;
 }
@@ -157,7 +170,10 @@ export async function moveBranch(
 ): Promise<void> {
   const mirror = mirrorOf(deps.isolation, repo);
   const from = on_github ? landed : null;
-  await serial(mirror, () => pushFrom(mirror, tip, { branch, from }, deps.env));
+  await serial(mirror, () => {
+    deps.still(); // here, for its turn may have been long in coming
+    return pushFrom(mirror, tip, { branch, from }, deps.env);
+  });
 }
 
 /** Closes a small pull request that is over, if GitHub still has it open; answers whether it had. */
@@ -189,22 +205,43 @@ export async function headOfItsOwn(
   });
 }
 
-/** Moves the ticket's branch on to all of its work, and opens the big pull request from it, or finds it. */
-export async function openWhole(
-  deps: GithubDeps,
-  login: string,
-  { own, run, tip }: { own: TicketBranch; run: Attempt; tip: string },
-): Promise<number> {
+/**
+ * The ticket's branch as GitHub has it, null for none, and which of these pieces it has: what the user made of
+ * it, when they sent the ticket on.
+ */
+export async function takeBranch(deps: GitDeps, own: TicketBranch, pieces: readonly PieceRow[]) {
+  return serial(mirrorOf(deps.isolation, own.repo), async () => {
+    const { g, now } = await branchNow(deps, own);
+    const has = new Set<PieceRow>();
+    for (const piece of now ? pieces : []) {
+      if (piece.tip && (await isIn(g, piece.tip, now as string).catch(() => false))) has.add(piece);
+    }
+    return { now, has };
+  });
+}
+
+/** Moves the ticket's branch on to all of its work, or finds it there. */
+export async function pushWhole(deps: GithubDeps, own: TicketBranch, tip: string): Promise<void> {
   await serial(mirrorOf(deps.isolation, own.repo), async () => {
     const { mirror, now } = await branchNow(deps, own);
     if (now === tip) return;
     asLeft(own, now);
+    deps.still();
     await pushFrom(mirror, tip, { branch: own.branch, from: now }, deps.env);
   });
+}
+
+/** Opens the big pull request from the ticket's branch, or finds it. */
+export async function openWhole(
+  deps: GithubDeps,
+  login: string,
+  { own, run }: { own: TicketBranch; run: Attempt },
+): Promise<number> {
   const file = run.log.replace(/\.log$/, ".pr-body.md");
   await writeFile(file, own.body ?? "", { mode: 0o600 });
   const title = own.title ?? `Ticket ${own.number}`;
-  const { number } = await openPr(forRepo(deps.gh, own.repo), login, {
+  const on = { gh: forRepo(deps.gh, own.repo), still: deps.still };
+  const { number } = await openPr(on, login, {
     ...{ head: own.branch, title, file },
   });
   return number;

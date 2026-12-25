@@ -27,7 +27,7 @@ export function pieceTicket(
   const whole = `${ticket.title}\n\n${approved ?? ""}`;
   // The ticket's own risk is judged on its one big pull request, which this can't merge without.
   return {
-    ...{ number, title, type, size, risk: "low" },
+    ...{ number, title: ticket.title, type, size, risk: "low" }, // its own title: a rule goes by that
     body: `### Goal
 One part of ticket #${number}, on its way into that ticket's own branch: ${title}
 

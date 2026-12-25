@@ -1739,13 +1739,18 @@ Design: `docs/plans/istack-plus-pstack-big-pr.md`; this is its step 2, so they l
   is checked as every push is (`checkIncoming`: secrets, `.github/`), and so are its words. Mentions
   come out of the commit messages from where the run began, so each piece still descends from the one that landed. The first
   that fails is a no, and those above it aren't looked at. What passed stands on
-  `refs/istack/pieces/<n>-<attempt>` in the mirror until the ticket merged.
+  `refs/istack/pieces/<n>-<attempt>` in the mirror until the ticket merged. When only the whole on top of them is refused,
+  they go in all the same, and the next run is told why (`problem`).
 - **Kept** in two tables (`piece-rows.ts`, made when missing): `pieces`, one per piece, with its state, its PR, why it got a no,
   its check's owner, and that check's cost, which counts in the day; and `ticket_branches`: the ticket's branch, its
   `landed` commit, whether it is `on_github`, and the title, text and commit of the whole once a run asked for the big PR. `attempts.pr` holds only that one,
   so nothing else in iStack sees a small one.
 - **The run's outcome is `waiting`.** Its ticket is `approved` with the next start held as `piece`: nothing runs, and the ticket
-  says which part it waits for. An undone yes, a Stop, or a ticket that changed since its yes lands nothing.
+  says which part it waits for. An undone yes, a Stop, or a ticket that changed since its yes lands nothing: that is asked
+  again right before each push and each pull request (`GithubDeps.still`); only one GitHub has been sent already goes through.
+  A new yes goes on where it was. One that is held takes none of the two places in CI.
+- **Sent back and on again, or its issue closed**, it waits for nothing more (`dropWaiting`): what wasn't answered is closed.
+  Its next run takes the ticket's branch as GitHub has it then (`retake`), so also with what the user merged into it or took out.
 - **`Pieces`** (`pieces.ts`), the watch, takes one step of a ticket at each look, in the order below. It
   notes each step before it asks GitHub, and looks for what is there first (`piece-github.ts`), so an engine that goes on
   after a dead one opens nothing twice.
@@ -1759,14 +1764,15 @@ Design: `docs/plans/istack-plus-pstack-big-pr.md`; this is its step 2, so they l
 - **A no** (the agent's `fix`, or red CI) stops it and those above it, whose PRs are closed. The same agent goes on from
   what landed, with the reason quoted in its brief (`piecesNews`). It counts as a failed try, but the count starts again
   once something landed. After 10 runs of one yes that handed in parts the user is asked again.
-- **No answer** (no CI after 20 minutes, the agent couldn't tell twice, or a step failed twice for a reason other than GitHub or the network being away) is no no:
+- **No answer** (no CI after 20 minutes, CI cancelled or without an end after 90, the agent couldn't tell twice, or a step failed twice for a reason other than GitHub or the network being away) is no no:
   that piece and those above go into the big one, whose checks are harder.
 - **Someone else's hand in it** (a push to a small PR, closing it, another base, or a push to the ticket's branch) gives the ticket to the user,
   and nothing of theirs is overwritten.
 - **The big one** opens once every piece is answered with no no, and its run asked for it: the
   ticket's branch moves on to the whole, and the ticket goes to review as any other. No commit heads both it and a small one, as CI's
   results and `main`'s required checks go by commit: without more work after the last piece, the engine adds an empty commit. With no whole
-  asked for, the same agent goes on with the rest.
+  asked for, the same agent goes on with the rest. One that can't be opened, twice, makes that run a failed try, whose reason
+  the next one is told; its branch and pull request, if there, are gone on with.
 - **On GitHub** a small PR gets `ci.yml` alone. The test-change guard, the proof comment, the new-tests check and the others
   run on the big one (`ci/small-pr.ts`: `isSmallPr` in the scripts, the same in each job's `if`). It goes by the branch a PR comes from,
   so a PR into `build/…` stays guarded, and so does one from a piece's branch into anything but its ticket's.

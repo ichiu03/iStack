@@ -44,9 +44,10 @@ import {
 import { plainWhy, triesOf } from "./last-try.ts";
 import { commitsLeft, filesLeft } from "./left-out.ts";
 import { isOutside } from "./outside.ts";
-import { afterPieces } from "./piece-next.ts";
+import { takeBranch } from "./piece-github.ts";
+import { afterPieces, noteRetaken } from "./piece-next.ts";
 import { savedOnLanded } from "./piece-take.ts";
-import { piecesNews } from "./piece-words.ts";
+import { piecesNews, piecesOn } from "./piece-words.ts";
 import { afterPlan, PLANNED } from "./plan.ts";
 import { routingInput, toUser } from "./route.ts";
 import { secretInPr } from "./secrets.ts";
@@ -490,6 +491,7 @@ export class Runner {
     try {
       await this.#openLog(live);
       live.hard = (await readRunLimits(this.deps.registryFile)).hard_multiplier;
+      await this.#retake(live);
       await this.#ontoLanded(live);
       await this.#resume(live);
       if (!live.stopped) {
@@ -505,6 +507,19 @@ export class Runner {
     }
     if (!ended) return this.#end(live, {}); // stopped before it had a worker: it never gets one
     this.#track(this.#watch(live, ended));
+  }
+
+  /** Takes its ticket's own branch as GitHub has it, for the first run since the user sent the ticket on. */
+  async #retake(live: Live): Promise<void> {
+    const { attempt, own } = live;
+    if (!own?.retake) return;
+    const pieces = this.#withStore((store) => piecesOn(store, own));
+    const { isolation, env } = this.deps;
+    const { now, has } = await takeBranch({ isolation, env }, own, pieces);
+    this.#withStore((store) =>
+      store.transaction(() => noteRetaken(store, own, { now, pieces, has })),
+    );
+    live.own = this.#withStore((store) => ownBranch(store, attempt));
   }
 
   /** Brings the work it goes on from onto what has landed in its ticket's branch (savedOnLanded). */
@@ -1094,10 +1109,13 @@ export class Runner {
     if (live.handed) return true;
     const got = (await work?.pieces?.(well, live.unshown)) ?? null;
     if (!got) return false;
-    const { base, pieces, whole } = got;
+    const { base, pieces, whole, problem } = got;
     const from = { branch: attempt.branch, base };
     const at = this.now().toISOString();
-    this.#withStore((s) => s.transaction(() => s.takePieces(attempt, from, pieces, whole, at)));
+    this.#withStore((s) =>
+      s.transaction(() => s.takePieces(attempt, from, pieces, whole, at, problem)),
+    );
+    if (problem) this.#write(live, `couldn't take the whole: ${problem}`);
     this.#write(live, `handed in ${pieces.length} small part(s)${whole ? " and the whole" : ""}`);
     live.handed = true;
     return true;
@@ -1436,7 +1454,7 @@ function asked(store: TicketStore, attempt: Attempt): Pick<Live, "look" | "plan"
 function ownBranch(store: TicketStore, attempt: Attempt): Live["own"] {
   const branch = store.ticketBranch(attempt);
   if (!branch || attempt.fix_pr || branch.branch !== attempt.branch) return undefined;
-  const some = store.ticketPieces(attempt).some(({ state }) => state === "landed");
+  const some = piecesOn(store, branch).some(({ state }) => state === "landed");
   return { ...branch, some, news: piecesNews(store, attempt, attempt.attempt) };
 }
 

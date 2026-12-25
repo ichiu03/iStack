@@ -8,7 +8,7 @@ import { FAKE_REPO, issue, world } from "./github-fake.ts";
 import { TICKET_BODY } from "./review-world.ts";
 import { DOCS_TICKET, FAKE_LOGIN, fakeRunGh, type RunIssue } from "./worker-fake.ts";
 
-type Ci = "green" | "red" | "pending" | "missing";
+type Ci = "green" | "red" | "pending" | "missing" | "cancelled";
 
 export interface FakePr {
   number: number;
@@ -28,7 +28,10 @@ interface State {
   ci: Record<string, Ci>;
 }
 
-const DONE = { green: "success", red: "failure", pending: null, missing: null };
+const DONE = {
+  ...{ green: "success", red: "failure", cancelled: "cancelled" },
+  ...{ pending: null, missing: null },
+};
 
 export class PieceGithub {
   readonly origin: string;

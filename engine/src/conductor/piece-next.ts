@@ -2,8 +2,9 @@
 // held, while the engine opens, checks and lands them (pieces.ts); then the same agent goes on by the yes the
 // ticket has, or the user has it. Always inside the caller's write transaction, as every other next step.
 import { randomUUID } from "node:crypto";
-import type { RoutedTicket } from "../api.ts";
+import type { Attempt, RoutedTicket } from "../api.ts";
 import { changedSinceYes, nextTry } from "./again.ts";
+import type { PieceRow, TicketBranch } from "./piece-rows.ts";
 import { piecesReason, piecesWait, theirsWords } from "./piece-words.ts";
 import { type RoutingInput, toUser } from "./route.ts";
 import type { TicketStore } from "./store.ts";
@@ -60,8 +61,7 @@ export function afterPieces(store: TicketStore, ticket: RoutedTicket, after: Aft
     return false;
   }
   if (ticket.state !== "running") store.setState(repo, number, "running", now); // where a next try starts from
-  const run = store.lastAttempt(repo, number);
-  if (!run) return false;
+  const run = store.attempts(repo, number).at(-1) as Attempt;
   const theirs = theirsWords(store, run);
   if (theirs) {
     toUser(store, ticket, theirs, now);
@@ -69,4 +69,39 @@ export function afterPieces(store: TicketStore, ticket: RoutedTicket, after: Aft
   }
   const what = piecesReason(store, run);
   return nextTry(store, ticket, { what, most, input, held: tooMany(store, ticket), now });
+}
+
+/**
+ * Moves on an approved ticket whose one big pull request couldn't be opened: a failed try of the run that asked
+ * for it, as when a run opens its own, so its agent hears why. Answers whether the user has it now.
+ */
+export function afterNoPr(
+  store: TicketStore,
+  ticket: RoutedTicket,
+  { run, why }: { run: Attempt; why: string },
+  { most, input, now }: AfterPieces,
+): boolean {
+  const { repo, number } = ticket;
+  store.failHanded(run, why, now.toISOString());
+  store.setState(repo, number, "running", now);
+  const what = `attempt ${run.attempt} failed: ${why}`;
+  return nextTry(store, ticket, { what, before: "retry after ", most, input, now });
+}
+
+/** Notes a ticket's branch as it was found on GitHub: where it is, and which pieces are in it, whoever put them. */
+export function noteRetaken(
+  store: TicketStore,
+  own: TicketBranch,
+  found: { now: string | null; pieces: readonly PieceRow[]; has: ReadonlySet<PieceRow> },
+): void {
+  const { now, pieces, has } = found;
+  for (const piece of pieces) {
+    if (has.has(piece)) store.changePiece(piece, { state: "landed" });
+    else if (piece.state === "landed") {
+      const reason = "it was taken out of the ticket's branch on GitHub";
+      store.changePiece(piece, { state: "stopped", reason });
+    }
+  }
+  const landed = now ?? own.landed; // with none there, the next run starts where any does
+  store.changeBranch(own, { landed, on_github: now !== null, retake: false });
 }
