@@ -57,13 +57,13 @@ describe("the app it opens", () => {
     ["has none", {}, false],
     ["has a tool of its own", { ...json({ scripts: { dev: "x" } }), [PROVE]: "" }, false],
   ])("is one whose repo %s: %#", async (_, files, opens) => {
-    expect(opensApp(await withFiles(files))).toBe(opens);
+    expect(opensApp(await withFiles(files), PROVE in files)).toBe(opens);
   });
 
   it("is none by a package.json that is a link", async () => {
     const [to, dir] = [await withFiles(json({ scripts: { dev: "x" } })), await folder()];
     await symlink(path.join(to, "package.json"), path.join(dir, "package.json"));
-    expect(opensApp(dir)).toBe(false);
+    expect(opensApp(dir, false)).toBe(false);
   });
 });
 

@@ -48,7 +48,7 @@ import {
 } from "./claude-worker.ts";
 import { withoutMentions } from "./commit-words.ts";
 import { ELECTRON, electronVars } from "./electron.ts";
-import { evidenceDir, PROVE } from "./evidence.ts";
+import { evidenceDir } from "./evidence.ts";
 import { type Holders, holders } from "./holders.ts";
 import {
   bringSaved,
@@ -81,7 +81,7 @@ import {
 } from "./playbooks.ts";
 import { type ProofInput, proofAgain, proofSection, toolFor } from "./proof-brief.ts";
 import { answersDir, Desk, dropDesk } from "./proof-desk.ts";
-import { opensApp, placeTool } from "./prove-tool.ts";
+import { defaultTool, opensApp, placeTool } from "./prove-tool.ts";
 import { pstackSteps, stepsAgain } from "./pstack-steps.ts";
 import { publicText } from "./public-text.ts";
 import { findSecret } from "./secrets.ts";
@@ -445,6 +445,8 @@ export class ClaudeRun implements WorkerRun {
   /** Stops its pre-install and the question of its ticket's type; aborted by stop(), after which claude never starts. */
   protected readonly install = new AbortController();
   protected clone?: Clone;
+  /** Whether its repo has a tool of its own that opens its app: asked once, of its default branch. */
+  #ownTool = false;
   /** The process tree a stop signalled, for the SIGKILL that follows. */
   #tree?: number[];
   protected totals = new Totals();
@@ -528,10 +530,11 @@ export class ClaudeRun implements WorkerRun {
     const { attempt, deps, log } = this.context;
     const places = { log: attempt.log, clone: dir, session: attempt.session, env: deps.env };
     const web = { playbooks, tmp, browser: () => getBrowser(deps.env) };
-    this.#desk = new Desk({ ...places, web, say: log });
+    this.#desk = new Desk({ ...places, ...(!this.#ownTool && { web }), say: log });
     await this.#desk.open();
     // Meanwhile, so that it is there once the agent asks; why it isn't is said then, in the proof.
-    if (opensApp(dir)) web.browser().catch((error) => log(`no browser yet: ${message(error)}`));
+    if (opensApp(dir, this.#ownTool))
+      web.browser().catch((error) => log(`no browser yet: ${message(error)}`));
     return [answersDir(attempt.log)];
   }
 
@@ -557,6 +560,7 @@ export class ClaudeRun implements WorkerRun {
   /** Makes its private clone. */
   protected async ownClone(tools: NodeJS.ProcessEnv): Promise<Clone> {
     this.clone = await isolatedClone(this.context.deps.isolation, this.context.attempt, tools);
+    this.#ownTool = await defaultTool(this.clone, tools);
     return this.clone;
   }
 
@@ -589,9 +593,8 @@ export class ClaudeRun implements WorkerRun {
     const files = findings.map(({ file }) => file ?? "");
     const touched = [title, body, ...files].join("\n");
     const type = await this.#ticketType();
-    const own = (await lstat(join(clone.dir, PROVE)).catch(() => null))?.isFile() === true;
     const proof: ProofInput = {
-      ...{ log: seen.log, base: clone.base, tool: toolFor(own, playbooks) },
+      ...{ log: seen.log, base: clone.base, tool: toolFor(this.#ownTool, playbooks) },
       ...{ bug: type === "bugfix", fixes: attempt.fix_pr != null },
     };
     await this.#noteStart({ bug: proof.bug && !this.onlyLooks });

@@ -53,7 +53,7 @@ export const planSystem = (input: ReviewInput) =>
     "version's own node_modules. If the repo has a skill for running its app, use its scripts. A",
     "check may read another of `files`.",
     "",
-    ...webWords([input.pr.before], "Its guide is web-app.md, in your folder."),
+    ...webWords(input.pr.ownTool, [input.pr.before], "Its guide is web-app.md, in your folder."),
     "Nothing carries over from one run to the next: each finds the folders for a program's data,",
     "settings, state, cache and temporary files (`XDG_DATA_HOME` and the like, `TMPDIR`) and the folder it",
     "runs in empty, and they are gone when it ends. A version's own folder isn't: it keeps what earlier",
@@ -125,8 +125,8 @@ function skillIn({ pr: { before, clone } }: ReviewInput): string | undefined {
 }
 
 /** How a web app is opened, when one of `versions` has one iStack's own tool opens (engine/src/prove). */
-const webWords = (versions: (string | null | undefined)[], guide: string) =>
-  !versions.some((dir) => dir && opensApp(dir))
+const webWords = (own = false, versions: (string | null | undefined)[], guide: string) =>
+  !versions.some((dir) => dir && opensApp(dir, own))
     ? []
     : [
         "A web app's pages are used through iStack's own tool, never a browser of yours, which can't start here:",
@@ -164,6 +164,7 @@ export function checkSystem(input: ReviewInput): string {
     ...HUNT,
     "",
     ...webWords(
+      input.pr.ownTool,
       [input.pr.before, input.pr.clone],
       "Its guide is `prove/README.md`, in the folder with ticket.md.",
     ),

@@ -1770,8 +1770,11 @@ in Playwright's headless Chromium, does the steps, films them and ends the app's
   keeps only without a secret. For a fresh agent that shows nothing on the old version, and on the new one it counts only
   when the old one came up (`withOpened` in `check-proof.ts`). A page that hangs fails at the tool's own limits, before the Desk's. No browser, the port taken, a script that couldn't be loaded, or an app
   closed at the Desk's time: 126, "inconclusive" with the reason, never a failed run; it may be asked again, and then that counts.
-- Whose tool the Desk runs is settled as it opens, from the base's files: a `prove.ts` that a change or its app puts
-  there later is never taken for it. An ask is named by the hash of what it says, so another can't be put in its place.
+- Whether a repo has a tool of its own is asked once a run, and once a review, of its default branch (`hasOwnTool`,
+  `prove-tool.ts`; an ordinary file, not a link), never of the version: a fix run's clone starts from its pull request's
+  branch. The Desk, the brief and the browser's download go by that one answer. So a `prove.ts` that a version brings is
+  never run behind the wider lock, and where the version of a repo with a tool lacks it, the ask is refused.
+- An ask is named by the hash of what it says, so another can't be put in its place.
   A port is one app's at a time, for all runs of the engine: another run waits a minute for it, then is told to ask again.
 - Playwright and Chromium are iStack's (`browser.ts`): two files pinned by version and hash, downloaded by the engine
   the first time a repo needs them, to `browser/<versions>` beside the store: 231 MB on a
