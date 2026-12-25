@@ -17,7 +17,8 @@ function upload(name, bytes, killAt) {
   let killed = false;
   const from = Date.now();
   const read = (chunk) => {
-    for (const line of String(chunk).split("\n").filter(Boolean)) say(`   ${name}:`, line.replace(/^::/, "").slice(0, 300));
+    for (const line of String(chunk).split("\n").filter(Boolean)) if (!/^::|https?:|sig=/.test(line)) say(`   ${name}:`, line.slice(0, 300));
+    for (const line of String(chunk).split("\n")) if (/^::(error|warning)/.test(line) && !/https?:|sig=/.test(line)) say(`   ${name}:`, line.slice(2, 400));
     if (killAt && !killed && killAt.test(String(chunk))) {
       killed = true;
       say(`   ${name}: killed here`);
@@ -31,13 +32,21 @@ function upload(name, bytes, killAt) {
     done(code);
   }));
 }
-await upload("trial-good.bin", 1000);
-await upload("trial-half.bin", 400_000_000, /Uploaded bytes|Beginning upload/);
-await upload("trial-half.bin", 1000);
-await upload("trial-new.bin", 1000);
-await new Promise((done) => setTimeout(done, 60_000));
-await upload("trial-half.bin", 1000);
-await upload("trial-new.bin", 2000);
-// One that was whole before, and is stopped as it is replaced.
-await upload("trial-good.bin", 400_000_000, /Uploaded bytes|Beginning upload/);
-await upload("trial-good.bin", 1000);
+const BIG = 400_000_000;
+for (const [what, bytes, at] of [
+  ["moving", BIG, /Uploaded bytes [1-9]/],
+  ["moved", 1000, /Finished uploading/],
+  ["ending", 1000, /Finalizing artifact/],
+  ["ending-big", BIG, /Finalizing artifact/],
+]) {
+  const name = `trial-${what}.bin`;
+  await upload(name, bytes, at);
+  await upload(name, 1000);
+  await upload(name, 1000);
+  await upload(`trial-${what}-new.bin`, 1000);
+  // Whole before, and stopped at the same place as it is replaced.
+  await upload(`trial-${what}-new.bin`, bytes, at);
+  await upload(`trial-${what}-new.bin`, 1000);
+}
+await new Promise((done) => setTimeout(done, 30_000));
+for (const what of ["moving", "moved", "ending", "ending-big"]) await upload(`trial-${what}.bin`, 1000);
