@@ -183,12 +183,13 @@ attaches the proof itself, and a deliberately weakened test is blocked until the
 branch's existing tests, Playwright end-to-end tests and the test-change guard. Then one fresh AI
 reviewer reads the code, the proof and the agent's transcript, and judges the work against the
 ticket's goal. The user chooses the reviewer: a fresh-context Claude agent by default, or CodeRabbit or Greptile.
-Repeat mistakes become permanent fixes, strongest first: lint rule, then hook, then reviewer rule, and
-a rules-file line only as a last resort.
+Repeat mistakes become permanent fixes, strongest first (the first two added by the user on
+2026-12-24): code that leaves no way to make the mistake, then types that refuse it, then a lint rule
+or a hook, then a test, then a reviewer rule, and a rules-file line only as a last resort.
 
 **Why (confirmed):** agents game tests when they can, so proof must come from CI, not the agent. One
 fresh reviewer catches what tests miss without a reviewer on every step. Turning repeat mistakes into
-lint rules stops the same bug from coming back.
+code, types, lint rules and tests stops the same bug from coming back.
 
 **Quality bar (the user's words, 2026-12-16):** high throughput, but no slop. Everything works, and
 the code is clean and elegant, without repeated functions or helpers, because sloppy code is hard to
@@ -205,7 +206,7 @@ What this means for QA:
   wherever risk or complexity needs them (confirmed by the user); still no per-step reviewers.
 
 **Done when (confirmed):** on three test PRs, a planted bug is caught by CI or the reviewer, a PR that
-weakens a test is blocked, and a mistake the reviewer flags twice becomes a lint rule or hook and
+weakens a test is blocked, and a mistake the reviewer flags twice is stopped by the first of those that works and
 doesn't appear a third time.
 
 ## Layer 7: Human approval
