@@ -8,7 +8,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import * as runs from "../../test-support/worker-fake.ts";
 import type { Attempt } from "../src/api.ts";
@@ -20,6 +20,7 @@ import {
 } from "../src/conductor/claude-adapter.ts";
 import { claudeTemp, runEnv } from "../src/conductor/claude-worker.ts";
 import { isolatedClone } from "../src/conductor/isolation.ts";
+import { howToAdd, PackageDesk } from "../src/conductor/package-desk.ts";
 import type { WorkerContext } from "../src/conductor/worker.ts";
 
 /**
@@ -324,7 +325,10 @@ describe("the Claude Code adapter's start", () => {
     };
     const run = claudeCode.run(context);
     await (await run.start()).ended;
+    const closed = vi.spyOn(PackageDesk.prototype, "close");
     await run.settle();
+    // Nothing is added any more by the time its work is read.
+    expect(closed.mock.settledResults).toMatchObject([{ type: "fulfilled" }]);
     await run.discard();
     // Stopped while it starts (the clone, then the pre-install): claude never runs.
     const again = claudeCode.run({
@@ -347,8 +351,13 @@ describe("the Claude Code adapter's start", () => {
     expect(at("pre-install: the repo has no pnpm-lock.yaml")).toBeGreaterThanOrEqual(0);
     expect(at("pre-install:")).toBeLessThan(at("run owner/repo#7/1: claude in"));
     const [call] = await w.calls();
-    expect(call?.brief).toContain(
-      "- Packages: the repo has no pnpm-lock.yaml, so the engine installed no packages. `pnpm install` can't run in your sandbox.",
+    const [said] = /^- Packages: .*$/m.exec(String(call?.brief)) ?? [];
+    const how = howToAdd(attempt.log);
+    expect(said).toBe(
+      `- Packages: the repo has no pnpm-lock.yaml, so the engine installed no packages. ${how}`,
     );
+    expect(how).toContain("`pnpm install` and `pnpm add` themselves can't run in your sandbox.");
+    // Nothing else in it says otherwise.
+    expect(call?.brief.split("pnpm install")).toHaveLength(2);
   }, 60_000);
 });

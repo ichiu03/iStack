@@ -162,7 +162,7 @@ export const claudeTemps = () => process.env.ISTACK_CLAUDE_TEMP || "/tmp";
  */
 export const claudeTemp = (session: string) => `${claudeTemps()}/ist-${session.slice(0, 8)}`;
 
-/** The one host sandboxed Bash may reach: the npm registry, for `pnpm install`. */
+/** The one host sandboxed Bash may reach: the npm registry. */
 export const SANDBOX_HOSTS = ["registry.npmjs.org"];
 
 /**
@@ -306,7 +306,6 @@ export function allowedTools(scripts: string[], outboxDir: string, web = true): 
     ...writes.flatMap((path) => [`Edit(${path})`, `Write(${path})`]),
     ...(web ? WEB : []),
     "Agent",
-    "Bash(pnpm install *)",
     ...runsScripts(scripts),
     ...GIT.map((command) => `Bash(git ${command} *)`),
     "Bash(git branch --show-current)",

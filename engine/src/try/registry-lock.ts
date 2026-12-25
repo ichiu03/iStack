@@ -210,9 +210,9 @@ async function onLinux<T>(
   const proxy = await registryProxy(socket);
   try {
     const real = (paths: string[]) => paths.map((one) => realpathSync(one));
-    const own = real(places.own);
+    const { own, read = [], fixed = [], change = [] } = places;
     const room = bwrapRoom({
-      ...{ own, read: real(places.read ?? []) },
+      ...{ own: [...real(own), ...change], read: [...real(read), ...fixed] },
       ...{ tools: programs(places), proxy: socket },
     });
     await checkStarts(WHAT, "bwrap", [...room, "true"]);

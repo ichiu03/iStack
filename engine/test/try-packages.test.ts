@@ -321,6 +321,15 @@ describe("packages that aren't installed at all", LONG, () => {
     await w.isAsItWas();
   });
 
+  it.runIf(HAS_LOCK)("aren't those of a folder that a link in the tree leads to", async () => {
+    const w = await world();
+    await mkdir(w.at("theirs/node_modules/a"));
+    execFileSync("ln", ["-s", w.at("theirs"), join(w.dir, "linked")]);
+    await w.install();
+    expect(existsSync(join(w.dir, "node_modules/is-number"))).toBe(true);
+    expect(await readdir(w.at("theirs/node_modules"))).toEqual(["a"]);
+  });
+
   it("are those behind a lockfile that is a link", async () => {
     const w = await world();
     const file = join(w.dir, "pnpm-lock.yaml");

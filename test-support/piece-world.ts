@@ -24,6 +24,7 @@ import { type CloudHub, cloudGithub, keyFile, sendsFile } from "./cloud-github.t
 import { CLOUD_TIMING } from "./cloud-timing.ts";
 import { FAKE_REPO } from "./github-fake.ts";
 import { sqlOn } from "./one-owner-world.ts";
+import { fakePackages } from "./packages-fake.ts";
 import { PieceGithub } from "./piece-github.ts";
 import { switchReviews } from "./review-world.ts";
 import { REGISTRY, runWorld } from "./worker-fake.ts";
@@ -144,6 +145,8 @@ export interface PieceOptions {
   registry?: (text: string) => string;
   /** The ticket's text. */
   body?: string;
+  /** Its machine has the pretend npm and pnpm (packages-fake.ts). */
+  packages?: boolean;
   /** Its runs go to the pretend GitHub's machines (cloud-github.ts), which send what is saved this often. */
   cloud?: { every: number; soon: number };
 }
@@ -164,6 +167,7 @@ export async function pieceWorld(turns: string[], options: PieceOptions = {}) {
   const file = (name: string) => join(w.dir, name);
   const registry = switchReviews(await readFile(REGISTRY, "utf8"), true);
   await writeFile(file("agents.yaml"), (options.registry ?? ((text) => text))(registry));
+  if (options.packages) await fakePackages(w.bin);
   await mkdir(file("turns"));
   for (const [i, turn] of turns.entries()) await writeFile(file(`turns/${i + 1}`), turn);
   const claude = `#!/bin/sh

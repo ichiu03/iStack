@@ -36,7 +36,8 @@ process calls the engine.
   checks and push of its branch), `secrets.ts` (the secret scan of what a run pushes),
   `electron.ts` (Electron's download for a copy of a repo), `evidence.ts` (what a run showed, taken and checked),
   `evidence-kept.ts` (where it is kept, and for how long), `proof-brief.ts` (the brief's part that asks for it),
-  `proof-desk.ts` (opens the app for a worker on a Mac), `prove-tool.ts` (a run's copy of the tool that opens a web app),
+  `proof-desk.ts` (opens the app for a worker on a Mac), `package-desk.ts` (adds the packages a worker asks for; its
+  program is `engine/src/packages/add.ts`), `asks.ts` (the look at what either is asked), `prove-tool.ts` (a run's copy of the tool that opens a web app),
   `browser.ts` (Playwright and its browser, downloaded once), `skill-edit.ts` (a worker's edit of the skill that proves its change),
   `claude-worker.ts` (Claude Code's flags, allowed list, sandbox, environment and stream-json),
   `brief.ts` (the worker's brief), `past-mistakes.ts` (its part on logged mistakes), `playbooks.ts` (pstack: a run's copy, and the brief's
@@ -138,7 +139,7 @@ process calls the engine.
   run filter, so both read CI the same way.
 - `engine/src/try/`: `node engine/src/try/cli.ts --pr <n>`, one command to try a pull request.
   `pull.ts` (which ones it takes), `app.ts` (the copy, its environment, opening and deleting it),
-  `lock.ts` (what its code is kept from), `registry-lock.ts` (that lock, or bubblewrap on Linux, with only the package registry in reach) and `packages.ts`
+  `lock.ts` (what its code is kept from), `registry-lock.ts` (that lock, or bubblewrap on Linux, with only the package registry in reach), `add-package.ts` (a package added for a run at work) and `packages.ts`
   (an install behind it, for the checks and the runs: "New packages"), `page.ts`, `pictures.ts` and `notes.ts` (the page). For the
   window: `runner.ts` (runs that command for the button), `see.ts` (what there is to see, from the
   PR's description) `finished.ts` (a finished ticket's page, and keeping it) and
@@ -401,7 +402,7 @@ process calls the engine.
   `undo-words.ts`, `main-checks.ts`, `pr-waits.ts`, `named-tests.ts`, `okayed-tests.ts`, `check-lines.ts`,
   `switched-off.ts`, `switched-off-rows.ts`, `risk.ts`, `reviews.ts`, `review-judge.ts`, `review-rows.ts`,
   `questions.ts` (what checkers read of the user's answers),
-  `trivial.ts`, `trivial-rows.ts`, `outside-review.ts`, `outside-review-rows.ts`, `branch-files.ts`, `verdict.ts`, `group.ts`, `awake.ts`, `skill-edit.ts`, `proof-brief.ts`, `wanted-proof.ts`, `proof-desk.ts`, `prove-tool.ts`, `browser.ts`, `claude-worker.ts`, `secrets.ts`,
+  `trivial.ts`, `trivial-rows.ts`, `outside-review.ts`, `outside-review-rows.ts`, `branch-files.ts`, `verdict.ts`, `group.ts`, `awake.ts`, `skill-edit.ts`, `proof-brief.ts`, `wanted-proof.ts`, `proof-desk.ts`, `package-desk.ts`, `asks.ts`, `prove-tool.ts`, `browser.ts`, `claude-worker.ts`, `secrets.ts`,
   `isolation.ts` (it runs the secret scan), `left-out.ts` and `put-back.ts` (what is saved of a killed run, and
   how it comes back) and every `piece*.ts`, `planted*.ts`, `evidence*.ts`, `cloud-*.ts` and `autopilot*.ts`; `engine/src/prove/`, what
   proves a change in a web app; `engine/src/try/lock.ts`, the sandbox a pull request is
@@ -1613,7 +1614,7 @@ What keeps them apart:
   --permission-prompts none --strict-mcp-config --settings <workerSettings> --add-dir <outbox> <playbooks>
   --plugin-dir <playbooks> --model --effort --session-id --allowedTools …
   --disallowedTools …`. `dontAsk` denies anything not on the allowed list: edits inside the
-  clone and outbox, web search and fetch, `pnpm install` and the clone's `package.json`
+  clone and outbox, web search and fetch, and the clone's `package.json`
   scripts except the ones that start or package the app (`start`, `engine`, `ledger`,
   `conductor`, `package`, `e2e`, `e2e:mac`; e2e on worker code runs only in CI), `node`, a fixed set of git commands that never leave the
   machine. File edits name their folders (`Edit(/**)` and `Write(/**)` for the clone, and
@@ -1801,7 +1802,7 @@ What keeps them apart:
   folder and drops its environment outlives the run (probe 9: a detached `sleep` did; `sweep` now finds one
   by the `CLAUDE_CODE_TMPDIR` it inherits, though macOS doesn't show that of Apple's own programs); and `pnpm install` fails inside the
   sandbox (pnpm can't take its file locks there), so the engine installs the packages before the
-  worker starts (Start, the pre-install) and a worker can't change them (in the real run on #59,
+  worker starts (Start, the pre-install) and a worker asks it for more ("New packages") (in the real run on #59,
   before the pre-install, `pnpm lint` found no `biome`). The secret scan catches mistakes and the obvious, not a determined worker.
   The sandbox limits a hostile worker but isn't a boundary (Claude Code's docs say so). A
   container would be.
@@ -2091,7 +2092,20 @@ the change that brings it and for the ticket's runs that begin from it. `install
   what the tree holds to the registry's own host; and bring packages that lie to the tests, as the change's own code could.
   Then a yes to a small part can be wrong. It can't write to what a check runs on (`check-packages.ts`), and the big one,
   its harder checks, CI and the user come after.
-- Proof: `try-packages.test.ts`, `check-new-packages.test.ts`, `pieces-packages.test.ts`; `mac-lock.yml` runs the first two on a Mac, with one real package.
+- **A package an agent needs** (`PackageDesk`, `package-desk.ts`; `addPackages`, `try/add-package.ts`). Its sandbox shuts out pnpm, whose locks and
+  store are the user's own too: opened to it, its programs could write there. So it runs `node <run>.playbooks/packages/add.ts <name>[@<version>] [--dev] [--in <folder>]`,
+  which leaves an ask in `<run>.out/packages` and waits for the answer, in a folder the agent only reads. Claude Code stops a command after two minutes, so after 100 s it says how to go on waiting (`--wait`).
+  - The ask is data (`wanted`): names of the registry with a version, a range or a tag, whether it is for development, and a folder of the clone.
+    Anything else, such as an option, an address, a path or an alias, is refused before pnpm hears of it. 20 names an ask, 40 asks a run.
+  - It is made in a copy (`<run>.adds/tree`: the clone without `.git` and packages), with the clone behind the lock only to read as it is copied, and
+    `pnpm add` with the options of an install, so no script runs. The lockfile that comes of it passes `lockfileRefusal`.
+  - Only then is the clone changed, by a program behind a lock that may write there alone: the `node_modules` folders are swapped, then `package.json`, the lockfile and
+    `pnpm-workspace.yaml` are written, if they are still as they were copied. What fails on the way is undone. So a run that is paused or stopped, or whose engine dies, leaves the clone as it was
+    for all but that last moment, which a stop waits for. An engine that dies then doesn't stop it; a machine that does can leave new packages beside the old files, or `package.json` without its lockfile, which
+    the next install refuses (`--frozen-lockfile`). The files are uncommitted then, and each run installs its own packages.
+  - What can't be had is answered in plain words and costs no try. The agent commits the files with its work.
+  - A run that only plans or looks can't ask, nor can a cloud run or the benchmark's.
+- Proof: `try-packages.test.ts`, `check-new-packages.test.ts`, `pieces-packages.test.ts`, `add-package.test.ts`, `package-desk.test.ts`, `add-package-run.test.ts`; `mac-lock.yml` runs all but the third on a Mac, two with a real package.
 
 ## Cleaning up
 The rule: when iStack can't tell whether something would be missed, it keeps it and asks.
@@ -2229,7 +2243,7 @@ The rule: when iStack can't tell whether something would be missed, it keeps it 
   - Still in its outbox (`<log>.out/evidence`, or `<log>.out.taken/evidence` once the run ended), with the rest
     of one half deleted there: the engine takes it as the run ends, and deletes it there. What an engine that
     stopped left goes with the outbox, once the run has ended and its ticket is over.
-  - The answers of the app opened for a run (`<log>.desk`): the run deletes them as it ends. Of an ended run the
+  - The answers of the app opened for a run (`<log>.desk`), and where its packages were added (`<log>.adds`): the run deletes them as it ends. Of an ended run the
     watch does (`dropDesk`), which first ends what still runs there; while something does, the folder stays.
   - Kept (`evidence/`), with what is half written (`.new`) or half deleted (`.gone`) there: only `tidyEvidence`
     deletes that, by age and room, also of a ticket that is over. So a next look at the same commit still has the

@@ -71,6 +71,8 @@ levels:
       - "engine/src/conductor/proof-brief.ts" # what an agent has to show
       - "engine/src/conductor/wanted-proof.ts" # and what proof the user asked for
       - "engine/src/conductor/proof-desk.ts" # runs an agent's app outside its own sandbox
+      - "engine/src/conductor/package-desk.ts" # adds packages an agent asks for, outside its own sandbox
+      - "engine/src/conductor/asks.ts"       # reads what an agent leaves for those two
       - "engine/src/conductor/prove-tool.ts" # hands a run the tool that shows a change
       - "engine/src/conductor/browser.ts"    # downloads a program that the engine runs
       - "engine/src/prove/**"    # the tool itself: says whether a change was shown to work
@@ -79,6 +81,7 @@ levels:
       - "engine/src/try/lock.ts" # the sandbox a pull request is tried in
       - "engine/src/try/registry-lock.ts" # the one that packages nobody vouches for are installed in
       - "engine/src/try/packages.ts" # what of those comes out of it
+      - "engine/src/try/add-package.ts" # what an agent may ask for, and what gets into its clone
       - "engine/src/conductor/preinstall.ts" # which packages are installed, and with what in reach
       - "engine/src/try/web-app.ts" # which of its two it gets
       - "engine/src/work-skills.ts"          # the checking agents' rules

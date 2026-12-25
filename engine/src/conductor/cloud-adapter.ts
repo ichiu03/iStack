@@ -7,6 +7,7 @@
 //
 // The run outlives the engine. What it asked for is on disk before GitHub is asked (cloud-kept.ts), so
 // the next engine finds the same run, never starting a second (`pickUp`).
+
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -16,6 +17,7 @@ import { promisify } from "node:util";
 import { gunzip } from "node:zlib";
 import { messageIds } from "../ledger/claude-code.ts";
 import { costUsd } from "../ledger/prices.ts";
+import { NO_INSTALL } from "./brief.ts";
 import { addsTo, bringBase } from "./clash-run.ts";
 import { ClaudeRun } from "./claude-adapter.ts";
 import {
@@ -244,7 +246,7 @@ class CloudRun extends ClaudeRun {
       fix: await this.fixToMake(clone),
       saved: await this.savedWork(clone),
       scripts: scriptsOf(await packageJson(clone.dir)),
-      packages: await packagesThere(clone.dir),
+      packages: `${await packagesThere(clone.dir)} ${NO_INSTALL}`,
     };
     const { news, brief } = await this.briefs(clone, agentPlaces(AGENT_HOME), found);
     const { publicKey, privateKey } = newKeys();

@@ -45,6 +45,8 @@ function real(path: string): string {
 const each = (filter: "subpath" | "literal", paths: string[]) =>
   [...new Set(paths.map(real))].map((path) => `(${filter} ${quote(path)})`).join(" ");
 const under = (paths: string[]) => each("subpath", paths);
+/** The same without looking where any of them leads now. */
+const asGiven = (paths: string[]) => paths.map((path) => ` (subpath ${quote(path)})`).join("");
 
 /** The home folders: the environment's and the user's own. */
 const homes = (env: NodeJS.ProcessEnv) => [env.HOME || homedir(), userInfo().homedir];
@@ -115,6 +117,8 @@ export interface LockPlaces {
    * them: one that is a link by now opens nothing of where it leads.
    */
   fixed?: string[];
+  /** The same for folders it may change too, which something else that isn't trusted may change meanwhile. */
+  change?: string[];
   /**
    * An empty file of iStack's outside `own`, by which what runs behind this lock is told from every
    * other program (left.ts): this lock lets it write in that file and not in the folder it is in.
@@ -189,19 +193,21 @@ const onlyPort = (port: number, own: string[]) => [
  * folders is how a Mac looks up addresses, and `local` shuts it: a name can carry data out.
  */
 export function lockProfile(places: LockPlaces): string {
-  const { env, own, read = [], fixed = [], mark, local, only } = places;
+  const { env, own, read = [], fixed = [], change = [], mark, local, only } = places;
   const port = enginePort(env);
   const kept = [...SHARED, ...homes(env), ...engineFiles(env)];
   const readable = [...programs(places), ...read];
-  const parents = [...new Set([...[...own, ...readable].map(real), ...fixed].flatMap(above))];
+  const parents = [
+    ...new Set([...[...own, ...readable].map(real), ...fixed, ...change].flatMap(above)),
+  ];
   return [
     "(version 1)",
     "(allow default)",
     "(deny file-write*)",
     `(deny file-read* ${under(kept)})`,
     `(allow file-read-metadata ${each("literal", [...parents, ...homes(env)])})`,
-    `(allow file-read* ${under(readable)}${fixed.map((path) => ` (subpath ${quote(path)})`).join("")})`,
-    `(allow file-read* file-write* ${under(own)})`,
+    `(allow file-read* ${under(readable)}${asGiven(fixed)})`,
+    `(allow file-read* file-write* ${under(own)}${asGiven(change)})`,
     `(allow file-write* ${each("literal", ["/dev/null", "/dev/zero", "/dev/dtracehelper"])})`,
     ...pnpmLocks(),
     mark ? `(allow file-write-data (literal ${quote(real(mark))}))` : "",

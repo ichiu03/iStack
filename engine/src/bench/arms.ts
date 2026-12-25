@@ -6,7 +6,7 @@
 //     (which iStack's brief says too), Claude Code's default effort, and on the retry only "the
 //     previous attempt failed: <reason>".
 import type { Attempt, Effort } from "../api.ts";
-import { buildBrief } from "../conductor/brief.ts";
+import { buildBrief, NO_INSTALL } from "../conductor/brief.ts";
 import { outbox, prFiles } from "../conductor/claude-worker.ts";
 import { decideRoute, type RoutingInput } from "../conductor/route.ts";
 import type { GoldenCase } from "./golden.ts";
@@ -20,8 +20,7 @@ export const controlLine = (box: string) =>
   `Commit your work on the current branch, and write a PR description to ${box}/pr.md.`;
 
 /** What both arms are told of their packages; iStack's brief words it the same (brief.ts). */
-export const packagesLine = (packages: string) =>
-  `Packages: ${packages} \`pnpm install\` can't run in your sandbox.`;
+export const packagesLine = (packages: string) => `Packages: ${packages} ${NO_INSTALL}`;
 
 /** The file whose presence means the attempt asked for a PR. */
 export const askedFor = (arm: Arm, log: string) =>
@@ -69,6 +68,6 @@ export function promptFor(input: PromptInput): string {
     body: ticket,
     agents: input.agents,
     scripts: input.scripts,
-    packages: input.packages,
+    packages: `${input.packages} ${NO_INSTALL}`,
   });
 }

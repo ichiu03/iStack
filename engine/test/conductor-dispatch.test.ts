@@ -212,7 +212,6 @@ const FLAGS = [
   "WebSearch",
   "WebFetch",
   "Agent",
-  "Bash(pnpm install *)",
   "Bash(pnpm test *)",
   "Bash(pnpm run test *)",
   "Bash(pnpm lint *)",

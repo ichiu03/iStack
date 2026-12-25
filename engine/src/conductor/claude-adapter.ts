@@ -24,7 +24,7 @@ import { CLASH } from "../review/result.ts";
 import { installApart, NotTheTree } from "../try/packages.ts";
 import { atWork, claudesAtWork } from "./at-work.ts";
 import { branchChange, NotTrivial } from "./branch-files.ts";
-import { type BriefInput, buildBrief, clashOf } from "./brief.ts";
+import { type BriefInput, buildBrief, clashOf, NO_INSTALL } from "./brief.ts";
 import { lookBrief, type News, newPlace, resumedBrief } from "./brief-again.ts";
 import { planBrief } from "./brief-plan.ts";
 import { browserHere, getBrowser } from "./browser.ts";
@@ -93,6 +93,7 @@ import {
 import { Refused } from "./left-out.ts";
 import { LiveSpend } from "./live-spend.ts";
 import { isOutside } from "./outside.ts";
+import { dropAdds, howToAdd, PackageDesk } from "./package-desk.ts";
 import { mistakesSection, readMistakes } from "./past-mistakes.ts";
 import { newsFile, piecesRule } from "./piece-brief.ts";
 import { GoingParts } from "./piece-going.ts";
@@ -393,6 +394,8 @@ export class ClaudeRun implements WorkerRun {
   #child?: ChildProcess;
   /** What opens the app for it, on a Mac. */
   #desk?: Desk;
+  /** What adds the packages it asks for. */
+  #adds?: PackageDesk;
   /** Stops its pre-install and the question of its ticket's type; aborted by stop(), after which claude never starts. */
   protected readonly install = new AbortController();
   protected clone?: Clone;
@@ -460,6 +463,7 @@ export class ClaudeRun implements WorkerRun {
     await mkdir(outbox(attempt.log), { recursive: true, mode: 0o700 });
     const { resume } = this.context;
     const look = this.onlyLooks;
+    if (!look) await this.#openAdds(clone, env);
     const readOnly = [playbooks, ...(look ? [clone.dir] : [])];
     const desk =
       process.platform === "darwin" && !look ? await this.#openDesk(clone, playbooks) : [];
@@ -493,7 +497,8 @@ export class ClaudeRun implements WorkerRun {
         : "";
     const packages = `${before ?? (await this.#packages(clone, env))}${theirs}`;
     this.context.log(`pre-install: ${packages}`);
-    return { saved, packages };
+    const more = this.onlyLooks ? NO_INSTALL : howToAdd(this.context.attempt.log);
+    return { saved, packages: `${packages} ${more}` };
   }
 
   /** Installs its clone's packages, and Electron with them, if that is safe; answers what to tell the agent. */
@@ -519,6 +524,13 @@ export class ClaudeRun implements WorkerRun {
       const [why] = message(error).split("\n");
       return `the engine couldn't install the packages in a sandbox, where they have to be as ${unsafe}: ${why}.`;
     }
+  }
+
+  /** Has packages added for its agent while it works, whose own sandbox shuts out pnpm (package-desk.ts). */
+  #openAdds({ dir, tmp }: Clone, env: NodeJS.ProcessEnv): Promise<void> {
+    const { attempt, log } = this.context;
+    this.#adds = new PackageDesk({ log: attempt.log, clone: dir, tmp, env, say: log });
+    return this.#adds.open();
   }
 
   /** Has the app opened for its agent, whose own sandbox can't on a Mac (proof-desk.ts); where it reads the answers. */
@@ -1071,7 +1083,7 @@ export class ClaudeRun implements WorkerRun {
    * outbox or temp folder.
    */
   async settle(): Promise<void> {
-    await this.#desk?.close();
+    await Promise.all([this.#desk?.close(), this.#adds?.close()]);
     const pid = this.#child?.pid;
     if (pid) signal([], "SIGTERM", [pid]); // anything it left running in its group
     this.kill();
@@ -1546,7 +1558,10 @@ export class ClaudeRun implements WorkerRun {
     const { attempt, deps } = this.context;
     const left = await discard(deps.isolation, attempt, toolEnv(deps.env), keepCopy);
     const copy = remove(playbooksDir(attempt.log), { in: runsDirOf(deps.isolation) });
-    const kept = await copy.then(() => dropDesk(attempt.log)).then(() => null, message);
+    const kept = await copy
+      .then(() => dropDesk(attempt.log))
+      .then(() => dropAdds(attempt.log))
+      .then(() => null, message);
     return left ?? kept;
   }
 

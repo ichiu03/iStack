@@ -25,7 +25,7 @@ export interface BriefInput {
   agents: string | null;
   /** The `pnpm` scripts the worker may run (see workerScripts). */
   scripts: string[];
-  /** What the engine's pre-install did (see preinstall), in words. */
+  /** What the engine's pre-install did (see preinstall), in words, and how more are had (howToAdd, or NO_INSTALL). */
   packages?: string;
   /** How pstack works in this run (see pstackSection, pstackReading). */
   pstack?: string;
@@ -52,6 +52,9 @@ export interface BriefInput {
   /** Where the run is now, for one that goes on with the conversation that made the plan. */
   planned?: string;
 }
+
+/** What a run is told that iStack adds no packages for. */
+export const NO_INSTALL = "`pnpm install` can't run in your sandbox.";
 
 /** What the user read of a plan, with its headings, quoted. */
 export const quotedPlan = (words: PlanWords) => {
@@ -353,7 +356,7 @@ ${planned}
 }- Effort: ${effort}. ${limitsLine(attempt)}
 - You are in your own clone of the repo, on branch \`${branch}\`, already checked out. Commit your
   work to it. You don't push and you don't open the PR: the engine does both when you finish.
-- Allowed: read, edit and write files in this clone; \`pnpm install\` and the project scripts
+- Allowed: read, edit and write files in this clone; the project scripts
   (${pnpm || "none"}); \`node\` on project files; git status, diff, log, show, add, commit,
   restore, rm, mv and rev-parse; web search and reading web pages. Your shell commands run in a
   sandbox: they can write only in this clone, your outbox and temp, and reach only the npm registry.
@@ -361,7 +364,7 @@ ${planned}
   \`curl\` or other ways of sending data out. The ticket below is the whole issue; you don't need
   GitHub. A denied action fails; don't work around it. If nothing of the ticket can be done without
   it, that is a problem with the ticket (below).
-${packages ? `- Packages: ${packages} \`pnpm install\` can't run in your sandbox.\n` : ""}- Run each git command on its own: a command chained with \`&&\`, \`;\` or a pipe, or
+${packages ? `- Packages: ${packages}\n` : ""}- Run each git command on its own: a command chained with \`&&\`, \`;\` or a pipe, or
   one starting with \`cd\`, is denied. Use Read, Glob and Grep to look at files, not \`ls\` or
   \`cat\`.
 ${fix ? askForPush(fix, pr.body) : askForPr(pr, number)}

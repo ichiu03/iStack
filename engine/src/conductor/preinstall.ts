@@ -86,6 +86,7 @@ const HEARD_MS = 2000;
 /**
  * Runs `command` in `dir` with `env` until it ends; `signal`, or a limit, kills it and all of its process group,
  * and what of that is left as it ends goes too. What left the group is for whoever runs such a thing to end.
+ * It throws the first line that names an error, with the last of all it said on stderr as that one's cause.
  */
 export function runIn(
   dir: string,
@@ -151,7 +152,8 @@ export function runIn(
       if (code === 0) resolve();
       else {
         const said = stderr.split("\n").find((line) => /ERR_|rror/.test(line));
-        reject(new Error((past ?? said ?? `exit ${code ?? sig}`).trim()));
+        const why = (past ?? said ?? `exit ${code ?? sig}`).trim();
+        reject(new Error(why, { cause: past ? undefined : stderr }));
       }
     });
   });
