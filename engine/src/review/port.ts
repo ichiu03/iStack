@@ -123,6 +123,11 @@ export interface ReviewInput {
   spent?: (usd: number) => void;
   /** For one of a group (group.ts): what it looks for besides. */
   angle?: Angle;
+  /**
+   * The kinds of mistake found in this repo before, by the names they were given (alfred/found-twice.ts). Never left out: a
+   * planted change without them would show that it is one.
+   */
+  kinds: string[];
 }
 
 /** What one fresh agent of a group is told, that the others aren't. */

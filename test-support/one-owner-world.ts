@@ -12,7 +12,7 @@ import { Starts } from "../engine/src/conductor/starts.ts";
 import type { Gh } from "../engine/src/gh.ts";
 import { loadPrices } from "../engine/src/ledger/prices.ts";
 import { KEY, storeAt } from "./cant-do-world.ts";
-import type { Act } from "./fake-resuming-claude.ts";
+import type { Act, Change } from "./fake-resuming-claude.ts";
 import { FAKE_REPO } from "./github-fake.ts";
 import { ReviewGithub } from "./review-world.ts";
 import { REGISTRY, runWorld } from "./worker-fake.ts";
@@ -79,7 +79,7 @@ export function diesAtTheText(path: string, gh: Gh) {
   return { gh: dying, dead, gone: () => over.reject(new Error("its engine is gone")) };
 }
 
-export async function oneOwnerWorld(...plan: Act[]) {
+export async function oneOwnerWorld(...plan: (Act | Change)[]) {
   const w = await runWorld();
   const file = (name: string) => join(w.dir, name);
   await writeFile(file("plan.json"), JSON.stringify(plan));
@@ -165,7 +165,7 @@ export async function oneOwnerWorld(...plan: Act[]) {
 }
 
 /** That world, with the user's one yes given. */
-export async function approvedWorld(...plan: Act[]) {
+export async function approvedWorld(...plan: (Act | Change)[]) {
   const w = await oneOwnerWorld(...plan);
   await w.approve();
   return w;

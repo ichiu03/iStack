@@ -205,12 +205,13 @@ export const prFiles = (log: string) => ({
   title: `${outbox(log)}/pr-title.txt`,
   body: `${outbox(log)}/pr-body.md`,
 });
-/** What else it may hand in there: why its ticket can't be done, other problems, questions of taste, and disputes. */
+/** What else it may hand in there: why its ticket can't be done, other problems, questions of taste, disputes, and why its change is trivial. */
 export const saidFiles = (log: string) => ({
   problem: `${outbox(log)}/ticket-problem.md`,
   drafts: `${outbox(log)}/drafts.md`,
   taste: `${outbox(log)}/taste.json`,
   disputed: `${outbox(log)}/disputed.md`,
+  trivial: `${outbox(log)}/trivial.md`,
 });
 /** Where it leaves its edit of the skill that proves a change (skill-edit.ts). */
 export const skillEditFile = (log: string) => `${outbox(log)}/skill-edit.json`;

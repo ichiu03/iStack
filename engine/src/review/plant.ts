@@ -97,6 +97,8 @@ export interface PlantRequest {
   pr: number;
   /** What to plant: the first whose files the repo doesn't have yet. */
   changes: readonly PlantedChange[];
+  /** What a real one is told of the kinds found before, so that a checker can't tell the two apart. */
+  kinds: string[];
   signal: AbortSignal;
 }
 
@@ -153,6 +155,7 @@ export async function gatherPlant(request: PlantRequest): Promise<Planted> {
     // It changes no test there was, so a guard there is lets it by.
     proof: { ci, testGuard: guard && "success", claims: proofClaims(body) },
     ...{ transcript: null, rules: copy.rules, signal },
+    kinds: request.kinds,
   };
   return { change, input };
 }

@@ -195,7 +195,8 @@ it("a run is told how its helpers work, when to skip pstack, and where each skil
     "it doesn't commit or open a PR, and a folder of its own in your outbox",
     "If the whole change is trivial, such as a typo, a word or one plain line, skip pstack",
     "a change to what the code decides, allows or deletes never is, however short",
-    "Say in the PR, under What and why, that you took it as trivial and why.",
+    "Then say why with the Write tool, in a line or two, in `",
+    "/trivial.md`. Nothing you write elsewhere says so",
     "The proof and the PR's parts stay the same.",
   ]) {
     expect(flat).toContain(rule);

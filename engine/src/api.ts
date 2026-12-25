@@ -662,7 +662,9 @@ export interface TryState {
  * ticket is wrong, unclear or impossible, in `reason`, so the ticket is with the user); `outside`
  * (the network, GitHub or Claude's API ended it or kept its work from being handed in); `looked` (the
  * last look after the last failed try, with what it found in `reason`); `planned` (a run that only
- * plans handed in its plan) and `unplanned` (it ended without one the user can read). Only `failed`,
+ * plans handed in its plan) and `unplanned` (it ended without one the user can read); `not_trivial` (it
+ * called its change trivial and iStack doesn't, so nothing was pushed and the same agent does it with
+ * pstack). Only `failed`,
  * and `killed` with no new work saved by anything but a crash, count toward `max_failed_attempts`.
  */
 export const RUN_OUTCOMES = [
@@ -681,6 +683,7 @@ export const RUN_OUTCOMES = [
   "looked",
   "planned",
   "unplanned",
+  "not_trivial",
 ] as const;
 export type RunOutcome = (typeof RUN_OUTCOMES)[number];
 
@@ -1117,6 +1120,11 @@ export interface BoardTicket extends RoutedTicket {
   checkers?: CheckersView;
   /** Whether a run of it that ended left a decision log (conductorDecisions); left out before one has. */
   decisions?: TicketDecisions;
+  /**
+   * That what its PR holds was made without pstack, or which part of it, as its agent called it trivial and
+   * iStack agreed, with the agent's reason in quotation marks; else left out.
+   */
+  without_pstack?: string;
   /** The user sent it back, and it waits for what to change, or to be put back; else left out. */
   sent_back?: true;
   /** The rough versions it names, the user's to open; left out for none. */
@@ -1294,6 +1302,8 @@ export interface CatchUpTicket {
    * there are none. Nothing waits for them, so they never make a ticket one that waits.
    */
   taste?: TasteView[];
+  /** As `BoardTicket.without_pstack`. */
+  without_pstack?: string;
   /** What the user never okayed, as `BoardTicket.unasked`: only on what waits, is ready or was merged. */
   unasked?: string;
 }

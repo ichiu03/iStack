@@ -774,7 +774,7 @@ export class Alfred {
       withMistakes(request, answer, { past: past ?? [], at, store }),
     );
     const done = made.log ? [] : this.#roughs(request).filter(({ state }) => state === "done");
-    return { ...made, drafts: attached(made.drafts, done) };
+    return { ...made, logs: past !== null, drafts: attached(made.drafts, done) };
   }
 
   /** What was made for the request, or is being made. */

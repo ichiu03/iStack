@@ -182,6 +182,8 @@ export interface GatherRequest {
   ticket?: TicketText;
   /** The files kept of what the ticket's runs showed (keptFiles); left out when that isn't known. */
   kept?: string[];
+  /** The kinds of mistake found in the repo before; left out where nobody kept them, as in `pnpm review`. */
+  kinds?: string[];
   signal: AbortSignal;
 }
 
@@ -231,6 +233,7 @@ export async function gatherInput(request: GatherRequest): Promise<ReviewInput> 
     },
     transcript: request.transcript,
     rules: copy.rules,
+    kinds: request.kinds ?? [],
     signal: request.signal,
   };
 }

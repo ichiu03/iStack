@@ -26,6 +26,20 @@ const fix = {
 const flat = (text: string) => text.replace(/\s+/g, " ");
 
 describe("the worker's brief", () => {
+  it("puts what must stay true in the code before a test, and in words last", () => {
+    const told = flat(briefWith()).split("What must stay true ")[1] ?? "";
+    const order = [
+      "1. code that leaves no way",
+      "2. types",
+      "3. a lint rule",
+      "4. a test",
+      "judgement",
+    ];
+    const at = order.map((one) => told.indexOf(one));
+    expect(at).toEqual(at.toSorted((one, other) => one - other));
+    expect(at).not.toContain(-1);
+  });
+
   it.each([
     ["a first run", {}],
     ["a fix run", { fix }],
