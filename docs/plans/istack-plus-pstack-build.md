@@ -843,3 +843,5 @@ change 4.2; those stay as built until their replacement is in.
 - 2026-12-25, 06:45: the fresh check of #186 got a made-up token past the scan: in a file that already shows an auth line with a variable in quotes, a real value in its
   place compared as unchanged. Its session closes that, and makes the scan look at each commit's files once (it took 28 s at 58 commits). #188 (10.10, the outside
   reviewer's seat) is open with its eight findings fixed; #187 waits for the fix of the hidden ticket.
+- 2026-12-25, 06:55: 10.13 has begun with what needs nothing from the user: the strict first commit of a new web app repo (row 18 b), on the carrier branch
+  `claude/bold-rubin-xrocij`, which is never merged here. Vite, React and an empty page; storage, login and a server are for its first ticket.
