@@ -325,7 +325,7 @@ function answerOf({ options }: Question, said: QuestionAnswer): string | null {
 /** Why a question that is over can't be answered again. */
 function over({ by, answer, options }: Question): string {
   return by === "user"
-    ? `you answered that already: “${answer}”. To change it, stop the work and say so on the ticket`
+    ? `you answered that already: “${answer}”. To change it, stop the work and edit the ticket on GitHub: its text counts over what you answered`
     : `its agent went on with its own answer, “${options[0]}”. On the finished work you can pick another`;
 }
 

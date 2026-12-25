@@ -409,6 +409,8 @@ export interface QuestionSection {
   /** What iStack says goes on meanwhile; null when nothing does. */
   says: string | null;
   questions: AskedQuestion[];
+  /** How the user changes what they answered; null while they have answered none. */
+  change: string | null;
 }
 
 /** One of them. All but the user's answer and the labels iStack gives are its agent's own words. */
@@ -883,6 +885,7 @@ export const IDS = {
   questionText: "ticket-question-text",
   questionSend: "ticket-question-send",
   questionAnswer: "ticket-question-answer",
+  questionChange: "ticket-question-change",
   /** The questions of taste: one `tasteQuestion` each, with `data-id`. */
   taste: "ticket-taste",
   tasteSays: "ticket-taste-says",

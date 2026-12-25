@@ -18,6 +18,10 @@ const saysOf = ({ state }: BoardTicket, open: number): string | null =>
     ? `Only what is named here waits for ${open > 1 ? "an answer" : "your answer"}. The rest goes on.`
     : null;
 
+/** The first answer stands, as the work may have gone on from it. */
+const CHANGE =
+  "To change an answer, stop the work and edit the ticket on GitHub: its text counts over what you answered.";
+
 function askedOf(ticket: BoardTicket, one: QuestionView, state: State): AskedQuestion {
   const { question, options, why, waits, answer = null, by } = one;
   const id = keyOf(one);
@@ -44,6 +48,7 @@ export function questionSection(ticket: BoardTicket, state: State): QuestionSect
     label: `${what}, in ${first.by ? `${first.by}'s` : "its agent's"} own words`,
     says: saysOf(ticket, open),
     questions: questions.map((one) => askedOf(ticket, one, state)),
+    change: open < questions.length ? CHANGE : null,
   };
 }
 

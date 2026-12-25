@@ -97,4 +97,10 @@ export const questionPart = (
     asked.says !== null &&
       h("p", { key: "says", class: "taste-says", "data-testid": IDS.questionSays }, asked.says),
     asked.questions.map((one) => oneOf(one, act, button)),
+    asked.change !== null &&
+      h(
+        "p",
+        { key: "change", class: "taste-note", "data-testid": IDS.questionChange },
+        asked.change,
+      ),
   );

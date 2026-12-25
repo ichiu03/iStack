@@ -1,6 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { protectedChanges } from "../../ci/test-guard.ts";
 import type { QuestionAnswer } from "../../engine/src/api.ts";
 import {
   endQuestions,
@@ -10,6 +11,7 @@ import {
   takeQuestions,
   withAnswers,
 } from "../../engine/src/conductor/questions.ts";
+import { changeRisk } from "../../engine/src/conductor/risk.ts";
 import type { TicketStore } from "../../engine/src/conductor/store.ts";
 import { keepLeft } from "../../engine/src/conductor/taste.ts";
 import { ticketText } from "../../engine/src/review/claude.ts";
@@ -367,6 +369,12 @@ describe("on autopilot, a question about the product", LONG, () => {
     expect(open.map(({ question }) => question)).toEqual([other.question]);
     await w.close();
   });
+});
+
+it("a change to what checkers are told of an answer is high risk and needs the user's label", async () => {
+  const path = "engine/src/conductor/questions.ts";
+  const { level } = await changeRisk("low", [{ filename: path, status: "modified", patch: "" }]);
+  expect([level, protectedChanges(`M\0${path}\0`).length]).toEqual(["high", 1]);
 });
 
 describe("what counts as a question for the user", LONG, () => {

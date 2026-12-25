@@ -57,6 +57,10 @@ describe.each(LOOKS)("a question about the product, in %s", (look) => {
   it("keeps what the user answered in sight, with nothing left to press", () => {
     const { by, text } = drawn("running", { ...ASKED, answer: "Only members" });
     expect(text(IDS.questionAnswer)).toEqual(["You answered: Only members"]);
+    expect(text(IDS.questionChange)).toEqual([
+      "To change an answer, stop the work and edit the ticket on GitHub: its text counts over what you answered.",
+    ]);
+    expect(drawn("running", ASKED).by(IDS.questionChange)).toEqual([]);
     expect([IDS.questionPick, IDS.questionText, IDS.questionSays].flatMap(by)).toEqual([]);
   });
 });

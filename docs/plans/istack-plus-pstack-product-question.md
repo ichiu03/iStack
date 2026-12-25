@@ -60,11 +60,22 @@ whole, get the answers too, as part of what was asked for: else they would judge
 ## Stored
 Table `questions`: run, place, words, criteria, the ticket text's hash, answer, by whom, when. Made when missing.
 
+## At the join with the clean-up (#164)
+What a ticket needs while it waits, however long, and what #164 does with it:
+- **Handed-in parts are lost.** They stand at `refs/istack/pieces/<ticket>-<run>` in the mirror. `inMirror` (`traces.ts`) takes any
+  `refs/istack/<word>/<ticket>-<run>` but the saved work for what a stopped engine left, so the first look after the run ends drops it, and
+  `pruneMirror` frees the commits an hour later. Tried on `build/pstack`: one look, and the ref is gone. It hits every ticket whose
+  parts have yet to land, with a question or without. **To fix there:** list them as `saved` (removed with `dropSavedRef` and
+  `handedRef`), so that they stay until the ticket is over, with a test that looks while a part waits.
+- **The saved work stays** (tried in the same look), as the ticket isn't over: it goes only after a merge, or a day after its issue closed.
+- **The conversation stays** by the same rule, and **the question and its answer** are rows that nothing deletes (both read in the code, not tried).
+- **The copy, its temp folders and `answers.md` go.** Nothing needs them: the next run gets a new copy, and the answer in its brief.
+
 ## Left out
 - **A model that judges the question.** It costs money at each ask and errs both ways. The criterion rule, three at most
   and "Let it decide" do it.
 - **Other tickets' work, and parts by name.** One agent works on a ticket, and the criterion is the part Ivan knows.
-- **Changing an answer.** The agent may have built on it within seconds. He stops the ticket and changes its text, which counts over an answer.
+- **Changing an answer.** The agent may have built on it within seconds. He stops the ticket and changes its text, which counts over an answer; the ticket says so.
 - **An answer into a running cloud job.** Nothing gets in there yet (big-pr, step 4): the next run hears it.
 - **Reminders and phone messages:** out of the plan's scope.
 - **`news.md`.** Its step isn't built; `answers.md` is the same way in, and can become part of it.
