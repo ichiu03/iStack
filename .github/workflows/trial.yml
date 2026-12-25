@@ -1,0 +1,56 @@
+name: Trial
+on:
+  push:
+    branches: [claude/wonderful-einstein-09sitk]
+    paths: [.github/workflows/trial.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  half:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/trial-half
+      - name: What GitHub lists
+        run: gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq '.artifacts[]|[.id,.name,.size_in_bytes,.created_at]|@tsv'
+        env:
+          GH_TOKEN: ${{ github.token }}
+      # Only so that GitHub fetches it.
+      - if: false
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: nothing
+  bad-start:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Send the work as it goes
+        id: saves
+        background: true
+        uses: ./.github/actions/send-saves
+        with:
+          folder: ${{ runner.temp }}/cloud-run
+          uploader: ""
+      - name: The agent
+        run: |
+          mkdir -p "$RUNNER_TEMP/cloud-run"
+          for i in 1 2 3 4; do echo "still working $i"; sleep 5; done
+          echo made up > "$RUNNER_TEMP/cloud-run/trial-last.sealed"
+      - name: Stop sending
+        cancel: saves
+      - name: Hand back the sealed work
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/cloud-run/trial-last.sealed
+          archive: false
+          retention-days: 1
+      - name: A step without a condition
+        run: echo here
