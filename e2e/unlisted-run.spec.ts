@@ -31,5 +31,6 @@ test("kitchen: a stopped run that GitHub never listed says it may still run ther
   await rm(deafFile(hubOf(s)));
   await rm(unlistedFile(hubOf(s)));
   await expect(s.by(IDS.because)).not.toContainText("may still", SOON);
-  expect(hubRuns(hubOf(s))[0]).toMatchObject({ conclusion: "cancelled" });
+  // The window says so once GitHub took the stop; the run's end comes after its program's.
+  await expect.poll(() => hubRuns(hubOf(s))[0]?.conclusion, SOON).toBe("cancelled");
 });

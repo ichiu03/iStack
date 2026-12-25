@@ -23,6 +23,7 @@ describe("the test-change guard on the rules agents work under", () => {
     "engine/src/conductor/dispatch.ts",
     "engine/src/conductor/isolation.ts",
     "engine/src/conductor/latest.ts",
+    "engine/src/conductor/settled.ts",
     "engine/src/conductor/turns.ts",
     "engine/src/conductor/main-checks.ts",
     "engine/src/conductor/merges.ts",

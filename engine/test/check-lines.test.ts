@@ -4,7 +4,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { type MergeWorld, MINUTE, mergeWorld } from "../../test-support/merge-world.ts";
-import { answer, PR, PR_BODY, TICKET, TICKET_BODY } from "../../test-support/review-world.ts";
+import { rated, safely } from "../../test-support/proven-change.ts";
+import { PR, PR_BODY, TICKET, TICKET_BODY } from "../../test-support/review-world.ts";
 import { type EvidencePage, ROUTES } from "../src/api.ts";
 import { checkLines } from "../src/conductor/check-lines.ts";
 import { guardedFiles } from "../src/conductor/okayed-tests.ts";
@@ -238,7 +239,7 @@ describe("a PR that changes the tests or checks", FLOW, () => {
   const PAGE = file("page-1.md", "@@ -0,0 +1 @@\n+Hi", { status: "added" });
   let m: MergeWorld;
   beforeEach(async () => {
-    m = await mergeWorld([answer("ship"), answer("ship")]);
+    m = await mergeWorld([safely(), safely(), safely()]); // a high one has three checkers
     m.github.answer = async (args) =>
       args.at(-1)?.includes("/git/trees/") ? { tree: [], truncated: false } : undefined;
   });
@@ -285,9 +286,9 @@ describe("a PR that changes the tests or checks", FLOW, () => {
   ])(
     "waits for the label, then merges by its risk alone, %s: %s",
     async (risk, _what, goes, files) => {
+      await rated(m, risk);
       await m.w.review();
       await m.set("on");
-      m.rate(risk);
       expect(await look(...files)).toMatch(
         /only you may approve, so it waits for your tests-approved label$/,
       );

@@ -8,10 +8,13 @@ import {
   type CatchUpAnswer,
   ROUTES,
 } from "../engine/src/api.ts";
+import { AutopilotWatch } from "../engine/src/conductor/autopilot-watch.ts";
+import { Awake } from "../engine/src/conductor/awake.ts";
 import { Merges } from "../engine/src/conductor/merges.ts";
 import { Runner } from "../engine/src/conductor/run.ts";
 import type { Gh } from "../engine/src/gh.ts";
 import { startEngine } from "../engine/src/server.ts";
+import { fakeCaffeinate } from "./caffeinate-fake.ts";
 import { FAKE_REPO } from "./github-fake.ts";
 import { Switches } from "./github-switches.ts";
 import { seededReview, seedInReview } from "./review-seed.ts";
@@ -111,12 +114,20 @@ export async function mergeWorld(
     return new Merges({ runner, repo: FAKE_REPO, pollMs: deps.pollMs });
   };
   const merges = newMerges();
+  const caffeinate = await fakeCaffeinate(w.file("caffeinate-bin"));
+  /** An engine's watch over autopilot, its Mac the pretend one. */
+  const newNight = (command = caffeinate.command) => {
+    const runner = new Runner({ ...w.runner.deps, gh });
+    return new AutopilotWatch({ runner, repo: FAKE_REPO, awake: new Awake({ env: {}, command }) });
+  };
+  const night = newNight();
   const places = { workDir: w.file("work"), runsDir: w.file("runs") };
   const newServer = () =>
     startEngine({
       ...{ registryFile: w.file("agents.yaml"), settingsFile: w.file("settings"), gh, port: 0 },
       ...{ ledgerFile: w.file("ledger.jsonl"), ticketsFile: w.file("conductor.db") },
       ...{ repo: FAKE_REPO, build: "test", dispatch: { runner: w.runner, places } },
+      autopilot: night,
     });
   let server = await newServer();
   const shut = () => new Promise<void>((done) => server.close(() => done()));
@@ -136,7 +147,7 @@ export async function mergeWorld(
     ((await ask(method, path, body)).body as CatchUpAnswer).report;
 
   return {
-    ...{ w, seen, gh, github, merges, newMerges, ask, set, now },
+    ...{ w, seen, gh, github, merges, newMerges, ask, set, now, night, newNight, caffeinate },
     port: () => (server.address() as AddressInfo).port,
     setting: async () => (await ask("GET", ROUTES.autoMerge)).body as AutoMergeSetting,
     /** GitHub can't be reached, until it can again. */
@@ -195,6 +206,7 @@ export async function mergeWorld(
     },
     async close() {
       await merges.stop();
+      await night.stop();
       await shut();
       await w.close();
     },

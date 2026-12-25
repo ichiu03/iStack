@@ -92,6 +92,8 @@ export interface ReviewInput {
     changed?: ChangedFile[];
     /** A clean clone at the head commit, with no git folder; null for adapters that need none. */
     clone: string | null;
+    /** The files it settled a clash with the base in, by a merge it holds, one line each. */
+    settled?: string[];
     /** The same of `base`, for an adapter that runs both. */
     before?: string;
     /** Why the packages `before` names mustn't be installed outside a sandbox; null when they may. */

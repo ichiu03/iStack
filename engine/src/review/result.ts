@@ -98,12 +98,18 @@ export interface ReviewResult {
   summary: string;
   /** The commit judged. */
   reviewedHead: string;
-  /** Which adapter ran (`claude`, `fake`), or `ci` when CI's failures stood in for a review. */
+  /**
+   * Which adapter ran (`claude`, `fake`); or `ci` when CI's failures stood in for a review, and CLASH
+   * when a clash with the branch the PR goes into did.
+   */
   adapter: string;
   model: string | null;
   costUsd: number | null;
   minutes: number | null;
 }
+
+/** The adapter of a `fix` nobody reviewed for: the PR clashes with what has merged since. */
+export const CLASH = "clash";
 
 type SchemaType = "object" | "array" | "string" | "integer" | "number" | "boolean";
 

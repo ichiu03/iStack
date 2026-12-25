@@ -3,6 +3,8 @@
 // links to a folder of ten links to another: `git log --name-only` would hold every one of the
 // millions of paths that makes. This looks at each folder once, and adds up what is in it.
 
+import { Refused } from "./left-out.ts";
+
 /** The most one commit may change: paths, folders included, and their bytes; and how deep they go. */
 export const PATH_LIMITS = { paths: 100_000, bytes: 32 * 1024 * 1024, depth: 200 };
 /** The most of git's folders this reads, in bytes, and the most entries it compares. */
@@ -70,7 +72,7 @@ class Changes {
     let level = pairs;
     for (let depth = 0; level.length; depth += 1) {
       if (depth > PATH_LIMITS.depth) {
-        throw new Error(`its commits have folders over ${PATH_LIMITS.depth} deep`);
+        throw new Refused(`its commits have folders over ${PATH_LIMITS.depth} deep`);
       }
       await this.#load(level);
       const under = level.flatMap((pair) => this.#under(pair));
@@ -99,7 +101,7 @@ class Changes {
     for (const [i, id] of ids.entries()) {
       const body = bodies[i] ?? "";
       this.#bytes += body.length;
-      if (this.#bytes > READ_BYTES) throw new Error(TOO_MANY);
+      if (this.#bytes > READ_BYTES) throw new Refused(TOO_MANY);
       this.#folders.set(id, entries(body, this.#idBytes));
     }
   }
@@ -109,7 +111,7 @@ class Changes {
     if (this.#changes.has(keyOf(pair))) return [];
     const [before, after] = pair.map((id) => (id && this.#folders.get(id)) || new Map());
     this.#compared += before.size + after.size;
-    if (this.#compared > COMPARED) throw new Error(TOO_MANY);
+    if (this.#compared > COMPARED) throw new Refused(TOO_MANY);
     const changed = changes(before, after);
     this.#changes.set(keyOf(pair), changed);
     return changed.flatMap(({ under }) => (under ? [under] : []));
@@ -127,6 +129,6 @@ export async function checkPaths(trees: string[], read: ReadTrees): Promise<void
   for (const { paths, bytes } of roots.map((root) => found.size(root))) {
     if (paths <= PATH_LIMITS.paths && bytes <= PATH_LIMITS.bytes) continue;
     const most = `over ${PATH_LIMITS.paths}, or names too long`;
-    throw new Error(`one of its commits changes too many paths: ${most}`);
+    throw new Refused(`one of its commits changes too many paths: ${most}`);
   }
 }

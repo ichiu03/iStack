@@ -122,6 +122,11 @@ handle("pstack:answer", async (id: number, use: boolean) =>
 );
 handle("planted:seen", async (id: number) => engine.seePlanted(await url(), id));
 
+handle("autopilot:on", async ({ version, bed }: { version: string; bed: boolean }) =>
+  engine.autopilotOn(await url(), String(version), bed === true),
+);
+handle("autopilot:off", async () => engine.autopilotOff(await url()));
+
 /** The last report of what the user missed that the window was given: its pull requests may open. */
 let report: CatchUp | null = null;
 const keepReport = (answer: CatchUpAnswer) => {

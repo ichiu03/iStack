@@ -1,4 +1,5 @@
-// The watch that merges by itself, only while the user's `auto_merge` setting is on: a PR one of the
+// The watch that merges by itself, only while the user's `auto_merge` setting is on or autopilot
+// (autopilot.ts) covers its ticket: a PR one of the
 // conductor's runs opened, once a finished review shipped its head and the done check and GitHub's own
 // checks pass, all read again right before (`readiness`), unless its own files make it risky, can't be
 // undone or clash with a PR opened before it, or a check is switched off on GitHub. A change to the tests
@@ -17,10 +18,11 @@ import { leftToUser } from "../review/done-check.ts";
 import { plain } from "../review/plain.ts";
 import { readAutoMerge, withLock } from "../settings.ts";
 import { prOf } from "./approval.ts";
+import { autopilotMerges, unasked } from "./autopilot.ts";
 import { checksChanged } from "./check-lines.ts";
 import { CONFLICTS, clashOf, earlierThan, FIRST, leftBefore } from "./clashes.ts";
 import { type GhProblem, ghProblem } from "./gh-problem.ts";
-import { inDispute } from "./group.ts";
+import { groupPassed, inDispute, riskWaits } from "./group.ts";
 import { type Standing, stillStands } from "./latest.ts";
 import type { MergeRow } from "./merge-rows.ts";
 import { changedFiles } from "./okayed-tests.ts";
@@ -29,16 +31,17 @@ import {
   alwaysAsks,
   FOR_LABEL,
   guarded,
+  isOurs,
   isUpdate,
   noteUpdate,
-  risky,
+  PUSHED,
 } from "./pr-waits.ts";
 import type { SeenTip } from "./retest-rows.ts";
 import type { Review } from "./review-rows.ts";
 import { evidence, settlePr, unproven } from "./reviews.ts";
-import { type ChangedFile, type ChangeRisk, changeRisk, MOST_FILES } from "./risk.ts";
+import { type ChangedFile, type ChangeRisk, changeRisk, isLevel, MOST_FILES } from "./risk.ts";
 import type { Runner } from "./run.ts";
-import { openStore, type TicketStore } from "./store.ts";
+import { bodyFacts, openStore, type TicketStore } from "./store.ts";
 import {
   checksDue,
   checksOff,
@@ -54,6 +57,8 @@ import {
   inTurn,
   type Recheck,
   recheckOf,
+  riskStep,
+  type Step,
   shipReview,
   stepOf,
   turnBefore,
@@ -150,8 +155,16 @@ function unreviewed(review: Review | null, head: string, base: string): string |
   return review.base === base ? null : `no finished review has passed it as a change to ${base}`;
 }
 
+/** Why autopilot doesn't merge a PR whose ticket is `edited`. */
+export const EDITED =
+  "its ticket changed on GitHub since you turned autopilot on, so it waits for you";
+
 /** Why a PR isn't merged with an answer that the user turned down. */
 export const MISSED = "the answer you picked couldn't be made, so pick again or keep it as it is";
+
+const elsewhere = (into: string) => `it goes into ${plain(into, 80)}, not `;
+/** Whether a reason a PR wasn't merged is that it goes into another branch than the default one. */
+export const goesElsewhere = (why: string) => why.startsWith("it goes into ");
 
 /** Whether a reason a PR wasn't merged is that it waits for the label. */
 export const waitsForLabel = (why: string) => why.endsWith(FOR_LABEL);
@@ -167,13 +180,27 @@ export interface Readiness extends Pick<AlwaysAsks, "label" | "label_why" | "one
   /** GitHub can't put its changes and its base's together, whatever else holds it. */
   conflicts: boolean;
   /**
-   * Why it waits for the user whatever the switches say (`alwaysAsks`), or null. Autopilot may merge
-   * only a PR this is null for, and whose `why` is null or no more than its risk (`risky`); for high risk,
-   * once `groupPassed` (group.ts) says the group passed this commit.
+   * Why it waits for the user whatever the switches say (`alwaysAsks`), or null. Autopilot merges only
+   * a PR this is null for; one of high risk only once the group passed this commit (`riskWaits`).
    */
   always: string | null;
+  /** Autopilot covers its ticket, and the ticket on GitHub still reads as it did then. */
+  covered: boolean;
+  /** Autopilot covers its ticket, but GitHub has the ticket otherwise by now: iStack hasn't seen that yet. */
+  edited: boolean;
+  /** Only autopilot lets it merge: it is high risk, and would wait for the user without it. */
+  autopilot: boolean;
+  /** Its newest commit is iStack's own (`isOurs`): what only autopilot lets in waits for the user otherwise. */
+  ours: boolean;
   /** What `why` says is that it has to be checked again, with its base's newest changes, and iStack does. */
   recheck: boolean;
+  /** What `why` says is that it has to be checked again as the risk it has now (`riskStep`), and iStack does. */
+  rejudge: boolean;
+  /**
+   * That it is medium risk now, and that nothing its check said shows what makes it safe, whatever else holds it;
+   * null when that isn't so. For the user, who may merge it themselves.
+   */
+  unsafe: string | null;
   /** It waits for the user, or for another PR to be out of its way, so it holds up no other (turns.ts). */
   held: boolean;
   /** Nothing but its base's newest code, or its turn, is still to come. */
@@ -196,6 +223,8 @@ export interface ReadinessTerms {
   now: () => Date;
   /** The rules that rate a change's files; the engine's own unless a test says. */
   riskFile?: string;
+  /** The user's setting merges by itself, as when left out; else only what autopilot covers takes turns. */
+  setting?: boolean;
 }
 
 /** The first of these that holds, or null: a reason or null, or one with whether it holds. */
@@ -236,9 +265,51 @@ async function compared(
   return { latest, recheck: recheckOf(store, review, { ...standing, base }), old: null };
 }
 
+/** What nobody but iStack has to do before a PR goes in, each in plain words or null, and what holds it first. */
+interface ToDo extends Pick<Step, "after" | "again"> {
+  held: string | null;
+  old: string | null;
+}
+
+/**
+ * Why a PR isn't merged, by what comes first, given what its risk asks for (`riskStep`). A check for that costs
+ * money, so it is for one that nothing else holds. One on the newest code comes before it, as that is a check of
+ * the risk there is now too.
+ */
+function leftToDo(more: Recheck | null, { held, after, again, old }: ToDo) {
+  const stuck = held === null && more?.again === false;
+  const reason = stuck ? more.why : held;
+  const asRisky = held === null && more?.again ? more.why : null;
+  const why = first([reason, after, again, old, asRisky]);
+  return {
+    ...{ why, alone: first([reason, again, old]), held: stuck },
+    ...{ recheck: why !== null && why === again, rejudge: why !== null && why === asRisky },
+    ready: reason === null && asRisky === null,
+  };
+}
+
+/** Whether iStack merges a ticket's PR by itself at all, so that others wait for its turn. */
+const takesTurns =
+  (store: TicketStore, setting = true) =>
+  (of: TicketKey) =>
+    setting || autopilotMerges(store, of);
+
+/** Whether autopilot covers a PR's ticket as GitHub has it now, and why the PR's risk is the user's all the same. */
+function coverOf(
+  store: TicketStore,
+  of: Candidate,
+  { facts, body }: Pick<Awaited<ReturnType<typeof fetchIssue>>, "facts" | "body">,
+  risk: ChangeRisk,
+) {
+  const covered = store.coveredAs(of, { ...facts, hash: bodyFacts(body).hash });
+  const edited = !covered && store.isCovered(of);
+  // One without a risk label stays the user's, whatever its files say: nobody rated it.
+  return { covered, edited, ...riskWaits(store, of, covered && isLevel(facts.risk), risk) };
+}
+
 /**
  * Whether a ticket's PR may be merged by itself, all of it read from GitHub now: the done check, then
- * the PR, so what GitHub says of it is the newest. The setting is the caller's to read. The guard's
+ * the PR and its ticket, so what GitHub says of those is the newest. The setting is the caller's to read. The guard's
  * status isn't taken at its word, since a workflow the PR brings can post one: by its own rule, a PR
  * with protected changes needs the label on now, put there by a person.
  */
@@ -259,17 +330,22 @@ export async function readiness(
   const missed = missedPick(store, ticket);
   const checked = await evidence(store, gh, repo, pr);
   const filesOf = (of: number) => changedFiles(gh, repo, of);
-  const [named, files, { facts, body }] = await Promise.all([
+  const [named, files] = await Promise.all([
     gh(["api", `repos/${repo}`, "--jq", ".default_branch"]),
     filesOf(pr),
-    fetchIssue(forRepo(gh, repo), repo, number),
   ]);
   const base = named.trim();
+  const { head } = checked.pr;
   const tests = await guarded(gh, repo, pr, base, files);
   const page = { ...checked, checks: checksChanged(files, tests.changes, checked) };
-  const risk = await changeRisk(facts.risk, files, terms.riskFile);
   const { waits, left } = await clashOf(gh, { repo, files }, others, filesOf);
-  const view = await viewMerge(gh, repo, pr);
+  const ours = await isOurs(store, gh, ticket, { headRefOid: head, baseRefName: base });
+  // Last, and together: what the user did to either while the rest was read still counts.
+  const [view, { facts, body }] = await Promise.all([
+    viewMerge(gh, repo, pr),
+    fetchIssue(forRepo(gh, repo), repo, number),
+  ]);
+  const risk = await changeRisk(facts.risk, files, terms.riskFile);
   const asks = alwaysAsks(store, {
     ...{ repo, pr, tests, labels: view.labels, guard: page.guard.state === "needs-label" },
     ...{ agreed, now: body, body: view.body, files },
@@ -282,8 +358,8 @@ export async function readiness(
       view.isCrossRepository || view.headRefName !== branch,
       "its branch isn't the one iStack's run opened it from",
     ],
-    [view.baseRefName !== base, `it goes into ${plain(view.baseRefName, 80)}, not ${base}`],
-    [view.headRefOid !== page.pr.head, "new commits arrived while it was checked"],
+    [view.baseRefName !== base, `${elsewhere(view.baseRefName)}${base}`],
+    [view.headRefOid !== head, "new commits arrived while it was checked"],
     withdrawn(stored) ?? withdrawn(facts.github),
     unreviewed(shipped, view.headRefOid, base),
     inDispute(store, ticket, shipped),
@@ -298,8 +374,10 @@ export async function readiness(
     ...{ base, files, now: terms.now },
   });
   const mine = { repo, number, pr, head: view.headRefOid };
-  const { stuck, again, after } = stepOf(store, mine, recheck, terms.now());
-  const reason = first([
+  const may = takesTurns(store, terms.setting);
+  const { stuck, again, after } = stepOf(store, mine, recheck, terms.now(), may);
+  const pilot = coverOf(store, { repo, number, pr, head }, { facts, body }, risk);
+  const held = first([
     gone,
     // Before the label: the user moves its head, which the label is for.
     stuck,
@@ -308,17 +386,30 @@ export async function readiness(
     // Being behind is what the check on the newest code settles.
     again && view.mergeStateStatus === "BEHIND" ? null : blocked(view),
     asks.final,
-    risky(risk),
+    pilot.waits,
   ]);
-  // Last: a check on the newest code is for one that nothing else holds, or it would soon be old again.
-  const why = reason ?? after ?? again ?? old;
+  const more = judged && riskStep(store, judged, risk);
+  const todo = leftToDo(more, { held, after, again, old });
   return {
     conflicts: view.mergeable === "CONFLICTING",
     ...{ page, base, state: view.state, label, label_why, risk, one_way, always: asks.why },
-    ...{ latest, recheck: why !== null && why === again, why, alone: reason ?? again ?? old },
-    held: first([gone, stuck, asks.why, risky(risk)]) !== null,
-    ready: reason === null,
+    ...{ covered: pilot.covered, edited: pilot.edited, autopilot: pilot.autopilot, ours },
+    ...{ latest, ...todo, unsafe: (risk.level === "medium" && more?.what) || null },
+    held: todo.held || first([gone, stuck, asks.why, pilot.waits]) !== null,
   };
+}
+
+/**
+ * Why a PR isn't merged by what lets it (`by`): autopilot alone never merges what ends in someone else's
+ * commit. That is said once nothing else holds the PR, and before any check that is still to come: the
+ * check would cost money, or a turn, for one that is the user's to merge.
+ */
+export function whyNot(
+  { why, ours, autopilot, ready, rejudge }: Readiness,
+  by: LetsIn,
+): string | null {
+  const theirs = !ours && (autopilot || by === "autopilot");
+  return theirs && (ready || rejudge) ? PUSHED : why;
 }
 
 /** What the merge went by, for the catch-up report. */
@@ -327,6 +418,7 @@ function proofOf(store: TicketStore, candidate: Candidate, now: Readiness): Merg
   const { page, risk } = now;
   const result = store.latestReview(repo, number)?.result;
   return {
+    risk: risk.level,
     done: page.criteria.map(({ id, text, status, why, proof }) => ({
       ...{ id, text, status, why, proof },
     })),
@@ -398,15 +490,42 @@ const notOurs = (store: TicketStore, { repo, number, pr }: MergeRow, view: Merge
     if (store.ticket(repo, number)?.state === "merged") store.dropYes({ repo, number });
   });
 
+/** What lets iStack merge a PR by itself: the user's setting, or autopilot alone. */
+type LetsIn = "setting" | "autopilot";
+
 /** Why a PR isn't merged that was ready as another's merge came in between. */
 export const GOING_IN = `another pull request is going in, ${FIRST}`;
 
+/** What is kept of a PR that is the user's to merge: it holds up no other. */
+const YOURS = { held: true, ready: false };
+
 /** What a merge that is ready goes by, and the branch it goes into. */
-interface Ready {
-  base: string;
+interface Ready extends Pick<Readiness, "base" | "covered" | "autopilot"> {
   proof: MergeProof;
   /** Since when nothing else may have gone in: its verdict was compared with its base then. */
   at: string;
+}
+
+/** What a merge goes by, when nothing holds it and its verdict stands; else null. */
+function readyOf(now: Readiness, proof: MergeProof): Ready | null {
+  const { base, covered, autopilot, latest, why } = now;
+  return why === null && latest ? { base, covered, autopilot, proof, at: latest.at } : null;
+}
+
+type Claiming = Ready & { by: LetsIn };
+
+/**
+ * Whether autopilot, when only that lets a PR merge, still covers its ticket, and the commit is iStack's own;
+ * and for a high-risk one (`autopilot`), whether the group's pass of this very commit still counts.
+ */
+function stillMay(
+  store: TicketStore,
+  { pr, head, ...of }: Candidate,
+  { autopilot, by }: Pick<Claiming, "autopilot" | "by">,
+): boolean {
+  if (!autopilot && by === "setting") return true;
+  if (!store.isCovered(of) || !store.isOwnCommit(of, head)) return false;
+  return !autopilot || groupPassed(store, of, { pr, head });
 }
 
 /**
@@ -414,13 +533,13 @@ interface Ready {
  * open and still in review with that PR, whose head a finished review shipped as a change to `base`,
  * reviews aren't paused, the default branch isn't broken, no pick of the user's is left unmade, no merge
  * of it was ever asked for that GitHub hasn't answered, no other PR's turn has begun, and no merge of
- * another was asked for since its verdict was compared with that branch. So they go in one at a time. Says
- * why when it is for another PR, which is soon over.
+ * another was asked for since its verdict was compared with that branch; and `stillMay`. So they go in one
+ * at a time. Says why when it is for another PR, which is soon over.
  */
 function claim(
   store: TicketStore,
   { head, ...of }: Candidate,
-  { base, proof, at }: Ready,
+  { base, proof, at, ...ready }: Claiming,
   now: Date,
 ) {
   const { repo, number, pr } = of;
@@ -428,11 +547,12 @@ function claim(
     const ticket = store.ticket(repo, number);
     const inReview = ticket?.state === "in_review" && ticket.github === "open";
     if (!inReview || prOf(store, of) !== pr || missedPick(store, of)) return false;
+    if (!stillMay(store, { ...of, head }, ready)) return false;
     const judged = unreviewed(shipReview(store, of, pr), head, base) === null;
     return judged && store.reviewPause(repo) === undefined && mainHolds(store, repo, now) === null;
   };
   const waitsFor = () => {
-    const turn = inTurn(store, repo, now);
+    const turn = inTurn(store, repo, now, takesTurns(store, ready.by === "setting"));
     if (turn && turn.pr !== pr) return afterWhy(turn);
     const time = now.toISOString();
     if (at > time) return WORKING_IT_OUT; // the clock was set back in between: nobody knows what went in
@@ -444,7 +564,8 @@ function claim(
     const waits = waitsFor();
     if (waits) return waits;
     const row: MergeRow = {
-      ...{ repo, number, pr, head, state: "merging", why: null, proof },
+      ...{ repo, number, pr, head, state: "merging", why: null },
+      proof: { ...proof, ...unasked(store, of, ready) },
       ...{ tries: had?.head === head ? had.tries : 0, claimed_at: now.toISOString() },
       next_at: later(now, SETTLE_LOOK_MS),
     };
@@ -453,8 +574,18 @@ function claim(
   });
 }
 
-/** Has the ticket go to the user when no wait will settle what its open PR leaves unproven (leftToUser). */
+/** How long to leave a PR that wasn't merged: one checked again at this commit goes in as soon as it has passed. */
+function nextLook({ why, rejudge }: Readiness): number {
+  if (rejudge) return 0;
+  return why === WORKING_IT_OUT ? SOON_MS : AGAIN_MS;
+}
+
+/**
+ * Has the ticket go to the user when no wait will settle what its open PR leaves unproven (leftToUser). Not
+ * while that clashes: its agent settles the clash first (reviews.ts), and it is all judged anew then.
+ */
 function settleUnproven(store: TicketStore, candidate: Candidate, now: Readiness, at: Date): void {
+  if (now.why === CONFLICTS) return;
   const open = now.state === "OPEN" && now.page.pr.head === candidate.head;
   const left = open ? leftToUser(now.page) : null;
   if (left !== null) store.transaction(() => unproven(store, candidate, left, at));
@@ -496,24 +627,26 @@ export class Merges extends Watch<MergesDeps> {
       for (const row of this.#inStore((store) => store.openMerges(repo))) {
         if (this.#due(row)) await this.#settle(row);
       }
-      if (!(await this.#on())) return;
+      if ((await this.#may()) === null) return;
       await this.#lookAtAll(this.#inStore((store) => this.#candidates(store)));
     } catch (error) {
       this.#say(repo, (error as Error).message);
     }
   }
 
-  /** Whether the user lets it merge, and reviews, which every merge rests on, are on. */
-  async #on(): Promise<boolean> {
+  /**
+   * What lets it merge this one, or any at all when none is named: the user's setting, or autopilot; null
+   * for neither, or while reviews, which every merge rests on, are off.
+   */
+  async #may(candidate?: Candidate): Promise<LetsIn | null> {
     const store = openStore(this.#with.storeFile);
     try {
-      const setting = await autoMergeSetting(
-        store,
-        this.deps.repo,
-        this.#with,
-        this.deps.runner.now(),
-      );
-      return setting.auto_merge === "on" && setting.held === null;
+      const [{ repo, runner }, options] = [this.deps, this.#with];
+      const setting = await autoMergeSetting(store, repo, options, runner.now());
+      if (setting.held !== null) return null;
+      if (setting.auto_merge === "on") return "setting";
+      const covers = candidate ? autopilotMerges(store, candidate) : store.autopilot(repo)?.merges;
+      return covers ? "autopilot" : null;
     } finally {
       store.close();
     }
@@ -552,9 +685,11 @@ export class Merges extends Watch<MergesDeps> {
     candidate: Candidate,
     checks: () => Promise<string | null>,
   ): Promise<void> {
+    const by = await this.#may(candidate);
+    if (by === null) return;
     const off = heldByChecks(checksOff(store, candidate.repo));
     if (off) this.#holds(store.merge(candidate.repo, candidate.pr), candidate, off);
-    else await this.#look(candidate, checks);
+    else await this.#look(candidate, by, checks);
   }
 
   /** Keeps that a PR waits for the checks, unless something of its own held it already. */
@@ -585,23 +720,21 @@ export class Merges extends Watch<MergesDeps> {
   }
 
   /** Merges one PR if everything holds now, else keeps why not; `checks` says why they hold it, if they do. */
-  async #look(candidate: Candidate, checks: () => Promise<string | null>): Promise<void> {
+  async #look(
+    candidate: Candidate,
+    by: LetsIn,
+    checks: () => Promise<string | null>,
+  ): Promise<void> {
     const store = openStore(this.#with.storeFile);
     try {
-      const clock = () => this.deps.runner.now();
-      const terms = { now: clock, riskFile: this.deps.riskFile };
+      const { runner, riskFile } = this.deps;
+      const terms = { now: () => runner.now(), riskFile, setting: by === "setting" };
       const now = await readiness(store, this.#with.gh, candidate, candidate.pr, terms);
-      const { base, why, recheck, latest } = now;
-      const proof = proofOf(store, candidate, now);
-      const goes = why === null && latest;
-      // An update is for a check on the newest code, which is no use while nothing may go in.
-      const off = goes || recheck ? await checks() : null;
-      if (off) return this.#waits(candidate, off, SOON_MS, now);
-      if (goes) return await this.#merge(candidate, { base, proof, at: latest.at }, now);
-      const ms = why === WORKING_IT_OUT ? SOON_MS : AGAIN_MS;
-      this.#waits(candidate, why ?? WORKING_IT_OUT, ms, now);
-      if (recheck) return await this.#refresh(candidate, now);
-      settleUnproven(store, candidate, now, clock());
+      if (!now.covered && (await this.#may(candidate)) !== "setting") {
+        // Edited on GitHub since autopilot covered it; or autopilot went off meanwhile.
+        if (now.edited) this.#waits(candidate, EDITED, AGAIN_MS, YOURS);
+      } else if (whyNot(now, by) === PUSHED) this.#waits(candidate, PUSHED, AGAIN_MS, YOURS);
+      else await this.#goOn(store, candidate, now, checks);
     } catch (error) {
       this.#say(id(candidate), (error as Error).message);
       this.#waits(candidate, ghProblem(error).why, SOON_MS);
@@ -610,18 +743,58 @@ export class Merges extends Watch<MergesDeps> {
     }
   }
 
+  /** What a PR that iStack may merge needs next: its merge, another check, or to be left as it is for now. */
+  async #goOn(
+    store: TicketStore,
+    candidate: Candidate,
+    now: Readiness,
+    checks: () => Promise<string | null>,
+  ): Promise<void> {
+    const again = now.recheck || now.rejudge;
+    const ready = readyOf(now, proofOf(store, candidate, now));
+    // Another check is no use while nothing may go in.
+    const off = ready || again ? await checks() : null;
+    if (off) return this.#waits(candidate, off, SOON_MS, now);
+    if (ready) return await this.#merge(candidate, ready, now);
+    this.#waits(candidate, now.why ?? WORKING_IT_OUT, nextLook(now), now);
+    if (again) return await this.#checkAgain(candidate, now);
+    settleUnproven(store, candidate, now, this.deps.runner.now());
+  }
+
+  #checkAgain(candidate: Candidate, now: Readiness): Promise<void> {
+    return now.rejudge ? this.#judgeAgain(candidate, now) : this.#refresh(candidate, now);
+  }
+
+  /**
+   * Has a PR checked again at the same commit, as the risk it has now: the review that passed it counts no
+   * more, so the review watch starts another. Written down with that, so that it happens once.
+   */
+  async #judgeAgain(candidate: Candidate, { risk }: Readiness): Promise<void> {
+    const { pr, head } = candidate;
+    await this.#whileMay(candidate, () =>
+      this.#inStore((store) =>
+        store.transaction(() => {
+          const ship = shipReview(store, candidate, pr);
+          if (ship?.head !== head || riskStep(store, ship, risk)?.again !== true) return;
+          store.keepRiskCheck({ ...candidate, risk: risk.level ?? "" });
+          store.withdrawReview(ship);
+        }),
+      ),
+    );
+  }
+
   /**
    * Asks GitHub to bring a PR's branch up to date with its base. That is a new head, so CI, the review
    * and the done check all run again, on both changes together, before it can merge. Only at the
-   * commit that was looked at, and never once the setting is off.
+   * commit that was looked at, and never once iStack may no longer merge it.
    */
   async #refresh(candidate: Candidate, now: Readiness): Promise<void> {
     const { repo, pr, head } = candidate;
     const path = `repos/${repo}/pulls/${pr}/update-branch`;
     const args = ["api", "--method", "PUT", path, "-f", `expected_head_sha=${head}`];
     // Written down before gh is asked, so that one that times out, or that this engine dies on, counts too.
-    const asked = await this.#whileOn(() => {
-      const turn = this.#inStore((store) => this.#takeTurn(store, candidate, now));
+    const asked = await this.#whileMay(candidate, (by) => {
+      const turn = this.#inStore((store) => this.#takeTurn(store, candidate, now, by));
       return "pr" in turn ? turn : { ...turn, failure: failureOf(this.#with.gh(args)) };
     });
     if (asked && "pr" in asked) return this.#waits(candidate, afterWhy(asked), AGAIN_MS, now);
@@ -647,10 +820,12 @@ export class Merges extends Watch<MergesDeps> {
     store: TicketStore,
     candidate: Candidate,
     { latest }: Readiness,
+    by: LetsIn,
   ): Finished | { isNew: boolean } {
     const { repo, number, pr, head } = candidate;
     return store.transaction(() => {
-      const other = turnBefore(store, candidate, this.deps.runner.now());
+      const may = takesTurns(store, by === "setting");
+      const other = turnBefore(store, candidate, this.deps.runner.now(), may);
       if (other) return other;
       store.setUpdated(candidate, head);
       const attempt = store.latestReview(repo, number)?.attempt ?? 0;
@@ -698,23 +873,25 @@ export class Merges extends Watch<MergesDeps> {
     );
   }
 
-  /** Starts something on GitHub under the settings lock; null once the setting is off, or it stops. */
-  #whileOn<T>(start: () => T): Promise<T | null> {
-    return withLock(this.#with.settingsFile, async () =>
-      (await this.#on()) && !this.stopped ? start() : null,
-    );
+  /** Starts something on GitHub under the settings lock; null once it may not merge it, or stops. */
+  #whileMay<T>(candidate: Candidate, start: (by: LetsIn) => T): Promise<T | null> {
+    return withLock(this.#with.settingsFile, async () => {
+      const by = await this.#may(candidate);
+      return by && !this.stopped ? start(by) : null;
+    });
   }
 
   /**
    * Asks GitHub for the merge, once, of exactly the commit that was checked. The setting is read again,
-   * the merge claimed and gh started under the settings lock, so once a write of `off` has ended,
-   * nothing more starts.
+   * the merge claimed and gh started under the settings lock, so once a write of `off`, or autopilot's
+   * Turn off, has ended, nothing more starts.
    */
   async #merge(candidate: Candidate, ready: Ready, seen: Readiness): Promise<void> {
     const { repo, pr, head } = candidate;
-    const asked = await this.#whileOn(() => {
+    const asked = await this.#whileMay(candidate, (by) => {
       const now = this.deps.runner.now();
-      const row = this.#inStore((store) => claim(store, candidate, ready, now));
+      if (by === "autopilot" && !ready.covered) return null;
+      const row = this.#inStore((store) => claim(store, candidate, { ...ready, by }, now));
       if (row === null || typeof row === "string") return row;
       const args = ["pr", "merge", String(pr), "--merge", "--match-head-commit", head];
       // Not awaited here: other settings mustn't wait for GitHub.

@@ -4,7 +4,7 @@
 // docs/architecture.md, "The group".
 import type { Attempt, TicketKey } from "../api.ts";
 import { plain } from "../review/plain.ts";
-import type { ReviewResult } from "../review/result.ts";
+import { CLASH, type ReviewResult } from "../review/result.ts";
 import { findings, quoted } from "./brief.ts";
 import { handedText } from "./handed-in.ts";
 import { inQuotes } from "./last-try.ts";
@@ -12,11 +12,16 @@ import { closingOnly, unmentioned } from "./public-text.ts";
 import type { Dispute, Review } from "./review-rows.ts";
 import type { TicketStore } from "./store.ts";
 
-/** The check that a fix run answers: the one that failed its pull request. None for any other run. */
+/**
+ * The check that a fix run answers: the one that failed its pull request. None for any other run, nor for one
+ * that settles a clash: no agent found that, so there is nothing to dispute, and a file that says so all the
+ * same neither starts the ticket's one dispute nor uses it up.
+ */
 function answered(store: TicketStore, attempt: Attempt): Review | undefined {
   if (!attempt.fix_pr || store.isTasteRun(attempt)) return undefined;
   const last = store.latestReview(attempt.repo, attempt.number);
-  return last?.verdict === "fix" && last.result ? last : undefined;
+  const checked = last?.verdict === "fix" && last.result?.adapter !== CLASH;
+  return checked ? last : undefined;
 }
 
 /** Keeps what a run wrote in its file of disputes, however little; false for a run that answers no check. */

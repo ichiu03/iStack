@@ -5,14 +5,16 @@
 // worker's config. See docs/architecture.md, "Runs".
 import { spawn } from "node:child_process";
 import { constants } from "node:fs";
-import { chmod, lstat, mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { chmod, lstat, mkdir, mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { Attempt, TicketKey } from "../api.ts";
 import { claudeTemp, outbox, RUN_TEMP_DIRS, runTemp } from "./claude-worker.ts";
 import { checkPaths } from "./commit-paths.ts";
 import { dropTree, isFolder, moveAway } from "./drop-tree.ts";
-import { findSecret, isSecretFile } from "./secrets.ts";
-import type { Saved } from "./worker.ts";
+import { type LeftOut, onlyCase, Refused, sayable, sortOut, whyRefused } from "./left-out.ts";
+import { findNewSecret, findSecret, isSecretFile } from "./secrets.ts";
+import type { Saved, SavePoint } from "./worker.ts";
 
 /** Where the engine keeps its mirrors and its runs' clones, and where a repo's origin is. */
 export interface IsolationPlaces {
@@ -75,6 +77,15 @@ export async function git(
   return (await gitBytes(args, env, timeoutMs, undefined, signal)).toString("utf8");
 }
 
+/** How a git command failed, by its `last` lines: Refused for what its own check of the objects refuses. */
+function gitFailed(what: string, last: string): Error {
+  const Failed = /fsck error/.test(last) ? Refused : Error;
+  return new Failed(`git ${what} failed${last ? `: ${last}` : ""}`);
+}
+
+/** The most git may answer, in bytes. */
+const MOST_SAID = 64 * 1024 * 1024;
+
 /** As git, with `input` on its stdin, answering stdout's bytes. `signal` kills its process group. */
 export function gitBytes(
   args: string[],
@@ -107,8 +118,9 @@ export function gitBytes(
     signal?.addEventListener("abort", kill, { once: true });
     child.stdout?.on("data", (chunk: Buffer) => {
       size += chunk.length;
-      if (size > 64 * 1024 * 1024) kill();
-      else out.push(chunk);
+      if (size <= MOST_SAID) return void out.push(chunk);
+      reject(new Refused(`git ${what} answered over ${MOST_SAID} bytes`)); // as it would again
+      kill();
     });
     child.stderr?.on("data", (chunk: Buffer) => {
       err = `${err}${chunk}`.slice(-4000);
@@ -120,7 +132,7 @@ export function gitBytes(
       const lines = err.split("\n").filter((line) => line.trim() && !line.startsWith("hint:"));
       const last = lines.slice(-3).join(" / ");
       if (code === 0) resolve(Buffer.concat(out));
-      else reject(new Error(`git ${what} failed${last ? `: ${last}` : ""}`));
+      else reject(gitFailed(what, last));
     });
   });
 }
@@ -171,6 +183,10 @@ export async function freshMirror(places: IsolationPlaces, repo: string, env: No
   return { mirror, branch };
 }
 
+/** The same for who hasn't the mirror's turn yet: waits for it. */
+export const mirrorNow = (...of: Parameters<typeof freshMirror>) =>
+  serial(mirrorOf(of[0], of[1]), () => freshMirror(...of));
+
 /**
  * Pushes a commit of the engine's own from the mirror to `branch` on GitHub: never forced, so it only
  * makes the branch or moves it forward.
@@ -199,6 +215,14 @@ export interface Clone {
   identity: { dev: number; ino: number };
   config: string;
   tmp: string;
+  /** The default branch's commit its work may hold a merge of, for a run that settles a clash (bringBase). */
+  merged?: string;
+  /** The tree of its files as that merge was started: a run that leaves no more did nothing. */
+  begun?: string;
+  /** It started from the work an earlier run left, put back as it was (put-back.ts). */
+  wentOn?: boolean;
+  /** A hash of the ticket's text as that work, or this run, began (SavePoint). */
+  ticket?: string;
 }
 
 /**
@@ -208,13 +232,14 @@ export interface Clone {
  * fix run's clone is of its PR's branch, as it is.
  * A clone that shares a file with anything (`find -links +1`) is refused. Then the run's temp
  * folder (runTemp), with a `pnpm` that runs the repo's pinned pnpm through npm. `at` is an earlier commit
- * of that branch to start from: where a run on another machine did.
+ * of that branch to start from: where a run on another machine did; or saved work, whose own start it
+ * takes when the branch still has it (stillThere).
  */
 export async function isolatedClone(
   places: IsolationPlaces,
   attempt: Attempt,
   env: NodeJS.ProcessEnv,
-  at?: string,
+  at?: string | SavePoint,
 ): Promise<Clone> {
   const mirror = mirrorOf(places, attempt.repo);
   const url = (places.remote ?? github)(attempt.repo);
@@ -232,7 +257,8 @@ export async function isolatedClone(
   const g = (...args: string[]) => git(["-C", dir, ...SAFE, ...args], safe);
   if (baseBranch !== attempt.branch) await g("switch", "--quiet", "-c", attempt.branch);
   await g("remote", "remove", "origin");
-  if (at) await g("reset", "--quiet", "--hard", `${at}^{commit}`);
+  const from = typeof at === "object" ? await stillThere(g, at, attempt.fix_pr != null) : at;
+  if (from) await g("reset", "--quiet", "--hard", `${from}^{commit}`);
   const base = (await g("rev-parse", "HEAD")).trim();
   const shared = await linkedFile(dir);
   if (shared) throw new Error(`its clone shares a file with another (${shared})`);
@@ -244,6 +270,19 @@ export async function isolatedClone(
   return { ...made, identity: { dev, ino }, config, tmp };
 }
 
+/**
+ * The commit a run that goes on from saved work starts at: where that work began, however far the default
+ * branch has come since. A pull request's branch must still be there, or at the work's own last commit, which
+ * was pushed then. Undefined when it isn't, or has all of that work already: the run starts at the branch
+ * as it is.
+ */
+async function stillThere(g: InMirror, { base, tip, commit }: SavePoint, fixes: boolean) {
+  const head = (await g("rev-parse", "HEAD")).trim();
+  if (await isIn(g, commit, head)) return undefined;
+  if (fixes) return [base, tip].includes(head) ? head : undefined;
+  return (await isIn(g, base, head)) ? base : undefined;
+}
+
 /** The default branch's AGENTS.md: the worker's rules, never a PR's own copy. */
 export const defaultRules = (clone: Clone, env: NodeJS.ProcessEnv): Promise<string | null> => {
   const file = `refs/heads/${clone.defaultBranch}:AGENTS.md`;
@@ -251,7 +290,10 @@ export const defaultRules = (clone: Clone, env: NodeJS.ProcessEnv): Promise<stri
 };
 
 /** The default branch's commit, as the mirror has it. */
-export const defaultTip = async (clone: Clone, env: NodeJS.ProcessEnv): Promise<string> =>
+export const defaultTip = async (
+  clone: Pick<Clone, "mirror" | "defaultBranch">,
+  env: NodeJS.ProcessEnv,
+): Promise<string> =>
   (
     await git(
       ["-C", clone.mirror, ...SAFE, "rev-parse", `refs/heads/${clone.defaultBranch}`],
@@ -296,10 +338,10 @@ export async function changedSince(
 const PACKAGE_FILE = /^(package\.(json5?|yaml)|pnpm-[^/]*|\.npmrc|\.pnpmfile\.[^/]*)$/i;
 
 /**
- * Why the engine mustn't run pnpm, outside any sandbox, in a fix run's clone; null when it may.
- * An earlier worker wrote the PR's tree: a file pnpm reads, a link it would write through or a
- * `node_modules` of its own, changed since the default branch, could make the engine run or
- * overwrite anything.
+ * Why the engine mustn't run pnpm, outside any sandbox, in a run's clone; null when it may.
+ * An earlier worker wrote what its branch holds beyond the default one: a file pnpm reads, a link it would
+ * write through or a `node_modules` of its own could make the engine run or overwrite anything. Work that is
+ * put back in a clone (put-back.ts) is as little to be trusted, so it goes in after.
  */
 export async function unsafeToInstall(clone: Clone, env: NodeJS.ProcessEnv) {
   const range = `refs/heads/${clone.defaultBranch}...${clone.base}`;
@@ -307,16 +349,38 @@ export async function unsafeToInstall(clone: Clone, env: NodeJS.ProcessEnv) {
   return unsafePackages(await git(["-C", clone.mirror, ...SAFE, ...diff], hardened(env)));
 }
 
-/** The same of a `git diff --raw -z` since the default branch. */
-export function unsafePackages(raw: string): string | null {
+/**
+ * What saved work changed since it began, as `git diff --raw -z` has it, but for what it took as it is from
+ * the default branch, which it merges in.
+ */
+export async function changedBy(
+  mirror: string,
+  { base, merged, commit }: SavePoint,
+  env: NodeJS.ProcessEnv,
+): Promise<string> {
+  const since = async (from: string) => {
+    const diff = ["diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--no-ext-diff"];
+    const raw = await git(["-C", mirror, ...SAFE, ...diff, from, commit], hardened(env));
+    const fields = raw.split("\0");
+    return new Map(
+      fields.flatMap((what, i) => (i % 2 ? [] : [[fields[i + 1] ?? "", what] as const])),
+    );
+  };
+  const theirs = merged ? await since(merged) : null;
+  const its = [...(await since(base))].filter(([path]) => path && (theirs?.has(path) ?? true));
+  return its.map(([path, what]) => `${what}\0${path}\0`).join("");
+}
+
+/** The same of a `git diff --raw -z` since the default branch, made by `whose` work. */
+export function unsafePackages(raw: string, whose = "its PR"): string | null {
   const fields = raw.split("\0");
   for (let i = 0; i + 1 < fields.length; i += 2) {
     const [, mode] = (fields[i] as string).split(" ");
     const path = fields[i + 1] as string;
     const parts = path.split("/");
-    if (mode === "120000") return `its PR adds a link, ${path}`;
+    if (mode === "120000") return `${whose} adds a link, ${path}`;
     if (PACKAGE_FILE.test(parts.at(-1) ?? "") || /(^|\/)node_modules(\/|$)/i.test(path)) {
-      return `its PR changes ${path}`;
+      return `${whose} changes ${path}`;
     }
   }
   return null;
@@ -335,6 +399,7 @@ async function findAll(dir: string, test: string[]): Promise<string[]> {
       stdio: ["ignore", "pipe", "ignore"],
     });
     let out = "";
+    find.stdout.setEncoding("utf8"); // a name may be cut in two
     find.stdout.on("data", (chunk) => {
       out += chunk;
     });
@@ -435,12 +500,12 @@ async function checkCloneGit(clone: Clone): Promise<void> {
   const now = await lstat(clone.gitDir).catch(() => null);
   const same =
     now?.isDirectory() && now.dev === clone.identity.dev && now.ino === clone.identity.ino;
-  if (!same) throw new Error("its clone's .git was replaced");
+  if (!same) throw new Refused("its clone's .git was replaced");
   const config = await readOutboxFile(join(clone.gitDir, "config"), 64 * 1024).catch(() => null);
-  if (config !== clone.config) throw new Error("its clone's git config was changed");
+  if (config !== clone.config) throw new Refused("its clone's git config was changed");
   for (const name of NEVER_IN_CLONE_GIT) {
     if (await lstat(join(clone.gitDir, name)).catch(() => null)) {
-      throw new Error(`its clone has .git/${name}`);
+      throw new Refused(`its clone has .git/${name}`);
     }
   }
   // git makes only folders and regular files there; a link or a FIFO could hang or redirect it.
@@ -457,7 +522,7 @@ async function checkCloneGit(clone: Clone): Promise<void> {
     "d",
     ")",
   ]);
-  if (odd) throw new Error(`its clone's .git holds a link or special file (${odd})`);
+  if (odd) throw new Refused(`its clone's .git holds a link or special file (${odd})`);
 }
 
 /** git's own upload-pack, by full path: never one the worker's PATH or config names. */
@@ -496,6 +561,44 @@ export async function harvest(
 export const savedRef = ({ number, attempt }: TicketKey & { attempt: number }) =>
   `refs/istack/saved/${number}-${attempt}`;
 
+/** The runs whose saved work the repo's mirror has. */
+export async function savedRuns(
+  places: IsolationPlaces,
+  repo: string,
+  env: NodeJS.ProcessEnv,
+): Promise<(TicketKey & { attempt: number })[]> {
+  const mirror = mirrorOf(places, repo);
+  if (!(await lstat(join(mirror, "HEAD")).catch(() => null))) return [];
+  const list = ["for-each-ref", "--format=%(refname)", "refs/istack/saved/"];
+  const refs = await git(["-C", mirror, ...SAFE, ...list], hardened(env));
+  const runs = refs.matchAll(/^refs\/istack\/saved\/(\d+)-(\d+)$/gm);
+  return [...runs].map(([, number, attempt]) => ({
+    ...{ repo, number: Number(number), attempt: Number(attempt) },
+  }));
+}
+
+/** Deletes the ref of a run's saved work. */
+export async function dropSavedRef(
+  places: IsolationPlaces,
+  run: TicketKey & { attempt: number },
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
+  const mirror = mirrorOf(places, run.repo);
+  if (!(await lstat(join(mirror, "HEAD")).catch(() => null))) return;
+  const drop = ["-C", mirror, ...SAFE, "update-ref", "-d", savedRef(run)];
+  await serial(mirror, async () => {
+    await unlockSaved(mirror, run);
+    await git(drop, hardened(env));
+  });
+}
+
+/**
+ * Clears git's lock on the ref of a run's saved work, left there by a git that was cut off, as a power loss does. Only
+ * the engine that has the run writes that ref, one git at a time (serial), so any lock on it is left over.
+ */
+const unlockSaved = (mirror: string, run: TicketKey & { attempt: number }) =>
+  rm(join(mirror, `${savedRef(run)}.lock`), { force: true });
+
 /** The tag an earlier try's saved work has in a run's clone. */
 export const SAVED_TAG = "saved-work";
 
@@ -525,33 +628,42 @@ async function quarantine(clone: Clone, attempt: Attempt, env: NodeJS.ProcessEnv
   return { ...clone, mirror };
 }
 
+/** What git itself reads of the files it keeps, and so refuses when it can't: a line too long, a bad address. */
+const GIT_READS = /(^|\/)\.git(attributes|modules)$/i;
+
+/** Rules git reads for a folder's files as it lists them: a pipe there would keep it waiting. */
+const RULES = /(^|\/)\.git(ignore|attributes)$/;
+
 /**
  * A commit on `tip` of the clone's files as they are, or `tip` when nothing is uncommitted. Made in
  * the quarantine, with an index there, so nothing in the clone's git folder is read and nothing in its
- * files runs. Left out: what the repo ignores, `node_modules` whatever it says, and any repository
- * inside the clone; `left` says so when that leaves out files of the branch. Refused: a tip with a
- * submodule (git would run in it), a file with another link to it, which could be one the worker may
- * not read, and more than PUSH_LIMITS allows.
+ * files runs; each file as it is, byte for byte, whatever .gitattributes says. Left out, each with why:
+ * what a push would be refused for, any link, file with another link to it (it could be one the worker may
+ * not read) or special file, and what there is no room for (sortOut); and what the repo ignores,
+ * `node_modules` whatever it says, and any repository inside the clone. Of a clash not settled yet, it
+ * is a commit of the merge, but for one nobody went on with. Refused as a whole: a tip with a
+ * submodule, which git would run in. `without` is for files left out by name.
  */
 async function commitRest(
-  { mirror, dir }: Clone,
+  { mirror, dir, base, merged, begun }: Clone,
   attempt: Attempt,
   tip: string,
   env: NodeJS.ProcessEnv,
   timeoutMs: number,
-): Promise<{ commit: string; left: string | null }> {
+  without?: RegExp,
+): Promise<{ commit: string; left: LeftOut[] }> {
   const own = { ...hardened(env), ...SAVER, GIT_INDEX_FILE: join(mirror, "saving.index") };
-  const paths = [`--git-dir=${mirror}`, `--work-tree=${dir}`];
-  const g = async (...args: string[]) =>
-    (await git([...paths, "-c", "core.bare=false", ...SAFE, ...args], own, timeoutMs)).trim();
+  const paths = [`--git-dir=${mirror}`, `--work-tree=${dir}`, "-c", "core.bare=false", ...SAFE];
+  const g = async (...args: string[]) => (await git([...paths, ...args], own, timeoutMs)).trim();
   const files = async (...args: string[]) =>
-    (await g("ls-files", "-z", ...args)).split("\0").filter(Boolean);
-  if (!(await lstat(dir)).isDirectory()) throw new Error("its clone was replaced");
+    (await git([...paths, "ls-files", "-z", ...args], own, timeoutMs)).split("\0").filter(Boolean);
+  if (!(await lstat(dir)).isDirectory()) throw new Refused("its clone was replaced");
   if (/^160000 /m.test(await g("ls-tree", "-r", tip)))
-    throw new Error("its branch has a submodule");
+    throw new Refused("its branch has a submodule");
   const packages = ["-name", "node_modules", "-prune", "-o"];
-  const linked = await findFirst(dir, [...packages, "-type", "f", "-links", "+1"]);
-  if (linked) throw new Error(`its clone shares a file with another (${linked})`);
+  const kinds = ["!", "-type", "f", "!", "-type", "d", "!", "-type", "l"];
+  const special = await findAll(dir, [...packages, ...kinds]);
+  if (special.some((path) => RULES.test(path))) throw new Refused("its ignore rules aren't a file");
   const found = await findAll(dir, ["-mindepth", "2", ...packages, "-iname", ".git"]);
   const inner = found.map(dirname);
   const but = inner.map((path) => `:(exclude,literal)${path}`);
@@ -559,26 +671,80 @@ async function commitRest(
 
   await g("read-tree", tip);
   const changed = await files("--others", "--modified", "--exclude-standard", ...work);
-  let bytes = 0;
-  for (const path of new Set(changed)) {
-    bytes += (await lstat(join(dir, path)).catch(() => null))?.size ?? 0;
-  }
-  if (bytes > PUSH_LIMITS.bytes)
-    throw new Error(`what it hadn't committed holds ${bytes} bytes, over ${PUSH_LIMITS.bytes}`);
-  const within = inner.map((path) => `:(literal)${path}`);
-  const skipped = [
-    ...(within.length ? await files("--", ...within) : []),
-    ...(await files("--modified", "--deleted", "--", ":(glob)**/node_modules/**")),
+  const kept = await files("--modified", "--deleted", "--", ":(glob)**/node_modules/**");
+  const never = [...inner, ...(kept[0] ? [kept[0]] : [])];
+  const renamed = await newCase(dir, await files("--cached"));
+  const old = new Set(renamed.map(({ was }) => was));
+  const all = [
+    ...changed.filter((path) => !old.has(path)),
+    ...renamed.map(({ now }) => now),
+    ...special,
   ];
-  const left = skipped[0]
-    ? `left out files of its branch in a folder never saved: ${skipped[0]}`
-    : null;
-  await g("add", "-A", ...work);
+  const refused = all.filter((path) => without?.test(path));
+  const looked = all.filter((path) => !without?.test(path));
+  const said = (
+    await g("rev-list", "--disk-usage", "--objects", ...ownCommits({ base, merged }, tip))
+  ).trim();
+  const room = Math.max(0, PUSH_LIMITS.bytes - Number(said));
+  const known = async (path: string) => {
+    if (!merged) return null;
+    const show = ["-C", mirror, ...SAFE, "cat-file", "blob", `${merged}:${path}`];
+    const had = await gitBytes(show, hardened(env)).catch(() => null);
+    return had?.toString("latin1") ?? null;
+  };
+  const read = (path: string) => readUntrusted(join(dir, path), room);
+  const { take, gone, left } = await sortOut(dir, looked, { room, read, known });
+  const index = async (input: string[], ...how: string[]) => {
+    const raw = { ...own, GIT_ATTR_SOURCE: await g("hash-object", "-t", "tree", "/dev/null") };
+    const args = [...paths, "-c", "core.ignorecase=false", "update-index", "-z", ...how, "--stdin"];
+    await gitBytes(args, raw, timeoutMs, input.map((path) => `${path}\0`).join(""));
+  };
+  await index([...gone, ...old], "--force-remove");
+  await index(take, "--add", "--replace");
+  const named = (some: string[], why: LeftOut["why"]) =>
+    some.map((path): LeftOut => ({ path: sayable(path), why }));
+  const out = [...left, ...named(refused, "rules"), ...named(never, "folder")];
   const tree = await g("write-tree");
-  if (tree === (await g("rev-parse", `${tip}^{tree}`))) return { commit: tip, left };
+  const none = [await g("rev-parse", `${tip}^{tree}`), ...(tip === base ? [begun] : [])];
+  if (none.includes(tree)) return { commit: tip, left: out };
   const what = `Unfinished work of attempt ${attempt.attempt} on #${attempt.number}`;
-  return { commit: await g("commit-tree", tree, "-p", tip, "-m", what), left };
+  const onto = await parentsOf(g, tip, merged);
+  // Of the run's start, so that the same work saved again is the same commit, and takes up no more room.
+  const at = attempt.started_at;
+  Object.assign(own, { GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at });
+  return { commit: await g("commit-tree", tree, ...onto, "-m", what), left: out };
 }
+
+/** The tracked files of `dir` whose names changed in case alone, where the disk still finds them by the old one. */
+async function newCase(dir: string, tracked: string[]): Promise<{ was: string; now: string }[]> {
+  const skip = (name: string) => ["-name", name, "-prune", "-o"];
+  const listed = await findAll(dir, [...skip("node_modules"), ...skip(".git"), "!", "-type", "d"]);
+  const same = onlyCase(tracked, listed);
+  const found = await Promise.all(
+    same.map(({ was }) =>
+      lstat(join(dir, was)).then(
+        () => true,
+        () => false,
+      ),
+    ),
+  );
+  return same.filter((_, i) => found[i]);
+}
+
+type InMirror = (...args: string[]) => Promise<string>;
+
+/** What `commit-tree` is told of the commit of a run's uncommitted work: it ends a merge still going. */
+async function parentsOf(g: InMirror, tip: string, merged?: string): Promise<string[]> {
+  const unmerged = merged !== undefined && !(await isIn(g, merged, tip));
+  return [tip, ...(unmerged ? [merged] : [])].flatMap((one) => ["-p", one]);
+}
+
+/** Whether git has the commit `one` in the history of `other`. */
+export const isIn = (g: InMirror, one: string, other: string) =>
+  g("merge-base", "--is-ancestor", one, other).then(
+    () => true,
+    () => false,
+  );
 
 /** Whether a run's saved work differs from where it started and from all its ticket saved before. */
 async function isFurther(
@@ -597,12 +763,101 @@ async function isFurther(
 }
 
 /**
+ * The run's last commit that passes all a push must, in the quarantine, and how many after it don't: what
+ * those changed is then as good as uncommitted. Where it began, when none does.
+ */
+async function lastGood(apart: Clone, tip: string, env: NodeJS.ProcessEnv) {
+  const { base, mirror } = apart;
+  const refused = async (one: string) =>
+    checkIncoming(apart, one, env).then(
+      () => null,
+      (error) => {
+        if (!(error instanceof Refused)) throw error;
+        return error.message;
+      },
+    );
+  const why = tip === base ? null : await refused(tip);
+  if (why === null) return { tip, left: [] };
+  const list = ["rev-list", "--first-parent", "--reverse", tip, `^${base}`];
+  const all = (await git(["-C", mirror, ...SAFE, ...list], hardened(env))).split("\n");
+  const line = all.filter(Boolean);
+  let [good, bad] = [0, line.length];
+  while (bad - good > 1) {
+    const middle = Math.floor((good + bad) / 2);
+    if ((await refused(line[middle - 1] as string)) === null) good = middle;
+    else bad = middle;
+  }
+  const commits = line.length - good;
+  const left: LeftOut[] = commits ? [{ path: null, commits, why: whyRefused(why) }] : [];
+  return { tip: line[good - 1] ?? base, left };
+}
+
+/** What is saved of a run: `commit` holds it all, `lost` says what went wrong. */
+interface Kept {
+  commit: string;
+  /** Its own last commit; null when that isn't known, and then no run can go on from it. */
+  tip: string | null;
+  lost: string | null;
+  left: LeftOut[];
+}
+
+/**
+ * Names what is saved in the mirror, once it has passed. For a run that did nothing, null, unless it went on
+ * from an earlier save: then that it is back where that began.
+ */
+async function keepSave(
+  clone: Clone,
+  apart: Clone,
+  attempt: Attempt,
+  { commit, tip, lost, left }: Kept,
+  env: NodeJS.ProcessEnv,
+  timeoutMs: number,
+): Promise<Saved | null> {
+  const { base, wentOn } = clone;
+  const none = commit === base;
+  const more = { ...(left.length && { left }), ...(wentOn && { wentOn }) };
+  if (none && !wentOn)
+    return lost === null && !left.length ? null : { saved: null, lost, further: false, ...more };
+  if (!none) await checkIncoming(apart, commit, env, Number(commit !== tip));
+  await nameSave(clone, apart, attempt, commit, env, timeoutMs);
+  const further = await isFurther(clone, attempt, env);
+  return { saved: none ? null : commit, lost, further, ...pointOf(clone, commit, tip), ...more };
+}
+
+const pointOf = ({ base, merged, ticket }: Clone, commit: string, tip: string | null) =>
+  tip === null
+    ? {}
+    : { point: { commit, tip, base, ...(merged && { merged }), ...(ticket && { ticket }) } };
+
+/** Brings a commit from the quarantine into the mirror, as the run's saved work. */
+async function nameSave(
+  clone: Clone,
+  apart: Clone,
+  attempt: Attempt,
+  commit: string,
+  env: NodeJS.ProcessEnv,
+  timeoutMs: number,
+): Promise<void> {
+  const ref = savedRef(attempt);
+  await unlockSaved(clone.mirror, attempt);
+  await git(["-C", apart.mirror, ...SAFE, "update-ref", ref, commit], hardened(env));
+  // On the disk before it is said to be saved: the machine may stop at any time.
+  const safely = ["-c", "core.fsync=committed"];
+  const move = ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", apart.mirror];
+  const args = ["-C", clone.mirror, ...SAFE, ...safely, ...move, `+${ref}:${ref}`];
+  await git(args, hardened(env), timeoutMs);
+}
+
+/**
  * Saves the work of a run that handed in no PR in the mirror (savedRef): its commits and, on top, what
  * it left uncommitted (commitRest), if they pass all a push must (checkIncoming), the secret scan
- * included. When what is uncommitted doesn't, or can't be read safely, its commits alone. Null when
- * it did nothing. All of it is read and checked in a quarantine, so the mirror never holds what is
+ * included. What doesn't is left out and named, and the rest is saved: a file, or its last commits, whose
+ * changes are then uncommitted ones. When what is uncommitted can't be read safely, its commits alone. Null
+ * when it did nothing. All of it is read and checked in a quarantine, so the mirror never holds what is
  * refused, and nothing leaves this machine. With `whole`, all of it is committed already, but for what
  * that says of the rest.
+ * Only what is Refused is given up. When anything else goes wrong, a full disk say, it throws, or answers
+ * `kept` when its commits are saved all the same: the clone is then still needed, for another go.
  */
 export async function saveWork(
   clone: Clone,
@@ -612,26 +867,58 @@ export async function saveWork(
   whole?: { left: string | null },
 ): Promise<Saved | null> {
   const apart = await quarantine(clone, attempt, env);
-  const ref = savedRef(attempt);
-  const keep = async (commit: string, lost: string | null): Promise<Saved | null> => {
-    if (commit === clone.base) return lost === null ? null : { saved: null, lost, further: false };
-    await checkIncoming(apart, commit, env);
-    await git(["-C", apart.mirror, ...SAFE, "update-ref", ref, commit], hardened(env));
-    const move = ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", apart.mirror];
-    await git(["-C", clone.mirror, ...SAFE, ...move, `+${ref}:${ref}`], hardened(env), timeoutMs);
-    return { saved: commit, lost, further: await isFurther(clone, attempt, env) };
-  };
+  const keep = (kept: Kept) => keepSave(clone, apart, attempt, kept, env, timeoutMs);
   try {
-    const tip = await harvest(apart, attempt, env, timeoutMs);
+    const made = await harvest(apart, attempt, env, timeoutMs);
+    if (whole) return await keep({ commit: made, tip: null, lost: whole.left, left: [] });
+    const { tip, left } = await lastGood(apart, made, env);
+    const all = async (without?: RegExp) => {
+      const rest = await commitRest(apart, attempt, tip, env, timeoutMs, without);
+      return keep({ ...rest, tip, lost: null, left: [...left, ...rest.left] });
+    };
     try {
-      const { commit, left } = whole
-        ? { commit: tip, ...whole }
-        : await commitRest(apart, attempt, tip, env, timeoutMs);
-      return await keep(commit, left);
+      return await all().catch((error: Error) => {
+        if (!/fsck error/.test(error.message)) throw error;
+        return all(GIT_READS);
+      });
     } catch (error) {
-      const lost = (error as Error).message;
-      return await keep(tip, lost).catch(() => ({ saved: null, lost, further: false }));
+      const its = await keep({ commit: tip, tip, lost: (error as Error).message, left });
+      return error instanceof Refused || !its ? its : { ...its, kept: true };
     }
+  } catch (error) {
+    if (!(error instanceof Refused)) throw error;
+    return { saved: null, lost: error.message, further: false };
+  } finally {
+    await rm(apart.mirror, { recursive: true, force: true });
+  }
+}
+
+/**
+ * The same of the commits alone of a run that still works, which it may add to meanwhile: null when there are
+ * none since `last`. Its git folder is checked again after they are read.
+ */
+export async function saveCommits(
+  clone: Clone,
+  attempt: Attempt,
+  env: NodeJS.ProcessEnv,
+  timeoutMs = 120_000,
+  last = clone.base,
+): Promise<Saved | null> {
+  const apart = await quarantine(clone, attempt, env);
+  try {
+    const made = await harvest(apart, attempt, env, timeoutMs);
+    if (made === last) return null;
+    await checkCloneGit(clone);
+    const { tip, left } = await lastGood(apart, made, env);
+    if (tip === last || tip === clone.base) return null;
+    return await keepSave(
+      clone,
+      apart,
+      attempt,
+      { commit: tip, tip, lost: null, left },
+      env,
+      timeoutMs,
+    );
   } finally {
     await rm(apart.mirror, { recursive: true, force: true });
   }
@@ -639,55 +926,84 @@ export async function saveWork(
 
 /**
  * Puts an earlier try's saved work in a run's clone, as the tag SAVED_TAG; nothing is checked out.
- * Answers whether the branch the run starts from has moved on since that work began.
+ * Answers whether the branch the run starts from, or the newest base it settles a clash with, has moved
+ * on since that work began.
  */
 export async function bringSaved(
-  { mirror, dir, base }: Clone,
+  { mirror, dir, base, merged }: Clone,
   saved: TicketKey & { attempt: number },
   env: NodeJS.ProcessEnv,
 ): Promise<boolean> {
   const g = (...args: string[]) => git(["-C", dir, ...SAFE, ...args], hardened(env));
   const fetch = ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", mirror];
   await g(...fetch, `${savedRef(saved)}:refs/tags/${SAVED_TAG}`);
-  return (await g("merge-base", base, `refs/tags/${SAVED_TAG}`)).trim() !== base;
+  const has = (commit: string) => isIn(g, commit, `refs/tags/${SAVED_TAG}`);
+  return !(await has(base)) || (merged !== undefined && !(await has(merged)));
 }
 
 /** A run asked for a PR, or for its fixes to be pushed, with no commit. */
-export class NoCommits extends Error {}
+export class NoCommits extends Refused {}
 
 /**
  * Checks the snapshot before it is pushed: at least one commit, descending from where the clone
- * started, no merges (a merge could bring in a whole other history), within PUSH_LIMITS, and no
- * secret in anything it pushes (scanObjects).
+ * started, no merges (a merge could bring in a whole other history) but the one of the newest base in a
+ * run that settles a clash, within PUSH_LIMITS, and no secret in anything it pushes (scanObjects). What
+ * that base has is on GitHub already, so it isn't the run's. `own` of the commits are iStack's, on top.
  */
-export async function checkIncoming(clone: Clone, tip: string, env: NodeJS.ProcessEnv) {
+export async function checkIncoming(clone: Clone, tip: string, env: NodeJS.ProcessEnv, own = 0) {
   const g = (...args: string[]) => git(["-C", clone.mirror, ...SAFE, ...args], hardened(env));
-  const range = `${clone.base}..${tip}`;
-  const commits = Number((await g("rev-list", "--count", range)).trim());
+  const { base } = clone;
+  const range = ownCommits(clone, tip);
+  const commits = Number((await g("rev-list", "--count", ...range)).trim());
   if (commits === 0) throw new NoCommits("it asked for a PR but committed nothing");
   await g("merge-base", "--is-ancestor", clone.base, tip).catch(() => {
-    throw new Error(`its branch doesn't start from ${clone.baseBranch}`);
+    throw new Refused(`its branch doesn't start from ${clone.baseBranch}`);
   });
-  if (commits > PUSH_LIMITS.commits) {
-    throw new Error(`it made ${commits} commits, over ${PUSH_LIMITS.commits}`);
+  if (commits - own > PUSH_LIMITS.commits) {
+    throw new Refused(`it made ${commits} commits, over ${PUSH_LIMITS.commits}`);
   }
-  const bytes = Number((await g("rev-list", "--disk-usage", "--objects", range)).trim());
+  const bytes = Number((await g("rev-list", "--disk-usage", "--objects", ...range)).trim());
   if (bytes > PUSH_LIMITS.bytes)
-    throw new Error(`its commits add ${bytes} bytes, over ${PUSH_LIMITS.bytes}`);
-  if ((await g("rev-list", "--merges", range)).trim()) throw new Error("its branch has a merge");
-  await countPaths(clone.mirror, clone.base, tip, env); // first: what follows lists every path
+    throw new Refused(`its commits add ${bytes} bytes, over ${PUSH_LIMITS.bytes}`);
+  await checkMerges(clone, range, env);
+  await countPaths(clone.mirror, base, range, env); // first: what follows lists every path
   await refuseGithubFiles(clone.mirror, range, env);
-  const secret = await scanObjects(clone.mirror, range, env);
-  if (secret) throw new Error(`its commits hold what looks like a secret: ${secret}`);
+  const secret = await scanObjects(clone.mirror, range, env, clone.merged);
+  if (secret) throw new Refused(`its commits hold what looks like a secret: ${secret}`);
 }
 
+/** For git, the commits up to `tip` that are the run's: none that its base has, or the one it merges in. */
+export const ownCommits = (
+  { base, merged }: Pick<Clone, "base" | "merged">,
+  tip: string,
+): string[] => [...[tip, `^${base}`], ...(merged ? [`^${merged}`] : [])];
+
+/** Refuses any merge in the range but one of the newest base, on top of the run's own commits. */
+async function checkMerges({ mirror, merged }: Clone, range: string[], env: NodeJS.ProcessEnv) {
+  const g = (...args: string[]) => git(["-C", mirror, ...SAFE, ...args], hardened(env));
+  const [merge, ...more] = (await g("rev-list", "--merges", "--parents", ...range))
+    .split("\n")
+    .filter(Boolean);
+  if (!merge) return;
+  const [, , ...others] = merge.split(" ");
+  const ours = !more.length && merged !== undefined && others.join(" ") === merged;
+  if (!ours) throw new Refused("its branch has a merge");
+}
+
+/**
+ * How git lists what a merge in the range changed (checkMerges lets one through): what differs from what
+ * git would have made of it by itself, so all that was done by hand. By default it lists nothing.
+ */
+const byHand = (range: readonly string[]) =>
+  range.length > 2 ? ["--diff-merges=remerge", ...range] : range;
+
 /** Refuses commits that change more paths than git can be asked to list (checkPaths). */
-async function countPaths(mirror: string, base: string, tip: string, env: NodeJS.ProcessEnv) {
+async function countPaths(mirror: string, base: string, range: string[], env: NodeJS.ProcessEnv) {
   const g = (...args: string[]) => git(["-C", mirror, ...SAFE, ...args], hardened(env));
   const start = await g("rev-parse", "--verify", `${base}^{tree}`);
-  // No merges and all from `base` (checkIncoming), so in this order each one's parent is before it.
+  // One line from `base` (checkMerges), so in this order each one's parent is before it.
   const each = ["rev-list", "--reverse", "--topo-order", "--no-commit-header", "--format=%T"];
-  const trees = `${start}${await g(...each, `${base}..${tip}`)}`.split("\n").filter(Boolean);
+  const trees = `${start}${await g(...each, ...range)}`.split("\n").filter(Boolean);
   await checkPaths(trees, async (ids) => {
     const batch = ["-C", mirror, ...SAFE, "cat-file", "--batch"];
     const out = await gitBytes(batch, hardened(env), 120_000, `${ids.join("\n")}\n`);
@@ -700,12 +1016,12 @@ async function countPaths(mirror: string, base: string, tip: string, env: NodeJS
  * on a branch runs as soon as it is pushed, before anyone has looked at it, and can give itself
  * the right to push, to pass the required checks or to start a run that holds the Claude login.
  */
-async function refuseGithubFiles(mirror: string, range: string, env: NodeJS.ProcessEnv) {
-  const log = ["log", "-z", "--format=", "--name-only", "--no-renames", "--full-history", range];
-  const args = ["-C", mirror, ...SAFE, ...log, "--", ":(top,icase).github"];
+async function refuseGithubFiles(mirror: string, range: string[], env: NodeJS.ProcessEnv) {
+  const log = ["log", "-z", "--format=", "--name-only", "--no-renames", "--full-history"];
+  const args = ["-C", mirror, ...SAFE, ...log, ...byHand(range), "--", ":(top,icase).github"];
   const [path] = (await git(args, hardened(env))).split("\0");
   if (!path) return;
-  throw new Error(
+  throw new Refused(
     `it changes ${path}. GitHub can run what is in .github as soon as it is pushed, before you have seen it, so nothing was pushed. Make that change yourself`,
   );
 }
@@ -713,30 +1029,196 @@ async function refuseGithubFiles(mirror: string, range: string, env: NodeJS.Proc
 /**
  * The first secret in what `range` would push, or null: every file name any of its commits
  * touches (isSecretFile), every folder name, and every object it adds, read whole as bytes (not a diff, so a token
- * added in one commit and removed in the next still counts; commits with their messages).
+ * added in one commit and removed in the next still counts; commits with their messages). What a file
+ * holds in `known` too, a commit GitHub has, isn't the range's: a merge writes such a file anew.
  */
-export async function scanObjects(mirror: string, range: string, env: NodeJS.ProcessEnv) {
+export async function scanObjects(
+  mirror: string,
+  range: string[],
+  env: NodeJS.ProcessEnv,
+  known?: string,
+) {
   const g = (...args: string[]) => gitBytes(["-C", mirror, ...SAFE, ...args], hardened(env));
-  const names = await g("log", "-z", "--format=", "--name-only", "--no-renames", range);
+  const log = ["log", "-z", "--format=", "--name-only", "--no-renames", ...byHand(range)];
+  const names = await g(...log);
   const paths = names.toString("utf8").split("\0");
   const file = paths.find(isSecretFile);
   if (file) return `a credentials file, ${file}`;
   // Trees aren't scanned: their names are here. `-t` for folders, which an empty one needs.
-  const folders = await g("log", "-z", "-t", "--format=", "--name-only", "--no-renames", range);
+  const folders = await g(...log, "-t");
   const named = findSecret(folders.toString("utf8").replaceAll("\0", "\n"));
   if (named) return `${named} in a file name`;
   // One object a line, with the path it was found at (cut at a newline in it), for the reason.
-  const listed = (await g("rev-list", "--objects", range)).toString("utf8").split("\n");
+  const listed = (await g("rev-list", "--objects", ...range)).toString("utf8").split("\n");
   const found = listed.filter(Boolean).map((line) => /^(\S+) ?(.*)$/.exec(line) ?? ["", "", ""]);
   const input = `${found.map(([, sha]) => sha).join("\n")}\n`;
   const batch = ["-C", mirror, ...SAFE, "cat-file", "--batch"];
   let n = 0;
   for (const { type, body } of objects(await gitBytes(batch, hardened(env), 120_000, input))) {
-    const secret = type === "tree" ? null : findSecret(body);
-    if (secret) return `${secret} in ${type === "blob" ? found[n]?.[2] : `a ${type} message`}`;
+    const [, id = "", path] = found[n] ?? [];
+    const secret = await secretOf(g, { range, known }, { type, body, id, path });
+    if (secret) return secret;
     n += 1;
   }
   return null;
+}
+
+type BytesInMirror = (...args: string[]) => Promise<Buffer>;
+
+/** The files that moved between two commits or trees: their old names, by the new. */
+export async function movedIn(
+  g: BytesInMirror,
+  from: string,
+  to: string,
+): Promise<Map<string, string>> {
+  const how = ["-r", "-z", "-M", "--diff-filter=R", "--name-status"];
+  const parts = (await g("diff-tree", ...how, from, to)).toString("utf8").split("\0");
+  const moved = new Map<string, string>();
+  for (let i = 0; i + 2 < parts.length; i += 3) moved.set(parts[i + 2] ?? "", parts[i + 1] ?? "");
+  return moved;
+}
+
+/**
+ * Every file, of any commit in the range, whose content is `blob`, with what it is called at the commit
+ * `known`: a file that moved since is there under its old name.
+ */
+async function pathsOf(
+  g: BytesInMirror,
+  { range, known }: { range: string[]; known: string },
+  blob: string,
+): Promise<Map<string, string>> {
+  const commits = (await g("rev-list", ...range)).toString("utf8").split("\n").filter(Boolean);
+  const paths = new Map<string, string>();
+  for (const commit of commits) {
+    const listed = (await g("ls-tree", "-r", "-z", commit)).toString("utf8").split("\0");
+    const its = listed.flatMap((line) => {
+      const [what = "", path = ""] = line.split(/\t([\s\S]*)/);
+      return what.endsWith(` ${blob}`) ? [path] : [];
+    });
+    const moved = its.length ? await movedIn(g, known, commit) : new Map<string, string>();
+    for (const path of its) paths.set(path, moved.get(path) ?? path);
+  }
+  return paths;
+}
+
+/**
+ * The first secret in an object of the range and where it is, but for one that its file holds at the commit
+ * `known` too. Git lists a file's content once, however many paths have it, so it is old only where each of
+ * them had it.
+ */
+async function secretOf(
+  g: BytesInMirror,
+  { range, known }: { range: string[]; known: string | undefined },
+  { type, body, id, path }: { type: string; body: string; id: string; path: string | undefined },
+): Promise<string | null> {
+  const first = type === "tree" ? null : findSecret(body);
+  if (first === null) return null;
+  if (type !== "blob") return `${first} in a ${type} message`;
+  if (known === undefined) return `${first} in ${path}`;
+  for (const [file, was] of await pathsOf(g, { range, known }, id)) {
+    const had = await g("cat-file", "blob", `${known}:${was}`).catch(() => null);
+    const secret = findNewSecret(body, had?.toString("latin1") ?? null);
+    if (secret) return `${secret} in ${file}`;
+  }
+  return null;
+}
+
+/** How a merge that an agent settles shows both sides: with what was there before them. */
+export const MERGE_STYLE = ["-c", "merge.conflictStyle=diff3"];
+
+/** How a merge left a file it couldn't settle and put no markers in: which side's version is there. */
+export type Left = "deleted there" | "deleted here" | "no text" | "moved";
+
+/** A file a merge can't settle by itself, with `left` when it has none of git's markers. */
+export interface Unsettled {
+  file: string;
+  left?: Left;
+}
+
+/** Each file of a commit or tree, as git's name for its content and kind. */
+export async function filesOf(mirror: string, tree: string, env: NodeJS.ProcessEnv) {
+  const list = ["-C", mirror, ...SAFE, "ls-tree", "-r", "-z", tree];
+  const lines = (await gitBytes(list, hardened(env))).toString("utf8").split("\0").filter(Boolean);
+  return new Map(
+    lines.map((line) => {
+      const tab = line.indexOf("\t");
+      return [line.slice(tab + 1), line.slice(0, tab)] as const;
+    }),
+  );
+}
+
+/**
+ * Whether git put its markers in a file, by the names the merge gave its sides. Where both sides moved one
+ * file, each to another place, the versions git says the merge had hold them already.
+ */
+async function isMarked(g: BytesInMirror, blob: string, commit: string): Promise<boolean> {
+  const text = (await g("cat-file", "blob", blob)).toString("latin1");
+  return ["<+ HEAD", `>+ ${commit}`].every((side) =>
+    new RegExp(`^${side}(?::.*)?\\r?$`, "m").test(text),
+  );
+}
+
+/** By the versions the merge had: 1 is from before both, 2 the PR's and 3 the base's. */
+function leftBy(stages: Map<string, string>, is: string | undefined): Left | undefined {
+  const [ours, theirs] = [stages.get("2"), stages.get("3")];
+  if (is !== undefined && is !== ours && is !== theirs) return undefined; // it has markers
+  if (ours && theirs) return "no text";
+  if (!stages.has("1") || (!ours && !theirs)) return "moved";
+  return ours ? "deleted there" : "deleted here";
+}
+
+/**
+ * What `merge-tree` says of a merge of `commit` into `head`. It names the sides, and so a file it has to put
+ * under another name ("thing~HEAD", when one side made a folder of `thing`), by what it is asked for. So
+ * it is asked for HEAD, as the clone's own merge is, in a git folder that has nothing of its own but that.
+ */
+async function mergedAt(mirror: string, head: string, commit: string, env: NodeJS.ProcessEnv) {
+  const apart = await mkdtemp(join(tmpdir(), "istack-merge-"));
+  try {
+    await writeFile(join(apart, "HEAD"), `${head}\n`);
+    // From stdin, a clash is an answer; as arguments, it would be a failure like any other.
+    const ask = [...SAFE, ...MERGE_STYLE, "merge-tree", "--stdin", "--no-messages"];
+    const at = { GIT_DIR: apart, GIT_COMMON_DIR: resolve(mirror) };
+    // The repo's own .gitattributes hold, as in a clone.
+    const own = { ...hardened(env), ...at, GIT_ATTR_SOURCE: head };
+    return await gitBytes(ask, own, 120_000, `HEAD ${commit}\n`);
+  } finally {
+    await rm(apart, { recursive: true, force: true });
+  }
+}
+
+/**
+ * What a merge of `commit` into `head`, both in the mirror, can't settle by itself: no files when it can.
+ * Nothing is checked out and no ref moves. `tree` is what it leaves, as the clone's own merge does.
+ */
+export async function tryMerge(
+  mirror: string,
+  head: string,
+  commit: string,
+  env: NodeJS.ProcessEnv,
+): Promise<{ tree: string; files: Unsettled[] }> {
+  const said = await mergedAt(mirror, head, commit, env);
+  const [clean, tree = "", ...rest] = said.toString("utf8").split("\0");
+  if (clean !== "0") return { tree, files: [] };
+  const all = new Map<string, Map<string, string>>();
+  for (const line of rest.slice(0, rest.indexOf(""))) {
+    const [, mode, name, stage = "", file = ""] = /^(\d+) (\w+) (\d)\t([\s\S]*)$/.exec(line) ?? [];
+    all.set(file, (all.get(file) ?? new Map()).set(stage, `${mode} ${name}`));
+  }
+  const there = await filesOf(mirror, tree, env);
+  const g = (...args: string[]) => gitBytes(["-C", mirror, ...SAFE, ...args], hardened(env));
+  const leftOf = async (stages: Map<string, string>, is = "") => {
+    const [mode, type, name] = is.split(" ");
+    const left = leftBy(stages, name && `${mode} ${name}`);
+    const marked = left && name && type === "blob" && (await isMarked(g, name, commit));
+    return marked ? undefined : left;
+  };
+  const files: Unsettled[] = [];
+  for (const [file, stages] of all) {
+    const left = await leftOf(stages, there.get(file));
+    files.push(left ? { file, left } : { file });
+  }
+  return { tree, files };
 }
 
 /** The objects in `cat-file --batch` output, their bytes as latin1 text. Anything else throws. */

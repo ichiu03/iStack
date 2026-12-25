@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { type MergeWorld, MINUTE, mergeWorld } from "../../test-support/merge-world.ts";
+import { safely } from "../../test-support/proven-change.ts";
 import { seededReview, seedInReview } from "../../test-support/review-seed.ts";
 import { answer, BRANCH, PR, TICKET } from "../../test-support/review-world.ts";
 import type { CatchUpReady, CatchUpWaiting } from "../src/api.ts";
@@ -18,7 +19,7 @@ const FLOW = { timeout: 60_000 };
 
 let m: MergeWorld;
 beforeEach(async () => {
-  m = await mergeWorld([answer("ship"), answer("ship"), answer("ship")]);
+  m = await mergeWorld([answer("ship"), safely(), answer("ship")]);
 });
 afterEach(() => m.close());
 
@@ -84,6 +85,9 @@ describe("a change's real files", FLOW, () => {
     await ready();
     approveTests();
     m.github.files = [{ filename: "AGENTS.md", status: "modified" }];
+    expect(await look()).toMatch(/what makes it safe, so iStack checks it again as that$/);
+    leftAlone();
+    await m.w.review();
     expect(await look()).toBeNull();
     expect(m.state()).toBe("merged");
     expect((await m.catchUp()).merged).toMatchObject([

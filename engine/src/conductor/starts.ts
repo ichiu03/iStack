@@ -12,6 +12,7 @@ import {
   moneyWords,
   NEVER_FITS,
   startLimits,
+  waitsItsTurn,
 } from "./dispatch.ts";
 import { launch, type Workers } from "./launch.ts";
 import { routingInput } from "./route.ts";
@@ -112,7 +113,7 @@ export class Starts {
 
   /**
    * Now and then, and without holding up a start: a run whose engine is gone is taken over by any
-   * engine still here, so its ticket goes on; and the conversations of tickets that are over go.
+   * engine still here, so its ticket goes on; and the conversations and saved work of tickets that are over go.
    */
   #tidy(): void {
     const { runner } = this.#deps;
@@ -123,6 +124,7 @@ export class Starts {
       runner
         .recover()
         .then(() => runner.dropConversations())
+        .then(() => runner.dropSaves())
         .then(() => runner.tidyEvidence()),
     );
   }
@@ -228,6 +230,11 @@ export class Starts {
     if (waits) {
       if (waits.stuck || askDue(store, ticket, runner.now())) return false;
       this.#waits(store, start, { wait: "ticket", why: waits.why });
+      return true;
+    }
+    const turn = waitsItsTurn(store, ticket);
+    if (turn) {
+      this.#waits(store, start, { wait: "ticket", why: turn });
       return true;
     }
     const limit = limitReached(store, ticket, { limits, cloud }, runner.now());

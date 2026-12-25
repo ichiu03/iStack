@@ -1,10 +1,11 @@
 // Whose turn it is to be checked again on the newest code. Every merge makes the check of each other open PR
 // old, so they take turns: one PR at a time is brought up to date, checked and merged, and the others wait for
 // it, so that each is checked again about once. See docs/architecture.md, "One at a time".
-import type { TicketKey } from "../api.ts";
-import { AGAIN, FIRST } from "./clashes.ts";
+import type { RoutedTicket, TicketKey } from "../api.ts";
+import { AGAIN, AS_RISKY, FIRST } from "./clashes.ts";
 import type { Standing } from "./latest.ts";
 import type { Review } from "./review-rows.ts";
+import type { ChangeRisk } from "./risk.ts";
 import type { TicketStore } from "./store.ts";
 
 /** How often a run's work is checked again by itself, however often the default branch moves. */
@@ -36,14 +37,23 @@ function goesOn(store: TicketStore, { repo, number }: TicketKey): boolean {
   return ticket?.state === "in_review" && ticket.github === "open";
 }
 
+/** Whether iStack merges a ticket's PR by itself as things are set: one it leaves to the user holds up no other. */
+type Merges = (one: TicketKey) => boolean;
+
 /** The PR that is being checked again now, unless only the user, or another PR, can get it any further; or null. */
-export function inTurn(store: TicketStore, repo: string, now: Date): Finished | null {
+export function inTurn(
+  store: TicketStore,
+  repo: string,
+  now: Date,
+  merges: Merges,
+): Finished | null {
   const since = new Date(now.getTime() - TURN_MS).toISOString();
   const going = store
     .retestsSince(repo, since, now.toISOString())
     .find(
       (one) =>
         goesOn(store, one) &&
+        merges(one) &&
         store.attempts(repo, one.number).at(-1)?.attempt === one.attempt &&
         !store.merge(repo, one.pr)?.held,
     );
@@ -54,16 +64,21 @@ export function inTurn(store: TicketStore, repo: string, now: Date): Finished | 
  * The PR whose turn comes before that of `mine`, which has to be checked again; null when it is its own. The
  * one opened first of those that are ready goes first; one whose turn ended with nothing goes last.
  */
-export function turnBefore(store: TicketStore, mine: Finished, now: Date): Finished | null {
+export function turnBefore(
+  store: TicketStore,
+  mine: Finished,
+  now: Date,
+  merges: Merges,
+): Finished | null {
   const { repo, pr } = mine;
-  const going = inTurn(store, repo, now);
+  const going = inTurn(store, repo, now, merges);
   if (going) return going.pr === pr ? null : going;
   const hadTurn = (one: Finished) =>
     store.retests(repo, one.pr).some(({ head }) => head === one.head);
   const last = hadTurn(mine);
   const ready = store
     .readyMerges(repo)
-    .filter((one) => one.pr !== pr && goesOn(store, one) && !hadTurn(one))
+    .filter((one) => one.pr !== pr && goesOn(store, one) && merges(one) && !hadTurn(one))
     .find((one) => shipReview(store, one, one.pr)?.head === one.head);
   return ready && (last || ready.pr < pr) ? ready : null;
 }
@@ -109,6 +124,41 @@ export function recheckOf(
   );
 }
 
+/**
+ * What to do about a PR whose check asked for no proof of what makes it safe, as it is above low risk now and the
+ * check took it for low (`safetyFact`, review/port.ts): checked again as what it is, once for each commit and
+ * risk, and then the user's. Null for one that is low, or whose check has that proof.
+ */
+export function riskStep(
+  store: TicketStore,
+  { repo, number, head, result }: Review,
+  { level, raised }: ChangeRisk,
+): (Recheck & { what: string }) | null {
+  if (level === "low" || result?.safety?.status === "proven") return null;
+  const what = `${raised ?? `it is ${level} risk`}, and its check hasn't shown what makes it safe`;
+  const had = store
+    .riskChecks({ repo, number })
+    .some((one) => one.head === head && one.risk === level);
+  return had
+    ? { what, why: `${what}, nor has another one, so it waits for you`, again: false }
+    : { what, why: `${what}, ${AS_RISKY}`, again: true };
+}
+
+/**
+ * The ticket as a check is to take it: as risky as its files make it (`level`), and one its label calls low also
+ * as what one of its commits turned out to be when that was checked again.
+ */
+export function asRated(
+  store: TicketStore,
+  ticket: RoutedTicket,
+  level: string | null,
+): RoutedTicket {
+  if (level === "high") return { ...ticket, risk: level };
+  if (ticket.risk !== "low") return ticket;
+  const more = level === "medium" ? level : store.riskChecks(ticket).at(-1)?.risk;
+  return more ? { ...ticket, risk: more } : ticket;
+}
+
 /** What the newest code of its base keeps a finished PR from going in for, each in plain words or null. */
 export interface Step {
   /** Its verdict no longer stands, and iStack can't have it checked again itself. */
@@ -124,9 +174,12 @@ export function stepOf(
   mine: Finished,
   recheck: Recheck | null,
   now: Date,
+  merges: Merges,
 ): Step {
   const again = recheck?.again ? recheck.why : null;
-  const other = again ? turnBefore(store, mine, now) : inTurn(store, mine.repo, now);
+  const other = again
+    ? turnBefore(store, mine, now, merges)
+    : inTurn(store, mine.repo, now, merges);
   const after = other && other.pr !== mine.pr ? afterWhy(other) : null;
   return { stuck: recheck && !recheck.again ? recheck.why : null, again, after };
 }

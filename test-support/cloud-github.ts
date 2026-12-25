@@ -47,6 +47,8 @@ export const goneFile = ({ dir }: CloudHub, id: number) => join(dir, `run-${id}.
 export const logFile = ({ dir }: CloudHub, id: number) => join(dir, `run-${id}.log`);
 /** The private half of the job's key, a secret of its environment. */
 export const keyFile = ({ dir }: CloudHub) => join(dir, "key");
+/** Its other secret, the Claude login; a made-up one stands in while there is no such file. */
+export const loginFile = ({ dir }: CloudHub) => join(dir, "login");
 /** While it is there, the repo's workflow is as it is in this one: the real job isn't switched on. */
 export const offFile = ({ dir }: CloudHub) => join(dir, "job-off");
 /** While it is there, GitHub's answers to a start and a stop are lost; it started what it was asked. */

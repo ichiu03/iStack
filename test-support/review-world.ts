@@ -78,8 +78,8 @@ const CONCLUSION = { green: "success", red: "failure", pending: null, cancelled:
 export class ReviewGithub {
   readonly origin: string;
   readonly ticket: number;
-  readonly #pr: number;
-  readonly #branch: string;
+  readonly number: number;
+  readonly branch: string;
   issue: RunIssue;
   pr = { title: "Explain it", body: PR_BODY, state: "OPEN", mergeable: "MERGEABLE" };
   /** CI's result for a commit; `ci` for one not named. */
@@ -106,8 +106,8 @@ export class ReviewGithub {
   constructor(origin: string, prsFile: string, ticket = TICKET) {
     this.origin = origin;
     this.ticket = ticket;
-    this.#pr = ticket + 100;
-    this.#branch = `istack/${ticket}/claude-code/1`;
+    this.number = ticket + 100;
+    this.branch = `istack/${ticket}/claude-code/1`;
     this.issue = issue(ticket, DOCS_TICKET);
     this.pr.body = PR_BODY.replace(`#${TICKET}`, `#${ticket}`);
     this.#runs = fakeRunGh(() => world(this.issue), prsFile);
@@ -121,10 +121,10 @@ export class ReviewGithub {
 
   /** The PR branch's commit (the last one known once the branch is gone), also as its pull ref. */
   get head(): string {
-    const ref = `refs/heads/${this.#branch}`;
+    const ref = `refs/heads/${this.branch}`;
     const now = this.git("for-each-ref", "--format=%(objectname)", ref);
     if (now) this.#head = now;
-    this.git("update-ref", `refs/pull/${this.#pr}/head`, this.#head);
+    this.git("update-ref", `refs/pull/${this.number}/head`, this.#head);
     return this.#head;
   }
 
@@ -144,7 +144,7 @@ export class ReviewGithub {
 
   /** The PR's branch gains `files`, as when someone pushes them. */
   commit(files: Record<string, string | null>): void {
-    this.#commit(this.#branch, "a change", this.#with(this.head, files), [this.head]);
+    this.#commit(this.branch, "a change", this.#with(this.head, files), [this.head]);
   }
 
   /** The tree of `of` with `files` in it (null for one it loses). */
@@ -166,14 +166,14 @@ export class ReviewGithub {
     if (Object.keys(files).length) this.gain(files);
     const [ours, main] = [this.head, this.git("rev-parse", "main")];
     const tree = this.git("merge-tree", "--write-tree", ours, main);
-    this.#commit(this.#branch, "Merge branch 'main'", tree, [ours, main], "web-flow");
+    this.#commit(this.branch, "Merge branch 'main'", tree, [ours, main], "web-flow");
     return this.head;
   }
 
   /** Merges the PR as the user does on GitHub: into main, its branch deleted. */
   merge(): void {
     this.git("update-ref", "refs/heads/main", this.head);
-    this.git("update-ref", "-d", `refs/heads/${this.#branch}`);
+    this.git("update-ref", "-d", `refs/heads/${this.branch}`);
     this.pr.state = "MERGED";
   }
 
@@ -198,7 +198,7 @@ export class ReviewGithub {
       return view;
     },
     "pr edit": async (args) => {
-      if (args[2] !== String(this.#pr) || args[3] !== "--body-file" || args.length !== 7) {
+      if (args[2] !== String(this.number) || args[3] !== "--body-file" || args.length !== 7) {
         throw new Error(`unexpected pr edit: ${args.join(" ")}`);
       }
       this.pr.body = await readFile(args[4] as string, "utf8");
@@ -219,7 +219,7 @@ export class ReviewGithub {
     const [owner, name] = FAKE_REPO.split("/");
     const repository = { name, owner: { login: owner } };
     return {
-      ...{ number: this.#pr, headRefOid: this.head, baseRefName: "main", ...this.pr },
+      ...{ number: this.number, headRefOid: this.head, baseRefName: "main", ...this.pr },
       // As on GitHub: where `main` was as the PR was opened, not where it is now.
       baseRefOid: this.#opened,
       labels: this.labels.map(({ name }) => ({ name })),
@@ -259,12 +259,16 @@ export class ReviewGithub {
       found.body = body;
       return JSON.stringify(found);
     }
-    if (args.includes("PUT") && path === `pulls/${this.#pr}/update-branch`) {
+    if (args.includes("PUT") && path === `pulls/${this.number}/update-branch`) {
       this.update();
       return JSON.stringify({ message: "Updating pull request branch." });
     }
-    if (!args.includes("POST") || path !== `issues/${this.#pr}/comments`) return null;
-    const made = { id: 500 + this.comments.length, body, user: { login: FAKE_LOGIN } };
+    if (!args.includes("POST") || path !== `issues/${this.number}/comments`) return null;
+    const made = {
+      id: 1000 * this.number + this.comments.length,
+      body,
+      user: { login: FAKE_LOGIN },
+    };
     this.comments.push(made);
     return JSON.stringify(made);
   }
@@ -337,14 +341,14 @@ export class ReviewGithub {
       return { statuses: [{ context: "test-guard", target_url: "", ...this.guard }] };
     }
     const lists: Record<string, () => unknown[]> = {
-      [`issues/${this.#pr}/comments`]: () => [
+      [`issues/${this.number}/comments`]: () => [
         ...(this.proofPosted ? [this.#proofComment()] : []),
         ...this.comments,
       ],
-      [`pulls/${this.#pr}/files`]: () => this.changed(),
+      [`pulls/${this.number}/files`]: () => this.changed(),
       // Another ticket's, which a test puts at this one's commit.
-      [`pulls/${this.#pr + 1}/files`]: () => this.changed(),
-      [`issues/${this.#pr}/events`]: () =>
+      [`pulls/${this.number + 1}/files`]: () => this.changed(),
+      [`issues/${this.number}/events`]: () =>
         this.labels.map(({ name, by }) => ({
           ...{ event: "labeled", label: { name }, actor: { type: by } },
           created_at: "2026-12-18T00:00:00Z",
@@ -389,6 +393,15 @@ export class ReviewGithub {
       );
   }
 }
+
+/** `gh` with a ticket's PR as `github` has it. */
+export const withPr =
+  (gh: Gh, github: ReviewGithub): Gh =>
+  (args, signal) => {
+    const { number } = github;
+    const about = args[1] === "view" || args.some((arg) => arg.includes(`/${number}/`));
+    return about && args[0] !== "issue" ? github.gh(args) : gh(args, signal);
+  };
 
 /** A reviewer's answer: this verdict, with findings of these severities. */
 export const answer = (
@@ -452,6 +465,8 @@ export interface WorldOptions {
   registry?: (text: string) => string;
   /** Fix runs go through the real Claude Code adapter, with the `claude` fixClaude puts on PATH. */
   realFixes?: boolean;
+  /** The ticket's risk once its PR is open (openedWorld), as if it had been from the start; low otherwise. */
+  risk?: string;
   /** What each run's PR changes besides its page. */
   files?: Record<string, string>;
   /** The watch's clock, with the waits the engine really has; without it, none between checks. */
@@ -640,6 +655,14 @@ export async function reviewWorld(options: WorldOptions = {}) {
 
 export type World = Awaited<ReturnType<typeof reviewWorld>>;
 
+/** Gives the world's ticket that risk, as if it had been from the start: without the plan it would have had. */
+export async function rate(w: World, risk: string) {
+  const others = DOCS_TICKET.filter((label) => !label.startsWith("risk:"));
+  w.github.issue.labels = [...others, `risk:${risk}`];
+  await w.sync();
+  w.inStore((store) => store.keepYes(w.key));
+}
+
 /** A world whose ticket is in review with its PR open, and a reviewer `claude` giving `answers`. */
 export async function openedWorld(answers: unknown[], options: WorldOptions = {}) {
   const claude = scripted("claude", answers);
@@ -648,6 +671,7 @@ export async function openedWorld(answers: unknown[], options: WorldOptions = {}
   const statuses = await w.run();
   const { state } = w.ticket();
   if (state !== "in_review") throw new Error(`not in review: ${state}, ${statuses}`);
+  if (options.risk) await rate(w, options.risk);
   return { w, seen: claude.seen };
 }
 
