@@ -179,7 +179,7 @@ is in the PR and the job that runs it passed", which the page says plainly.
 
 **Repeat mistakes:** (built, `engine/src/alfred/found-twice.ts`) every finding carries a `category`. When one category
 sends back two different tickets, Alfred offers a ready ticket draft for a check, after the user's next request is filed. Strongest fix first:
-code that leaves no way to make it, types, a lint rule or a hook, a test, a reviewer rule in `REVIEW.md`, rules-file line last.
+the code itself (its design and types), a lint rule or a hook, a test, a reviewer rule in `REVIEW.md`, rules-file line last: a ladder, not a strict order.
 
 ### 5. Security (slow-down area)
 - **No write access.** The Claude reviewer has only Read, Glob and Grep, confined to its review

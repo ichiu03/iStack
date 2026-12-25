@@ -29,10 +29,11 @@ describe("the worker's brief", () => {
   it("puts what must stay true in the code before a test, and in words last", () => {
     const told = flat(briefWith()).split("What must stay true ")[1] ?? "";
     const order = [
-      "1. code that leaves no way",
-      "2. types",
-      "3. a lint rule",
-      "4. a test",
+      "a guide and not a strict order",
+      "1. the code itself, whose design",
+      "types",
+      "2. a lint rule",
+      "3. a test",
       "judgement",
     ];
     const at = order.map((one) => told.indexOf(one));
