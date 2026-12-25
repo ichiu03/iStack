@@ -411,7 +411,7 @@ class Room implements CheckPlace {
   }
 
   async open(): Promise<void> {
-    const { before } = this.#input.pr;
+    const { before, ownTool = false } = this.#input.pr;
     if (!before) throw new Error("the fresh agent needs a copy of the version before the PR");
     const plan = join(this.#dir, "plan");
     await mkdir(this.#dir, { mode: 0o700 });
@@ -424,7 +424,7 @@ class Room implements CheckPlace {
     await cp(before, this.before, WITH_LINKS);
     await writeFile(join(plan, "ticket.md"), ticketText(this.#input));
     // What its checks may open a web app with, which they are written for before it is there.
-    if (opensApp(before)) await writeFile(join(plan, "web-app.md"), await readGuide());
+    if (opensApp(before, ownTool)) await writeFile(join(plan, "web-app.md"), await readGuide());
     await makeTemp({ log: this.#log, session: this.#session }, this.before, "");
     // Before a step is paid for.
     this.#noPackages = await this.#install();
@@ -443,7 +443,7 @@ class Room implements CheckPlace {
 
   async bring({ files, checks: planned }: CheckPlan): Promise<string> {
     this.#checks = planned;
-    const { clone } = this.#input.pr;
+    const { clone, ownTool = false } = this.#input.pr;
     if (!clone) throw new Error("the fresh agent needs a copy of the PR");
     await cp(clone, this.#after, WITH_LINKS);
     const checks = join(this.given, "checks");
@@ -453,7 +453,7 @@ class Room implements CheckPlace {
     for (const { name, text } of files) await writeFile(join(checks, name), text, { mode: 0o400 });
     await writeFile(join(this.given, ALONE), ALONE_CODE, { mode: 0o400 });
     await placeTool(this.given);
-    const opens = [this.before, this.#after].some(opensApp);
+    const opens = [this.before, this.#after].some((dir) => opensApp(dir, ownTool));
     if (process.platform === "darwin" && opens) await this.#openDesk();
     const said = this.#noPackages ?? (await this.#share());
     // Before that puts an empty folder where a version has none.

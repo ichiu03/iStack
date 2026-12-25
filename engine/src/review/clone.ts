@@ -15,6 +15,7 @@ import {
   git as runGit,
   unsafePackages,
 } from "../conductor/isolation.ts";
+import { hasOwnTool } from "../conductor/prove-tool.ts";
 import { type ChangedFile, changedFiles } from "./diff.ts";
 
 const SAFE = [
@@ -43,6 +44,8 @@ export interface PrCopy {
   /** With `both`: why the packages `before` names mustn't be installed outside a sandbox, or null. */
   unsafePackages?: string | null;
   rules: { review: string | null; agents: string | null };
+  /** Whether the default branch has a tool of its own that opens the repo's app (hasOwnTool). */
+  ownTool: boolean;
 }
 
 export interface CopyRequest {
@@ -177,10 +180,11 @@ export async function copyPr(request: CopyRequest): Promise<PrCopy> {
   const change = await writeChange(git, dir, mergeBase, head);
   const rules = (await git(["rev-parse", "--verify", "refs/istack/rules^{commit}"])).trim();
   const read = await rulesAt(git, rules);
+  const ownTool = await hasOwnTool(git, rules);
   const old: Partial<PrCopy> = both ? await oldVersion(git, dir, mergeBase, rules) : {};
   await keepFiles(head);
   if (old.before) await withoutPlants(old.before, clone);
-  return { clone, ...change, mergeBase, rules: read, ...old };
+  return { clone, ...change, mergeBase, rules: read, ownTool, ...old };
 }
 
 /** Files by path, and what the change would be called. */
@@ -219,8 +223,9 @@ export async function copyMade(
   await git(["read-tree", "--empty"]); // so that every file is written now, as in a real copy
   const change = await writeChange(git, dir, base, head);
   const rules = await rulesAt(git, base);
+  const ownTool = await hasOwnTool(git, base);
   const old = await oldVersion(git, dir, base, base);
   await keepFiles(head);
   await withoutPlants(old.before, clone);
-  return { clone, ...change, mergeBase: base, rules, head, ...old };
+  return { clone, ...change, mergeBase: base, rules, ownTool, head, ...old };
 }

@@ -98,6 +98,16 @@ function readAsk(text: string | null): Ask {
   return { name, at, steps, script, look, root } as Ask;
 }
 
+/** The repo's own tool in the version at `root`, a real path; throws when that has none, or something else there. */
+async function ownTool(root: string): Promise<string> {
+  const file = join(root, PROVE);
+  const real = await realpath(file).catch(() => "");
+  if (real === file && (await lstat(file)).isFile()) return file;
+  throw new Refused(
+    `this version has no ordinary file ${PROVE}, the repo's own tool that opens its app`,
+  );
+}
+
 /** What came of an ask; `late`: it was closed at its time. */
 interface Answer {
   status: number;
@@ -115,7 +125,7 @@ export interface DeskPlaces {
   clone: string;
   /** Other folders with a version of the app, which an ask may name. */
   more?: string[];
-  /** What opens a web app, for a repo that has no prove.ts of its own. */
+  /** What opens a web app. Left out only for a repo with a prove.ts of its own (hasOwnTool), which is run instead. */
   web?: {
     /** The run's folder of playbooks, with the engine's tool in it (prove-tool.ts). */
     playbooks: string;
@@ -143,8 +153,6 @@ export class Desk {
   readonly #roots = new Map<string, string>();
   /** The real paths of what opens a web app, from then too: the lock knows no other. */
   #tools = { playbooks: "", tmp: "" };
-  /** Whether the repo's own prove.ts opens its app: as it was before its agent started, whatever is there since. */
-  #own = false;
   /** Set once something it opened couldn't be ended: what the room is then can't be trusted again. */
   #shut = "";
 
@@ -157,7 +165,6 @@ export class Desk {
   async open(): Promise<void> {
     const { log, clone, more = [], web } = this.#places;
     for (const one of [clone, ...more]) this.#roots.set(await realpath(one), one);
-    this.#own = (await lstat(join(clone, PROVE)).catch(() => null))?.isFile() === true;
     if (web)
       this.#tools = { playbooks: await realpath(web.playbooks), tmp: await realpath(web.tmp) };
     await dropDesk(log); // what a crashed engine left there
@@ -220,7 +227,7 @@ export class Desk {
     const file = join(asksDir(this.#places.log), `${id}.json`);
     const text = await readOutboxFile(file, ASK_BYTES);
     const ask = readAsk(text);
-    if (!this.#own) sameAsk(id, ask, text ?? "");
+    if (this.#places.web) sameAsk(id, ask, text ?? "");
     const roots = [...this.#roots.keys()];
     const root = ask.root ?? (roots.length === 1 ? roots[0] : undefined);
     if (!root || !roots.includes(root)) throw new Refused("it doesn't say for which version");
@@ -256,7 +263,8 @@ export class Desk {
     const steps = join(deskDir(log), "in", `steps${ends}`);
     await dropTree(steps);
     await writeFile(steps, ask.steps, { mode: 0o600, flag: "wx" });
-    const web = this.#own ? null : await this.#web(root);
+    const { web: its } = this.#places;
+    const web = its ? await this.#web(root, its) : null;
     const base = preinstallEnv(runEnv(env, room, root, session), room);
     const vars: NodeJS.ProcessEnv = {
       ...base,
@@ -266,7 +274,7 @@ export class Desk {
       ...web?.vars,
       ...(web && { PATH: `${web.bin}:${base.PATH}` }),
     };
-    const tool = web ? [web.tool, "--dir", root] : [join(root, PROVE)];
+    const tool = web ? [web.tool, "--dir", root] : [await ownTool(root)];
     const how = [...(ask.at ? ["--at", ask.at] : []), steps, ...(ask.look ? [ask.look] : [])];
     // No signal from the app beside it opens a debugger on what says whether it works.
     const command = this.#lock(["node", "--disable-sigusr1", ...tool, ask.name, ...how], {
@@ -281,9 +289,8 @@ export class Desk {
    * What the engine's own tool needs for the web app in `root`: the one port it may have, which its
    * package.json may name, and the browser, or why there is none, which the proof then says.
    */
-  async #web(root: string) {
-    const { web, env } = this.#places;
-    if (!web) throw new Refused("the repo has no tool that opens its app");
+  async #web(root: string, web: NonNullable<DeskPlaces["web"]>) {
+    const { env } = this.#places;
     const { playbooks, tmp } = this.#tools;
     const text = await readOutboxFile(join(root, "package.json"), 1024 * 1024);
     // What is wrong with it the tool says, with the proof.
