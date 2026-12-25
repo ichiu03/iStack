@@ -489,6 +489,12 @@ class CloudRun extends ClaudeRun {
     return "over";
   }
 
+  /** What a job asks comes back as it ends, and nothing gets into one that runs. */
+  override async asking(): Promise<string | null> {
+    return null;
+  }
+  override async answers(): Promise<void> {}
+
   /** Puts what the job handed back where a local agent would have left it. */
   async #take(clone: Clone, result: OpenedResult): Promise<void> {
     const { attempt, deps, log, resumed, resume } = this.context;

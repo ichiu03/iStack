@@ -184,6 +184,16 @@ describe("a question about the product", LONG, () => {
     expect((await questionsOf(w))[0]?.answer).toBe("Yes, everyone");
   });
 
+  it("stays the user's to stop while it waits, and is still there when they say yes again", async () => {
+    const w = await askedWorld(asks(C2));
+    w.stop();
+    expect(w.state()).toBe("awaiting_approval");
+    await w.sayYes();
+    await w.go();
+    expect(outcomes(w)).toEqual(["waiting"]);
+    expect(await questionsOf(w)).toHaveLength(1);
+  });
+
   it("is gone with the ticket, and with a text of it that has changed since", async () => {
     const w = await askedWorld(asks(C2), WHOLE);
     w.hold();

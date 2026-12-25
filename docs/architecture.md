@@ -87,7 +87,8 @@ process calls the engine.
   `ci/broke-main.ts`),
   `undo-rows.ts` (its `main_watches` table), `undo-words.ts` (what the window and the next run are told
   of it), `plan.ts`, `plan-rows.ts` and `brief-plan.ts` (a high-risk ticket's plan: its rules, its table
-  and its brief), `taste.ts` and `taste-rows.ts` (questions of taste), `agent-words.ts` (what an agent
+  and its brief), `taste.ts` and `taste-rows.ts` (questions of taste), `questions.ts`,
+  `question-rows.ts` and `question-brief.ts` (questions about the product), `agent-words.ts` (what an agent
   wrote, as the user may read it), `planted.ts` (`Plants`: the final check tested with a change that is
   wrong on purpose), `planted-rows.ts` (its `planted_checks` table), `pieces.ts` (`Pieces`: the watch that opens, checks and
   lands a ticket's small pull requests, then opens its big one), `piece-rows.ts` (their tables), `piece-take.ts` (what a run
@@ -2055,6 +2056,28 @@ pstack's text steers every agent, so a run works by the newest version, but neve
   words it leaves, as markup can break a key up. Every line with a word in it is there,
   whatever its markup, under the part it was written in. When the parts still leave something out (code, a
   comment, a picture, what is too long), the plan says so and has the whole text to open (`PlanWords.whole`).
+
+## Product questions
+- An agent that builds a ticket may ask the user what the product should do, where the ticket doesn't say and a
+  wrong guess means real rework. It pauses only what waits for the answer. It writes `questions.json` in its
+  outbox: the question, its own pick, 1 to 3 others, why, and the done criteria that wait (`question-brief.ts`).
+  Not one that plans, fixes, looks last or changes a taste (`mayAsk`), and none while autopilot covers the ticket.
+- `takeQuestions` (`questions.ts`) decides by plain rules what counts: whole, no secret, no code or path in it,
+  `waits` naming the ticket's own criteria, not asked before, 3 at most for a ticket (`MOST_QUESTIONS`). One that
+  doesn't is never stored: its agent is told why. No model is asked.
+- Read on the runner's tick (`#hear`) and as the run ends; in the cloud only as it ends. What became of each is
+  written to `answers.md` in the run's read-only playbooks folder, and quoted in the next run's brief.
+- A run that ends by itself with no PR and a question open, or answered since it started, is `waiting`, which is no
+  failed try. The next start is held (`questionWait`, start state `question`) while one is open, no answer is
+  still to be told, and that run had nothing else to do (`rested`). Its small parts are checked and land meanwhile.
+- `POST /conductor/answer` keeps the user's answer as they said it; the first stands, another is a 409. The held
+  start then goes by itself. Who checks the work gets the answers with the ticket's text (`withAnswers`).
+- `settleQuestions` has the agent's own pick stand: when autopilot covers the ticket (as one is asked, at each
+  tick and as a run is claimed), when the whole is handed in, and on "Let it decide". Those join the questions of
+  taste. A question asked of a text of the ticket that has changed since is over.
+- Kept in `questions` (`question-rows.ts`). The next engine reads the same file and keeps none twice.
+- The user sees it under "Needs you", also while the run goes on (`core-question.ts`, `looks/question-part.ts`), in
+  the catch-up (`for: "question"`), and on a call through the skill's `agent-questions.sh`.
 
 ## Questions of taste
 - An agent that meets a question of looks or taste answers it itself, finishes, and hands in `taste.json`:
