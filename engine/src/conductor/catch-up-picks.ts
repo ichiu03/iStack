@@ -2,6 +2,7 @@
 // over what the engine already knows, no model. Each rule names the fact it goes by. Where nothing
 // known speaks for one answer, there is no pick, and it says so. See docs/architecture.md, "Catch-up
 // report".
+
 import type {
   BoardTicket,
   CatchUpPick,
@@ -12,6 +13,7 @@ import type {
   Press,
   TasteView,
 } from "../api.ts";
+import { ciFailed } from "../review/done-check.ts";
 import { AGAIN as CHECK_AGAIN, type leftOpenBy, settlesItself } from "./clashes.ts";
 import type { Cause } from "./last-try.ts";
 import type { Readiness } from "./merges.ts";
@@ -332,7 +334,7 @@ export function waitsBehind(why: string | null): number | null {
 function heldBack(now: Readiness, { merges, first }: Finished): CatchUpPick | null {
   const { page } = now;
   const why = merges ? now.why : now.alone;
-  if (page.ci.state === "failure") return pick(NOT_YET, "CI failed.");
+  if (page.ci.state === "failure") return pick(NOT_YET, sentence(ciFailed(page.ci)));
   if (!page.verdict?.current) {
     return none("Nobody has reviewed it, so nothing iStack knows speaks for merging it.");
   }
@@ -364,8 +366,10 @@ export interface Finished {
 const UNREAD = "GitHub couldn't be read, so iStack can't say whether it still passes.";
 const ASKING = "iStack is checking on GitHub whether it still passes.";
 
-/** A finished PR nothing holds back, and that can be undone: by its risk. */
-function weighed({ risk: { level, raised } }: Readiness, passed: string): CatchUpPick {
+/** A finished PR nothing holds back, and that can be undone: by its risk. One not shown to be safe at that risk
+ * is the user's to weigh while iStack merges nothing: else it is checked again first. */
+function weighed({ risk: { level, raised }, unsafe }: Readiness, passed: string): CatchUpPick {
+  if (unsafe) return none(sentence(unsafe));
   const risky = raised ?? (level === "high" ? HIGH : null);
   const all = risky ? `${passed} ${sentence(risky)}` : passed;
   if (level === "low" || level === "medium") return pick(MERGE, all);

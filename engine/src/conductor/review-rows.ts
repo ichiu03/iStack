@@ -421,6 +421,7 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
     `UPDATE reviews SET counted = 0, failures = 0, stops = 0 WHERE ${ticket}`,
   );
   const forgetEarlier = db.prepare(`UPDATE earlier_rounds SET counted = 0 WHERE ${ticket}`);
+  const forgetRisks = db.prepare(`DELETE FROM risk_checks WHERE ${ticket}`);
   const keepRound = db.prepare(
     `INSERT OR REPLACE INTO earlier_rounds (repo, number, head, attempt, result, started_at, ended_at, place)
       SELECT repo, number, head, attempt, result, started_at, ended_at, rowid FROM reviews
@@ -526,6 +527,7 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
     forgetReviews(repo, number) {
       forget.run({ repo, number });
       forgetEarlier.run({ repo, number });
+      forgetRisks.run({ repo, number });
     },
     reviewPause: (repo) => why(pause.get({ repo })),
     reviewsPausedAt: (repo) =>
