@@ -89,7 +89,7 @@ export function enginesOf(
   dir: string,
   env: NodeJS.ProcessEnv,
   github: PieceGithub,
-  how: { reviewer: Reviewer; now: () => Date; minuteMs?: number },
+  how: { reviewer: Reviewer; now: () => Date; minuteMs?: number; partsMs?: number | undefined },
 ) {
   const file = (name: string) => join(dir, name);
   const runner = new Runner({
@@ -108,6 +108,7 @@ export function enginesOf(
       graceMs: 300,
       fetchMs: 10_000,
       scanRetryMs: 1,
+      ...(how.partsMs && { partsMs: how.partsMs }),
     },
     now: how.now,
   });
@@ -126,6 +127,8 @@ export interface PieceOptions {
   others?: string[];
   /** How long a minute of a run's quiet takes. */
   minuteMs?: number;
+  /** How often a run that works has its hand-ins looked at; without it, about as rarely as for real. */
+  partsMs?: number;
   /** The registry's text changed. */
   registry?: (text: string) => string;
   /** The ticket's text. */
@@ -167,8 +170,8 @@ exit $code
   const clock = { now: new Date(2026, 11, 21, 12) };
   const seen: ReviewInput[] = [];
   const answers = options.answers ?? {};
-  const { minuteMs = 60_000 } = options;
-  const how = { reviewer: byTitle(answers, seen), now: () => clock.now, minuteMs };
+  const { minuteMs = 60_000, partsMs } = options;
+  const how = { reviewer: byTitle(answers, seen), now: () => clock.now, minuteMs, partsMs };
   const newEngine = () => enginesOf(w.dir, w.env, github, how);
   const engine = newEngine();
   const store = storeAt(file("conductor.db"));
@@ -277,12 +280,14 @@ exit $code
         .filter(Boolean),
     /**
      * Has an engine in another process look on until all is over, killed right after it did what `pattern`
-     * describes (a git or gh call, or "review"); answers whether it was. Without one, it goes to the end.
+     * describes (a git or gh call, or "review"); answers whether it was. Without one, it goes to the end. With
+     * `works` it starts the ticket's run first, and is its engine.
      */
-    async other(pattern = ""): Promise<boolean> {
+    async other(pattern = "", works = false): Promise<boolean> {
       writeFileSync(file("kill-after"), pattern);
       const cli = join(import.meta.dirname, "piece-engine-cli.ts");
       const args = [cli, w.dir, w.origin, w.prsFile, clock.now.toISOString()];
+      if (works) args.push("works");
       const child = spawn(process.execPath, args, {
         env: w.env,
         stdio: ["ignore", "ignore", "inherit"],

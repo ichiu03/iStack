@@ -15,7 +15,7 @@ import { othersPlaces } from "../kept-places.ts";
 import { type AttemptRow, appendRow, rowRepo, SCHEMA_VERSION } from "../ledger/ledger.ts";
 import type { PriceTable } from "../ledger/prices.ts";
 import { pstackHome, pstackInUse } from "../pstack/in-use.ts";
-import { type RunLimits, readRepo } from "../registry.ts";
+import { type RunLimits, readRepo, readRunLimits } from "../registry.ts";
 import { reposOf } from "../repos.ts";
 import { roughHome } from "../rough/kept.ts";
 import { forRun, namedIn } from "../rough/on-ticket.ts";
@@ -52,9 +52,11 @@ import {
   wentQuiet,
 } from "./pause.ts";
 import { takeBranch } from "./piece-github.ts";
+import type { NotTaken } from "./piece-going.ts";
+import { goingNews, shutFor, toTell } from "./piece-news.ts";
 import { afterPieces, noteRetaken } from "./piece-next.ts";
 import { savedOnLanded } from "./piece-take.ts";
-import { handedParts, piecesNews, piecesOn } from "./piece-words.ts";
+import { handedParts, isNo, piecesNews, piecesOn } from "./piece-words.ts";
 import { afterPlan, builtPlan, PLANNED } from "./plan.ts";
 import { questionsNews } from "./question-brief.ts";
 import type { Refused } from "./question-rows.ts";
@@ -78,6 +80,7 @@ import {
   type BuiltPlan,
   type CloudPlaces,
   type Fix,
+  type Handed,
   type Left,
   NoCloud,
   NothingRan,
@@ -143,6 +146,8 @@ export interface RunnerDeps {
     scanRetryMs?: number;
     /** How often what a run has committed is saved while it works. */
     saveMs?: number;
+    /** How often what it hands in while it works is taken in, and what became of that told to it. */
+    partsMs?: number;
     cloud?: CloudPlaces["timing"];
   };
 }
@@ -150,6 +155,7 @@ export interface RunnerDeps {
 const TIMING = {
   ...{ minuteMs: 60_000, tickMs: 1_000, graceMs: 10_000, fetchMs: 120_000, scanRetryMs: 1_000 },
   saveMs: 5 * 60_000,
+  partsMs: 5_000,
 };
 /** How often a word that only a run's transcripts have is put on its log's time. */
 const TOLD_MS = 60_000;
@@ -209,6 +215,8 @@ interface Live {
   tastes: Asked[];
   /** What of its file of questions was last read, and what it was last told of them, while it works. */
   heard?: { file: string | null; told: string; going?: Promise<void> | undefined };
+  /** What it was last told of the parts it handed in while it works, and the look at them that is going. */
+  parts?: { told: string; refused?: readonly NotTaken[]; going?: Promise<void> | undefined };
   /** It ended waiting for its small pull requests, or for the user's answer. */
   waits?: boolean;
   /** Its ticket waits for the user, and whether the rest is under way (endsAsking). */
@@ -750,6 +758,10 @@ export class Runner {
       count();
     }, this.#timing.tickMs);
     const asker = setInterval(() => void this.#hear(live), this.#timing.tickMs);
+    const parts = setInterval(
+      () => void this.#goingParts(live),
+      this.#timing.partsMs ?? TIMING.partsMs,
+    );
     const saver = setInterval(() => {
       if (!live.saving) void this.#saveGoing(live);
     }, this.#timing.saveMs ?? TIMING.saveMs);
@@ -764,6 +776,7 @@ export class Runner {
       .finally(() => {
         clearInterval(ticker);
         clearInterval(asker);
+        clearInterval(parts);
         clearInterval(saver);
         count();
       });
@@ -842,6 +855,70 @@ export class Runner {
       this.#write(live, `a question it asked wasn't taken: ${why}`);
     live.notAsked = got.refused;
     return got;
+  }
+
+  /** Takes in the parts a run hands in while it works, and tells it what became of them. One look at a time. */
+  #goingParts(live: Live): Promise<void> {
+    live.parts ??= { told: "" };
+    const { parts, work } = live;
+    const { goingPieces, pieceNews } = work ?? {};
+    if (parts.going || !takesParts(live) || !goingPieces || !pieceNews) return Promise.resolve();
+    const look = async () => {
+      await this.#tellParts(live); // first: what it writes after that knows of it
+      const had = this.#withStore((store) => store.pieceFiles(live.attempt));
+      const got = await goingPieces.call(work, had);
+      if (!got) return;
+      const { pieces, base, refused } = got;
+      if (pieces.length) await this.#noteParts(live, { base, pieces, whole: null });
+      await this.#tellParts(live, refused);
+    };
+    parts.going = look()
+      .catch((error) => this.#write(live, `couldn't look at its small parts: ${message(error)}`))
+      .finally(() => {
+        parts.going = undefined;
+      });
+    return parts.going;
+  }
+
+  /** Notes what a run hands in, on top of what it did, unless the user stopped it. */
+  async #noteParts(
+    live: Live,
+    { base, pieces, whole, problem }: Handed,
+    wrote: number | null = null,
+  ): Promise<void> {
+    const { attempt } = live;
+    const shut = (await this.#shutFor(live)) !== null;
+    const from = { branch: attempt.branch, base, wrote, shut };
+    if (live.stopped?.outcome === "stopped") return;
+    const at = this.now().toISOString();
+    this.#withStore((store) =>
+      store.transaction(() => store.takePieces(attempt, from, pieces, whole, at, problem)),
+    );
+    if (problem) this.#write(live, `couldn't take the whole: ${problem}`);
+    this.#write(live, `handed in ${pieces.length} small part(s)${whole ? " and the whole" : ""}`);
+  }
+
+  /** shutFor, by the most failed tries there may be. */
+  async #shutFor({ attempt }: Live): Promise<ReturnType<typeof shutFor>> {
+    const { max_failed_attempts } = await readRunLimits(this.deps.registryFile);
+    return this.#withStore((store) => shutFor(store, attempt, max_failed_attempts));
+  }
+
+  /** Tells a run what became of the parts it handed in, once that is something new. */
+  async #tellParts(live: Live, refused?: readonly NotTaken[]): Promise<void> {
+    const { attempt, work, parts } = live;
+    if (!parts) return;
+    parts.refused = refused ?? parts.refused ?? [];
+    const pieces = this.#withStore((store) => store.piecesOf(attempt));
+    const shut = pieces.some(isNo) ? await this.#shutFor(live) : null;
+    const news = goingNews(pieces, parts.refused, shut);
+    if (news === parts.told || !news) return;
+    const at = (await work?.pieceNews?.(news)) ?? null;
+    if (at === null) return;
+    parts.told = news;
+    this.#withStore((store) =>
+      store.transaction(() => store.tellPieces(attempt, toTell(pieces), at)),
+    );
   }
 
   readonly #closeLog = (live: Live) =>
@@ -1025,6 +1102,7 @@ export class Runner {
     live.ending = true;
     await live.saving;
     await live.heard?.going;
+    await live.parts?.going;
     await work?.settle();
     const outcome = exit.unstarted || !work ? { denied: [] } : work.outcome();
     await this.#said(live);
@@ -1431,24 +1509,22 @@ export class Runner {
 
   /**
    * Takes what a run hands in for its ticket's own branch (WorkerRun.pieces); answers whether it did. Noted
-   * at once, so an engine that stops before the run's end is recorded loses none: what is noted stands. Not
-   * of a run the user stopped, or one whose ticket has a problem.
+   * at once, so an engine that stops before the run's end is recorded loses none: what is noted stands, and what it
+   * handed in while it worked is gone on from. Not of a run the user stopped, or one whose ticket has a problem.
    */
   async #handsIn(live: Live, well: boolean): Promise<boolean> {
     const { attempt, work } = live;
     if (live.stopped?.outcome === "stopped" || live.problem !== undefined) return false;
-    live.handed = this.#withStore((store) => hasHandedIn(store, attempt));
-    if (live.handed) return true;
-    const got = (await work?.pieces?.(well, live.unshown)) ?? null;
-    if (!got) return false;
-    const { base, pieces, whole, problem } = got;
-    const from = { branch: attempt.branch, base };
-    const at = this.now().toISOString();
-    this.#withStore((s) =>
-      s.transaction(() => s.takePieces(attempt, from, pieces, whole, at, problem)),
-    );
-    if (problem) this.#write(live, `couldn't take the whole: ${problem}`);
-    this.#write(live, `handed in ${pieces.length} small part(s)${whole ? " and the whole" : ""}`);
+    const [had, all] = this.#withStore((store) => [
+      store.pieceFiles(attempt),
+      store.ticketBranch(attempt)?.attempt === attempt.attempt,
+    ]);
+    live.handed = all || had.size > 0;
+    if (all) return true;
+    const got = (await work?.pieces?.(well, live.unshown, had)) ?? null;
+    if (!got) return live.handed;
+    const isMore = got.pieces.length > 0 || got.whole !== null || got.problem !== undefined;
+    if (isMore) await this.#noteParts(live, got, (await work?.wrote?.()) ?? null);
     live.handed = true;
     return true;
   }
@@ -1829,9 +1905,9 @@ function ownBranch(store: TicketStore, attempt: Attempt): Live["own"] {
   return { ...branch, some, small, news: piecesNews(store, attempt, attempt.attempt) };
 }
 
-/** Whether what a run handed in for its ticket's own branch is noted already. */
-const hasHandedIn = (store: TicketStore, attempt: Attempt) =>
-  store.piecesOf(attempt).length > 0 || store.ticketBranch(attempt)?.attempt === attempt.attempt;
+/** Whether what a run hands in may be taken now, while it works. */
+const takesParts = ({ ending, handingIn, stopped, halted, worked }: Live): boolean =>
+  worked && !ending && !handingIn && !stopped && !halted;
 
 /** What a fix run that starts changes its PR for. */
 function changeFor(store: TicketStore, attempt: Attempt): Fix | undefined {
