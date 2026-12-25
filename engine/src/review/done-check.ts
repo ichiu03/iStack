@@ -61,10 +61,18 @@ function links(repo: string, head: string) {
 }
 type Links = ReturnType<typeof links>;
 
-function ciGate({ run, head }: PrFacts, link: Links): Gate {
+/** CI's one job that needs all the others, which GitHub takes for passed also when it was skipped. */
+const REQUIRED_JOB = "check";
+
+function ciGate({ run, jobs, head }: PrFacts, link: Links): Gate {
   if (!run) return { state: "missing", summary: `CI hasn't run on ${short(head)}`, link: null };
   const result = run.conclusion ?? run.status;
   const summary = `run ${run.id} ${run.status === "completed" ? "concluded" : "is"} ${plain(result, 30)}`;
+  const skipped = jobs.some((job) => job.name === REQUIRED_JOB && job.conclusion === "skipped");
+  if (skipped && result === "success") {
+    const why = `${summary}, but its job \`${REQUIRED_JOB}\` was skipped, so it checked nothing`;
+    return { state: "failure", summary: why, link: link.run(run.id) };
+  }
   const state =
     run.status !== "completed" ? "pending" : result === "success" ? "success" : "failure";
   return { state, summary, link: link.run(run.id) };

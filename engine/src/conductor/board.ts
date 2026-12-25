@@ -29,6 +29,7 @@ import { agentChoices, isSentBack, prOf, waitingOn } from "./approval.ts";
 import { ticketDecisions } from "./decision-log.ts";
 import { checkersView } from "./group.ts";
 import { againView, lastLookView, lastTry, notStarted, reasonWords } from "./last-try.ts";
+import { whyMerged } from "./merged-words.ts";
 import type { AgentWork } from "./name-rows.ts";
 import { shownTests } from "./named-tests.ts";
 import { planView } from "./plan.ts";
@@ -134,6 +135,13 @@ function mergeWait(store: TicketStore, ticket: TicketKey): string | null {
   return row?.state === "waiting" && row.head === now ? row.why : null;
 }
 
+/** Why iStack merged the ticket's PR by itself, if it did. */
+function mergedView(store: TicketStore, ticket: RoutedTicket): { why_merged?: string } {
+  const pr = ticket.state === "merged" ? prOf(store, ticket) : null;
+  const row = pr === null ? undefined : store.merge(ticket.repo, pr);
+  return row?.state === "merged" ? whyMerged(row.proof) : {};
+}
+
 /** The run of a ticket on the board, as the store has it: see lastRun. */
 function boardRun(
   store: TicketStore,
@@ -234,6 +242,7 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
     start: startView(store, ticket, now),
     run,
     pr: prOf(store, ticket),
+    ...mergedView(store, ticket),
     ...lastTry(store, ticket),
     ...againView(store, ticket, most),
     ...againWhy(store, ticket, named),

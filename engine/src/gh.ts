@@ -67,8 +67,18 @@ export function labelValue(labels: { name: string }[], prefix: string): string |
   return labels.find((l) => l.name.startsWith(`${prefix}:`))?.name.slice(prefix.length + 1) ?? null;
 }
 
+/** Least first; a word iStack doesn't know waits for the user as high does, so it counts above medium. */
+const RISKS = ["low", "medium", null, "high"];
+const rankOf = (risk: string) => RISKS.indexOf(RISKS.includes(risk) ? risk : null);
+
+/** A ticket's risk: the highest of its `risk:` labels, whatever order GitHub lists them in. */
+function riskLabel(labels: { name: string }[]): string | null {
+  const all = labels.flatMap((one) => labelValue([one], "risk") ?? []);
+  return all.sort((a, b) => rankOf(b) - rankOf(a))[0] ?? null;
+}
+
 /** A ticket's `type:`, `risk:` and `size:` labels, each null when missing. */
 export function ticketLabels(labels: { name: string }[]): TicketLabels {
   const value = (prefix: string) => labelValue(labels, prefix);
-  return { type: value("type"), risk: value("risk"), size: value("size") };
+  return { type: value("type"), risk: riskLabel(labels), size: value("size") };
 }

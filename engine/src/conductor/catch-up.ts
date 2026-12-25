@@ -72,6 +72,7 @@ import {
 import { firstSentences, lastWords } from "./last-words.ts";
 import { type LiveReads, liveReads } from "./live-reads.ts";
 import type { MergeRow } from "./merge-rows.ts";
+import { whyMerged } from "./merged-words.ts";
 import {
   autoMergeSetting,
   GOING_IN,
@@ -233,7 +234,7 @@ function shipped({ store, board, tickets, since, until }: Reading) {
     const entry = { ...about(store, ticket), at };
     if (broke(store, board.repo, entry.pr)) continue;
     const proof = proofOf(store, board.repo, entry.pr, at);
-    if (proof) merged.push({ ...entry, risk: ticket.risk, ...proof });
+    if (proof) merged.push({ ...entry, risk: ticket.risk, ...proof, ...whyMerged(proof) });
     else byUser.push(entry);
   }
   return { merged, shipped: byUser };

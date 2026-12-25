@@ -325,6 +325,7 @@ function proofOf(store: TicketStore, candidate: Candidate, now: Readiness): Merg
   const { page, risk } = now;
   const result = store.latestReview(repo, number)?.result;
   return {
+    risk: risk.level,
     done: page.criteria.map(({ id, text, status, why, proof }) => ({
       ...{ id, text, status, why, proof },
     })),

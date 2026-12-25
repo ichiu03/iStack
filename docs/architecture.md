@@ -62,6 +62,7 @@ process calls the engine.
   ticket waits for: read and judged), `wait-rows.ts` (the `awaited` table), `watch.ts` (the watches'
   loop), `board.ts` (the one-page window's data), `merges.ts` (`Merges`: the watch that merges by
   itself, and `readiness`, whether a PR may be), `merge-rows.ts` (its `merges` and `merge_facts` tables),
+  `merged-words.ts` (what the ticket and the report say of one it merged),
   `risk.ts` (a finished change's risk by its files, and whether it can be undone), `one-way-rows.ts`
   (its `one_ways` table), `named-tests.ts` (the existing tests a ticket says change, which the
   user's yes covers: read, and told to the worker), `wanted-proof.ts` (the proof the user wants to see, told to the worker),
@@ -2314,7 +2315,8 @@ pstack's text steers every agent, so a run works by the newest version, but neve
   draft, from the branch the ticket's run opened it on, into the default branch, its head is the one
   the review shipped and the done check read, the guard passed (not merely for want of
   `tests-approved`), the done check passed, and GitHub says `MERGEABLE` with `CLEAN` or `HAS_HOOKS`.
-  `UNSTABLE` (a check that isn't required fails or still runs) waits too. A criterion
+  `UNSTABLE` (a check that isn't required fails or still runs) waits too. So does a run of CI that succeeded
+  with its job `check` skipped, which GitHub takes for passed (`ciGate`, `done-check.ts`). A criterion
   without proof fails the done check, so it holds the merge. The done check's flags, such as rows
   matched by order, don't; the report shows them.
 - A review counts only for the branch it judged the PR against (`reviews.base`, migration 8): moved to
@@ -2334,9 +2336,13 @@ pstack's text steers every agent, so a run works by the newest version, but neve
   nothing. Okayed or not, the label stays the user's to add: iStack never does. The done check's notes
   say the same, so the ticket in the window does while merging by itself is off. A PR of 3000 files or more, GitHub's limit
   for that list, waits.
-- A change that is high risk, or whose ticket has no `risk:` label it knows, waits for the user
-  (`docs/vision.md`), and so does one whose issue was closed or lost `status:triage`, by the store or
-  by GitHub now.
+- By risk (`risky`, `pr-waits.ts`): a low or medium change merges on the fresh agent's PASS and on PASS+NOTES,
+  as both are a review that shipped it. A high one waits for the user whatever the review said, a
+  whole group's pass included (`docs/vision.md`), and so does one whose ticket has no `risk:` label it knows. Their yes
+  is merging it on GitHub: the window has no button for it, and `tests-approved` isn't it. The review watch
+  then moves the ticket, and the report has it as theirs. Of several `risk:` labels the highest counts
+  (`ticketLabels`, `gh.ts`), and a word it doesn't know counts above medium.
+- A change whose issue was closed or lost `status:triage`, by the store or by GitHub now, waits too.
 - Its risk (`changeRisk`, `conductor/risk.ts`) is the higher of the ticket's label and what
   `.istack/risk.yaml`'s `paths:` make of the files GitHub lists for the PR, a rename by both its names.
   The files only raise it, and `why` names the one that did. It is high when the rules can't be read
@@ -2365,6 +2371,10 @@ pstack's text steers every agent, so a run works by the newest version, but neve
   was closed (`earlierThan`, `isOver`). Any other is nobody's work, so a PR that shares a file with it waits
   for the user to close or merge that one (`leftBefore`, `Clash.left`). With none in its way, it is checked
   against the newest code, as below.
+- Once merged, the ticket's page and the report say that iStack did it, how risky the change was, and why that
+  was enough (`why_merged`, by `whyMerged` in `merged-words.ts`). The risk is the one it merged at, by its files
+  too, kept with what the merge went by (`MergeProof.risk`), never the label as it is now. A merge from
+  before that was kept has only its label's risk in the report, and no such words. One the user merged has none.
 - The ticket in the window says why it wasn't merged (`BoardRun.merge_wait`, from the `merges` row for
   the reviewed head) while merging by itself is on; the report says what was raised with it off too.
   A clash is nothing for the user to do only while it is on and not held; else the report asks for the
