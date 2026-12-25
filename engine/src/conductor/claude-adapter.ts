@@ -21,6 +21,7 @@ import {
 import { costUsd } from "../ledger/prices.ts";
 import { CLASH } from "../review/result.ts";
 import { type LockPlaces, locked } from "../try/lock.ts";
+import { branchChange, NotTrivial } from "./branch-files.ts";
 import { type BriefInput, buildBrief, clashOf } from "./brief.ts";
 import { lookBrief, type News, newPlace, resumedBrief } from "./brief-again.ts";
 import { planBrief } from "./brief-plan.ts";
@@ -62,6 +63,7 @@ import {
   defaultRules,
   defaultTip,
   discard,
+  GithubFiles,
   git,
   hardened,
   harvest,
@@ -86,7 +88,7 @@ import { isOutside } from "./outside.ts";
 import { mistakesSection, readMistakes } from "./past-mistakes.ts";
 import { piecesRule } from "./piece-brief.ts";
 import type { Whole } from "./piece-rows.ts";
-import { checkPieces, keepHanded, readPieces } from "./piece-take.ts";
+import { type Asked, checkPieces, keepHanded, readPieces } from "./piece-take.ts";
 import {
   PSTACK,
   placePlaybooks,
@@ -738,6 +740,7 @@ export class ClaudeRun implements WorkerRun {
     };
     await this.#noteStart({ bug: proof.bug && !this.onlyLooks });
     const skill = await skillOf(clone, tools);
+    const { trivial } = this.context;
     const input: BriefInput = {
       ...{ attempt: { ...attempt, log: seen.log }, title, body, hardMultiplier: hard, ...found },
       ...{ okayed, left, undone },
@@ -748,7 +751,7 @@ export class ClaudeRun implements WorkerRun {
         this.context.corrected?.(),
       ),
       pstack: this.onlyLooks ? pstackReading(playbooks) : pstackSection({ dir: playbooks, type }),
-      steps: `${pstackSteps({ dir: playbooks, log: seen.log, base: scopeOf(clone) })}\n${proofSection(proof)}`,
+      steps: `${pstackSteps({ dir: playbooks, log: seen.log, base: scopeOf(clone), trivial })}\n${proofSection(proof)}`,
       ...(skill && { skill: skillRule(seen.log, skill) }),
       ...(!fix && { pieces: `${this.context.own?.news ?? ""}${piecesRule(seen.log)}` }),
       questions: `${this.context.asks ? `${askProduct(seen.log)}\n` : ""}${this.context.asked ?? ""}`,
@@ -824,7 +827,7 @@ export class ClaudeRun implements WorkerRun {
     const mine = then.pushed ?? then.base ?? "";
     return {
       ...{ resume, dir: seen.dir, playbooks, otherPstack: (await this.#pickPstack()).isOther },
-      steps: `${stepsAgain({ dir: playbooks, log: seen.log, base: scopeOf(clone) })}\n${proofAgain(proof)}`,
+      steps: `${stepsAgain({ ...{ dir: playbooks, log: seen.log, base: scopeOf(clone) }, trivial: this.context.trivial })}\n${proofAgain(proof)}`,
       changed: await changedSince(clone, then.main ?? "", env),
       ...(attempt.fix_pr && { onPr: await changedSince(clone, mine, env, clone.base) }),
       rewritten: then.ticket !== ticket,
@@ -1181,8 +1184,9 @@ export class ClaudeRun implements WorkerRun {
     const disputed = await read(files.disputed, "It disputes what the check found, in words");
     const taste = await readHanded(log, files.taste, PR_LIMITS.body).catch(() => null);
     const questions = await readHanded(log, questionsFile(log), PR_LIMITS.body).catch(() => null);
+    const trivial = await read(files.trivial, "It gave a reason");
     const drafts = await read(files.drafts, "It listed problems");
-    return { problem, disputed, drafts, taste, questions };
+    return { problem, disputed, trivial, drafts, taste, questions };
   }
 
   async asking(): Promise<string | null> {
@@ -1308,25 +1312,50 @@ export class ClaudeRun implements WorkerRun {
     if (this.onlyLooks || attempt.fix_pr || !clone) return null;
     const asked = await readPieces(attempt.log, clone.dir);
     if (!asked.length && !(well && own)) return null;
-    const env = toolEnv(deps.env);
-    const taken = serial(clone.mirror, async () => {
-      const made = await harvest(clone, attempt, env, deps.fetchMs);
-      const pieces = await checkPieces(clone, made, asked, env);
-      const good = well && !pieces.some(({ problem }) => problem !== undefined);
-      const { whole, problem } = good
-        ? await this.#wholeOf(clone, made, pieces.length > 0, note)
-        : { whole: null };
-      const tip = whole?.tip ?? pieces.findLast((one) => one.tip !== null)?.tip;
-      if (tip) await keepHanded(clone, attempt, tip, env);
-      const handed = { base: clone.base, pieces, whole, ...(problem && { problem }) };
-      return pieces.length || whole ? handed : null;
-    });
+    const taken = serial(clone.mirror, () => this.#handed(clone, asked, well, note));
     // A full disk, say, is no fault of the work: the ticket goes on from what is saved of it.
     return taken.catch((error) => {
       const { message: why } = error as Error;
+      if (error instanceof NotTrivial) throw error;
       const its = error instanceof Refused || /couldn't find remote ref/.test(why); // it renamed its branch
       throw its ? error : new Outside(why);
     });
+  }
+
+  /** Checks what it hands in and keeps it, for `pieces`; null for nothing. */
+  async #handed(clone: Clone, asked: Asked[], well: boolean, note?: string) {
+    const { attempt, deps } = this.context;
+    const env = toolEnv(deps.env);
+    const made = await harvest(clone, attempt, env, deps.fetchMs);
+    const pieces = await checkPieces(clone, made, asked, env);
+    const bad = pieces.find((one) => one.problem !== undefined)?.problem;
+    const { whole, problem = bad } =
+      well && !bad ? await this.#wholeOf(clone, made, pieces.length > 0, note) : { whole: null };
+    const tip = whole?.tip ?? pieces.findLast((one) => one.tip !== null)?.tip;
+    if (tip && (await this.#isTrivial(clone, tip))) return this.#straight(clone, whole, problem);
+    if (tip) await keepHanded(clone, attempt, tip, env);
+    const handed = { base: clone.base, pieces, whole, ...(!bad && problem && { problem }) };
+    return pieces.length || whole ? handed : null;
+  }
+
+  /**
+   * A change taken as trivial goes straight through, with no small pull request: as the whole of its ticket's
+   * branch, or, before there is one, as any other run's (`pr`).
+   */
+  async #straight(clone: Clone, whole: Whole | null, problem?: string): Promise<Handed | null> {
+    const { attempt, deps, own } = this.context;
+    if (!own) return null;
+    if (problem) throw new Refused(problem);
+    if (!whole) return null;
+    await keepHanded(clone, attempt, whole.tip, toolEnv(deps.env));
+    return { base: clone.base, pieces: [], whole };
+  }
+
+  /** Whether the run says that all up to `tip` is trivial, and iStack takes it as that (`weigh`). */
+  async #isTrivial(clone: Clone, tip: string): Promise<boolean> {
+    const { deps, weigh } = this.context;
+    if (tip === clone.base || !weigh) return false;
+    return weigh(() => branchChange(clone, tip, toolEnv(deps.env)));
   }
 
   /** The whole, or why it can't be taken: that loses none of the pieces below it. Without any, it throws. */
@@ -1388,7 +1417,7 @@ export class ClaudeRun implements WorkerRun {
    * into the mirror (harvest); everything after reads the mirror, so nothing the worker still
    * changes counts. Then its outbox, read untrusted; the snapshot checked (checkIncoming: commits,
    * ancestry, size, secrets; checkSettled, by the body its PR has `before`); its edit of the skill that proves a change, put on top (skill-edit.ts);
-   * `ready`, for a last check; and the push from the mirror. Answers the title it wrote and the file
+   * `weigh`, for one that says its change is trivial; `ready`, for a last check; and the push from the mirror. Answers the title it wrote and the file
    * holding the PR body to send (#toSend, with `note`), and the commit its PR stays at when it handed in
    * proof alone; null when it asked for nothing.
    */
@@ -1406,10 +1435,17 @@ export class ClaudeRun implements WorkerRun {
       log(`snapshot: ${made}`);
       const words = await this.#words();
       if (words === null) return null;
-      const skill = await this.#toPush(clone, made, { body: words.body, before });
+      const { weigh } = this.context;
+      const skill = await this.#toPush(clone, made, { body: words.body, before }).catch(
+        async (error) => {
+          if (error instanceof GithubFiles) await weigh?.(() => Promise.reject(error));
+          throw error;
+        },
+      );
       const { tip } = skill;
-      await ready(clone);
       const same = tip === clone.base;
+      if (!same) await weigh?.(() => branchChange(clone, tip, env));
+      await ready(clone);
       if (!same) {
         await this.#noteStart({ pushed: tip });
         this.context.pushing?.(tip);

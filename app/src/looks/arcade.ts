@@ -25,7 +25,7 @@ import { decisionLine } from "./decision-parts.ts";
 import { adviceLine, groupBox, groupHeading, noteLine, parts } from "./group-parts.ts";
 import { toDrafts } from "./problem-parts.ts";
 import { repoName } from "./repo-name.ts";
-import { askedParts, PART, readingOrder } from "./review-parts.ts";
+import { askedParts, noPstackPart, PART, readingOrder } from "./review-parts.ts";
 import { toRough } from "./rough-parts.ts";
 import { checksBody, doneResults, seeBody } from "./see-parts.ts";
 
@@ -351,6 +351,7 @@ const text = (ticket: TicketView, act: Act): Child[] => [
   ticket.see && section(PART.see, "arc-see", seeBody(ticket.see)),
   ticket.text && h("p", { class: "arc-text", "data-testid": IDS.text }, ticket.text),
   ...sections(ticket),
+  noPstackPart(ticket, (title, body) => section(title, "arc-tests", body)),
   checkersPart(ticket, (title, body) => section(title, "arc-tests", body)),
   ...askedParts(ticket, (title, body) => section(title, "arc-tests", body)),
   decisionLine(ticket, act, "arc-button arc-small"),

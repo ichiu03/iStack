@@ -20,6 +20,7 @@ import { readCloud, readCloudKey } from "../settings.ts";
 import { proofsFolder } from "../try/kept-pictures.ts";
 import { afterLastLook, nextTry } from "./again.ts";
 import { agentLine, readPlan } from "./agent-words.ts";
+import { type BranchChange, NotTrivial } from "./branch-files.ts";
 import { isOver } from "./clashes.ts";
 import { CLONE_GONE, claudeCode, command, saving, startedAt } from "./claude-adapter.ts";
 import { cloudBeside, forgetOthers } from "./cloud-kept.ts";
@@ -41,7 +42,7 @@ import {
   savedRef,
   savedRuns,
 } from "./isolation.ts";
-import { plainWhy, triesOf } from "./last-try.ts";
+import { CALLED_TRIVIAL, plainWhy, triesOf } from "./last-try.ts";
 import { commitsLeft, filesLeft } from "./left-out.ts";
 import { isOutside } from "./outside.ts";
 import { takeBranch } from "./piece-github.ts";
@@ -63,6 +64,7 @@ import { secretInPr } from "./secrets.ts";
 import { keyOf, openStore, type TicketStore } from "./store.ts";
 import { afterTaste, keepLeft, leftOf, picksOf, queuedTastes, readTastes } from "./taste.ts";
 import type { Asked } from "./taste-rows.ts";
+import { answered, trivialWhy, weighTrivial } from "./trivial.ts";
 import { undoneFor } from "./undo-words.ts";
 import {
   type BuiltPlan,
@@ -201,7 +203,7 @@ interface Live {
   /** It handed in work for that branch, which is noted (WorkerRun.pieces). */
   handed?: boolean;
   /** Why a question it asked wasn't one for the user. */
-  refused?: string | undefined;
+  notAsked?: string | undefined;
   /** The questions of taste already left on what its ticket's PR holds. */
   leftBefore?: Left[];
   /** What it changes its PR for, for a fix run. */
@@ -220,6 +222,12 @@ interface Live {
   found?: string;
   /** It disputes what the check that it answers found; `only` once it handed in nothing else. */
   disputes?: "too" | "only";
+  /** Why it says the whole change is trivial. */
+  trivial?: string;
+  /** iStack took that, so it was made without pstack; false when it isn't heard. */
+  withoutPstack?: boolean;
+  /** Why it has to be done again with pstack (NotTrivial). */
+  refused?: string;
   /** Why a fix run's PR moved on without it (Superseded). */
   superseded?: string;
   started: number;
@@ -432,6 +440,8 @@ export class Runner {
         if (live.disputes) live.disputes = "only";
         return live.disputes === "only";
       },
+      weigh: (read) => this.#weigh(live, read),
+      trivial: this.#withStore((s) => answered(s, attempt)),
       provedOnly: (head) => {
         live.provedAt = head;
       },
@@ -947,12 +957,10 @@ export class Runner {
   async #said(live: Live): Promise<void> {
     if (live.look) return this.#looked(live);
     const { worktree } = live.attempt;
-    const said = (await live.work?.said?.()) ?? {};
-    const { problem = null, drafts = null, taste = null, disputed = null }: Partial<Said> = said;
-    const { questions = null }: Partial<Said> = said;
-    const { refused } = this.#takeQuestions(live, questions);
-    live.refused = refused[0]?.why;
-    live.asks = this.#withStore((s) => mayAsk(s, live.attempt) && asksUser(s, live.attempt));
+    const said: Partial<Said> = (await live.work?.said?.()) ?? {};
+    const { problem = null, drafts = null, taste = null, disputed = null, trivial } = said;
+    live.trivial = trivialWhy(trivial, worktree);
+    this.#asked(live, said);
     if (disputed !== null && this.#withStore((s) => noteDispute(s, live.attempt, disputed))) {
       live.disputes = "too";
       this.#write(live, "it disputes what the check found");
@@ -969,6 +977,13 @@ export class Runner {
       const most = listed.length > MOST_DRAFTS ? `, of which ${MOST_DRAFTS} are kept` : "";
       this.#write(live, `it listed ${problems(listed.length)}${most}`);
     }
+  }
+
+  /** Takes the questions for the user that it left, and notes whether any of its work waits for them. */
+  #asked(live: Live, { questions = null }: Partial<Said>): void {
+    const { refused } = this.#takeQuestions(live, questions);
+    live.notAsked = refused[0]?.why;
+    live.asks = this.#withStore((s) => mayAsk(s, live.attempt) && asksUser(s, live.attempt));
   }
 
   /** Reads the plan of a run that only plans: one that may hold a secret is no plan the user can okay. */
@@ -1281,6 +1296,19 @@ export class Runner {
     return true;
   }
 
+  /** Answers a run that says its change is trivial, before it pushes (weighTrivial). */
+  async #weigh(live: Live, read: () => Promise<BranchChange>): Promise<boolean> {
+    if (live.trivial === undefined) return false;
+    const withStore = <T>(work: (store: TicketStore) => T) => this.#withStore(work);
+    const took = await weighTrivial(withStore, live.attempt, live.trivial, read);
+    live.withoutPstack = took;
+    const said = took
+      ? "iStack takes it as that"
+      : "that isn't heard: one of it was refused before";
+    this.#write(live, `it says its change is trivial: ${said}`);
+    return took;
+  }
+
   /** The PR a taken-over run may have pushed its fix to; null for any other run. */
   #pushedFix({ attempt }: Live): number | null {
     return this.#withStore((store) => store.hasPushed(attempt)) ? (attempt.fix_pr ?? null) : null;
@@ -1327,9 +1355,10 @@ export class Runner {
     const what = fix_pr ? `push to PR #${fix_pr}` : "open its PR";
     const why = moved ? error.message : `couldn't ${what}: ${message(error)}`;
     if (moved) live.superseded = why;
+    else if (error instanceof NotTrivial) live.refused = notTrivial(error.message);
     else live.prError = why;
     live.outside = error instanceof Outside;
-    this.#write(live, why);
+    this.#write(live, live.refused ?? why);
     return moved ? (fix_pr ?? null) : null;
   }
 
@@ -1655,6 +1684,10 @@ function savedFor(store: TicketStore, { repo, number }: TicketKey): SavedWork | 
   return { attempt, why, ...more };
 }
 
+/** Why a run whose change isn't trivial goes on, for the user (last-try.ts, `ended`). */
+const notTrivial = (refused: string) =>
+  `${CALLED_TRIVIAL} ${refused}, so it has to be done with pstack whole`;
+
 /** The outcome of a run that didn't end well, by what caused that (WorkerOutcome). */
 const CAUSED = { own: "failed", outside: "outside", budget: "killed", crash: "killed" } as const;
 
@@ -1666,7 +1699,7 @@ function noPr(live: Live, why: (main: string) => string | null) {
   if (live.asks) return { outcome: "waiting" as const, reason: why("") };
   const asked = attempt.fix_pr ? "its fixes to be pushed" : "a PR";
   const listed = drafts.length ? `, but listed ${problems(drafts.length)}` : "";
-  const not = live.refused ? `, and its question wasn't one for the user: ${live.refused}` : "";
+  const not = live.notAsked ? `, and its question wasn't one for the user: ${live.notAsked}` : "";
   return {
     outcome: CAUSED.own,
     reason: why(`it ended without asking for ${asked}${listed}${not}`),
@@ -1697,18 +1730,27 @@ interface Leaves {
   now: string;
 }
 
+const NOT_ASKED: KeptLog = { log: null, note: "It went without pstack, so it kept none." };
+
+/** Keeps the questions a run left on what it handed in: of taste, and those for the user that are over. */
+function keepAsked(store: TicketStore, { attempt, tastes, handed }: Live, how: Leaves): void {
+  const done = how.outcome === "pr" || how.outcome === "waiting";
+  if (!done && !how.pr) return;
+  const own = endQuestions(store, attempt, { ...how, handed: handed === true });
+  keepLeft(store, attempt, done ? [...own, ...tastes] : own);
+}
+
 /** Keeps what a run handed in besides its work, by how it ended. */
 function keepSaid(store: TicketStore, live: Live, how: Leaves): void {
-  const { attempt, drafts, tastes, planned } = live;
+  const { attempt, drafts, planned } = live;
   const { outcome, picked, decisions } = how;
   if (picked) store.madeTastes(attempt);
-  if (decisions) store.keepDecisions(keyOf(attempt), decisions);
-  store.keepSpotted(attempt, drafts);
-  const done = outcome === "pr" || outcome === "waiting";
-  if (done || how.pr) {
-    const own = endQuestions(store, attempt, { ...how, handed: live.handed === true });
-    keepLeft(store, attempt, done ? [...own, ...tastes] : own);
+  if (decisions) {
+    const spared = live.withoutPstack && decisions.log === null;
+    store.keepDecisions(keyOf(attempt), spared ? NOT_ASKED : decisions);
   }
+  store.keepSpotted(attempt, drafts);
+  keepAsked(store, live, how);
   if (outcome === "planned" && planned?.words) {
     store.keepPlan(attempt, planned.words, planned.committed);
   }
@@ -1759,6 +1801,7 @@ function builtEnd(
   why: (main: string) => string | null,
 ): Verdict {
   if (failure) return { outcome: CAUSED[cause ?? "own"], reason: why(failure) };
+  if (live.refused) return { outcome: "not_trivial", reason: live.refused };
   if (live.superseded) return { outcome: "superseded", reason: why(live.superseded) };
   return pr === null ? noPr(live, why) : { outcome: "pr", reason: why("") };
 }

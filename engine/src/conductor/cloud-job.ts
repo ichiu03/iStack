@@ -483,9 +483,10 @@ class Work {
     const skill = await words("its edit of the skill", skillEditFile(log));
     const looked = await words("what it found", lookFile(log));
     const plan = await words("its plan", planFile(log));
-    // Nothing wrong with these makes the run a failure: a dispute is one, and the engine says why there is no log.
+    // Nothing wrong with these makes the run a failure: a dispute is one, as is a change called trivial, and the engine says why there is no log.
     const unread = "(it couldn't be read)";
     const disputed = await asked(saidFiles(log).disputed, PR_LIMITS.body).catch(() => unread);
+    const trivial = await asked(saidFiles(log).trivial, PR_LIMITS.body).catch(() => unread);
     const decisions = await asked(decisionsFile(log), DECISIONS_LIMIT).catch(() => unread);
     const problem = problems.join("; ") || null;
     const { base, branch } = this.#request;
@@ -498,6 +499,7 @@ class Work {
         taste,
         questions,
         disputed,
+        trivial,
         skill,
         looked,
         plan,

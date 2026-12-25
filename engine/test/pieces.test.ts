@@ -194,6 +194,30 @@ describe("a no to a small pull request", LONG, () => {
   });
 });
 
+describe("a run that goes on after small pull requests", LONG, () => {
+  it("has its ticket's branch as it stands and all that was saved, and lands no part twice", async () => {
+    const half = "echo 'Half a page.' > half.md\n"; // never committed
+    const w = await ranWorld(
+      [`${part(1, { subject: "Part 1, thanks @someone" })}${part(2)}${half}`, WHOLE],
+      {
+        answers: { "Title 2": "fix" },
+      },
+    );
+    await w.settle();
+    expect(w.pieces()).toEqual(["1 landed", "2 no"]);
+    await w.go();
+    await w.settle();
+    expect(w.subjects(OWN)).toEqual([PART_2.replace("2", "1"), "Part 2", "The rest"]);
+    expect(w.github.git("show", `${OWN}:half.md`)).toBe("Half a page.");
+    expect(w.github.writes).toEqual([
+      `opens ${pieceOf(1, 1)} into ${OWN}`,
+      `opens ${pieceOf(1, 2)} into ${OWN}`,
+      expect.stringContaining("clos"),
+      `opens ${OWN} into main`,
+    ]);
+  });
+});
+
 describe("no answer to a small pull request", LONG, () => {
   const inTheBig = async (w: PieceWorld) => {
     await w.settle();

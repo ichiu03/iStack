@@ -510,6 +510,7 @@ class CloudRun extends ClaudeRun {
       [saidFiles(attempt.log).taste, result.taste],
       [questionsFile(attempt.log), result.questions],
       [saidFiles(attempt.log).disputed, result.disputed],
+      [saidFiles(attempt.log).trivial, result.trivial],
       [skillEditFile(attempt.log), result.skill],
       [lookFile(attempt.log), result.looked],
       [planFile(attempt.log), result.plan],

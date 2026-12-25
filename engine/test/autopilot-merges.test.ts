@@ -207,6 +207,55 @@ describe("a covered pull request among others", FLOW, () => {
   });
 });
 
+describe("the turn of a covered pull request that becomes the user's", FLOW, () => {
+  let q: QueueWorld;
+  afterEach(() => q.close());
+
+  const checkedThrice = () => {
+    q.w.inStore((store) => {
+      const { head } = q.of(8);
+      const [first] = store.retests(FAKE_REPO, 108);
+      if (!first) throw new Error("it has had no turn");
+      for (const one of ["b", "c"]) store.keepRetest({ ...first, head: one.repeat(40) });
+      store.keepOwnCommit({ repo: FAKE_REPO, number: 8 }, head, null);
+    });
+    q.m.w.github.gain({ "other.md": "Something else.\n" });
+  };
+
+  it.each([
+    [
+      "the user pushed to it",
+      () => q.of(8).commit({ "mine.md": "By hand.\n" }),
+      /^you pushed to it/,
+    ],
+    ["it was checked again three times", checkedThrice, /checked it again 3 times already/],
+  ])("doesn't end autopilot with the next one left: %s", async (_, then, why) => {
+    q = await queueWorld([8, 9]);
+    await q.review();
+    await q.look(); // #107 goes in, and #108's turn begins
+    await q.m.set("off");
+    for (const number of [8, 9]) q.of(number).issue.title = `Ticket ${number}`; // as the store has it
+    q.w.inStore((store) => cover(store, [8, 9], q.m.now()));
+    then();
+    await q.review();
+    q.m.pass(MINUTE); // #109 isn't due yet
+    await q.merges.poll();
+    expect(q.why(108)).toMatch(why);
+    expect(q.why(109)).toMatch(/^it goes in after #108 /);
+    const isOn = async () => {
+      await q.m.night.poll();
+      return q.w.inStore((store) => store.autopilot(FAKE_REPO) !== undefined);
+    };
+    expect(await isOn()).toBe(true);
+    await q.look(); // its own turn now
+    await q.review();
+    await q.look();
+    expect(q.merged.map(({ pr }) => pr)).toEqual([107, 109]);
+    await q.look(); // main passes with it
+    expect(await isOn()).toBe(false);
+  });
+});
+
 describe("a covered high-risk pull request that clashes with what merged since", FLOW, () => {
   let w: ClashWorld;
   afterEach(() => w.close());

@@ -91,6 +91,7 @@ export interface CloudResult {
   disputed?: string | null;
   /** The small pull requests it handed in (piecesDir), each file's text by its number. */
   pieces?: Record<string, string> | null;
+  trivial?: string | null;
   /** The edit it drafted of the skill that proves a change (skillEditFile). */
   skill?: string | null;
   looked?: string | null;
@@ -256,6 +257,7 @@ const RESULT: Record<keyof CloudResult, Check> = {
   questions: optional(text(PR_LIMITS.body)),
   disputed: optional(text(PR_LIMITS.body)),
   pieces: optional(arePieces),
+  trivial: optional(text(PR_LIMITS.body)),
   skill: optional(text(PR_LIMITS.body)),
   looked: optional(text(PR_LIMITS.body)),
   plan: optional(text(PR_LIMITS.body)),

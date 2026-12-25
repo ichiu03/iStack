@@ -40,6 +40,7 @@ import { reviewWords } from "./review-words.ts";
 import type { RoutingInput } from "./route.ts";
 import type { TicketStore } from "./store.ts";
 import { missedPick, tasteView } from "./taste.ts";
+import { withoutPstack } from "./trivial.ts";
 import { reviewsState, reviewView } from "./verdict.ts";
 
 /**
@@ -268,6 +269,7 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
     ...asked,
     ...ticketDecisions(store, ticket),
     ...checkersView(store, ticket),
+    ...withoutPstack(store, ticket, prOf(store, ticket)),
     ...unaskedOf(store, ticket),
     ...roughOn(store, ticket, body),
     ...(isSentBack(ticket) && { sent_back: true as const }),
