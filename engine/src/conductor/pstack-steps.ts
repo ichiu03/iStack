@@ -51,7 +51,7 @@ function trivialAgain(file: string, answer?: TrivialAnswer): string {
 export const stepsAgain = ({ log, base, trivial }: StepsInput): string =>
   `- Keep a decision log as before, in a new file: \`${decisionsFile(log)}\`. Start it with the same first
   line, and log only this run's decisions.
-- The comment step is due again before you hand in the big pull request. Its scope is \`git diff ${base}\` now.
+- The comment step is due again before the big pull request, on \`git diff ${base}\`.
 ${trivialAgain(saidFiles(log).trivial, trivial)}`;
 
 /** The brief's part on them. */

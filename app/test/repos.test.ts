@@ -216,8 +216,9 @@ it("A is held for a second from its first board on too, when that comes long aft
 it("the cloud's switch says why it can't be used for another repo", async () => {
   const w = await open();
   const why = "the cloud is for iStack's own repo alone";
-  Object.assign(second, { getCloud: async () => ({ cloud: "off", why }) });
-  Object.assign(own, { getCloud: async () => ({ cloud: "off" }) });
+  const limit = { minutes: 180, usd: 37.5 };
+  Object.assign(second, { getCloud: async () => ({ cloud: "off", limit, why }) });
+  Object.assign(own, { getCloud: async () => ({ cloud: "off", limit }) });
   await w.pick(SECOND);
   const cloud = () => w.view().settings.toggles.find(({ id }) => id === "cloud");
   expect(cloud()).toMatchObject({

@@ -92,5 +92,5 @@ ${input.bug ? showBug(input) : ""}`;
 
 /** What a run that goes on with an earlier one's conversation is told of it. */
 export const proofAgain = ({ log, bug }: ProofInput): string =>
-  `- Show that it works again before you hand in the big pull request, on your finished code. What you showed before is kept, but
-  $EVIDENCE is a new, empty folder, and steps files go in \`"${outbox(log)}"\`; quote the path in a command.${bug ? "\n  For the bug: exactly the steps that showed it before, as `bug-after`." : ""}`;
+  `- Show that it works again before the big pull request, on your finished code. What you showed before is
+  kept, but $EVIDENCE is new and empty, and steps files go in \`"${outbox(log)}"\`; quote the path in a command.${bug ? "\n  For the bug: exactly the steps that showed it before, as `bug-after`." : ""}`;
