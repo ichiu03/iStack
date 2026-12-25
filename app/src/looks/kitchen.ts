@@ -7,6 +7,7 @@ import type { Category } from "../../../engine/src/api.ts";
 import { type Child, h, type VNode } from "../window/h.ts";
 import type { Act, Card, Group, LookModule, Panel, View } from "../window/view.ts";
 import { IDS } from "../window/view.ts";
+import { autopilotPill } from "./autopilot-parts.ts";
 import { callCard } from "./call-parts.ts";
 import { groupBox, groupHeading, parts } from "./group-parts.ts";
 import { drawBar, drawPanel } from "./kitchen-panels.ts";
@@ -47,6 +48,7 @@ function drawRail(view: View, act: Act): Child[] {
       { key: "header", class: "k-sign" },
       h("span", { class: "k-name" }, "iStack"),
       repoName(view, act, "k-repo"),
+      autopilotPill(view, act),
       status &&
         h(
           "p",

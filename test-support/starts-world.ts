@@ -7,12 +7,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { type Board, type BoardTicket, ROUTES, UNDO_MS } from "../engine/src/api.ts";
+import { AutopilotWatch } from "../engine/src/conductor/autopilot-watch.ts";
+import { Awake } from "../engine/src/conductor/awake.ts";
 import { Runner } from "../engine/src/conductor/run.ts";
 import { Starts } from "../engine/src/conductor/starts.ts";
 import { openStore, type TicketStore } from "../engine/src/conductor/store.ts";
 import type { WorkerAdapter, WorkerContext } from "../engine/src/conductor/worker.ts";
 import type { Gh } from "../engine/src/gh.ts";
 import { startEngine } from "../engine/src/server.ts";
+import { fakeCaffeinate } from "./caffeinate-fake.ts";
 import { FAKE_REPO, world } from "./github-fake.ts";
 import { fakeRunGh, REGISTRY, type RunIssue } from "./worker-fake.ts";
 
@@ -96,18 +99,26 @@ export async function startsWorld(...issues: RunIssue[]) {
       ...{ sandbox: true, now: () => clock.now },
       timing: { minuteMs: 60_000, tickMs: 60_000, graceMs: 100 },
     });
-  /** What an engine start makes: a runner and the watch of starts, on the same store. */
+  const caffeinate = await fakeCaffeinate(file("bin"));
+  /** What an engine start makes: a runner and the watches of starts and of autopilot, on the same store. */
   const newEngine = () => {
     const runner = newRunner();
-    return { runner, starts: new Starts({ runner, places, repo: FAKE_REPO }) };
+    const awake = new Awake({ env: {}, command: caffeinate.command });
+    return {
+      runner,
+      starts: new Starts({ runner, places, repo: FAKE_REPO }),
+      night: new AutopilotWatch({ runner, repo: FAKE_REPO, awake }),
+    };
   };
   const engine = newEngine();
   const server = await startEngine({
     ...shared,
     ...{ port: 0, ticketsFile: file("conductor.db"), repo: FAKE_REPO, build: "test" },
     dispatch: { runner: engine.runner, places },
+    autopilot: engine.night,
   });
-  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const { port } = server.address() as AddressInfo;
+  const base = `http://127.0.0.1:${port}`;
   const send = async (method: string, path: string, body: object) => {
     const headers = { "content-type": "application/json" };
     const res = await fetch(`${base}${path}`, { method, headers, body: JSON.stringify(body) });
@@ -129,7 +140,7 @@ export async function startsWorld(...issues: RunIssue[]) {
 
   return {
     ...{ file, github, clock, runs, send, post, get, board, shown, inStore, sync, newEngine },
-    starts: engine.starts,
+    ...{ port, starts: engine.starts, night: engine.night, caffeinate },
     runner: engine.runner,
     /** Moves the clock on. */
     pass(ms: number) {
@@ -166,6 +177,7 @@ export async function startsWorld(...issues: RunIssue[]) {
       github.before = async () => {};
       for (const { end } of runs) end();
       await engine.starts.stop();
+      await engine.night.stop();
       await engine.runner.idle();
       await new Promise<void>((done) => server.close(() => done()));
     },

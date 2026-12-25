@@ -465,6 +465,8 @@ export interface WorldOptions {
   registry?: (text: string) => string;
   /** Fix runs go through the real Claude Code adapter, with the `claude` fixClaude puts on PATH. */
   realFixes?: boolean;
+  /** The ticket's risk once its PR is open (openedWorld), as if it had been from the start; low otherwise. */
+  risk?: string;
   /** What each run's PR changes besides its page. */
   files?: Record<string, string>;
   /** The watch's clock, with the waits the engine really has; without it, none between checks. */
@@ -653,6 +655,14 @@ export async function reviewWorld(options: WorldOptions = {}) {
 
 export type World = Awaited<ReturnType<typeof reviewWorld>>;
 
+/** Gives the world's ticket that risk, as if it had been from the start: without the plan it would have had. */
+export async function rate(w: World, risk: string) {
+  const others = DOCS_TICKET.filter((label) => !label.startsWith("risk:"));
+  w.github.issue.labels = [...others, `risk:${risk}`];
+  await w.sync();
+  w.inStore((store) => store.keepYes(w.key));
+}
+
 /** A world whose ticket is in review with its PR open, and a reviewer `claude` giving `answers`. */
 export async function openedWorld(answers: unknown[], options: WorldOptions = {}) {
   const claude = scripted("claude", answers);
@@ -661,6 +671,7 @@ export async function openedWorld(answers: unknown[], options: WorldOptions = {}
   const statuses = await w.run();
   const { state } = w.ticket();
   if (state !== "in_review") throw new Error(`not in review: ${state}, ${statuses}`);
+  if (options.risk) await rate(w, options.risk);
   return { w, seen: claude.seen };
 }
 

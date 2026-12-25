@@ -247,7 +247,8 @@ describe("a change its agent calls trivial", FLOW, () => {
 
 describe("once it was refused", FLOW, () => {
   it("costs what it cost, and nothing it says of that later is heard", async () => {
-    await start(trivial(RISKY), trivial(RISKY));
+    // What it did is back in its clone, so the second adds to it.
+    await start(trivial(RISKY), trivial({ [SETTINGS]: "export const a = 2;\n" }));
     await w.go(2);
     expect(outcomes()).toEqual(["not_trivial", "pr"]);
     expect(claims()).toHaveLength(1);

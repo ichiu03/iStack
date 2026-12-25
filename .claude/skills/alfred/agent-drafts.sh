@@ -12,22 +12,8 @@ set -euo pipefail
 
 usage() { sed -nE 's/^# (Usage: |       )//p' "$0" >&2; exit 2; }
 file="$(dirname "${ISTACK_SETTINGS:-$HOME/.istack/settings}")/agent-drafts.md"
-engine="http://127.0.0.1:${ISTACK_ENGINE_PORT:-47474}"
+. "$(dirname "$0")/engine.sh"
 
-# Sends iStack what is on stdin, or asks it something when that is empty, and prints its answer.
-ask() {
-  local out body url="$engine$1"; body="$(cat)"; shift
-  [ -z "$body" ] || set -- -H 'content-type: application/json' --data-binary "$body"
-  out="$(curl -sS --noproxy '*' --max-time 60 -w '\n%{http_code}' "$@" "$url" 2>/dev/null)" || {
-    echo "iStack isn't open, so nothing was done. Open it, then do this again." >&2; exit 1; }
-  if [ "${out##*$'\n'}" != 200 ]; then
-    printf '%s' "${out%$'\n'*}" | perl -MJSON::PP -0777 -ne 'binmode STDERR, ":utf8"; print STDERR "Not done: ", (eval { decode_json($_)->{error} } // "iStack gave no reason"), "\n"'
-    exit 1
-  fi
-  printf '%s' "${out%$'\n'*}"
-}
-# The names and values given, as JSON.
-json() { perl -MJSON::PP -e 'print encode_json({ @ARGV })' "$@"; }
 # What a draft of iStack's answer has come to: its state, and what iStack says of it.
 came_to() { perl -MJSON::PP -0777 -e 'binmode STDOUT, ":utf8"; my ($one) = grep { $_->{id} eq $ARGV[0] } @{ decode_json(<STDIN>)->{drafts} };
   print $one->{state} // "gone", " ", $one->{note} // ""' "$1"; }

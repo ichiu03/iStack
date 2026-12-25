@@ -12,6 +12,7 @@ import type { ReviewResult } from "../review/result.ts";
 import type { BranchChange } from "./branch-files.ts";
 import type { PrClash } from "./clash-run.ts";
 import type { IsolationPlaces } from "./isolation.ts";
+import type { LeftOut } from "./left-out.ts";
 import type { TrivialAnswer } from "./trivial.ts";
 import type { Undone } from "./undo-words.ts";
 
@@ -95,6 +96,9 @@ export interface Resume {
   planned: boolean;
 }
 
+/** A plan as its build gets it: the user okayed it, or autopilot went on without that. */
+export type BuiltPlan = PlanWords & { unread?: true };
+
 /** What a run that only plans is to change in the ticket's last plan, as the user said it. */
 export interface PlanAgain {
   words: PlanWords;
@@ -168,8 +172,8 @@ export interface WorkerContext {
    * is `planned`. `before` is the plan it is to change, if there is one.
    */
   plan?: { before?: PlanAgain };
-  /** The plan the user okayed, which the run builds. */
-  okayed?: PlanWords;
+  /** The plan the run builds. */
+  okayed?: BuiltPlan;
   /** The agent's process is another one now, with this id. */
   moved?(pid: number): void;
   /** Appends lines to the run's log. */
@@ -216,6 +220,29 @@ export interface SavedWork {
   why: string;
   /** The branch this run starts from has moved on since that work began (its adapter says so). */
   moved?: boolean;
+  /** Where a run can go on from it; without it, or `back`, the work is only given as a tag. */
+  point?: SavePoint;
+  /** What of it couldn't be saved. */
+  left?: LeftOut[];
+  /** The log of the run that left it. */
+  log?: string;
+  /** The ticket's text has changed since that run started (its adapter says so). */
+  rewritten?: boolean;
+  /** It is back in the run's clone as it was left: commits as commits, the rest uncommitted (its adapter says so). */
+  back?: boolean;
+}
+
+/** A run's work as it is saved: enough to put it back as it was. */
+export interface SavePoint {
+  /** All of it, in one commit (savedRef): `tip` itself when nothing was uncommitted. */
+  commit: string;
+  /** The run's own last commit, and the one it began from. */
+  tip: string;
+  base: string;
+  /** The default branch's commit it merges in, for a run that settles a clash. */
+  merged?: string;
+  /** A hash of the ticket's text as the work began, however many runs have gone on with it since. */
+  ticket?: string;
 }
 
 /** What became of the work of a run that handed in no PR: the commit it is saved as, and why any of it isn't. */
@@ -224,6 +251,14 @@ export interface Saved {
   lost: string | null;
   /** What is saved is neither what the run started from nor what a run of the ticket saved before. */
   further: boolean;
+  /** The files and commits it leaves out, each with why. */
+  left?: LeftOut[];
+  /** Where the next run can go on from. */
+  point?: SavePoint;
+  /** The run itself went on from an earlier save, so the next one goes on from this, further or not. */
+  wentOn?: boolean;
+  /** Not all of it could be saved, for a reason that isn't in it: its clone is kept, to try again (saveAgain). */
+  kept?: boolean;
 }
 
 /** What a run said besides its PR, in its own words; null for what it didn't say. */
@@ -323,10 +358,21 @@ export interface WorkerRun {
   said?(): Promise<Said>;
   /**
    * Saves what it committed and what it left uncommitted, before `discard`, for a run that handed in
-   * no PR: null when there is nothing. Only work that passes the checks a push does is saved. Absent
-   * when the adapter can't.
+   * no PR: null when there is nothing. Only work that passes the checks a push does is saved. Throws, or
+   * answers `kept`, when it failed for something else: the clone is then not to be discarded. Absent when the
+   * adapter can't.
    */
   save?(): Promise<Saved | null>;
+  /**
+   * Tries again what `save` couldn't, from a run's clone that was kept for that, by whichever engine: as it, it
+   * throws when that still isn't for something in the work. Absent when the adapter can't.
+   */
+  saveAgain?(): Promise<Saved | null>;
+  /**
+   * Saves what it has committed so far while it goes on, or answers null when that is nothing new. What is
+   * uncommitted isn't read: the agent may be writing it. Absent when the adapter can't.
+   */
+  saveNow?(): Promise<Saved | null>;
   /** Whether it had to show its ticket's bug on the old version first (proof-brief.ts). */
   showsBug?(): Promise<boolean>;
   /** What a last look found, in the agent's words; null when it said nothing. */

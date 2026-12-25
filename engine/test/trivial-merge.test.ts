@@ -145,7 +145,11 @@ describe("a clash of a change taken as trivial", FLOW, () => {
 
   it("isn't once settling it changes something high risk: nothing is pushed, and its agent settles it with pstack", async () => {
     const more = `echo 'export const b = 2;' >> ${SETTINGS}\n`;
-    await passed({ "7/2": SAYS_SO + more + SETTLES, "7/3": SETTLES });
+    // The work of the refused run is back in the next one's clone, which takes the high-risk part out again.
+    await passed({
+      "7/2": SAYS_SO + more + SETTLES,
+      "7/3": `git checkout -q newest-base -- ${SETTINGS}\n${SETTLES}`,
+    });
     const { head } = pr();
     await clashes();
     await w.looks(2);
