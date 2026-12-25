@@ -50,6 +50,8 @@ export interface PrFacts {
   files: string[] | null;
   /** The `e2e-results` artifact's files, read only when a row names a screenshot. */
   screenshots: Shots | { error: string } | null;
+  /** The files kept of what the ticket's runs showed (keptFiles), where whoever asks knows them. */
+  kept?: string[];
 }
 
 interface PullView {

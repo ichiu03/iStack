@@ -20,7 +20,9 @@ import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { Shown } from "../engine/src/api.ts";
 import { evidenceDir, showsFix, takeShown } from "../engine/src/conductor/evidence.ts";
+import { evidenceIn, keptFiles } from "../engine/src/conductor/evidence-kept.ts";
 import { placeTool, toolDir, toolProgram } from "../engine/src/conductor/prove-tool.ts";
+import { namedAsProof, shownFacts } from "../engine/src/review/shown-files.ts";
 import { both, checkWorld, PLAN, script } from "../test-support/check-world.ts";
 import { gitIn } from "../test-support/run-clone.ts";
 import { browserIn, playwrightCore, TEST_DB, webRepo } from "../test-support/web-world.ts";
@@ -258,6 +260,25 @@ test("keeps what the steps showed when no video can be made of them", () => {
   expect([status, proof().ok]).toEqual([0, true]);
   expect(proof().files.map(({ kind }) => kind)).toEqual(["picture"]);
   expect(stderr).toContain("There is no video: ");
+});
+
+test("its film, picture and output are kept, and found by name when a pull request gives them as proof", async () => {
+  prove("adding", ADD);
+  setting({ scripts: { dev: "node none.mjs" } });
+  prove("down", ADD);
+  const { taken, notes } = await takeShown({ log: join(dir, "run.log"), worktree: repo });
+  const evidence = evidenceIn(join(dir, "kept-of-runs"));
+  const ticket = { repo: "o/web", number: 7 };
+  await evidence.save({ ...ticket, attempt: 1 }, taken, notes, new Date());
+  const kept = await keptFiles(evidence, ticket);
+  expect(kept).toEqual(expect.arrayContaining(["adding/video.webm", "adding/added.png"]));
+  const body = (...names: string[]) =>
+    `Closes #7\n\n## Done criteria and proof\n${names.map((name) => `- C1 \`${name}\``).join("\n")}\n`;
+  const made = ["adding/video.webm", "adding/added.png", "down/output.txt"];
+  const facts = (text: string) => shownFacts(text, kept, [], async () => []);
+  expect(namedAsProof(body(...made))).toEqual(made);
+  expect(await facts(body(...made))).toEqual({ kept, missing: [] });
+  expect((await facts(body("other/video.webm"))).missing).toEqual(["other/video.webm"]);
 });
 
 test("shows nothing by what the engine had to close at its time", async () => {

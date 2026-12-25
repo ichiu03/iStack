@@ -16,8 +16,8 @@ import { ticketBrief } from "../src/review/markdown.ts";
 const root = resolve(import.meta.dirname, "../..");
 const skill = rulesPath(import.meta.dirname);
 const SECTIONS = [
-  ...["Goal", "Why", "Done criteria", "Risk", "Risk reason"],
-  ...["Depends on", "Size", "Complexity"],
+  ...["Goal", "Why", "Done criteria", "Proof wanted", "Already known", "Limits"],
+  ...["Risk", "Risk reason", "Depends on"],
 ];
 
 let a: AlfredWorld | undefined;
@@ -33,17 +33,6 @@ it("the schema and the issue form ask for the same few sections, and no others",
     [...text.matchAll(heading)].map(([, name]) => name);
   expect(all(schema, /^### (.+)$/gm)).toEqual(SECTIONS);
   expect(all(form, /^ {6}label: (.+)$/gm)).toEqual(SECTIONS);
-});
-
-it("complexity is one plain sentence per level, the same in the schema and the form", async () => {
-  const schema = await readFile(join(skill, "ticket-schema.md"), "utf8");
-  const form = await readFile(join(root, ".github/ISSUE_TEMPLATE/ticket.yml"), "utf8");
-  const levels = [...schema.matchAll(/^- \*\*(low|medium|high):\*\* (.+)$/gm)];
-  expect(levels.map(([, level]) => level)).toEqual(["low", "medium", "high"]);
-  for (const [, , sentence = ""] of levels) {
-    expect(sentence).toMatch(/^[^.]+\.$/);
-    expect(form).toContain(`: ${sentence}`);
-  }
 });
 
 it("a ticket that only the user's Mac can do says so where it says what it waits for", async () => {
@@ -147,9 +136,7 @@ it("a short ticket is filed, routed, and read with its goal, reasons and checks"
   expect((await a.fileIt()).now).toMatchObject({ phase: "filed", filed: [41], error: null });
 
   const [filed] = (await a.github()).issues;
-  expect(filed?.labels).toEqual([
-    ...["type:feature", "risk:medium", "complexity:low", "size:S", "status:triage"],
-  ]);
+  expect(filed?.labels).toEqual(["type:feature", "risk:medium", "status:triage"]);
   expect(filed?.body).not.toMatch(/type/i);
   const [ticket] = a.store((store) => store.routedTickets());
   expect(ticket).toMatchObject({ state: "awaiting_approval", route: { agent: "claude-code" } });
@@ -158,33 +145,35 @@ it("a short ticket is filed, routed, and read with its goal, reasons and checks"
     "an e2e test that reads the title",
     "the same e2e test, after the last one is approved",
   ];
-  const kept = [/Out of scope: the Dock badge/, /Decided: the number/, /Guesses: failed tickets/];
   const brief = ticketBrief(filed?.body ?? "");
   expect(brief).toMatchObject({ goal: expect.stringContaining('"iStack (3)"'), text: null });
   expect(brief.done.map(({ check }) => check)).toEqual(checks);
-  const facts = { number: 41, title: draft.title, risk: "medium", size: "S" };
+  const facts = { number: 41, title: draft.title, risk: "medium", size: null };
   const reviewed = reviewTicket({ ...facts, body: filed?.body ?? "" });
   expect(reviewed.criteria).toHaveLength(2);
-  for (const part of kept) {
+  for (const part of [/Decided: the number/, /Guesses: failed tickets/]) {
     expect(brief.reasoning).toMatch(part);
-    expect(reviewed.why).toMatch(part);
+    expect(reviewed.known).toMatch(part);
   }
+  expect(reviewed.decisions).toBeUndefined();
+  expect(brief.reasoning).toMatch(/The Dock badge/);
+  expect(reviewed.scope).toMatch(/The Dock badge/);
 });
 
 it("what a call settled is on its ticket for good: answers, words, big decisions and why, guesses", async () => {
   const schema = await readFile(join(skill, "ticket-schema.md"), "utf8");
   const form = await readFile(join(root, ".github/ISSUE_TEMPLATE/ticket.yml"), "utf8");
   const rules = (await readFile(join(skill, "SKILL.md"), "utf8")).replace(/\s+/g, " ");
-  const why = /### Why\n([\s\S]*?)\n### /.exec(schema)?.[1] ?? "";
-  const marks = [...why.matchAll(/^(\w[\w ]*): </gm)].map(([, mark]) => mark);
-  expect(marks).toEqual(["Words", "Out of scope", "Decided", "Guesses"]);
+  const known = /### Already known\n([\s\S]*?)\n### /.exec(schema)?.[1] ?? "";
+  const marks = [...known.matchAll(/^(\w[\w ]*): </gm)].map(([, mark]) => mark);
+  expect(marks).toEqual(["Words", "Decided", "Guesses"]);
   expect(form).toContain("what your own words for things mean");
   expect(rules).toContain('goes under "Words", with what they mean by it');
   expect(rules).toContain("a big choice with its reason, a guess marked as one");
 
   const usual = await readFile(join(import.meta.dirname, "fixtures/ticket-short.md"), "utf8");
   const words = "Words: a stray is a ticket the user filed by hand.";
-  const body = usual.replace("Out of scope:", `${words}\nOut of scope:`);
+  const body = usual.replace("Decided:", `${words}\nDecided:`);
   const draft = { title: "Leave strays out", type: "feature", body };
   a = await alfredWorld([{ answer: { say: "One ticket.", question: null, drafts: [draft] } }]);
   await a.say("leave strays out");
@@ -192,6 +181,6 @@ it("what a call settled is on its ticket for good: answers, words, big decisions
   const filed = (await a.github()).issues[0]?.body ?? "";
   expect(ticketBrief(filed).reasoning).toContain(words); // what the window shows
   expect(
-    reviewTicket({ number: 41, title: "", risk: "low", size: "S", body: filed }).why,
+    reviewTicket({ number: 41, title: "", risk: "low", size: null, body: filed }).known,
   ).toContain(words);
 });

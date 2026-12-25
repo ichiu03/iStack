@@ -102,9 +102,7 @@ describe("a pick once the pull request has merged", () => {
     expect((await a.fileIt()).now).toMatchObject({ phase: "filed", error: null });
     const [issue, ...more] = (await a.github()).issues;
     expect(more).toEqual([]);
-    expect(issue?.labels).toEqual(
-      expect.arrayContaining(["type:feature", "risk:low", "size:S", "complexity:low"]),
-    );
+    expect(issue?.labels).toEqual(["type:feature", "risk:low", "status:triage"]);
     for (const words of [TASTE.question, 'Decided: "Green"', "#7", "#107"]) {
       expect(issue?.body).toContain(words);
     }

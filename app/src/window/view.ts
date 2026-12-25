@@ -279,6 +279,8 @@ export interface TicketView {
   where: string;
   goal: string | null;
   reasoning: string | null;
+  /** The proof the user wants to see; left out when the ticket doesn't say. */
+  wanted?: string;
   done: DoneRow[];
   /** The existing tests a yes to it okays; left out when it names none. */
   tests?: TestsView;
@@ -290,6 +292,11 @@ export interface TicketView {
   checks?: ChecksView | null;
   /** On finished work: how to see it for oneself; null or left out until that has been read. */
   see?: SeeView | null;
+  /**
+   * On finished work that waits for a yes: what else is risky about it, a sentence each. Its page is then
+   * read from top to bottom: `because` first, and `tests` and `checks` among the risky parts. Null or left out for any other.
+   */
+  review?: { risks: string[] } | null;
   /** What iStack would do, "Recommended: Say yes.", and why; null or left out when it isn't the user's. */
   advice?: { pick: string; why: string } | null;
   /** Why it stopped, or what it waits for; null otherwise. */
@@ -553,6 +560,8 @@ export interface DraftView {
   title: string;
   goal: string;
   reasoning: string;
+  /** As TicketView's. */
+  wanted?: string;
   done: { id: string; text: string; check: string | null }[];
   /** As TicketView's. */
   tests?: TestsView;
@@ -563,6 +572,8 @@ export interface ResultsView {
   windows: Option[];
   /** Null while loading, or when nothing has been recorded: then `empty` says so. */
   figures: Figure[] | null;
+  /** How long the user looks before a yes, and which of those went wrong later; null while there are none. */
+  approvals?: string | null;
   empty: string | null;
 }
 
@@ -728,10 +739,14 @@ export const IDS = {
   where: "ticket-where",
   goal: "ticket-goal",
   reasoning: "ticket-reasoning",
+  /** The proof the user wants to see, in the ticket and in a draft. */
+  wanted: "proof-wanted",
   /** One per done item, with `data-proof`: the proof's state, or "none". */
   done: "ticket-done",
   /** One per existing test it changes, in the ticket and in a draft; or why they can't be read. */
   test: "changed-test",
+  /** All that is risky about a finished ticket. */
+  risky: "ticket-risky",
   testsWarning: "changed-tests-warning",
   text: "ticket-text",
   finished: "ticket-finished",
@@ -837,6 +852,7 @@ export const IDS = {
   resultsWindow: "results-window",
   /** With `data-id`. */
   figure: "results-figure",
+  approvals: "results-approvals",
   resultsEmpty: "results-empty",
   look: "settings-look",
   /** role="switch" with `data-id` and `aria-checked`. */

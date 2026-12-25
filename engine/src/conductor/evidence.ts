@@ -8,6 +8,7 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { Attempt, Shown, ShownFile, ShownKind } from "../api.ts";
 import { plain } from "../review/plain.ts";
+import { FILE_NAMES, PROOF_NAME } from "../review/shown-files.ts";
 import { outbox } from "./claude-worker.ts";
 import { isFolder } from "./drop-tree.ts";
 import { handedText } from "./handed-in.ts";
@@ -32,18 +33,17 @@ const MOST_STEPS = 200;
 /** The most characters of a step, an answer or a file's words. */
 const WORDS = 500;
 
-const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 /** What a file's name and its first bytes must be, for what it says it is. */
 const KINDS: Record<ShownKind, { name: RegExp; starts: string }> = {
-  video: { name: /^[\w-]{1,60}\.webm$/, starts: "1a45dfa3" },
-  picture: { name: /^[\w-]{1,60}\.png$/, starts: "89504e470d0a1a0a" },
-  output: { name: /^[\w-]{1,60}\.txt$/, starts: "" },
+  video: { name: FILE_NAMES.video, starts: "1a45dfa3" },
+  picture: { name: FILE_NAMES.picture, starts: "89504e470d0a1a0a" },
+  output: { name: FILE_NAMES.output, starts: "" },
 };
 /** Whether a path in the evidence folder is one the engine would keep. */
 export const isShownPath = (path: string): boolean => {
   const [name = "", file = "", ...more] = path.split("/");
   const known = file === "proof.json" || Object.values(KINDS).some((one) => one.name.test(file));
-  return NAME.test(name) && known && more.length === 0;
+  return PROOF_NAME.test(name) && known && more.length === 0;
 };
 
 /** One proof as it will be kept, with its files' bytes. */
@@ -136,7 +136,7 @@ export async function takeShown({
   const dir = await takenDir(log);
   const to: Taking = { taken: [], notes: [], room: SHOWN_LIMITS.bytes };
   if (!(await isFolder(dir))) return to;
-  const names = (await readdir(dir)).filter((name) => NAME.test(name)).sort();
+  const names = (await readdir(dir)).filter((name) => PROOF_NAME.test(name)).sort();
   if (names.length > SHOWN_LIMITS.proofs)
     to.notes.push(`It left ${names.length} proofs, of which ${SHOWN_LIMITS.proofs} are kept.`);
   for (const name of names.slice(0, SHOWN_LIMITS.proofs))

@@ -292,7 +292,6 @@ describe("too big", () => {
   it.each([
     ["L", "size L: too big: split it"],
     ["XL", "size XL: too big: split it"],
-    [null, "no size: too big: split it"],
     ["constructor", "size constructor: too big: split it"],
     ["toString", "size toString: too big: split it"],
   ])("sends size %s to the user", async (size, reason) => {

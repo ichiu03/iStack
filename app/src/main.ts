@@ -27,6 +27,7 @@ import { filesLinks, isRepoPage, pullLinks, reportLinks, runsLinks } from "./evi
 import { isIssueUrl } from "./issue-link.ts";
 import { keep, keptPath, readKept } from "./kept.ts";
 import { launchMode } from "./launch-mode.ts";
+import { presence } from "./present.ts";
 import { logPaths, readRunLog } from "./run-log.ts";
 import { sessionEnd } from "./session-end.ts";
 
@@ -195,6 +196,13 @@ ipcMain.handle("alfred:dictate" satisfies Channel, ({ sender }) => {
   sender.focus();
   Menu.sendActionToFirstResponder("startDictation:");
   return true;
+});
+
+/** Whether the user has the window in front of them (present.ts); asked for once the app is ready. */
+let isPresent: ReturnType<typeof presence> | null = null;
+ipcMain.handle("window:present" satisfies Channel, ({ sender }) => {
+  isPresent ??= presence(powerMonitor);
+  return isPresent(BrowserWindow.fromWebContents(sender));
 });
 
 /** The pages the window may open in the user's browser, and nothing else. */
