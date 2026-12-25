@@ -260,11 +260,12 @@ function appToSee(body: string, risk: string, web: boolean): ToSee {
 
 /**
  * What to see of the pull request with this description that changes these files; `web`: its repo is a web
- * app, and not iStack.
+ * app, and not iStack. Without `risk` it has no app that could be opened.
  */
-export function toSee(body: string, files: string[], risk: string, web = false): ToSee {
+export function toSee(body: string, files: string[], risk: string | null, web = false): ToSee {
   const shows = web ? (file: string) => !aside(file) : inApp;
-  if (files.some(shows) || files.length >= FILES_LISTED) return appToSee(body, risk, web);
+  if (risk !== null && (files.some(shows) || files.length >= FILES_LISTED))
+    return appToSee(body, risk, web);
   const entries = entriesOf(body);
   const runs = typed(entries);
   if (runs.length) return { ...NOTHING, kind: "command", runs };
@@ -309,7 +310,7 @@ export async function readToSee(
   gh: Gh,
   repo: string,
   pr: number,
-  risk: string,
+  risk: string | null,
   web = false,
 ): Promise<ToSee> {
   try {
@@ -322,8 +323,13 @@ export async function readToSee(
       web,
     );
   } catch (error) {
-    console.error(`istack engine: what PR #${pr} changes: ${(error as Error).message}`);
-    const missing = "iStack couldn't read from GitHub what its pull request changes.";
-    return { ...NOTHING, kind: "check", missing };
+    return unread(pr, error as Error);
   }
+}
+
+/** What is shown, and no button, when GitHub couldn't be read. */
+export function unread(pr: number, error: Error): ToSee {
+  console.error(`istack engine: what PR #${pr} changes: ${error.message}`);
+  const missing = "iStack couldn't read from GitHub what its pull request changes.";
+  return { ...NOTHING, kind: "check", missing };
 }

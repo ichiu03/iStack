@@ -3,7 +3,8 @@
 // click, what is proven and what the user has to decide. `--page-only` makes just the page and runs none
 // of the pull request's code.
 // `--head <commit>` is the version the user looked at: a pull request that changed since isn't run.
-// Only reads GitHub. See docs/architecture.md, "Trying a pull request".
+// `--repo-is web|istack` is what the user was told of the repo before they pressed the button; without it
+// GitHub is asked. Only reads GitHub. See docs/architecture.md, "Trying a pull request".
 import { execFile } from "node:child_process";
 import { lstat, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -21,9 +22,9 @@ import { type Notes, readNotes } from "./notes.ts";
 import { type PageFacts, renderPage } from "./page.ts";
 import { readPictures } from "./pictures.ts";
 import { COMMIT, readPull, type TryPull } from "./pull.ts";
-import { dataWords, isWebApp, openWeb } from "./web-app.ts";
+import { dataWords, isIstack, openWeb } from "./web-app.ts";
 
-const USAGE = `Usage: node engine/src/try/cli.ts --pr <n> [--head <commit>] [--page-only] [--notes <file.json>] [--debug-port <port>]`;
+const USAGE = `Usage: node engine/src/try/cli.ts --pr <n> [--head <commit>] [--page-only] [--notes <file.json>] [--debug-port <port>] [--repo-is web|istack]`;
 
 export interface TryDeps {
   gh: Gh;
@@ -74,6 +75,7 @@ function options(argv: string[]) {
       "page-only": { type: "boolean" },
       notes: { type: "string" },
       "debug-port": { type: "string" },
+      "repo-is": { type: "string" },
     },
   });
   if (!/^[1-9]\d{0,8}$/.test(values.pr ?? "")) throw new Error(`Which pull request?\n${USAGE}`);
@@ -83,8 +85,13 @@ function options(argv: string[]) {
   if (port !== undefined && !/^\d{4,5}$/.test(port)) {
     throw new Error(`--debug-port must be a port number\n${USAGE}`);
   }
+  const kind = values["repo-is"];
+  if (kind !== undefined && kind !== "web" && kind !== "istack") {
+    throw new Error(`--repo-is must be web or istack\n${USAGE}`);
+  }
+  const web = kind === undefined ? undefined : kind === "web";
   const number = Number(values.pr);
-  return { number, head, pageOnly: values["page-only"], notes: values.notes, port };
+  return { number, head, pageOnly: values["page-only"], notes: values.notes, port, web };
 }
 
 /** What the page about the pull request says. */
@@ -156,10 +163,11 @@ async function tryApp(
   deps: TryDeps,
   repo: string,
   page: PageFacts,
+  web: boolean,
   port: string | undefined,
 ): Promise<void> {
   const { pull } = page;
-  const { gh, env, say, url, practice, more } = deps;
+  const { gh, env, say, url, more } = deps;
   const stopping = new AbortController();
   const { signal } = stopping;
   const stop = () => {
@@ -170,7 +178,7 @@ async function tryApp(
   for (const name of STOPS) process.on(name, stop);
   if (process.connected === false) stop(); // it went before this listened
   const dir = await mkdtemp(join(tmpdir(), "try-"));
-  const copy = appCopy({ gh, repo, pull, url, env, dir, signal, say, more, practice });
+  const copy = appCopy({ gh, repo, pull, url, env, dir, signal, say, more, web });
   let failed: Error | undefined;
   try {
     const { closed, how } = await openBoth(deps, await copy.make(), page, signal, port);
@@ -187,22 +195,21 @@ async function tryApp(
 }
 
 export async function main(argv: string[], deps: TryDeps = realDeps()): Promise<string> {
-  const { number, head, pageOnly, notes: file, port } = options(argv);
+  const { number, head, pageOnly, notes: file, port, web: told } = options(argv);
   const { gh, say } = deps;
   const [repo, notes] = await Promise.all([deps.repo(), readNotes(file)]);
   const pull = await readPull(gh, repo, number);
   if (head !== undefined && head !== pull.head) throw new Error(CHANGED);
   say(`Pull request #${number} of ${repo}, commit ${pull.head}`);
-  const [page, web] = await Promise.all([
-    readPage(gh, repo, pull, notes),
-    isWebApp(gh, repo, number),
-  ]);
+  // The one answer for what is said and for the lock that is used.
+  const web = told ?? !(await isIstack(gh, repo));
+  const page = await readPage(gh, repo, pull, notes);
   if (pageOnly) {
     await showPage(deps, { ...page, ...(web && { web: { address: null, seeded: null } }) });
     return "Made the page only. None of the pull request's code ran.";
   }
   say(`Heads up: ${lockWords(process.platform, web)}`);
-  await tryApp(deps, repo, page, port);
+  await tryApp(deps, repo, page, web, port);
   return `Closed. ${DELETED}`;
 }
 

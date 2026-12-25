@@ -10,8 +10,8 @@ import type { Gh } from "../gh.ts";
 import { picturesOf, proofsFolder, swapIn } from "./kept-pictures.ts";
 import { lockWords } from "./lock.ts";
 import { provenPictures } from "./pictures.ts";
-import { confirm, readToSee } from "./see.ts";
-import { isWebApp } from "./web-app.ts";
+import { confirm, readToSee, unread } from "./see.ts";
+import { isIstack, saysWeb } from "./web-app.ts";
 
 export interface PageRequest {
   /** The ticket store, which the pages are kept beside. */
@@ -78,8 +78,13 @@ const wordsFor = (web = false) => lockWords(process.platform, web);
 
 /** What there is to see of it, by what kind of app its repo is. */
 async function seen({ gh, repo, pr }: PageRequest) {
-  const web = await isWebApp(gh, repo, pr);
-  return readToSee(gh, repo, pr, wordsFor(web), web);
+  try {
+    const web = !(await isIstack(gh, repo));
+    const opens = !web || (await saysWeb(gh, repo, pr));
+    return await readToSee(gh, repo, pr, opens ? wordsFor(web) : null, web);
+  } catch (error) {
+    return unread(pr, error as Error);
+  }
 }
 
 /** A kept page, with what pressing the button means as it is today. */

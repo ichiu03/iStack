@@ -35,6 +35,11 @@ export const answers = (port: number): Promise<boolean> =>
     socket.once("connect", () => end(true)).once("error", () => end(false));
   });
 
+/** Throws when another program is on the port that an app is about to need. */
+export async function needs(port: number): Promise<void> {
+  if (await answers(port)) throw taken(port);
+}
+
 /** A script that runs, and all it starts. */
 export class Script {
   readonly #child;
@@ -62,6 +67,11 @@ export class Script {
       this.#child.once("error", (error) => end(error.message));
       this.#child.once("exit", (code, signal) => end(`it ended with ${code ?? signal}`));
     });
+  }
+
+  /** Its process group; undefined when it couldn't start. */
+  get group(): number | undefined {
+    return this.#child.pid;
   }
 
   /** The last it printed; "" for nothing. */

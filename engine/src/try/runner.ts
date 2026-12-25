@@ -5,7 +5,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
 import { extname, join } from "node:path";
 import { createInterface } from "node:readline";
-import type { TryState } from "../api.ts";
+import type { ToSee, TryState } from "../api.ts";
 import { Refusal } from "../conductor/store.ts";
 import { plain } from "../review/plain.ts";
 import { CLOSING, DELETED, LEFT, OPENED } from "./cli.ts";
@@ -35,11 +35,15 @@ class Try {
   #why: string[] = [];
   #stopped = false;
 
-  constructor(pr: number, head: string, { env, command = COMMAND }: TryOptions) {
+  constructor(
+    { pr, head, web }: { pr: number; head: string; web?: boolean },
+    { env, command = COMMAND }: TryOptions,
+  ) {
+    const told = web === undefined ? [] : ["--repo-is", web ? "web" : "istack"];
     this.state = { pr, phase: "preparing", says: "Asking GitHub about its pull request …" };
     // Under Electron this keeps the engine's own ELECTRON_RUN_AS_NODE, which makes it a node. By the
     // channel it hears that this engine is gone, however it went, and closes what it opened.
-    this.#child = spawn(process.execPath, [command, "--pr", String(pr), "--head", head], {
+    this.#child = spawn(process.execPath, [command, "--pr", String(pr), "--head", head, ...told], {
       ...{ env, stdio: ["ignore", "pipe", "pipe", "ipc"] },
     });
     const { stdout, stderr } = this.#child;
@@ -90,6 +94,8 @@ class Try {
 export class Tries {
   readonly #options: TryOptions;
   #last: Try | null = null;
+  /** For each pull request whose page was read: whether that said that its repo is a web app. */
+  readonly #told = new Map<number, boolean>();
   #closed = false;
 
   constructor(options: TryOptions) {
@@ -100,6 +106,11 @@ export class Tries {
     return this.#last?.state;
   }
 
+  /** What the user is told by its page before they press, so what runs then is what they were told. */
+  tell(pr: number, see: ToSee | undefined): void {
+    if (see?.kind === "app") this.#told.set(pr, see.web === true);
+  }
+
   /** Runs PR `pr` as it is at commit `head`, the one the user looked at, and no other. */
   start(pr: number, head: string): TryState {
     if (this.#closed) throw new Refusal(503, "iStack is closing");
@@ -107,7 +118,7 @@ export class Tries {
       const { state } = this.#last;
       throw new Refusal(409, `pull request #${state.pr} is being tried now; close that one first`);
     }
-    this.#last = new Try(pr, head, this.#options);
+    this.#last = new Try({ pr, head, web: this.#told.get(pr) }, this.#options);
     return this.#last.state;
   }
 

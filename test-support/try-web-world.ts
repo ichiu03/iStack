@@ -37,12 +37,19 @@ export const packageJson = (more: object = {}): string =>
     ...{ istack: { seed: "seed" }, ...more },
   });
 
-/** Its PR, #7 of WEB_REPO if not said: where git fetches it, and what GitHub says of it. */
+/**
+ * Its PR, #7 of WEB_REPO if not said: where git fetches it, and what GitHub says of it. `main` is the
+ * package.json of its default branch, an earlier one of the app's if not said; null when that has none.
+ */
 export async function webPull(
   dir: string,
   more: object = {},
   files: Record<string, string> = {},
-  { repo, number } = { repo: WEB_REPO, number: 7 },
+  {
+    repo = WEB_REPO,
+    number = 7,
+    main = packageJson(),
+  }: { repo?: string; number?: number; main?: string | null } = {},
 ) {
   const text = packageJson(more);
   const all = { "server.mjs": SERVER, "seed.mjs": SEED, "package.json": text, ...files };
@@ -52,7 +59,7 @@ export async function webPull(
   const own = { state: "OPEN", isCrossRepository: false, author: { login: FAKE_LOGIN } };
   const pr = { ...green.pr, number, headRefOid: origin.head, files: [{ path: "server.mjs" }] };
   const world: PrWorld = {
-    ...{ ...green, packageJson: text, pr: { ...pr, ...own } },
+    ...{ ...green, mainPackageJson: main ?? undefined, packageJson: text, pr: { ...pr, ...own } },
     runs: green.runs.map((run) => ({ ...run, head_sha: origin.head })),
   };
   return { url: origin.url, head: origin.head, world };
@@ -67,8 +74,13 @@ async function openBin(bin: string): Promise<() => string[]> {
 }
 
 /** All an engine needs to try PR #7 of the app for real, everything of the user's in `dir`. */
-export async function webTry(dir: string, more: object = {}, files: Record<string, string> = {}) {
-  const { url, head, world } = await webPull(dir, more, files);
+export async function webTry(
+  dir: string,
+  more: object = {},
+  files: Record<string, string> = {},
+  main?: string | null,
+) {
+  const { url, head, world } = await webPull(dir, more, files, { main });
   const at = (name: string) => join(dir, name);
   for (const name of ["bin", "home", "tmp"]) await mkdir(at(name));
   await writeFile(at("proof.json"), JSON.stringify(world));
@@ -87,7 +99,7 @@ export async function webTry(dir: string, more: object = {}, files: Record<strin
     ...{ GH_TOKEN: "secret-gh", CLAUDE_CODE_OAUTH_TOKEN: "secret-claude", MY_KEY: "secret-key" },
   };
   return {
-    ...{ env, head, opened: await openBin(at("bin")) },
+    ...{ env, head, bin: at("bin"), opened: await openBin(at("bin")) },
     /** What is left of its copies. */
     copies: async () => (await readdir(at("tmp"))).filter((name) => name.startsWith("try-")),
   };

@@ -11,7 +11,7 @@ import { pathToFileURL } from "node:url";
 import type { Browser, BrowserType, Locator, Page } from "@playwright/test";
 import { dropped, Inconclusive, NotUp, type Opened, onStop, picture, type Verb } from "./proof.ts";
 import { inTime, STUDIO } from "./video.ts";
-import { answers, portEnv, Script, seeded, taken, UP_MS } from "./web-script.ts";
+import { needs, portEnv, Script, seeded, UP_MS } from "./web-script.ts";
 import { freePort, type WebSetting, webSetting } from "./web-setting.ts";
 
 /** How long a page may take to open, and what it does once it has. */
@@ -163,7 +163,7 @@ export async function openWeb(root: string, evidence: string): Promise<Opened> {
   const setting = await settingOf(root);
   // The one the engine's lock lets it have, when it is opened behind that.
   const port = Number(process.env.PROVE_PORT) || setting.port || (await freePort());
-  if (await answers(port)) throw taken(port);
+  await needs(port);
   const temp = await mkdtemp(join(tmpdir(), "istack-web-"));
   let server: Script | undefined;
   let browser: Browser | undefined;
@@ -176,13 +176,16 @@ export async function openWeb(root: string, evidence: string): Promise<Opened> {
   try {
     browser = await startBrowser();
     await copyApp(root, join(temp, "app"));
-    if (await answers(port)) throw taken(port); // since: a browser and a copy take a while
+    await needs(port); // since: a browser and a copy take a while
     const place = { cwd: join(temp, "app"), env: scriptEnv(port) };
     const run = (script: string) => {
       server = new Script([process.execPath, "--run", script], place);
       return server;
     };
-    if (setting.seed) await seeded(run(setting.seed), setting.seed);
+    if (setting.seed) {
+      await seeded(run(setting.seed), setting.seed);
+      await needs(port); // since, once more
+    }
     const app = run(setting.script);
     await app.up(port);
     const own = browser;

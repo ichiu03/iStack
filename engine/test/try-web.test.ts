@@ -3,8 +3,18 @@
 // be given. No browser, and nothing on the network. On a Mac all of it is behind the real lock.
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdtemp, readdir, readFile, realpath, rm } from "node:fs/promises";
-import { createServer } from "node:http";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -19,16 +29,18 @@ import {
   webPull,
   webTry,
 } from "../../test-support/try-web-world.ts";
-import { FAKE_LOGIN } from "../../test-support/worker-fake.ts";
-import type { EvidencePage } from "../src/api.ts";
+import { FAKE_LOGIN, REGISTRY } from "../../test-support/worker-fake.ts";
+import { type EvidencePage, ROUTES } from "../src/api.ts";
 import type { Gh } from "../src/gh.ts";
-import { answers } from "../src/prove/web-script.ts";
+import { answers, Script } from "../src/prove/web-script.ts";
+import { startEngine } from "../src/server.ts";
 import { main } from "../src/try/cli.ts";
 import { finishedPage } from "../src/try/finished.ts";
+import { endLeft, isOurs } from "../src/try/left.ts";
 import * as lock from "../src/try/lock.ts";
 import { Tries } from "../src/try/runner.ts";
 import { toSee, WEB_STEPS } from "../src/try/see.ts";
-import { addressOf, isWebApp } from "../src/try/web-app.ts";
+import { addressOf, isIstack, saysWeb } from "../src/try/web-app.ts";
 
 vi.mock("../src/try/lock.ts", { spy: true });
 
@@ -38,15 +50,19 @@ const LONG = { timeout: 60_000, interval: 50 };
 let dir = "";
 const going: Tries[] = [];
 const started: ChildProcess[] = [];
+const stood: Server[] = [];
 beforeEach(async () => {
   dir = await realpath(await mkdtemp(join(tmpdir(), "istack-try-web-")));
 });
 afterEach(async () => {
   for (const tries of going.splice(0)) await tries.close();
   for (const child of started.splice(0)) child.kill("SIGKILL");
+  for (const server of stood.splice(0)) server.close();
   vi.restoreAllMocks();
   await rm(dir, { recursive: true, force: true });
 });
+
+const RUNS_ON = "setInterval(() => {}, 1000);";
 
 type World = Awaited<ReturnType<typeof webTry>>;
 
@@ -57,8 +73,11 @@ function press({ env, head }: World): Tries {
   tries.start(7, head);
   return tries;
 }
-const reaches = (tries: Tries, phase: string) =>
-  vi.waitFor(() => expect(tries.state).toMatchObject({ phase }), LONG);
+async function reaches(tries: Tries, phase: string) {
+  const ends = [phase, "closed", "left", "failed"];
+  await vi.waitFor(() => expect(ends).toContain(tries.state?.phase), LONG);
+  expect(tries.state).toMatchObject({ phase });
+}
 const addressIn = (words = "") => /http:\/\/\S+/.exec(words)?.[0] ?? "";
 const get = async (address: string) => (await fetch(address)).text();
 const portOf = (address: string) => Number(new URL(address).port);
@@ -207,6 +226,179 @@ await import("./server.mjs");
   });
 });
 
+const ISTACK = '{"name":"istack"}';
+/** The install script of a package "electron" that a version brings itself; it notes that it ran. */
+const INSTALLS = {
+  "node_modules/electron/install.js": `require("node:fs").writeFileSync("installed", "");`,
+};
+
+/** An npm in `bin` that does nothing, where iStack's own build would run the real one; answers the PATH. */
+async function idleNpm(bin: string) {
+  await mkdir(bin, { recursive: true });
+  await writeFile(join(bin, "npm"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  return `${bin}:${process.env.PATH}`;
+}
+
+describe("what its repo is, and so the lock it gets", { timeout: 60_000 }, () => {
+  it("isn't for the version to say: a web app's that calls itself istack opens as the web app it is", async () => {
+    const world = await webTry(dir, { name: "istack" }, INSTALLS);
+    await idleNpm(world.bin);
+    const tries = press(world);
+    await reaches(tries, "open");
+    expect(await get(addressIn(tries.state?.says))).toContain(VERSION);
+    const [copy = ""] = await world.copies();
+    expect(existsSync(join(world.env.TMPDIR, copy, "clone/installed"))).toBe(false);
+  });
+
+  it("is the same for iStack: a version of it that goes by another name opens on iStack's samples", async () => {
+    // Of all practice.ts takes from the version, only the first: it says that the window is on its way.
+    const opens = `${RUNS_ON}\nprocess.send("open");\nawait new Promise(() => {});`;
+    const window = { "test-support/alfred-bridge-fake.ts": opens };
+    const files = { ...INSTALLS, ...window };
+    const world = await webTry(dir, { name: "other" }, files, ISTACK);
+    await idleNpm(world.bin);
+    const tries = press(world);
+    await reaches(tries, "open");
+    expect(tries.state?.says).toContain("Close its window when you're done");
+    expect(world.opened()).toEqual([expect.stringMatching(/pr-7\.html$/)]);
+  });
+
+  it("is a web app when its default branch has no package.json yet", async () => {
+    const world = await webTry(dir, { name: "istack" }, {}, null);
+    await reaches(press(world), "open");
+    expect(await get(world.opened()[1] ?? "")).toContain(VERSION);
+  });
+
+  it("isn't guessed: when GitHub can't say, nothing is opened, and it says so", async () => {
+    const world = await webTry(dir);
+    const gh = join(world.bin, "gh");
+    await rename(gh, `${gh}-answers`);
+    const fails = `case "$*" in *contents/package.json) echo "gh: Bad Gateway (HTTP 502)" >&2; exit 1;; esac`;
+    await writeFile(gh, `#!/bin/sh\n${fails}\nexec "$0-answers" "$@"\n`, { mode: 0o755 });
+    const tries = press(world);
+    await reaches(tries, "failed");
+    expect(tries.state?.says).toContain(`couldn't say whether ${WEB_REPO} is iStack itself`);
+    expect(tries.state?.says).toContain("HTTP 502");
+    expect(world.opened()).toEqual([]);
+  });
+
+  it("is what the window said before the press: the engine hands it on", async () => {
+    const pull = await webPull(dir, { name: "istack" });
+    const command = join(dir, "try.cjs");
+    const log = join(dir, "log");
+    await writeFile(
+      command,
+      `require("node:fs").writeFileSync(${JSON.stringify(log)}, process.argv.slice(2).join(" "));`,
+    );
+    const tries = new Tries({ env: process.env, command });
+    going.push(tries);
+    const server = await startEngine({
+      ...{ port: 0, settingsFile: join(dir, "settings"), ledgerFile: join(dir, "ledger.jsonl") },
+      ...{ registryFile: REGISTRY, ticketsFile: join(dir, "conductor.db"), build: "test" },
+      ...{ gh: prFakeGh(() => pull.world), repo: WEB_REPO, tries },
+    });
+    const post = async (path: string, body: object) => {
+      const { port } = server.address() as AddressInfo;
+      const headers = { "content-type": "application/json" };
+      const sent = { method: "POST", headers, body: JSON.stringify(body) };
+      return (await fetch(`http://127.0.0.1:${port}${path}`, sent)).json();
+    };
+    const { see } = (await post(ROUTES.evidence, { pr: 7 })) as EvidencePage;
+    expect(see).toMatchObject({ kind: "app", web: true });
+    expect(see?.risk).toBe(lock.lockWords(process.platform, true));
+    await post(ROUTES.tryStart, { pr: 7, head: pull.head });
+    await reaches(tries, "closed");
+    server.close();
+    expect(await readFile(log, "utf8")).toBe(`--pr 7 --head ${pull.head} --repo-is web`);
+    // And that is the one answer the command goes by.
+    pull.world.mainPackageJson = ISTACK;
+    const { said, shown } = await run(pull, { args: ["--repo-is", "web"], opened: ctrlC });
+    expect(said.join("\n")).toContain(lock.lockWords(process.platform, true));
+    expect(portOf(shown[1] ?? "")).toBeGreaterThan(0);
+  });
+});
+
+/** A server of the user's own on this port. */
+async function stands(port = 0) {
+  const other = createServer((_, answer) => answer.end("the user's own")).listen(port, "localhost");
+  await new Promise((done) => other.once("listening", done));
+  stood.push(other);
+  return (other.address() as AddressInfo).port;
+}
+
+/** Notes that it is here, then waits until the test lets it go on. */
+const WAITS = `import { existsSync, writeFileSync } from "node:fs";
+writeFileSync("here", "");
+while (!existsSync("go")) await new Promise((done) => setTimeout(done, 20));
+`;
+
+describe("the user's own app on the port it must have", { timeout: 60_000 }, () => {
+  /** Tries an app one of whose scripts waits, while the user's own takes its port. */
+  async function meets(files: Record<string, string>) {
+    const port = await freePort();
+    const world = await webTry(dir, { istack: { port, seed: "seed" } }, files);
+    const tries = press(world);
+    const [here, go] = await vi.waitFor(async () => {
+      const [copy = ""] = await world.copies();
+      const clone = join(world.env.TMPDIR, copy, "clone");
+      expect(existsSync(join(clone, "here"))).toBe(true);
+      return [join(clone, "here"), join(clone, "go")] as const;
+    }, LONG);
+    await stands(port);
+    await writeFile(go, "");
+    await vi.waitFor(() => expect(["open", "failed"]).toContain(tries.state?.phase), LONG);
+    expect(world.opened()).toEqual([]);
+    expect(tries.state?.says).toContain(`another program is on port ${port}`);
+    expect(existsSync(here)).toBe(false);
+  }
+
+  it("is never opened when it came up while the sample data was made", () =>
+    meets({ "seed.mjs": WAITS, "server.mjs": RUNS_ON }));
+
+  // Only there is it asked who listens.
+  it.runIf(MAC)("is never opened when it came up just before the app did", () =>
+    meets({ "server.mjs": `${WAITS}${RUNS_ON}` }),
+  );
+
+  /** A server on this port, as a program; `away`: in a process group of its own. */
+  const serves = (port: number, away = false) => {
+    const server = `require("node:http").createServer((_, a) => a.end("ours")).listen(${port}, "127.0.0.1")`;
+    return away
+      ? `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(server)}], { detached: true, stdio: "ignore" }); ${RUNS_ON}`
+      : server;
+  };
+
+  // Not every machine of GitHub's has lsof; its Macs do.
+  it.runIf(existsSync("/usr/sbin/lsof") || existsSync("/usr/bin/lsof"))(
+    "is told from the app by who listens there",
+    async () => {
+      const own = join(dir, "copy/clone");
+      const mark = join(dir, "copy/mark");
+      await mkdir(own, { recursive: true });
+      await writeFile(mark, "");
+      const starts = async (away: boolean) => {
+        const port = await freePort();
+        const env = { PATH: process.env.PATH, HOME: own };
+        const places = { env: process.env, own: [own], mark, local: true, only: port };
+        const command = lock.locked([process.execPath, "-e", serves(port, away)], places);
+        const script = new Script(command, { cwd: own, env });
+        await script.up(port);
+        return { port, script };
+      };
+      const near = await starts(false);
+      expect(await isOurs(near.port, near.script.group, mark)).toBe(true);
+      expect(await isOurs(near.port, near.script.group)).toBe(true); // its group says enough
+      const away = await starts(true);
+      expect(await isOurs(away.port, away.script.group, mark)).toBe(true);
+      expect(await isOurs(away.port, away.script.group, join(dir, "other/mark"))).toBe(false);
+      expect(await isOurs(await stands(), near.script.group, mark)).toBe(false);
+      expect(await isOurs(await freePort(), near.script.group, mark)).toBe(false); // nobody
+      await Promise.all([near.script.end(), away.script.end()]);
+      expect(await endLeft(mark)).toBeNull();
+    },
+  );
+});
+
 /** The command in this process, on what `webPull` made; `show` notes what would be opened. */
 async function run(
   { url, world }: Awaited<ReturnType<typeof webPull>>,
@@ -233,8 +425,6 @@ const ctrlC = async () => void process.emit("SIGINT", "SIGINT");
 const says = (words: string, then: string) => ({
   "server.mjs": `console.log(${JSON.stringify(words)});\n${then}\n`,
 });
-const RUNS_ON = "setInterval(() => {}, 1000);";
-
 interface Down {
   when: string;
   /** Its package.json and its files, where they aren't as usual. */
@@ -296,14 +486,11 @@ describe("a web app that can't come up", { timeout: 60_000 }, () => {
   });
 
   it("starts nothing when another program has the port it must have", async () => {
-    const other = createServer((_, answer) => answer.end("the user's own")).listen(0, "localhost");
-    await new Promise((done) => other.once("listening", done));
-    const { port } = other.address() as AddressInfo;
+    const port = await stands();
     const made = join(dir, "made");
     const seed = `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(made)}, "");`;
     const pull = await webPull(dir, { istack: { port, seed: "seed" } }, { "seed.mjs": seed });
     const { end, shown } = await run(pull);
-    other.close();
     expect(end).toContain(`another program is on port ${port}, which this app needs`);
     expect(shown).toEqual([]);
     expect(existsSync(made)).toBe(false);
@@ -322,13 +509,32 @@ describe("a web app that can't come up", { timeout: 60_000 }, () => {
 });
 
 describe("what it is kept from", { timeout: 60_000 }, () => {
-  it("runs both of its scripts behind the lock, with no port but its own", async () => {
-    const { shown, said } = await run(await webPull(dir), { opened: ctrlC });
-    const port = portOf(shown[1] ?? "");
-    const calls = vi.mocked(lock.locked).mock.calls.filter(([command]) => command[1] === "--run");
-    expect(calls.map(([command]) => command[2])).toEqual(["seed", "dev"]);
-    for (const [, places] of calls) expect(places).toMatchObject({ only: port, local: true });
-    expect(said.join("\n")).toContain("opens it in your own browser");
+  it.each(["web", "istack"])(
+    "runs both scripts of a version named %s behind the lock, with no port but its own",
+    async (name) => {
+      const pull = await webPull(dir, { name }, INSTALLS);
+      const env = { PATH: await idleNpm(join(dir, "bin")) };
+      const { shown, said } = await run(pull, { env, opened: ctrlC });
+      const port = portOf(shown[1] ?? "");
+      const calls = vi.mocked(lock.locked).mock.calls.filter(([command]) => command[1] === "--run");
+      expect(calls.map(([command]) => command[2])).toEqual(["seed", "dev"]);
+      for (const [, places] of calls) expect(places).toMatchObject({ only: port, local: true });
+      expect(said.join("\n")).toContain("opens it in your own browser");
+    },
+  );
+
+  it("opens no folder of the user's to a version that put a link to it where programs are looked for", async () => {
+    const [bin, theirs] = [join(dir, "copy/a.tmp/bin"), join(dir, "home/Documents")];
+    for (const folder of [bin, join(theirs, "journal")]) await mkdir(folder, { recursive: true });
+    const env = { HOME: join(dir, "home"), PATH: `${bin}:${process.env.PATH}` };
+    const profile = () => lock.lockProfile({ env, own: [dirname(bin)], local: true, only: 5000 });
+    const before = profile();
+    for (const name of ["npm", "node"]) await symlink(join(theirs, "journal"), join(bin, name));
+    expect(profile()).toBe(before);
+    await rm(bin, { recursive: true });
+    await symlink(join(theirs, "journal"), bin);
+    await mkdir(join(theirs, "journal/npm"));
+    expect(profile()).toBe(before);
   });
 
   it("says in one line what it can't reach, and that its page is a page like any", () => {
@@ -341,8 +547,7 @@ describe("what it is kept from", { timeout: 60_000 }, () => {
 
   // Elsewhere there is no lock.
   it.runIf(MAC)("reaches no other program's server, no home folder and no network", async () => {
-    const port = await freePort();
-    const other = createServer((_, answer) => answer.end("the user's own")).listen(port);
+    const port = await stands();
     const tries = `import { readdirSync } from "node:fs";
 const got = {};
 const ask = async (name, work) => { try { got[name] = String(await work()).slice(0, 20); } catch { got[name] = "no"; } };
@@ -350,8 +555,7 @@ await ask("server", async () => (await fetch("http://localhost:${port}/")).text(
 await ask("network", async () => (await fetch("https://registry.npmjs.org/")).status);
 await ask("home", () => readdirSync(${JSON.stringify(homedir())}));
 console.log(JSON.stringify(got));`;
-    const { end } = await run(await webPull(dir, {}, { "server.mjs": tries }));
-    other.close();
+    const { end } = await run(await webPull(dir, { name: "istack" }, { "server.mjs": tries }));
     expect(end).toContain('{"server":"no","network":"no","home":"no"}');
   });
 
@@ -368,19 +572,20 @@ console.log(JSON.stringify(got));`;
 });
 
 describe("which repos and changes it is for", () => {
-  const says = (text?: string): Gh => {
-    const world = { repo: WEB_REPO, ...(text && { packageJson: text }) };
-    return prFakeGh(() => world as never);
-  };
+  const github = (world: object): Gh => prFakeGh(() => ({ repo: WEB_REPO, ...world }) as never);
 
-  it("is for a web app in another repo, never for iStack itself", async () => {
+  it("knows iStack itself by its default branch alone, and a version with an app by its own word", async () => {
     const istack = await readFile(join(import.meta.dirname, "../../package.json"), "utf8");
-    const web = (text?: string) => isWebApp(says(text), WEB_REPO, 7);
+    const own = (world: object) => isIstack(github(world), WEB_REPO);
+    expect(await own({ mainPackageJson: istack })).toBe(true);
+    expect(await own({ mainPackageJson: packageJson(), packageJson: istack })).toBe(false);
+    expect(await own({ mainPackageJson: "half of {", packageJson: istack })).toBe(false);
+    expect(await own({ packageJson: istack })).toBe(false);
+    const web = (text?: string) => saysWeb(github({ packageJson: text }), WEB_REPO, 7);
     expect(await web(packageJson())).toBe(true);
     expect(await web(packageJson({ istack: undefined }))).toBe(true);
     expect(await web(packageJson({ scripts: {}, istack: { script: "gone" } }))).toBe(true);
     expect(await web(packageJson({ scripts: { test: "x" }, istack: undefined }))).toBe(false);
-    expect(await web(istack)).toBe(false);
     expect(await web()).toBe(false);
   });
 
@@ -397,6 +602,7 @@ describe("which repos and changes it is for", () => {
     const aside = ["README.md", "docs/a.html", "src/a.test.tsx", "e2e/b.ts", ".github/ci.yml"];
     expect(see(aside).kind).toBe("check");
     expect(toSee("", ["src/pages/today.tsx"], "").kind).toBe("check"); // iStack's own app is in app/
+    expect(toSee("", ["app/page.tsx"], null, true).kind).toBe("check"); // with no app to open
   });
 
   it("says on the finished ticket's page what pressing the button means for a web app", async () => {

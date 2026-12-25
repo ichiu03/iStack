@@ -32,7 +32,8 @@ export interface PrWorld {
   statuses: CommitStatus[];
   comments: IssueComment[];
   files: string[];
-  /** What the PR's version has in its package.json; left out, GitHub has none. */
+  /** What package.json says on the default branch, and in the PR's version; left out, GitHub has none there. */
+  mainPackageJson?: string;
   packageJson?: string;
   artifact: { id: number; files: string[]; size_in_bytes?: number } | null;
   /** The files the PR changes, as GitHub lists them; its README when left out. */
@@ -88,6 +89,7 @@ export function greenWorld(repo = PR_REPO): PrWorld {
   const steps = [step(8, "Run pnpm test"), step(10, "Run xvfb-run --auto-servernum pnpm e2e")];
   return {
     repo,
+    mainPackageJson: '{"name":"istack"}',
     pr: {
       number: 5,
       title: "Make it work",
@@ -155,10 +157,11 @@ const ENDPOINTS: [RegExp, (world: PrWorld, match: RegExpExecArray) => unknown][]
     }),
   ],
   [
-    /^contents\/package\.json\?ref=refs\/pull\/\d+\/head$/,
-    ({ packageJson }) => {
-      if (packageJson === undefined) throw new Error("gh: Not Found (HTTP 404)");
-      return { content: Buffer.from(packageJson).toString("base64") };
+    /^contents\/package\.json(\?ref=refs\/pull\/\d+\/head)?$/,
+    ({ mainPackageJson, packageJson }, [, pull]) => {
+      const text = pull ? packageJson : mainPackageJson;
+      if (text === undefined) throw new Error("gh: Not Found (HTTP 404)");
+      return { content: Buffer.from(text).toString("base64"), encoding: "base64" };
     },
   ],
   [

@@ -21,14 +21,13 @@ import { claudeTemp, runEnv } from "../conductor/claude-worker.ts";
 import { ELECTRON, electronVars } from "../conductor/electron.ts";
 import { makeTemp } from "../conductor/isolation.ts";
 import type { Gh } from "../gh.ts";
-import type { WebSetting } from "../prove/web-setting.ts";
+import { type WebSetting, webSetting } from "../prove/web-setting.ts";
 import { packageRoot } from "../registry.ts";
 import { copyPr } from "../review/clone.ts";
 import { endLeft } from "./left.ts";
 import { type LockPlaces, locked } from "./lock.ts";
 import { TRY_LOOK } from "./pictures.ts";
 import type { TryPull } from "./pull.ts";
-import { webApp } from "./web-app.ts";
 
 /**
  * The iStack that runs this (the repo, or the packaged app), which a pull request can't change: its
@@ -54,8 +53,8 @@ export interface CopyRequest {
   say: (line: string) => void;
   /** More folders its code may use, for tests. */
   more?: string[];
-  /** What opens the app, when it isn't PRACTICE: then it is taken for iStack's own. */
-  practice?: string;
+  /** Its repo is not iStack itself (isIstack), so it is a web app, behind the tighter lock. */
+  web: boolean;
 }
 
 export interface Copy {
@@ -228,7 +227,7 @@ async function install(copy: Copy, says: string, tmp: string, signal: AbortSigna
 
 /** The pull request's commit, copied, installed and built in `dir`; `clean` ends and removes it. */
 export function appCopy(request: CopyRequest) {
-  const { gh, repo, pull, url, env, dir, signal, say, more = [], practice } = request;
+  const { gh, repo, pull, url, env, dir, signal, say, more = [] } = request;
   const session = randomUUID();
   const mark = join(dir, "mark");
   return {
@@ -244,7 +243,7 @@ export function appCopy(request: CopyRequest) {
       signal.throwIfAborted();
       // As it was committed: none of its code has run, and copyPr leaves no links.
       const says = await readFile(join(root, "package.json"), "utf8").catch(() => "{}");
-      const web = practice === undefined ? webApp(says) : null;
+      const web = request.web ? webSetting(says) : null;
       const tmp = await makeTemp({ log: join(dir, "a.log"), session }, HERE, "");
       await writeFile(mark, "", { flag: "wx" });
       const own = copyEnv(env, tmp, root, session);

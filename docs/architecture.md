@@ -368,8 +368,8 @@ process calls the engine.
   `switched-off.ts`, `switched-off-rows.ts`, `risk.ts`, `reviews.ts`, `review-judge.ts`, `review-rows.ts`,
   `verdict.ts`, `skill-edit.ts`, `proof-brief.ts`, `wanted-proof.ts`, `proof-desk.ts`, `prove-tool.ts`, `browser.ts`, `claude-worker.ts`, `secrets.ts`,
   `isolation.ts` (it runs the secret scan) and every `planted*.ts`, `evidence*.ts` and `cloud-*.ts`; `engine/src/prove/`, what
-  proves a change in a web app; and `engine/src/try/lock.ts`, the sandbox a pull request is
-  tried in on the user's Mac), listed as `PROTECTED` in the script. `judged-lists.test.ts` ties these,
+  proves a change in a web app; `engine/src/try/lock.ts`, the sandbox a pull request is
+  tried in on the user's Mac, and `engine/src/try/web-app.ts`, which picks how tight that is), listed as `PROTECTED` in the script. `judged-lists.test.ts` ties these,
   `AGENTS.md` and `.istack/risk.yaml`, where each is high risk, to one another. Added files pass, except those in `ALWAYS`, which could fake or switch
   off a check or steer an agent (workflows, `.github/actions/`, `.node-version`; `.gitignore` and
   `.ignore`, `.gitattributes` (it can hide what changed), Biome config, `tsconfig*.json` and `jsconfig*.json`, in any folder, since the nearest one counts;
@@ -2256,7 +2256,7 @@ pstack's text steers every agent, so a run works by the newest version, but neve
   are too strict on a sound change.
 
 ## Trying a pull request
-- `node engine/src/try/cli.ts --pr <n> [--head <commit>] [--page-only] [--notes <file.json>] [--debug-port <port>]`
+- `node engine/src/try/cli.ts --pr <n> [--head <commit>] [--page-only] [--notes <file.json>] [--debug-port <port>] [--repo-is web|istack]`
   opens that pull request's version of the app on sample data, and one page about it. It only reads
   GitHub. `.claude/skills/try-it/SKILL.md` is how an agent hands work over with it.
 - Refused before anything is fetched: a fork's PR, or one the user's own gh login didn't open.
@@ -2278,7 +2278,7 @@ pstack's text steers every agent, so a run works by the newest version, but neve
   limited to local folders), and the pretend gh and claude first on PATH.
 - On a Mac every step runs under `sandbox-exec` (`lock.ts`). It writes only in its own two folders. It
   reads nothing in the home folders, `/Users`, `/Volumes`, the temp folders or iStack's files, except
-  those two, iStack's files beside them, and the folders of node and npm. It reaches no unix socket
+  those two, iStack's files beside them, and the folders of node and npm (never looked for in the code's own folders, where a link could stand in for them). It reaches no unix socket
   but its own and the address lookup's (so not the ssh agent), nor the running engine's port by any
   address, nor the keychain, the clipboard, the microphone or the camera; and it can't open apps,
   send Apple events, change settings, or signal or look into other programs. Nor does it get another
@@ -2336,15 +2336,25 @@ pstack's text steers every agent, so a run works by the newest version, but neve
   the ticket store each time it is read (`finished.ts`), since GitHub deletes a run's pictures after a while. Once the
   ticket has shipped, the kept page is shown when GitHub can't be read or proves less of the same
   commit. One that ships before the window ever showed it is read from GitHub, while GitHub has it.
-- A web app in another repo (`web-app.ts`; its package.json has `dev`, `start` or `istack`, and isn't named `istack`):
+- What a repo is decides the lock, so it is asked of package.json on its default branch (`isIstack`), never of the
+  version or the branch it goes to: iStack's own way only when that says `istack`; none there means a web app. When GitHub can't
+  say, nothing is opened. The one answer goes to the words, the page and the copy; the engine hands
+  the command what the ticket's page said (`tell`, `--repo-is`).
+- A web app in another repo (`web-app.ts`):
   - The same copy, install and lock, but no build and no Electron. `Script` (`prove/web-script.ts`) runs its `seed`, then its
     script, each as `node --run`, on its fixed port or a free one. Once that answers, the page opens, then the app
-    in front of it, both by `open`, in the user's own browser.
+    in front of it, both by `open`, in the user's own browser. The port is looked at again right before the script
+    starts, and on a Mac lsof says who listens there once it answers: only this try's programs (their process group, or the
+    mark) are opened, so never the user's own app on a fixed port (`isOurs`; elsewhere nobody asks).
   - The lock is tighter (`local`, `only`): of this Mac's ports it reaches only its own, and no network. So it can't find the data
     of the real app the user may run on the same Mac. Also: one server only, and no database that listens on a port.
   - Its page is in the user's browser, where no lock is: it can use the network as any page can. Browsers send `localhost`'s cookies to every
     port, so it opens at `try-<random>.localhost` where this machine finds such names (`addressOf`), and gets none
-    of theirs. Known gap: where it doesn't, the address is `localhost`, and it does get them.
+    of theirs. Known gaps: where it doesn't, the address is `localhost`, and it does get them; and a cookie another local app
+    set for all of localhost (`Domain=localhost`) may reach it in a browser that allows that.
+  - Known gaps of the port: the version names a fixed one itself. A program that listens there on another address of this Mac
+    only isn't seen before the app starts, and one that comes up while `seed` runs can be reached until that ends.
+    pnpm, but none of the version's code, runs behind the wider lock while it installs.
   - It gets no login. The page and the window say what it has to show: what `seed` made (the page has the last it printed, such as a
     made-up account), or nothing. iStack can't tell whether an app wants a real account, so both say
     that one that asks for it without a `seed` can't be tried.
@@ -2353,8 +2363,8 @@ pstack's text steers every agent, so a run works by the newest version, but neve
     there, say) fails, and says so in those lines.
   - It has no window to close, so the user ends it from the ticket. The command also ends when the engine that started it is
     gone, however it went (`disconnect` of its channel, iStack's own samples too).
-  - `isWebApp` asks GitHub for the version's package.json. A change to anything but tests, docs and `.github/` gives the
-    button (`web` in `ToSee`). `engine/test/try-web.test.ts` runs the real command with a pretend `open`; on GitHub's Macs it
+  - `saysWeb` asks GitHub for the version's package.json: with `dev`, `start` or `istack` there, a change to anything but tests, docs
+    and `.github/` gives the button (`web` in `ToSee`). `engine/test/try-web.test.ts` runs the real command with a pretend `open`; on GitHub's Macs it
     also opens a real Vite app (`test-support/vite-app/`) behind the lock.
 - The packaged app can't open a window for another program or run pnpm on its own Node, so there the
   command uses the user's Node, found on PATH, and says how to install one when it is missing or too

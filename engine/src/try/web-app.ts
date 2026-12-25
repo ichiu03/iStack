@@ -3,7 +3,8 @@
 // own browser. It runs behind the copy's lock and reaches no port but its own, so neither the network nor
 // another program's server, such as the app the user runs for real.
 //
-// It gets no login. What it has to show comes from the script its repo names to make sample data
+// Which lock a version gets is asked of its repo's default branch (isIstack), never of the version, which could
+// otherwise pick the wider one. It gets no login. What it has to show comes from the script its repo names to make sample data
 // (`"istack": { "seed": … }`), run first, behind the same lock.
 import { randomBytes } from "node:crypto";
 import { lookup } from "node:dns/promises";
@@ -11,37 +12,54 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { enginePort } from "../api.ts";
 import type { Gh } from "../gh.ts";
 import { NotUp } from "../prove/proof.ts";
-import { answers, portEnv, Script, seeded, taken, UP_MS } from "../prove/web-script.ts";
-import { freePort, SEED, type WebSetting, webSetting } from "../prove/web-setting.ts";
+import { needs, portEnv, Script, seeded, taken, UP_MS } from "../prove/web-script.ts";
+import { freePort, SEED, type WebSetting } from "../prove/web-setting.ts";
 import type { Copy, Opened } from "./app.ts";
+import { isOurs } from "./left.ts";
 import { locked } from "./lock.ts";
 
 type Json = Record<string, Record<string, unknown> | string | undefined> | null;
 
-/** Whether a version with this package.json is of iStack itself, which opens on samples of its own. */
-const isIstack = (text: string): boolean => (JSON.parse(text) as Json)?.name === "istack";
-
-/** How the version with this package.json is started; null for iStack's own. Throws what it doesn't say. */
-export const webApp = (text: string): WebSetting | null =>
-  isIstack(text) ? null : webSetting(text);
-
-/** Whether this package.json says that its repo is a web app, though maybe not all it takes to start it. */
-export function saysWeb(text: string): boolean {
-  const { scripts, istack } = (JSON.parse(text) as Json) ?? {};
-  const starts = Object.keys(scripts ?? {}).some((name) => name === "dev" || name === "start");
-  return !isIstack(text) && (starts || istack !== undefined);
-}
-
-/** The same, of a pull request's version, asked of GitHub; false when it can't say. */
-export async function isWebApp(gh: Gh, repo: string, pr: number): Promise<boolean> {
+/** The repo's package.json as GitHub has it, on its default branch or at `ref`; null when there is none. */
+async function packageJson(gh: Gh, repo: string, ref = ""): Promise<Json> {
+  const said = await gh(["api", `repos/${repo}/contents/package.json${ref}`]).catch(
+    (error: Error) => {
+      if (/\bHTTP 404\b/.test(error.message)) return null;
+      throw error;
+    },
+  );
+  if (said === null) return null;
+  const { content, encoding } = JSON.parse(said) as { content: string; encoding: string };
+  if (encoding !== "base64") throw new Error("GitHub gave no package.json that can be read");
   try {
-    const file = `repos/${repo}/contents/package.json?ref=refs/pull/${pr}/head`;
-    const { content } = JSON.parse(await gh(["api", file])) as { content: string };
-    return saysWeb(Buffer.from(content, "base64").toString("utf8"));
+    return JSON.parse(Buffer.from(content, "base64").toString("utf8")) as Json;
   } catch {
-    return false; // it has none, as a rule
+    return null; // it says nothing
   }
 }
+
+/**
+ * Whether the repo is iStack itself, whose versions open on samples of their own behind a wider lock: only when
+ * package.json on its default branch says so. No version can change that answer, and nor can the branch a pull
+ * request goes to. Throws when GitHub can't say.
+ */
+export const isIstack = async (gh: Gh, repo: string): Promise<boolean> => {
+  const json = await packageJson(gh, repo).catch((error: Error) => {
+    throw new Error(
+      `GitHub couldn't say whether ${repo} is iStack itself, so nothing was opened: ${error.message}`,
+    );
+  });
+  return json?.name === "istack";
+};
+
+/** Whether a version in another repo says that it is a web app, though maybe not all it takes to start it. */
+export async function saysWeb(gh: Gh, repo: string, pr: number): Promise<boolean> {
+  const { scripts, istack } = (await packageJson(gh, repo, `?ref=refs/pull/${pr}/head`)) ?? {};
+  const starts = Object.keys(scripts ?? {}).some((name) => name === "dev" || name === "start");
+  return starts || istack !== undefined;
+}
+
+const MAC = process.platform === "darwin";
 
 /** How long this machine may take to say whether it finds a name. */
 const FIND_MS = 3000;
@@ -57,7 +75,8 @@ export interface OpenedWeb extends Opened {
 /**
  * Its address: a name of this try's own where this machine finds such names. A browser sends the cookies of
  * `localhost` to whatever is on any port of it, so there it would get those of the user's other apps, and
- * could replace them.
+ * could replace them. Known gap: a cookie that another app of this machine set for all of localhost
+ * (`Domain=localhost`) may still reach it, in a browser that allows such a cookie.
  */
 export async function addressOf(port: number, find: typeof lookup = lookup): Promise<string> {
   const own = `try-${randomBytes(4).toString("hex")}.localhost`;
@@ -89,7 +108,7 @@ export async function openWeb(
 ): Promise<OpenedWeb> {
   const port = fixed ?? (await freePort());
   if (port === enginePort(copy.lock.env)) throw new Error(`port ${port} is iStack's own`);
-  if (await answers(port)) throw taken(port);
+  await needs(port);
   const place = { cwd: copy.root, env: { ...copy.env, ...portEnv(port) } };
   const lock = { ...copy.lock, local: true, only: port };
   const run = (name: string) => {
@@ -100,8 +119,14 @@ export async function openWeb(
   };
   try {
     const made = seed === null ? null : await seeded(run(seed), seed);
+    await needs(port); // since: making the data can take a while
     const app = run(script);
-    await app.up(port, openMs).catch(async (error: Error) => {
+    const up = async () => {
+      await app.up(port, openMs);
+      // Else what answers is some other program, maybe the app as the user runs it for real.
+      if (MAC && !(await isOurs(port, app.group, copy.lock.mark))) throw taken(port);
+    };
+    await up().catch(async (error: Error) => {
       await app.end();
       throw error;
     });
