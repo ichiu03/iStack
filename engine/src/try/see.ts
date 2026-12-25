@@ -23,6 +23,22 @@ export const PLAIN_STEPS: TryStep[] = [
   },
 ];
 
+/** The same for a web app in another repo, whatever it is. */
+export const WEB_STEPS: TryStep[] = [
+  {
+    do: "Look at the page it opens on.",
+    see: "The app, with nothing missing and no error on it.",
+  },
+  {
+    do: "Click your way to each of its main pages, and back.",
+    see: "Each one opens, with something on it.",
+  },
+  {
+    do: "Add or change something, then reload the page.",
+    see: "What you did is still there.",
+  },
+];
+
 const MOST_SHOWN = 3;
 const MOST_OUTPUT = 1500;
 /** The most of a description that is read, in lines and in characters of each. */
@@ -222,21 +238,34 @@ export const ownSteps = (body: string): TryStep[] =>
 
 /** A file the app is made of, so the change may show in its window. */
 const inApp = (file: string) => /^app\/(?!test\/)/.test(file);
+/** A file of a web app's repo that nobody sees in the app: its tests, its docs and what GitHub runs. */
+const aside = (file: string) =>
+  /(?:^|\/)(?:tests?|__tests__|e2e|docs|\.github)\/|\.(?:test|spec)\.\w+$|\.md$/.test(file);
 /** `gh pr view` lists no more files than this, so a change this big may touch the app unseen. */
 const FILES_LISTED = 100;
 
 const NOTHING = { steps: [], own: false, runs: [], checks: [], missing: null, risk: null };
 
-/** What to see of the pull request with this description that changes these files. */
-export function toSee(body: string, files: string[], risk: string): ToSee {
-  if (files.some(inApp) || files.length >= FILES_LISTED) {
-    const steps = ownSteps(body);
-    const own = steps.length > 0;
-    const missing = own
-      ? null
-      : "Its pull request doesn't say what to click for this change. These only show that the app still works.";
-    return { ...NOTHING, kind: "app", steps: own ? steps : PLAIN_STEPS, own, missing, risk };
-  }
+/** The same of one that changes its app: its own steps, or ones for any change. */
+function appToSee(body: string, risk: string, web: boolean): ToSee {
+  const steps = ownSteps(body);
+  const own = steps.length > 0;
+  const missing = own
+    ? null
+    : "Its pull request doesn't say what to click for this change. These only show that the app still works.";
+  const plainSteps = web ? WEB_STEPS : PLAIN_STEPS;
+  const see = { ...NOTHING, steps: own ? steps : plainSteps, own, missing, risk };
+  return { ...see, kind: "app", ...(web && { web }) };
+}
+
+/**
+ * What to see of the pull request with this description that changes these files; `web`: its repo is a web
+ * app, and not iStack. Without `risk` it has no app that could be opened.
+ */
+export function toSee(body: string, files: string[], risk: string | null, web = false): ToSee {
+  const shows = web ? (file: string) => !aside(file) : inApp;
+  if (risk !== null && (files.some(shows) || files.length >= FILES_LISTED))
+    return appToSee(body, risk, web);
   const entries = entriesOf(body);
   const runs = typed(entries);
   if (runs.length) return { ...NOTHING, kind: "command", runs };
@@ -277,7 +306,13 @@ function gapIn(checks: ToSee["checks"]): string | null {
 }
 
 /** The same, read from GitHub. When that fails, it says so: the rest of the page still stands. */
-export async function readToSee(gh: Gh, repo: string, pr: number, risk: string): Promise<ToSee> {
+export async function readToSee(
+  gh: Gh,
+  repo: string,
+  pr: number,
+  risk: string | null,
+  web = false,
+): Promise<ToSee> {
   try {
     const shown = await forRepo(gh, repo)(["pr", "view", String(pr), "--json", "body,files"]);
     const { body, files } = JSON.parse(shown) as { body: string; files: { path: string }[] };
@@ -285,10 +320,16 @@ export async function readToSee(gh: Gh, repo: string, pr: number, risk: string):
       body,
       files.map((file) => file.path),
       risk,
+      web,
     );
   } catch (error) {
-    console.error(`istack engine: what PR #${pr} changes: ${(error as Error).message}`);
-    const missing = "iStack couldn't read from GitHub what its pull request changes.";
-    return { ...NOTHING, kind: "check", missing };
+    return unread(pr, error as Error);
   }
+}
+
+/** What is shown, and no button, when GitHub couldn't be read. */
+export function unread(pr: number, error: Error): ToSee {
+  console.error(`istack engine: what PR #${pr} changes: ${error.message}`);
+  const missing = "iStack couldn't read from GitHub what its pull request changes.";
+  return { ...NOTHING, kind: "check", missing };
 }

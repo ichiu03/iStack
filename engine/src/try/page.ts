@@ -13,7 +13,8 @@ import { CHANGED, prose } from "../review/prose.ts";
 import type { Notes } from "./notes.ts";
 import type { Picture, Pictures } from "./pictures.ts";
 import type { TryPull } from "./pull.ts";
-import { ownSteps, PLAIN_STEPS } from "./see.ts";
+import { ownSteps, PLAIN_STEPS, WEB_STEPS } from "./see.ts";
+import { dataWords } from "./web-app.ts";
 
 export interface PageFacts {
   pull: TryPull;
@@ -22,6 +23,8 @@ export interface PageFacts {
   evidence: EvidencePage;
   notes: Notes;
   pictures: Pictures;
+  /** For a web app in another repo: where it is open, null when only this page is made (OpenedWeb). */
+  web?: { address: string | null; seeded: string | null };
 }
 
 const POLICY =
@@ -99,7 +102,23 @@ function changedSection(facts: PageFacts): string {
     : "<p>The pull request doesn't say in plain words what changed.</p>";
 }
 
-function clickSection({ notes, pull, body }: PageFacts): string {
+/** Where the steps are done. */
+function whereSection({ pull, web }: PageFacts): string {
+  const command = `<code>node engine/src/try/cli.ts --pr ${pull.number}</code>`;
+  if (!web) {
+    return `<p class="soft">Do these in the sample app: ${command}. Its tickets, GitHub and Claude are pretend.</p>`;
+  }
+  if (!web.address)
+    return `<p class="soft">Do these in the app: ${command} opens it in your browser.</p>`;
+  const said = web.seeded
+    ? `<p class="soft">The script that made its sample data printed this last: ${text(web.seeded)}</p>`
+    : "";
+  return `<p>Do these in the app, open at <a href="${text(web.address)}">${text(web.address)}</a> until you close it.</p>
+<p class="soft">${text(dataWords(web.seeded !== null))}</p>${said}`;
+}
+
+function clickSection(facts: PageFacts): string {
+  const { notes, body, web } = facts;
   const noted = notes.clicks.length > 0;
   const written = noted ? notes.clicks : ownSteps(body);
   const own = written.length > 0;
@@ -107,11 +126,11 @@ function clickSection({ notes, pull, body }: PageFacts): string {
   const intro = own
     ? whose
     : "<p>Nobody wrote steps for this change. These only show that the app still works:</p>";
-  const steps = (own ? written : PLAIN_STEPS).map(
+  const steps = (own ? written : web ? WEB_STEPS : PLAIN_STEPS).map(
     (step) => `<li>${text(step.do)}<span>You should see: ${text(step.see)}</span></li>`,
   );
   return `${intro}<ol class="steps">${steps.join("\n")}</ol>
-<p class="soft">Do these in the sample app: <code>node engine/src/try/cli.ts --pr ${pull.number}</code>. Its tickets, GitHub and Claude are pretend.</p>`;
+${whereSection(facts)}`;
 }
 
 const MARKS: Record<CriterionEvidence["status"], string> = {

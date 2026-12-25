@@ -812,3 +812,7 @@ change 4.2; those stay as built until their replacement is in.
   found two ways to hide a skipped test in a page file; its session fixes those and five smaller points. #169's red window test had a real cause: after a start,
   tickets missing from GitHub's list were asked about one after another, and new ones showed only then; six at a time now. #164 has two red tests, with its session.
   #179 clashed on GitHub only and is joined. 10.2 (the daily limit as the only one) and 10.10 (the outside reviewer's seat) are pushed and end their last runs.
+- 2026-12-25, 04:30: #179 (two repos that never mix) and #169 ("Try it" for web apps) are in. The lock for a repo's own proof tool, which waited for #169, is up.
+  10.4's second step is joined, read and with a fresh checker, and so is the outside reviewer's seat (10.10). The daily limit as the only limit (10.2) is read
+  and joins #179 before its check: at the limit every run on the Mac is saved, paused and goes on by itself with no try used; a run in the cloud keeps fixed
+  limits until 10.4's fourth step. Started: 10.9's third part, iStack at work on two repos at once.
