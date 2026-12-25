@@ -81,9 +81,7 @@ describe("a test that is off in a plain file", () => {
     expect(() => testsOf('a = / 2; it.skip("a", f); 4 /;')).toThrow(hidden);
     for (const name of ["\\u0073kip", "\\u{73}kip"])
       expect(() => testsOf(`it.${name}("a", f);`)).toThrow("a letter by its number");
-  });
-
-  it("isn't asked about where a text, a remark or a template only tells of one", () => {
+    // A text, a remark, a template or a pattern that only tells of one is no such place.
     const told = `// ${OFF}\nconst a = '${OFF}';\nconst b = \`\n${OFF}\n\`;\nc = /it\\.skip\\(/;`;
     expect(offIn(told, false)).toEqual([]);
   });
