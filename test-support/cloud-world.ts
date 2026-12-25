@@ -28,15 +28,18 @@ import {
   keyFile,
   logFile,
   sealedFile,
+  sendsFile,
   unlistedFile,
 } from "./cloud-github.ts";
+import { CLOUD_TIMING } from "./cloud-timing.ts";
 import type { Act, Change } from "./fake-resuming-claude.ts";
 import { FAKE_REPO, world as githubWorld, issue } from "./github-fake.ts";
 import { filesUnder, oneOwnerWorld } from "./one-owner-world.ts";
 import { DOCS_TICKET, fakeRunGh, REGISTRY, type RunIssue } from "./worker-fake.ts";
 
 const PRICES = join(import.meta.dirname, "..", ".istack", "prices.yaml");
-export const CLOUD_TIMING = { findMs: 20, finds: 5, pollMs: 50, againMs: 300, goneMs: 60_000 };
+
+export { CLOUD_TIMING };
 
 /** Shell that finds the outbox, `$box`, and has git know who commits, before a test's own. */
 const agentOf = (script: string) => `#!/bin/sh
@@ -60,9 +63,12 @@ export const isAsk = (args: string[]) => args.some((arg) => arg.endsWith("/dispa
 export async function cloudWorld({
   script,
   plan = [],
+  sends,
 }: {
   script?: string;
   plan?: (Act | Change)[];
+  /** How often, in seconds, its machines send what is saved on the way; never without it. */
+  sends?: { every: number; soon: number };
 } = {}) {
   const world = await oneOwnerWorld(...plan);
   const { w, file } = world;
@@ -77,6 +83,7 @@ export async function cloudWorld({
   }
   const hub: CloudHub = { dir: file("hub"), origin: w.origin, agent };
   mkdirSync(hub.dir);
+  if (sends) writeFileSync(sendsFile(hub), JSON.stringify(sends));
   const { publicKey, privateKey } = newKeys();
   writeFileSync(keyFile(hub), privateKey);
   writeFileSync(file("settings"), `cloud=on\ncloud_key=${publicKey}\n`);
@@ -102,7 +109,8 @@ export async function cloudWorld({
   /** An engine with the cloud. */
   const engine = (over: Partial<RunnerDeps> = {}) => {
     const { deps } = world.runner;
-    const timing = { ...(deps.timing as NonNullable<typeof deps.timing>), cloud: CLOUD_TIMING };
+    const cloud = { ...CLOUD_TIMING, ...(sends && { sentMs: 30 }) };
+    const timing = { ...(deps.timing as NonNullable<typeof deps.timing>), cloud };
     const runner = new Runner({ ...deps, gh, timing, ...over });
     const places = { workDir: file("work"), runsDir: file("runs") };
     const made = { runner, starts: new Starts({ runner, places, repo: FAKE_REPO }) };

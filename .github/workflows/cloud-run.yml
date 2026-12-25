@@ -13,6 +13,9 @@ run-name: Cloud run ${{ inputs.request_id || format('on PR {0}', github.event.nu
 # encrypted to `public_key`, whose private half only the engine has, and the job's script
 # (engine/src/conductor/cloud-job.ts) prints only fixed words. Never add an input that says anything.
 #
+# While the agent works, a step beside it (`send-saves`) sends that same sealed file every few minutes, so a
+# machine that is lost takes only minutes of work along, and small pull requests land without waiting for the end.
+#
 # For now it runs a PRETEND Claude, on pull requests that change it, for proof: no model, no login, no
 # secrets. (The `claude-sandbox` job runs the real Claude Code, asking a pretend API on the same
 # machine, with a made-up login.) A dispatch, which is how the engine asks for a run, starts no job.
@@ -49,6 +52,7 @@ on:
     paths:
       - .github/workflows/cloud-run.yml
       - .github/actions/cloud-machine/**
+      - .github/actions/send-saves/**
       - engine/src/conductor/cloud-*.ts
       - test-support/*cloud*.ts
 
@@ -80,6 +84,16 @@ jobs:
         with:
           node-version-file: .node-version
       - uses: ./.github/actions/cloud-machine
+      # Sends what the script has saved every few minutes while the agent works, so that a machine that is lost
+      # takes only minutes of it along, and a small pull request lands without waiting for the end. Only this
+      # step gets the token to upload with; the agent can't read it (the `sends-saves` job).
+      - name: Send the work as it goes
+        id: saves
+        background: true
+        uses: ./.github/actions/send-saves
+        with:
+          folder: ${{ runner.temp }}/cloud-run
+          uploader: actions/upload-artifact/cf430e030ddbb5b0abf93d22962f4752f3646cd9
       # `exec`, so GitHub's cancel signals the script itself, not a shell around it. The script stops
       # the agent at the request's own `minutes`. This is longer than the most a ticket may take
       # (`budgets:` in .istack/agents.yaml, times hard_multiplier), and shorter than the job's own
@@ -92,6 +106,10 @@ jobs:
           CLOUD_JOB_HOME: /home/agent
           CLOUD_JOB_REPO: ${{ github.server_url }}/${{ github.repository }}
           CLOUD_JOB_OUT: ${{ runner.temp }}/cloud-run
+      # GitHub takes no `if` here, and does it however the step before ended, a cancel and a time limit too.
+      # Without it the job would wait for the one above until its own limit.
+      - name: Stop sending
+        cancel: saves
       # Also after a cancel, which is how a stopped run's saved work gets out. Not zipped, so the
       # artifact is the file itself, named for the run's attempt.
       - name: Hand back the sealed work
@@ -133,6 +151,13 @@ jobs:
   #     - uses: ./.github/actions/cloud-machine
   #       with:
   #         claude: "true"
+  #     - name: Send the work as it goes
+  #       id: saves
+  #       background: true
+  #       uses: ./.github/actions/send-saves
+  #       with:
+  #         folder: ${{ runner.temp }}/cloud-run
+  #         uploader: actions/upload-artifact/cf430e030ddbb5b0abf93d22962f4752f3646cd9
   #     - name: Run the agent
   #       timeout-minutes: 200
   #       run: exec /opt/istack/bin/node engine/src/conductor/cloud-job.ts /opt/istack/bin/claude
@@ -146,6 +171,8 @@ jobs:
   #         CLOUD_JOB_PARCELS: ${{ github.api_url }}/repos/${{ github.repository }}/git/blobs
   #         CLOUD_JOB_RUNS: ${{ github.api_url }}/repos/${{ github.repository }}/actions/workflows/cloud-run.yml/runs?event=workflow_dispatch&per_page=100
   #         CLOUD_JOB_TOKEN: ${{ github.token }}
+  #     - name: Stop sending
+  #       cancel: saves
   #     - name: Hand back the sealed work
   #       if: always()
   #       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -176,6 +203,55 @@ jobs:
           claude: "true"
       - name: The login is out of the agent's reach
         run: exec /opt/istack/bin/node test-support/cloud-login-proof.ts
+
+  # That a run's work reaches GitHub while its agent works, and the agent can't get at the token for that.
+  # As attempt 9<n>, since a run's artifacts are one lot: the `agent` job beside it has its own by these names.
+  sends-saves:
+    if: >-
+      github.event_name == 'pull_request' &&
+      !(startsWith(github.head_ref, 'istack/') && contains(github.head_ref, '/piece/') && startsWith(github.base_ref, 'istack/'))
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/cloud-machine
+      - name: Send the work as it goes
+        id: saves
+        background: true
+        uses: ./.github/actions/send-saves
+        with:
+          folder: ${{ runner.temp }}/cloud-run
+          uploader: actions/upload-artifact/cf430e030ddbb5b0abf93d22962f4752f3646cd9
+          every: "10"
+          soon: "2"
+          attempt: 9${{ github.run_attempt }}
+      - name: The work is there while the agent works, and the token out of its reach
+        run: >-
+          exec /opt/istack/bin/node test-support/cloud-saves-proof.ts
+          "$(git ls-remote origin refs/heads/main | cut -f1)" "$RUNNER_TEMP/cloud-run" "$RUNNER_TEMP/over" "9$GITHUB_RUN_ATTEMPT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Stop sending
+        cancel: saves
+      - name: Hand back the sealed work
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/cloud-run/cloud-run-9${{ github.run_attempt }}.sealed
+          archive: false
+          retention-days: 1
+      - name: The job is over within a minute of its agent
+        run: |
+          took=$(($(date +%s) - $(cat "$RUNNER_TEMP/over")))
+          echo "$took s after it"
+          [ "$took" -lt 60 ]
 
   # The agent has no login to push with. This tries with the best one a job here has, the job's own
   # token, and passes only if GitHub refuses it.

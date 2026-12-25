@@ -7,6 +7,7 @@ import { readdir, readFile, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { TicketKey } from "../api.ts";
 import type { CloudInputs, CloudRequest } from "./cloud-result.ts";
+import type { SeenSave } from "./cloud-run.ts";
 import { writePrivate } from "./private-file.ts";
 
 type AttemptOf = TicketKey & { attempt: number };
@@ -29,6 +30,8 @@ export interface KeptRun {
   extra: number[];
   /** The user stopped it. */
   stop: boolean;
+  /** The newest of what it sent while it works whose work is saved here (cloud-saves.ts). */
+  sent?: SeenSave;
   /**
    * The ticket's run it was, once that ended though GitHub was asked for more runs than it had listed: it
    * may still start one, or though one GitHub named may still work (`loose`): so this is kept, without the
