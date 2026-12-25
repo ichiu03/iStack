@@ -113,6 +113,15 @@ const OTHER_PATH =
 export const namesPath = (text: string): boolean => noPaths(text) !== text || OTHER_PATH.test(text);
 
 /**
+ * Text without what a reader can't see: zero-width and tag characters could carry words to the worker who gets
+ * the ticket that the user never saw.
+ */
+export const visible = (text: string): string => text.replace(/\p{Cf}/gu, "");
+
+/** A path from the repo's root, with nothing in it that could end the code mark it goes in. */
+export const IN_REPO = /^(?!.*\.\.)[\w.@-]+(\/[\w.@-]+)*\/?$/;
+
+/**
  * Text that does nothing on GitHub: no tag or comment that hides what follows, no link or picture, no
  * code mark left open, nobody mentioned and no other repo's issue linked to.
  */
@@ -159,7 +168,7 @@ function logDraft(mistakes: readonly Correction[], after: number[]): Draft {
   return {
     ...{ title: `Log ${what}`, type: "docs" },
     body: body({
-      Goal: `\`${MISTAKES_FILE}\` has the mistakes the user corrected.`,
+      Goal: `\`${MISTAKES_FILE}\` has the mistakes that were caught.`,
       Why: [
         "A mistake that is written down shows when it is made again, and then earns a check.",
         `Each is a row at the end of the table, word for word:\n${mistakes.map((one) => rowLine(rowOf(one))).join("\n")}`,
@@ -388,7 +397,7 @@ function logOffer(store: TicketStore, repo: string, asked: boolean) {
     .toSorted((a, b) => a.id - b.id)
     .map((one) => ({ ...one, offered: true }));
   for (const one of mistakes) store.putCorrection(repo, one);
-  const say = `What you corrected can go in \`${MISTAKES_FILE}\`, which anyone can read: the rows are below. Tell me what to reword or leave out. If you cancel, they stay in iStack.`;
+  const say = `The mistakes caught so far can go in \`${MISTAKES_FILE}\`, which anyone can read: the rows are below. Tell me what to reword or leave out. If you cancel, they stay in iStack.`;
   return { say, drafts: [logDraft(mistakes, open)], mistakes, log: true };
 }
 
@@ -404,13 +413,14 @@ const EXPECTED = /^What should have happened: (.+)$/m;
 /** One as a correction, fit for a public file; null when its words aren't. */
 function asCorrection({ title, body, category, file, number, at }: Found): Correction | null {
   const expected = EXPECTED.exec(body)?.[1] ?? "do what the ticket asks";
-  const texts = [plain(title, 300), plain(expected, 200)];
+  const texts = [plain(visible(title), 300), plain(visible(expected), 200)];
   if (texts.some(namesPath) || findSecret(texts.join("\n"))) return null;
   const [what = "", fix = ""] = texts.map(inert);
   if (!what || !fix) return null;
   return {
     ...{ date: today(new Date(at)), by: `the final check, on #${number}`, what, fix },
-    ...{ kind: category.replaceAll("-", " "), files: file ? [file] : [], ticket: number },
+    ...{ kind: category.replaceAll("-", " "), ticket: number },
+    files: file && IN_REPO.test(file) ? [file] : [],
     like: null,
   };
 }

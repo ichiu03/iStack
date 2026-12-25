@@ -24,40 +24,39 @@ export interface Found extends Finding {
 }
 
 /**
- * Whether what a review found is proven: it ran the change, and the builder didn't dispute it. One that loses
- * its dispute is found again by the review after, which counts by itself.
+ * Whether a mistake a review found is proven: it ran the change, and the builder didn't dispute that kind, then
+ * or in a later review of the ticket. One that loses its dispute is found again by the review after, which counts
+ * by itself.
  */
-function isProven(store: TicketStore, key: TicketKey, result: ReviewResult): boolean {
+function isProven(store: TicketStore, key: TicketKey, at: string, result: ReviewResult) {
   const said = JSON.stringify(result);
-  const disputed = store.disputes(key.repo, key.number);
-  return (
-    result.ran !== undefined && !disputed.some(({ review }) => JSON.stringify(review) === said)
-  );
+  const disputed = store
+    .disputes(key.repo, key.number)
+    .filter((one) => at <= one.at || JSON.stringify(one.review) === said)
+    .flatMap(({ review }) => review.findings.map(({ category }) => category));
+  return ({ category }: Finding) => result.ran !== undefined && !disputed.includes(category);
 }
 
-/** What sent the repo's tickets back for a proven mistake in the code, oldest first. */
-const found = (store: TicketStore, repo: string): Found[] =>
-  store
-    .sentBack(repo, null, "9999")
-    .filter(({ number, result }) => isProven(store, { repo, number }, result))
-    .flatMap(({ number, at, result }) =>
-      result.findings.filter(isMistake).map((one) => ({ ...one, number, at })),
-    );
+/** What sent the repo's tickets back for a proven mistake in the code, by review, oldest first. */
+const found = (store: TicketStore, repo: string): Found[][] =>
+  store.sentBack(repo, null, "9999").map(({ number, at, result }) =>
+    result.findings
+      .filter(isMistake)
+      .filter(isProven(store, { repo, number }, at, result))
+      .map((one) => ({ ...one, number, at })),
+  );
 
-/** The most kinds a checker is told of. */
+/** The most kinds a checker is told of, and the most of one review: one can't put all the others out. */
 const MOST_KINDS = 40;
+const MOST_OF_ONE = 5;
 
 /** The kinds found so far, the newest last. */
-export const kindsFound = (store: TicketStore, repo: string): string[] =>
-  [
-    ...new Set(
-      found(store, repo)
-        .map(({ category }) => category)
-        .reverse(),
-    ),
-  ]
-    .slice(0, MOST_KINDS)
-    .reverse();
+export function kindsFound(store: TicketStore, repo: string): string[] {
+  const kinds = found(store, repo).flatMap((review) =>
+    [...new Set(review.map(({ category }) => category))].slice(0, MOST_OF_ONE),
+  );
+  return [...new Set(kinds.reverse())].slice(0, MOST_KINDS).reverse();
+}
 
 /**
  * The first kind found on two tickets that the user wasn't asked about, with its first case and its last. One that
@@ -69,7 +68,7 @@ export function foundTwice(
   asCorrection: (one: Found) => Correction | null,
 ): { kind: string; cases: [Correction, Correction] } | null {
   const asked = new Set(store.kindsAsked(repo));
-  const all = Map.groupBy(found(store, repo), ({ category }) => category);
+  const all = Map.groupBy(found(store, repo).flat(), ({ category }) => category);
   for (const [kind, of] of all) {
     if (asked.has(kind)) continue;
     const fit = of.flatMap((one) => asCorrection(one) ?? []);
