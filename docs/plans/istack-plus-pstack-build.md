@@ -920,3 +920,6 @@ change 4.2; those stay as built until their replacement is in.
   (`/opt/hca/.settings`), so an agent there could too; it isn't ours, and what it allows is unknown.
 - 2026-12-25, 12:08: #194's CI is red for one of its own new tests ("is what red CI is, told within a minute by a real engine's times"): at the real pace a part is taken after two looks 5 s apart, so 10 of
   the 15 s it waited were gone before anything could happen. The product is right; its session fixes the wait in that test, not by running it again. Its two macos-26 jobs never got a machine.
+- 2026-12-25, 12:18: 10.4 step 3's hand-over is in (56708660): the test at the real pace now waits the minute it claims and was seen failing with the news held back; the shared wait is as it was. Its session's own
+  run: 271 related files, 4586 tests, pass. Decided: a run with a part taken and a refused last hand-in ends as waiting, no failed try, with the reason in the next brief. One merge commit in it (3cebc7be) has
+  Claude as its author, so #194 and step 4, which holds it too, go in as one commit each under Ivan's name.
