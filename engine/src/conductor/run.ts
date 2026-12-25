@@ -293,12 +293,14 @@ export class Runner {
   }
 
   /**
-   * The room there is in the cloud for a repo's runs; undefined while the user has it off, and for any repo but
-   * iStack's own, which is the only one with a key and a workflow for it.
+   * The room there is in the cloud for a repo's runs; undefined while the user has it off, and for a repo that the
+   * settings name beside iStack's own, which is the only one with a key and a workflow for it.
    */
   async cloudRoom(repo: string): Promise<CloudRoom | undefined> {
-    if (!sameRepo(repo, await readRepo(this.deps.registryFile))) return undefined;
-    const { cloud, at_once } = await readCloud(this.deps.settingsFile);
+    const { settingsFile, registryFile } = this.deps;
+    const { others } = await reposOf(settingsFile, registryFile);
+    if (others.some((one) => sameRepo(one.repo, repo))) return undefined;
+    const { cloud, at_once } = await readCloud(settingsFile);
     if (cloud === "off") return undefined;
     const agents = (this.deps.adapters ?? WORKERS).filter((one) => one.cloud);
     return { agents: agents.map((one) => one.agent), at_once };
