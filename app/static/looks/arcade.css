@@ -2160,3 +2160,64 @@
 [data-look="arcade"] .autopilot-main {
   background: var(--gold);
 }
+
+/* The repos: the name in the score strip, with what waits in the others beside it, and the list under it. */
+[data-look="arcade"] .repo-switch {
+  flex: 0 1 auto;
+}
+[data-look="arcade"] .repo-button.repo-shown {
+  align-items: center;
+  gap: 16px;
+  height: 24px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+}
+[data-look="arcade"] .repo-shown:hover .repo-whole {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+[data-look="arcade"] .repo-shown:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: -1px;
+}
+[data-look="arcade"] .repo-elsewhere {
+  flex: none;
+  color: var(--gold);
+  font-weight: 700;
+}
+[data-look="arcade"] .arc-top:has(.repo-list) {
+  z-index: 4;
+}
+[data-look="arcade"] .repo-list {
+  top: 100%;
+  border: 4px solid var(--ink);
+  border-top: 0;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 8px 0 rgb(29 27 58 / 45%);
+}
+[data-look="arcade"] .repo-entry + .repo-entry {
+  border-top: 2px solid #dcdaea;
+}
+[data-look="arcade"] .repo-entry:not(:disabled):hover {
+  background: var(--pale);
+}
+[data-look="arcade"] :is(.repo-says, .repo-now, .repo-of) {
+  color: var(--soft-ink);
+}
+[data-look="arcade"] .repo-wrong {
+  color: #a3150f;
+  font-weight: 700;
+}
+[data-look="arcade"] .repo-of {
+  font-size: 14px;
+  line-height: 18px;
+}
+[data-look="arcade"] .arc-panel-body > .repo-of {
+  padding: 4px 0 8px;
+}
+[data-look="arcade"] .arc-chat > .repo-of {
+  flex: none;
+  margin-bottom: -6px;
+}

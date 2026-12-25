@@ -12,6 +12,7 @@ import type {
 } from "../../../engine/src/api.ts";
 import type { IstackBridge } from "../bridge.ts";
 import { looks } from "../looks/index.ts";
+import { OWN } from "../which.ts";
 import { alfredPart } from "./alfred.ts";
 import { active, cancellable } from "./alfred-view.ts";
 import { autopilotPart } from "./core-autopilot.ts";
@@ -20,11 +21,10 @@ import { decisionsPart } from "./core-decisions.ts";
 import {
   byTestId,
   fitAll,
-  keepFocus,
   LAST_SAID,
   listenForKeys,
   OPENER,
-  reveal,
+  reveal as revealOnPage,
   SELECTED,
   type Shortcut,
   toTop,
@@ -46,6 +46,7 @@ import {
   firstState,
   hasTicket,
   idOf,
+  noSuchRepo,
   type ProofRead,
   problem,
   proofKey,
@@ -59,6 +60,7 @@ import {
 import { namesPart } from "./core-tags.ts";
 import { tastePart } from "./core-taste.ts";
 import { buildView, type Notice, noticeOf } from "./core-view.ts";
+import { alone } from "./frame.ts";
 import { render } from "./h.ts";
 import {
   type AlfredView,
@@ -93,11 +95,36 @@ const quietly = (run: () => Promise<void>): Promise<void> =>
     .then(run)
     .catch(() => {});
 
-export function startCore(root: Element, bridge: IstackBridge): void {
-  const state: State = firstState();
-  const focus = keepFocus();
+/** One repo's part of the window, for what shows one or another (repos.ts). */
+export interface Core {
+  draw(): void;
+  /**
+   * It has come on show: reads anew what stood still meanwhile. When the user didn't ask for that
+   * (`byItself`), no key is a shortcut until they have paused, as they may be typing.
+   */
+  came(byItself?: boolean): void;
+  /** Asks again for the settings that a save in another repo's window may have changed. */
+  readSwitches(): void;
+  /** Says something the user should know, until they put it away. */
+  tell(said: string): void;
+}
+
+/** One repo's window, which `bridge` asks about; `frame` is the page, shared with the other repos'. */
+export function startCore(root: Element, bridge: IstackBridge, frame = alone(root)): Core {
+  const state: State = firstState(frame.shared);
+  const { shown } = frame;
+  // Out of sight, it leaves the keyboard and what the user reads alone: both are on another repo.
+  const focus = {
+    restore: frame.focus.restore,
+    to: (selector: string) => {
+      if (shown()) frame.focus.to(selector);
+    },
+  };
+  const reveal = (selector: string) => {
+    if (shown()) revealOnPage(selector);
+  };
   const alfred = alfredPart({
-    bridge,
+    ...{ bridge, shown },
     changed: () => draw(),
     showPanel: (open) => {
       if (open) showPanel("alfred");
@@ -119,7 +146,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       state.failed = why;
     },
   });
-  const looking = lookingPart({ state, bridge });
+  const looking = lookingPart({ state, bridge, shown });
   const calls = callPart({ bridge, problems, rough, changed: () => draw() });
 
   /** The board's own name for a ticket it has. */
@@ -141,11 +168,16 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   });
 
   function draw(): void {
+    if (!shown()) {
+      frame.redraw();
+      return;
+    }
     document.documentElement.dataset.look = state.look;
     // Alfred's part takes its view as what the user now sees, so it is asked for only here.
     const now = Date.now();
-    const view = autopilot.show(withDrafts(buildView(state, alfred.view(), now), now));
-    render(root, looks[state.look].render(view, act));
+    const own = autopilot.show(withDrafts(buildView(state, alfred.view(), now), now));
+    const view = frame.around(own);
+    render(root, looks[state.look].render(view, act), frame.which);
     fitAll();
     openOnDrafts(view);
     focus.restore();
@@ -174,8 +206,10 @@ export function startCore(root: Element, bridge: IstackBridge): void {
 
   // --- Reading
 
-  /** When another ticket took the place of the one the user had on show. */
+  /** When another ticket took the place of the one the user had on show, one of another repo too. */
   let swapped = 0;
+  /** It came on show before it had a board. */
+  let empty = false;
 
   /** The tickets to open on, the best first: the first the board has. */
   let openOn: string[] = [];
@@ -192,7 +226,9 @@ export function startCore(root: Element, bridge: IstackBridge): void {
 
   /** On the first board. */
   function takePlace(board: Board): void {
-    if (!state.board) state.selected = openOn.find((id) => hasTicket(board, id)) ?? null;
+    if (state.board) return;
+    state.selected = openOn.find((id) => hasTicket(board, id)) ?? null;
+    if (empty) swapped = Date.now(); // its first ticket is on show from now on
   }
 
   /** The user turned to this ticket, so the app opens on it the next time. */
@@ -291,7 +327,11 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   /** Reads the board; an answer overtaken by a later read is dropped. */
   async function refresh(): Promise<void> {
     const read = ++reads;
-    const board = await bridge.board().catch((error: unknown) => refusal(error));
+    const board = await bridge.board().catch((error: unknown) => {
+      const why = noSuchRepo(error);
+      if (why) frame.refused(why);
+      return refusal(error);
+    });
     if (read !== reads) return;
     if (board !== null) missed = 0;
     if (board !== null && typeof board === "object") keepBoard(board, read);
@@ -659,6 +699,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     state.saving = false;
     draw();
     reveal(byTestId(IDS[error])); // drawn only when something is wrong
+    if (!shown()) frame.saved();
   }
 
   async function setLook(look: Look): Promise<void> {
@@ -963,13 +1004,9 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     pstackBack: ({ id }) => answerPstack({ id, use: false }),
   };
 
-  /** The user is at the window: what they look at or point at stays where it is (core-order.ts). */
-  const touch = () => {
-    state.touched = Date.now();
-  };
-
   function act(intent: Intent): void {
-    touch();
+    state.touched = Date.now();
+    if (frame.act(intent)) return;
     if (intent.do === "file") turned = false;
     // They give the caret back to the bar, so a chat they close must too.
     if (intent.do === "cancelAlfred" || intent.do === "leaveChange") back.alfred = OPENER.alfred;
@@ -1008,74 +1045,85 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     ...{ a: unlessHidden("approve"), s: unlessHidden("sendBack") },
   };
 
-  /** The buttons that go, or swap for another under the pointer, once they are pressed. */
-  const ONCE = [
-    ...[IDS.action, IDS.noticeAction, IDS.tastePick, IDS.reportButton],
-    ...[IDS.autopilotAction, IDS.autopilotOff, IDS.copyChoice, IDS.cleanLeftovers],
-    ...[IDS.questionPick, IDS.questionSend],
-  ];
-  /** The click before this one was on one of those. */
-  let pressedOnce = false;
-
-  /** So a double-click must not press what came in the button's place too. */
-  function dropSecondClick(event: Event): void {
-    const again = (event as MouseEvent).detail > 1;
-    const on = (event.target as Element).closest(ONCE.map((id) => byTestId(id)).join()) !== null;
-    if (again && (on || pressedOnce)) event.stopPropagation();
-    if (!again) pressedOnce = on;
-  }
-
   // --- Start
 
   async function loadSettings(): Promise<void> {
     const load = <T>(read: Promise<T>, keep: (saved: T) => void) =>
       read.then(keep, (error) => {
+        // Another repo that the engine won't have: its notice says so, and these are all repos' settings.
+        if (frame.which !== OWN && noSuchRepo(error)) return;
         state.settingsError = `Couldn't load the settings: ${whyNot(error)}`;
       });
+    const shared = () =>
+      Promise.all([
+        load(bridge.getLook(), ({ look }) => {
+          state.look = look;
+        }),
+        load(bridge.getSettings(), ({ voice }) => {
+          state.voice = voice;
+        }),
+        load(bridge.getAgents(), (agents) => {
+          state.agents = agents;
+        }),
+        load(bridge.getNames(), (saved) => {
+          state.names = saved;
+        }),
+      ]);
     await Promise.all([
-      load(bridge.getLook(), ({ look }) => {
-        state.look = look;
-      }),
-      load(bridge.getSettings(), ({ voice }) => {
-        state.voice = voice;
-      }),
-      load(bridge.getAgents(), (agents) => {
-        state.agents = agents;
-      }),
+      frame.load(shared),
       load(bridge.getAutoMerge(), (saved) => {
         state.autoMerge = saved;
-      }),
-      load(bridge.getNames(), (saved) => {
-        state.names = saved;
       }),
       readCloud(),
     ]);
   }
 
+  const readAll = () =>
+    Promise.all([refresh(), alfred.poll(), readLog(), calls.poll(), problems.poll(), rough.poll()]);
+
   async function poll(): Promise<void> {
-    await Promise.all([
-      refresh(),
-      alfred.poll(),
-      readLog(),
-      calls.poll(),
-      problems.poll(),
-      rough.poll(),
-    ]);
-    readProof();
+    if (shown()) {
+      await readAll();
+      readProof();
+    }
     quietly(looking.tick);
     setTimeout(poll, POLL_MS);
   }
 
+  /** It knows which ticket to open on, so the board may come. */
+  let ready = false;
+
+  function came(byItself = false): void {
+    swapped = Date.now();
+    empty = !state.board;
+    drafts = ""; // the chat is drawn anew, and starts at the first of them again
+    alfred.came();
+    if (byItself) holdKeys();
+    draw();
+    if (!ready) return; // it reads all that as it starts
+    readAll();
+    readSwitches(); // another repo's window may have changed them
+  }
+
   /** With no tickets, all there is to do is tell Alfred something: the caret waits in his bar. */
   function invite(): void {
-    const idle = document.activeElement === document.body && !state.panel;
+    if (Date.now() < keysHeld) return; // they are typing, and not to him
+    const idle = shown() && document.activeElement === document.body && !state.panel;
     if (idle && !state.board?.tickets.length) focus.to(byTestId(IDS.input));
   }
 
   async function start(): Promise<void> {
-    for (const by of ["pointermove", "wheel", "keydown"])
-      root.addEventListener(by, touch, { capture: true, passive: true });
-    root.addEventListener("click", dropSecondClick, true);
+    listenForKeys(
+      (key) => {
+        state.touched = Date.now();
+        KEYS[key]();
+      },
+      () => {
+        if (!frame.escape() && state.panel) leavePanel(false);
+      },
+      heldKey,
+      shown,
+    );
     draw();
     quietly(async () => alfred.restore(await bridge.unsent()));
     const connection = await bridge.connection();
@@ -1088,21 +1136,22 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       return draw();
     }
     await loadSettings();
-    listenForKeys(
-      (key) => {
-        touch();
-        KEYS[key]();
-      },
-      () => state.panel && leavePanel(false),
-      heldKey,
-    );
     report.read();
     await quietly(findPlace);
+    ready = true;
     await poll();
     if (state.selected) reveal(SELECTED);
     sync().then(invite);
-    setInterval(sync, SYNC_MS);
+    // Out of sight too for iStack's own, which nothing but the window checks; the engine checks the others.
+    setInterval(() => (frame.which === OWN || shown()) && sync(), SYNC_MS);
   }
 
   start();
+  return {
+    ...{ draw, came, readSwitches },
+    tell(said) {
+      state.told = said;
+      draw();
+    },
+  };
 }

@@ -8,12 +8,12 @@ the code again before building. Delete this file when 10.9 ships. Paths start at
 - **What breaks is the glue:** one `repo` in `main.ts`, the server and the window, plus five traps (section 1B) once two repos run at once.
 - **Design:** one engine, store, Runner, daily limit and window. A line `repo.<owner>/<name>=on` in `~/.istack/settings` (the pattern of `agent.<name>=on|off`) turns a repo on. It can't go in `.istack/agents.yaml`, because that file is public.
 - **The private repo starts on the Mac, with cloud off.** GitHub Free gives a private repo neither a ruleset nor an environment with secrets.
-- **No journaling code or ticket goes in before piece 2 passes.**
+- **No code or ticket of the second project goes in before piece 2 passes.**
 
 ## 1. Places that assume one repo or this repo
 
 ### A. One repo
-Done but for the window's rows (`app/`), which are piece 4, and the cloud's (`cloud_key`, `inCloud`), which are piece 5: the cloud
+Done, the window's rows (`app/`) in piece 4, but for the cloud's (`cloud_key`, `inCloud`), which are piece 5: the cloud
 stays off for another repo. `docs/architecture.md`, "More than one repo", says how.
 
 | Where | What must change |
@@ -120,7 +120,8 @@ route takes the repo. Autopilot by voice (`autopilot.sh`) is still iStack's own 
 - Pass: with the limit of one review, only one runs across both repos.
 - Pass: the daily limit counts both. Old ledger lines still read as iStack's.
 
-**4. The window and Alfred.** The header switch; board, evidence, try, links and Alfred follow it.
+**4. The window and Alfred.** The header switch; board, evidence, try, links and Alfred follow it. Built, on pretend repos
+(`e2e/repos.spec.ts`, `app/test/repos.test.ts`); `docs/architecture.md`, "More than one repo", says how.
 - Pass: switching shows only that repo's tickets, and PR 5 opens that repo's PR 5.
 - Pass: a ticket agreed with Alfred is filed in the repo shown, and the window names the repo before the yes.
 - Pass: something waiting in the other repo shows on the switch.

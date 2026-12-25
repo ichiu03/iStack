@@ -2217,3 +2217,73 @@
 [data-look="kitchen"] .k-soft.autopilot-main:hover:enabled {
   background: #46564f;
 }
+
+/* The repos: the name stamped in the rail, with what waits in the others under it, and the list on a slip. */
+[data-look="kitchen"] .repo-switch {
+  flex: 0 1 auto;
+  color: #1f2a27;
+  text-shadow: 0 1px 0 rgb(255 255 255 / 0.6);
+}
+[data-look="kitchen"] .repo-button.repo-shown {
+  flex-direction: column;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 20px;
+}
+[data-look="kitchen"] .repo-shown:hover .repo-whole {
+  text-decoration: underline 1px;
+  text-underline-offset: 3px;
+}
+[data-look="kitchen"] .repo-elsewhere {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 17px;
+}
+[data-look="kitchen"] .repo-switch + .k-status,
+[data-look="kitchen"] .repo-switch + .autopilot-pill + .k-status {
+  flex: 1 1 0;
+  min-width: 130px;
+  max-width: max-content;
+}
+[data-look="kitchen"] .repo-switch:has(+ .autopilot-pill) {
+  flex: 1 0 110px;
+}
+[data-look="kitchen"] .k-sign:has(.repo-list) {
+  z-index: 11;
+}
+[data-look="kitchen"] .repo-list {
+  border-radius: 3px;
+  background: #fffefa;
+  color: #221a15;
+  box-shadow: 0 5px 12px rgb(0 0 0 / 0.3);
+}
+[data-look="kitchen"] .repo-entry + .repo-entry {
+  border-top: 1.5px solid #ddd5ca;
+}
+[data-look="kitchen"] .repo-entry:not(:disabled):hover {
+  background: #f0ebe2;
+}
+[data-look="kitchen"] .repo-says,
+[data-look="kitchen"] .repo-now {
+  color: #4b3e35;
+}
+[data-look="kitchen"] .repo-wrong {
+  color: #8d1d0c;
+  font-weight: 700;
+}
+[data-look="kitchen"] .repo-of {
+  color: #4b3e35;
+}
+/* On the board, which is dark. */
+[data-look="kitchen"] [data-panel="results"] .repo-of {
+  padding-top: 10px;
+  color: inherit;
+}
+[data-look="kitchen"] .k-panel-head > .repo-of {
+  flex: 1;
+  min-width: 0;
+  margin: 0 12px;
+}
+[data-look="kitchen"] .k-settings > .repo-of {
+  margin-bottom: 10px;
+}
