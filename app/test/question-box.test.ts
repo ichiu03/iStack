@@ -41,12 +41,32 @@ const type = (question: string, text: string) => shown.press({ do: "typeAnswer",
 
 test("sends one of its answers, or leaves it to its agent", async () => {
   await shown.press({ do: "answerAgent", question: "1-1", said: { choice: 1 } });
+  await wait(1_000);
   await shown.press({ do: "answerAgent", question: "1-0", said: { decide: true } });
+  await wait(1_000);
   await shown.press({ do: "answerAgent", question: "9-9", said: { choice: 0 } });
   expect(given).toEqual([
     [7, { attempt: 1, place: 1, choice: 1 }],
     [7, { attempt: 1, place: 0, decide: true }],
   ]);
+});
+
+test("takes no second answer from a double click, as another question is there by then", async () => {
+  await shown.press({ do: "answerAgent", question: "1-0", said: { choice: 0 } });
+  await shown.press({ do: "answerAgent", question: "1-1", said: { choice: 0 } });
+  expect(given).toHaveLength(1);
+});
+
+test("takes none that was meant for the ticket that was on show until now", async () => {
+  shown.engine.tickets.delete(7);
+  for (let i = 0; i < 100 && shown.view().ticket?.number !== "#8"; i++) await wait(100);
+  expect(shown.view().ticket?.number).toBe("#8");
+  const press = () => shown.press({ do: "answerAgent", question: "1-0", said: { choice: 0 } });
+  await press();
+  expect(given).toEqual([]);
+  await wait(1_000);
+  await press();
+  expect(given).toEqual([[8, { attempt: 1, place: 0, choice: 0 }]]);
 });
 
 test("keeps what is typed with its question, and sends that once", async () => {

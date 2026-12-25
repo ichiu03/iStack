@@ -16,10 +16,11 @@ import {
 import { ANSWERED } from "../review/gather.ts";
 import { ticketBrief } from "../review/markdown.ts";
 import { agentLine, namesPath } from "./agent-words.ts";
-import { quoted } from "./brief.ts";
+import { quotedWords } from "./brief.ts";
 import { MOST_HANDED } from "./piece-brief.ts";
 import { isNo, piecesWait } from "./piece-words.ts";
 import {
+  LONG,
   MOST_ANSWERS,
   MOST_QUESTIONS,
   type NewQuestion,
@@ -32,7 +33,8 @@ import { Refusal, type TicketStore } from "./store.ts";
 import { pickTaste, same, tasteView } from "./taste.ts";
 import type { Asked } from "./taste-rows.ts";
 
-const LONG = { question: 300, option: 120, why: 300 };
+/** The most of one part that is read: past it, it is over any limit. */
+const READ = 2_000;
 
 /** What gives a question about code away: a code span, a call, or a name or a file as code has them. */
 const CODE = [
@@ -41,7 +43,7 @@ const CODE = [
   /\b[a-z\d]+_[a-z\d_]+\b/i,
   /\b[a-z]{2,}\d*[A-Z][a-z\d]/,
   /\w\.(?:[cm]?tsx?|[cm]js|jsx|json|css|html|md|py|sh|sql|ya?ml|toml)\b/i,
-  /(?<![\w.])[a-z][\w-]*\.js\b/, // not Next.js
+  /(?<![\w.])[a-z][\w-]{0,100}\.js\b/, // not Next.js
   /(?:^|\s)~\/\w/,
 ];
 const isAboutCode = (words: string[]) =>
@@ -51,6 +53,9 @@ const TECHNICAL =
   "it names code, so it is a technical call and yours to make. If it is about what the product should do, ask that in plain words";
 const PARTS = `it needs a question, your pick, 1 to ${MOST_ANSWERS - 1} others, and why a wrong guess would cost real rework`;
 const SECRET = "the file holds what looks like a password or a key";
+const TOO_LONG = `a question may have ${LONG.question} characters and an answer ${LONG.option}, and it or one of its answers has more: say it shorter`;
+const NO_LIST =
+  "it isn't a JSON list, so nothing in it was read: write the whole list again, with nothing around it and no comma after the last";
 
 const strings = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((one) => typeof one === "string") : [];
@@ -58,12 +63,16 @@ const strings = (value: unknown): string[] =>
 /** One question as its agent wrote it, or why it isn't one for the user; `criteria` are the ticket's, by id. */
 function readOne(one: unknown, clone: string, criteria: string[]): NewQuestion | Refused {
   const said = (one ?? {}) as Record<string, unknown>;
-  const [ask = "", pick = "", why = ""] = [said.question, said.pick, said.why].map((part) =>
-    typeof part === "string" ? part : "",
-  );
-  const others = strings(said.others).slice(0, 50);
+  const read = (part: unknown) => (typeof part === "string" ? part.slice(0, READ) : "");
+  const [ask, pick, why] = [read(said.question), read(said.pick), read(said.why)];
+  const others = strings(said.others).slice(0, 50).map(read);
   const line = (text: string, most: number) => agentLine(text, clone, most);
+  const isLong = (text: string, most: number) =>
+    text.length === READ || line(text, READ).length > most;
   const question = line(ask, LONG.question);
+  if (isLong(ask, LONG.question) || [pick, ...others].some((one) => isLong(one, LONG.option))) {
+    return { question, why: TOO_LONG };
+  }
   if (isAboutCode([ask, pick, why, ...others])) return { question, why: TECHNICAL };
   const options = [...new Set([pick, ...others].map((text) => line(text, LONG.option)))]
     .filter(Boolean)
@@ -81,16 +90,20 @@ function readOne(one: unknown, clone: string, criteria: string[]): NewQuestion |
   return { ...kept, waits };
 }
 
-/** What a run's file of questions holds; nothing for one that can't be read as a list yet. */
-function readQuestions(text: string | null, clone: string, criteria: string[]) {
+/** What a run's file of questions holds. One that is no list may be half written, until it is `whole`. */
+function readQuestions(
+  text: string | null | undefined,
+  clone: string,
+  criteria: string[],
+  whole: boolean,
+) {
+  if (!text?.trim()) return [];
   let listed: unknown;
   try {
-    listed = JSON.parse(text ?? "[]");
-  } catch {
-    return []; // it may be half written
-  }
-  if (!Array.isArray(listed)) return [];
-  if (findSecret(text ?? "")) return [{ question: "", why: SECRET }];
+    listed = JSON.parse(text);
+  } catch {}
+  if (!Array.isArray(listed)) return whole ? [{ question: "", why: NO_LIST }] : [];
+  if (findSecret(text)) return [{ question: "", why: SECRET }];
   const read = listed.slice(0, 20).map((one) => readOne(one, clone, criteria));
   // Also as the user would read it: markup, or JSON's own signs, can break a key up.
   return findSecret(JSON.stringify(read)) ? [{ question: "", why: SECRET }] : read;
@@ -126,13 +139,15 @@ export const mayAsk = (store: TicketStore, run: Attempt): boolean =>
 
 /**
  * Keeps the questions in a run's file that are for the user, each once however often it is read, and answers
- * those that aren't. While autopilot covers the ticket the agent's own answer stands at once.
+ * those that aren't. While autopilot covers the ticket the agent's own answer stands at once. `whole` says that
+ * the run is done writing the file.
  */
 export function takeQuestions(
   store: TicketStore,
   run: Attempt,
-  text: string | null,
+  text: string | null | undefined,
   now: Date,
+  whole = true,
 ): { took: string[]; refused: Refused[] } {
   const { repo, number, worktree } = run;
   const body = bodyNow(store, run);
@@ -141,6 +156,7 @@ export function takeQuestions(
     text,
     worktree,
     criteria.map(({ id }) => id),
+    whole,
   );
   const [took, refused]: [string[], Refused[]] = [[], []];
   for (const one of read) {
@@ -159,37 +175,69 @@ export function takeQuestions(
   return { took, refused };
 }
 
-/** Whether some of the ticket waits for the user's answer, or has one that no run has started with yet. */
-export function asksUser(store: TicketStore, key: TicketKey): boolean {
-  return openQuestions(store, key).length > 0 || hasNews(store, key);
+/** The answers that no run has started with; one whose claim was taken back never did. */
+function news(store: TicketStore, key: TicketKey): Question[] {
+  const last = store.attempts(key.repo, key.number).at(-1)?.attempt ?? 0;
+  return store.questions(key).filter(({ by, told }) => by !== null && (told ?? Infinity) > last);
 }
 
-/** Whether there is an answer that no run has started with; one whose claim was taken back never did. */
-function hasNews(store: TicketStore, key: TicketKey): boolean {
-  const last = store.attempts(key.repo, key.number).at(-1)?.attempt ?? 0;
-  return store.questions(key).some(({ by, told }) => by !== null && (told ?? Infinity) > last);
+/**
+ * Whether a run that ended with nothing to hand in may leave its ticket waiting for the user (`waits`): some of it
+ * waits for an answer, or has one for the next run, and the rest is under way, or there is none. `idle` when
+ * none of the rest was done, which is a failed try. Null when nothing waits, as autopilot waits for no answer.
+ */
+export function endsAsking(store: TicketStore, run: Attempt): "waits" | "idle" | null {
+  if (store.isCovered(run) || !mayAsk(store, run)) return null;
+  const asked = [...openQuestions(store, run), ...news(store, run)];
+  if (!asked.length) return null;
+  const { repo, number } = run;
+  const criteria = ticketBrief(store.approvedBody(repo, number)?.text ?? null).done;
+  const all = criteria.every(({ id }) => asked.some(({ waits }) => waits.includes(id)));
+  return all || hasWork(store, run) ? "waits" : "idle";
+}
+
+/** Whether a run of the ticket handed in a part, or left work that is saved, or is yet to be. */
+function hasWork(store: TicketStore, { repo, number }: TicketKey): boolean {
+  if (store.ticketPieces({ repo, number }).some(({ tip }) => tip !== null)) return true;
+  return store.attempts(repo, number).some((run) => {
+    const { saved, kept } = store.savedBy(run) ?? {};
+    return !!saved || kept === true;
+  });
 }
 
 /** An answer that is in no run's work: given as the one that built it ended, and not what that went on with. */
 const isLate = ({ by, answer, options, told, heard }: Question) =>
   by === "user" && told === null && heard === null && answer !== options[0];
 
+/** How a run ended, as far as its ticket's questions go. */
+interface Ended {
+  pr: boolean;
+  well: boolean;
+  handed: boolean;
+  /** When it last wrote its pull request's text, by the clock of its files; null when it has none. */
+  wrote: number | null;
+  now: string;
+}
+
 /**
  * What a run's end means for its ticket's questions. One that handed in the whole was built on its own answer
  * to each still open; one that ended by itself (`well`) has nothing left but what waits for the user, unless it
- * ended to hear of its small pull requests, or iStack couldn't take the whole it `handed` in. Answers those it
- * went on with its own answer to, for the user as questions of taste.
+ * ended to hear of its small pull requests, or iStack couldn't take the whole it `handed` in. An answer it was
+ * told only after it `wrote` its pull request's text isn't in the whole. Answers those it went on with its own
+ * answer to, for the user as questions of taste.
  */
 export function endQuestions(
   store: TicketStore,
   run: Attempt,
-  { pr, well, handed, now }: { pr: boolean; well: boolean; handed: boolean; now: string },
+  { pr, well, handed, wrote, now }: Ended,
 ): Asked[] {
   const own = store.ticketBranch(run);
   const more = store.piecesOf(run).length >= MOST_HANDED || (handed && own?.problem);
   const whole = pr || own?.attempt === run.attempt;
-  if (whole) settleQuestions(store, run, new Date(now));
-  else if (well && !more) store.restOnQuestions(run);
+  if (whole) {
+    settleQuestions(store, run, new Date(now));
+    store.unhearAnswers(run, wrote);
+  } else if (well && !more) store.restOnQuestions(run);
   return store.questions(run).flatMap((one) => {
     const { by, question, options, answer } = one;
     if (by === "agent") return [{ question, options }];
@@ -225,14 +273,15 @@ function lateTaste(store: TicketStore, ticket: RoutedTicket, { question, answer 
   return !one || choice < 0 || choice === one.current ? [] : [{ ...one, choice }];
 }
 
-/** Notes which answers a run that works was told. */
+/** Notes which answers a run that works was told, `at` a time by the clock of its files. */
 export function hearAnswers(
   store: TicketStore,
   { repo, number, attempt: by_run }: Attempt,
   asked: readonly Question[],
+  at: number,
 ): void {
   for (const { attempt, place, by } of asked) {
-    if (by !== null) store.hearAnswer({ repo, number, attempt, place }, by_run);
+    if (by !== null) store.hearAnswer({ repo, number, attempt, place }, by_run, at);
   }
 }
 
@@ -249,7 +298,7 @@ export function questionWait(store: TicketStore, key: TicketKey): string | null 
   }
   const open = openQuestions(store, key);
   if (!open.some(({ rested }) => rested === last.attempt)) return null;
-  if (hasNews(store, key) || store.piecesOf(last).some(isNo)) return null;
+  if (news(store, key).length || store.piecesOf(last).some(isNo)) return null;
   const what = open.length > 1 ? "one of its questions" : "its question";
   return `the rest of it waits for your answer to ${what}`;
 }
@@ -264,17 +313,17 @@ export function ownWait(store: TicketStore, key: TicketKey): StartWait | null {
 
 const SHOWN: readonly TicketState[] = ["approved", "running"];
 
-/** The ticket's questions as the window and Alfred show them: open ones first; none on finished work. */
+/** The ticket's questions as the window and Alfred show them, as they were asked; none on finished work. */
 export function questionsView(
   store: TicketStore,
   ticket: TicketKey & Pick<RoutedTicket, "state">,
 ): { questions?: QuestionView[] } {
   const { repo, number, state } = ticket;
   if (!SHOWN.includes(state)) return {};
-  const open = store.isCovered(ticket) ? [] : openQuestions(store, ticket);
-  const told = store.questions(ticket).filter(({ by }) => by === "user");
+  const isCovered = store.isCovered(ticket);
+  const shown = standing(store, ticket).filter(({ by }) => (by ? by === "user" : !isCovered));
   const { done } = ticketBrief(store.approvedBody(repo, number)?.text ?? null);
-  const questions = [...open, ...told].map((one): QuestionView => {
+  const questions = shown.map((one): QuestionView => {
     const { attempt, place, question, options, why, waits, answer } = one;
     const by = store.agentName({ repo, number, attempt });
     return {
@@ -384,7 +433,7 @@ export function withAnswers(store: TicketStore, key: TicketKey, text: string | n
   const each = told.map(({ question, answer, body }) => {
     const old =
       body === now ? "" : ", before the ticket was changed: where they differ, the ticket counts";
-    return `Its agent asked:\n\n${quoted(question, 500)}\n\nThe user answered${old}:\n\n${quoted(answer ?? "", 8_000)}`;
+    return `Its agent asked:\n\n${quotedWords(question, 500)}\n\nThe user answered${old}:\n\n${quotedWords(answer ?? "", 8_000)}`;
   });
   return `${text.trimEnd()}
 

@@ -1155,7 +1155,7 @@ export interface BoardTicket extends RoutedTicket {
    * merged that, the merge. Left out for nothing.
    */
   unasked?: string;
-  /** What its agent asked the user about the product, the open ones first, until its PR is up; else left out. */
+  /** What its agent asked the user about the product, as it was asked, until its PR is up; else left out. */
   questions?: QuestionView[];
   /** The questions of taste behind what its PR holds, once that is in review or merged; else left out. */
   taste?: TasteView[];

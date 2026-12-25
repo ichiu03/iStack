@@ -18,6 +18,9 @@ const saysOf = ({ state }: BoardTicket, open: number): string | null =>
     ? `Only what is named here waits for ${open > 1 ? "an answer" : "your answer"}. The rest goes on.`
     : null;
 
+/** How long after an answer was taken no other is. */
+const MOVED_MS = 1_000;
+
 /** The first answer stands, as the work may have gone on from it. */
 const CHANGE =
   "To change an answer, stop the work and edit the ticket on GitHub: its text counts over what you answered.";
@@ -57,6 +60,8 @@ export interface QuestionDeps {
   changed(): void;
   /** The ticket on show. */
   ticket(): BoardTicket | null;
+  /** The ticket on show came in another's place just now, so a press may be meant for that one. */
+  isUnread(): boolean;
   /** Sends the engine the answer; whether it was taken. */
   send(
     ticket: BoardTicket,
@@ -66,8 +71,11 @@ export interface QuestionDeps {
 }
 
 /** What the box and the buttons do. What is typed for one question stays with that one. */
-export function questionPart({ state, changed, ticket, send }: QuestionDeps) {
+export function questionPart({ state, changed, ticket, isUnread, send }: QuestionDeps) {
+  /** When the last answer was taken: what is left moves up then, under a pointer that may press again. */
+  let taken = 0;
   const shown = (id: string) => {
+    if (isUnread() || Date.now() - taken < MOVED_MS) return null;
     const on = ticket();
     const one = on?.questions?.find((each) => keyOf(each) === id && isOpen(each));
     return on && one && !state.busy.has(idOf(on)) ? { on, one } : null;
@@ -88,6 +96,7 @@ export function questionPart({ state, changed, ticket, send }: QuestionDeps) {
       const own = said === "typed" ? { text } : said;
       if ("text" in own && !own.text) return;
       if (await send(at.on, { attempt, place }, own)) {
+        taken = Date.now();
         state.answerTexts.delete(kept);
         changed();
       }

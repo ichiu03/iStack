@@ -19,7 +19,13 @@ import { reviewTicket } from "../../engine/src/review/gather.ts";
 import type { ReviewInput } from "../../engine/src/review/port.ts";
 import { KEY } from "../../test-support/cant-do-world.ts";
 import { asLeftByADeadEngine, sqlOn } from "../../test-support/one-owner-world.ts";
-import { closeWorlds, type PieceWorld, part, WHOLE } from "../../test-support/piece-world.ts";
+import {
+  ALL_IN,
+  closeWorlds,
+  type PieceWorld,
+  part,
+  WHOLE,
+} from "../../test-support/piece-world.ts";
 import { TICKET_BODY } from "../../test-support/pr-fake.ts";
 import { ASKED } from "../../test-support/question-file.ts";
 import {
@@ -37,6 +43,8 @@ import {
 afterEach(closeWorlds);
 const LONG = { timeout: 60_000 };
 const C2 = { ...ASKED, waits: ["C2"] };
+/** One that all of the ticket waits for. */
+const ALL = { ...ASKED, waits: ["C1", "C2"] };
 /** It asks, hears that iStack has it, and does the two parts that don't wait for it. */
 const GOES_ON = `${asks(C2)}${hears("Not answered yet", "at-once")}${part(1)}${part(2)}`;
 const REST = `${part(1, { file: "part-3.md", subject: "Part 3" })}${WHOLE}`;
@@ -149,7 +157,7 @@ describe("a question about the product", LONG, () => {
   });
 
   it("goes on with an answer given while it worked also when its run then had nothing to hand in", async () => {
-    const w = await askingWorld(`${asks(C2)}${until("on")}`, WHOLE);
+    const w = await askingWorld(`${asks(ALL)}${until("on")}`, WHOLE);
     await answeredMidway(w, { choice: 0 });
     expect(outcomes(w)).toEqual(["waiting"]);
     await w.go();
@@ -166,7 +174,13 @@ describe("a question about the product", LONG, () => {
     );
     const [run] = w.attempts();
     if (!run) throw new Error("no run");
-    const how = { pr: true, well: true, handed: false, now: w.clock.now.toISOString() };
+    const how = {
+      pr: true,
+      well: true,
+      handed: false,
+      wrote: null,
+      now: w.clock.now.toISOString(),
+    };
     const left = w.read((s) => endQuestions(s, run, how));
     const options = ["No, only members", "Yes, everyone", "Only the cheapest"];
     expect(left).toEqual([{ question: ASKED.question, options }]);
@@ -191,7 +205,7 @@ describe("a question about the product", LONG, () => {
   });
 
   it("is what who checks the big pull request is told too, under what the ticket decided", async () => {
-    const w = await askedWorld(asks(C2));
+    const w = await askedWorld(asks(ALL));
     answer(w, { text: WORDS });
     const told = () => {
       const body = w.read((s) => withAnswers(s, KEY, TICKET_BODY)) ?? "";
@@ -245,16 +259,52 @@ describe("a question about the product", LONG, () => {
     expect((await start(w))?.why).toBe(
       "the rest of it waits for your answer to one of its questions",
     );
-    answer(w, { choice: 1 }, 1, 1);
+    answer(w, { choice: 0 });
+    // Both stay where they were, so no press lands on another one.
+    expect((await questionsOf(w)).map(({ place }) => place)).toEqual([0, 1]);
     await w.go();
-    expect(w.brief(2)).toContain("Not answered yet. Leave what waits for it (C2)");
+    expect(w.brief(2)).toContain("Not answered yet. Leave what waits for it (C1)");
     expect(outcomes(w)).toEqual(["waiting", "waiting"]);
     await w.go();
     expect(outcomes(w)).toHaveLength(2);
-    answer(w, { choice: 0 });
+    answer(w, { choice: 1 }, 1, 1);
     await w.go();
     await w.settle();
     expect(w.state()).toBe("in_review");
+  });
+
+  it("isn't in the work when it came after the pull request's text: that is changed to it by itself", async () => {
+    const change = `echo Everyone. > rest.md; git add . && git -c user.name=w -c user.email=w@example.com commit -qm 'Show them'\n`;
+    const w = await askingWorld(
+      `${asks(C2)}${WHOLE}${until("on")}${hears("Yes, everyone")}`,
+      `${change}${ALL_IN}`,
+    );
+    await answeredMidway(w, { choice: 1 });
+    expect([w.state(), outcomes(w)]).toEqual(["in_review", ["pr"]]);
+    w.read((s) => pickLate(s, "octo/another", w.clock.now));
+    expect(w.state()).toBe("in_review");
+    await w.engine.starts.poll();
+    expect(w.state()).toBe("approved");
+    expect((await w.shown()).taste).toMatchObject([{ current: 0, picked: 1, went: "queued" }]);
+    await w.go();
+    expect(w.brief(2)).toContain("The user picked: Yes, everyone");
+    expect((await w.shown()).taste).toMatchObject([{ current: 1 }]);
+    await w.close();
+  });
+
+  it("lets no run end with nothing done of what doesn't wait: that is a failed try, and it still waits", async () => {
+    const w = await askedWorld(asks(C2), `${asks(C2)}echo half > page.md\n`, asks(C2));
+    const reason = expect.stringContaining(
+      "did nothing of what doesn't wait for the user's answer",
+    );
+    expect(w.attempts()).toMatchObject([{ outcome: "failed", reason }]);
+    expect(await questionsOf(w)).toMatchObject([{ question: ASKED.question }]);
+    expect(await start(w)).not.toMatchObject({ state: "question" });
+    await w.go();
+    expect(w.brief(2)).toContain("Not answered yet. Leave what waits for it (C2)");
+    // That one left work, which is saved for the next.
+    expect(outcomes(w)).toEqual(["failed", "waiting"]);
+    expect((await start(w))?.state).toBe("question");
   });
 
   it("is over once the whole is handed in: its agent's own answer stands, as a question of taste", async () => {
@@ -278,7 +328,7 @@ describe("a question about the product", LONG, () => {
   });
 
   it("leaves it to its agent on the user's word", async () => {
-    const w = await askedWorld(asks(C2), WHOLE);
+    const w = await askedWorld(asks(ALL), WHOLE);
     answer(w, { decide: true });
     await w.go();
     expect(w.brief(2)).toContain("Nobody answers this one.");
@@ -286,7 +336,7 @@ describe("a question about the product", LONG, () => {
   });
 
   it("keeps the first of two answers, and says which it was", async () => {
-    const w = await askedWorld(asks(C2));
+    const w = await askedWorld(asks(ALL));
     answer(w, { choice: 1 });
     expect(answer(w, { choice: 1 }).questions).toMatchObject([{ answer: "Yes, everyone" }]);
     expect(() => answer(w, { text: "No" })).toThrow("you answered that already: “Yes, everyone”");
@@ -294,7 +344,7 @@ describe("a question about the product", LONG, () => {
   });
 
   it("stays the user's to stop while it waits, and is still there when they say yes again", async () => {
-    const w = await askedWorld(asks(C2));
+    const w = await askedWorld(asks(ALL));
     w.stop();
     expect(w.state()).toBe("awaiting_approval");
     await w.sayYes();
@@ -304,7 +354,7 @@ describe("a question about the product", LONG, () => {
   });
 
   it("is gone with the ticket, and with a text of it that has changed since", async () => {
-    const w = await askedWorld(asks(C2), WHOLE);
+    const w = await askedWorld(asks(ALL), WHOLE);
     w.hold();
     expect((await w.shown()).questions).toBeUndefined();
     expect(() => answer(w, { choice: 1 })).toThrow("no longer waits for that answer");
@@ -345,6 +395,16 @@ describe("on autopilot, a question about the product", LONG, () => {
     await w.go();
     expect(w.brief(1)).not.toContain("questions.json");
     expect(await decided(w)).toEqual(ITS_OWN);
+    await w.close();
+  });
+
+  it("is no reason to end with nothing done, and that is a failed try", async () => {
+    const w = await askingWorld(asks(ALL));
+    autopilotOn(w);
+    await w.go();
+    expect(w.attempts()).toMatchObject([
+      { outcome: "failed", reason: expect.stringContaining("ended without asking for a PR") },
+    ]);
     await w.close();
   });
 
@@ -402,6 +462,18 @@ describe("what counts as a question for the user", LONG, () => {
     expect(why({ ...ASKED, waits: [] })).toMatch(/must name the done criteria .* \(C1, C2\)/);
     expect(why({ ...ASKED, waits: ["C9"] })).toMatch(/must name the done criteria/);
     expect(why({ ...ASKED, why: `ghp_${"a1B2c3D4e5".repeat(4)}` })).toMatch(/password or a key/);
+    // Only as the user would read it.
+    expect(why({ ...ASKED, why: `AKIA${"Q7ZP"}**${"4LMN8RST2VWX"}**` })).toMatch(
+      /password or a key/,
+    );
+    const long = /may have 300 characters and an answer 120/;
+    expect(why({ ...ASKED, question: `${"Is it so ".repeat(34)}?` })).toMatch(long);
+    expect(why({ ...ASKED, pick: "Yes, ".repeat(25) })).toMatch(long);
+    expect(why({ ...ASKED, others: ["No", "Yes, ".repeat(25)] })).toMatch(long);
+    const before = process.cpuUsage();
+    expect(why({ ...ASKED, question: "a-".repeat(30_000) })).toMatch(long);
+    expect(why({ ...ASKED, why: `src/price.ts ${"a-".repeat(30_000)}` })).toMatch(/names code/);
+    expect(process.cpuUsage(before).user / 1_000).toBeLessThan(1_000);
     expect(w.read((s) => s.questions(KEY))).toEqual([]);
     const fine = [
       "Does it run on macOS and/or iPhone?",
@@ -434,6 +506,22 @@ describe("what counts as a question for the user", LONG, () => {
       expect(its.read((s) => mayAsk(s, run))).toBe(false);
     }
   });
+
+  it.each([
+    ["one question", JSON.stringify(C2)],
+    ["a comma too many", `[${JSON.stringify(C2)},]`],
+    ["a fence", `\`\`\`json\n[${JSON.stringify(C2)}]\n\`\`\``],
+  ])(
+    "is no file that isn't a list, such as %s: its agent is told, and the next run too",
+    async (_, text) => {
+      const put = `cat > "$box/questions.json" <<'ASKS'\n${text}\nASKS\n`;
+      const w = await askedWorld(`${put}${hears("it isn't a JSON list")}${part(1)}`, WHOLE);
+      expect(await questionsOf(w)).toEqual([]);
+      await w.settle();
+      await w.go();
+      expect(w.brief(2)).toContain("> (the whole file)\n\nWhy: it isn't a JSON list");
+    },
+  );
 
   it("is told to its agent when it doesn't, and a run with nothing else has failed", async () => {
     const technical = { ...C2, question: "Should `limit` be 5?" };

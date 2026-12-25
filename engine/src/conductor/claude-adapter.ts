@@ -68,6 +68,7 @@ import {
   discard,
   GithubFiles,
   git,
+  handedAt,
   hardened,
   harvest,
   isIn,
@@ -86,6 +87,7 @@ import {
   serial,
   unsafePackages,
   unsafeToInstall,
+  writtenAt,
 } from "./isolation.ts";
 import { Refused } from "./left-out.ts";
 import { isOutside } from "./outside.ts";
@@ -1222,10 +1224,15 @@ export class ClaudeRun implements WorkerRun {
     );
   }
 
-  async answers(text: string): Promise<boolean> {
+  async answers(text: string): Promise<number | null> {
     const { log } = this.context.attempt;
     await writePrivate(playbooksDir(log), answersFile(log), text);
-    return true;
+    return writtenAt(answersFile(log));
+  }
+
+  async wrote(): Promise<number | null> {
+    const { log } = this.context.attempt;
+    return handedAt(log, prFiles(log).body);
   }
 
   async looked(): Promise<string | null> {

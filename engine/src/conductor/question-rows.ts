@@ -7,8 +7,8 @@ import type { AttemptKey } from "./store.ts";
 /**
  * `body` is the ticket's text, as a hash, that the question was asked of. `by` is who answered: the user, or
  * the agent, whose own answer (the first option) then stands. `told` is the first run that started knowing the
- * answer, `heard` the one that was told it while it worked, and `rested` the last that ended with nothing left
- * to do but what waits for it. Made when missing as a store is opened.
+ * answer, `heard` the one that was told it while it worked, at `heard_at` by the clock of its files, and `rested`
+ * the last that ended with nothing left to do but what waits for it. Made when missing as a store is opened.
  */
 export const QUESTIONS_TABLE = `CREATE TABLE IF NOT EXISTS questions (
     repo TEXT NOT NULL,
@@ -26,14 +26,24 @@ export const QUESTIONS_TABLE = `CREATE TABLE IF NOT EXISTS questions (
     answered_at TEXT,
     told INTEGER,
     heard INTEGER,
+    heard_at REAL,
     rested INTEGER,
     PRIMARY KEY (repo, number, attempt, place),
     FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS refused_questions (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    attempt INTEGER NOT NULL,
+    question TEXT NOT NULL,
+    why TEXT NOT NULL
   ) STRICT`;
 
 /** How many a ticket gets, and the most answers to one, its agent's own included. */
 export const MOST_QUESTIONS = 3;
 export const MOST_ANSWERS = 4;
+/** The most characters of each. */
+export const LONG = { question: 300, option: 120, why: 300 };
 
 /** A question iStack doesn't put to the user, and why, for its agent. */
 export interface Refused {
@@ -76,8 +86,14 @@ export interface QuestionStore {
   settleQuestion(key: QuestionKey, at: string): void;
   /** Notes that a run starts knowing every answer there is. */
   tellAnswers(run: AttemptKey): void;
-  /** Notes that a run that works was told the answer. */
-  hearAnswer(key: QuestionKey, attempt: number): void;
+  /** Notes that a run that works was told the answer, and when. */
+  hearAnswer(key: QuestionKey, attempt: number, at: number): void;
+  /** Takes back that the run was told each answer it got after `at`, or all with null. */
+  unhearAnswers(run: AttemptKey, at: number | null): void;
+  /** Keeps what the run asked that isn't put to the user, for the ticket's next run. */
+  keepRefused(run: AttemptKey, refused: readonly Refused[]): void;
+  /** What the ticket's last run before this one asked that wasn't put to the user. */
+  refusedBefore(run: AttemptKey): Refused[];
   /** Notes that a run ended with only what waits for an answer left to do. */
   restOnQuestions(run: AttemptKey): void;
 }
@@ -89,7 +105,7 @@ export function questionStore(db: DatabaseSync): QuestionStore {
   const ticket = "repo = :repo AND number = :number";
   const one = `${ticket} AND attempt = :attempt AND place = :place AND by IS NULL`;
   const all = db.prepare(
-    `SELECT attempt, place, question, options, why, waits, body, asked_at, answer, by, told, heard, rested
+    `SELECT attempt, place, question, options, why, waits, body, asked_at, answer, by, told, heard, heard_at, rested
       FROM questions WHERE ${ticket} ORDER BY attempt, place`,
   );
   const add = db.prepare(
@@ -105,8 +121,20 @@ export function questionStore(db: DatabaseSync): QuestionStore {
     `UPDATE questions SET told = :attempt WHERE ${ticket} AND by IS NOT NULL AND told IS NULL`,
   );
   const hear = db.prepare(
-    `UPDATE questions SET heard = :by_run
+    `UPDATE questions SET heard = :by_run, heard_at = :at
       WHERE ${ticket} AND attempt = :attempt AND place = :place AND heard IS NULL`,
+  );
+  const unhear = db.prepare(
+    `UPDATE questions SET heard = NULL, heard_at = NULL
+      WHERE ${ticket} AND heard = :attempt AND heard_at > :at`,
+  );
+  const refuse = db.prepare(
+    `INSERT INTO refused_questions (repo, number, attempt, question, why)
+      VALUES (:repo, :number, :attempt, :question, :why)`,
+  );
+  const refusals = db.prepare(
+    `SELECT question, why FROM refused_questions WHERE ${ticket} AND attempt =
+      (SELECT max(attempt) FROM attempts WHERE ${ticket} AND attempt < :attempt) ORDER BY rowid`,
   );
   const rest = db.prepare(`UPDATE questions SET rested = :attempt WHERE ${ticket} AND by IS NULL`);
   const run = ({ repo, number, attempt }: AttemptKey) => ({ repo, number, attempt });
@@ -125,7 +153,12 @@ export function questionStore(db: DatabaseSync): QuestionStore {
       answer.run({ ...run(key), place: key.place, answer: said, at }),
     settleQuestion: (key, at) => settle.run({ ...run(key), place: key.place, at }),
     tellAnswers: (key) => tell.run(run(key)),
-    hearAnswer: (key, by_run) => hear.run({ ...run(key), place: key.place, by_run }),
+    hearAnswer: (key, by_run, at) => hear.run({ ...run(key), place: key.place, by_run, at }),
+    unhearAnswers: (key, at) => unhear.run({ ...run(key), at: at ?? 0 }),
+    keepRefused(key, refused) {
+      for (const { question, why } of refused) refuse.run({ ...run(key), question, why });
+    },
+    refusedBefore: (key) => refusals.all(run(key)) as unknown as Refused[],
     restOnQuestions: (key) => rest.run(run(key)),
   };
 }

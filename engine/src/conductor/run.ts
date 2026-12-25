@@ -47,9 +47,10 @@ import { savedOnLanded } from "./piece-take.ts";
 import { piecesNews, piecesOn } from "./piece-words.ts";
 import { afterPlan, builtPlan, PLANNED } from "./plan.ts";
 import { questionsNews } from "./question-brief.ts";
+import type { Refused } from "./question-rows.ts";
 import {
-  asksUser,
   endQuestions,
+  endsAsking,
   hearAnswers,
   mayAsk,
   standing,
@@ -191,16 +192,18 @@ interface Live {
   heard?: { file: string | null; told: string; going?: Promise<void> | undefined };
   /** It ended waiting for its small pull requests, or for the user's answer. */
   waits?: boolean;
-  /** Something of its ticket waits for the user's answer, or for a run to hear it (questions.ts). */
-  asks?: boolean;
+  /** Its ticket waits for the user, and whether the rest is under way (endsAsking). */
+  asks?: ReturnType<typeof endsAsking>;
   /** The work an earlier try left, for this one. */
   saved?: SavedWork;
   /** Its ticket's own branch, once small pull requests go there (WorkerContext.own). */
   own?: WorkerContext["own"];
   /** It handed in work for that branch, which is noted (WorkerRun.pieces). */
   handed?: boolean;
-  /** Why a question it asked wasn't one for the user. */
-  notAsked?: string | undefined;
+  /** What it asked that wasn't for the user, as last read. */
+  notAsked: Refused[];
+  /** When it last wrote its pull request's text (WorkerRun.wrote). */
+  wrote?: number | null;
   /** The questions of taste already left on what its ticket's PR holds. */
   leftBefore?: Left[];
   /** What it changes its PR for, for a fix run. */
@@ -412,6 +415,7 @@ export class Runner {
       over,
       drafts: [],
       tastes: [],
+      notAsked: [],
       shut: [],
     };
   }
@@ -447,7 +451,9 @@ export class Runner {
       saved: live.saved,
       left: live.leftBefore,
       asks: this.#withStore((s) => mayAsk(s, attempt) && !s.isCovered(attempt)),
-      asked: this.#withStore((s) => questionsNews(standing(s, attempt))),
+      asked: this.#withStore((s) =>
+        questionsNews(standing(s, attempt), mayAsk(s, attempt) ? s.refusedBefore(attempt) : []),
+      ),
       resume: live.resume,
       resumed: (yes) => this.#withStore((s) => s.setResumed(attempt, yes)),
       pushing: (commit) =>
@@ -784,12 +790,16 @@ export class Runner {
     if (heard.going || live.ending || !work?.asking || !work.answers) return Promise.resolve();
     const look = async () => {
       const file = (await work.asking?.()) ?? null;
-      const { refused } = this.#takeQuestions(live, file);
+      // As the last look read it, it is no longer being written.
+      const { refused } = this.#takeQuestions(live, file, file === heard.file);
+      heard.file = file;
       const asked = this.#withStore((store) => standing(store, live.attempt));
       const news = questionsNews(asked, refused);
-      if (news === heard.told || !news || !(await work.answers?.(news))) return;
+      if (news === heard.told || !news) return;
+      const at = (await work.answers?.(news)) ?? null;
+      if (at === null) return;
       heard.told = news;
-      this.#withStore((store) => hearAnswers(store, live.attempt, asked));
+      this.#withStore((store) => hearAnswers(store, live.attempt, asked, at));
     };
     heard.going = look()
       .catch((error) => this.#write(live, `couldn't look at its questions: ${message(error)}`))
@@ -800,21 +810,20 @@ export class Runner {
   }
 
   /** Keeps the questions for the user in the run's file, once each, and says in its log what became of new ones. */
-  #takeQuestions(live: Live, file: string | null) {
+  #takeQuestions(live: Live, file: string | null | undefined, whole: boolean) {
     const { attempt } = live;
     const got = this.#withStore((store) =>
       store.transaction(() =>
         mayAsk(store, attempt)
-          ? takeQuestions(store, attempt, file, this.now())
+          ? takeQuestions(store, attempt, file, this.now(), whole)
           : { took: [], refused: [] },
       ),
     );
     for (const _ of got.took) this.#write(live, "it asked you a question");
-    const is = live.heard?.file === file;
-    if (!is)
-      for (const { why } of got.refused)
-        this.#write(live, `a question it asked wasn't taken: ${why}`);
-    if (live.heard) live.heard.file = file;
+    const isNew = JSON.stringify(got.refused) !== JSON.stringify(live.notAsked);
+    for (const { why } of isNew ? got.refused : [])
+      this.#write(live, `a question it asked wasn't taken: ${why}`);
+    live.notAsked = got.refused;
     return got;
   }
 
@@ -949,10 +958,13 @@ export class Runner {
     const decisions = await this.#decisions(live, exit);
     await this.#keepShown(live);
     const pr = await this.#pr(live, exit, outcome);
+    live.wrote = (await work?.wrote?.()) ?? null;
+    const picked = await this.#picksMade(live, pr);
+    const saved = await this.#keepWork(live, pr);
+    // Only now: what it may wait with is the work that is saved.
+    live.asks = this.#withStore((store) => endsAsking(store, attempt));
     const verdict = withSecret(live, judge(live, exit, outcome, pr));
     live.waits = verdict.outcome === "waiting";
-    const picked = await this.#picksMade(live, pr);
-    const saved = await this.#keepWork(live, verdict.outcome, pr);
     await this.#keepConversation(live);
     const holds = saved?.kept ? null : await this.#clear(live);
     const cost = await this.#cost(live, outcome);
@@ -988,7 +1000,7 @@ export class Runner {
     const said: Partial<Said> = (await live.work?.said?.()) ?? {};
     const { problem = null, drafts = null, taste = null, disputed = null, trivial } = said;
     live.trivial = trivialWhy(trivial, worktree);
-    this.#asked(live, said);
+    this.#takeQuestions(live, said.questions, true);
     if (disputed !== null && this.#withStore((s) => noteDispute(s, live.attempt, disputed))) {
       live.disputes = "too";
       this.#write(live, "it disputes what the check found");
@@ -1005,13 +1017,6 @@ export class Runner {
       const most = listed.length > MOST_DRAFTS ? `, of which ${MOST_DRAFTS} are kept` : "";
       this.#write(live, `it listed ${problems(listed.length)}${most}`);
     }
-  }
-
-  /** Takes the questions for the user that it left, and notes whether any of its work waits for them. */
-  #asked(live: Live, { questions = null }: Partial<Said>): void {
-    const { refused } = this.#takeQuestions(live, questions);
-    live.notAsked = refused[0]?.why;
-    live.asks = this.#withStore((s) => mayAsk(s, live.attempt) && asksUser(s, live.attempt));
   }
 
   /** Reads the plan of a run that only plans: one that may hold a secret is no plan the user can okay. */
@@ -1165,11 +1170,10 @@ export class Runner {
    * that finds it there saves it again. Answers `kept` when that failed for something that isn't in the work: its
    * clone must stay.
    */
-  async #keepWork(live: Live, outcome: RunOutcome, pr: number | null): Promise<Saved | null> {
+  async #keepWork(live: Live, pr: number | null): Promise<Saved | null> {
     const { attempt, work } = live;
     // It is on its PR then, however the run ended.
-    const handedIn = outcome === "pr" || (pr !== null && !live.superseded);
-    if (handedIn) return this.#dropSaved(attempt);
+    if (pr !== null && !live.superseded) return this.#dropSaved(attempt);
     if (!this.#saves(live)) return null;
     const got = await saving(work?.save?.());
     return this.#noteLast(live, got);
@@ -1762,13 +1766,15 @@ function noPr(live: Live, why: (main: string) => string | null) {
   const { attempt, secret, prError, outside, drafts } = live;
   if (secret) return { outcome: CAUSED.own, reason: why("") };
   if (prError) return { outcome: CAUSED[outside ? "outside" : "own"], reason: why(prError) };
-  if (live.asks) return { outcome: "waiting" as const, reason: why("") };
+  if (live.asks === "waits") return { outcome: "waiting" as const, reason: why("") };
   const asked = attempt.fix_pr ? "its fixes to be pushed" : "a PR";
   const listed = drafts.length ? `, but listed ${problems(drafts.length)}` : "";
-  const not = live.notAsked ? `, and its question wasn't one for the user: ${live.notAsked}` : "";
+  const [no] = live.notAsked;
+  const not = no ? `, and its question wasn't one for the user: ${no.why}` : "";
+  const idle = live.asks ? ", and did nothing of what doesn't wait for the user's answer" : "";
   return {
     outcome: CAUSED.own,
-    reason: why(`it ended without asking for ${asked}${listed}${not}`),
+    reason: why(`it ended without asking for ${asked}${listed}${not}${idle}`),
   };
 }
 
@@ -1801,10 +1807,12 @@ interface Leaves {
 const NOT_ASKED: KeptLog = { log: null, note: "It went without pstack, so it kept none." };
 
 /** Keeps the questions a run left on what it handed in: of taste, and those for the user that are over. */
-function keepAsked(store: TicketStore, { attempt, tastes, handed }: Live, how: Leaves): void {
+function keepAsked(store: TicketStore, live: Live, how: Leaves): void {
+  const { attempt, tastes, handed, wrote = null } = live;
+  store.keepRefused(attempt, live.notAsked);
   const done = how.outcome === "pr" || how.outcome === "waiting";
   if (!done && !how.pr) return;
-  const own = endQuestions(store, attempt, { ...how, handed: handed === true });
+  const own = endQuestions(store, attempt, { ...how, handed: handed === true, wrote });
   keepLeft(store, attempt, done ? [...own, ...tastes] : own);
 }
 

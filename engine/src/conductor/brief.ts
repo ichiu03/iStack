@@ -1,6 +1,7 @@
 // The worker's brief: pstack's poteto mode (playbooks.ts), its ticket, `AGENTS.md`, what this run allows
 // and how to work (work-skills.ts), in one prompt. A worker gets these and nothing else (Layer 4).
 import { type Attempt, MOST_TASTE, type PlanWords } from "../api.ts";
+import { noComment } from "../review/markdown.ts";
 import { plain } from "../review/plain.ts";
 import { BUILDER_RULES } from "../work-skills.ts";
 import { PLAN_PARTS } from "./agent-words.ts";
@@ -83,6 +84,9 @@ export const quoted = (text: string, max: number) =>
     .map((line) => `> ${line}`)
     .join("\n");
 
+/** The same for an agent's or the user's words, whose HTML comment would hide what a checker reads after it. */
+export const quotedWords = (text: string, max: number) => noComment(quoted(text, max));
+
 /** The review's findings and criteria in words, for quoting. */
 export function findings({ review }: Pick<ReviewFix, "review">): string {
   const found = review.findings.map((one, i) => {
@@ -142,7 +146,7 @@ const picksSection = (pr: number, picks: Picked[], body: string) => `## The chan
 This ticket's work is done, in pull request #${pr}, and you are on its branch at its newest commit. The user
 read the questions of taste you left and picked another answer:
 
-${picks.map((one) => quoted(`${one.question}\nIt is now: ${one.now}\nThe user picked: ${one.wanted}`, 2_000)).join("\n\n")}
+${picks.map((one) => quotedWords(`${one.question}\nIt is now: ${one.now}\nThe user picked: ${one.wanted}`, 2_000)).join("\n\n")}
 
 Change it to what they picked everywhere it shows, with the tests and pictures that show it, as new commits
 on this branch, and change nothing else. Don't rewrite or amend the commits already there, and don't leave
@@ -187,7 +191,7 @@ export const alreadyLeft = (left: Left[] = []) =>
 - Already left as questions of taste, each with the answer it has now, quoted. Keep that answer, but for
   what this run is asked to change, and leave none of them again:
 
-${left.map(({ question, answer, theirs }) => quoted(`${question}\nIt is: ${answer}${theirs ? ", as the user picked" : ""}`, 2_000)).join("\n\n")}
+${left.map(({ question, answer, theirs }) => quotedWords(`${question}\nIt is: ${answer}${theirs ? ", as the user picked" : ""}`, 2_000)).join("\n\n")}
 `
     : "";
 

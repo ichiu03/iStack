@@ -193,7 +193,9 @@ if (behaviour === "pr") {
 } else if (behaviour === "asks-pr") {
   if (brief.includes("The user's answer")) askForPr();
   else {
-    writeFileSync(join(flag("--add-dir"), "questions.json"), JSON.stringify([ASKED]));
+    // All of its ticket waits for it, so it may end with nothing done.
+    const asked = { ...ASKED, waits: ["C1", "C2"] };
+    writeFileSync(join(flag("--add-dir"), "questions.json"), JSON.stringify([asked]));
     whenLetGo(() => result(false));
   }
 } else if (behaviour === "fail-pr") {

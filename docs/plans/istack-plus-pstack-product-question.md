@@ -21,14 +21,15 @@ Plain rules, no model. A question counts only when all hold:
 4. It isn't one asked before, and the ticket has had fewer than three.
 
 A refused one is told to the agent with the reason, at once on the Mac. It decides by itself, or asks again in plain
-words. A run that ends with nothing but a refused question fails, as any run that hands in nothing does: asking is no way to stop early. What
+words. The next run is told too. A run that ends with nothing but a refused question fails, as any run that hands in
+nothing does: asking is no way to stop early. Nor is a good question, while other criteria don't wait for it. What
 rules can't see, Ivan can: **"Let it decide"** sends any question back.
 
 ## Only that piece
 The agent goes on with every criterion that doesn't wait, and hands its parts in as small pull requests. Before each part
 and before it ends it reads `answers.md` in its read-only playbooks folder, which iStack writes. When only waiting parts
 are left, it commits and ends. That run is `waiting`, as one that handed in small parts: saved, no failed try, nothing
-running, no money spent. Its parts are checked and land meanwhile. The next start is held (`question`) while one is
+running, no money spent. One that did nothing of what doesn't wait is a failed try, and its question stays open. Its parts are checked and land meanwhile. The next start is held (`question`) while one is
 open, no answer is still to be told, and the last run ended by itself with nothing else to do. A run that was cut short, had a
 part sent back, handed in three parts, or handed in a whole that couldn't be taken goes on at once, and is told what is still open.
 

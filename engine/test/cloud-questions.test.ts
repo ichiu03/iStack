@@ -7,6 +7,7 @@ import { WHOLE } from "../../test-support/piece-world.ts";
 import { ASKED } from "../../test-support/question-file.ts";
 import { asks } from "../../test-support/question-world.ts";
 import { answerQuestion, questionWait } from "../src/conductor/questions.ts";
+import { readLedger } from "../src/ledger/ledger.ts";
 
 let world: CloudWorld;
 afterEach(() => world.close());
@@ -14,7 +15,10 @@ afterEach(() => world.close());
 describe("in the cloud", { timeout: 60_000 }, () => {
   it("a question comes back as the job ends, and the next one starts from the answer", async () => {
     const done = JSON.stringify({ type: "result", subtype: "success", is_error: false });
-    const script = `case "$brief" in *"Only members, please."*) :
+    const usage = { input_tokens: 2, output_tokens: 1 };
+    const message = { id: "m1", model: "claude-opus-5-5", content: [], usage };
+    const script = `echo '${JSON.stringify({ type: "assistant", message })}'
+case "$brief" in *"Only members, please."*) :
 ${WHOLE};; *) :
 ${asks(ASKED)};; esac
 echo '${done}'`;
@@ -23,6 +27,10 @@ echo '${done}'`;
     await world.go();
     expect(world.read((s) => s.questions(KEY))).toMatchObject([{ question: ASKED.question }]);
     expect(world.read((s) => questionWait(s, KEY))).toMatch(/waits for your answer/);
+    // It is no failed work: its pull request is yet to come.
+    expect(await readLedger(world.runner.deps.ledgerFile)).toMatchObject([
+      { pr: null, outcome: "open" },
+    ]);
     const which = { attempt: 1, place: 0 };
     world.read((s) =>
       answerQuestion(s, KEY, which, { text: "Only members, please." }, world.clock.now),

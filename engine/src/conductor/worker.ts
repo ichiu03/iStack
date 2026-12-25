@@ -323,8 +323,10 @@ export interface WorkerRun {
    * (questions.ts). Absent for an agent that can't be: it hears in its next run.
    */
   asking?(): Promise<string | null>;
-  /** Answers whether it can read it. */
-  answers?(text: string): Promise<boolean>;
+  /** Answers since when it can read it, by the clock of its files; null when it can't. */
+  answers?(text: string): Promise<number | null>;
+  /** When it last wrote the text of its pull request, by that clock; null when it has none. */
+  wrote?(): Promise<number | null>;
   /**
    * Sets up its isolation and starts the agent; resolves once it runs, with a promise that
    * resolves when it ends (on its own or stopped). Throws why it couldn't start.

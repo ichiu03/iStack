@@ -492,8 +492,8 @@ class CloudRun extends ClaudeRun {
   override async asking(): Promise<string | null> {
     return null;
   }
-  override async answers(): Promise<boolean> {
-    return false;
+  override async answers(): Promise<number | null> {
+    return null;
   }
 
   /** Its clone as the engine that started it made it, which left its own at the path. */

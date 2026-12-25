@@ -760,6 +760,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
 
   const questions = questionPart({
     ...{ state, changed: draw, ticket: () => selectedTicket(state) },
+    isUnread: () => Date.now() - swapped < UNREAD_MS,
     send: (ticket, which, said) => {
       turnedTo(idOf(ticket));
       return write(ticket, "answer", () => bridge.answerQuestion(ticket, { ...which, ...said }));
@@ -1002,6 +1003,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   const ONCE = [
     ...[IDS.action, IDS.noticeAction, IDS.tastePick, IDS.reportButton],
     ...[IDS.autopilotAction, IDS.autopilotOff, IDS.copyChoice, IDS.cleanLeftovers],
+    ...[IDS.questionPick, IDS.questionSend],
   ];
   /** The click before this one was on one of those. */
   let pressedOnce = false;
