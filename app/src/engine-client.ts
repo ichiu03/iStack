@@ -5,6 +5,7 @@ import {
   type AgentSwitches,
   type AlfredState,
   type AutoMergeSetting,
+  type AutopilotView,
   type Board,
   type CallAnswer,
   type CallsView,
@@ -213,6 +214,12 @@ export const putRole = (url: string, role: Role, change: Partial<RoleTerms>) =>
 
 export const putDailyLimit = (url: string, daily_limit: Voice) =>
   call<DailyLimitSetting>(url, ROUTES.dailyLimit, { daily_limit });
+
+export const autopilotOn = (url: string, version: string, bed: boolean) =>
+  call<AutopilotView>(url, ROUTES.autopilotOn, { version, bed }, "POST");
+
+export const autopilotOff = (url: string) =>
+  call<AutopilotView>(url, ROUTES.autopilotOff, {}, "POST");
 
 export const putPlanted = (url: string, planted: Voice) =>
   call<PlantedSetting>(url, ROUTES.planted, { planted });

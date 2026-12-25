@@ -50,6 +50,8 @@ export type Intent =
   | { do: "resultsWindow"; window: ReportWindow }
   | { do: "setLook"; look: Look }
   | { do: "toggle"; id: string }
+  /** The user's own press to turn autopilot on for the tickets it names, or off. */
+  | { do: "autopilot"; action: AutopilotAction }
   | { do: "roleModel"; role: string; model: string }
   | { do: "roleEffort"; role: string; effort: Effort }
   /** Every keystroke in the settings' name field: the core keeps the text. */
@@ -106,6 +108,9 @@ export type Handlers = { [K in Intent["do"]]?: (intent: Extract<Intent, { do: K 
 
 export type Panel = "alfred" | "results" | "settings" | "log" | "decisions" | "report";
 
+/** `bed` turns it on too, and keeps the Mac awake. */
+export type AutopilotAction = "on" | "bed" | "off";
+
 export type TicketAction =
   | "approve"
   | "sendBack"
@@ -150,6 +155,8 @@ export interface View {
   groups: Group[];
   /** Null when there are no tickets at all. */
   ticket: TicketView | null;
+  /** While autopilot is on, always in sight with its button that turns it off; else null or left out. */
+  autopilot?: AutopilotPill | null;
   panel: Panel | null;
   bar: BarView;
   alfred: AlfredView;
@@ -597,10 +604,34 @@ export interface Figure {
   compared: string | null;
 }
 
+export interface AutopilotPill {
+  /** "Autopilot is on for #7 and #8". */
+  text: string;
+  /** What it does, in one sentence. */
+  says: string;
+  busy: boolean;
+}
+
+/** Autopilot in the settings: what the user's press would do, or what it does while it is on. */
+export interface AutopilotSettings {
+  on: boolean;
+  /** One plain sentence: which tickets, what merges without the user, what still waits. */
+  says: string;
+  /** Each ticket (`id` is "#7"), and what becomes of it. */
+  tickets: { id: string; title: string; text: string }[];
+  notes: string[];
+  buttons: { action: AutopilotAction; label: string; main: boolean }[];
+  busy: boolean;
+  /** Why the last press did nothing. */
+  error: string | null;
+}
+
 export interface SettingsView {
   looks: Option[];
   /** Voice mode, merging by itself, the daily money limit and each agent. */
   toggles: { id: string; label: string; hint: string | null; on: boolean; disabled: boolean }[];
+  /** Null or left out until the board has been read. */
+  autopilot?: AutopilotSettings | null;
   /** Left out or null until they are read. */
   models?: ModelsView | null;
   names: NamesView;
@@ -732,6 +763,15 @@ export const IDS = {
   window: "window",
   /** A button with the repository's full name, always in sight; none while the view has no `repo`. */
   repo: "repo",
+  /** In the header while autopilot is on: a button to the settings, and `autopilotOff`. */
+  autopilotPill: "autopilot-pill",
+  autopilotOff: "autopilot-off",
+  /** In the settings, with `data-on`; in it a ticket has `data-id`, "#7", a button `data-action`. */
+  autopilot: "autopilot",
+  autopilotSays: "autopilot-says",
+  autopilotTicket: "autopilot-ticket",
+  autopilotAction: "autopilot-action",
+  autopilotError: "autopilot-error",
   status: "status",
   notice: "notice",
   noticeAction: "notice-action",

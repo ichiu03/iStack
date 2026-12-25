@@ -61,15 +61,15 @@ Run all four before you push; CI runs the same ones.
   it on your commits with `node ci/new-tests/run.ts <base>`.
 - A change may not edit the checks that judge it. Editing or deleting an existing test needs the
   user's approval: CI's test-change guard fails until the user adds the `tests-approved` label.
-  The same goes for test helpers and config, `package.json`, CI workflows (new ones too), the guard
+  The same goes for test helpers and config, `package.json`, anything in `.github/` (new files too), the guard
   itself, and the rules you work under: this file, `REVIEW.md`, `.istack/` `agents.yaml`,
   `risk.yaml` and `prices.yaml`, the code that applies them (`engine/src/registry.ts` and the
   conductor's `dispatch.ts`, `merges.ts`, `latest.ts`, `clashes.ts`, `settled.ts`, `undo.ts`, `undo-git.ts`,
   `undo-words.ts`, `main-checks.ts`, `pr-waits.ts`, `named-tests.ts`, `okayed-tests.ts`, `check-lines.ts`,
   `switched-off.ts`, `switched-off-rows.ts`, `risk.ts`, `reviews.ts`, `review-judge.ts`,
   `review-rows.ts`, `verdict.ts`, `skill-edit.ts`, `proof-brief.ts`, `wanted-proof.ts`, `proof-desk.ts`,
-  `prove-tool.ts`, `browser.ts`, `claude-worker.ts`, `secrets.ts` and `isolation.ts`, and every
-  `piece*.ts`, `planted*.ts`, `evidence*.ts` and `cloud-*.ts`), the reviewer (`engine/src/review/`), what proves a
+  `prove-tool.ts`, `browser.ts`, `claude-worker.ts`, `secrets.ts`, `isolation.ts`, `group.ts` and `awake.ts`, and every
+  `autopilot*.ts`, `piece*.ts`, `planted*.ts`, `evidence*.ts` and `cloud-*.ts`), the reviewer (`engine/src/review/`), what proves a
   change in a web app (`engine/src/prove/`), what takes a newer pstack (`engine/src/pstack/`) and the sandbox a pull request is tried in
   (`engine/src/try/lock.ts`). Adding any of these needs it as well: `CLAUDE.md`, `.mcp.json`, anything
   in `.claude/`; ignore files, `.gitattributes` and Biome or TypeScript settings, in any folder; pnpm's

@@ -174,7 +174,7 @@ function waiting(state: State, one: CatchUpWaiting, id: string): ReportEntry {
     ...{ what: goal ? `${what} ${goal}` : what, advice: adviceOf(one), todo: `You can: ${todo}` },
     ...{ risk: `Risk: ${risk ?? "not known, as its ticket has no risk label"}` },
     ...{ why: why === one.recommended.why ? null : why, said: quoted(one) },
-    notes: not_merged === null ? one.notes : [...one.notes, not_merged],
+    notes: [...one.notes, ...(not_merged === null ? [] : [not_merged]), ...unasked(one)],
     ...(wants === "resume" && { buttons: [resume(one), ...buttons(state, one)] }),
   });
 }
@@ -184,11 +184,13 @@ const resume = ({ number }: CatchUpWaiting): ReportButton => ({
   intent: { do: "resumeReviews" },
 });
 
+const unasked = ({ unasked: said }: CatchUpTicket): string[] => (said ? [said] : []);
+
 /** A PR iStack merges by itself, or where it has got to since. */
 function ready(state: State, one: CatchUpReady): Told {
   const now = onBoard(state, one)?.state;
   if (now && now !== "in_review") return { why: SINCE[now] };
-  return { tag: one.risk && `${one.risk} risk`, why: one.why, notes: [one.next] };
+  return { tag: one.risk && `${one.risk} risk`, why: one.why, notes: [one.next, ...unasked(one)] };
 }
 
 function proof({ done, review, notes }: CatchUpMerged): ReportProof {
@@ -242,6 +244,7 @@ function groups(state: State, report: CatchUp): ReportGroup[] {
       ...{ id: "merged", label: "Merged by itself" },
       entries: of(merged, "merged", (one) => ({
         ...{ tag: mergedTag(one), why: one.why_merged ?? null, proof: proof(one) },
+        notes: unasked(one),
       })),
     },
     {
