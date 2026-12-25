@@ -1,5 +1,6 @@
 // The store's tables for a ticket's small pull requests (pieces.ts): `pieces`, one row for each piece a run
-// handed in, and `ticket_branches`, the branch they land in, which its one big pull request then comes from.
+// handed in, with the file it came in and what its run was told of it in `piece_files`, and `ticket_branches`,
+// the branch they land in, which its one big pull request then comes from.
 // A row is written before GitHub is asked for anything, so an engine that dies in between leaves enough to go
 // on from. `attempts.pr` never holds a small one, so nothing else in iStack takes one for the ticket's work.
 // See docs/architecture.md, "Small pull requests".
@@ -33,6 +34,17 @@ export const PIECE_TABLES = `CREATE TABLE IF NOT EXISTS pieces (
     started_at TEXT,
     PRIMARY KEY (repo, number, attempt, n),
     FOREIGN KEY (repo, number, attempt) REFERENCES attempts (repo, number, attempt)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS piece_files (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    attempt INTEGER NOT NULL,
+    n INTEGER NOT NULL,
+    hash TEXT NOT NULL,
+    made TEXT,
+    told REAL,
+    righted INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (repo, number, attempt, n)
   ) STRICT;
   CREATE TABLE IF NOT EXISTS earlier_piece_checks (
     repo TEXT NOT NULL,
@@ -107,7 +119,19 @@ export interface PieceRow extends RunKey {
   /** What its last check has cost so far; one before it is kept apart. */
   usd: number;
   started_at: string | null;
+  /** What was found in it was put right by what the same run handed in after it was told of that. */
+  righted: boolean;
 }
+
+/** The file a piece came in, as it was taken. */
+export interface PieceFile {
+  hash: string;
+  /** The commit it names, as its agent made it; null when it names none that could be taken. */
+  made: string | null;
+}
+
+/** What is known of the files of a run's pieces that are taken, by the piece's number. */
+export type TakenFiles = ReadonlyMap<number, PieceFile & { told: number | null }>;
 
 /** A ticket's own branch. */
 export interface TicketBranch extends TicketKey {
@@ -140,16 +164,32 @@ export interface TicketBranch extends TicketKey {
 export type NewPiece = Pick<PieceRow, "n" | "tip" | "title" | "body" | "checks"> & {
   /** Why it couldn't be taken, which is its no. */
   problem?: string;
+  /** Its file, and when that was written, by the files' own clock. */
+  file?: PieceFile & { written: number };
 };
 export type Whole = { title: string; body: string; tip: string };
+
+/** What a run hands in, on top of what it did before. */
+export interface HandIn {
+  branch: string;
+  /** Where the run started. */
+  base: string;
+  /** When it last wrote the text of its big pull request, by the files' own clock; null when it hasn't. */
+  wrote?: number | null;
+  /** Nothing it hands in now puts right what was sent back. */
+  shut?: boolean;
+}
 
 export interface PieceStore {
   /** The ticket's branch that no big PR is open from yet. */
   ticketBranch(key: TicketKey): TicketBranch | undefined;
-  /** Notes what a run handed in, in place of what was noted of it before. */
+  /**
+   * Notes what a run hands in, on top of what is noted of it. After a no it counts only when it was written once
+   * the run had been told of that: it then puts right what was found, and else it is stopped as all above a no.
+   */
   takePieces(
     run: RunKey,
-    from: { branch: string; base: string },
+    from: HandIn,
     pieces: readonly NewPiece[],
     whole: Whole | null,
     at: string,
@@ -164,6 +204,10 @@ export interface PieceStore {
   failHanded(run: RunKey, reason: string, at: string): void;
   /** What a run handed in, lowest first. */
   piecesOf(run: RunKey): PieceRow[];
+  /** The files those came in. */
+  pieceFiles(run: RunKey): TakenFiles;
+  /** Notes that a run was told, at `at` by the files' own clock, what these of its pieces were sent back for. */
+  tellPieces(run: RunKey, pieces: readonly number[], at: number): void;
   /** All of a ticket's, oldest first. */
   ticketPieces(key: TicketKey): PieceRow[];
   changePiece(key: RunKey & { n: number }, change: Partial<PieceRow>): void;
@@ -178,22 +222,23 @@ export interface PieceStore {
   leftOpen(repo: string): PieceRow[];
   /** The branches whose big PR is open for a ticket whose issue isn't, and that never went on with it. */
   leftWhole(repo: string): TicketBranch[];
-  /** The ticket's runs whose piece got a no since its last piece landed: each a failed try. */
-  refused(key: TicketKey): { attempt: number; reason: string }[];
+  /** The ticket's runs whose pieces got a no since its last piece landed, and how many did: each a failed try. */
+  refused(key: TicketKey): { attempt: number; reason: string; times: number }[];
   /** When its last piece landed: the failed tries before that no longer count. */
   lastLanded(key: TicketKey): string | null;
   /** Ends a run whose pieces are all in as one with this PR, its ticket's big one. */
   handedInAs(run: RunKey, pr: number): void;
 }
 
-type Row = Omit<PieceRow, "checks" | "over" | "added"> & {
+type Row = Omit<PieceRow, "checks" | "over" | "added" | "righted"> & {
   checks: string;
   over: number;
   added: number;
+  righted: number | null;
 };
 const asPiece = (row: unknown): PieceRow => {
-  const { checks, over, added, ...rest } = row as Row;
-  const flags = { over: over === 1, added: added === 1 };
+  const { checks, over, added, righted, ...rest } = row as Row;
+  const flags = { over: over === 1, added: added === 1, righted: righted === 1 };
   return { ...rest, ...flags, checks: JSON.parse(checks) as string[] };
 };
 const asBranch = (row: unknown): TicketBranch => {
@@ -214,12 +259,24 @@ function asHanded(pieces: readonly NewPiece[], at: string) {
   const found = pieces.findIndex((one) => one.problem !== undefined);
   const bad = found < 0 ? pieces.length : found;
   return pieces.map(({ checks, problem = null, ...piece }, i) => {
-    const row = { ...piece, checks: JSON.stringify(checks) };
+    const row = { ...piece, checks: JSON.stringify(checks), noted: at };
     if (i < bad) return { ...row, state: "handed", reason: null, at: null };
     if (i === bad) return { ...row, state: "no", reason: problem, at };
     return { ...row, state: "stopped", reason: null, at };
   });
 }
+
+/** What was sent back of a run, and when the run was told of it. */
+type Wrong = { n: number; told: number | null };
+/** When it had been told of all of it; null while it wasn't. */
+const toldOf = (bad: readonly Wrong[]): number | null =>
+  bad.reduce<number | null>(
+    (last, { told }) => (last === null || told === null ? null : Math.max(last, told)),
+    0,
+  );
+
+const PIECE = "pieces.*, piece_files.righted";
+const WITH_FILE = "pieces LEFT JOIN piece_files USING (repo, number, attempt, n)";
 
 /** The store's methods for them, on its connection. */
 export function pieceStore(db: DatabaseSync, beginDay: BeginDay): PieceStore {
@@ -241,15 +298,33 @@ export function pieceStore(db: DatabaseSync, beginDay: BeginDay): PieceStore {
     `INSERT INTO ticket_branches (repo, number, branch, landed)
       VALUES (:repo, :number, :branch, :base) ON CONFLICT (repo, branch) DO NOTHING`,
   );
-  const drop = db.prepare(`DELETE FROM pieces WHERE ${ticket} AND attempt = :attempt`);
   const add = db.prepare(
     `INSERT INTO pieces (repo, number, attempt, n, tip, title, body, checks, state, reason, answered_at,
       over) VALUES (:repo, :number, :attempt, :n, :tip, :title, :body, :checks, :state, :reason, :at, 1)`,
   );
-  const ofRun = db.prepare(
-    `SELECT * FROM pieces WHERE ${ticket} AND attempt = :attempt ORDER BY n`,
+  const addFile = db.prepare(
+    `INSERT INTO piece_files (repo, number, attempt, n, hash, made, told)
+      VALUES (:repo, :number, :attempt, :n, :hash, :made, :told)`,
   );
-  const all = db.prepare(`SELECT * FROM pieces WHERE ${ticket} ORDER BY attempt, n`);
+  const files = db.prepare(
+    `SELECT n, hash, made, told FROM piece_files WHERE ${ticket} AND attempt = :attempt`,
+  );
+  const tell = db.prepare(
+    `UPDATE piece_files SET told = :at
+      WHERE ${ticket} AND attempt = :attempt AND n = :n AND told IS NULL`,
+  );
+  /** What was sent back of a run and isn't put right yet, and when it was told of it. */
+  const wrong = db.prepare(
+    `SELECT n, told FROM ${WITH_FILE} WHERE ${ticket} AND attempt = :attempt
+      AND state IN ('no', 'stopped', 'theirs') AND coalesce(righted, 0) = 0`,
+  );
+  const right = db.prepare(
+    `UPDATE piece_files SET righted = 1 WHERE ${ticket} AND attempt = :attempt AND n = :n`,
+  );
+  const ofRun = db.prepare(
+    `SELECT ${PIECE} FROM ${WITH_FILE} WHERE ${ticket} AND attempt = :attempt ORDER BY n`,
+  );
+  const all = db.prepare(`SELECT ${PIECE} FROM ${WITH_FILE} WHERE ${ticket} ORDER BY attempt, n`);
   const open = db.prepare(`SELECT * FROM pieces WHERE :repo IN ('', repo) AND state IN ${OPEN}`);
   const left = db.prepare(
     `SELECT pieces.* FROM pieces JOIN tickets USING (repo, number) WHERE repo = :repo AND over = 0
@@ -264,7 +339,7 @@ export function pieceStore(db: DatabaseSync, beginDay: BeginDay): PieceStore {
     `SELECT max(answered_at) AS at FROM pieces WHERE ${ticket} AND state = 'landed'`,
   );
   const no = db.prepare(
-    `SELECT attempt, min(pieces.reason) AS reason FROM pieces JOIN attempts USING (repo, number, attempt)
+    `SELECT attempt, min(pieces.reason) AS reason, count(*) AS times FROM pieces JOIN attempts USING (repo, number, attempt)
       WHERE ${ticket} AND state = 'no' AND counted = 1 AND answered_at > coalesce(
         (SELECT max(answered_at) FROM pieces WHERE ${ticket} AND state = 'landed'), '')
       GROUP BY attempt ORDER BY attempt`,
@@ -302,15 +377,36 @@ export function pieceStore(db: DatabaseSync, beginDay: BeginDay): PieceStore {
   };
   const changeBranch: PieceStore["changeBranch"] = ({ repo, branch }, to) =>
     change("ticket_branches", "repo = :repo AND branch = :branch", { repo, branch }, to);
+  /**
+   * Whether what a run wrote at `written` counts, given what was sent back of it before: only once it had been told
+   * of all that, which is then put right. `told`: when it was, null while it wasn't.
+   */
+  const counts = (key: RunKey, written: number | null, shut = false) => {
+    const bad = wrong.all(run(key)) as Wrong[];
+    const told = toldOf(bad);
+    const is = !bad.length || (!shut && told !== null && (written ?? 0) > told);
+    if (is) for (const { n } of bad) right.run({ ...run(key), n });
+    return { is, told };
+  };
+  /** Notes a piece as it is handed in, with its file. */
+  const note = (key: RunKey, row: ReturnType<typeof asHanded>[number], shut?: boolean) => {
+    const { file, ...piece } = row;
+    const { hash, made, written } = file ?? { hash: "", made: null, written: 0 };
+    const on = piece.state === "handed" ? counts(key, written, shut) : { is: true, told: null };
+    const at = on.is ? {} : { state: "stopped", at: row.noted };
+    const { noted: _, ...its } = { ...piece, ...at };
+    add.run({ ...run(key), ...its });
+    addFile.run({ ...run(key), n: piece.n, hash, made, told: on.is ? null : on.told });
+  };
   return {
     ticketBranch,
-    takePieces(key, { branch, base }, pieces, all, at, problem) {
+    takePieces(key, { branch, base, wrote = null, shut }, pieces, all, at, problem) {
       make.run({ ...only(key), branch, base });
       const now = ticketBranch(key);
       // Nothing of it is on GitHub, so it starts where this run did.
       if (now && !now.on_github) changeBranch(now, { landed: base });
-      drop.run(run(key));
-      for (const row of asHanded(pieces, at)) add.run({ ...run(key), ...row });
+      for (const row of asHanded(pieces, at)) note(key, row, shut);
+      if (all) counts(key, wrote, shut);
       const done = all ? { attempt: key.attempt, tries: 0, ...all } : { attempt: null, tip: null };
       changeBranch({ repo: key.repo, branch }, { ...done, problem: problem ?? null });
     },
@@ -323,6 +419,14 @@ export function pieceStore(db: DatabaseSync, beginDay: BeginDay): PieceStore {
       notWhole.run({ ...run(key), reason });
     },
     piecesOf: (key) => ofRun.all(run(key)).map(asPiece),
+    pieceFiles(key) {
+      type File = PieceFile & { n: number; told: number | null };
+      const rows = files.all(run(key)) as unknown as File[];
+      return new Map(rows.map(({ n, ...file }) => [n, file]));
+    },
+    tellPieces(key, pieces, at) {
+      for (const n of pieces) tell.run({ ...run(key), n, at });
+    },
     ticketPieces: (key) => all.all(only(key)).map(asPiece),
     changePiece: (key, to) =>
       change(
@@ -340,7 +444,7 @@ export function pieceStore(db: DatabaseSync, beginDay: BeginDay): PieceStore {
     openPieces: (repo = "") => open.all({ repo }).map(asPiece),
     leftOpen: (repo) => left.all({ repo }).map(asPiece),
     leftWhole: (repo) => whole.all({ repo }).map(asBranch),
-    refused: (key) => no.all(only(key)) as unknown as { attempt: number; reason: string }[],
+    refused: (key) => no.all(only(key)) as unknown as ReturnType<PieceStore["refused"]>,
     lastLanded: (key) => (last.get(only(key)) as { at: string | null }).at,
     handedInAs: (key, pr) => handed.run({ ...run(key), pr }),
   };

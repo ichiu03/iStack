@@ -2,6 +2,7 @@
 // checked in the engine's mirror as every push is, and their messages reworded always from where the run
 // started, so that a piece's commit is the same one whoever asks and the next still descends from it. And the
 // saved work of a ticket brought onto what landed. Nothing here asks GitHub; pieces.ts does.
+import { createHash } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { Attempt, TicketKey } from "../api.ts";
@@ -24,9 +25,10 @@ import {
   savedRef,
   serial,
   takenBox,
+  writtenAt,
 } from "./isolation.ts";
 import { Refused } from "./left-out.ts";
-import type { NewPiece, TicketBranch } from "./piece-rows.ts";
+import type { NewPiece, TakenFiles, TicketBranch } from "./piece-rows.ts";
 import { publicText } from "./public-text.ts";
 import { findSecret } from "./secrets.ts";
 import type { Saved, SavePoint } from "./worker.ts";
@@ -39,8 +41,12 @@ const FILE = /^([1-9]\d?)\.json$/;
 export const PIECE_LIMITS = { pieces: 20, checks: 20, check: 500, title: 200 };
 
 /** A piece as its agent wrote it, or why it can't be taken. */
-export interface Asked extends Omit<NewPiece, "tip"> {
+export interface Asked extends Omit<NewPiece, "tip" | "file"> {
   commit: string;
+}
+/** The same with the file it came in. */
+export interface HandedPiece extends Asked {
+  file: { hash: string; written: number };
 }
 
 const isText = (value: unknown, most: number): value is string =>
@@ -88,36 +94,76 @@ export function readPiece(n: number, text: string, dir: string): Asked {
   };
 }
 
-/** The pieces a run that has ended left in its outbox, lowest first. */
-export async function readPieces(log: string, dir: string): Promise<Asked[]> {
-  const folder = join(await takenBox(log), FOLDER);
+const hashOf = (text: string) => createHash("sha256").update(text).digest("hex");
+
+/** The files in a run's folder of pieces, lowest first: what each says, or why that can't be read. */
+async function filesIn(folder: string) {
   if (!(await isFolder(folder))) return []; // a link to one is none
-  const numbers = (await readdir(folder)).flatMap((name) => Number(FILE.exec(name)?.[1]) || []);
-  const read = async (n: number, i: number): Promise<Asked> => {
-    const none = { n, commit: "", title: `Small part ${n}`, body: "", checks: [] };
-    if (i >= PIECE_LIMITS.pieces) {
+  const names = await readdir(folder);
+  const numbers = names.flatMap((name) => Number(FILE.exec(name)?.[1]) || []).sort((a, b) => a - b);
+  const read = async (n: number) => {
+    const path = join(folder, `${n}.json`);
+    const got = await readUntrusted(path, PR_LIMITS.body).then(
+      (bytes) => ({ text: bytes?.toString("utf8") ?? "", problem: undefined }),
+      (error: Error) => ({ text: "", problem: error.message }),
+    );
+    return { n, ...got, file: { hash: hashOf(got.text), written: (await writtenAt(path)) ?? 0 } };
+  };
+  return Promise.all(numbers.map(read));
+}
+
+/** The pieces in a run's folder of them that come after `had`, those it handed in before, lowest first. */
+export async function piecesIn(
+  folder: string,
+  dir: string,
+  had: TakenFiles,
+): Promise<HandedPiece[]> {
+  const newest = Math.max(0, ...had.keys());
+  const next = (await filesIn(folder)).filter(({ n }) => n > newest);
+  return next.map(({ n, text, problem, file }, i) => {
+    const none = { n, commit: "", title: `Small part ${n}`, body: "", checks: [], file };
+    if (had.size + i >= PIECE_LIMITS.pieces) {
       return { ...none, problem: `a run may hand in at most ${PIECE_LIMITS.pieces} pieces` };
     }
-    try {
-      const bytes = await readUntrusted(join(folder, `${n}.json`), PR_LIMITS.body);
-      return readPiece(n, bytes?.toString("utf8") ?? "", dir);
-    } catch (error) {
-      return { ...none, problem: (error as Error).message };
-    }
-  };
-  return Promise.all(numbers.sort((a, b) => a - b).map(read));
+    return problem === undefined ? { ...readPiece(n, text, dir), file } : { ...none, problem };
+  });
 }
+
+/** What there is among `had` that came too late: a file written anew, or one below what was taken. */
+export async function lateIn(folder: string, had: TakenFiles) {
+  const newest = Math.max(0, ...had.keys());
+  return (await filesIn(folder)).flatMap(({ n, file }) => {
+    const was = had.get(n);
+    if (n > newest || was?.hash === file.hash) return [];
+    const why = was
+      ? "it changed after iStack took it, and what was taken stands"
+      : `part ${newest} was taken before it came`;
+    return [{ n, file, why: `${why}: what is new goes in the next number` }];
+  });
+}
+
+/** The pieces a run that has ended left in its outbox beside those it handed in before, lowest first. */
+export const readPieces = async (log: string, dir: string, had: TakenFiles = new Map()) =>
+  piecesIn(join(await takenBox(log), FOLDER), dir, had);
+
+/** The commit of the last piece it handed in, as its agent made it: the next comes after that. */
+const lastMade = (had: TakenFiles): string | undefined =>
+  [...had.entries()]
+    .sort(([a], [b]) => b - a)
+    .flatMap(([, { made }]) => made ?? [])
+    .at(0);
 
 /**
  * The pieces with the commit each is pushed as, given the run's branch as it was snapshotted (`made`): each
- * after the one below it on that one line, and all since the run's start checked as a push is. After the
+ * after the one below it on that one line, `had` first, and all since the run's start checked as a push is. After the
  * first that can't be taken, which `refused` hears of, none is looked at. Throws when that can't be told now, as on a full disk.
  */
 export async function checkPieces(
   clone: Clone,
   made: string,
-  asked: readonly Asked[],
+  asked: readonly HandedPiece[],
   env: NodeJS.ProcessEnv,
+  had: TakenFiles = new Map(),
   refused: (error: Refused) => Promise<void> = async () => {},
 ): Promise<NewPiece[]> {
   const g = (...args: string[]) => git(["-C", clone.mirror, ...SAFE, ...args], hardened(env));
@@ -125,12 +171,15 @@ export async function checkPieces(
   const since = new Set([clone.base, ...line.split("\n")]);
   const names = await clone.apart?.();
   const taken: NewPiece[] = [];
-  let below = clone.base;
+  let below = lastMade(had) ?? clone.base;
   let stopped = false;
   const check = async ({ commit, title, body, checks }: Asked) => {
     const named = await names?.([title, body, ...checks].join("\n"));
     if (named) throw new Refused(`its words name ${named}`);
     if (!since.has(commit)) throw new Refused("its commit isn't on the run's branch");
+    if (!since.has(below)) {
+      throw new Refused("the commit of the piece below it is no longer on the run's branch");
+    }
     // Empty when all of `below` is in `commit`; unlike a yes or no, it can't be mistaken for a git that failed.
     const missing = await g("rev-list", "--max-count=1", below, `^${commit}`);
     if (commit === below || missing.trim()) {
@@ -142,14 +191,16 @@ export async function checkPieces(
     return withoutMentions(clone, commit, env);
   };
   for (const one of asked) {
-    const { commit, ...piece } = one;
+    const { commit, file, ...rest } = one;
+    const piece = { ...rest, file: { ...file, made: null } };
     if (stopped || piece.problem !== undefined) {
       taken.push({ ...piece, tip: null });
       stopped = true;
       continue;
     }
     try {
-      taken.push({ ...piece, tip: await check(one) });
+      const tip = await check(one);
+      taken.push({ ...piece, tip, file: { ...file, made: commit } });
       below = commit;
     } catch (error) {
       if (!(error instanceof Refused)) throw error; // nothing is wrong with the piece

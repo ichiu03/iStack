@@ -1,6 +1,6 @@
-// The watch that opens, checks and lands a ticket's small pull requests once the run that handed them in has
-// ended, then opens the one big pull request they add up to. It acts only for a ticket that waits for that
-// (piece-words.ts, `piecesWaiting`) and whose yes still holds: one that is held or stopped lands nothing. Each
+// The watch that opens, checks and lands a ticket's small pull requests, also while the run that hands them in
+// works on, and once that has ended opens the one big pull request they add up to. It acts only for a ticket that
+// waits for that (piece-words.ts, `piecesWaiting`) and whose yes still holds: one that is held or stopped lands nothing. Each
 // step is noted before GitHub is asked for it, and looks for what is there already, so an engine that goes on
 // after one that died opens nothing twice and loses nothing. See docs/architecture.md, "Small pull requests".
 
@@ -181,10 +181,15 @@ export class Pieces extends Watch<PiecesDeps> {
     return routingInput(registryFile, settingsFile, this.deps.runner.agents);
   }
 
-  /** What the ticket waits for now, while it may go on: read again before each thing done on GitHub. */
+  /**
+   * What the ticket waits for now, while it may go on: read again before each thing done on GitHub. While its run
+   * works, or its end is being recorded, that is only a part.
+   */
   #waiting(store: TicketStore, key: TicketKey, was?: Waiting): Waiting | undefined {
-    if (store.ticket(key.repo, key.number)?.state !== "approved") return undefined;
+    const state = store.ticket(key.repo, key.number)?.state;
+    if (state !== "approved" && state !== "running") return undefined;
     const now = piecesWaiting(store, key);
+    if (state === "running" && !now?.piece) return undefined;
     if (!was) return now;
     const same =
       now?.run.attempt === was.run.attempt &&
@@ -208,7 +213,9 @@ export class Pieces extends Watch<PiecesDeps> {
       const ticket = store.routedTicket(key.repo, key.number);
       const now = ticket && this.#waiting(store, ticket);
       const held = now && piecesHeld(store, ticket, input);
-      if (held) askAgain(store, ticket, held, this.#now());
+      // One whose run works is asked for its yes once that has ended.
+      if (held && ticket.state === "approved") askAgain(store, ticket, held, this.#now());
+      if (held) this.#stopCheckOf(key);
       return held ? undefined : now;
     });
     if (!waiting) return;
@@ -283,6 +290,7 @@ export class Pieces extends Watch<PiecesDeps> {
     const gave = this.#tx((store) => {
       const ticket = store.routedTicket(repo, number);
       if (!ticket || !this.#waiting(store, ticket, waiting)) return false;
+      if (ticket.state === "running") return false; // its run is still at it
       store.setState(repo, number, "running", this.#now()); // where a run's end goes on from
       toUser(store, ticket, why, this.#now());
       return true;
@@ -587,6 +595,11 @@ export class Pieces extends Watch<PiecesDeps> {
       noteUnshown(store, ticket, own.body?.includes(NOT_SHOWN) === true);
       store.setState(repo, number, "in_review", now);
     });
+  }
+
+  /** Ends the check of a ticket that is held while its run works. */
+  #stopCheckOf({ number }: TicketKey): void {
+    for (const [id, { abort }] of this.#checks) if (id.startsWith(`${number}-`)) abort.abort();
   }
 
   /** Ends the checks of tickets that were held or stopped meanwhile. */

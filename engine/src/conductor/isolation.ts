@@ -979,8 +979,19 @@ async function nameSave(
   env: NodeJS.ProcessEnv,
   timeoutMs: number,
 ): Promise<void> {
-  const ref = savedRef(attempt);
   await unlockSaved(clone.mirror, attempt);
+  await bringIn(clone, apart, savedRef(attempt), commit, env, timeoutMs);
+}
+
+/** Brings a commit from the quarantine into the mirror, as `ref`. */
+async function bringIn(
+  clone: Clone,
+  apart: Clone,
+  ref: string,
+  commit: string,
+  env: NodeJS.ProcessEnv,
+  timeoutMs: number,
+): Promise<void> {
   await git(["-C", apart.mirror, ...SAFE, "update-ref", ref, commit], hardened(env));
   // On the disk before it is said to be saved: the machine may stop at any time.
   const safely = ["-c", "core.fsync=committed"];
@@ -1060,6 +1071,29 @@ export async function saveCommits(
       env,
       timeoutMs,
     );
+  } finally {
+    await remove(apart.mirror, { in: clone.mirror });
+  }
+}
+
+/**
+ * Does `work` on a snapshot of the branch of a run that still works, in the quarantine: only the commit it answers,
+ * with what that is made of, gets into the mirror, as `ref`. Null for none.
+ */
+export async function takeApart(
+  clone: Clone,
+  attempt: Attempt,
+  ref: string,
+  work: (apart: Clone, made: string) => Promise<string | null>,
+  env: NodeJS.ProcessEnv,
+  timeoutMs = 120_000,
+): Promise<void> {
+  const apart = await quarantine(clone, attempt, env);
+  try {
+    const made = await harvest(apart, attempt, env, timeoutMs);
+    await checkCloneGit(clone); // again: the agent works on
+    const commit = await work(apart, made);
+    if (commit) await bringIn(clone, apart, ref, commit, env, timeoutMs);
   } finally {
     await remove(apart.mirror, { in: clone.mirror });
   }

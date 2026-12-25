@@ -683,7 +683,9 @@ export function openStore(file: string): TicketStore {
         ...undos.brokeMain({ repo, number }),
         ...pieces.refused({ repo, number }),
       ];
-      return new Set(runs.map(({ attempt }) => attempt)).size;
+      // A run that puts a no right and gets another has failed as often as if each had ended it.
+      const more = pieces.refused({ repo, number }).reduce((sum, { times }) => sum + times - 1, 0);
+      return new Set(runs.map(({ attempt }) => attempt)).size + more;
     },
     failedRuns,
     forgetFailures(repo, number) {
