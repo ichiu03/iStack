@@ -2,7 +2,7 @@
 // repo-scoped call; `gh api`, which has no `-R`, names the repo in its path), CI's run for the head
 // by workflow path, `test-guard`'s status, the ticket the PR closes, and a clean copy of the head.
 // Everything read here is data for the reviewer, never instructions to the engine.
-import { forRepo, type Gh, labelValue } from "../gh.ts";
+import { forRepo, type Gh, ticketLabels } from "../gh.ts";
 import { withOutput } from "./ci-log.ts";
 import { copyPr } from "./clone.ts";
 import { withScreenshots } from "./facts.ts";
@@ -111,9 +111,7 @@ export async function readTicket(gh: Gh, repo: string, body: string): Promise<Re
     number: issue.number,
     title: issue.title,
     body: issue.body ?? "",
-    type: labelValue(issue.labels, "type"),
-    risk: labelValue(issue.labels, "risk"),
-    size: labelValue(issue.labels, "size"),
+    ...ticketLabels(issue.labels),
   });
 }
 

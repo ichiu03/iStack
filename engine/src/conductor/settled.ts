@@ -183,11 +183,16 @@ const asLeft = (files: Leaving) =>
     return left && as !== null ? [{ file, as, left }] : [];
   });
 
+/** The text without what a public one has after each `@`, so that nobody is messaged (public-text.ts). */
+const asWritten = (text: string) => text.replaceAll("\u200b", "");
+
 /** What a PR's body says on why a file is as it was left, but for what is in a comment, code or a quote. */
 function reasonsIn(body: string, file: string): string[] {
-  const name = file.replace(/[^\w\s]/g, "\\$&");
+  const name = asWritten(file).replace(/[^\w\s]/g, "\\$&");
   const start = `^ {0,3}(?:[-*+] +)?[*_\`]*kept[*_\`]* +[*_\`]*${name}[*_\`]*:[*_\`]*(.*)$`;
-  const said = lines(body).map((line) => new RegExp(start, "i").exec(line)?.[1]?.trim() ?? "");
+  const said = lines(asWritten(body)).map(
+    (line) => new RegExp(start, "i").exec(line)?.[1]?.trim() ?? "",
+  );
   return said.filter((why) => (why.match(/[\p{L}\p{N}]+/gu) ?? []).length >= 3);
 }
 

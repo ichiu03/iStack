@@ -2,6 +2,7 @@
 // over what the engine already knows, no model. Each rule names the fact it goes by. Where nothing
 // known speaks for one answer, there is no pick, and it says so. See docs/architecture.md, "Catch-up
 // report".
+
 import type {
   BoardTicket,
   CatchUpPick,
@@ -12,9 +13,12 @@ import type {
   Press,
   TasteView,
 } from "../api.ts";
+import { ciFailed } from "../review/done-check.ts";
 import { AGAIN as CHECK_AGAIN, type leftOpenBy, settlesItself } from "./clashes.ts";
+import { NO_GROUP } from "./group.ts";
 import type { Cause } from "./last-try.ts";
 import type { Readiness } from "./merges.ts";
+import { PUSHED } from "./pr-waits.ts";
 import { heldByChecks } from "./switched-off.ts";
 import { TRIAGE_LABEL } from "./sync.ts";
 
@@ -298,13 +302,15 @@ export function resumePick(paused: string): CatchUpPick {
 
 const FOR_YOU = ", so it waits for you";
 
-/** Whether all that holds a PR back is that its risk, or that it can't be undone, is the user's call. */
+/** Whether all that holds a PR back is the user's call: its risk, that it can't be undone, or their own commit. */
 function onlyTheirs({ why, risk, one_way }: Readiness): boolean {
-  const calls = [undone(one_way), risk.raised, HIGH, "its ticket has no risk label iStack knows"];
-  return calls.some((call) => call && why === `${call}${FOR_YOU}`);
+  const high = risk.raised ?? HIGH;
+  const calls = [undone(one_way), high, `${high}${NO_GROUP}`, NO_RISK];
+  return why === PUSHED || calls.some((call) => call && why === `${call}${FOR_YOU}`);
 }
 
 const HIGH = "it is high risk";
+const NO_RISK = "its ticket has no risk label iStack knows";
 const undone = (one_way: string | null) => one_way && `it can't be undone (${one_way})`;
 
 /** The pick for a PR that clashes with another while iStack doesn't merge, so won't sort it out. */
@@ -332,7 +338,7 @@ export function waitsBehind(why: string | null): number | null {
 function heldBack(now: Readiness, { merges, first }: Finished): CatchUpPick | null {
   const { page } = now;
   const why = merges ? now.why : now.alone;
-  if (page.ci.state === "failure") return pick(NOT_YET, "CI failed.");
+  if (page.ci.state === "failure") return pick(NOT_YET, sentence(ciFailed(page.ci)));
   if (!page.verdict?.current) {
     return none("Nobody has reviewed it, so nothing iStack knows speaks for merging it.");
   }
@@ -364,8 +370,10 @@ export interface Finished {
 const UNREAD = "GitHub couldn't be read, so iStack can't say whether it still passes.";
 const ASKING = "iStack is checking on GitHub whether it still passes.";
 
-/** A finished PR nothing holds back, and that can be undone: by its risk. */
-function weighed({ risk: { level, raised } }: Readiness, passed: string): CatchUpPick {
+/** A finished PR nothing holds back, and that can be undone: by its risk. One not shown to be safe at that risk
+ * is the user's to weigh while iStack merges nothing: else it is checked again first. */
+function weighed({ risk: { level, raised }, unsafe }: Readiness, passed: string): CatchUpPick {
+  if (unsafe) return none(sentence(unsafe));
   const risky = raised ?? (level === "high" ? HIGH : null);
   const all = risky ? `${passed} ${sentence(risky)}` : passed;
   if (level === "low" || level === "medium") return pick(MERGE, all);
@@ -413,8 +421,9 @@ export const mainPick = (broken: boolean): CatchUpPick =>
     ? pick("Do this first.", "Whatever goes in meanwhile goes into a main that fails its checks.")
     : none("Only you can end that, and nothing else waits for it.");
 
-/** Whether what a ticket waits for is the user's okay to its plan (plan.ts). */
-export const planWaits = ({ last_try, plan }: BoardTicket) => !last_try && plan?.step === "waits";
+/** Whether what a ticket waits for is the user's okay to its plan (plan.ts), of which nothing is built yet. */
+export const planWaits = ({ last_try, plan }: BoardTicket) =>
+  !last_try && plan?.step === "waits" && !plan.skips;
 
 /** Whether an answer the user picked on finished work went so (TasteView). */
 export const hasPick = ({ taste }: BoardTicket, how: TasteView["went"]): boolean =>

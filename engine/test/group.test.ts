@@ -7,16 +7,18 @@ import {
   crashes,
   type GroupWorld,
   groupWorld,
+  MEDIUM,
   PLAIN,
   RISKY,
   signedOut,
 } from "../../test-support/group-world.ts";
+import { safely } from "../../test-support/proven-change.ts";
 import { answer, hanging, PR_BODY } from "../../test-support/review-world.ts";
 import type { ReviewInput } from "../src/review/port.ts";
 
 const FLOW = { timeout: 60_000 };
-const ship = answer("ship");
-const small = answer("ship", ["minor"]);
+const ship = safely();
+const small = answer("ship", ["minor"], { safety: ship.safety });
 const fail = answer("fix", ["major"]);
 const block = answer("block");
 
@@ -50,6 +52,49 @@ describe("who gets the group", FLOW, () => {
     await g.review();
     expect(g.seen).toHaveLength(4);
     expect((await g.shown())?.checkers?.lines).toHaveLength(3);
+  });
+
+  it("gives one whose files are medium risk one, told that it is, and calls it high nowhere", async () => {
+    await judged([safely()], MEDIUM);
+    expect(g.seen.map(({ ticket }) => ticket?.risk)).toEqual(["medium"]);
+    expect(verdict()).toBe("ship");
+    expect(raised()).toBeNull();
+    expect((await g.shown())?.checkers).toBeUndefined();
+    await g.close();
+
+    // Nor when it gets the group for another reason.
+    g = await groupWorld([fail, safely(), safely(), safely()], MEDIUM);
+    await g.fixed();
+    g.disputed("Problem 1. The page never said that.");
+    await g.review();
+    expect(g.seen).toHaveLength(4);
+    const { checkers } = (await g.shown()) ?? {};
+    expect(checkers?.title).toContain(
+      "because its builder says that a problem a check found isn't one",
+    );
+  });
+
+  it("tells each of the three that files are high risk, whatever the label, so none passes it unsafe", async () => {
+    const silent = answer("ship"); // with not a word on what makes it safe
+    const risks = () => g.seen.map(({ ticket }) => ticket?.risk);
+    await judged([silent, ship, ship]);
+    expect(risks()).toEqual(["high", "high", "high"]);
+    expect(verdict()).toBe("block");
+    await g.close();
+
+    g = await groupWorld([ship, ship, ship]);
+    g.rate("medium");
+    await g.w.sync();
+    await g.review();
+    expect(risks()).toEqual(["high", "high", "high"]);
+    expect(verdict()).toBe("ship");
+    await g.close();
+
+    // Nor when it was noted of an earlier commit.
+    g = await groupWorld([ship, ship, ship], PLAIN);
+    g.w.inStore((store) => store.raiseRisk(g.w.key, "it changed how people sign in"));
+    await g.review();
+    expect(risks()).toEqual(["high", "high", "high"]);
   });
 
   it("counts a risk noted before, whatever the files are now", async () => {

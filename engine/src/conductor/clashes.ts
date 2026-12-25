@@ -13,9 +13,12 @@ import type { TicketStore } from "./store.ts";
 
 export const FIRST = "so it waits for that one to merge";
 export const AGAIN = "so iStack updates its branch and checks it again";
+/** The same for one whose check knew of less risk (`riskStep`, turns.ts). */
+export const AS_RISKY = "so iStack checks it again as that";
 
-/** Whether what is said of why a PR isn't merged is a clash, which the user has nothing to do about. */
-export const settlesItself = (said: string) => said.includes(FIRST) || said.includes(AGAIN);
+/** Whether what is said of why a PR isn't merged is iStack's to settle, so that the user has nothing to do about it. */
+export const settlesItself = (said: string) =>
+  [FIRST, AGAIN, AS_RISKY].some((words) => said.includes(words));
 
 /** Why a PR's review can't start: it clashed before its checks ran, and GitHub runs none until it doesn't. */
 export const NO_CHECKS = "the PR has conflicts, so CI won't run on it until its branch is updated";

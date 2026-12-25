@@ -18,7 +18,7 @@ import { markStale, postOnce, postReview, renderReview } from "../review/comment
 import { doneCheck, leftToUser } from "../review/done-check.ts";
 import { readFacts } from "../review/facts.ts";
 import { type PrView, readCi, viewPr } from "../review/gather.ts";
-import { ASKS, type Asked, GROUP } from "../review/group.ts";
+import { type Asked, GROUP } from "../review/group.ts";
 import { plain } from "../review/plain.ts";
 import type { Reviewer } from "../review/port.ts";
 import { CLASH, type ReviewResult } from "../review/result.ts";
@@ -34,7 +34,7 @@ import { toolEnv } from "./claude-worker.ts";
 import { NEVER_FITS, startLimits } from "./dispatch.ts";
 import { disputeComment, disputeMarker } from "./dispute.ts";
 import { evidenceOf, keptFiles } from "./evidence-kept.ts";
-import { groupFor, type Now, stillEnough } from "./group.ts";
+import { type Asking, groupFor, mayCost, type Now, stillEnough } from "./group.ts";
 import { defaultTip, mirrorNow } from "./isolation.ts";
 import { testsNote } from "./okayed-tests.ts";
 import { type Head, noteHead, prWaits } from "./pr-waits.ts";
@@ -46,6 +46,7 @@ import { ownerRuns, processStart, type Runner } from "./run.ts";
 import { secretInPr } from "./secrets.ts";
 import { inStore, openStore, type TicketStore } from "./store.ts";
 import { changeOf, queuedTastes } from "./taste.ts";
+import { asRated } from "./turns.ts";
 import { mainFirst } from "./undo-words.ts";
 import {
   applyVerdict,
@@ -99,6 +100,8 @@ interface Claimed extends Watched {
   reviewer: Reviewer;
   /** What to ask of the group; null for a ticket that gets one fresh agent. */
   group: Asked | null;
+  /** How risky the change is, by its label and its files, as the check starts; null when nobody rated it. */
+  level: string | null;
   /** The one try a paused reviewer gets from each engine start: if it can review, resume. */
   trial: boolean;
 }
@@ -193,9 +196,6 @@ const asNow = (number: number, { headRefOid, baseRefName }: PrView): Now => ({
   ...{ pr: number, head: headRefOid, base: baseRefName },
 });
 
-/** All a review may cost: of a group, each asked twice, so that it never stops halfway for money. */
-const mayCost = ({ usd }: { usd: number }, group: Pick<Asked, "angles"> | null) =>
-  usd * (group ? group.angles.length * ASKS : 1);
 /**
  * The most that is set aside for any review, of a ticket of any size: a whole group's. A planted check, which
  * is always one agent, leaves room for it.
@@ -688,11 +688,11 @@ export class Reviews {
   }
 
   /**
-   * What to ask of the group for the PR as it is; null when one fresh agent will do, or CI's failure
-   * stands in for any. Throws when GitHub can't say what it changes.
+   * What to ask for the PR as it is: nothing when CI's failure stands in for any check. Throws when GitHub
+   * can't say what it changes.
    */
-  async #group(review: NewReview, pr: PrView, ci: Claimed["ci"]): Promise<Asked | null> {
-    if (ci === "red") return null;
+  async #asking(review: NewReview, pr: PrView, ci: Claimed["ci"]): Promise<Asking> {
+    if (ci === "red") return { group: null, level: null };
     const store = openStore(this.#deps.runner.deps.storeFile);
     try {
       return await groupFor(store, this.#gh, review, asNow(review.pr, pr));
@@ -806,7 +806,7 @@ export class Reviews {
       readNames(this.#deps.runner.deps.settingsFile),
     ]);
     this.#checkLater(review);
-    const group = await this.#group(review, pr, ci);
+    const asking = await this.#asking(review, pr, ci);
     if (await this.#secret(watched)) return;
     // Not GitHub's `baseRefOid`, which stays where the PR's branch began.
     const path = `repos/${repo}/commits/${encodeURIComponent(pr.baseRefName)}`;
@@ -814,13 +814,13 @@ export class Reviews {
     if (!(await this.#enabled())) return; // again, last: the user may have switched them off since
     if (this.#gaveUp(review, context)) return;
     const budget = reviewBudget(settings, size);
-    const [usd, first] = [mayCost(budget, group), budget.usd];
+    const [usd, first] = [mayCost(budget, asking.group), budget.usd];
     const seen = { head: pr.headRefOid, tip };
     this.#withStore((store) => store.seeTip(repo, watched.pr, pr.baseRefName, seen));
     const { daily_cap_usd: cap, hard_multiplier: hard } = await startLimits(this.#deps.runner.deps);
     const terms = { usd, first, cap, hard, unpaused: !asked.trial, names };
     this.#claim(
-      { ...watched, ...asked, ci, review, settings, context, group },
+      { ...watched, ...asked, ...asking, ci, review, settings, context },
       green ? terms : FREE,
     );
   }
@@ -962,6 +962,7 @@ export class Reviews {
   #judge(claimed: Claimed, dir: string, signal: AbortSignal, bill: Bill): Promise<Judged> {
     const { review } = claimed;
     const approved = this.#withStore((store) => store.approvedBody(review.repo, review.number));
+    const ticket = this.#withStore((store) => asRated(store, claimed.ticket, claimed.level));
     const save = (pid: number, started: string) =>
       this.#withStore((store) => store.setReviewPid(review, pid, started));
     const started = (pid: number) => {
@@ -972,7 +973,7 @@ export class Reviews {
     const running = (usd: number) => this.#withStore((store) => store.setReviewCost(review, usd));
     return judgeReview(
       this.#deps.runner.deps,
-      { ...claimed, approved, dir, signal, started, running },
+      { ...claimed, ticket, approved, dir, signal, started, running },
       bill,
     );
   }
