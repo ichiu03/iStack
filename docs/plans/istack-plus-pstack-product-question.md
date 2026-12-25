@@ -66,8 +66,8 @@ What a ticket needs while it waits, however long, and what #164 does with it:
 - **Handed-in parts stay** until the ticket is over. They stand at `refs/istack/pieces/<ticket>-<run>` in the mirror, and the first
   look after a run used to drop them, with a question or without. Fixed with the small pull requests (`inMirror`, `traces.ts`).
 - **The saved work stays** (tried in the same look), as the ticket isn't over: it goes only after a merge, or a day after its issue closed.
-- **The conversation stays** by the same rule, and **the question and its answer** are rows that nothing deletes (both read in the code, not tried).
-- **The copy, its temp folders and `answers.md` go.** Nothing needs them: the next run gets a new copy, and the answer in its brief.
+- **The conversation stays** by the same rule (tried too), and **the question and its answer** are rows that nothing deletes.
+- **The copy goes once all in it is saved, with its temp folders and `answers.md`**; one that holds work nothing else has stays, and the user is asked. Nothing needs the rest: the next run gets a new copy, and the answer in its brief.
 
 ## Left out
 - **A model that judges the question.** It costs money at each ask and errs both ways. The criterion rule, three at most
