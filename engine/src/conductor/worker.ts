@@ -131,9 +131,10 @@ export interface WorkerContext {
   saved?: SavedWork;
   /**
    * The ticket's own branch, which the run works on, once small pull requests of its earlier runs go into it;
-   * `some`: at least one has; `news`: what became of those, for its brief.
+   * `some`: at least one has; `news`: what became of those, for its brief;
+   * `small`: their pull requests' numbers.
    */
-  own?: TicketBranch & { some: boolean; news: string };
+  own?: TicketBranch & { some: boolean; news: string; small: number[] };
   /** The questions of taste already left on what the ticket's PR holds: none is to be left again. */
   left?: Left[];
   /**

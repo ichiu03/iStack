@@ -1835,7 +1835,7 @@ Design: `docs/plans/istack-plus-pstack-big-pr.md`; this is its step 2, so they l
   cloud they come back in the sealed result (`pieces`). A trivial change, or one part, hands in none, and
   then all is as in "Runs".
 - **Taken** (`piece-take.ts`), as the run ends: each commit is on the run's branch and after the one below it, all it brings
-  is checked as every push is (`checkIncoming`: secrets, `.github/`), and so are its words. Mentions
+  is checked as every push is (`checkIncoming`: secrets, `.github/`), and so are its words, which can open no HTML comment (`noComment`), as that would hide the ticket from who checks the piece. Mentions
   come out of the commit messages from where the run began, so each piece still descends from the one that landed. The first
   that fails is a no, and those above it aren't looked at. What passed stands on
   `refs/istack/pieces/<n>-<attempt>` in the mirror until the ticket is over ("Cleaning up"). When only the whole on top of them is refused,
@@ -1870,7 +1870,7 @@ Design: `docs/plans/istack-plus-pstack-big-pr.md`; this is its step 2, so they l
   that piece and those above go into the big one, whose checks are harder.
 - **Someone else's hand in it** (a push to a small PR, closing it, another base, or a push to the ticket's branch) gives the ticket to the user,
   and nothing of theirs is overwritten. What they pushed to a small one isn't in the big one unless they merge it into the ticket's branch:
-  the ticket says so, and so does the next run's brief (`added`). A run doesn't start on a ticket's branch someone moved; sent back
+  the ticket says so, and so does the next run's brief (`added`). That one stays open until the ticket is over. A run doesn't start on a ticket's branch someone moved; sent back
   and on again, it goes on from there. A cloud run that ended while no engine ran is taken in from where it began, wherever that branch is by now.
 - **The big one** opens once every piece is answered with no no, and its run asked for it: the
   ticket's branch moves on to the whole, and the ticket goes to review as any other. No commit heads both it and a small one, as CI's

@@ -632,7 +632,7 @@ export class Pieces extends Watch<PiecesDeps> {
     const { state, headRefOid } = await viewPr(gh, piece.repo, pr);
     if (state === "OPEN" && isMerging) return null;
     if (state === "OPEN") await closePiece(gh, piece.repo, pr);
-    return headRefOid !== piece.tip;
+    return state !== "MERGED" && headRefOid !== piece.tip;
   }
 
   /** The number of a piece's pull request that GitHub never answered; null when it shows none. */

@@ -335,6 +335,33 @@ describe("what someone else pushed to a small pull request", LONG, () => {
     expect(w.brief(2).toLowerCase()).toContain(said);
   });
 
+  it("stays told once they send it on, when it came just after iStack landed that one", async () => {
+    const w = await ranWorld([`${part(1)}${part(2)}`, ALL_IN]);
+    await w.look(2);
+    expect(w.rows()[0]).toMatchObject({ state: "landed", over: false });
+    // GitHub had yet to show it as merged, and takes the push.
+    w.github.push(pieceOf(1, 1));
+    w.pass(5 * 60_000);
+    await w.look();
+    expect(w.rows()[0]).toMatchObject({ over: true, added: true });
+    w.hold();
+    await w.sendOn();
+    await w.go();
+    expect(w.brief(2)).toMatch(/Someone else\s+pushed something to its pull request #201/);
+  });
+
+  it("is theirs to look at, and that one is closed once the ticket is over", async () => {
+    const w = await ranWorld([`${part(1)}${WHOLE}`]);
+    await w.look();
+    w.github.push(pieceOf(1, 1));
+    await w.look(3);
+    expect(w.github.prs.map(({ state }) => state)).toEqual(["OPEN"]);
+    w.github.issue = { ...w.github.issue, state: "CLOSED" };
+    await w.sync();
+    await w.look();
+    expect(w.github.prs.map(({ state }) => state)).toEqual(["CLOSED"]);
+  });
+
   it("isn't told to the next run once they merged it into the ticket's branch", async () => {
     const w = await ranWorld([`${part(1)}${part(2)}`, ALL_IN]);
     await w.look();

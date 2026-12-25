@@ -7,6 +7,7 @@ import { join } from "node:path";
 import type { RoutedTicket } from "../api.ts";
 import { type ReviewSettings, reviewBudget } from "../registry.ts";
 import { gatherInput, type TicketText } from "../review/gather.ts";
+import { noComment } from "../review/markdown.ts";
 import { type Reviewer, tryReview } from "../review/port.ts";
 import { findings, quoted } from "./brief.ts";
 import { removeTemp } from "./delete.ts";
@@ -25,7 +26,8 @@ export function pieceTicket(
 ): TicketText {
   const { number, type, size } = ticket;
   const all = [...checks, ...EVERY].map((one) => `- [ ] ${one}`).join("\n");
-  const whole = `${ticket.title}\n\n${approved ?? ""}`;
+  // One left open in it would hide the done criteria.
+  const whole = noComment(`${ticket.title}\n\n${approved ?? ""}`);
   // The ticket's own risk is judged on its one big pull request, which this can't merge without.
   return {
     ...{ number, title: ticket.title, type, size, risk: "low" }, // its own title: a rule goes by that

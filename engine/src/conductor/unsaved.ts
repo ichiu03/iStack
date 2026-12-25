@@ -946,22 +946,22 @@ export async function unsavedInMirror(
 /**
  * Clears a new run's path of what is there, such as from a store that was put back: a copy that holds
  * nothing goes, and any other is given another name (ASIDE), under which "Clean up old leftovers" lists
- * it. Answers what it did with that one, for the run's log; null when there was none. With `again` it is
+ * it. `small`: the ticket's small pull requests, whose work GitHub has. Answers what it did with that one, for the run's log; null when there was none. With `again` it is
  * the run's own, of an engine that is gone, whose agent works on another machine: then it throws while
  * that can't be told, as it is tried again.
  */
 export async function makeRoom(
   places: IsolationPlaces,
-  run: Pick<Attempt, "repo" | "number" | "attempt" | "worktree" | "fix_pr">,
+  run: Pick<Attempt, "repo" | "number" | "attempt" | "worktree" | "fix_pr"> & { small?: number[] },
   env: NodeJS.ProcessEnv,
   again = false,
 ): Promise<string | null> {
-  const { worktree, fix_pr } = run;
+  const { worktree, fix_pr, small = [] } = run;
   if (!(await isCopy(worktree))) {
     await remove(worktree, { in: places.workDir });
     return null;
   }
-  const check = { places, prs: fix_pr ? [fix_pr] : [], env, saved: false };
+  const check = { places, prs: [...(fix_pr ? [fix_pr] : []), ...small], env, saved: false };
   const own = again && { elsewhere: true, begun: false };
   const holds = (at: string) => unsavedIn({ ...check, attempt: { ...run, worktree: at }, ...own });
   const what = await holds(worktree).then(

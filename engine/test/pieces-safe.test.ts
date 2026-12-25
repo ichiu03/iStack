@@ -15,7 +15,11 @@ import {
 } from "../../test-support/piece-world.ts";
 import { pushFrom } from "../src/conductor/isolation.ts";
 import { piecesRule } from "../src/conductor/piece-brief.ts";
+import { pieceTicket } from "../src/conductor/piece-check.ts";
+import { EVERY, smallBody } from "../src/conductor/piece-github.ts";
+import type { PieceRow } from "../src/conductor/piece-rows.ts";
 import { PIECE_LIMITS, readPiece } from "../src/conductor/piece-take.ts";
+import { reviewTicket } from "../src/review/gather.ts";
 
 afterEach(closeWorlds);
 const opened = (...turns: string[]) => ranWorld(turns);
@@ -209,6 +213,43 @@ describe("the words of a small pull request", LONG, () => {
 describe("how a piece is read", () => {
   const good = { commit: "a".repeat(40), title: "T", body: "B", checks: ["It works"] };
   const read = (change: object) => readPiece(1, JSON.stringify({ ...good, ...change }), "/clone");
+
+  const ticket = { number: 7, title: "Show prices", type: "feature", size: "M" as const };
+  /** What the one who checks it is given of it and of its ticket. */
+  const judgedBy = (change: object, approved = "Never show a price without its tax.") =>
+    reviewTicket(pieceTicket(ticket, read(change), approved));
+
+  it.each([
+    ["an open comment in its title", { title: "Show prices <!--" }],
+    ["one in a check", { checks: ["It works <!--", "It is fast"] }],
+    [
+      "one opened in its title and closed in a check",
+      { title: "Show prices <!--", checks: ["It works -->", "It is fast"] },
+    ],
+  ])("can't hide the ticket or a check from who checks it with %s", (_, change) => {
+    const { goal, known, criteria } = judgedBy({ checks: ["It works", "It is fast"], ...change });
+    expect(goal).toContain("One part of ticket #7");
+    expect(known).toContain("Never show a price without its tax.");
+    expect(criteria.map(({ text }) => text)).toEqual([
+      expect.stringContaining("It works"),
+      expect.stringContaining("It is fast"),
+      ...EVERY.map((one) => expect.stringContaining(one.replace(/\.$/, ""))),
+    ]);
+  });
+
+  it("has its checks read whatever comment the ticket's own text leaves open", () => {
+    const { known, criteria } = judgedBy({}, "Prices <!-- hint\nNever without tax.");
+    expect(known).toContain("Never without tax.");
+    expect(criteria).toHaveLength(1 + EVERY.length);
+  });
+
+  it("shows whole on GitHub, whatever comment its words open", () => {
+    const words = { title: "T <!--", body: "B <!-- hidden", checks: ["It works <!--"] };
+    const { commit: _, ...piece } = read(words);
+    const text = smallBody({ ...piece, number: 7 } as unknown as PieceRow, FAKE_REPO);
+    expect(`${piece.title}\n${text}`).not.toMatch(/<!--|-->/);
+    expect(text).toContain("hidden");
+  });
 
   it("is by its commit, its words and its checks", () => {
     expect(read({})).toEqual({ n: 1, ...good });
