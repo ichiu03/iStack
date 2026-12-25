@@ -929,8 +929,8 @@ export class Runner {
       this.#write(live, `saved its work: git fetch ${mirror} ${savedRef(attempt)}`);
     }
     const left = [filesLeft(saved.left ?? []), commitsLeft(saved.left ?? [])].filter(Boolean);
-    if (left.length) this.#write(live, `not saved as it was: ${left.join("; ")}`);
-    if (saved.lost) this.#write(live, `couldn't save all its work: ${saved.lost}`);
+    if (saved.lost) left.push(saved.lost);
+    if (left.length) this.#write(live, `couldn't save all its work: ${left.join("; ")}`);
     return saved;
   }
 
@@ -1367,7 +1367,8 @@ function savedFor(store: TicketStore, { repo, number }: TicketKey): SavedWork | 
   const run = store.attempts(repo, number).find((one) => one.attempt === attempt);
   const said = run?.outcome === "ticket_problem" ? "It said the ticket had a problem." : null;
   const why = said ?? plainWhy(run?.reason ?? null) ?? "It ended without a pull request.";
-  return { attempt, why, ...(point && { point }), ...(left && { left }) };
+  const more = { ...(run && { log: run.log }), ...(point && { point }), ...(left && { left }) };
+  return { attempt, why, ...more };
 }
 
 /** The outcome of a run that didn't end well, by what caused that (WorkerOutcome). */

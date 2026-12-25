@@ -261,10 +261,12 @@ export async function isolatedClone(
 /**
  * The commit a run that goes on from saved work starts at: where that work began, however far the default
  * branch has come since. A pull request's branch must still be there, or at the work's own last commit, which
- * was pushed then. Undefined when it isn't: the run starts at the branch as it is.
+ * was pushed then. Undefined when it isn't, or has all of that work already: the run starts at the branch
+ * as it is.
  */
-async function stillThere(g: InMirror, { base, tip }: SavePoint, fixes: boolean) {
+async function stillThere(g: InMirror, { base, tip, commit }: SavePoint, fixes: boolean) {
   const head = (await g("rev-parse", "HEAD")).trim();
+  if (await isIn(g, commit, head)) return undefined;
   if (fixes) return [base, tip].includes(head) ? head : undefined;
   return (await isIn(g, base, head)) ? base : undefined;
 }
@@ -325,16 +327,14 @@ const PACKAGE_FILE = /^(package\.(json5?|yaml)|pnpm-[^/]*|\.npmrc|\.pnpmfile\.[^
 
 /**
  * Why the engine mustn't run pnpm, outside any sandbox, in a run's clone; null when it may.
- * An earlier worker wrote what its branch holds beyond the default one, and the work put back in it
- * (`point`): a file pnpm reads, a link it would write through or a `node_modules` of its own could make
- * the engine run or overwrite anything.
+ * An earlier worker wrote what its branch holds beyond the default one: a file pnpm reads, a link it would
+ * write through or a `node_modules` of its own could make the engine run or overwrite anything. Work that is
+ * put back in a clone (put-back.ts) is as little to be trusted, so it goes in after.
  */
-export async function unsafeToInstall(clone: Clone, env: NodeJS.ProcessEnv, point?: SavePoint) {
+export async function unsafeToInstall(clone: Clone, env: NodeJS.ProcessEnv) {
   const range = `refs/heads/${clone.defaultBranch}...${clone.base}`;
   const diff = ["diff", "--raw", "-z", "--no-renames", "--no-ext-diff", range];
-  const own = unsafePackages(await git(["-C", clone.mirror, ...SAFE, ...diff], hardened(env)));
-  if (own || !point) return own;
-  return unsafePackages(await changedBy(clone.mirror, point, env), "the work it goes on from");
+  return unsafePackages(await git(["-C", clone.mirror, ...SAFE, ...diff], hardened(env)));
 }
 
 /**
@@ -671,6 +671,9 @@ async function commitRest(
   if (none.includes(tree)) return { commit: tip, left: all };
   const what = `Unfinished work of attempt ${attempt.attempt} on #${attempt.number}`;
   const onto = await parentsOf(g, tip, merged);
+  // Of the run's start, so that the same work saved again is the same commit, and takes up no more room.
+  const at = attempt.started_at;
+  Object.assign(own, { GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at });
   return { commit: await g("commit-tree", tree, ...onto, "-m", what), left: all };
 }
 

@@ -2,7 +2,7 @@
 // the commit it began from, its commits as commits and the rest uncommitted again. Read from the mirror
 // alone, where all of it passed what a push must; it writes ordinary files only, by git, which goes
 // through no link and never into `.git`. See docs/architecture.md, "Saved work".
-import { copyFile } from "node:fs/promises";
+import { copyFile, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import type { TicketKey } from "../api.ts";
 import {
@@ -77,7 +77,20 @@ export async function putBack(
   } catch (error) {
     clone.begun = undefined;
     await plain("reset", "--quiet", "--hard", clone.base);
-    await plain("clean", "-ffdxq");
+    // The packages are the engine's own, installed before this, but for what the work itself put in there.
+    const added = [
+      "diff",
+      "--name-only",
+      "-z",
+      "--no-renames",
+      "--diff-filter=A",
+      clone.base,
+      commit,
+    ];
+    const its = await plain(...added, "--", ":(glob)**/node_modules/**").catch(() => "");
+    for (const path of its.split("\0").filter(Boolean))
+      await plain("clean", "-ffdxq", "--", `:(literal)${path}`);
+    await plain("clean", "-ffdxq", "-e", "node_modules");
     throw error;
   }
 }
@@ -97,6 +110,10 @@ async function overlay(
   await copyFile(join(clone.gitDir, "index"), index);
   await g(own, "read-tree", "--reset", now);
   await g(own, "update-index", "--refresh");
+  // Git looks again into a file as new as its index, and by the bytes alone one checked out by the repo's
+  // own rules, such as its line ends, would then seem changed.
+  const later = new Date(Date.now() + 60_000);
+  await utimes(index, later, later);
   const nothing = (await g(own, "hash-object", "-t", "tree", "/dev/null")).trim();
   const safe = ["-c", "core.protectHFS=true", "-c", "core.protectNTFS=true"];
   await g({ ...own, GIT_ATTR_SOURCE: nothing }, ...safe, "read-tree", "-m", "-u", now, commit);

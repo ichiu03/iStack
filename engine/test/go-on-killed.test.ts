@@ -84,6 +84,55 @@ describe("the next run goes on from where a run was killed", { timeout: 90_000 }
     expect(second?.before).toContain(MARKER);
     expect(second?.brief).toContain("It is back in your\n  clone as that run left it");
     expect(x.attempts().map(({ outcome }) => outcome)).toEqual([expect.any(String), "running"]);
+    const saved = x.read((store) => store.savedBy({ repo: x.repo, number: 7, attempt: 1 }));
+    expect(saved).toMatchObject({ lost: null, further: true });
     expect(x.read((store) => store.failedAttempts(x.repo, 7))).toBe(0);
+  });
+});
+
+describe("a run killed as it was being started on that work", { timeout: 90_000 }, () => {
+  it.each([
+    ["before its clone is there", "clone .*issue-7-2"],
+    ["with the work half put back", "reset --quiet --hard"],
+    ["with the work put back and the agent not started", "read-tree -m -u"],
+  ])("leaves it to the next one as it was: %s", async (_when, pattern) => {
+    x = await killedWorld({ does: WORK, act: "hangs" }, { does: ":", act: "hangs" });
+    await x.engine();
+    await expect.poll(() => x.works(1), wait).toBe(true);
+    const left = x.state(1);
+    await x.killAfter(pattern);
+    await x.killAgent();
+    await expect.poll(() => x.killed(), wait).toBe(true);
+    await x.engine();
+    await expect.poll(() => x.works(3, 2), wait).toBe(true);
+    expect(x.state(3)).toEqual(left);
+    expect(x.read((store) => store.failedAttempts(x.repo, 7))).toBe(0);
+  });
+});
+
+describe("a run that keeps dying", { timeout: 180_000 }, () => {
+  it("uses no try, keeps what each of them did, and waits for the user after the third time over", async () => {
+    const does = (n: number) => `echo ${n} > committed-${n}.txt\n${COMMITS}echo ${n} >> loose.txt`;
+    x = await killedWorld(
+      ...[1, 2, 3, 4, 5].map((n) => ({ does: does(n), act: "hangs" as const })),
+    );
+    for (const n of [1, 2, 3, 4]) {
+      const engine = await x.engine();
+      await expect.poll(() => x.works(n), wait).toBe(true);
+      await Promise.all([x.kill(engine), x.killAgent()]);
+    }
+    await x.engine();
+    const state = () => x.read((store) => store.ticket(x.repo, 7)?.state);
+    await expect.poll(state, wait).toBe("awaiting_approval");
+    expect(x.attempts().map(({ outcome }) => outcome)).toEqual(Array(4).fill("orphaned"));
+    expect(x.read((store) => store.failedAttempts(x.repo, 7))).toBe(0);
+    await x.sayYes();
+    await expect.poll(() => x.works(5), wait).toBe(true);
+    const { commits, files } = x.state(5);
+    expect(commits.match(/Its work/g)).toHaveLength(5); // each once
+    const said = (path: string) =>
+      Buffer.from(files[path]?.split(" ")[1] ?? "", "base64").toString();
+    expect(said("loose.txt")).toBe("1\n2\n3\n4\n5\n");
+    expect(Object.keys(files).filter((path) => path.startsWith("committed-"))).toHaveLength(5);
   });
 });

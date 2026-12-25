@@ -206,6 +206,10 @@ export interface SavedWork {
   point?: SavePoint;
   /** What of it couldn't be saved. */
   left?: LeftOut[];
+  /** The log of the run that left it. */
+  log?: string;
+  /** The ticket's text has changed since that run started (its adapter says so). */
+  rewritten?: boolean;
   /** It is back in the run's clone as it was left: commits as commits, the rest uncommitted (its adapter says so). */
   back?: boolean;
 }

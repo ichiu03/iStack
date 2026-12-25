@@ -204,6 +204,11 @@ const TAKE = `\`git restore --source=${SAVED_TAG} -- <path>\` takes a file from 
 const REDO = `Its files are older than this branch, which has moved on since: make only the changes that
   diff shows, by hand, and never take a whole file from the tag, for that would undo what was merged since.`;
 
+/** That it was made for another text of the ticket. */
+const REWRITTEN = `  The ticket's text has changed since: this work was made for the earlier one. Go by the text as it is
+  now: keep what still fits it, and take out what no longer does.
+`;
+
 /** What of that work couldn't be saved, for the agent that goes on with it. */
 function notSaved(left: LeftOut[] = []): string {
   const files = filesLeft(left);
@@ -216,13 +221,13 @@ function notSaved(left: LeftOut[] = []): string {
 }
 
 /** What a run that goes on from saved work, put back in its clone, is told. */
-const isBack = ({ attempt, why, moved, left }: SavedWork, from: string) =>
+const isBack = ({ attempt, why, moved, left, rewritten }: SavedWork, from: string) =>
   `- Attempt ${attempt} on this ticket left work it never handed in. ${why} It is back in your
   clone as that run left it: what it had committed is on your branch, and what it hadn't is uncommitted
   again (nothing is staged). Go on from there: check it as your own, and keep what is right.
   The tag \`${SAVED_TAG}\` holds the same: \`git diff ${from}...${SAVED_TAG}\` shows ${from === "HEAD" ? "what it hadn't committed" : "it"}.
   ${TAKE}
-${moved ? BEHIND : ""}${notSaved(left)}`;
+${rewritten ? REWRITTEN : ""}${moved ? BEHIND : ""}${notSaved(left)}`;
 /** The run starts where the work before it did, so nothing it holds is undone or done twice. */
 const BEHIND = `  Your branch begins where that run's did, and the default branch has moved on since: none of what came into
   it is in your clone. Leave that so, and merge or rebase nothing: iStack brings the two together.
@@ -231,11 +236,11 @@ const BEHIND = `  Your branch begins where that run's did, and the default branc
 export function useSaved(work: SavedWork, clash?: PrClash): string {
   const from = clash ? NEWEST_TAG : "HEAD";
   if (work.back) return isBack(work, from);
-  const { attempt, why, moved, left } = work;
+  const { attempt, why, moved, left, rewritten } = work;
   return `- Attempt ${attempt} on this ticket left work it never handed in. ${why} It is the tag
   \`${SAVED_TAG}\`: \`git diff ${from}...${SAVED_TAG}\` shows it.
   ${moved ? REDO : TAKE} Keep what is right, check it as your own, and leave the rest.
-${notSaved(left)}`;
+${rewritten ? REWRITTEN : ""}${notSaved(left)}`;
 }
 
 /** That the ticket's work was merged and taken out again, and why. */

@@ -132,7 +132,7 @@ exit $code
   await sayYes();
 
   return {
-    ...{ w, file, repo, read, attempts, mirror },
+    ...{ w, file, repo, read, attempts, mirror, sayYes },
     async engine(): Promise<ChildProcess> {
       const engine = spawn(process.execPath, [MAIN], { env, stdio: "ignore" });
       engines.push(engine);
@@ -153,13 +153,16 @@ exit $code
     /** Has the engine killed right after git does what this pattern describes. */
     killAfter: (pattern: string) => writeFile(file("kill-after"), pattern),
     killed: () => !existsSync(file("kill-after")),
-    /** Whether the run's agent has done its script and said its first words, which its conversation then has. */
-    works(attempt: number): boolean {
+    /**
+     * Whether the run's agent, the ticket's `nth`, has done its script and said its first words, which its
+     * conversation then has.
+     */
+    works(attempt: number, nth = attempt): boolean {
       const its = attempts()[attempt - 1];
       if (!its) return false;
       const folder = join(w.claudeProjects, its.worktree.replace(/[^\w]/g, "-"));
       const said = join(folder, `${its.session}.jsonl`);
-      return existsSync(said) && readFileSync(said, "utf8").split(MARKER).length > attempt;
+      return existsSync(said) && readFileSync(said, "utf8").split(MARKER).length > nth;
     },
     /** What the attempt's clone holds now. */
     state: (attempt: number) => cloneState((attempts()[attempt - 1] as Attempt).worktree),

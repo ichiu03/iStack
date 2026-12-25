@@ -56,6 +56,7 @@ import { type Holders, holders } from "./holders.ts";
 import {
   bringSaved,
   type Clone,
+  changedBy,
   changedSince,
   checkIncoming,
   defaultRules,
@@ -75,6 +76,7 @@ import {
   saveCommits,
   saveWork,
   serial,
+  unsafePackages,
   unsafeToInstall,
 } from "./isolation.ts";
 import { isOutside } from "./outside.ts";
@@ -323,6 +325,9 @@ export function lockfileRefusal(text: string): string | null {
     : null;
 }
 
+/** How what is told of packages that were installed begins. */
+const INSTALLED = "the engine installed the packages";
+
 /** From the lockfile alone, running nothing of the project's or a package's. */
 export const INSTALL = ["install", "--frozen-lockfile", "--ignore-scripts", "--ignore-pnpmfile"];
 
@@ -394,7 +399,15 @@ export async function preinstall(
   const kept = keep ? { ISTACK_KEEP_PNPM: "1" } : {};
   const all = { ...preinstallEnv(env, tmp), ...kept };
   await runIn(dir, locked(install, lock ?? own), all, signal);
-  return "the engine installed the packages from pnpm-lock.yaml before you started (no scripts, no pnpmfile).";
+  return `${INSTALLED} from pnpm-lock.yaml before you started (no scripts, no pnpmfile).`;
+}
+
+/** What to tell a run whose work put back changes what is installed: "" when it doesn't. */
+async function otherPackages(clone: Clone, point: SavePoint, env: NodeJS.ProcessEnv) {
+  const other = unsafePackages(await changedBy(clone.mirror, point, env), "The work put back");
+  return other
+    ? ` ${other}, and the packages are those of the commit your branch began from: none of what that changes is installed.`
+    : "";
 }
 
 /**
@@ -502,19 +515,11 @@ export class ClaudeRun implements WorkerRun {
     const goesOn = point && (await this.#startsThere(clone, point)) ? point : undefined;
     const fix = await this.fixToMake(clone, goesOn);
     const scripts = scriptsOf(await packageJson(clone.dir)); // before a merge: that file may clash
-    const saved = await this.#workBefore(clone, clashOf(fix), goesOn);
     const env: NodeJS.ProcessEnv = {
       ...runEnv(deps.env, clone.tmp, clone.dir, attempt.session),
       EVIDENCE: evidenceDir(attempt.log),
     };
-    const unsafe = await unsafeToInstall(clone, tools, saved?.back ? goesOn : undefined);
-    const packages = unsafe
-      ? `the engine installed no packages: ${unsafe}.`
-      : await preinstall(clone, env, this.install.signal).catch(
-          (error) => `the engine couldn't install the packages: ${message(error).split("\n")[0]}.`,
-        );
-    const app = unsafe ? "" : await getElectron(clone, env, this.install.signal);
-    this.context.log(`pre-install: ${packages}${app}`);
+    const { saved, packages } = await this.#getReady(clone, env, clashOf(fix), goesOn);
     const playbooks = playbooksDir(attempt.log);
     await placePlaybooks(playbooks, (await this.#pickPstack()).from);
     await placeTool(playbooks);
@@ -522,7 +527,7 @@ export class ClaudeRun implements WorkerRun {
     const rough = await this.context.rough?.(join(playbooks, "rough"));
     const seen = { dir: clone.dir, log: attempt.log };
     const { news, brief } = await this.briefs(clone, seen, {
-      ...{ scripts, packages: `${packages}${app}`, fix, saved, rough },
+      ...{ scripts, packages, fix, saved, rough },
     });
     await mkdir(outbox(attempt.log), { recursive: true, mode: 0o700 });
     const { resume } = this.context;
@@ -543,6 +548,33 @@ export class ClaudeRun implements WorkerRun {
     if (!news) return { ended };
     this.context.resumed?.(true);
     return { ended: ended.then(() => this.#orAfresh(() => start())) };
+  }
+
+  /** The clone with its packages and the work of the run before (#workBefore), and what to tell the agent of both. */
+  async #getReady(clone: Clone, env: NodeJS.ProcessEnv, clash?: PrClash, from?: SavePoint) {
+    // First, while every file in the clone is still the branch's own: what an agent left there, put back
+    // after, could have the engine run anything, outside any sandbox.
+    const before = from && (await this.#packages(clone, env));
+    const saved = await this.#workBefore(clone, clash, from);
+    const tools = toolEnv(this.context.deps.env);
+    const theirs =
+      saved?.back && from && before?.startsWith(INSTALLED)
+        ? await otherPackages(clone, from, tools)
+        : "";
+    const packages = `${before ?? (await this.#packages(clone, env))}${theirs}`;
+    this.context.log(`pre-install: ${packages}`);
+    return { saved, packages };
+  }
+
+  /** Installs its clone's packages, and Electron with them, if that is safe; answers what to tell the agent. */
+  async #packages(clone: Clone, env: NodeJS.ProcessEnv): Promise<string> {
+    const { signal } = this.install;
+    const unsafe = await unsafeToInstall(clone, toolEnv(this.context.deps.env));
+    if (unsafe) return `the engine installed no packages: ${unsafe}.`;
+    const said = await preinstall(clone, env, signal).catch(
+      (error) => `the engine couldn't install the packages: ${message(error).split("\n")[0]}.`,
+    );
+    return `${said}${await getElectron(clone, env, signal)}`;
   }
 
   /** Has the app opened for its agent, whose own sandbox can't on a Mac (proof-desk.ts); where it reads the answers. */
@@ -602,6 +634,12 @@ export class ClaudeRun implements WorkerRun {
     const g = (...args: string[]) =>
       git(["-C", mirror, ...SAFE, ...args], hardened(toolEnv(this.context.deps.env)));
     return !(await isIn(g, `refs/heads/${defaultBranch}`, base));
+  }
+
+  /** Whether the clone's branch has all of that work: a run that pushed it was cut off before it was told. */
+  #hasAll({ mirror, base }: Clone, { commit }: SavePoint): Promise<boolean> {
+    const env = hardened(toolEnv(this.context.deps.env));
+    return isIn((...args) => git(["-C", mirror, ...SAFE, ...args], env), commit, base);
   }
 
   /** Whether the clone starts where that work did, and the default branch still has what it merges in. */
@@ -740,9 +778,9 @@ export class ClaudeRun implements WorkerRun {
     playbooks: string,
     proof: ProofInput,
   ): Promise<News | undefined> {
-    const { attempt, deps, title, body, resume, log } = this.context;
+    const { attempt, deps, resume, log } = this.context;
     const env = toolEnv(deps.env);
-    const ticket = createHash("sha256").update(`${title}\n${body}`).digest("hex");
+    const ticket = this.#ticketHash();
     await this.#noteStart({ main: await defaultTip(clone, env), ticket, base: clone.base });
     if (!resume) return undefined;
     try {
@@ -762,6 +800,12 @@ export class ClaudeRun implements WorkerRun {
       ...(attempt.fix_pr && { onPr: await changedSince(clone, mine, env, clone.base) }),
       rewritten: then.ticket !== ticket,
     };
+  }
+
+  /** The ticket's text, as a start is noted with it. */
+  #ticketHash(): string {
+    const { title, body } = this.context;
+    return createHash("sha256").update(`${title}\n${body}`).digest("hex");
   }
 
   async showsBug(): Promise<boolean> {
@@ -889,8 +933,16 @@ export class ClaudeRun implements WorkerRun {
     if (!saved) return undefined;
     const { repo, number } = attempt;
     const from = { repo, number, attempt: saved.attempt };
+    if (saved.point && (await this.#hasAll(clone, saved.point))) {
+      log(
+        `nothing is left of attempt ${saved.attempt}'s work to go on with: its branch has it all`,
+      );
+      return undefined;
+    }
+    const then = saved.log ? (await readNote(saved.log)).ticket : undefined;
+    const rewritten = then !== undefined && then !== this.#ticketHash();
     return bringSaved(clone, from, toolEnv(deps.env)).then(
-      (moved) => ({ ...saved, moved }),
+      (moved) => ({ ...saved, moved, ...(rewritten && { rewritten }) }),
       (error) => {
         log(`couldn't get attempt ${saved.attempt}'s saved work: ${message(error)}`);
         return undefined;

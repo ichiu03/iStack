@@ -42,7 +42,8 @@ process calls the engine.
   `brief.ts` (the worker's brief), `past-mistakes.ts` (its part on logged mistakes), `playbooks.ts` (pstack: a run's copy, and the brief's
   part on it), `outside.ts` (whether the engine's own GitHub call failed for a
   reason outside the run), `handed-in.ts` (what a worker says of its ticket and of other problems,
-  made safe to show), `kept-rows.ts` (the `saved_work` and `spotted` tables), `pstack-steps.ts` (its
+  made safe to show), `kept-rows.ts` (the `saved_work`, `save_points` and `spotted` tables), `left-out.ts` (what a save of a run's work
+  leaves out, and why), `put-back.ts` (that work back in the next run's clone), `pstack-steps.ts` (its
   part on the two pstack skills every run follows), `public-text.ts` (a PR's text made public),
   `decision-log.ts` (a run's decision log: taken, checked and read), `decision-rows.ts` (its
   `decision_logs` table),
@@ -369,7 +370,8 @@ process calls the engine.
   `undo-words.ts`, `main-checks.ts`, `pr-waits.ts`, `named-tests.ts`, `okayed-tests.ts`, `check-lines.ts`,
   `switched-off.ts`, `switched-off-rows.ts`, `risk.ts`, `reviews.ts`, `review-judge.ts`, `review-rows.ts`,
   `verdict.ts`, `skill-edit.ts`, `proof-brief.ts`, `wanted-proof.ts`, `proof-desk.ts`, `prove-tool.ts`, `browser.ts`, `claude-worker.ts`, `secrets.ts`,
-  `isolation.ts` (it runs the secret scan) and every `planted*.ts`, `evidence*.ts` and `cloud-*.ts`; `engine/src/prove/`, what
+  `isolation.ts` (it runs the secret scan), `left-out.ts` and `put-back.ts` (what is saved of a killed run, and
+  how it comes back) and every `planted*.ts`, `evidence*.ts` and `cloud-*.ts`; `engine/src/prove/`, what
   proves a change in a web app; and `engine/src/try/lock.ts`, the sandbox a pull request is
   tried in on the user's Mac), listed as `PROTECTED` in the script. `judged-lists.test.ts` ties these,
   `AGENTS.md` and `.istack/risk.yaml`, where each is high risk, to one another. Added files pass, except those in `ALWAYS`, which could fake or switch
@@ -968,6 +970,9 @@ even a line nothing reads now, like the `effort=` an older version saved.
 - `saved_work` and `spotted` (`kept-rows.ts`, made when missing), keyed by the attempt: whether the
   work of a run that handed in no PR is saved, why some of it isn't, and whether it is `further` than what the run started from; and the other problems a run
   listed (`title`, `body`), for draft tickets.
+- `save_points` (`kept-rows.ts`, made when missing), one per row of `saved_work`: the commits the next run goes on from
+  (`point`; null when it only gets them as a tag), what was left out and why (`left_out`), and whether the run
+  itself went on from such work (`went_on`).
 - `rough_work` (`rough/rows.ts`, made when missing), one per rough version or measurement, for good.
 - `problem_drafts` (`problems/rows.ts`, made when missing), one per problem a run reported, keyed by the
   attempt and `n`, its place on the run's list (0: what is wrong with the ticket itself): the agent's
@@ -1234,6 +1239,9 @@ even a line nothing reads now, like the `effort=` an older version saved.
   folder as its own. npm runs in an empty folder of the engine's, not in the clone, so no `.npmrc` or
   `node_modules/.bin` there chooses what runs. Electron's own download follows, where it is used (`getElectron`); pnpm stays the version the engine named, whatever the
   clone's `packageManager` says. `conductor-preinstall.test.ts` tries each.
+  - Of the branch's own files alone: a killed run's work that the run goes on from is put back only after (Saved
+    work), so nothing an agent wrote there is read or run outside the sandbox. When that work changes a file pnpm
+    reads, the packages are those the branch began with, and the brief says so.
   - Only a lockfile whose every `resolution:` is pnpm's one-line integrity-pinned form from the
     npm registry (`lockfileRefusal`): a tarball from another host, a git repo, a local folder or
     an unreadable form is refused, logged, and nothing is installed. No lockfile, no install.
@@ -1280,27 +1288,44 @@ even a line nothing reads now, like the `effort=` an older version saved.
   survived may still work in them, so `dropTree` (`drop-tree.ts`) moves each to `<name>.gone` beside it,
   where no sandbox lets it write, and only then deletes it, with the system's `rm`: Node's goes by path,
   and deleted the user's files when a folder became a link as it went. The next go takes a `.gone` along.
-  Branches and saved work are left for the user to remove.
-- Saved work (`saveWork`, `isolation.ts`): before the clone of a run that handed in no PR goes, however
-  it ended, what it had done is kept in the mirror as `refs/istack/saved/<n>-<attempt>`: its commits, by
-  the same `harvest` as a push, and on top one commit of its uncommitted files (`commitRest`).
-  - All of it is read and checked in a throwaway repo inside the mirror (`quarantine`), which reads the
-    mirror's objects and writes only its own, and is deleted after. So the mirror never holds what is
-    refused, and no config, hook or filter of the clone runs.
-  - The uncommitted part leaves out ignored files, `node_modules` and repositories inside the clone (the
-    user is told when those hold files of the branch). It isn't made when a file has a second link (it
-    could be one the worker may not read), the branch has a submodule, or the files are over 20 MB,
-    measured before git reads them. Both parts pass `checkIncoming`, its secret scan included, before
-    the ref is set; when the uncommitted part fails, the commits alone are saved, and when they fail,
-    nothing is. The user is told which. Nothing of it leaves this machine.
+  Branches are left for the user to remove.
+- Saved work (`saveWork`, `isolation.ts`): the work of a run that handed in no PR is kept in the mirror as
+  `refs/istack/saved/<n>-<attempt>`, and the ticket's next run goes on from it. No matter what died, the agent, the
+  engine or the machine: an engine that takes a run over saves it from its clone as the first would have. The clone as it
+  was made is noted beside the log as claude starts, so that engine too can tell when its git folder isn't the
+  same any more (`checkCloneGit`).
+  - What: its commits, by the same `harvest` as a push, and on top one commit of its uncommitted files, byte for
+    byte, whatever `.gitattributes` says (`commitRest`). Its point (`SavePoint`) says which is which and where the run
+    began. All of it is read and checked in a throwaway repo inside the mirror (`quarantine`), which reads
+    the mirror's objects and writes only its own, and is deleted after. So the mirror never holds what is
+    refused, and no config, hook or filter of the clone runs. Nothing of it leaves this machine.
+  - When: once the run has stopped and before its clone goes; and its new commits every 5 minutes while it works
+    (`saveCommits`), as far as they pass. Uncommitted files stay on the disk until it has stopped: the agent may be
+    writing them. `Runner.saveNow` saves the commits at once, and answers when they are on the disk and noted.
+  - In this order: the ref, written through to the disk (`core.fsync`), then its row, then the clone goes. So an
+    engine killed anywhere between leaves either the clone, saved again by the next one, or a row whose ref is there.
+  - What isn't saved (`left-out.ts`): a file with what looks like a secret or that is named as one (`.npmrc`), one
+    in `.github/`, a link, a file that is also another file (it could be one the worker may not read), a pipe or
+    device, one whose name git's own folder could have on some disk, and the biggest when all of it is over 20 MB.
+    Each is named with why, never with what it holds, on the ticket, in the log and to the next run; the rest is saved.
+    A run's last commits that a push would be refused for are kept as uncommitted changes, without what is
+    refused of them. Ignored files, `node_modules` and repositories inside the clone aren't saved either, nor
+    any file mode but whether it can be run, nor what was staged. With a submodule in the branch the commits alone are.
   - It is `further` when its files are neither those the run started from nor those any run of the ticket
     saved before. Only then does it keep a run from being a failed try, so one that stands still counts.
-  - The ticket's next run gets the last such work that was `further`, since its last PR, as the tag
-    `saved-work` (`bringSaved`), and its brief says how the run before ended and how to look at it. It
-    starts from the default branch all the same. When that has moved on since, the brief says to make only
-    the changes `git diff HEAD...saved-work` shows, for the tag's whole files would undo what was merged. The user can fetch the ref too: the run's log has the command.
-  - A run whose engine died isn't saved: the engine that takes it over can't tell whether the clone's git
-    folder is still the one that was made.
+  - Back (`put-back.ts`): the work the next run goes on from is the last since the ticket's last PR
+    (`goesOnFrom`). Its clone starts at the commit that work began from, not at the newest of the default
+    branch, has its commits as commits and the rest uncommitted, and nothing staged. The brief says so, that the
+    ticket's text has changed since if it has, and that iStack brings the default branch in, as with any PR that is
+    behind. Refused (`cantGoOn`): a ref that isn't that run's or doesn't hold what the row says, and work that adds
+    a link or a submodule. A PR's branch must still be where that run found it or pushed it. Git writes the
+    files, from its objects alone: it goes through no link and never into `.git`, and runs no filter.
+  - When it can't be put back, the next run starts at its branch as it is and gets the work as the tag `saved-work` alone
+    (`bringSaved`), with how to look at it; when that branch has moved on since, the brief says to make only the changes
+    `git diff HEAD...saved-work` shows, for the tag's whole files would undo what was merged. So does one in the cloud, always. The
+    user can fetch the ref too: the run's log has the command.
+  - It goes once its run hands in a PR after all, and once the ticket's PR has merged and nothing can undo that
+    (`dropSaves`). A ticket closed without a merge keeps it: it may be all there is of the work.
 - pstack (`playbooks.ts`): each run gets its own copy of `vendor/pstack/` in `.playbooks/` beside its
   log (files 0400), as in the packaged app the original is inside `app.asar`, where Claude Code can't
   read; it is deleted with the clone. Claude Code loads the copy as a plugin (`--plugin-dir`, which
@@ -1732,7 +1757,8 @@ still commented out. No other job in that file takes a dispatch, so none hands a
 - The run: what clashes is read again as it starts. The engine puts the newest base in the clone as the tag
   `newest-base` and begins the merge there (`startMerge`), so the agent finds git's markers in the files that clash, the rest merged,
   and a brief that names each file and the PRs that changed it. Its commit ends the merge. On GitHub's machine the job
-  begins the same merge (`CloudRequest.merge`).
+  begins the same merge (`CloudRequest.merge`). One that goes on from saved work ("Runs") has what that had settled, in
+  a merge of the same base as then: if a newer one clashes again, it is settled as any other clash.
 - Some clashes have no markers: a file one side deleted or moved, and one git can't merge, like a picture. The
   merge leaves one side's version, so committing it as it is undoes the other's work. `tryMerge`
   (`isolation.ts`) tells them by the versions the merge had, and by the file's own text where both sides moved it
@@ -3262,6 +3288,8 @@ call that ends changes nothing.
   descends from the base. Whatever the adapter did, the Runner scans the PR's diff and body as
   GitHub shows them (`gh pr diff`, `gh pr view`) and fails the run on a hit, so the ticket never
   goes to `in_review`. A PR gh can't show in 3 tries fails the run too.
+- What an agent wrote and a killed run left is put back only in a clone of the same ticket, by git from objects that
+  passed what a push must, after the last thing the engine runs there outside the sandbox (`put-back.ts`).
 - No reviewer gets a PR that wasn't scanned: the review watch scans it again (`secretInPr`) before
   every review, since a fix run's PR is already open and the user can push to it.
 - The engine changes the default branch only by asking GitHub to merge a PR: one a review shipped
