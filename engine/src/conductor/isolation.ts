@@ -15,7 +15,7 @@ import { checkPaths } from "./commit-paths.ts";
 import { isFolder, moveAway, orNull, type Place, remove, removeAll, removeTemp } from "./delete.ts";
 import { type LeftOut, onlyCase, Refused, sayable, sortOut, whyRefused } from "./left-out.ts";
 import { findPackages, Tracked, takesAnyCase } from "./packages.ts";
-import { findNewSecret, isSecretFile } from "./secrets.ts";
+import { findNewSecret, type Had, isSecretFile } from "./secrets.ts";
 import type { Saved, SavePoint } from "./worker.ts";
 
 /** Where the engine keeps its mirrors and its runs' clones, and where a repo's origin is. */
@@ -771,12 +771,13 @@ async function commitRest(
     await g("rev-list", "--disk-usage", "--objects", ...ownCommits({ base, merged }, tip))
   ).trim();
   const room = Math.max(0, PUSH_LIMITS.bytes - Number(used));
-  const known = async (path: string) => {
-    if (!merged) return null;
-    const show = ["-C", mirror, ...SAFE, "cat-file", "blob", `${merged}:${path}`];
-    const had = await gitBytes(show, hardened(env)).catch(() => null);
-    return had?.toString("latin1") ?? null;
-  };
+  const bytes = (...args: string[]) => gitBytes(["-C", mirror, ...SAFE, ...args], hardened(env));
+  const there = onGithub({ base, merged });
+  const known = (path: string) =>
+    heldAt(
+      bytes,
+      there.map((commit) => `${commit}:${path}`),
+    );
   const read = (path: string) => readUntrusted(join(dir, path), room);
   const names = (await apart?.()) ?? null;
   const { take, gone, left } = await sortOut(dir, looked, { room, read, known, names });
@@ -1053,7 +1054,8 @@ export class GithubFiles extends Refused {
  * Checks the snapshot before it is pushed: at least one commit, descending from where the clone
  * started, no merges (a merge could bring in a whole other history) but the one of the newest base in a
  * run that settles a clash, within PUSH_LIMITS, and no secret or other repo's name in anything it pushes (scanObjects). What
- * that base has is on GitHub already, so it isn't the run's. `own` of the commits are iStack's, on top.
+ * a file held where the run started, or holds in that base, is on GitHub already, so it isn't the run's.
+ * `own` of the commits are iStack's, on top.
  */
 export async function checkIncoming(clone: Clone, tip: string, env: NodeJS.ProcessEnv, own = 0) {
   const g = (...args: string[]) => git(["-C", clone.mirror, ...SAFE, ...args], hardened(env));
@@ -1073,7 +1075,7 @@ export async function checkIncoming(clone: Clone, tip: string, env: NodeJS.Proce
   await checkMerges(clone, range, env);
   await countPaths(clone.mirror, base, range, env); // first: what follows lists every path
   await refuseGithubFiles(clone.mirror, range, env);
-  const secret = await scanObjects(clone.mirror, range, env, clone.merged);
+  const secret = await scanObjects(clone.mirror, range, env, onGithub(clone));
   if (secret) throw new Refused(`its commits hold what looks like a secret: ${secret}`);
   const named = await namedIn(clone, range, env);
   if (named) throw new Refused(`its commits name ${named}`);
@@ -1082,8 +1084,15 @@ export async function checkIncoming(clone: Clone, tip: string, env: NodeJS.Proce
 /** Where the commits of a range name another repo that may be private, in the guard's words; null for nowhere. */
 async function namedIn(clone: Clone, range: string[], env: NodeJS.ProcessEnv) {
   const check = await clone.apart?.();
-  return check ? scanObjects(clone.mirror, range, env, clone.merged, check) : null;
+  return check ? scanObjects(clone.mirror, range, env, onGithub(clone), check) : null;
 }
+
+/**
+ * The commits a run's files are compared with, each one GitHub has: the one it started from, which isolatedClone
+ * takes from a branch as GitHub has it and never from saved work, and the newest base when it merges that in.
+ */
+const onGithub = ({ base, merged }: Pick<Clone, "base" | "merged">): string[] =>
+  merged ? [base, merged] : [base];
 
 /** For git, the commits up to `tip` that are the run's: none that its base has, or the one it merges in. */
 export const ownCommits = (
@@ -1138,19 +1147,19 @@ async function refuseGithubFiles(mirror: string, range: string[], env: NodeJS.Pr
 }
 
 /** What is wrong with a text, or null; `had` is the same file as it is on GitHub already, null for none. */
-type Find = (text: string, had: string | null) => string | null | Promise<string | null>;
+type Find = (text: string, had: Had) => string | null | Promise<string | null>;
 
 /**
  * The first secret in what `range` would push, or whatever else `find` finds, or null: every file name any of its commits
  * touches (isSecretFile), every folder name, and every object it adds, read whole as bytes (not a diff, so a token
  * added in one commit and removed in the next still counts; commits with their messages). What a file
- * holds in `known` too, a commit GitHub has, isn't the range's: a merge writes such a file anew.
+ * holds in `known` too, one or more commits GitHub has, isn't the range's: any change writes a file anew.
  */
 export async function scanObjects(
   mirror: string,
   range: string[],
   env: NodeJS.ProcessEnv,
-  known?: string,
+  known: string | readonly string[] = [],
   find: Find = findNewSecret,
 ) {
   const g = (...args: string[]) => gitBytes(["-C", mirror, ...SAFE, ...args], hardened(env));
@@ -1168,10 +1177,12 @@ export async function scanObjects(
   const found = listed.filter(Boolean).map((line) => /^(\S+) ?(.*)$/.exec(line) ?? ["", "", ""]);
   const input = `${found.map(([, sha]) => sha).join("\n")}\n`;
   const batch = ["-C", mirror, ...SAFE, "cat-file", "--batch"];
+  const commits = { range, known: [known].flat() };
+  const places = placesIn(g, commits, new Set(found.map(([, sha = ""]) => sha)));
   let n = 0;
   for (const { type, body } of objects(await gitBytes(batch, hardened(env), 120_000, input))) {
     const [, id = "", path] = found[n] ?? [];
-    const secret = await secretOf(g, { range, known, find }, { type, body, id, path });
+    const secret = await secretOf({ places, find }, { type, body, id, path });
     if (secret) return secret;
     n += 1;
   }
@@ -1193,49 +1204,93 @@ export async function movedIn(
   return moved;
 }
 
-/**
- * Every file, of any commit in the range, whose content is `blob`, with what it is called at the commit
- * `known`: a file that moved since is there under its old name.
- */
-async function pathsOf(
-  g: BytesInMirror,
-  { range, known }: { range: string[]; known: string },
-  blob: string,
-): Promise<Map<string, string>> {
-  const commits = (await g("rev-list", ...range)).toString("utf8").split("\n").filter(Boolean);
-  const paths = new Map<string, string>();
-  for (const commit of commits) {
+/** What each of these files, `<commit>:<path>`, holds; one that isn't there is left out. */
+async function heldAt(g: BytesInMirror, files: string[]): Promise<string[]> {
+  const show = (file: string) => g("cat-file", "blob", file).catch(() => null);
+  const held = await Promise.all(files.map(show));
+  return held.flatMap((body) => (body ? [body.toString("latin1")] : []));
+}
+
+/** The files of each commit of the range that hold one of `blobs`, by that blob, and the commit's place in it. */
+async function filesWith(g: BytesInMirror, commits: string[], blobs: ReadonlySet<string>) {
+  const all = new Map<string, { at: number; file: string }[]>();
+  for (const [at, commit] of commits.entries()) {
     const listed = (await g("ls-tree", "-r", "-z", commit)).toString("utf8").split("\0");
-    const its = listed.flatMap((line) => {
-      const [what = "", path = ""] = line.split(/\t([\s\S]*)/);
-      return what.endsWith(` ${blob}`) ? [path] : [];
-    });
-    const moved = its.length ? await movedIn(g, known, commit) : new Map<string, string>();
-    for (const path of its) paths.set(path, moved.get(path) ?? path);
+    for (const line of listed) {
+      const tab = line.indexOf("\t");
+      const blob = line.slice(line.lastIndexOf(" ", tab) + 1, tab);
+      if (!blobs.has(blob)) continue;
+      const its = all.get(blob) ?? [];
+      all.set(blob, its);
+      its.push({ at, file: line.slice(tab + 1) });
+    }
   }
-  return paths;
+  return all;
+}
+
+/** What `make` answers for a key, asked for once. */
+function once<K, V>(make: (key: K) => V): (key: K) => V {
+  const made = new Map<K, V>();
+  return (key) => {
+    const value = made.get(key) ?? make(key);
+    made.set(key, value);
+    return value;
+  };
+}
+
+type Places = (blob: string) => AsyncGenerator<{ file: string; had: string[] }>;
+
+/**
+ * Finds every file whose content is one of `blobs`, in each commit of the range that has it, with what it held at
+ * the commits `known`: one that had moved by then is there under its old name. Told for each commit, as a file moved
+ * in one is a copy in the next that puts the old one back, but only once for the same file and old names. Each
+ * commit's files and moves are asked of git once, and only when a blob is asked for.
+ */
+function placesIn(
+  g: BytesInMirror,
+  { range, known }: { range: string[]; known: readonly string[] },
+  blobs: ReadonlySet<string>,
+): Places {
+  const listed = once(async (_: null) => {
+    const commits = (await g("rev-list", ...range)).toString("utf8").split("\n").filter(Boolean);
+    return { commits, files: await filesWith(g, commits, blobs) };
+  });
+  const moves = once((commit: string) => Promise.all(known.map((at) => movedIn(g, at, commit))));
+  const held = once((file: string) => heldAt(g, [file]));
+  return async function* (blob) {
+    if (!known.length) return;
+    const { commits, files } = await listed(null);
+    const told = new Set<string>();
+    for (const { at, file } of files.get(blob) ?? []) {
+      const moved = await moves(commits[at] ?? "");
+      const old = known.map((commit, i) => `${commit}:${moved[i]?.get(file) ?? file}`);
+      const key = [file, ...old].join("\0");
+      if (told.has(key)) continue;
+      told.add(key);
+      yield { file, had: (await Promise.all(old.map(held))).flat() };
+    }
+  };
 }
 
 /**
- * The first secret, or what `find` finds, in an object of the range and where it is, but for one that its file holds at the commit
- * `known` too. Git lists a file's content once, however many paths have it, so it is old only where each of
- * them had it.
+ * The first secret, or what `find` finds, in an object of the range and where it is, but for one that its file holds at one of
+ * the commits `known` too. Git lists a file's content once, however many paths have it, so it is old only where
+ * each of them had it.
  */
 async function secretOf(
-  g: BytesInMirror,
-  { range, known, find }: { range: string[]; known: string | undefined; find: Find },
+  { places, find }: { places: Places; find: Find },
   { type, body, id, path }: { type: string; body: string; id: string; path: string | undefined },
 ): Promise<string | null> {
   const first = type === "tree" ? null : await find(body, null);
   if (first === null) return null;
   if (type !== "blob") return `${first} in a ${type} message`;
-  if (known === undefined) return `${first} in ${path}`;
-  for (const [file, was] of await pathsOf(g, { range, known }, id)) {
-    const had = await g("cat-file", "blob", `${known}:${was}`).catch(() => null);
-    const secret = await find(body, had?.toString("latin1") ?? null);
+  let compared = false;
+  for await (const { file, had } of places(id)) {
+    const secret = await find(body, had);
     if (secret) return `${secret} in ${file}`;
+    compared = true;
   }
-  return null;
+  return compared ? null : `${first} in ${path}`;
 }
 
 /** How a merge that an agent settles shows both sides: with what was there before them. */
