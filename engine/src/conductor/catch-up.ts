@@ -863,8 +863,31 @@ function heldUp(reading: Reading, ticket: BoardTicket): CatchUpWaiting | CatchUp
   return held(reading, ticket) ? toResume(reading, ticket) : null;
 }
 
+/** A question about the product that its agent put to the user, in its own words; others are counted. */
+function toAnswer(reading: Reading, ticket: BoardTicket): CatchUpWaiting | null {
+  const open = ticket.questions?.filter(({ answer }) => answer === undefined) ?? [];
+  const [first] = open;
+  if (!first) return null;
+  const more = open.length > 1 ? ` ${open.length} questions wait.` : "";
+  const run = reading.store
+    .attempts(ticket.repo, ticket.number)
+    .find(({ attempt }) => attempt === first.attempt);
+  const say = (words: string) =>
+    quoted(words, reading.input, {
+      ...{ agent: run?.agent ?? null, model: run?.model ?? null, reason: "" },
+    });
+  return {
+    ...{ ...entryOf(reading, ticket), for: "question", at: null },
+    ...{ what: WHAT.question, todo: todoFor("question", ticket.github) },
+    recommended: { pick: null, why: `It is your call.${more}` },
+    said: say(`${first.question} I would say: ${first.options[0]}`),
+  };
+}
+
 /** What the ticket waits on the user for, if it does; or a PR that passed, for them to try. */
 function yours(reading: Reading, ticket: BoardTicket): CatchUpWaiting | CatchUpReady | null {
+  const asked = toAnswer(reading, ticket);
+  if (asked) return asked;
   if (ticket.state === "needs_user") return withUser(reading, ticket);
   if (ticket.state === "awaiting_approval") return toStart(reading, ticket);
   const state = reading.live.get(ticket.number)?.state ?? "OPEN";

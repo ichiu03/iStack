@@ -17,6 +17,7 @@ import {
   LOOKS,
   type LookSetting,
   type NamesSetting,
+  type QuestionAnswer,
   REPORT_WINDOWS,
   type ReportWindow,
   type Results,
@@ -58,6 +59,7 @@ import { autoMergeSetting } from "./conductor/merges.ts";
 import { readPage } from "./conductor/page.ts";
 import { plantedSetting } from "./conductor/planted.ts";
 import { noteHead } from "./conductor/pr-waits.ts";
+import { allOpen, answerQuestion } from "./conductor/questions.ts";
 import { noteLooked } from "./conductor/review-minutes.ts";
 import { evidenceShown, settlePr } from "./conductor/reviews.ts";
 import { refreshWaiting, requeue, routeTickets, routingInput } from "./conductor/route.ts";
@@ -446,6 +448,27 @@ const postPlanChange = decision(async (store, key, { version, text }, options) =
   }
   canRun(options.dispatch);
   return changePlan(store, key, { version, text }, await routing(options), clock(options));
+});
+
+/** The user's answer to a question about the product, which nothing but the store hears of. */
+const postAnswer = decision(async (store, key, body, options) => {
+  const { attempt, place, choice, text, decide } = body;
+  if (![attempt, place].every(Number.isInteger)) {
+    throw new Refusal(400, "attempt and place must name a question");
+  }
+  const given = [choice, text, decide].filter((one) => one !== undefined).length;
+  const said: QuestionAnswer | null = Number.isInteger(choice)
+    ? { choice: choice as number }
+    : typeof text === "string"
+      ? { text }
+      : decide === true
+        ? { decide }
+        : null;
+  if (!said || given !== 1) {
+    throw new Refusal(400, "the answer must be one of choice, text or decide: true");
+  }
+  const which = { attempt, place } as { attempt: number; place: number };
+  return answerQuestion(store, key, which, said, clock(options));
 });
 
 /**
@@ -925,6 +948,9 @@ const HANDLERS: Record<string, Handler> = {
   [`POST ${ROUTES.conductorApprove}`]: postApprove,
   [`POST ${ROUTES.conductorPlanChange}`]: postPlanChange,
   [`POST ${ROUTES.conductorTaste}`]: postTaste,
+  [`GET ${ROUTES.conductorQuestions}`]: async (_req, res, { ticketsFile, repo }) =>
+    withStore(ticketsFile, async (store) => send(res, 200, allOpen(store, repo))),
+  [`POST ${ROUTES.conductorAnswer}`]: postAnswer,
   [`POST ${ROUTES.conductorUnapprove}`]: decision(async (store, key) =>
     unapprove(store, key, new Date()),
   ),

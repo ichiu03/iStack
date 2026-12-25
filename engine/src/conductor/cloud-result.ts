@@ -87,6 +87,7 @@ export interface CloudResult {
   ticketProblem?: string | null;
   drafts?: string | null;
   taste?: string | null;
+  questions?: string | null;
   disputed?: string | null;
   /** The small pull requests it handed in (piecesDir), each file's text by its number. */
   pieces?: Record<string, string> | null;
@@ -252,6 +253,7 @@ const RESULT: Record<keyof CloudResult, Check> = {
   ticketProblem: optional(text(PR_LIMITS.body)),
   drafts: optional(text(PR_LIMITS.body)),
   taste: optional(text(PR_LIMITS.body)),
+  questions: optional(text(PR_LIMITS.body)),
   disputed: optional(text(PR_LIMITS.body)),
   pieces: optional(arePieces),
   skill: optional(text(PR_LIMITS.body)),

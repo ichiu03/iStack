@@ -80,8 +80,8 @@ export const picksOf = (store: TicketStore, key: TicketKey): Picked[] =>
     ...{ question, now: options[current] as string, wanted: options[picked as number] as string },
   }));
 
-/** A question as two runs may both put it. */
-const same = (question: string) =>
+/** A question's words alone, as two that ask the same share them. */
+export const same = (question: string) =>
   question
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, " ")

@@ -808,6 +808,39 @@ export interface TasteView {
   by?: string;
 }
 
+/**
+ * A question about what the product should do, which its ticket doesn't answer: its agent put it to the user
+ * and goes on with all that doesn't wait for it. The question, its answers and `why` are the agent's own words:
+ * plain text with no markup, paths or logins, still untrusted, so show them only as text and as its.
+ */
+export interface QuestionView {
+  /** The run that asked it, and which of its questions it is, from 0: they name it. */
+  attempt: number;
+  place: number;
+  question: string;
+  /** The answers, what its agent would do first. */
+  options: string[];
+  /** What a wrong guess would mean doing again. */
+  why: string;
+  /** The ticket's done criteria that wait for it, in the ticket's words; empty for a ticket without any. */
+  waits: string[];
+  /** What the user answered, as they said it; left out while it waits for them. */
+  answer?: string;
+  /** The name of the agent whose question it is; left out when it had none. */
+  by?: string;
+}
+
+/** The most characters of an answer in the user's own words. */
+export const MOST_ANSWER = 2000;
+
+/** The user's answer: one of the question's own, their own words, or that its agent decides after all. */
+export type QuestionAnswer = { choice: number } | { text: string } | { decide: true };
+
+/** GET conductorQuestions: every question that waits for the user, by ticket. */
+export interface OpenQuestions {
+  questions: (QuestionView & TicketKey & { title: string })[];
+}
+
 /** The most questions of taste one run may leave, and the most answers to one, its own included. */
 export const MOST_TASTE = { questions: 5, options: 6 };
 
@@ -949,7 +982,15 @@ export const UNDO_MS = 6_000;
  * issue says it waits for to merge, `piece` for its own small pull requests to be checked and land.
  */
 export interface StartView {
-  state: "undo" | "starting" | "slot" | "daily_limit" | "retrying" | "ticket" | "piece";
+  state:
+    | "undo"
+    | "starting"
+    | "slot"
+    | "daily_limit"
+    | "retrying"
+    | "ticket"
+    | "piece"
+    | "question";
   /** When its undo time ends (ISO). */
   at: string;
   /** What it waits for, in plain words; null in `undo` and `starting`. */
@@ -980,6 +1021,8 @@ export interface CategoryFacts {
   reviews: ReviewsState["state"];
   /** In review, with an answer the user picked that couldn't be made: theirs to settle. */
   missed?: boolean;
+  /** Its agent asked the user something about the product, and some of the work waits for their answer. */
+  asks?: boolean;
 }
 
 const CATEGORY: Record<Exclude<TicketState, "in_review">, Category | null> = {
@@ -997,7 +1040,8 @@ const CATEGORY: Record<Exclude<TicketState, "in_review">, Category | null> = {
  * finished (passed or not); paused reviews aren't off.
  */
 export function ticketCategory(facts: CategoryFacts): Category | null {
-  const { state, review, ci, reviews, missed } = facts;
+  const { state, review, ci, reviews, missed, asks } = facts;
+  if (asks) return "needs_yes";
   if (state !== "in_review") return CATEGORY[state];
   if (missed) return "needs_yes";
   return review?.done || (reviews === "off" && ci) ? "ready" : "working";
@@ -1107,6 +1151,8 @@ export interface BoardTicket extends RoutedTicket {
    * merged that, the merge. Left out for nothing.
    */
   unasked?: string;
+  /** What its agent asked the user about the product, the open ones first, until its PR is up; else left out. */
+  questions?: QuestionView[];
   /** The questions of taste behind what its PR holds, once that is in review or merged; else left out. */
   taste?: TasteView[];
   /** With those: its PR ends in commits iStack didn't put there, which a change would go on top of. */
@@ -1354,6 +1400,7 @@ export interface CatchUpWaiting extends CatchUpTicket {
     | "clash"
     | "limit"
     | "sent_back"
+    | "question"
     | "main";
   /** What it is, in one sentence. */
   what: string;
@@ -1826,6 +1873,11 @@ export interface RoughView {
  *     open: to `approved`, its start queued as with `start: true`, for the same agent to change that PR;
  *     also while such a start waits. Once the PR has merged it changes nothing there: it is drafted with
  *     Alfred as a new ticket, filed only on the user's yes; 409 while he is on another request
+ *   - POST conductorAnswer {repo, number, attempt, place, choice | text | decide: true}: the user's answer to
+ *     a question about the product (QuestionView), kept as they said it: one of its `options` by place,
+ *     their own words, or that its agent decides after all. Its work goes on from there by itself. The first
+ *     stands: the same again changes nothing, another is a 409, as is one to a question nothing waits for.
+ *     Answers the ticket's questions as `{questions?}`
  *   - POST conductorRequeue {repo, number, undo?}: a `needs_user` ticket back to `new`, for routing
  *     again, its failures forgotten. `undo: true` undoes a Send back instead: straight back to
  *     `awaiting_approval`, its route and failures as they were; 409 when the user didn't send it back
@@ -1848,6 +1900,7 @@ export interface RoughView {
  *   - POST conductorReviewAgain {repo, number}: a `needs_user` ticket back to `in_review`, its
  *     earlier reviews no longer counted; 409 unless its PR is open and reviews are on
  * - POST conductorResumeReviews {}: ReviewsState. Ends a pause of automatic reviews
+ * - GET conductorQuestions: OpenQuestions, what agents asked the user about the product and still wait for
  * - GET conductorDecisions ?number=<issue>: RunDecisions[], the decision logs of the ticket's runs, the
  *   last run's first; 400 for a bad number
  * - GET conductorRuns: Runs, the running and in-review tickets with their log tails
@@ -1928,6 +1981,8 @@ export const ROUTES = {
   conductorApprove: "/conductor/approve",
   conductorPlanChange: "/conductor/plan-change",
   conductorTaste: "/conductor/taste",
+  conductorQuestions: "/conductor/questions",
+  conductorAnswer: "/conductor/answer",
   conductorReassign: "/conductor/reassign",
   conductorEffort: "/conductor/effort",
   conductorSendBack: "/conductor/send-back",

@@ -248,6 +248,7 @@ const HELD: Record<Exclude<StartView["state"], "undo" | "starting">, string> = {
   retrying: "Trying again",
   ticket: "Waiting for a ticket",
   piece: "Checking its small parts",
+  question: "Waiting for your answer",
 };
 
 const sentence = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
@@ -268,7 +269,8 @@ const STARTING: Record<string, string> = {
 
 function approved(ticket: BoardTicket, _state: State, now: number): Said {
   const { start, again } = ticket;
-  if (start && (again || start.state === "piece")) return startsAgain(ticket, start);
+  if (start && (again || start.state === "piece" || start.state === "question"))
+    return startsAgain(ticket, start);
   if (!start) {
     const because = "It is approved, but nothing has started it.";
     return said("Approved", { because, actions: ["run", "undo"] });

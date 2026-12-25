@@ -82,6 +82,7 @@ import {
 import { piecesDir } from "./piece-take.ts";
 import { readPlaybooks } from "./playbooks.ts";
 import { readTool } from "./prove-tool.ts";
+import { questionsFile } from "./question-brief.ts";
 
 const TOOLS = {
   env: "/usr/bin/env",
@@ -478,6 +479,7 @@ class Work {
     const ticketProblem = await words("why its ticket can't be done", saidFiles(log).problem);
     const drafts = await words("the other problems it listed", saidFiles(log).drafts);
     const taste = await words("the questions it left", saidFiles(log).taste);
+    const questions = await words("what it asks the user", questionsFile(log));
     const skill = await words("its edit of the skill", skillEditFile(log));
     const looked = await words("what it found", lookFile(log));
     const plan = await words("its plan", planFile(log));
@@ -490,7 +492,18 @@ class Work {
     const rest = { finished: false, exit: null, ...end, problem, base, branch, title, body };
     const parts = await or("its small pull requests", pieces(), null);
     const said = {
-      ...{ ticketProblem, drafts, taste, disputed, skill, looked, plan, decisions, pieces: parts },
+      ...{
+        ticketProblem,
+        drafts,
+        taste,
+        questions,
+        disputed,
+        skill,
+        looked,
+        plan,
+        decisions,
+        pieces: parts,
+      },
     };
     const more = { restProblem, ...said, resumed: this.resumed };
     const state = JSON.stringify([rest, more, this.#commits.tip, this.#commits.rest, printed]);

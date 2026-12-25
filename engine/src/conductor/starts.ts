@@ -15,7 +15,7 @@ import {
   waitsItsTurn,
 } from "./dispatch.ts";
 import { launch, type Workers } from "./launch.ts";
-import { piecesWait } from "./piece-words.ts";
+import { ownWait } from "./questions.ts";
 import { routingInput } from "./route.ts";
 import type { QueuedStart, StartWait } from "./start-rows.ts";
 import { openStore, Refusal, type TicketStore } from "./store.ts";
@@ -227,9 +227,9 @@ export class Starts {
     const ticket = store.routedTicket(start.repo, start.number);
     const bodyHash = store.body(start.repo, start.number)?.hash ?? "";
     if (!ticket?.route?.agent || misfit(store, ticket, { input, bodyHash })) return false;
-    const pieces = piecesWait(store, ticket);
-    if (pieces) {
-      this.#waits(store, start, { wait: "piece", why: pieces });
+    const own = ownWait(store, ticket);
+    if (own) {
+      this.#waits(store, start, own);
       return true;
     }
     const waits = judgeWaits(store, ticket);

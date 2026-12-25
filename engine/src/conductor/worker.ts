@@ -132,6 +132,9 @@ export interface WorkerContext {
    * `some`: at least one has; `news`: what became of those, for its brief.
    */
   own?: TicketBranch & { some: boolean; news: string };
+  /** It may put a question about the product to the user; and what became of those its ticket has had. */
+  asks?: boolean;
+  asked?: string;
   /** The questions of taste already left on what the ticket's PR holds: none is to be left again. */
   left?: Left[];
   /**
@@ -265,6 +268,8 @@ export interface Said {
   drafts: string | null;
   /** Questions of taste it answered itself (readTastes). */
   taste?: string | null;
+  /** What it asks the user about the product (takeQuestions). */
+  questions?: string | null;
   /** Of a fix run: which problem of the check isn't one, and why. */
   disputed?: string | null;
 }
@@ -299,6 +304,12 @@ export interface WorkerOutcome {
 
 /** One run of an agent, from start (or takeover) to its PR and cleanup. */
 export interface WorkerRun {
+  /**
+   * What the run asks the user so far, as it wrote it, and how it is told what became of that, while it works
+   * (questions.ts). Absent for an agent that can't be: it hears in its next run.
+   */
+  asking?(): Promise<string | null>;
+  answers?(text: string): Promise<void>;
   /**
    * Sets up its isolation and starts the agent; resolves once it runs, with a promise that
    * resolves when it ends (on its own or stopped). Throws why it couldn't start.

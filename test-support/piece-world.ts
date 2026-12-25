@@ -112,6 +112,8 @@ export interface PieceOptions {
   answers?: Answers;
   /** The registry's text changed. */
   registry?: (text: string) => string;
+  /** The ticket's text. */
+  body?: string;
 }
 
 /** The world, the ticket approved, each of whose runs does the next of `turns` in its clone. */
@@ -145,6 +147,7 @@ exit $code
   await mkdir(file("dying"));
   await writeFile(file("dying/git"), dying, { mode: 0o755 });
   const github = new PieceGithub(w.dir, w.origin, w.prsFile);
+  if (options.body) github.issue = { ...github.issue, body: options.body };
   const clock = { now: new Date(2026, 11, 21, 12) };
   const seen: ReviewInput[] = [];
   const answers = options.answers ?? {};

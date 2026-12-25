@@ -34,6 +34,7 @@ const WAITS_IN: Record<Exclude<CatchUpWaiting["for"], "main">, TicketState[]> = 
   ...{ check: ["in_review"], label: ["in_review"], resume: ["in_review"], clash: ["in_review"] },
   unproven: ["in_review"],
   limit: ["approved", "in_review"],
+  question: ["approved", "running"],
 };
 
 /** Where a ticket that waited, or was ready to merge, has got to since the report. */

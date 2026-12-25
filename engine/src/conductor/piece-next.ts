@@ -7,6 +7,7 @@ import { changedSinceYes, nextTry } from "./again.ts";
 import type { Taken } from "./piece-github.ts";
 import type { PieceRow, TicketBranch } from "./piece-rows.ts";
 import { piecesReason, piecesWait, theirsWords } from "./piece-words.ts";
+import { questionWait } from "./questions.ts";
 import { type RoutingInput, toUser } from "./route.ts";
 import type { TicketStore } from "./store.ts";
 
@@ -69,7 +70,11 @@ export function afterPieces(store: TicketStore, ticket: RoutedTicket, after: Aft
     return true;
   }
   const what = piecesReason(store, run);
-  return nextTry(store, ticket, { what, most, input, held: tooMany(store, ticket), now });
+  const isUsers = nextTry(store, ticket, { what, most, input, held: tooMany(store, ticket), now });
+  const start = store.start(repo, number);
+  const answer = start && questionWait(store, ticket);
+  if (answer) store.setStartWait(start.id, { wait: "question", why: answer });
+  return isUsers;
 }
 
 /**

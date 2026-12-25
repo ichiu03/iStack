@@ -44,6 +44,8 @@ export interface BriefInput {
   undone?: Undone;
   /** The questions of taste already left on the ticket's work, with the answers it has now. */
   left?: Left[];
+  /** How to put a question about the product to the user, and what became of those it asked. */
+  questions?: string;
   /** The plan for the run to build. */
   okayed?: BuiltPlan;
   /** Where the run is now, for one that goes on with the conversation that made the plan. */
@@ -311,7 +313,7 @@ export function buildBrief(input: BriefInput): string {
   const { number, repo, branch, effort, minutes, usd_budget: usd } = attempt;
   const { fix, saved, okayed, undone, planned, skill } = input;
   const work = [
-    ...[input.pieces, input.pstack, input.steps, input.mistakes].map(part),
+    ...[input.questions, input.pieces, input.pstack, input.steps, input.mistakes].map(part),
     okayed && buildThis(okayed),
     undone && undoneSection(undone),
     fix && fixSection(fix, saidFiles(attempt.log).disputed),

@@ -84,6 +84,7 @@ import {
 import { piecesDir } from "./piece-take.ts";
 import { PSTACK } from "./playbooks.ts";
 import { writePrivate } from "./private-file.ts";
+import { questionsFile } from "./question-brief.ts";
 import {
   type CloudPlaces,
   NoCloud,
@@ -499,6 +500,7 @@ class CloudRun extends ClaudeRun {
       [saidFiles(attempt.log).problem, result.ticketProblem],
       [saidFiles(attempt.log).drafts, result.drafts],
       [saidFiles(attempt.log).taste, result.taste],
+      [questionsFile(attempt.log), result.questions],
       [saidFiles(attempt.log).disputed, result.disputed],
       [skillEditFile(attempt.log), result.skill],
       [lookFile(attempt.log), result.looked],
