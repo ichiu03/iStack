@@ -160,6 +160,14 @@ const EXTRAS: Record<string, (box: string) => unknown> = {
     for (const path of ["fix/node_modules/b.js", "lib/node_modules/c.js"])
       writeFileSync(path, "new\n");
   },
+  /** A small pull request it goes on writing until the file `enough` is in its home. */
+  part: async (box) => {
+    mkdirSync(join(box, "pieces"));
+    for (let text = "."; !existsSync(join(process.env.HOME ?? "", "enough")); text += ".") {
+      writeFileSync(join(box, "pieces", "1.json"), text);
+      await sleep(50);
+    }
+  },
   slow: () => {},
 };
 

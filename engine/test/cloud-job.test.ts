@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { outputMark } from "../../test-support/pretend-cloud-claude.ts";
 import { claudeTemp } from "../src/conductor/claude-worker.ts";
+import { sendNowFile } from "../src/conductor/cloud-names.ts";
 import {
   type CloudRequest,
   RESULT_BYTES,
@@ -174,6 +175,30 @@ it.each(["SIGINT", "SIGKILL"] as const)(
     const left = await readdir(claudeTemp(session)).catch(() => null);
     expect(left === null).toBe(signal === "SIGINT");
     await rm(claudeTemp(session), { recursive: true, force: true });
+  },
+  SLOW,
+);
+
+it(
+  "numbers its saves, and has a small pull request sent soon once it isn't written any more",
+  async () => {
+    const request = requestFor("The brief.\npretend: part\npretend: slow");
+    const { child, ended } = await job({ inputs: request });
+    const now = () => readFile(sendNowFile(join(dir, "out")), "utf8").catch(() => null);
+    const save = () => opened(request).catch(() => null);
+    const long = { timeout: SLOW - 5000 };
+    await expect.poll(async () => (await save())?.pieces?.["1"], long).toBeTruthy();
+    const first = await save();
+    expect(first?.steady).toEqual([]);
+    await expect.poll(async () => (await save())?.save, long).toBe((first?.save ?? 0) + 3);
+    expect(await now()).toBeNull();
+    await writeFile(join(dir, "home", "enough"), "");
+    await expect.poll(now, long).toBeTruthy();
+    const whole = await save();
+    expect(whole?.steady).toEqual([1]);
+    expect(await now()).toBe(`${whole?.save}`);
+    child.kill("SIGINT");
+    await ended;
   },
   SLOW,
 );
