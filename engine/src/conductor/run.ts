@@ -42,7 +42,15 @@ import { dropSavedRef, type IsolationPlaces, mirrorOf, savedRef } from "./isolat
 import { CALLED_TRIVIAL, plainWhy, triesOf } from "./last-try.ts";
 import { commitsLeft, filesLeft } from "./left-out.ts";
 import { isOutside } from "./outside.ts";
-import { atLimit, type Halt, QUIET_STOP, QUIET_TWICE, wentQuiet } from "./pause.ts";
+import {
+  atLimit,
+  type Halt,
+  haltedRun,
+  isHalt,
+  QUIET_STOP,
+  QUIET_TWICE,
+  wentQuiet,
+} from "./pause.ts";
 import { afterPlan, builtPlan, PLANNED } from "./plan.ts";
 import { routingInput, toUser } from "./route.ts";
 import { secretInPr } from "./secrets.ts";
@@ -1173,7 +1181,10 @@ export class Runner {
       await this.#noteLast(live, got);
       if (!got?.kept) {
         const holds = await this.#clear(live);
-        if (holds) this.#withStore((store) => store.askAboutCopy(run, holds));
+        this.#withStore((store) => {
+          const isPaused = haltedRun(store, run)?.attempt === run.attempt;
+          if (holds && !isPaused) store.askAboutCopy(run, holds);
+        });
         return;
       }
       const times = (this.#tried.get(id(run))?.times ?? 0) + 1;
@@ -1719,7 +1730,8 @@ function keepSaid(store: TicketStore, live: Live, how: Leaves): void {
     const spared = live.withoutPstack && decisions.log === null;
     store.keepDecisions(keyOf(attempt), spared ? NOT_ASKED : decisions);
   }
-  if (holds) store.askAboutCopy(attempt, holds);
+  // A paused run goes on from there, so its copy isn't left over.
+  if (holds && !isHalt(outcome)) store.askAboutCopy(attempt, holds);
   store.keepSpotted(attempt, drafts);
   if (outcome === "pr") keepLeft(store, attempt, tastes);
   if (outcome === "planned" && planned?.words) {

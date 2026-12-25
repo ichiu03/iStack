@@ -4,10 +4,11 @@
 // too. Neither is a failed try, but for a run that goes quiet twice in a row and did nothing new in between.
 // A run in the cloud can't be saved as it goes yet, so it keeps limits of its own (cloud-limits.ts). See
 // docs/architecture.md, "The daily money limit".
-import type { RunOutcome } from "../api.ts";
+import type { RunOutcome, TicketKey } from "../api.ts";
 import { type MoneyLimit, moneyWords } from "./dispatch.ts";
 import { filesLeft } from "./left-out.ts";
 import type { StartWait } from "./start-rows.ts";
+import type { TicketStore } from "./store.ts";
 import type { Saved } from "./worker.ts";
 
 const dollars = (usd: number) => `$${usd.toFixed(2)}`;
@@ -35,6 +36,19 @@ export const wentQuiet = (minutes: number): Halt => ({
   outcome: "quiet",
   why: `it said nothing for ${minutes} minutes`,
 });
+
+/** How a run ended that goes on from there. */
+export const isHalt = (outcome: RunOutcome | undefined) =>
+  outcome === "paused" || outcome === "quiet";
+
+/**
+ * The run of a ticket that its next one goes on from, however long that takes: its last, when that was paused or
+ * went quiet. What is left of it on this Mac is still in use, so it isn't a leftover (cleanup.ts).
+ */
+export function haltedRun(store: Pick<TicketStore, "lastAttempt">, { repo, number }: TicketKey) {
+  const last = store.lastAttempt(repo, number);
+  return isHalt(last?.outcome) ? last : undefined;
+}
 
 /** What a run that goes quiet again, with nothing new done since the last time, fails for. */
 export const QUIET_TWICE = "it went quiet twice in a row, and did nothing new in between";

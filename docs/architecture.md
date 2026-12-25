@@ -1251,6 +1251,12 @@ is here keeps the others apart from it once it works on them too.
   (`daily_limit` in the settings file). It is the only limit there is: no ticket, plan or check has a time or money limit
   of its own. `moneyLimit` (`dispatch.ts`) decides for runs, reviews and Alfred: once today has spent it, nothing
   new starts, by the rule read inside the transaction that claims each, and what is going on this Mac stops as below.
+  At 0 nothing may run.
+  - While it can't be told, it counts as reached: with no price table that can be read (`keptPrices` keeps one that was
+    read, never a failure, so the next look tries again) nothing new starts and what is going is paused. With an
+    `agents.yaml` that can't be read, or a limit in it that isn't a number, nothing new starts either, and what is going goes by the last
+    limit that could be read (`goingLimit`), or is paused when there is none. The ticket, the run's log and a line on
+    every page (`limits_wrong` on the board) say what is wrong. Switched off, only the wrong registry holds up work.
   - Spent (`day-spend.ts`): the dollars of all that costs money, each in its own row, as they grow. They count on
     the day they were spent: `day_starts` keeps what each row had cost as a midnight found it at work, so the new day
     counts only the rest. A day begins at the first new dollars after midnight (`beginDay`), whoever writes them, so
@@ -1258,17 +1264,22 @@ is here keeps the others apart from it once it works on them too.
   - What a run has spent is read every second from the transcripts Claude Code writes, its own and each
     helper's (`live-spend.ts`); a review's, an answer's and any other single question's, from the stream claude
     answers in (`review/meter.ts`). A model with no price counts as the dearest in `prices.yaml` while it goes
-    (`costSoFar`). The message being written isn't in the transcripts yet, so the limit can be passed by
+    (`costSoFar`), and so does usage in fast mode or in the US alone, which the table has no price for; the ledger never
+    guesses. A line of a transcript over 16 MB is passed over. The message being written isn't in the transcripts yet, so the limit can be passed by
     about one message for each agent at work.
   - A run is paused (`pause.ts`, `Runner.#halt`): its work is saved (`saveNow`), its agent is stopped, and it ends as
-    `paused`. That is no try. Its next run is queued at once, before all that hasn't begun, the one that began
-    first in front (`nextTry`), and starts by itself when there is room: after midnight, with the limit
+    `paused`. That is no try. One that has ended by itself meanwhile hands in its work instead. Its next run is queued at once and goes before all that hasn't begun, however long
+    that has waited, the one that began first in front (`dueStarts`), within its repo. It starts by itself when there is room: after midnight, with the limit
     raised, or with it switched off. It gets the work back as it was (`putBack`), half-written files of a
     helper's too, and goes on in the same conversation. The row in `starts` is all that says so, so a restart keeps it. The ticket
-    says what is paused, that nothing is lost and when it goes on.
+    says what is paused, what is kept of its work and when it goes on: "nothing is lost" only when nothing was left out
+    of the save, else which files and why (`pausedWait`). What it left on this Mac stays ("Cleaning up").
+  - A run that is still being set up (its clone, its packages) costs nothing and isn't stopped: it is paused as its
+    agent starts.
   - A check can't be paused halfway (`untilLimit`, `check-limit.ts`): a review or a planted check is stopped, what it
     cost counts, and it is done again from its start when there is room. That is no failure, no stop and no round of
-    fixes. CI red is still sent back for a fix, as that asks no one.
+    fixes. CI red is still sent back for a fix, as that asks no one. A review of the same commit that was stopped two days in
+    a row (`limited_reviews`) doesn't fit in a day: it goes to the user, who may raise the limit and ask for it again.
   - Alfred's answer, a draft, a rough version and the check of a new pstack finish what they are at, as each has a
     time limit of minutes. No new one starts.
   - A run in the cloud can't be saved as it goes yet, and only its own agent says what it used, so it still has limits
@@ -1290,7 +1301,7 @@ is here keeps the others apart from it once it works on them too.
   transaction, queues a row in `starts` due `UNDO_MS` (6 s) later; its answer has that `start`, so
   the window can time the undo by its `at`. 503, approving nothing, when the
   engine can't run workers. Today's window doesn't send it.
-  - The engine looks every second for due rows, first come first, and launches each as Run does, so
+  - The engine looks every second for due rows, paused work first, then first come first, and launches each as Run does, so
     an edited or closed issue goes back before any limit is checked. One at a limit is noted (`slot`,
     `daily_limit`, whose `why` says in plain words what is spent and when there will
     be room; `paused` for a run that goes on) and from then on asks GitHub nothing until the limit lifts or the store shows,
@@ -1624,8 +1635,9 @@ is here keeps the others apart from it once it works on them too.
   gives the last one's time (`last_word`, the log's own). After 20 minutes without one the window says so in place of the
   latest line ("No word from it for 22 minutes"). After 40 (`QUIET_STOP`) its work is saved, it is stopped, ends as
   `quiet`, and goes on from there by itself, which is no failed try. Quiet twice in a row is one, unless a commit
-  or a saved file came between. The time this Mac slept isn't counted (`Hearing`). A single question to claude
-  (a check, Alfred) is stopped after 20 minutes without a word (`runGroup`). One helper that hangs beside others that work
+  or a saved file came between. The brief tells the agent so. A single question to claude
+  (a check, Alfred) is stopped after 20 minutes without a word (`runGroup`). The time this Mac slept counts for neither
+  (`Hearing`, `engine/src/hearing.ts`). One helper that hangs beside others that work
   isn't noticed by itself.
 - The user's Stop (`POST /conductor/stop`, `RunConductor.stopRun`) ends a run the same way, and
   answers once its end is recorded: outcome `stopped`, which isn't a failure, with what it cost.
@@ -1846,6 +1858,10 @@ The rule: when iStack can't tell whether something would be missed, it keeps it 
 - The watch (`Cleanups`, every 30 s in every engine) deletes, of every ended run the store knows, its temp
   files: both temp folders, its whole copy of pstack (`.playbooks`), a quarantine or incoming ref a stopped engine left. Its clone goes
   too, when it holds nothing.
+- A ticket's last run that is `paused` or `quiet` goes on from there (`haltedRun`), so before its ticket is over neither
+  the watch nor "Clean up old leftovers" deletes its clone or temp files or asks about them, however long it waits. A clone with nothing in it that isn't saved
+  still goes as the run ends, since its next run gets a clone of its own. Once a later run has begun, what is
+  left of it is looked at like any other's.
 - Once a ticket is over, its logs go too (but the one its ticket still shows), and its saved work. Over is:
   merged, once nothing can undo that merge any more (`mayComeBack`); or its issue closed for a day (so a slip
   can be undone) or deleted; with no run or review going on. One whose pull request
