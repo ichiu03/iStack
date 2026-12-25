@@ -1112,6 +1112,11 @@ export interface BoardTicket extends RoutedTicket {
   /** The PR its runs opened, if any. */
   pr: number | null;
   /**
+   * That iStack merged that PR by itself, how risky it was and why that was enough, in plain words; left
+   * out for one the user merged, and for a merge from before its risk was kept.
+   */
+  why_merged?: string;
+  /**
    * Who is building it now, else who built what its PR holds; left out when nobody did, or the run
    * is from before agents had names.
    */
@@ -1255,13 +1260,17 @@ export interface MergeProof {
   review: { verdict: "ship"; summary: string; findings: { severity: string; title: string }[] };
   /** What the done check would have flagged to the user, such as a criterion without proof. */
   notes: string[];
+  /** How risky it was, by its files and its ticket's label; left out by a merge from before this was kept. */
+  risk?: string | null;
 }
 
 /** A PR the engine merged by itself. */
 export interface CatchUpMerged extends CatchUpTicket, MergeProof {
   at: string;
-  /** The ticket's `risk:` label. */
+  /** How risky the change really was; its ticket's `risk:` label for a merge that didn't keep that. */
   risk: string | null;
+  /** As `BoardTicket.why_merged`. */
+  why_merged?: string;
 }
 
 /** A ticket shipped some other way: the user merged its PR. */

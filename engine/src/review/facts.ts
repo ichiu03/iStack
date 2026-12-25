@@ -46,6 +46,8 @@ export interface PrFacts {
   /** CI's latest run on the head, or null when none has started. */
   run: Run | null;
   jobs: Job[];
+  /** GitHub says that the run has more jobs than those. */
+  more_jobs?: boolean;
   statuses: CommitStatus[];
   comments: IssueComment[];
   /** Every file at the head, read only when a row names a test; null otherwise. */
@@ -55,6 +57,13 @@ export interface PrFacts {
   /** The files kept of what the ticket's runs showed (keptFiles), where whoever asks knows them. */
   kept?: string[];
 }
+
+interface JobsPage {
+  jobs: Job[];
+  total_count?: number;
+}
+
+const NO_JOBS: JobsPage = { jobs: [] };
 
 interface PullView {
   number: number;
@@ -187,8 +196,8 @@ export async function readFacts(
     get<IssueComment[][]>(`issues/${number}/comments?per_page=100`, true),
     named("tests") ? headFiles(get, head) : null,
   ]);
-  const [jobs, shots] = await Promise.all([
-    run ? get<{ jobs: Job[] }>(`actions/runs/${run.id}/jobs?filter=latest&per_page=100`) : null,
+  const [{ jobs, total_count = 0 }, shots] = await Promise.all([
+    run ? get<JobsPage>(`actions/runs/${run.id}/jobs?filter=latest&per_page=100`) : NO_JOBS,
     run && named("screenshots") ? withScreenshots(gh, repo, run.id, (shots) => shots) : null,
   ]);
   return {
@@ -201,7 +210,8 @@ export async function readFacts(
     ticket,
     routed: approved?.number,
     run,
-    jobs: jobs?.jobs ?? [],
+    jobs,
+    more_jobs: total_count > jobs.length,
     statuses: status.statuses,
     comments: comments.flat(),
     files,

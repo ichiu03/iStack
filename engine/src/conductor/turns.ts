@@ -1,10 +1,11 @@
 // Whose turn it is to be checked again on the newest code. Every merge makes the check of each other open PR
 // old, so they take turns: one PR at a time is brought up to date, checked and merged, and the others wait for
 // it, so that each is checked again about once. See docs/architecture.md, "One at a time".
-import type { TicketKey } from "../api.ts";
-import { AGAIN, FIRST } from "./clashes.ts";
+import type { RoutedTicket, TicketKey } from "../api.ts";
+import { AGAIN, AS_RISKY, FIRST } from "./clashes.ts";
 import type { Standing } from "./latest.ts";
 import type { Review } from "./review-rows.ts";
+import type { ChangeRisk } from "./risk.ts";
 import type { TicketStore } from "./store.ts";
 
 /** How often a run's work is checked again by itself, however often the default branch moves. */
@@ -107,6 +108,40 @@ export function recheckOf(
   return theirs(
     `and iStack has checked it again ${MOST_RETESTS} times already. Update its branch on GitHub to have it checked once more, so it waits for you`,
   );
+}
+
+/**
+ * What to do about a PR whose check asked for no proof of what makes it safe, as it is above low risk now and the
+ * check took it for low (`safetyFact`, review/port.ts): checked again as what it is, once for each commit and
+ * risk, and then the user's. Null for one that is low, or whose check has that proof.
+ */
+export function riskStep(
+  store: TicketStore,
+  { repo, number, head, result }: Review,
+  { level, raised }: ChangeRisk,
+): (Recheck & { what: string }) | null {
+  if (level === "low" || result?.safety?.status === "proven") return null;
+  const what = `${raised ?? `it is ${level} risk`}, and its check hasn't shown what makes it safe`;
+  const had = store
+    .riskChecks({ repo, number })
+    .some((one) => one.head === head && one.risk === level);
+  return had
+    ? { what, why: `${what}, nor has another one, so it waits for you`, again: false }
+    : { what, why: `${what}, ${AS_RISKY}`, again: true };
+}
+
+/**
+ * The ticket as a check is to take it: one its label calls low is medium when its files are (`level`), and what
+ * one of its commits turned out to be when that was checked again.
+ */
+export function asRated(
+  store: TicketStore,
+  ticket: RoutedTicket,
+  level: string | null,
+): RoutedTicket {
+  if (ticket.risk !== "low") return ticket;
+  const more = level === "medium" ? level : store.riskChecks(ticket).at(-1)?.risk;
+  return more ? { ...ticket, risk: more } : ticket;
 }
 
 /** What the newest code of its base keeps a finished PR from going in for, each in plain words or null. */

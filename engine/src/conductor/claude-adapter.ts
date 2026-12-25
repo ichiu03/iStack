@@ -1129,7 +1129,7 @@ export class ClaudeRun implements WorkerRun {
       log(`snapshot: ${made}`);
       const words = await this.#words();
       if (words === null) return null;
-      const skill = await this.#toPush(clone, made, { body: words.own, before });
+      const skill = await this.#toPush(clone, made, { body: words.body, before });
       const { tip } = skill;
       await ready(clone);
       const same = tip === clone.base;
@@ -1143,11 +1143,8 @@ export class ClaudeRun implements WorkerRun {
     });
   }
 
-  /**
-   * The PR's title and body it wrote in its outbox, read untrusted, as they may be public, and the body as it
-   * is its `own`; null when it asked for nothing.
-   */
-  async #words(): Promise<{ title: string; body: string; own: string } | null> {
+  /** The PR's title and body it wrote in its outbox, read untrusted; null when it asked for nothing. */
+  async #words(): Promise<{ title: string; body: string } | null> {
     const { attempt } = this.context;
     const files = prFiles(attempt.log);
     const body = await readHanded(attempt.log, files.body, PR_LIMITS.body);
@@ -1156,7 +1153,7 @@ export class ClaudeRun implements WorkerRun {
     const secret = findSecret(`${title}\n${body}`);
     if (secret) throw new Error(`its PR's title or body holds what looks like a secret: ${secret}`);
     const dir = this.clone?.dir ?? "";
-    return { title: publicText(title, dir), body: publicText(body, dir), own: body };
+    return { title: publicText(title, dir), body: publicText(body, dir) };
   }
 
   /** The file holding the PR body to send (withNote, prBody), beside the log, out of the worker's reach. */

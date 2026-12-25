@@ -248,7 +248,9 @@ function groups(state: State, report: CatchUp): ReportGroup[] {
     missGroup(report, when),
     {
       ...{ id: "merged", label: "Merged by itself" },
-      entries: of(merged, "merged", (one) => ({ tag: mergedTag(one), proof: proof(one) })),
+      entries: of(merged, "merged", (one) => ({
+        ...{ tag: mergedTag(one), why: one.why_merged ?? null, proof: proof(one) },
+      })),
     },
     {
       ...{ id: "shipped", label: "Merged by you" },
