@@ -257,7 +257,7 @@ export async function takeBranch(
   });
   const { g, now, has_work } = found;
   const added = new Set<PieceRow>();
-  for (const piece of pieces.filter((one) => one.pr && one.state !== "landed")) {
+  for (const piece of pieces.filter((one) => one.pr && (one.state !== "landed" || one.added))) {
     const { state, baseRefName, headRefOid } = await viewPr(deps.gh, own.repo, piece.pr as number);
     // GitHub says that it went in: squashed or rebased, it did so by other commits.
     if (now && state === "MERGED" && baseRefName === own.branch) has.add(piece);

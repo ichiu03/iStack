@@ -5,7 +5,7 @@ import type { ReviewsState, ReviewView, RoutedTicket, TicketKey } from "../api.t
 import { readReviewSettings } from "../registry.ts";
 import { dodgesIn } from "../review/dodges.ts";
 import { plain } from "../review/plain.ts";
-import { CLASH, type ReviewResult } from "../review/result.ts";
+import { CLASH, OUTSIDE, type ReviewResult } from "../review/result.ts";
 import { lastClashed, nextTry, onOthers } from "./again.ts";
 import { settledFirst } from "./clash-turns.ts";
 import { moneyLimit } from "./dispatch.ts";
@@ -13,6 +13,7 @@ import { piecesInCheck } from "./piece-words.ts";
 import type { NewReview, Review, ReviewEnd } from "./review-rows.ts";
 import { type RoutingInput, toUser } from "./route.ts";
 import { onTicket, Refusal, type TicketStore } from "./store.ts";
+import { shipReview } from "./turns.ts";
 
 const many = (n: number, one: string, more = `${one}s`) =>
   n ? [`${n} ${n === 1 ? one : more}`] : [];
@@ -24,6 +25,9 @@ export function fixesAsked({ adapter, findings, criteria }: ReviewResult): strin
   }
   if (adapter === "ci") {
     return `CI failed: ${many(findings.length, "failing job").join("") || "no job named"}`;
+  }
+  if (adapter === OUTSIDE) {
+    return `the outside reviewer asked for changes: ${many(findings.length, "comment").join("")}`;
   }
   const severe = (severity: string) => findings.filter((one) => one.severity === severity).length;
   const counts = [
@@ -170,17 +174,52 @@ export function keepClash(
   end: ReviewEnd,
   context: VerdictContext,
 ): { kept: boolean; first: string | null } {
-  const { repo, number } = review;
   return store.transaction(() => {
-    const ticket = store.routedTicket(repo, number);
-    const open = store.openReviews().some((one) => one.repo === repo && one.number === number);
-    if (ticket?.state !== "in_review" || open) return { kept: false, first: null };
+    const ticket = unreviewed(store, review);
+    if (!ticket) return { kept: false, first: null };
     const first = settledFirst(store, review);
     if (first) return { kept: false, first };
-    store.startReview(review, 0);
-    store.endReview(review, end);
-    applyVerdict(store, ticket, { ...review, result: end.result }, context);
+    takeOver(store, ticket, review, end, context);
     return { kept: true, first: null };
+  });
+}
+
+/** The ticket in review that nothing reviews now; undefined for one that moved on. */
+function unreviewed(store: TicketStore, { repo, number }: TicketKey): RoutedTicket | undefined {
+  const ticket = store.routedTicket(repo, number);
+  const open = store.openReviews().some((one) => one.repo === repo && one.number === number);
+  return ticket?.state === "in_review" && !open ? ticket : undefined;
+}
+
+/** Puts a verdict that no reviewer was asked for in the place of any on that commit, and moves the ticket on it. */
+function takeOver(
+  store: TicketStore,
+  ticket: RoutedTicket,
+  review: NewReview,
+  end: ReviewEnd,
+  context: VerdictContext,
+): void {
+  store.startReview(review, 0);
+  store.endReview(review, end);
+  applyVerdict(store, ticket, { ...review, result: end.result }, context);
+}
+
+/**
+ * Keeps what the outside reviewer asked to change in the place of the pass that iStack's own check gave that
+ * commit, and moves the ticket on it as on that check's own `fix`: the same agent, within the same rounds.
+ * False when that pass no longer stands, so that none of it is still to be answered.
+ */
+export function keepOutside(
+  store: TicketStore,
+  review: NewReview,
+  end: ReviewEnd,
+  context: VerdictContext,
+): boolean {
+  return store.transaction(() => {
+    const ticket = unreviewed(store, review);
+    if (!ticket || shipReview(store, review, review.pr)?.head !== review.head) return false;
+    takeOver(store, ticket, review, end, context);
+    return true;
   });
 }
 

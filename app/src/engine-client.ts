@@ -21,6 +21,7 @@ import {
   type Look,
   type LookSetting,
   type NamesSetting,
+  type OutsideSetting,
   type PlantedSetting,
   type PstackView,
   type ReportWindow,
@@ -199,6 +200,9 @@ export const getNames = (url: string) => call<NamesSetting>(url, ROUTES.names);
 export const putNames = (url: string, names: string[]) =>
   call<NamesSetting>(url, ROUTES.names, { names });
 
+export const putOutside = (url: string, login: string) =>
+  call<OutsideSetting>(url, ROUTES.outside, { login });
+
 export const getAutoMerge = (url: string) => call<AutoMergeSetting>(url, ROUTES.autoMerge);
 
 export const putAutoMerge = (url: string, auto_merge: Voice) =>
@@ -305,6 +309,8 @@ export const DECISIONS = [
   "conductorRequeue",
   "conductorDispatch",
   "conductorReviewAgain",
+  "conductorWithoutOutside",
+  "conductorAskOutside",
   "conductorStop",
   "conductorCopy",
   "conductorLooked",

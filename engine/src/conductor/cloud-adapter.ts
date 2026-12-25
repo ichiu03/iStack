@@ -500,7 +500,12 @@ class CloudRun extends ClaudeRun {
   async #cloneAgain(base: string): Promise<Clone> {
     const { attempt, deps, log } = this.context;
     const env = toolEnv(deps.env);
-    const older = await makeRoom(deps.isolation, attempt, env, true);
+    const older = await makeRoom(
+      deps.isolation,
+      { ...attempt, small: this.context.own?.small },
+      env,
+      true,
+    );
     if (older) log(older);
     // Its ticket's branch may have moved since: that is seen to before anything is pushed (pieces.ts).
     const own = this.onItsBranch && { landed: null };

@@ -5,6 +5,7 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { Attempt, TicketKey } from "../api.ts";
+import { noComment } from "../review/markdown.ts";
 import { outbox } from "./claude-worker.ts";
 import { withoutMentions } from "./commit-words.ts";
 import { isFolder } from "./delete.ts";
@@ -79,10 +80,11 @@ export function readPiece(n: number, text: string, dir: string): Asked {
   const { commit, title, body, checks } = found as unknown as Asked;
   const secret = findSecret([title, body, ...checks].join("\n"));
   if (secret) return { ...none, problem: `its words hold what looks like a secret: ${secret}` };
-  const said = (words: string) => oneLine(publicText(words, dir));
+  const words = (its: string) => noComment(publicText(its, dir)); // the engine's and the user's own come after them
+  const said = (its: string) => oneLine(words(its));
   return {
     ...{ n, commit, title: said(title).slice(0, PIECE_LIMITS.title) },
-    ...{ body: publicText(body, dir).trim(), checks: checks.map(said) },
+    ...{ body: words(body).trim(), checks: checks.map(said) },
   };
 }
 

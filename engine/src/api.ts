@@ -168,6 +168,21 @@ export const STARTING_NAMES: readonly string[] = [
 export const NAME_LENGTH = 20;
 export const MOST_NAMES = 50;
 
+/** The outside reviewer: whose own review on GitHub a pull request waits for before iStack merges it. */
+export interface OutsideSetting {
+  /** Its login on GitHub, such as `coderabbitai[bot]`; "" while there is none. */
+  login: string;
+}
+
+/** What the user can settle of the outside reviewer's seat, on a ticket that came to them. */
+export interface OutsideView {
+  login: string;
+  /** It gave neither a yes nor a no, so it can be asked again too; false when it still asked for changes. */
+  silent: boolean;
+  /** It left words then, which only the user can judge. */
+  wrote?: true;
+}
+
 export interface NamesSetting {
   names: string[];
   /** Whether these are the starting names. */
@@ -810,6 +825,11 @@ export interface TasteView {
   why?: string;
   /** The name of the agent whose question it is; left out when it had none. */
   by?: string;
+  /**
+   * It is about the product, and the user was asked it before the work was handed in without their answer: iStack
+   * doesn't merge the work by itself. Else left out.
+   */
+  asked?: true;
 }
 
 /**
@@ -1157,6 +1177,8 @@ export interface BoardTicket extends RoutedTicket {
   unasked?: string;
   /** What its agent asked the user about the product, as it was asked, until its PR is up; else left out. */
   questions?: QuestionView[];
+  /** It came to the user over the outside reviewer's seat, for them to settle; else left out. */
+  outside?: OutsideView;
   /** The questions of taste behind what its PR holds, once that is in review or merged; else left out. */
   taste?: TasteView[];
   /** With those: its PR ends in commits iStack didn't put there, which a change would go on top of. */
@@ -1261,6 +1283,8 @@ export interface Board {
   /** Left out while the checks are all on, as far as iStack knows, and while nothing merges by itself
    * anyway. */
   checks_off?: ChecksOff;
+  /** As GET outside; left out while it can't be read. */
+  outside?: OutsideSetting;
   /** As GET planted; left out while it can't be read. */
   planted?: PlantedSetting;
   /** As GET pstack; left out while it can't be read. */
@@ -1333,6 +1357,7 @@ export const SHIPPED_SHOWN = 50;
 export type Press =
   | "change"
   | "review_again"
+  | "without_outside"
   | "open_pr"
   | "open_first"
   | "try"
@@ -1902,6 +1927,8 @@ export interface RoughView {
  * - GET dailyLimit: DailyLimitSetting. PUT dailyLimit {daily_limit: "on" | "off"}: DailyLimitSetting.
  *   Off, what today has cost holds nothing up; each ticket's own budget still does. What waits at the
  *   limit starts by itself once it is off
+ * - GET outside: OutsideSetting. PUT outside {login}: OutsideSetting. "" for nobody; 400, saying why, for a
+ *   login that GitHub doesn't know, or whose review couldn't count; 502 while GitHub can't be asked
  * - GET planted: PlantedSetting. PUT planted {planted: "on" | "off"}: PlantedSetting. Off, one that is
  *   running is stopped at the engine's next look. POST plantedSeen {id}: PlantedSetting. The user has seen
  *   that miss; 404 for an unknown one
@@ -1981,6 +2008,9 @@ export interface RoughView {
  *   - POST conductorLooked {repo, number, ...LookedAt}: how long the user's visit to a finished ticket's
  *     page is by now; told again as it goes on, and the longest it was told counts. 400 unless `pr` is
  *     one of the ticket's
+ *   - POST conductorWithoutOutside {repo, number}: a `needs_user` ticket with an `outside` back to
+ *     `in_review`, to go on without the outside reviewer's review of that commit; POST conductorAskOutside
+ *     {repo, number}: the same to wait for it anew, once iStack has asked for it again; 409 for any other
  *   - POST conductorReviewAgain {repo, number}: a `needs_user` ticket back to `in_review`, its
  *     earlier reviews no longer counted; 409 unless its PR is open and reviews are on
  * - POST conductorResumeReviews {}: ReviewsState. Ends a pause of automatic reviews
@@ -2041,6 +2071,7 @@ export const ROUTES = {
   autoMerge: "/settings/auto-merge",
   cloud: "/settings/cloud",
   dailyLimit: "/settings/daily-limit",
+  outside: "/settings/outside-reviewer",
   planted: "/settings/planted",
   plantedSeen: "/settings/planted/seen",
   pstack: "/pstack",
@@ -2058,6 +2089,8 @@ export const ROUTES = {
   conductorRoute: "/conductor/route",
   conductorRequeue: "/conductor/requeue",
   conductorReviewAgain: "/conductor/review-again",
+  conductorWithoutOutside: "/conductor/without-outside",
+  conductorAskOutside: "/conductor/ask-outside",
   conductorResumeReviews: "/conductor/resume-reviews",
   conductorQueue: "/conductor/queue",
   conductorBoard: "/conductor/board",

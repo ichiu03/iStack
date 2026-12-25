@@ -251,8 +251,9 @@ export function pieceStore(db: DatabaseSync): PieceStore {
   const all = db.prepare(`SELECT * FROM pieces WHERE ${ticket} ORDER BY attempt, n`);
   const open = db.prepare(`SELECT * FROM pieces WHERE :repo IN ('', repo) AND state IN ${OPEN}`);
   const left = db.prepare(
-    `SELECT * FROM pieces WHERE repo = :repo AND over = 0
-      AND state NOT IN ${PENDING} AND state <> 'theirs'`,
+    `SELECT pieces.* FROM pieces JOIN tickets USING (repo, number) WHERE repo = :repo AND over = 0
+      AND pieces.state NOT IN ${PENDING}
+      AND (pieces.state <> 'theirs' OR tickets.state = 'merged' OR github <> 'open')`,
   );
   const whole = db.prepare(
     `SELECT ticket_branches.* FROM ticket_branches JOIN tickets USING (repo, number)

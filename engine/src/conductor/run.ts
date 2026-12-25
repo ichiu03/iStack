@@ -583,7 +583,8 @@ export class Runner {
     live.shut = await this.#shut(live.attempt);
     await this.#resume(live);
     // Before there is any work, whose clone could be deleted: its path may hold someone's.
-    const older = await makeRoom(this.deps.isolation, live.attempt, toolEnv(this.deps.env));
+    const its = { ...live.attempt, small: live.own?.small };
+    const older = await makeRoom(this.deps.isolation, its, toolEnv(this.deps.env));
     if (older) this.#write(live, older);
   }
 
@@ -1725,9 +1726,10 @@ function asked(store: TicketStore, attempt: Attempt): Pick<Live, "look" | "plan"
 function ownBranch(store: TicketStore, attempt: Attempt): Live["own"] {
   const branch = store.ticketBranch(attempt);
   if (!branch || attempt.fix_pr || branch.branch !== attempt.branch) return undefined;
-  const landed = piecesOn(store, branch).some(({ state }) => state === "landed");
-  const some = landed || branch.has_work;
-  return { ...branch, some, news: piecesNews(store, attempt, attempt.attempt) };
+  const pieces = piecesOn(store, branch);
+  const some = pieces.some(({ state }) => state === "landed") || branch.has_work;
+  const small = pieces.flatMap(({ pr }) => pr ?? []);
+  return { ...branch, some, small, news: piecesNews(store, attempt, attempt.attempt) };
 }
 
 /** Whether what a run handed in for its ticket's own branch is noted already. */

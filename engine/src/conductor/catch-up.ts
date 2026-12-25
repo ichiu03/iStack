@@ -35,7 +35,7 @@ import { CLASH } from "../review/result.ts";
 import { readAutoMerge } from "../settings.ts";
 import { prOf } from "./approval.ts";
 import { autopilotMerges, unaskedWords } from "./autopilot.ts";
-import { type BoardTickets, clockTime, plainNames, readBoard } from "./board.ts";
+import { type BoardTickets, plainNames, readBoard } from "./board.ts";
 import {
   byUrgency,
   COPY,
@@ -48,6 +48,7 @@ import {
   labelPick,
   MERGE,
   mainPick,
+  outsideOf,
   pickOf,
   planWaits,
   resumePick,
@@ -62,6 +63,7 @@ import {
 import type { Basis, Made, Move, Payer, Whose } from "./catch-up-rows.ts";
 import { changesChecks, checkNotes } from "./check-lines.ts";
 import { CONFLICTS, leftOpenBy, NO_CHECKS, ONLY_GITHUB, settlesItself } from "./clashes.ts";
+import { clockTime } from "./clock-time.ts";
 import { NEVER_FITS, type StartLimits, startLimits, today } from "./dispatch.ts";
 import { ghProblem } from "./gh-problem.ts";
 import {
@@ -91,6 +93,7 @@ import {
   whyNot,
   withdrawn,
 } from "./merges.ts";
+import { outsiderOf } from "./outside-review.ts";
 import { LABEL_WHY } from "./pr-waits.ts";
 import { noHome, noPaths } from "./review-words.ts";
 import { riskyWords } from "./risky.ts";
@@ -724,6 +727,8 @@ function toStart(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
 function stoppedFor({ sent_back, last_try }: BoardTicket, known: Known) {
   if (sent_back) return null;
   if (isForeign(known.reason)) return "foreign";
+  const outside = outsideOf(known.reason);
+  if (outside) return outside;
   if (last_try?.outcome === "ticket_problem") {
     if (last_try.changed) return null;
     return known.corrected ? "corrected" : "problem";
@@ -732,6 +737,11 @@ function stoppedFor({ sent_back, last_try }: BoardTicket, known: Known) {
   return isUnproven(known.reason) ? "unproven" : null;
 }
 
+/** The ones of those that are said to be so, and not only that work on it stopped. */
+const OWN = ["problem", "corrected", "unanswered", "words_only"] as const;
+const isOwn = (more: string | null): more is (typeof OWN)[number] =>
+  OWN.some((one) => one === more);
+
 /** A ticket that is with the user: it stopped, or they sent it back. */
 function withUser(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
   const kind = ticket.sent_back ? "sent_back" : "stopped";
@@ -739,7 +749,7 @@ function withUser(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
   const live = reading.live.get(ticket.number);
   const by = known(reading, ticket, run);
   const more = stoppedFor(ticket, by);
-  const what = WHAT[more === "problem" || more === "corrected" ? more : kind];
+  const what = WHAT[isOwn(more) ? more : kind];
   return {
     ...{ ...entryOf(reading, ticket), for: kind, at: cameAt(reading, ticket) },
     ...{ what, todo: todoFor(more ?? kind, ticket.github) },
@@ -1103,7 +1113,13 @@ function reviewedOn(store: TicketStore, { repo, number, state }: RoutedTicket): 
  */
 export async function look(
   store: TicketStore,
-  { repo, gh, now, settingsFile }: Pick<CatchUpDeps, "repo" | "gh" | "now" | "settingsFile">,
+  {
+    repo,
+    gh,
+    now,
+    settingsFile,
+    registryFile,
+  }: Pick<CatchUpDeps, "repo" | "gh" | "now" | "settingsFile" | "registryFile">,
   ms: number,
   all: TicketKey[] = finishedOn(store, repo),
 ) {
@@ -1117,7 +1133,8 @@ export async function look(
     late = true;
     over();
   }, ms);
-  const terms = { now, setting: (await readAutoMerge(settingsFile)) === "on" };
+  const setting = (await readAutoMerge(settingsFile)) === "on";
+  const terms = { now, setting, outside: await outsiderOf({ settingsFile, registryFile }, repo) };
   for (const { number } of all) {
     if (late) break;
     const pr = prOf(store, { repo, number }) as number;

@@ -65,6 +65,9 @@ export type Intent =
   | { do: "removeName"; name: string }
   /** Puts the starting names back. */
   | { do: "startingNames" }
+  /** Every keystroke in the field of the outside reviewer's login. */
+  | { do: "typeOutsider"; text: string }
+  | { do: "saveOutsider" }
   | { do: "syncNow" }
   /** Asks for a new report of what the user missed. */
   | { do: "makeReport" }
@@ -134,6 +137,9 @@ export type TicketAction =
   | "tryAgain"
   | "change"
   | "reviewAgain"
+  /** Has its pull request go on without the outside reviewer's review, or asks for that once more. */
+  | "withoutOutside"
+  | "askOutside"
   | "openPr"
   /** Opens the other pull request that is to be closed or merged before its own. */
   | "openFirst"
@@ -696,6 +702,8 @@ export interface SettingsView {
   /** Left out or null until they are read. */
   models?: ModelsView | null;
   names: NamesView;
+  /** Null or left out until the board has been read. */
+  outsider?: OutsiderView | null;
   leftovers: LeftoversView;
   /** "Checked GitHub 2 minutes ago". */
   synced: string;
@@ -744,6 +752,17 @@ export interface ModelsView {
     efforts: Option[];
     disabled: boolean;
   }[];
+}
+
+/** The outside reviewer, for the user to name or let go. */
+export interface OutsiderView {
+  /** What the field says: what the user has typed, else who it is now; "" for nobody. */
+  text: string;
+  /** What naming one does, or what the one named now needs. */
+  hint: string;
+  canSave: boolean;
+  /** Why the last change wasn't made. */
+  error: string | null;
 }
 
 /** The names agents are given, for the user to edit. */
@@ -1033,6 +1052,13 @@ export const IDS = {
   startingNames: "settings-names-reset",
   /** role="alert", beside the name field. */
   namesError: "settings-names-error",
+  outsider: "settings-outsider",
+  outsiderHint: "settings-outsider-hint",
+  /** A one-line <input> in a <form> whose submit saves it. */
+  outsiderInput: "settings-outsider-input",
+  saveOutsider: "settings-outsider-save",
+  /** role="alert", under that field. */
+  outsiderError: "settings-outsider-error",
   sync: "settings-sync",
   findLeftovers: "leftovers-find",
   cleanLeftovers: "leftovers-clean",

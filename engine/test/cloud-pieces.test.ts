@@ -71,6 +71,9 @@ describe("in the cloud", { timeout: 60_000 }, () => {
         execFileSync("git", ["-C", world.w.origin, ...args])
           .toString()
           .trim();
+      // As GitHub keeps what was in the small pull request that landed.
+      world.read((s) => s.changePiece({ ...KEY, attempt: 1, n: 1 }, { pr: 201 }));
+      github("update-ref", "refs/pull/201/head", landed);
       const who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
       const theirs = github(
         ...who,
@@ -89,6 +92,8 @@ describe("in the cloud", { timeout: 60_000 }, () => {
       );
       await world.recover();
       expect(world.attempts()[1]).toMatchObject({ outcome: "waiting" });
+      const log = await world.log(2);
+      expect(log).not.toContain("an older copy was at its path");
       const own = world.read((s) => s.ticketBranch(KEY));
       expect(own).toMatchObject({ landed, attempt: 2, title: "The whole" });
       const mirror = `${world.file("mirrors")}/${FAKE_REPO}.git`;

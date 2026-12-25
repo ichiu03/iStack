@@ -33,6 +33,7 @@ import { leftoversPart } from "./core-leftovers.ts";
 import { lookingPart } from "./core-looking.ts";
 import { plainLog } from "./core-names.ts";
 import { listed, ordered, selectedTicket, takeOrder } from "./core-order.ts";
+import { outsiderPart } from "./core-outsider.ts";
 import { planPart, planUndone } from "./core-plan.ts";
 import { missCards, missOf } from "./core-planted.ts";
 import { problemsPart } from "./core-problems.ts";
@@ -510,6 +511,8 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     stop: (ticket) => write(ticket, "stop", () => bridge.stop(ticket)),
     tryAgain,
     reviewAgain: (ticket) => write(ticket, "review", () => bridge.reviewAgain(ticket)),
+    withoutOutside: (ticket) => write(ticket, "go on with", () => bridge.withoutOutside(ticket)),
+    askOutside: (ticket) => write(ticket, "ask for a review of", () => bridge.askOutside(ticket)),
     tryIt(ticket) {
       const { pr } = ticket;
       const head = proofOf(state, ticket)?.page?.pr.head; // the version on show, and no other
@@ -644,7 +647,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   async function save<T>(
     run: () => Promise<T>,
     keep: (saved: T) => void,
-    error: "settingsError" | "namesError" = "settingsError",
+    error: "settingsError" | "namesError" | "outsiderError" = "settingsError",
   ): Promise<void> {
     if (state.saving) return;
     state.saving = true;
@@ -736,6 +739,10 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   const names = namesPart({
     ...{ state, changed: draw, focus: focus.to },
     save: (list, keep) => save(() => bridge.setNames(list), keep, "namesError"),
+  });
+  const outsider = outsiderPart({
+    ...{ state, changed: draw, focus: focus.to },
+    save: (login, keep) => save(() => bridge.setOutside(login), keep, "outsiderError"),
   });
 
   const leftovers = leftoversPart({ state, bridge, changed: () => draw() });
@@ -919,6 +926,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     copy: ({ attempt, choice }) => copy(attempt, choice),
     roleModel: ({ role, model }) => setRole(role, { model }),
     roleEffort: ({ role, effort }) => setRole(role, { effort }),
+    ...outsider,
     ...autopilot.handlers,
     ...calls.handlers,
     ...problems.handlers,

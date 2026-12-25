@@ -6,7 +6,7 @@
 // docs/architecture.md, "Reviewer".
 import type { DatabaseSync } from "node:sqlite";
 import type { CiFinished, TicketKey } from "../api.ts";
-import { CLASH, type ReviewResult, type Verdict } from "../review/result.ts";
+import { CLASH, OUTSIDE, type ReviewResult, type Verdict } from "../review/result.ts";
 import { SINCE_PICK } from "./taste-rows.ts";
 
 /**
@@ -150,8 +150,11 @@ export const EARLIER = `coalesce((SELECT sum(earlier.usd) FROM earlier_reviews A
     WHERE earlier.repo = reviews.repo AND earlier.number = reviews.number
     AND earlier.head = reviews.head), 0)`;
 
-/** Whether a fresh agent failed a `reviews` row's commit: neither CI's failure nor a clash is any agent's word. */
-const BY_AGENT = `verdict = 'fix' AND adapter NOT IN ('ci', '${CLASH}')`;
+/**
+ * Whether a fresh agent failed a `reviews` row's commit: neither CI's failure, a clash nor what the outside
+ * reviewer asked for is any agent's word.
+ */
+const BY_AGENT = `verdict = 'fix' AND adapter NOT IN ('ci', '${CLASH}', '${OUTSIDE}')`;
 
 /** Whether what a `reviews` row asked for was proof alone, handed in since with no new commit. */
 const HANDED_IN = `EXISTS (SELECT 1 FROM earlier_rounds AS had WHERE had.repo = reviews.repo
@@ -282,7 +285,7 @@ export interface ReviewStore {
   /**
    * The runs whose PR was sent back for what others merged, not for their work: it clashes with that
    * (CLASH), or it passed its review and what it clashes with came in as iStack brought its branch up to
-   * date since. One entry for each such verdict, since it was last requeued or sent back.
+   * date since. Never what the outside reviewer asked for. One entry for each such verdict, since it was last requeued or sent back.
    */
   clashes(repo: string, number: number): number[];
   /**
@@ -447,7 +450,8 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
   const stale = db.prepare(
     `UPDATE reviews SET stale = :stale WHERE ${ticket} AND head <> :head AND stale <> 1`,
   );
-  const clashed = `(adapter IS '${CLASH}' OR EXISTS (SELECT 1 FROM reviews AS before WHERE before.repo = reviews.repo
+  // What the outside reviewer asks for comes after a pass each time, and is about the work itself.
+  const clashed = `(adapter IS '${CLASH}' OR json_extract(result, '$.adapter') IS NOT '${OUTSIDE}' AND EXISTS (SELECT 1 FROM reviews AS before WHERE before.repo = reviews.repo
     AND before.number = reviews.number AND before.attempt = reviews.attempt AND before.counted = 1
     AND before.verdict = 'ship' AND before.started_at < reviews.started_at))`;
   const asked = `FROM ${SENT_BACK} WHERE ${ticket} AND counted = 1

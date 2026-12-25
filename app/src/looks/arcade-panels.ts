@@ -23,7 +23,7 @@ import { autopilotSettings } from "./autopilot-parts.ts";
 import { leftovers } from "./clean-up-parts.ts";
 import { decisionBody } from "./decision-parts.ts";
 import { modelRows } from "./model-rows.ts";
-import { nameForm } from "./name-form.ts";
+import { nameForm, outsider } from "./name-form.ts";
 import { approvalsLine, makeReport, openReport, reportBody } from "./report-parts.ts";
 import { askedParts } from "./wanted-part.ts";
 
@@ -230,6 +230,10 @@ function settings(view: SettingsView, act: Act): VNode {
           view.syncing ? "Checking GitHub…" : "Check GitHub now",
         ),
       ),
+      outsider(view.outsider, act, {
+        ...{ section: "arc-crew", hint: "arc-hint", error: "arc-error" },
+        ...{ input: "arc-field", button: "arc-button arc-small" },
+      }),
       leftovers(view.leftovers, act, { button: "arc-button arc-small", error: "arc-error" }),
       crew(view.names, act), // last: it grows with the list
     ),

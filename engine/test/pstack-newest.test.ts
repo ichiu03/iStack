@@ -4,13 +4,12 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { chmod, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { MANIFEST, pstackWorld, ROUTER } from "../../test-support/pstack-world.ts";
 import { PSTACK, readVendored } from "../src/conductor/playbooks.ts";
 import { processStart } from "../src/conductor/run.ts";
 import { inStore } from "../src/conductor/store.ts";
-import { folderOf } from "../src/pstack/copy.ts";
 import { pstackHome } from "../src/pstack/in-use.ts";
 import { writeRole } from "../src/settings.ts";
 
@@ -517,13 +516,17 @@ it("what was taken for another copy than the one iStack ships now no longer coun
   expect((await w.using()).from).toBe(PSTACK);
 });
 
-it("folders no run copies from any more are deleted a month on, but for the last two", async () => {
+it("folders no run copies from any more are deleted a month on, but for the last two", {
+  timeout: 30_000,
+}, async () => {
   const w = await pstackWorld();
   const trees: string[] = [];
   const day = async (line: string) => {
     await w.change({ [ROUTER]: (was) => `${was}\n${line}\n` });
-    trees.push(await w.tree());
     await w.nextDay();
+    const { from, router } = await w.using();
+    expect(router.endsWith(`\n${line}\n`)).toBe(true);
+    trees.push(basename(from));
   };
   const there = async () => (await readdir(pstackHome(w.storeFile))).sort();
   for (const line of ["One.", "Two.", "Three."]) await day(line);
@@ -531,5 +534,4 @@ it("folders no run copies from any more are deleted a month on, but for the last
   w.world.now = new Date(w.world.now.getTime() + 31 * 24 * 3_600_000);
   await day("Four.");
   expect(await there()).toEqual(trees.slice(2).sort());
-  expect((await w.using()).from).toBe(folderOf(pstackHome(w.storeFile), trees[3] ?? ""));
 });

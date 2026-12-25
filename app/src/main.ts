@@ -97,6 +97,7 @@ handle("look:get", async () => engine.getLook(await url()));
 handle("look:set", async (look: Look) => engine.putLook(await url(), look));
 handle("names:get", async () => engine.getNames(await url()));
 handle("names:set", async (names: string[]) => engine.putNames(await url(), names));
+handle("outside:set", async (login: string) => engine.putOutside(await url(), login));
 
 /** Whether the engine merges by itself, as it last said: quitting can't wait to ask. */
 let autoMerge: Voice = "off";
