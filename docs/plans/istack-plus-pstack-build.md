@@ -891,3 +891,14 @@ change 4.2; those stay as built until their replacement is in.
 - 2026-12-25, 09:38: 10.2 (the daily limit is the only limit) is in with #185 (9a40de69): 70 of 75. `check` passed at 5d3c689a; its macos-15 job never got a machine and "New tests" was still running.
   GitHub couldn't make the merge itself (two merge bases), so this log was joined once more; nothing but this file differs from what was tested. Its join with #191 is made on this Mac (6f2a0c5f, 124
   related tests pass): a check has no budget of its own any more, so an install in one has its ten minutes. It is pushed once the fresh check of #191 has answered. Left: 10.4, 10.9, 10.13.
+- 2026-12-25, 09:58: the fresh check of #191 (new packages in a part) said "fix first", with two faults, both shown on this Mac. An install could lock its copy of the code (a flag, an access list,
+  no rights), and then the real code was deleted and the run went on over the copy. And a program it left behind could hold its output open, so that the install never ended. Both are fixed in d43cc151, with ten new
+  test cases, all seen failing first; a locked `node_modules` had the same cause. The sandbox itself held. No second check: the fixes are small, and proven behind this Mac's real lock. The same push joins the
+  daily limit (#185). `delete.ts` stays as it was, as its tests pin what it does. Started: 10.4 step 3 (small pull requests that land while a Mac run works), in the daily limit's session.
+- 2026-12-25, 10:37: #191 is in (51fdffc4): 10.4 step 5, a part that brings a package. `check` passed at d43cc151. "New tests" is red for the one test it skips there (a real package from the registry, which ran in both
+  `container` jobs, green); three Mac jobs never got a machine and `mac-lock` is asked for again. 10.4 stays open for steps 3 and 4, so still 70 of 75. Step 3 (small pull requests that land while a Mac run works) is
+  pushed at 98f9c059, its session on its last test run. 10.9 part 3 (both repos at once) is pushed at 53cd2aea, read by me, with its one fresh check running.
+- 2026-12-25, 10:40: the fresh check of 10.9 part 3 (both repos at once, 53cd2aea) says fix first: the second repo's review minutes land on iStack's own ledger row, for good. Also: Alfred's scripts never name the
+  repo on a call about the second one, a repo GitHub refuses mid-run loses tries, a planted check runs beside the other repo's real one, and "merge by itself" off misses a repo with no set yet; five small ones. All
+  ten went to its session, each with a test. Kept apart, one daily limit, off and on, and privacy held. Decided: a planted check waits for every repo's work, as this Mac has 8 GB. 10.4 step 4 (the same from a
+  running cloud job) started, with a trial of the upload on GitHub before any engine code.

@@ -9,7 +9,8 @@
 // sockets in the temp folder in it, and with too long a path every command is refused.
 //   plan/     the first step's working folder: the ticket, and nothing of the change
 //   work/     the second's: `before/` and `after/`, the two versions, with their packages, which
-//             nothing that runs there can write (check-packages.ts)
+//             nothing that runs there can write (check-packages.ts). The first reads `before/` alone: `after/`
+//             is there by then when it brings packages of its own, and is denied to it
 //   run.given/ what it is handed, which its shell can't write: the change's data, its own checks and
 //             what runs each of them alone (check-alone.ts); in it `prove/`, what opens a web app
 //   run.out/  its scratch folder; in it `own/`, for the programs it writes as it goes, which only its
@@ -23,7 +24,7 @@ import { cp, mkdir, readdir, readFile, realpath, rename, writeFile } from "node:
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { browserHere, getBrowser } from "../conductor/browser.ts";
-import { preinstall, preinstallEnv, sweep, toItsEnd } from "../conductor/claude-adapter.ts";
+import { sweep, toItsEnd } from "../conductor/claude-adapter.ts";
 import {
   claudeArgs,
   claudeTemp,
@@ -39,10 +40,18 @@ import {
 } from "../conductor/claude-worker.ts";
 import { nameOf, type Place, removeAll, withHalves } from "../conductor/delete.ts";
 import { evidenceDir } from "../conductor/evidence.ts";
-import { CLAUDE_TEMP, makeTemp, packageJson, readUntrusted } from "../conductor/isolation.ts";
+import {
+  CLAUDE_TEMP,
+  makeTemp,
+  PACKAGE_FILE,
+  packageJson,
+  readUntrusted,
+} from "../conductor/isolation.ts";
+import { INSTALL_MS, lockfileRefusal, preinstall, preinstallEnv } from "../conductor/preinstall.ts";
 import { answersDir, asksDir, Desk, dropDesk } from "../conductor/proof-desk.ts";
 import { opensApp, placeTool, readGuide, toolProgram } from "../conductor/prove-tool.ts";
 import { ownerRuns, processStart } from "../conductor/run.ts";
+import { installApart } from "../try/packages.ts";
 import { ALONE, ALONE_CODE } from "./check-alone.ts";
 import { CHECK_SCHEMA, type CheckPlan, PLAN_SCHEMA } from "./check-answer.ts";
 import { type LockedPackages, lockPackages } from "./check-packages.ts";
@@ -84,7 +93,7 @@ export interface CheckPlace {
   readonly before: string;
   readonly given: string;
   readonly scratch: string;
-  /** Why nothing can be run here, or null: the packages the old version lists couldn't be installed. */
+  /** Why nothing can be run here, or null: the packages a version lists couldn't be installed. */
   readonly stuck: string | null;
   /** The first step: the ticket and the old version, and nothing of the change. */
   plan(step: Step): Promise<AdapterAnswer>;
@@ -171,7 +180,7 @@ export async function dropLeft(checksDir: string): Promise<void> {
  * The first step's settings: it reads its working folders and nothing else of the machine, so not
  * the change either, wherever that is.
  */
-const planSettings = (engineFiles: string[]) =>
+const planSettings = (engineFiles: string[], unseen: string[]) =>
   JSON.stringify({
     permissions: {
       deny: [
@@ -179,6 +188,7 @@ const planSettings = (engineFiles: string[]) =>
         "Skill",
         ...HOME_SECRETS.flatMap((name) => [`Read(~/${name})`, `Read(~/${name}/**)`]),
         ...engineFiles.map((file) => `Read(/${file})`),
+        ...unseen.map((dir) => `Read(/${dir}/**)`),
       ],
       blockReadsOutsideWorkingDirectories: true,
       disableBypassPermissionsMode: "disable",
@@ -292,6 +302,17 @@ async function changedFiles(given: string, now: string): Promise<string[]> {
 const NOT_FOUND =
   /Cannot find (?:package|module) '((?:@[\w.-]+\/)?\w[\w.-]*)|(?:^|[\s:])([\w.-]+): (?:command )?not found/g;
 
+/** What Electron says without its own download, which the engine can't always bring (installApart). */
+const NO_ELECTRON = "Electron failed to install correctly";
+
+/** The package a run's output says it can't find, of those asked for, and that isn't in `modules`. */
+function lackedIn(output: string, modules: string, asked: Set<string>): string | undefined {
+  const noElectron = output.includes(NO_ELECTRON);
+  if (noElectron && !existsSync(join(modules, "electron", "dist"))) return "electron";
+  const named = [...output.matchAll(NOT_FOUND)].map(([, name, program]) => name ?? program ?? "");
+  return named.find((name) => asked.has(name) && !existsSync(join(modules, name)));
+}
+
 /** The packages a version asks for itself, by name: its package.json as it was given. */
 async function listed(dir: string): Promise<Set<string>> {
   const json = await readFile(join(dir, "package.json"), "utf8").catch(() => "{}");
@@ -301,6 +322,30 @@ async function listed(dir: string): Promise<Set<string>> {
   const groups = ["dependencies", "devDependencies", "optionalDependencies"];
   return new Set(groups.flatMap((group) => Object.keys(own?.[group] ?? {})));
 }
+
+const LOCKFILE = "pnpm-lock.yaml";
+
+/** What decides which packages a version gets, by path: every file pnpm reads, but for what package.json says. */
+async function packageFiles(dir: string): Promise<Map<string, string>> {
+  const files = (await readdir(dir, { recursive: true, withFileTypes: true })).filter(
+    ({ name }) => PACKAGE_FILE.test(name) && name !== "package.json",
+  );
+  const texts = files.map(async (one) => {
+    const path = join(one.parentPath, one.name).slice(dir.length + 1);
+    return [path, one.isFile() ? await readFile(join(dir, path), "latin1") : "no file"] as const;
+  });
+  return new Map((await Promise.all(texts)).sort(([one], [other]) => (one < other ? -1 : 1)));
+}
+
+/** Whether the new version's packages are others than the old one's, and it says which. */
+async function bringsOthers(before: string, after: string): Promise<boolean> {
+  const [was, is] = await Promise.all([before, after].map(packageFiles));
+  return is?.has(LOCKFILE) === true && JSON.stringify([...(was ?? [])]) !== JSON.stringify([...is]);
+}
+
+/** Whether the engine installs from this version's lockfile at all (lockfileRefusal). */
+const isRefused = async (dir: string) =>
+  lockfileRefusal(await readFile(join(dir, LOCKFILE), "utf8").catch(() => "")) !== null;
 
 /** The scripts a version has for `pnpm`; none when its package.json isn't one that says. */
 async function scriptsOf(dir: string): Promise<string[]> {
@@ -351,8 +396,12 @@ class Room implements CheckPlace {
   /** The versions with no packages at all. */
   #bare: Version[] = [];
   stuck: string | null = null;
-  /** Why neither version has its packages, or null when the old one does. */
+  /** Why the old version has none of its packages, or null when it does. */
   #noPackages: string | null = null;
+  /** What to say of Electron where the packages came in by a sandbox. */
+  #electronNote = "";
+  /** Whether the new version is there already, with packages of its own. */
+  #hasOwn = false;
 
   constructor(
     options: PlaceOptions,
@@ -431,6 +480,7 @@ class Room implements CheckPlace {
     await makeTemp({ log: this.#log, session: this.#session }, this.before, "");
     // Before a step is paid for.
     this.#noPackages = await this.#install();
+    if (this.stuck === null) await this.#installNew();
   }
 
   async plan({ system, brief, spent }: Step): Promise<AdapterAnswer> {
@@ -438,7 +488,10 @@ class Room implements CheckPlace {
     return this.#stoppable((run) =>
       askClaude({
         ...{ clone: this.before, model, effort, spent, system, engineFiles, command, ...run },
-        ...{ schema: PLAN_SCHEMA, settings: planSettings(engineFiles) },
+        ...{
+          schema: PLAN_SCHEMA,
+          settings: planSettings(engineFiles, this.#hasOwn ? [this.#after] : []),
+        },
         ...{ cwd: join(this.#dir, "plan"), env: this.#env, stdin: brief },
       }),
     );
@@ -448,7 +501,7 @@ class Room implements CheckPlace {
     this.#checks = planned;
     const { clone, ownTool = false } = this.#input.pr;
     if (!clone) throw new Error("the fresh agent needs a copy of the PR");
-    await cp(clone, this.#after, WITH_LINKS);
+    if (!this.#hasOwn) await cp(clone, this.#after, WITH_LINKS);
     const checks = join(this.given, "checks");
     await mkdir(checks, { recursive: true, mode: 0o700 });
     // Not the builder's own account of the work: this agent judges only what it can run.
@@ -458,25 +511,27 @@ class Room implements CheckPlace {
     await placeTool(this.given);
     const opens = [this.before, this.#after].some((dir) => opensApp(dir, ownTool));
     if (process.platform === "darwin" && opens) await this.#openDesk();
-    const said = this.#noPackages ?? (await this.#share());
+    const said = this.#hasOwn ? this.#eachItsOwn() : (this.#noPackages ?? (await this.#share()));
     // Before that puts an empty folder where a version has none.
     const versions: Version[] = ["before", "after"];
     this.#bare = versions.filter((one) => !existsSync(join(this.#work, one, "node_modules")));
     const { before = "" } = this.#input.pr;
     this.#packages = await lockPackages(this.#work, { before, after: clone });
-    return said;
+    return `${said}${this.#electronNote}`;
   }
 
   /**
    * Installs the old version's packages, as a worker's run gets them; null, or why there are none. A
-   * failure is this ticket's alone: what needs them is unproven, and the user hears why.
+   * failure is this ticket's alone: what needs them is unproven, and the user hears why. Where the pull
+   * request's base isn't the default branch and has others, as after a small one that brought a package, they are as
+   * little trusted as the change's.
    */
   async #install(): Promise<string | null> {
-    const { unsafePackages } = this.#input.pr;
-    if (unsafePackages !== null) {
-      return `Neither version has its packages: the PR's base isn't trusted to install from (${unsafePackages ?? "unknown"}).`;
+    const { signal, pr } = this.#input;
+    if (pr.unsafePackages !== null && existsSync(join(this.before, LOCKFILE))) {
+      this.stuck = await this.#apart(this.before, "the version before this change");
+      return this.stuck;
     }
-    const { signal } = this.#input;
     const modules = join(this.before, "node_modules");
     try {
       const said = await preinstall({ dir: this.before, tmp: this.#tmp }, this.#env, signal);
@@ -493,6 +548,42 @@ class Room implements CheckPlace {
       if ((await listed(this.before)).size) this.stuck = why;
       return why;
     }
+  }
+
+  /**
+   * Installs the new version's own packages, when it brings others: in a sandbox (try/packages.ts), as nobody has
+   * looked at them. Without them its tests can't run, so nothing here could say yes to it. In a repo whose own
+   * lockfile isn't installed from, neither version has any; and one that holds its packages keeps those.
+   */
+  async #installNew(): Promise<void> {
+    const { clone, before = "" } = this.#input.pr;
+    if (!clone || existsSync(join(clone, "node_modules"))) return;
+    if (!(await bringsOthers(before, clone))) return;
+    if (this.#noPackages !== null && (await isRefused(before)) && (await isRefused(clone))) return;
+    await cp(clone, this.#after, WITH_LINKS);
+    this.stuck = await this.#apart(this.#after, "this change");
+    this.#hasOwn = this.stuck === null;
+  }
+
+  /** Installs a version's packages in a sandbox; null, or why there are none, for the user. */
+  async #apart(dir: string, whose: string): Promise<string | null> {
+    const { signal, budget } = this.#input;
+    // So that what is said is why, and not that the review took too long, where it has a limit.
+    const ms = Math.min(INSTALL_MS, (budget?.minutes ?? Infinity) * 20_000);
+    try {
+      this.#electronNote = await installApart({ dir, tmp: this.#tmp }, this.#env, signal, { ms });
+      return null;
+    } catch (error) {
+      signal.throwIfAborted();
+      const [why = ""] = (error as Error).message.trim().split("\n");
+      return `The packages of ${whose} couldn't be installed, so none of its tests could be run: ${quotable(why)}`;
+    }
+  }
+
+  #eachItsOwn(): string {
+    return this.#noPackages === null
+      ? "Both versions have their packages installed, each its own: the change brings others."
+      : `Only the new version has packages installed, its own. The old one has none: ${this.#noPackages}`;
   }
 
   /** Electron's own download, the one install script allowed; it checks what it downloads. */
@@ -513,7 +604,7 @@ class Room implements CheckPlace {
     const [before, after] = await Promise.all([lock(this.before), lock(this.#after)]);
     const modules = join(this.#after, "node_modules");
     if (before === null || before !== after || existsSync(modules)) {
-      return "Only the old version has its packages: the change brings others, which can't be installed here.";
+      return "Only the old version has its packages: the new one's lockfile is another or missing.";
     }
     const how = { ...WITH_LINKS, mode: constants.COPYFILE_FICLONE };
     await cp(join(this.before, "node_modules"), modules, how);
@@ -598,10 +689,8 @@ class Room implements CheckPlace {
     const version: Version = /\bafter\b/.test(command) ? "after" : "before";
     const asked = await listed(this.#asGiven(version));
     const modules = join(this.#work, version, "node_modules");
-    for (const [, named, program] of output.matchAll(NOT_FOUND)) {
-      const lacks = named ?? program ?? "";
-      if (asked.has(lacks) && !existsSync(join(modules, lacks))) return { lacks };
-    }
+    const lacks = lackedIn(output, modules, asked);
+    if (lacks) return { lacks };
     return asked.size && this.#bare.includes(version) ? { lacks: ALL_PACKAGES } : {};
   }
 

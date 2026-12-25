@@ -1200,6 +1200,8 @@ export interface BoardTicket extends RoutedTicket {
    * iStack agreed, with the agent's reason in quotation marks; else left out.
    */
   without_pstack?: string;
+  /** That a small part of it got no answer by itself, such as one whose packages couldn't be installed, and why; else left out. */
+  unchecked_part?: string;
   /** The user sent it back, and it waits for what to change, or to be put back; else left out. */
   sent_back?: true;
   /** The rough versions it names, the user's to open; left out for none. */
