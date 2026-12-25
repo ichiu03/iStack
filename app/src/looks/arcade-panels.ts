@@ -20,6 +20,7 @@ import {
 import { changing, checklist, field, filedNews, withTickets } from "./alfred-parts.ts";
 import { alfredFace, box, icon } from "./arcade-art.ts";
 import { autopilotSettings } from "./autopilot-parts.ts";
+import { leftovers } from "./clean-up-parts.ts";
 import { decisionBody } from "./decision-parts.ts";
 import { modelRows } from "./model-rows.ts";
 import { nameForm } from "./name-form.ts";
@@ -229,6 +230,7 @@ function settings(view: SettingsView, act: Act): VNode {
           view.syncing ? "Checking GitHub…" : "Check GitHub now",
         ),
       ),
+      leftovers(view.leftovers, act, { button: "arc-button arc-small", error: "arc-error" }),
       crew(view.names, act), // last: it grows with the list
     ),
   );

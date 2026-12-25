@@ -43,18 +43,18 @@ All five are done; `docs/architecture.md`, "More than one repo", says how.
 ### C. This repo
 | Where | What must change |
 |---|---|
-| **Risk rules:** `src/conductor/risk.ts:13, 162-183`, called at `merges.ts:195` and `pr-waits.ts:147` | Always iStack's own file. For another repo, read `.istack/risk.yaml` from its default branch with gh. Unreadable already counts as high risk. |
-| **Test guard:** `ci/test-guard.ts:71-85`, shared by `src/conductor/okayed-tests.ts:5` | Protects only `*.test.ts`. Add `.test.tsx` and `.spec.ts(x)`. Keep one list: iStack's own paths match nothing elsewhere. |
-| **Guard's fetch:** `ci/test-guard.ts:342`, `.github/workflows/test-guard.yml:50-61` | Fetches the PR with no login, and its own comment says a private repo needs the token. In the new repo's copy, let checkout keep its token. The job runs none of the PR's code. |
-| **CI's shape:** `src/review/gather.ts:11`, `done-check.ts:38-41`, `facts.ts:129-144`, `ci/proof-comment.ts:11, 16` | Needs `ci.yml`, steps `pnpm test` and `pnpm e2e`, the artifact `e2e-results`, the `test-guard` status and CI's proof comment. Add `.tsx` to the runners; the new repo follows the rest. |
-| **Broken main:** `ci/broke-main.ts:~107-116`, `src/conductor/undo.ts:262-273` | With no required checks it answers "unknown" and in the end tells the user to look. Merging isn't held, but a broken merge isn't noticed or undone. |
+| **Risk rules:** `src/conductor/risk.ts` (`rulesOf`), used in `merges.ts`, `pr-waits.ts` and `group.ts` | Built. iStack's own repo, the one its registry names (`isOwnRepo`), goes by the engine's file; any other by `.istack/risk.yaml` on its default branch, read with gh at each look. Missing or unreadable counts as high. |
+| **Test guard:** `ci/test-guard.ts`, `ci/check-files.ts`, shared by `src/conductor/okayed-tests.ts` | Built. One list, which holds `.test` and `.spec` files in TypeScript and JavaScript, `.tsx` too, and `__snapshots__/` folders. iStack's paths match nothing elsewhere, but its rule for "code no check reads" did: every new file in `src/` needed the label. In another repo that rule now holds only what every such tool passes over. **Not held:** test settings kept in `vite.config.ts`, and helpers in a `tests/` folder; keep settings in `vitest.config.ts` and helpers in `test/` or `test-support/`. |
+| **Guard's fetch:** `ci/github.ts` (`gitIn`), `ci/run-test-guard.ts` | Built. The script gives the job's token to that one fetch itself, so checkout needn't keep it; if it does, the script's own replaces it. The job runs none of the PR's code. |
+| **CI's shape:** `src/review/gather.ts`, `done-check.ts`, `facts.ts`, `markdown.ts`, `dodges.ts`, `ci/new-tests/`, `ci/proof-comment.ts` | Built: each reads `.tsx` tests, and a file it can't read is said to be the user's to judge. A `.spec` file counts as proof only in an `e2e/` folder. The new repo follows the rest: `ci.yml`, steps `pnpm test` and `pnpm e2e`, the artifact `e2e-results`, the `test-guard` status and CI's proof comment. |
+| **Broken main:** `ci/broke-main.ts` (`checksOn`), `src/conductor/undo.ts` | Built. With no required checks, or no rules on the plan, `check` is judged by itself, so a merge of iStack's that broke it is noticed and its undo made. **Still open:** only iStack's own merges are watched, and `src/conductor/switched-off.ts` lets nothing merge by itself in a repo that doesn't require `check` and `test-guard`, or has no `new-tests.yml`. So on Free every merge is by hand, and a broken one is not noticed until that switch, or the watch, goes by the plan too. |
 | **pnpm only:** `src/conductor/claude-adapter.ts:~359`; `isolation.ts` `refreshMirror` | No root lockfile means no install, and an empty repo is refused. The new repo needs both a lockfile and a first commit. |
 | **Cloud job:** `src/conductor/cloud-job.ts:604-605` | Clones with no login. Clone with the job's token, kept from the agent. |
 | **Cloud workflow:** `src/conductor/cloud-run.ts:42, 126-166`, `.github/workflows/cloud-run.yml:80-87, 113-149` | Expects the workflow, engine code and `cloud-machine` action in the ticket's repo. iStack's own real job is still commented out. |
 | **Proving skill:** `src/work-skills.ts:14`, `skill-edit.ts:116-259`, `src/review/check-words.ts:73-89` | Fixed name `verify-istack`. A repo without it just gets no such step. A name per repo goes with 10.8. |
 | **Worker's scripts:** `src/conductor/claude-worker.ts:213-225` | Bans `start` and `e2e`, which a web app needs. With 10.8. |
 | **Try it:** `src/try/app.ts:36-37, ~200-222`, `test-support/practice.ts` | Opens only iStack's Electron app; `--page-only` works for any repo. With 10.8. |
-| **Planted checks:** `src/review/plant.ts:44, 144` | Need `*.test.ts` and Vitest, else they say so and plant nothing. Add `.tsx`. |
+| **Planted checks:** `src/review/plant.ts` | Built: `.test.tsx` counts. Without such a test, or Vitest, they say so and plant nothing. |
 | **Alfred's filing:** `src/alfred/filing.ts` | Already right: it sets `GH_REPO` to the request's repo. |
 | **Alfred by voice or terminal:** `.claude/skills/alfred/file-drafts.sh:74, 130, 157` | Goes by the folder it runs in, so the call must run in a copy of the new repo with the skill available. |
 | **"Issues are public":** `src/alfred/prompt.ts`, `src/problems/request.ts:10`, `src/problems/prompt.ts:22`, `src/rough/on-ticket.ts:71` | Leave. Wrong for a private repo, but on the careful side. |
@@ -65,8 +65,13 @@ All five are done; `docs/architecture.md`, "More than one repo", says how.
 - pnpm lockfile, pinned `packageManager`, `.node-version`, Vitest.
 - `AGENTS.md`, `.istack/risk.yaml`, the PR and ticket templates.
 - `ci.yml` with a job `check`; `test-guard-trigger.yml`, `test-guard.yml`, `proof.yml`.
-- The guard and proof scripts: check out public iStack at a pinned commit, so there is one copy. Unchecked that a private repo's default token can do this; if not, copy `ci/`.
-- `new-tests.yml` can wait; the done check doesn't read it.
+- The guard and proof scripts: check out public iStack at a pinned commit, so there is one copy. Unchecked that a private repo's default token can do this; if not, copy `ci/` and `.istack/agents.yaml` beside it, by which the guard knows that it judges another repo.
+- `test-guard.yml` there must:
+  - run on `workflow_run`, from the default branch, with `contents: read`, `actions: read`, `pull-requests: write` and `statuses: write`. In a private repo the fetch needs `contents: read`.
+  - check out the repo's own default branch at the top of the workspace with `fetch-depth: 0`, and iStack in a folder of its own, such as `istack/`. `persist-credentials: false` is right for both.
+  - run `node istack/ci/run-test-guard.ts` from the top, where git finds the repo, with `GITHUB_TOKEN` and `RUN_ID` in its environment.
+  - never check out, install or run anything of the pull request.
+- `new-tests.yml`: the done check doesn't read it, but nothing merges by itself without it (`switched-off.ts`).
 
 **Labels:** `type:*`, `risk:*`, `complexity:*`, `size:S`, `size:M`, `status:triage`, `status:needs-user`, `tests-approved`.
 
@@ -84,7 +89,7 @@ All five are done; `docs/architecture.md`, "More than one repo", says how.
 - **Unchecked:** which plan the account has (GitHub wouldn't tell this login), Pro's price, and what the rules API answers on a private Free repo.
 - **Ruled out:** the Claude login as a plain repo secret (the plan forbids it), and running private jobs in the public repo (breaks criterion b).
 
-**On Free**, pieces 1 to 4 still work on the Mac, and the engine's own done check still demands green CI and the guard. But nothing stops a hand merge with red checks, and a broken main goes unnoticed unless `broke-main.ts` falls back to judging `check`.
+**On Free**, pieces 1 to 4 still work on the Mac, and the engine's own done check still demands green CI and the guard. But nothing stops a hand merge with red checks, and nothing merges by itself, so no merge is watched either (section 1C, "Broken main").
 
 ## 3. Keeping private things private
 - **Already apart:** GitHub calls, pushes, PRs, issues, mirrors, clones, logs, conversations and the mistakes log all go by the run's own repo. A private repo's Actions logs and artifacts stay in that repo.
@@ -108,7 +113,7 @@ All wait for 10.4 and the open PRs that touch the same files (#143, #146, #150, 
 - Pass: a PR to the public repo that names the private one is refused, with the reason shown.
 
 **3. Both at once.** Loops per repo, traps 1 to 4, routes that name the repo, `--repo`. Built, on pretend repos (`engine/test/both-repos-*.test.ts`);
-each repo's own risk rules come with piece 1 (#182). For piece 4: `GET /repos` gives the switch its list and what waits in each, and every
+each goes by its own risk rules (piece 1). For piece 4: `GET /repos` gives the switch its list and what waits in each, and every
 route takes the repo. Autopilot by voice (`autopilot.sh`) is still iStack's own only.
 - Pass: tickets with the **same number** in two repos run at once, each by its own rules, and end with their own PR, review, ledger row and merge.
 - Pass: a running review in one repo survives every look by the other, and a restart.

@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { rulesPath } from "./alfred/rules.ts";
 import { buildId, enginePort, settingsPath } from "./api.ts";
+import { Cleanups } from "./conductor/cleanup.ts";
 import { Runner } from "./conductor/run.ts";
 import { storePath } from "./conductor/store.ts";
 import { runGh } from "./gh.ts";
@@ -142,6 +143,9 @@ try {
     ? new Newest({ runner: runs.runner, url: pstackUrl, engineFiles })
     : undefined;
   pstack?.start();
+  // Likewise: clears this Mac of what was made for tickets that are over, whichever repo they are of.
+  const cleanups = new Cleanups({ runner: runs.runner });
+  cleanups.start();
   if (left.length) {
     // The engine is up by now: a failure here is reported, never a reason to exit.
     await runs.runner
@@ -172,6 +176,7 @@ try {
       const ended = Promise.all([
         work.stop(),
         others.stop(),
+        cleanups.stop(),
         runs.runner.shutdown(20_000),
         pstack?.stop(),
       ]);

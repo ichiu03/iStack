@@ -68,7 +68,7 @@ function takenOut(copies: Copies, changes: Change[]): Set<string> {
   const calls = (at: "base" | "head", files: (string | null)[]) =>
     files
       .filter((file) => file !== null && canRun(file))
-      .flatMap((file) => testCalls(copies.read(at, file as string)));
+      .flatMap((file) => testCalls(copies.read(at, file as string), file as string));
   const old = calls(
     "base",
     changes.map((change) => change.old),
@@ -195,7 +195,7 @@ class Check {
     return touched.flatMap((one) => {
       const run = runOf(this.#has, one.file);
       this.#judgeFile(one, run);
-      const [calls, tests] = [testCalls(one.source), run?.tests ?? []];
+      const [calls, tests] = [testCalls(one.source, one.file), run?.tests ?? []];
       const old = this.#before(one);
       const fresh = tests.filter(({ name }) => times(tests, name) > times(old, name));
       const kept = fresh.filter((test) => !gone.has(callOf(one.source, calls, test)?.body ?? ""));
@@ -213,7 +213,7 @@ class Check {
   /** The test, if it could prove something; if not, it gets its verdict here. */
   #worthRunning(one: NewTest, run: FileRun | undefined): NewTest[] {
     const { file, source, test } = one;
-    const nothing = provesNothing(run, test.name, focusedLines(source).length > 0);
+    const nothing = provesNothing(run, test.name, focusedLines(source, file).length > 0);
     if (nothing) this.#say(file, test.name, nothing);
     return nothing ? [] : [{ ...one, test: testIn(run, test.name) ?? test }];
   }
@@ -228,7 +228,7 @@ class Check {
       fail(`It can't load on this PR's own code (${run.loadError.split("\n")[0]}).`);
     else if (!run?.tests.length)
       fail("Proves nothing: neither `pnpm test` nor `pnpm e2e` runs a test in it.");
-    const [line] = focusedLines(source);
+    const [line] = focusedLines(source, file);
     if (line)
       fail(`Proves nothing: line ${line} focuses it with .only, which skips its other tests.`);
   }

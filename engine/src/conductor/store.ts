@@ -22,6 +22,7 @@ import { ROUGH_TABLE, type RoughStore, roughStore } from "../rough/rows.ts";
 import { AGAIN_TABLES, type AgainStore, againStore } from "./again-rows.ts";
 import { AUTOPILOT_TABLES, type AutopilotStore, autopilotStore } from "./autopilot-rows.ts";
 import { CATCH_UP_TABLES, type CatchUpStore, catchUpStore } from "./catch-up-rows.ts";
+import { CLEANUP_TABLES, type CleanupStore, cleanupStore } from "./cleanup-rows.ts";
 import { CLOUD_TABLES, type CloudStore, cloudStore } from "./cloud-rows.ts";
 import { DECISIONS_TABLE, type DecisionStore, decisionStore } from "./decision-rows.ts";
 import { KEPT_TABLES, type KeptStore, keptStore } from "./kept-rows.ts";
@@ -273,6 +274,7 @@ export interface TicketStore
     StartStore,
     WaitStore,
     SentBackStore,
+    CleanupStore,
     AlfredStore,
     NameStore,
     MergeStore,
@@ -445,6 +447,7 @@ function connect(file: string): DatabaseSync {
     db.exec(SENT_BACK_TABLE);
     db.exec(AWAITED_TABLE);
     db.exec(KEPT_TABLES);
+    db.exec(CLEANUP_TABLES);
     db.exec(ONE_WAYS_TABLE);
     db.exec(LOOKS_TABLE);
     db.exec(RETESTS_TABLE);
@@ -602,6 +605,7 @@ export function openStore(file: string): TicketStore {
     ...nameStore(db),
     ...decisionStore(db),
     ...keptStore(db),
+    ...cleanupStore(db),
     ...problemStore(db),
     ...autopilotStore(db),
     ...roughStore(db),

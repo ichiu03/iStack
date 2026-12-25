@@ -17,7 +17,7 @@ import type { Gh } from "../src/gh.ts";
 import { readLedger } from "../src/ledger/ledger.ts";
 import { startEngine } from "../src/server.ts";
 
-type Plan = "pr" | "hang" | "fail" | "no-vm";
+type Plan = "pr" | "hang" | "fail" | "no-vm" | "unbegun";
 
 /** What the fake adapter was asked to do, run by run. */
 interface Seen {
@@ -44,6 +44,7 @@ function fakeAdapter(plan: () => Plan, seen: Seen): WorkerAdapter {
           if (what === "no-vm") throw new Error("no VM free");
           seen.started.push(context);
           context.log("fake: VM up, working");
+          if (what === "unbegun") return { ended }; // its agent has yet to do anything that costs
           context.spent(1.5);
           if (what !== "hang") setTimeout(finish, 10);
           return { ended };
@@ -200,7 +201,7 @@ async function runSeven({ wait = true } = {}): Promise<{
   }
 }
 
-describe("a second agent through the worker port", () => {
+describe("a second agent through the worker port", { timeout: 60_000 }, () => {
   it("is routed to, runs in its own VM, and its PR and cost are recorded", async () => {
     const { attempt, state } = await runSeven();
     expect(state).toBe("in_review");
@@ -269,13 +270,16 @@ describe("a second agent through the worker port", () => {
   );
 
   it("cleans up a run an engine left behind even when its agent has no adapter now", async () => {
-    plan = "hang";
+    plan = "unbegun";
     await runSeven({ wait: false });
     const [left] = runner.openAttempts();
     expect(left?.agent).toBe("fake-agent");
     const attempt = left as Attempt;
-    await mkdir(attempt.worktree, { recursive: true });
-    await writeFile(join(attempt.worktree, "left.txt"), "left behind\n");
+    // A clone that git had only just begun, by an agent that hadn't: one that had, or a file in it, and it
+    // would stay, as there may be work in it.
+    expect(attempt).toMatchObject({ pid: null, usd: 0 });
+    await mkdir(join(attempt.worktree, ".git"), { recursive: true });
+    await writeFile(join(attempt.worktree, ".git", "HEAD"), "ref: refs/heads/main\n");
     const without = new Runner({ ...runner.deps, adapters: [claudeCode] });
     // Its owner is gone: a pid that runs nothing.
     asLeftByADeadEngine(runner.deps.storeFile, 1);

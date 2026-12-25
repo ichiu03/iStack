@@ -38,6 +38,7 @@ import { autopilotMerges, unaskedWords } from "./autopilot.ts";
 import { type BoardTickets, clockTime, plainNames, readBoard } from "./board.ts";
 import {
   byUrgency,
+  COPY,
   checkPick,
   closeFirst,
   hasPick,
@@ -867,6 +868,8 @@ function heldUp(reading: Reading, ticket: BoardTicket): CatchUpWaiting | CatchUp
 
 /** What the ticket waits on the user for, if it does; or a PR that passed, for them to try. */
 function yours(reading: Reading, ticket: BoardTicket): CatchUpWaiting | CatchUpReady | null {
+  // A `new` one is on the board only for what is left of it on this Mac (withCopies).
+  if (ticket.state === "new") return null;
   if (ticket.state === "needs_user") return withUser(reading, ticket);
   if (ticket.state === "awaiting_approval") return toStart(reading, ticket);
   const state = reading.live.get(ticket.number)?.state ?? "OPEN";
@@ -942,6 +945,29 @@ type Now = Pick<CatchUp, "waiting" | "ready" | "stuck" | "sent_back" | "working"
 
 const NONE: Now = { waiting: [], ready: [], stuck: [], sent_back: [], working: [] };
 
+/** What the ticket asks the user of its work that is only on this Mac, in words; "" for nothing. */
+const holdsOf = ({ copies = [] }: BoardTicket) =>
+  [...new Set(copies.flatMap(({ going, holds }) => (going ? [] : [holds])))].join("; ");
+
+/** What waits, with what those tickets and all others ask about their work that is only on this Mac. */
+function withCopies(reading: Reading, waiting: CatchUpWaiting[]): CatchUpWaiting[] {
+  const asked = reading.board.tickets.filter((one) => holdsOf(one));
+  const of = ({ number }: CatchUpTicket) => asked.find((one) => one.number === number);
+  const also = waiting.map((one) => {
+    const ticket = of(one);
+    const note = ticket && `${WHAT.copy} It holds ${holdsOf(ticket)}.`;
+    return note ? { ...one, notes: [...one.notes, note] } : one;
+  });
+  const others = asked.filter(({ number }) => !waiting.some((one) => one.number === number));
+  const alone = others.map(
+    (ticket): CatchUpWaiting => ({
+      ...{ ...entryOf(reading, ticket), for: "copy", what: WHAT.copy, recommended: COPY },
+      ...{ todo: todoFor("copy", ticket.github), why: `It holds ${holdsOf(ticket)}.` },
+    }),
+  );
+  return [...also, ...alone];
+}
+
 /** How things are with main, as the window says it; null while it is fine. */
 const mainNow = ({
   store,
@@ -980,7 +1006,7 @@ export function forYou(reading: Reading): Pick<Now, "waiting" | "ready"> {
   });
   const main = forMain(reading);
   return {
-    waiting: byUrgency([...main, ...all.filter((one) => "for" in one)]),
+    waiting: byUrgency(withCopies(reading, [...main, ...all.filter((one) => "for" in one)])),
     ready: all.filter((one) => "next" in one),
   };
 }
@@ -988,7 +1014,9 @@ export function forYou(reading: Reading): Pick<Now, "waiting" | "ready"> {
 /** The one list a ticket that is nobody's to act on is in; none when it is back in line, with no news. */
 function place(reading: Reading, routed: RoutedTicket, wrong: ReturnType<typeof setbacks>): Now {
   const { store, input, board, live } = reading;
-  const ticket = board.tickets.find((one) => one.number === routed.number);
+  const ticket = board.tickets.find(
+    (one) => one.number === routed.number && routed.state !== "new",
+  );
   const where = ticket ? doing(ticket, live.get(routed.number), input) : IN_LINE;
   const entry = { ...about(store, routed), doing: where };
   const back = wrong.get(routed.number);
@@ -1002,12 +1030,14 @@ function place(reading: Reading, routed: RoutedTicket, wrong: ReturnType<typeof 
 
 /**
  * Where each ticket that hasn't shipped stands, each in one list: what waits for the user, else what
- * passed, else what went wrong with it since, else that it is being worked on.
+ * passed, else what went wrong with it since, else that it is being worked on. Only one that asks about
+ * work on this Mac (`copy`) is also where it would be without that.
  */
 function standing(reading: Reading): Now {
   const wrong = setbacks(reading);
   const { waiting, ready } = forYou(reading);
-  const theirs = new Set([...waiting, ...ready].map(({ number }) => number));
+  const next = [...waiting.filter((one) => one.for !== "copy"), ...ready];
+  const theirs = new Set(next.map(({ number }) => number));
   const all = reading.tickets
     .filter(({ number, state }) => state !== "merged" && !theirs.has(number))
     .map((ticket) => place(reading, ticket, wrong));
@@ -1120,6 +1150,7 @@ function waitsWords(all: CatchUpWaiting[]): string[] {
     ...count(of("stopped"), "stopped", "stopped"),
     ...count(of("yes"), "for your yes", "for your yes"),
     ...count(of("sent_back"), "you sent back", "you sent back"),
+    ...count(of("copy"), "with work only on this Mac", "with work only on this Mac"),
   ];
   return count(all.length, "waits for you", "wait for you").map(
     (one) => `${one} (${kinds.join(", ")})`,
@@ -1197,7 +1228,9 @@ type Lately = Pick<Reading, "store" | "tickets" | "until"> & {
 /** Where a report's lists have the tickets whose next step is known: with the user, or with iStack. */
 const whose = ({ waiting, ready }: Pick<CatchUp, "waiting" | "ready">): [number, Whose][] => [
   ...waiting.map((one): [number, Whose] => [one.number, "waits"]),
-  ...ready.map((one): [number, Whose] => [one.number, "ready"]),
+  ...ready
+    .filter(({ number }) => !waiting.some((one) => one.number === number))
+    .map((one): [number, Whose] => [one.number, "ready"]),
 ];
 
 /** Whether a ticket came to the user, or to iStack to merge, that the report `last` didn't say so of. */
