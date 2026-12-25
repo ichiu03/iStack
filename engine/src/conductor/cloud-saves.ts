@@ -177,5 +177,5 @@ export async function saveSent(
   const all = await save(got.rest || got.tip, got.restProblem || null);
   if (all?.saved || !got.rest || got.rest === got.tip) return all;
   const commits = await save(got.tip, all?.lost ?? null);
-  return commits?.saved ? commits : (all ?? commits);
+  return commits ?? all;
 }

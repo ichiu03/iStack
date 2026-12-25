@@ -2,8 +2,7 @@
 // opened, checked and landed by the rules of a run on this Mac, and none twice, whatever happens to the engine.
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
+import { basename, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { KEY } from "../../test-support/cant-do-world.ts";
 import {
@@ -11,6 +10,7 @@ import {
   endRuns,
   hubRuns,
   killFile,
+  lastRead,
   uploadsDir,
 } from "../../test-support/cloud-github.ts";
 import {
@@ -66,12 +66,26 @@ const uploads = (w: PieceWorld, run = 1001) => {
   const names = existsSync(dir) ? readdirSync(dir) : [];
   return names.filter((name) => !name.startsWith(".")).map((name) => join(dir, name));
 };
-/** Waits until all the run has done by now was sent, and read by the engine. */
-async function sentAgain(w: PieceWorld, run = 1001): Promise<void> {
+/**
+ * Waits until all the run has done by now was sent; answers that upload's id. The fourth to come has it: one may
+ * have begun before, the next may be of a save made before, and the one after of a save that was being made.
+ */
+async function sent(w: PieceWorld, run = 1001): Promise<number> {
   const before = uploads(w, run);
-  const isNew = () => uploads(w, run).filter((name) => !before.includes(name)).length;
-  await expect.poll(isNew, { timeout: 20_000 }).toBe(2);
-  await sleep(300); // the engine looks every 30 ms
+  const came = new Set<string>();
+  const four = () => {
+    for (const name of uploads(w, run)) if (!before.includes(name)) came.add(name);
+    return came.size;
+  };
+  await expect.poll(four, { timeout: 60_000, interval: 20 }).toBeGreaterThanOrEqual(4);
+  return Math.max(...[...came].map((path) => Number.parseInt(basename(path), 10)));
+}
+/** The same, and until the engine has read that, and then one more: by then what came with it is taken in. */
+async function sentAgain(w: PieceWorld): Promise<void> {
+  const read = () => Number(lastRead(hubOf(w)));
+  const wait = { timeout: 60_000, interval: 20 };
+  await expect.poll(read, wait).toBeGreaterThanOrEqual(await sent(w));
+  await expect.poll(read, wait).toBeGreaterThan(read());
 }
 const mirror = (w: PieceWorld) => ["-C", w.file(`mirrors/${KEY.repo}.git`)];
 function isInMirror(w: PieceWorld, commit: string): boolean {
@@ -131,7 +145,6 @@ describe("a small pull request of a run in the cloud", LONG, () => {
 ${talks("enough").replace("; sleep", `; ${retitles}; sleep`)}${talks("end")}`;
     const w = await going([turn], "enough", { cloud: OFTEN });
     await sentAgain(w);
-    await sentAgain(w); // by then what came with the one before is taken in
     await w.look();
     expect(w.pieces()).toEqual([]);
     await goOn(w, "enough", "end");
@@ -252,16 +265,30 @@ describe("what a job at work has done, saved here", LONG, () => {
       .split("\n");
   };
 
-  it("is tried again after a save that failed, though the agent did nothing since", async () => {
-    const w = await going([`${more}${talks("never")}`], "never", { cloud: OFTEN });
-    await sentAgain(w);
-    const letGo = failGit(w, "refs/istack/saved/7-1");
-    expect(await saves(w)).toBe(false);
-    expect(log(w)).toContain("couldn't save its work while it goes on");
-    letGo();
-    await expect.poll(() => saves(w), wait).toBe(true);
-    expect(kept(w)).toEqual(["more.md"]);
-  });
+  it.each([
+    ["it failed", more, "refs/istack/saved/7-1", 1, "couldn't save its work while it goes on"],
+    [
+      "its commits alone couldn't be read, which the log says and not what is wrong with the rest",
+      ...[
+        `${more}${secret}`,
+        "saving-7-1.* index-pack",
+        2,
+        "it sent while it works: .*index-pack failed",
+      ],
+    ],
+  ] as [string, string, string, number, string][])(
+    "is tried again, though the agent did nothing since, when %s",
+    async (_, turn, call, from, why) => {
+      const w = await going([`${turn}${talks("never")}`], "never", { cloud: OFTEN });
+      await sentAgain(w);
+      const letGo = failGit(w, call, from);
+      expect(await saves(w)).toBe(false);
+      expect(log(w)).toMatch(new RegExp(why));
+      letGo();
+      await expect.poll(() => saves(w), wait).toBe(true);
+      expect(kept(w)).toEqual(["more.md"]);
+    },
+  );
 
   it("is said once in the run's log when none of it may be saved, and why", async () => {
     const turn = `${secret}${COMMIT} 'Leak'\n${talks("never")}`;
@@ -293,12 +320,15 @@ it("a run in the cloud that changes a pull request hands in no small one, at wor
   await w.settle();
   w.read((store) => pickTaste(store, KEY, { attempt: 1, place: 0, choice: 1 }, w.clock.now));
   untilClosed(w);
+  const before = lastRead(hubOf(w));
   w.pass(60 * 60_000);
   await w.engine.starts.poll();
   await w.engine.starts.idle();
   await reaches(w, "end");
   expect(w.attempts()[1]).toMatchObject({ outcome: "running", fix_pr: expect.any(Number) });
-  await sentAgain(w, 1002);
+  // Its part is on GitHub, and the engine has had many looks at it by now: it asks for none of it.
+  await sent(w, 1002);
+  expect(lastRead(hubOf(w))).toBe(before);
   await w.look();
   expect(w.pieces(2)).toEqual([]);
   await goOn(w, "end");

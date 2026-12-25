@@ -128,9 +128,9 @@ async function look(): Promise<void> {
   used += 1;
   names[its] = used;
   failed += 1;
-  say("The work so far couldn't be sent. It is tried again.");
   // A job may make 500 artifacts at most, one that failed counted.
   const wait = failed > 1 ? ms("later") : ms("again");
+  say(`The work so far couldn't be sent. It is tried again in ${wait / 1000} s.`);
   await sleep(wait, undefined, { signal: over.signal }).catch(() => {});
 }
 

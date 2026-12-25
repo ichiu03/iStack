@@ -99,9 +99,16 @@ function gitOf(w: PieceWorld, first: string) {
   renameSync(`${git}.new`, git);
 }
 
-/** Has every git call of the engine whose words match `pattern` fail, until the answered call. */
-export function failGit(w: PieceWorld, pattern: string) {
-  gitOf(w, `printf '%s' "$*" | grep -qE -- '${pattern}' && exit 1`);
+/** Has every git call of the engine whose words match `pattern` fail from the `from`th on, until the answered call. */
+export function failGit(w: PieceWorld, pattern: string, from = 1) {
+  const calls = w.file("failing-calls");
+  gitOf(
+    w,
+    `if printf '%s' "$*" | grep -qE -- '${pattern}'; then
+  echo >> '${calls}'
+  [ "$(wc -l < '${calls}')" -lt ${from} ] || exit 1
+fi`,
+  );
   return () => gitOf(w, "");
 }
 

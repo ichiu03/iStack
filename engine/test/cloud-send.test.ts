@@ -117,26 +117,22 @@ describe("the work of a cloud run, sent on the way", LONG, () => {
   });
 
   it("waits longer once uploads fail one after another, and no longer after one that went well", async () => {
-    const { printed } = step({ later: 6 });
-    const failures = () => printed().match(/couldn't/g)?.length ?? 0;
-    const failsNext = () => writeFileSync(join(dir, "upload-fails"), "");
-    /** How long after that many failures in all this save is up. */
-    const waited = async (all: number, text: string) => {
-      await expect.poll(failures, wait).toBe(all);
-      const from = performance.now();
-      await expect.poll(() => Object.values(there()), wait).toContain(text);
-      return performance.now() - from;
-    };
+    const { stop, printed } = step({ again: 0, later: 600 });
+    const waits = () => [...printed().matchAll(/tried again in (\d+) s/g)].map(([, s]) => s);
+    const fail = (times: number) => writeFileSync(join(dir, "upload-fails"), `${times}`);
+    // One failure at a time, a good one after each: neither has the long wait, or its save would never come.
     for (const n of [1, 2]) {
-      failsNext();
+      fail(1);
       await save(`SAVE-${n}`);
-      expect(await waited(n, `SAVE-${n}`)).toBeLessThan(5_000);
+      await expect.poll(() => Object.values(there()), wait).toContain(`SAVE-${n}`);
+      expect(waits()).toHaveLength(n);
     }
-    failsNext();
+    fail(2);
     await save("SAVE-3");
-    await expect.poll(failures, wait).toBe(3);
-    failsNext();
-    expect(await waited(4, "SAVE-3")).toBeGreaterThan(5_000);
+    await expect.poll(waits, wait).toEqual(["0", "0", "0", "600"]);
+    await sleep(2_000); // it looks twice a second when it doesn't wait
+    expect(Object.values(there())).not.toContain("SAVE-3");
+    expect(await stop()).toBe(0);
   });
 
   it("starts no upload when the job is over while it copies the file", async () => {

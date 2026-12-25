@@ -61,6 +61,11 @@ export const deafFile = ({ dir }: CloudHub) => join(dir, "deaf");
 export const sendsFile = ({ dir }: CloudHub) => join(dir, "sends.json");
 /** What the run has sent so far: `<artifact's id>-<its name>` each. */
 export const uploadsDir = ({ dir }: CloudHub, id: number) => join(dir, `uploads-${id}`);
+/** The id of the newest upload an engine was handed, "" for none yet. An id is the time it was whole. */
+export function lastRead({ dir }: CloudHub): string {
+  const file = join(dir, "last-read");
+  return existsSync(file) ? readFileSync(file, "utf8") : "";
+}
 /** Once it is there, the run's machine is gone at once, with all on it, and hands nothing back. */
 export const killFile = ({ dir }: CloudHub, id: number) => join(dir, `run-${id}.kill`);
 /** While it is there, the upload of a run's last file fails. */
@@ -174,11 +179,14 @@ const artifacts = (hub: CloudHub, run: number) => ({
 /** An artifact's own bytes; one that a newer took the place of is gone. */
 function download(hub: CloudHub, id: number): string {
   const all = hubRuns(hub).flatMap((run) => filesOf(hub, run.id));
+  let bytes: string;
   try {
-    return readFileSync(all.find((one) => one.id === id)?.path ?? "", "utf8");
+    bytes = readFileSync(all.find((one) => one.id === id)?.path ?? "", "utf8");
   } catch {
     throw refused("Not Found (HTTP 404)");
   }
+  if (id > Number(lastRead(hub))) writeFileSync(join(hub.dir, "last-read"), `${id}`);
+  return bytes;
 }
 
 const shown = (run: HubRun) => ({
