@@ -12,13 +12,14 @@ import {
   PLAIN,
   RISKY,
 } from "../../test-support/group-world.ts";
+import { safely } from "../../test-support/proven-change.ts";
 import { answer, hanging, PR } from "../../test-support/review-world.ts";
 import { groupPassed } from "../src/conductor/group.ts";
 import { Runner } from "../src/conductor/run.ts";
 import type { TicketStore } from "../src/conductor/store.ts";
 
 const FLOW = { timeout: 60_000 };
-const ship = answer("ship");
+const ship = safely();
 /** As a ticket labelled high needs it: with what makes the change safe. */
 const safe = answer("ship", [], { safety: { status: "proven", fact: "It is text.", why: "" } });
 const fail = answer("fix", ["major"]);

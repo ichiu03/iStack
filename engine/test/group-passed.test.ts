@@ -12,6 +12,7 @@ import {
   PLAIN,
 } from "../../test-support/group-world.ts";
 import { onPlant, plantedWorld } from "../../test-support/planted-world.ts";
+import { safely } from "../../test-support/proven-change.ts";
 import { seededReview } from "../../test-support/review-seed.ts";
 import { answer, PR } from "../../test-support/review-world.ts";
 import { groupPassed, inDispute } from "../src/conductor/group.ts";
@@ -20,7 +21,7 @@ import type { TicketStore } from "../src/conductor/store.ts";
 import { GROUP } from "../src/review/group.ts";
 import type { AngleId, Checker, GroupResult, ReviewResult } from "../src/review/result.ts";
 
-const ship = answer("ship");
+const ship = safely();
 const fail = answer("fix", ["major"]);
 const block = answer("block");
 
@@ -45,7 +46,7 @@ async function fixedAfter(first: unknown[], ...then: unknown[]) {
 
 describe("whether the group passed", { timeout: 60_000 }, () => {
   it("is so for the commit all of them passed, and for no other", async () => {
-    g = await groupWorld([ship, answer("ship", ["minor"]), ship]);
+    g = await groupWorld([ship, answer("ship", ["minor"], { safety: ship.safety }), ship]);
     expect(passed()).toBe(false);
     await g.review();
     expect(passed()).toBe(true);

@@ -2518,9 +2518,10 @@ pstack's text steers every agent, so a run works by the newest version, but neve
   is merging it on GitHub: the window has no button for it, and `tests-approved` isn't it. The review watch
   then moves the ticket, and the report has it as theirs. Of several `risk:` labels the highest counts
   in any spelling, `Risk: High` too (`ticketLabels`, `gh.ts`), and a word it doesn't know counts above medium.
-- A review takes a ticket labelled low as medium when its files are, by what GitHub lists as it starts
-  (`groupFor`, `asRated`), so it is asked what makes the change safe and nothing has to be checked twice. That
-  alone brings no group: only high risk, a dispute or a failed check does. The label itself stays.
+- A review takes a ticket to be as risky as its files make it, by what GitHub lists as it starts, whatever its
+  label says (`groupFor`, `asRated`), so it is asked what makes the change safe and nothing has to be checked
+  twice. For high risk, also when that was noted of an earlier commit, each of the group is told so. Files that are
+  medium bring no group: only high risk, a dispute or a failed check does. The label itself stays.
 - A change whose risk rose after its check, by its label or its files: a review is asked what makes the change safe
   only for the risk it knew. So one that is above low now, and whose pass has no proven safety fact, doesn't
   merge. It is checked again as what it is now (`riskStep` and `asRated`, `turns.ts`), and its ticket says so
@@ -2676,8 +2677,7 @@ merging by itself is set to. How to work through a night is pstack's (`autonomou
   says why and waits: one agent's pass never counts as the group's, and iStack then asks the group by itself.
   A PR whose ticket has no risk label waits for the user, whatever its files are rated.
 - **What makes it safe** has to be proven on autopilot too, for medium and high risk alike. A PR whose check took it for less is
-  checked again as what it is, once for each commit and risk (`riskStep`), and is the user's after that. The
-  check of a covered ticket whose files are high risk is asked for it at once (`asRated`), or the whole group would look twice.
+  checked again as what it is, once for each commit and risk (`riskStep`), and is the user's after that.
 - **Turns** ("One at a time") count only PRs that iStack may merge as things are set (`takesTurns`): while merging
   by itself is off, one that autopilot doesn't cover holds up no covered one. A covered one behind another
   covered one keeps autopilot on.
