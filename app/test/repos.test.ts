@@ -32,6 +32,8 @@ let there: Partial<RepoView>;
 let problem: string | null;
 /** What the app keeps of the repo the user picked. */
 let kept: string;
+/** Repos beside those two, which nothing is asked of but Alfred. */
+let more: RepoView[];
 /** The repos a bridge was asked for. */
 let bridges: string[];
 
@@ -43,7 +45,7 @@ beforeEach(() => {
     engine.tickets.set(11, "awaiting_approval");
   }
   Object.assign(second, { stateOf: second.stateOf });
-  [there, problem, kept, bridges] = [{}, null, "", []];
+  [there, problem, kept, more, bridges] = [{}, null, "", [], []];
 });
 
 const row = (repo: string, more: Partial<RepoView>): RepoView => ({
@@ -53,10 +55,10 @@ const row = (repo: string, more: Partial<RepoView>): RepoView => ({
 /** The window, opened as the app does. */
 async function open() {
   const bridge = Object.assign(bridgeTo(own), {
-    repos: async () => ({ repos: [row(DEMO, {}), row(SECOND, there)], problem }),
+    repos: async () => ({ repos: [row(DEMO, {}), row(SECOND, there), ...more], problem }),
     of(repo: string) {
       bridges.push(repo);
-      return bridgeTo(second);
+      return repo === SECOND ? bridgeTo(second) : bridgeTo(new SmallEngine());
     },
     shownRepo: async () => kept,
     async keepShownRepo(repo: string) {
@@ -241,6 +243,35 @@ it("the header follows what waits in the other one by itself", async () => {
   there = { waiting: 2, wrong: "it is empty" };
   await wait(2_500);
   expect(w.view().repos?.elsewhere?.count).toBe("2 wait, trouble elsewhere");
+});
+
+/** The engine refuses all that is asked about the second one. */
+const refuseSecond = (why: string) =>
+  Object.assign(second, {
+    alfred: async () => {
+      throw new Refused(409, why);
+    },
+  });
+
+it("settings that can't be read any more are said in the header and on the other's row, which can't be picked", async () => {
+  const w = await open();
+  problem = "line 2 of the settings file turns its repo neither on nor off";
+  refuseSecond(`${problem}, so nothing new starts on ${SECOND}`);
+  await wait(2_500);
+  expect(w.view().repos?.elsewhere?.count).toBe("Trouble elsewhere");
+  const row = w.view().repos?.rows.find((one) => one.repo === SECOND);
+  expect(row).toMatchObject({ wrong: problem, canPick: false });
+});
+
+it("one repo whose Alfred can't be asked hides nothing of a third", async () => {
+  more = [row("octo/third", { waiting: 0 })];
+  const w = await open();
+  refuseSecond(`iStack is off for ${SECOND}`);
+  more = [row("octo/third", { waiting: 2 })];
+  await wait(2_500);
+  expect(w.view().repos?.elsewhere?.count).toBe("2 wait elsewhere");
+  const third = w.view().repos?.rows.find((one) => one.repo === "octo/third");
+  expect(third?.says).toBe("2 wait for you");
 });
 
 it("opens on the repo that was on show, and keeps only what the user picks", async () => {

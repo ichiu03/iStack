@@ -90,6 +90,7 @@ it.each<[number, AlfredThere, string]>([
 
 it("while the settings can't be read, another repo says so and can't be picked", () => {
   const read = { repos: [repo(DEMO), repo(SECOND)], problem: "line 2 names no repo" };
+  expect(repoSwitch(repos([], { read }))?.elsewhere?.count).toBe("Trouble elsewhere");
   const rows = repoSwitch(repos([], { read }))?.rows.map(({ wrong, canPick }) => [wrong, canPick]);
   expect(rows).toEqual([
     [null, true],

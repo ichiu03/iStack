@@ -106,8 +106,11 @@ export async function startWindow(root: Element, bridge: IstackWindow): Promise<
     const rest = now.repos.filter((one) => one.on && !sameName(one.repo, nameOf(shown)));
     const there = await Promise.all(
       rest.map(async ({ repo, own }) => {
-        const state = await bridgeOf(own ? OWN : repo).alfred();
-        return [repo, alfredThere(state.phase)] as const;
+        // The engine may refuse one, as when its settings can't be read: what it said of the rest still counts.
+        const state = await bridgeOf(own ? OWN : repo)
+          .alfred()
+          .catch(() => null);
+        return [repo, state && alfredThere(state.phase)] as const;
       }),
     );
     if (mine !== looks) return; // a later look is on its way

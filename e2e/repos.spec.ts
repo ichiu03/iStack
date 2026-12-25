@@ -85,7 +85,7 @@ for (const look of LOOKS) {
     test("the name opens a short list, and picking the other shows only that one", async ({
       open,
     }) => {
-      const { s, pick, state } = await openTwo(open, look);
+      const { s, world, pick, state } = await openTwo(open, look);
       await expectOnly(s, DEMO);
       // Said without the list, to a screen reader too.
       await expect(s.by(IDS.repoElsewhere)).toHaveText("2 wait elsewhere", ENGINE);
@@ -129,6 +129,14 @@ for (const look of LOOKS) {
       expect(state(DEMO, 21)).toBe("awaiting_approval");
       await pick(DEMO);
       await expect(s.action("approve")).toBeVisible();
+
+      // The settings break while both are on: said at once, and the other can't be picked until it is put right.
+      await world.turn(`repo.${SECOND}=perhaps`);
+      await expect(s.by(IDS.repoElsewhere)).toContainText("rouble elsewhere", ENGINE);
+      await s.by(IDS.repo).click();
+      await expect(s.option(IDS.repoPick, SECOND)).toContainText("Something is wrong: line 2");
+      await expect(s.option(IDS.repoPick, SECOND)).toBeDisabled();
+      await fits(s, "repos-shut");
     });
 
     test("by the keyboard alone: open, move, pick, and close with Escape", async ({ open }) => {

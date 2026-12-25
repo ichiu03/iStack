@@ -33,6 +33,10 @@ const waits = (count: number) => `${count} wait${count === 1 ? "s" : ""}`;
 /** What Alfred is at there, for its row. */
 const ALFRED = { busy: ["Alfred is at work"], waits: ["Alfred waits for you"] };
 
+/** What is wrong with it. The engine takes nothing for another repo while it can't read the settings that turn them on. */
+const wrongWith = (one: RepoView, { problem }: ReposView) =>
+  one.wrong ?? (one.own ? null : problem);
+
 function rowOf(one: RepoView, { read, shown, alfred }: Repos): RepoRow {
   const on = sameName(one.repo, shown);
   const { running, waiting } = one;
@@ -43,18 +47,17 @@ function rowOf(one: RepoView, { read, shown, alfred }: Repos): RepoRow {
     ...(running ? [`${running} agent${running === 1 ? "" : "s"} at work`] : []),
   ];
   if (!waiting && there !== "waits") says.unshift("Nothing waits for you");
-  // The engine takes nothing for another repo while it can't read the settings that turn them on.
-  const shut = one.own ? null : read.problem;
+  const shut = !one.own && read.problem !== null;
   return {
     ...{ repo: one.repo, shown: on, says: says.join(", ") },
-    ...{ wrong: one.wrong ?? shut, canPick: on || shut === null },
+    ...{ wrong: wrongWith(one, read), canPick: on || !shut },
   };
 }
 
 /** What goes on in the repos that aren't on show, short enough for the header; null for nothing. */
-function elsewhere(rest: RepoView[], alfred: Repos["alfred"]): RepoSwitch["elsewhere"] {
+function elsewhere(rest: RepoView[], { read, alfred }: Repos): RepoSwitch["elsewhere"] {
   const waiting = rest.reduce((sum, one) => sum + one.waiting, 0);
-  const wrong = rest.filter((one) => one.wrong !== null);
+  const wrong = rest.filter((one) => wrongWith(one, read) !== null);
   const talk = rest.find((one) => alfred.get(one.repo));
   const counts = [...(waiting ? [waits(waiting)] : []), ...(wrong.length ? ["trouble"] : [])];
   const [first = "", ...more] = `${counts.join(", ")} elsewhere`;
@@ -68,11 +71,11 @@ function elsewhere(rest: RepoView[], alfred: Repos["alfred"]): RepoSwitch["elsew
 
 /** Null with iStack's own as the only one: the header has its name then, as it always had. */
 export function repoSwitch(repos: Repos): RepoSwitch | null {
-  const { read, shown, alfred, open } = repos;
+  const { read, shown, open } = repos;
   const all = read.repos.filter((one) => one.on || sameName(one.repo, shown));
   if (all.length < 2) return null;
   const rest = all.filter((one) => !sameName(one.repo, shown));
-  return { open, elsewhere: elsewhere(rest, alfred), rows: all.map((one) => rowOf(one, repos)) };
+  return { open, elsewhere: elsewhere(rest, repos), rows: all.map((one) => rowOf(one, repos)) };
 }
 
 /** The view with the other repos in it, and with whose each part is where the user could take it for another's. */
