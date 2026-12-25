@@ -861,3 +861,7 @@ change 4.2; those stay as built until their replacement is in.
   `${` was never seen by the pattern, and stays so.
 - 2026-12-25, 07:40: #186 (the secret scan's false alarm) is in (e511fd90), so work on `docs/architecture.md` goes through again. Joined into #187 (5d538fb8), whose
   second look before a push still compared with nothing: a part that changed a file naming another repo on GitHub already was refused. Mended, with a test seen to fail first.
+- 2026-12-25, 08:09: #187's next run (5d538fb8) failed one window test, by a real fault from #188: in the settings, a part that loaded a moment late took another part's place on
+  the page, so what was typed in the outside reviewer's field was lost. Each part has a key now (57e1925b), shown on the window's own drawing code in all three looks.
+- 2026-12-25, 08:09: #185's run (331e9567) was cut off at 15 minutes in `units (1)` with nothing failed. Three machines for the unit tests came to 11 to 13 minutes each
+  before it; there are five now (a1df8ff0, on #187's branch). `clash.test.ts` alone takes 6 to 8 minutes there: worth splitting if it grows.
