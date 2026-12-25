@@ -825,3 +825,7 @@ change 4.2; those stay as built until their replacement is in.
   about first) are in. The secret scan's false alarm is fixed on its branch and gets the same fix for a pull request's diff before its fresh check. #185 (10.2) has
   two red tests with its session: one names a budget that is gone, the other is a window that didn't close; it also joins the clean-up, which must leave a paused
   run's copy alone. The outside reviewer's seat (10.10) is being fixed after its check.
+- 2026-12-25, 05:30: #182 (10.9's first part: each repo judged by its own rules) is in. The fresh check of 10.4's second step found no way past a rule, no second pull
+  request and no lost work of the user's, but four things to fix first: a closed big pull request taken for a run's own, which drops its saved work; the limit of
+  ten runs per yes missed when the big one can't be opened; a finished cloud run lost when the branch moved during a restart; and a test that can't pass on a Mac.
+  All ten of its points are with its session, which also joins the clean-up.
