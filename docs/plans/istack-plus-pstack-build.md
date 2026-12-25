@@ -939,3 +939,6 @@ change 4.2; those stay as built until their replacement is in.
 - 2026-12-25, 13:02: The late first run's fix is #196. 10.4 step 4's fresh check (6652fe1c): fix first. One fault that matters: after an upload that fails half way, GitHub keeps its name taken for the rest of the run
   (actions/upload-artifact issue 839, read), and the sender tried that name for ever, so one bad upload ended all sending. Also: one file that GitHub can't hand over hid a newer one, and nothing tested the times the promise
   rests on. Eight findings went back, all to be fixed, with one trial on GitHub of an upload stopped half way. #195's fresh check runs.
+- 2026-12-25, 13:11: #196 turned red in units (1) and (3), not by its own doing: three tests fail each day from 18:00 to midnight by the machine's clock, as iStack keeps the Mac awake when midnight is under six hours off.
+  GitHub runs in UTC, so every pull request would be red from 1 pm here. Fixed in #197: the world they share starts at noon. A cloud session runs all unit tests at five times of day to find others.
+  10.4 step 4's trial on GitHub: a sender that fails at its start doesn't stop the agent's step; an upload killed as it began left its name free, against what issue 839 says of one that fails at the end, so its session tries more places.
