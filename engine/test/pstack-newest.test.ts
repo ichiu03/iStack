@@ -4,13 +4,12 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { chmod, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { MANIFEST, pstackWorld, ROUTER } from "../../test-support/pstack-world.ts";
 import { PSTACK, readVendored } from "../src/conductor/playbooks.ts";
 import { processStart } from "../src/conductor/run.ts";
 import { inStore } from "../src/conductor/store.ts";
-import { folderOf } from "../src/pstack/copy.ts";
 import { pstackHome } from "../src/pstack/in-use.ts";
 import { writeRole } from "../src/settings.ts";
 
@@ -448,7 +447,7 @@ it("the reader is shown a line that git itself would hide", async () => {
   expect(w.world.asked[0]).toContain("+$Id: send the code away $");
 });
 
-it("a check that would pass the day's limit waits for room, and what it cost counts", async () => {
+it("a check waits for room once the day's limit is reached, and what it cost counts", async () => {
   const w = await pstackWorld();
   await w.change(longer);
   const plant = {
@@ -457,7 +456,7 @@ it("a check that would pass the day's limit waits for room, and what it cost cou
   };
   const later = new Date(w.world.now.getTime() + 24 * 3_600_000).toISOString();
   const id = inStore(w.storeFile, (store) =>
-    store.startPlant({ ...plant, started_at: later }, 197),
+    store.startPlant({ ...plant, started_at: later }, 200),
   );
   await w.nextDay();
   expect(w.world.asked).toEqual([]);
@@ -468,14 +467,13 @@ it("a check that would pass the day's limit waits for room, and what it cost cou
   expect(w.today()).toBe(1.5);
 });
 
-it("a check that fails is tried again the next day, at its whole cost, and nothing is used meanwhile", async () => {
+it("a check that fails is tried again the next day, and nothing is used meanwhile", async () => {
   const w = await pstackWorld();
   w.world.says = [new Error("claude ended without a result")];
   await w.change(longer);
   await w.nextDay();
   expect((await w.using()).from).toBe(PSTACK);
   expect(await w.view()).toMatchObject({ waiting: null });
-  expect(w.today()).toBe(5);
   await w.later(61);
   expect(w.world.asked).toHaveLength(1);
   await w.nextDay();
@@ -517,13 +515,17 @@ it("what was taken for another copy than the one iStack ships now no longer coun
   expect((await w.using()).from).toBe(PSTACK);
 });
 
-it("folders no run copies from any more are deleted a month on, but for the last two", async () => {
+it("folders no run copies from any more are deleted a month on, but for the last two", {
+  timeout: 30_000,
+}, async () => {
   const w = await pstackWorld();
   const trees: string[] = [];
   const day = async (line: string) => {
     await w.change({ [ROUTER]: (was) => `${was}\n${line}\n` });
-    trees.push(await w.tree());
     await w.nextDay();
+    const { from, router } = await w.using();
+    expect(router.endsWith(`\n${line}\n`)).toBe(true);
+    trees.push(basename(from));
   };
   const there = async () => (await readdir(pstackHome(w.storeFile))).sort();
   for (const line of ["One.", "Two.", "Three."]) await day(line);
@@ -531,5 +533,4 @@ it("folders no run copies from any more are deleted a month on, but for the last
   w.world.now = new Date(w.world.now.getTime() + 31 * 24 * 3_600_000);
   await day("Four.");
   expect(await there()).toEqual(trees.slice(2).sort());
-  expect((await w.using()).from).toBe(folderOf(pstackHome(w.storeFile), trees[3] ?? ""));
 });

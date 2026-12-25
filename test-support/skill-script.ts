@@ -6,10 +6,18 @@ import { promisify } from "node:util";
 const SKILL = resolve(import.meta.dirname, "../.claude/skills/alfred");
 const run = promisify(execFile);
 
-/** Its exit code, and all it said. */
-export async function runSkillScript(script: string, args: string[], port: number, more = {}) {
+/** Its exit code, and all it said; `input` is what it reads. */
+export async function runSkillScript(
+  script: string,
+  args: string[],
+  port: number,
+  more = {},
+  input?: string,
+) {
   const env = { ...process.env, ISTACK_ENGINE_PORT: `${port}`, ...more };
-  const ended = await run(resolve(SKILL, script), args, { env }).then(
+  const running = run(resolve(SKILL, script), args, { env });
+  if (input !== undefined) running.child.stdin?.end(input);
+  const ended = await running.then(
     (said) => ({ ...said, code: 0 }),
     (failed: { stdout: string; stderr: string; code: number }) => failed,
   );

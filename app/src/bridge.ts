@@ -8,6 +8,7 @@ import type {
   AutoMergeSetting,
   AutopilotView,
   Board,
+  BoardTicket,
   CallAnswer,
   CallsView,
   CatchUpAnswer,
@@ -21,8 +22,10 @@ import type {
   LookedAt,
   LookSetting,
   NamesSetting,
+  OutsideSetting,
   PlantedSetting,
   PstackView,
+  QuestionAnswer,
   ReportWindow,
   Results,
   ReviewsState,
@@ -60,6 +63,8 @@ export interface IstackBridge extends AlfredBridge {
   getNames(): Promise<NamesSetting>;
   /** Saves the whole list; answers it as the engine cleaned it. */
   setNames(names: string[]): Promise<NamesSetting>;
+  /** Names the outside reviewer, "" for nobody, once GitHub knows that login; the board says who it is. */
+  setOutside(login: string): Promise<OutsideSetting>;
   getAutoMerge(): Promise<AutoMergeSetting>;
   setAutoMerge(on: Voice): Promise<AutoMergeSetting>;
   getCloud(): Promise<CloudSetting>;
@@ -120,6 +125,11 @@ export interface IstackBridge extends AlfredBridge {
   setTicketEffort(key: TicketKey, effort: Effort): Promise<RoutedTicket>;
   /** Has the agent change the plan the user saw, which `version` says, as `text` asks. */
   changePlan(key: TicketKey, version: string, text: string): Promise<RoutedTicket>;
+  /** The user's answer to what an agent asked them about the product. */
+  answerQuestion(
+    key: TicketKey,
+    answer: { attempt: number; place: number } & QuestionAnswer,
+  ): Promise<Pick<BoardTicket, "questions">>;
   /** Has the ticket changed to another answer to a question of taste; for merged work, drafts one. */
   pickTaste(key: TicketKey, pick: TastePick): Promise<TasteAnswer>;
   sendBack(key: TicketKey): Promise<RoutedTicket>;
@@ -127,6 +137,9 @@ export interface IstackBridge extends AlfredBridge {
   requeue(key: TicketKey, undo?: boolean): Promise<RoutedTicket>;
   /** Sends a stopped ticket back for another AI review of its open PR. */
   reviewAgain(key: TicketKey): Promise<RoutedTicket>;
+  /** Has a ticket's pull request go on without the outside reviewer's review, or asks for that again. */
+  withoutOutside(key: TicketKey): Promise<RoutedTicket>;
+  askOutside(key: TicketKey): Promise<RoutedTicket>;
   /** Starts a worker on an approved ticket that has no start of its own. */
   dispatch(key: TicketKey): Promise<void>;
   /** Stops the run going on a ticket; answers once that has ended, which can take a while. */
@@ -179,6 +192,7 @@ export type Channel =
   | "look:set"
   | "names:get"
   | "names:set"
+  | "outside:set"
   | "auto-merge:get"
   | "auto-merge:set"
   | "cloud:get"

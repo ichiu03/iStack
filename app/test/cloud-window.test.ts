@@ -36,7 +36,9 @@ it.each([
 it("says that a run is on the Mac, with its last words and its silence as before", () => {
   const ticket = at({ run: run() });
   expect([placeOf(ticket), placeSaid(ticket)]).toEqual(["Mac", "On this Mac"]);
-  expect(said(ticket).line).toBe("No word from it for 30 minutes");
+  expect(said(ticket).line).toBe(
+    "No word from it for 30 minutes. At 40 iStack saves its work and starts it again from there",
+  );
   expect(said(ticket).spent).toBe("40 min, $15.00 so far");
 });
 

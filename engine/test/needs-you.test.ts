@@ -16,6 +16,8 @@ import {
   type TicketState,
   UNDO_MS,
 } from "../src/api.ts";
+import { moneyWords, NEVER_FITS } from "../src/conductor/dispatch.ts";
+import type { QueuedStart } from "../src/conductor/start-rows.ts";
 
 const FLOW = { timeout: 60_000 };
 const HOUR = 60 * MINUTE;
@@ -362,59 +364,40 @@ describe("a pull request whose review passed but whose done check didn't", FLOW,
 });
 
 describe("the daily limit", FLOW, () => {
-  /** An approved #7 whose run may cost `usd`, once its start was looked at. */
-  async function costing(usd: number, beside?: number) {
+  it("needs the user when a run in the cloud can never fit it, not when it is only spent, and no more once it is off", async () => {
     const w = await starting(7, 8);
     w.inStore((store) => {
-      for (const [n, most] of [
-        [7, usd],
-        [8, beside ?? 1],
-      ] as const) {
-        const route = store.routedTicket(FAKE_REPO, n)?.route;
-        if (route) store.setRoute(FAKE_REPO, n, { ...route, usd: most });
-      }
+      store.startAlfredRun("the day so far", CAP, w.clock.now.toISOString());
     });
-    if (beside) await w.start(8);
     await w.approve(7);
     w.pass(UNDO_MS);
     await w.poll();
     expect((await w.shown(7)).start?.state).toBe("daily_limit");
-    return w;
-  }
+    const { waiting: none, tickets } = await w.board();
+    expect([none, tickets[0]?.category]).toEqual([
+      [expect.objectContaining({ number: 8 })],
+      "working",
+    ]);
 
-  it("needs the user when a run can never fit it, and no more once it is off", async () => {
-    const only = await costing(CAP / 2, CAP / 2); // each may cost half as much again: it waits for room
-    const { waiting: none, tickets } = await only.board();
-    expect([none, tickets[0]?.category]).toEqual([[], "working"]);
-    await only.close();
-    const w = await costing(1000);
-    const { waiting } = await w.board();
-    const [first] = waiting;
+    // As the start of one that goes to the cloud is held (cloud-limits.test.ts).
+    const { why } = moneyWords({ usd: 37.5, spent: 0, cap: 20 });
+    w.inStore((store) => {
+      const { id } = store.start(FAKE_REPO, 7) as QueuedStart;
+      store.setStartWait(id, { wait: "daily_limit", why: `${why}; it ${NEVER_FITS}` });
+    });
+    const [first] = (await w.board()).waiting;
     expect(first).toMatchObject({
       ...{ number: 7, for: "limit", press: "settings" },
       recommended: { pick: "Raise or switch off the daily limit in the settings." },
-      why: expect.stringMatching(/^It may cost up to \$\d+\.00 and the daily limit is \$\d+; /),
+      why: expect.stringMatching(
+        /^It may cost up to \$37\.50 in the cloud and the daily limit is \$20; /,
+      ),
       todo: "Raise or switch off the daily limit in the settings, or undo your yes.",
     });
     expect((await reportOf(w)).waiting[0]).toMatchObject({ number: 7, for: "limit" });
     await w.send("PUT", ROUTES.dailyLimit, { daily_limit: "off" });
     await w.poll();
     expect((await w.board()).waiting).toMatchObject([{ number: 8 }]);
-  });
-
-  it("needs the user when a review can never fit it", async () => {
-    const m = await merging();
-    const file = m.w.file("agents.yaml");
-    const text = await readFile(file, "utf8");
-    await writeFile(file, text.replace(/^(\s*daily_cap_usd: )\S+/m, "$11"));
-    await m.w.review();
-    expect((await settled(m)).waiting).toMatchObject([
-      {
-        ...{ for: "limit", press: "settings" },
-        what: "It is built, but its review can never start under the daily limit.",
-        todo: "Raise or switch off the daily limit in the settings.",
-      },
-    ]);
   });
 });
 

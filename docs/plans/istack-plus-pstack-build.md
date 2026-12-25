@@ -14,7 +14,7 @@ Decisions are in `istack-plus-pstack.md`. Drafted by one agent, checked by anoth
 | # | Problem | What this plan does |
 |---|---|---|
 | 1 | **"Its own cloud session."** The docs say `claude -p` rejects `--cloud` with a task. Scout 3 found that a scheduled task can start one, but with no documented time or money limit, and it pushes before iStack's secret scan. | Runs Claude Code on GitHub Actions, on your Claude plan. Each ticket gets its own machine. You won't see it at claude.ai/code. |
-| 2 | **"No fixed number in the cloud."** GitHub caps jobs at once: 20 on Free, 40 on Pro, 60 on Team, shared with CI. I couldn't read your GitHub plan. | iStack sets no number. A ticket over GitHub's cap waits and says so. With the $200 daily limit on, about five medium tickets run at once, because each counts at its full limit. |
+| 2 | **"No fixed number in the cloud."** GitHub caps jobs at once: 20 on Free, 40 on Pro, 60 on Team, shared with CI. I couldn't read your GitHub plan. | iStack sets no number. A ticket over GitHub's cap waits and says so. A run in the cloud counts at its whole limit from its start, so about five medium ones fit in a $200 day; one on the Mac counts at what it has spent (10.2). |
 | 3 | **"The same agent fixes its own work."** A cloud machine is gone when its job ends. | Saves the agent's conversation and branch, then resumes them on a new machine. Test 0.4 decides if this works. |
 | 4 | **"It asks me and keeps working."** I found no confirmed way to talk to a running GitHub job. | The agent finishes the rest, then hands back its question. Your answer resumes it. You see the question when the run ends, not live. |
 | 5 | **"Likely clashes wait their turn."** The likely-files list is gone, so nothing shows a clash before work starts. | Known order goes in "waits for". Other clashes are found from the files each branch really changed, and the later one waits at merge. |
@@ -418,8 +418,9 @@ change 4.2; those stay as built until their replacement is in.
 - Proof: a test for each role, and a window test of the settings.
 - Risk: medium. Waits for: nothing. Reviewer: no. Lock: yes.
 
-**10.2 The daily limit is the only limit**
+**10.2 The daily limit is the only limit** (in, #185)
 - Passes when: (a) no ticket, plan or check has a time or money limit of its own; (b) what running work has spent so far counts as it goes; (c) at the limit, running work is saved and paused, nothing new starts, and it goes on from there when there is room, with no try used; (d) an agent that goes quiet is still noticed; (e) with the limit switched off nothing is paused.
+- Not in the cloud yet: a run there can't be saved as it goes until step 4 of 10.4, so it keeps fixed limits and isn't paused.
 - Proof: tests with several runs at once on the Mac and in the cloud, a restart while paused, and midnight passing.
 - Risk: high, it removes limits. Waits for: 10.1, 10.12 (goes quiet has to see helpers) and the open pieces. Reviewer: yes. Lock: yes.
 
@@ -438,7 +439,7 @@ change 4.2; those stay as built until their replacement is in.
 - Proof: a test for each refusal, and one real trivial merge.
 - Risk: high, it merges without you. Waits for: 8.1, 10.12. Reviewer: yes. Lock: yes.
 
-**10.6 A product question comes to you**
+**10.6 A product question comes to you** (in, #189)
 - Passes when: (a) a real product question pauses only that piece, and Alfred asks you; (b) your answer reaches the running work; (c) on autopilot it works as built (5.5).
 - Proof: a test with a pretend worker that asks one while two other pieces go on.
 - Risk: medium. Waits for: 10.4. Reviewer: yes. Lock: likely.
@@ -843,5 +844,92 @@ change 4.2; those stay as built until their replacement is in.
 - 2026-12-25, 06:45: the fresh check of #186 got a made-up token past the scan: in a file that already shows an auth line with a variable in quotes, a real value in its
   place compared as unchanged. Its session closes that, and makes the scan look at each commit's files once (it took 28 s at 58 commits). #188 (10.10, the outside
   reviewer's seat) is open with its eight findings fixed; #187 waits for the fix of the hidden ticket.
-- 2026-12-25, 06:55: 10.13 has begun with what needs nothing from the user: the strict first commit of a new web app repo (row 18 b), on the carrier branch
+- 2026-12-25, 06:45: 10.13 has begun with what needs nothing from the user: the strict first commit of a new web app repo (row 18 b), on the carrier branch
   `claude/bold-rubin-xrocij`, which is never merged here. Vite, React and an empty page; storage, login and a server are for its first ticket.
+- 2026-12-25, 06:57: #188 is in (5117d0ba): the outside reviewer's seat, off until the user names one. That makes 68 of 75. The strict first commit of a new web app repo
+  is ready on `claude/bold-rubin-xrocij` (acd2ced3, folder `new-repo/`), read by me; its own session ran it from nothing. It still needs the iStack commit it trusts,
+  set after #130, and the user's yes to its risk rules and to `as` being an error everywhere. Being built or checked: 10.2, 10.4, 10.6, 10.9, 10.13.
+- 2026-12-25, 07:20: #187 (10.4 step 2) was pushed once more (d5ff3b26): an agent's words for a part can't hide the ticket from its checker any more, and only the big pull
+  request waits for an outside reviewer. Read by me, 114 of its tests pass on this Mac; GitHub's are running. 10.6 has its nine findings fixed (ce39f770), read by me, 66
+  tests pass here; it opens once #187 is in and it has joined that and #188.
+- 2026-12-25, 07:21: 10.4 step 5 (a part that adds a package is checked with its packages, inside the sandbox) has begun, before step 3: that one changes the run loop
+  that #185 and 10.6 are changing now, and 10.13 needs step 5 first.
+- 2026-12-25, 07:36: 10.4 step 2 (#187) failed one job on GitHub: a test in `pstack-newest` that makes about 100 git calls ran past Vitest's 5 seconds. It does
+  less now and names its own limit, as other tests that run real git do (79a46ddf). Several more come to 4.5 s or more there; one that goes over is mended the same way.
+- 2026-12-25, 07:36: 10.2's fixes (331e9567) read: right. The window that once didn't close wasn't found again in 74 closes; the engine no longer waits for ever for
+  a request without an answer, and a slow close says what it waits for. 10.2 and 10.6 each join #187's branch now, before it is merged.
+- 2026-12-25, 07:36: the secret scan's fix (1a048f93, #186) read and tried with 16 made-up npm tokens: 15 are refused, 13 of them passed before. One that begins with
+  `${` was never seen by the pattern, and stays so.
+- 2026-12-25, 07:40: #186 (the secret scan's false alarm) is in (e511fd90), so work on `docs/architecture.md` goes through again. Joined into #187 (5d538fb8), whose
+  second look before a push still compared with nothing: a part that changed a file naming another repo on GitHub already was refused. Mended, with a test seen to fail first.
+- 2026-12-25, 08:09: #187's next run (5d538fb8) failed one window test, by a real fault from #188: in the settings, a part that loaded a moment late took another part's place on
+  the page, so what was typed in the outside reviewer's field was lost. Each part has a key now (57e1925b), shown on the window's own drawing code in all three looks.
+- 2026-12-25, 08:09: #185's run (331e9567) was cut off at 15 minutes in `units (1)` with nothing failed. Three machines for the unit tests came to 11 to 13 minutes each
+  before it; there are five now (a1df8ff0, on #187's branch). `clash.test.ts` alone takes 6 to 8 minutes there: worth splitting if it grows.
+- 2026-12-25, 08:10: 10.4 step 5 (a part's new packages, installed only inside the sandbox) is built in its session, on top of #187; not pushed or checked by a fresh agent yet,
+  and not tried on a Mac. The benchmark's registry lock is shared for it, since "Try it" leaves the network open. The big pull request gets the same: one that changed packages
+  always waited for the user before. Known: a hostile package can use 10 minutes and 12 GB, send the code to the registry's host, and lie to a small part's tests.
+- 2026-12-25, 08:14: 10.6 (product questions) is joined with #187 (7e68a21b) and open as the draft #189. Added in the join: a whole handed in while its question is still open is checked
+  but doesn't merge by itself; the user merges it to keep the agent's answer, or picks another ("Let it decide" and autopilot hold nothing). That is decided in `taste.ts` and
+  `question-rows.ts`, which aren't in the guard's list or `risk.yaml`: the user's call. #185 joins it next, as it is ready second.
+- 2026-12-25, 08:21: #187's run at a1df8ff0 passed all five unit parts (none cut off) and four of five window parts. The fifth: `alfred-flow.spec.ts` measured the bar once right after a
+  click, though it grows a moment later on purpose (nothing may move under a held press). The two checks that did so wait for it now; the window is unchanged.
+- 2026-12-25, 08:23: #185's join of #187 (437ae1cc, pushed as 3462a20e) read: a small pull request's check has no budget of its own, counts as it goes, waits for room, and is redone after a
+  stop at the limit with no try used; two days in a row make it the user's; what passed lands at the limit too; a paused run's parts go on, and its pause is no round. #189 joins next.
+- 2026-12-25, 08:29: the bar's test race is confirmed on a real window in the cloud: with the page's timers 300 ms late the old test fails as on GitHub in all three looks, the new one passes,
+  and it still fails when the bar never grows. Found with it: a late release of one press can end the next one while it is held, and the bar moves under it; being fixed on its own.
+- 2026-12-25, 09:06: 10.6 (product questions) is in with #189 (2b6419cd): 69 of 75. It was built on #187, so 10.4's second step (small pull requests) went in with it, and #187 is closed; 10.4
+  stays open, with steps 3, 4 and 5 to come. #187's own last run had failed on time limits alone: three tests and a hook that run a real engine and real git went over Vitest's own 5 and 10 seconds, though
+  the same code passed in #189's run. #190 gives the unit tests one limit of 30 seconds, and brings #187's last test fix and the held press that a late release ended. #189's "New tests" was red for one
+  file it couldn't judge (`ci/test/small-pr.test.ts`), and its Mac job never got a machine. #185's join of product questions (55c3c4f4) is read, with nothing to redo: a pause keeps open questions, an
+  answer starts nothing over the limit, and the two waits are told apart. Step 5 (new packages in a part) may push now.
+- 2026-12-25, 09:26: #190 (the unit tests' time limit, the held press) is in (b57a7a87); its "New tests" was red for one test that pins what didn't change. 10.4's step 5, new packages in a part, is up as
+  the draft #191: what an agent's part brings is installed behind a lock that reaches only the package registry, and only `node_modules` folders come out. Read by me, and its lock tests pass on this Mac
+  behind the real lock, a hard link to a file outside included. Three of its tests failed on a Mac for the test's own sake (there every install has a lock, so none could say it ran outside one) and
+  tell by another mark now. The lock's files are protected and high risk now too. One fresh check of it runs. #185 (10.2) holds all of this but #191, has its text, and waits for GitHub; whichever of
+  the two is second joins the other, as a check's budget, which #191 measures an install by, is gone in #185.
+- 2026-12-25, 09:38: 10.2 (the daily limit is the only limit) is in with #185 (9a40de69): 70 of 75. `check` passed at 5d3c689a; its macos-15 job never got a machine and "New tests" was still running.
+  GitHub couldn't make the merge itself (two merge bases), so this log was joined once more; nothing but this file differs from what was tested. Its join with #191 is made on this Mac (6f2a0c5f, 124
+  related tests pass): a check has no budget of its own any more, so an install in one has its ten minutes. It is pushed once the fresh check of #191 has answered. Left: 10.4, 10.9, 10.13.
+- 2026-12-25, 09:58: the fresh check of #191 (new packages in a part) said "fix first", with two faults, both shown on this Mac. An install could lock its copy of the code (a flag, an access list,
+  no rights), and then the real code was deleted and the run went on over the copy. And a program it left behind could hold its output open, so that the install never ended. Both are fixed in d43cc151, with ten new
+  test cases, all seen failing first; a locked `node_modules` had the same cause. The sandbox itself held. No second check: the fixes are small, and proven behind this Mac's real lock. The same push joins the
+  daily limit (#185). `delete.ts` stays as it was, as its tests pin what it does. Started: 10.4 step 3 (small pull requests that land while a Mac run works), in the daily limit's session.
+- 2026-12-25, 10:37: #191 is in (51fdffc4): 10.4 step 5, a part that brings a package. `check` passed at d43cc151. "New tests" is red for the one test it skips there (a real package from the registry, which ran in both
+  `container` jobs, green); three Mac jobs never got a machine and `mac-lock` is asked for again. 10.4 stays open for steps 3 and 4, so still 70 of 75. Step 3 (small pull requests that land while a Mac run works) is
+  pushed at 98f9c059, its session on its last test run. 10.9 part 3 (both repos at once) is pushed at 53cd2aea, read by me, with its one fresh check running.
+- 2026-12-25, 10:40: the fresh check of 10.9 part 3 (both repos at once, 53cd2aea) says fix first: the second repo's review minutes land on iStack's own ledger row, for good. Also: Alfred's scripts never name the
+  repo on a call about the second one, a repo GitHub refuses mid-run loses tries, a planted check runs beside the other repo's real one, and "merge by itself" off misses a repo with no set yet; five small ones. All
+  ten went to its session, each with a test. Kept apart, one daily limit, off and on, and privacy held. Decided: a planted check waits for every repo's work, as this Mac has 8 GB. 10.4 step 4 (the same from a
+  running cloud job) started, with a trial of the upload on GitHub before any engine code.
+- 2026-12-25, 11:15: `mac-lock (macos-15)`, asked for again after #191, found a real fault: when a run's code can't be put back after an install and the clean-up fails too, the clean-up's error took the place of the one
+  that keeps the run from starting. Fixed in #192, with a test that fails on this Mac too. 10.9 part 3 is up as #193: its ten findings fixed by its session; reading the fixes I found one more (a refusal that names a file
+  like `timeout.yml` counted as a network failure, so no failed try and another paid run), fixed with a test, and put its four files on the guard's and the risk list. No second fresh check: the fixes are small and
+  each has a test. 10.4 step 3 (3cebc7be): the fresh check says fix first, two blockers: a no counted as put right by any file written after it, read or not, and a paid check could start after Stop. All nine went to
+  its session. Decided: a part names the noes it puts right and its check is told them, in place of comparing times. 10.4 step 4 is being built on it; its trial on GitHub said uploads beside a working step do work.
+- 2026-12-25, 11:23: `units (2)` on #192 went red in "pauses nothing while it is switched off", which #192 didn't touch. Not a slow machine: a look reads the limit first and the day's cost after it, so a limit
+  switched off in between still paused the run (and stopped a check). Reproduced here with the gap made wide, the same numbers. Fixed in #192 rather than asked for again: a limit that looks reached is read once more
+  before anything stops, with a test for runs and one for checks, each seen failing without it.
+- 2026-12-25, 11:40: #192 (035184b0) and #193 (aa04c41c) are in, `check` green on both. `mac-lock (macos-15)` passed on #192; it was red on #193 for the fault #192 fixes, and `macos-26` there got no machine. "New tests
+  prove something" was still running on #193. #193 was joined with #192 here first: types, lint, duplicates and 64 related tests pass, and what landed is that very tree. 10.9 has one piece left, the window's switch
+  between repos (piece 4), briefed to the session that built piece 3. Still 70 of 75.
+- 2026-12-25, 11:58: 10.4 step 3 is up as a draft, #194 (d26d9b3a), with all nine findings fixed. I read the fixes and found nothing wrong; a second fresh check runs on them, as the rule for a no is new. 10.4 step 4 is handed over
+  (6652fe1c on claude/wonderful-einstein-09sitk, on top of #194): a cloud run's file goes up every 4 minutes and 30 s after a small pull request, by a step beside the agent's. Tried on GitHub: a job killed by force was
+  picked up from an upload 3 min 51 s old, the job ends 1 s after its agent, and the agent's user can't find the token. It also fixes cloud runs losing all uncommitted files where the repo ignores its packages, as
+  iStack does. I read it and found nothing wrong; its fresh check starts once the Mac is free. For the user, before the cloud is switched on: GitHub's own machine has a token any user on it can read
+  (`/opt/hca/.settings`), so an agent there could too; it isn't ours, and what it allows is unknown.
+- 2026-12-25, 12:08: #194's CI is red for one of its own new tests ("is what red CI is, told within a minute by a real engine's times"): at the real pace a part is taken after two looks 5 s apart, so 10 of
+  the 15 s it waited were gone before anything could happen. The product is right; its session fixes the wait in that test, not by running it again. Its two macos-26 jobs never got a machine.
+- 2026-12-25, 12:18: 10.4 step 3's hand-over is in (56708660): the test at the real pace now waits the minute it claims and was seen failing with the news held back; the shared wait is as it was. Its session's own
+  run: 271 related files, 4586 tests, pass. Decided: a run with a part taken and a refused last hand-in ends as waiting, no failed try, with the reason in the next brief. One merge commit in it (3cebc7be) has
+  Claude as its author, so #194 and step 4, which holds it too, go in as one commit each under Ivan's name.
+- 2026-12-25, 12:31: #194's second check: eight of the nine fixes hold, no blocker, five findings, all sent to its session. The main one: a no is forgotten once its run ends, so in the next run refused work could land with
+  nobody asked. New rule: whoever is checked, part or whole, is told of every no still open on the ticket's branch, from any run, and has to answer for each; naming a no only matters within one run. Also: a part that
+  names a no and is folded no longer holds up the whole, Stop is looked at once more right before a check is paid for, and a part's title no longer stands inside the quoted no. The check of 10.4 step 4 has started.
+  To do: on a Mac some tests fetch iStack's browser (about 70 MB) when the folder of ISTACK_DB has none; that check's runs fetched it again and again, 4.5 GB in all, into its scratch folder, since deleted.
+- 2026-12-25, 12:33: two tests red on #194 at 56708660. One is its own ("stops a check that goes on then, and lands one that passed before"): the test races the engine's look at the daily limit, and its session splits it
+  into two with a fixed order. The other is build/pstack's (both-repos-apart, "the minutes the user looked at a change"): the first repo's first run had no pull request after 30 s, where it takes a few. Not seen on
+  this Mac, three at once included; starts.ts tries a failed start again after 30 s, so something may fail once on Linux. Given to a session there, on claude/first-start-late, to find the cause.
+- 2026-12-25, 12:44: 10.9 part 4, the window's switch between repos, is up as a draft, #195 (a48ec8ce, on the branch #193 came from). The name in the header opens a list with what waits, runs and is wrong in each repo; each
+  repo's part of the window has a bridge that can only ask about that one. I read it and looked at its pictures. One fault, sent back with two tests to write: when a second repo refuses to answer, as with a settings
+  file that can't be read, the header keeps its old state. Its session's own window run goes on; then one fresh check, as a press on the wrong repo would be costly.

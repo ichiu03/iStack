@@ -72,6 +72,8 @@ export interface CloudSetting {
   cloud: Voice;
   /** The most runs there at once: `cloud_at_once` in the settings file. The Mac's have their own. */
   at_once: number;
+  /** Why it is off for a repo that can't have it, whatever is saved; left out for iStack's own. */
+  why?: string;
 }
 
 /** A change that was wrong on purpose, which the final check passed (conductor/planted.ts). */
@@ -142,15 +144,16 @@ export interface AutoMergeSetting {
  */
 export type CostKind = "plan" | "charge" | "mixed" | "unknown";
 
-/** The daily money limit, which new runs, reviews and Alfred wait at. On unless a valid `off` is saved. */
+/**
+ * The daily money limit, the only limit there is: at it, runs that are going are saved and paused, and
+ * nothing new starts. On unless a valid `off` is saved.
+ */
 export interface DailyLimitSetting {
   daily_limit: Voice;
   /** `daily_cap_usd` in `.istack/agents.yaml`, whether the limit is on or off. */
   limit_usd: number;
   /** Dollars spent since local midnight. */
   today_usd: number;
-  /** Dollars set aside for work going on, which count toward the limit until it ends. */
-  held_usd: number;
   /** What the engine's agents' dollars are. */
   cost: CostKind;
 }
@@ -167,6 +170,21 @@ export const STARTING_NAMES: readonly string[] = [
 /** The longest a name may be, in characters, and how many the list may hold. */
 export const NAME_LENGTH = 20;
 export const MOST_NAMES = 50;
+
+/** The outside reviewer: whose own review on GitHub a pull request waits for before iStack merges it. */
+export interface OutsideSetting {
+  /** Its login on GitHub, such as `coderabbitai[bot]`; "" while there is none. */
+  login: string;
+}
+
+/** What the user can settle of the outside reviewer's seat, on a ticket that came to them. */
+export interface OutsideView {
+  login: string;
+  /** It gave neither a yes nor a no, so it can be asked again too; false when it still asked for changes. */
+  silent: boolean;
+  /** It left words then, which only the user can judge. */
+  wrote?: true;
+}
 
 export interface NamesSetting {
   names: string[];
@@ -316,10 +334,10 @@ export interface Route {
   /** The model id from the agent's `models:` in `.istack/agents.yaml`. */
   model: string | null;
   effort: Effort | null;
-  /** The soft budget, from `budgets` by the ticket's size. */
+  /** Null. A route from before the daily limit was the only one still names the budget it had. */
   minutes: number | null;
   usd: number | null;
-  /** The matched rule, the facts behind it, the fallback, the budget and what the user changed, in words. */
+  /** The matched rule, the facts behind it, the fallback and what the user changed, in words. */
   reason: string;
   routed_at: string;
 }
@@ -359,7 +377,7 @@ export interface AgentChoice {
 
 /**
  * A ticket waiting for approval as the queue shows it. `version` stands for its route's agent,
- * model, effort and budget, and its issue's body: approving sends it back, so the user approves
+ * model and effort, and its issue's body: approving sends it back, so the user approves
  * only what they saw. `excerpt` is the start of the issue body, whitespace collapsed.
  */
 export interface WaitingTicket extends RoutedTicket {
@@ -653,8 +671,10 @@ export interface TryState {
 
 /**
  * How a run ended: still `running`; `pr` (it asked for a PR, which the engine opened); `failed`
- * (it ended without one, or with an error); `killed` (past its hard time or dollar budget, or its
- * agent crashed);
+ * (it ended without one, or with an error); `killed` (its agent crashed, or a run in the cloud used all it
+ * may); `paused` (the daily limit was reached: its work is saved, and it goes on from there); `quiet` (nothing
+ * was heard of it for long, so it was saved and goes on; the second time in a row with nothing new done, it
+ * is `failed`);
  * `orphaned` (the engine stopped or restarted mid-run); `unstarted` (claude never ran: no
  * clone, no `claude`); `superseded` (a fix run whose PR was merged, closed or pushed to while it
  * ran, so nothing of it was pushed); `stopped` (by the user); `ticket_problem` (it handed in why the
@@ -663,7 +683,8 @@ export interface TryState {
  * last look after the last failed try, with what it found in `reason`); `planned` (a run that only
  * plans handed in its plan) and `unplanned` (it ended without one the user can read); `not_trivial` (it
  * called its change trivial and iStack doesn't, so nothing was pushed and the same agent does it with
- * pstack). Only `failed`,
+ * pstack); and `waiting` (it handed in small pull requests, or the whole that ends them, which the engine
+ * now has to open, check and land; once its ticket's one big pull request is open it is `pr`). Only `failed`,
  * and `killed` with no new work saved by anything but a crash, count toward `max_failed_attempts`.
  */
 export const RUN_OUTCOMES = [
@@ -677,9 +698,12 @@ export const RUN_OUTCOMES = [
   "stopped",
   "ticket_problem",
   "outside",
+  "paused",
+  "quiet",
   "looked",
   "planned",
   "unplanned",
+  "waiting",
   "not_trivial",
 ] as const;
 export type RunOutcome = (typeof RUN_OUTCOMES)[number];
@@ -808,6 +832,44 @@ export interface TasteView {
   why?: string;
   /** The name of the agent whose question it is; left out when it had none. */
   by?: string;
+  /**
+   * It is about the product, and the user was asked it before the work was handed in without their answer: iStack
+   * doesn't merge the work by itself. Else left out.
+   */
+  asked?: true;
+}
+
+/**
+ * A question about what the product should do, which its ticket doesn't answer: its agent put it to the user
+ * and goes on with all that doesn't wait for it. The question, its answers and `why` are the agent's own words:
+ * plain text with no markup, paths or logins, still untrusted, so show them only as text and as its.
+ */
+export interface QuestionView {
+  /** The run that asked it, and which of its questions it is, from 0: they name it. */
+  attempt: number;
+  place: number;
+  question: string;
+  /** The answers, what its agent would do first. */
+  options: string[];
+  /** What a wrong guess would mean doing again. */
+  why: string;
+  /** The ticket's done criteria that wait for it, in the ticket's words; empty for a ticket without any. */
+  waits: string[];
+  /** What the user answered, as they said it; left out while it waits for them. */
+  answer?: string;
+  /** The name of the agent whose question it is; left out when it had none. */
+  by?: string;
+}
+
+/** The most characters of an answer in the user's own words. */
+export const MOST_ANSWER = 2000;
+
+/** The user's answer: one of the question's own, their own words, or that its agent decides after all. */
+export type QuestionAnswer = { choice: number } | { text: string } | { decide: true };
+
+/** GET conductorQuestions: every question that waits for the user, by ticket. */
+export interface OpenQuestions {
+  questions: (QuestionView & TicketKey & { title: string })[];
 }
 
 /** The most questions of taste one run may leave, and the most answers to one, its own included. */
@@ -860,7 +922,7 @@ export interface Attempt {
   agent: string;
   model: string;
   effort: Effort;
-  /** The soft budget the brief states; the run is stopped at these × `hard_multiplier`. */
+  /** The most a run in the cloud may use (cloud-limits.ts); 0 for one on the Mac, which has no such limit. */
   minutes: number;
   usd_budget: number;
   branch: string;
@@ -947,11 +1009,20 @@ export const UNDO_MS = 6_000;
  * An approval that starts the work (conductorApprove's `start`), until its run starts. `undo`: it
  * starts after `at` unless un-approved; `starting`: any moment now. The rest wait and start by
  * themselves: `slot` for a run to end, `daily_limit` for room in the daily money limit, tomorrow at
- * the latest, `retrying` after something failed, such as reaching GitHub, `ticket` for the tickets its
- * issue says it waits for to merge.
+ * the latest, `paused` for the same with a run of it saved to go on from, `retrying` after something failed, such as reaching GitHub, `ticket` for the tickets its
+ * issue says it waits for to merge, `piece` for its own small pull requests to be checked and land.
  */
 export interface StartView {
-  state: "undo" | "starting" | "slot" | "daily_limit" | "retrying" | "ticket";
+  state:
+    | "undo"
+    | "starting"
+    | "slot"
+    | "daily_limit"
+    | "paused"
+    | "retrying"
+    | "ticket"
+    | "piece"
+    | "question";
   /** When its undo time ends (ISO). */
   at: string;
   /** What it waits for, in plain words; null in `undo` and `starting`. */
@@ -982,6 +1053,8 @@ export interface CategoryFacts {
   reviews: ReviewsState["state"];
   /** In review, with an answer the user picked that couldn't be made: theirs to settle. */
   missed?: boolean;
+  /** Its agent asked the user something about the product, and some of the work waits for their answer. */
+  asks?: boolean;
 }
 
 const CATEGORY: Record<Exclude<TicketState, "in_review">, Category | null> = {
@@ -999,7 +1072,8 @@ const CATEGORY: Record<Exclude<TicketState, "in_review">, Category | null> = {
  * finished (passed or not); paused reviews aren't off.
  */
 export function ticketCategory(facts: CategoryFacts): Category | null {
-  const { state, review, ci, reviews, missed } = facts;
+  const { state, review, ci, reviews, missed, asks } = facts;
+  if (asks) return "needs_yes";
   if (state !== "in_review") return CATEGORY[state];
   if (missed) return "needs_yes";
   return review?.done || (reviews === "off" && ci) ? "ready" : "working";
@@ -1031,7 +1105,7 @@ export interface CloudRunView {
   state: CloudState;
   /**
    * What its conversation says it cost, once it is finished: only an estimate, since its agent could
-   * have written it. The daily limit counts the run's whole budget instead (`attempt.usd`).
+   * have written it. The daily limit counts all the run may cost instead (`attempt.usd`).
    */
   about_usd: number | null;
   /** The user stopped it, and GitHub hasn't ended it yet; else left out. */
@@ -1109,6 +1183,10 @@ export interface BoardTicket extends RoutedTicket {
    * merged that, the merge. Left out for nothing.
    */
   unasked?: string;
+  /** What its agent asked the user about the product, as it was asked, until its PR is up; else left out. */
+  questions?: QuestionView[];
+  /** It came to the user over the outside reviewer's seat, for them to settle; else left out. */
+  outside?: OutsideView;
   /** The questions of taste behind what its PR holds, once that is in review or merged; else left out. */
   taste?: TasteView[];
   /** With those: its PR ends in commits iStack didn't put there, which a change would go on top of. */
@@ -1122,6 +1200,8 @@ export interface BoardTicket extends RoutedTicket {
    * iStack agreed, with the agent's reason in quotation marks; else left out.
    */
   without_pstack?: string;
+  /** That a small part of it got no answer by itself, such as one whose packages couldn't be installed, and why; else left out. */
+  unchecked_part?: string;
   /** The user sent it back, and it waits for what to change, or to be put back; else left out. */
   sent_back?: true;
   /** The rough versions it names, the user's to open; left out for none. */
@@ -1183,7 +1263,30 @@ export interface MainView {
   says: string;
 }
 
-/** Everything the one-page window shows of the conductor's repo, read at once. */
+/** One of the repos iStack works on, or worked on. */
+export interface RepoView {
+  repo: string;
+  /** iStack's own, which is always on. */
+  own: boolean;
+  /** Off, what is under way there ends and nothing new starts; every other route refuses it. */
+  on: boolean;
+  /** What waits for the user there: as many as its board's `waiting`; 0 while it is off. */
+  waiting: number;
+  /** How many runs go on there now. */
+  running: number;
+  /** Why iStack can't work on it, in plain words: GitHub refuses it, it is empty, or has no lockfile. */
+  wrong: string | null;
+}
+
+/** GET repos. */
+export interface ReposView {
+  /** iStack's own first. */
+  repos: RepoView[];
+  /** Why the settings can't be read, so that no other repo gets new work; else null. */
+  problem: string | null;
+}
+
+/** Everything the one-page window shows of one repo, read at once. */
 export interface Board {
   repo: string;
   /**
@@ -1210,9 +1313,16 @@ export interface Board {
   trying?: TryState;
   /** As GET dailyLimit; left out while it can't be read. */
   daily_limit?: DailyLimitSetting;
+  /**
+   * Why iStack can't tell what may run, such as a limit that is wrong in `.istack/agents.yaml`: nothing new
+   * starts until that is put right. Left out while it can.
+   */
+  limits_wrong?: string;
   /** Left out while the checks are all on, as far as iStack knows, and while nothing merges by itself
    * anyway. */
   checks_off?: ChecksOff;
+  /** As GET outside; left out while it can't be read. */
+  outside?: OutsideSetting;
   /** As GET planted; left out while it can't be read. */
   planted?: PlantedSetting;
   /** As GET pstack; left out while it can't be read. */
@@ -1285,6 +1395,7 @@ export const SHIPPED_SHOWN = 50;
 export type Press =
   | "change"
   | "review_again"
+  | "without_outside"
   | "open_pr"
   | "open_first"
   | "try"
@@ -1389,6 +1500,7 @@ export interface CatchUpWaiting extends CatchUpTicket {
     | "clash"
     | "limit"
     | "sent_back"
+    | "question"
     | "main"
     | "copy";
   /** What it is, in one sentence. */
@@ -1841,18 +1953,24 @@ export interface RoughView {
 /**
  * The engine's routes. Answers are JSON; a write needs `content-type: application/json` and
  * answers 400 for a value it won't store, leaving the file unchanged.
+ * Whatever is about one repo is about the one the request names, a read as `?repo=owner/name` and a write as
+ * `repo` in its body, or about iStack's own when it names none: 400 for one that isn't in the settings, 409 for
+ * one that is off there.
+ * - GET repos: ReposView, for the switch between them
  * - GET health: Health
  * - GET settings: Settings. PUT settings {voice: "on" | "off"}: Settings
  * - GET agents: AgentSwitches. PUT `${agents}/<name>` {enabled: boolean}: AgentSwitches; 404
  *   for a name not in the registry
  * - GET look: LookSetting. PUT look {look}: LookSetting
  * - GET cloud: CloudSetting. PUT cloud {cloud: "on" | "off"}: CloudSetting. It holds for runs that start
- *   from then on
+ *   from then on. For another repo than iStack's own it is off, with why, and a PUT answers 409
  * - GET autoMerge: AutoMergeSetting. PUT autoMerge {auto_merge: "on" | "off"}: AutoMergeSetting. Once
  *   turning it off has answered, no merge starts; one already with GitHub still ends
  * - GET dailyLimit: DailyLimitSetting. PUT dailyLimit {daily_limit: "on" | "off"}: DailyLimitSetting.
- *   Off, what today has cost holds nothing up; each ticket's own budget still does. What waits at the
+ *   Off, what today has cost holds nothing up. What waits at the
  *   limit starts by itself once it is off
+ * - GET outside: OutsideSetting. PUT outside {login}: OutsideSetting. "" for nobody; 400, saying why, for a
+ *   login that GitHub doesn't know, or whose review couldn't count; 502 while GitHub can't be asked
  * - GET planted: PlantedSetting. PUT planted {planted: "on" | "off"}: PlantedSetting. Off, one that is
  *   running is stopped at the engine's next look. POST plantedSeen {id}: PlantedSetting. The user has seen
  *   that miss; 404 for an unknown one
@@ -1908,13 +2026,18 @@ export interface RoughView {
  *     open: to `approved`, its start queued as with `start: true`, for the same agent to change that PR;
  *     also while such a start waits. Once the PR has merged it changes nothing there: it is drafted with
  *     Alfred as a new ticket, filed only on the user's yes; 409 while he is on another request
+ *   - POST conductorAnswer {repo, number, attempt, place, choice | text | decide: true}: the user's answer to
+ *     a question about the product (QuestionView), kept as they said it: one of its `options` by place,
+ *     their own words, or that its agent decides after all. Its work goes on from there by itself. The first
+ *     stands: the same again changes nothing, another is a 409, as is one to a question nothing waits for.
+ *     Answers the ticket's questions as `{questions?}`
  *   - POST conductorRequeue {repo, number, undo?}: a `needs_user` ticket back to `new`, for routing
  *     again, its failures forgotten. `undo: true` undoes a Send back instead: straight back to
  *     `awaiting_approval`, its route and failures as they were; 409 when the user didn't send it back
  *   - POST conductorDispatch {repo, number}: starts a worker on an `approved` ticket, answering
- *     its Attempt once the run has started. 409 when the agent is at its concurrency, what the run
- *     may cost doesn't fit in the daily limit, or the ticket no longer fits its route (issue not open,
- *     agent off, labels changed, no budget), which also sends it back to `awaiting_approval`
+ *     its Attempt once the run has started. 409 when the agent is at its concurrency, the daily limit
+ *     is reached, or the ticket no longer fits its route (issue not open,
+ *     agent off, labels changed), which also sends it back to `awaiting_approval`
  *     with the reason, or to `in_review` when the PR it was to fix merged or got new commits; also
  *     when it waits for tickets that haven't merged, and then it starts by itself once they have,
  *     or goes to `needs_user` when it never could (a circle, or one closed unmerged or missing);
@@ -1927,9 +2050,13 @@ export interface RoughView {
  *   - POST conductorLooked {repo, number, ...LookedAt}: how long the user's visit to a finished ticket's
  *     page is by now; told again as it goes on, and the longest it was told counts. 400 unless `pr` is
  *     one of the ticket's
+ *   - POST conductorWithoutOutside {repo, number}: a `needs_user` ticket with an `outside` back to
+ *     `in_review`, to go on without the outside reviewer's review of that commit; POST conductorAskOutside
+ *     {repo, number}: the same to wait for it anew, once iStack has asked for it again; 409 for any other
  *   - POST conductorReviewAgain {repo, number}: a `needs_user` ticket back to `in_review`, its
  *     earlier reviews no longer counted; 409 unless its PR is open and reviews are on
  * - POST conductorResumeReviews {}: ReviewsState. Ends a pause of automatic reviews
+ * - GET conductorQuestions: OpenQuestions, what agents asked the user about the product and still wait for
  * - GET conductorDecisions ?number=<issue>: RunDecisions[], the decision logs of the ticket's runs, the
  *   last run's first; 400 for a bad number
  * - GET conductorRuns: Runs, the running and in-review tickets with their log tails
@@ -1980,12 +2107,14 @@ export interface RoughView {
  */
 export const ROUTES = {
   health: "/health",
+  repos: "/repos",
   settings: "/settings",
   agents: "/settings/agents",
   look: "/settings/look",
   autoMerge: "/settings/auto-merge",
   cloud: "/settings/cloud",
   dailyLimit: "/settings/daily-limit",
+  outside: "/settings/outside-reviewer",
   planted: "/settings/planted",
   plantedSeen: "/settings/planted/seen",
   pstack: "/pstack",
@@ -2003,6 +2132,8 @@ export const ROUTES = {
   conductorRoute: "/conductor/route",
   conductorRequeue: "/conductor/requeue",
   conductorReviewAgain: "/conductor/review-again",
+  conductorWithoutOutside: "/conductor/without-outside",
+  conductorAskOutside: "/conductor/ask-outside",
   conductorResumeReviews: "/conductor/resume-reviews",
   conductorQueue: "/conductor/queue",
   conductorBoard: "/conductor/board",
@@ -2010,6 +2141,8 @@ export const ROUTES = {
   conductorApprove: "/conductor/approve",
   conductorPlanChange: "/conductor/plan-change",
   conductorTaste: "/conductor/taste",
+  conductorQuestions: "/conductor/questions",
+  conductorAnswer: "/conductor/answer",
   conductorReassign: "/conductor/reassign",
   conductorEffort: "/conductor/effort",
   conductorSendBack: "/conductor/send-back",

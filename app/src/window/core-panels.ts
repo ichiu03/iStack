@@ -15,6 +15,7 @@ import type {
 } from "../../../engine/src/api.ts";
 import { checksOffWords } from "./core-checks.ts";
 import { leftoversView } from "./core-leftovers.ts";
+import { outsiderView } from "./core-outsider.ts";
 import { plantedToggle } from "./core-planted.ts";
 import type { State } from "./core-state.ts";
 import { namesView } from "./core-tags.ts";
@@ -142,16 +143,15 @@ const COSTS: Record<CostKind, string> = {
 
 const dollars = (usd: number) => `$${usd.toFixed(2)}`;
 
-/** The limit's amount, what today has spent and set aside, and what those dollars are. */
-function limitHint({ daily_limit, limit_usd, today_usd, held_usd, cost }: DailyLimitSetting) {
+/** The limit's amount, what today has spent, and what those dollars are. */
+function limitHint({ daily_limit, limit_usd, today_usd, cost }: DailyLimitSetting) {
   const limit = dollars(limit_usd);
   const spent = dollars(today_usd);
   const today =
     daily_limit === "on"
       ? `${spent} of ${limit} spent today`
       : `Off: nothing waits at ${limit}. ${spent} spent today`;
-  const held = held_usd > 0 ? `, ${dollars(held_usd)} set aside for work going on` : "";
-  return `${today}${held}. ${COSTS[cost]}`;
+  return `${today}. ${COSTS[cost]}`;
 }
 
 function toggles(state: State): SettingsView["toggles"] {
@@ -232,6 +232,7 @@ export const settingsView = (state: State, now: number): SettingsView => ({
   toggles: toggles(state),
   models: modelsView(state),
   names: namesView(state),
+  outsider: outsiderView(state),
   leftovers: leftoversView(state),
   synced: synced(state, now),
   syncing: state.sync.running,

@@ -4,6 +4,7 @@
 // the engine only reads it), and a call opened from a git worktree of that copy is found too.
 import { readdir } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
+import { callFile } from "../alfred/call-file.ts";
 import { kindOf, readPlain } from "./files.ts";
 
 export interface Checkouts {
@@ -12,8 +13,15 @@ export interface Checkouts {
   problem: string | null;
 }
 
-/** The file that names it: `call-checkout`, beside the settings file. */
-export const checkoutFile = (settingsFile: string) => join(dirname(settingsFile), "call-checkout");
+/** Whose calls: the repo's, and iStack's own when that is another. */
+export interface CallsOf {
+  settingsFile: string;
+  repo: string;
+  own?: string;
+}
+
+/** The file that names it: `call-checkout`, where the scripts find a repo's call files (call-file.ts). */
+const checkoutFile = (of: CallsOf) => callFile("call-checkout", of);
 
 const textOf = async (path: string) => {
   const read = await readPlain(path);
@@ -38,8 +46,8 @@ async function worktrees(main: string): Promise<string[]> {
 }
 
 /** The copy of `repo` the last call was in, and its worktrees; none before the first call. */
-export async function checkouts(settingsFile: string, repo: string): Promise<Checkouts> {
-  const main = await textOf(checkoutFile(settingsFile));
+export async function checkouts({ repo, ...of }: CallsOf): Promise<Checkouts> {
+  const main = await textOf(checkoutFile({ repo, ...of }));
   if (!main) return { dirs: [], problem: null };
   const git = join(main, ".git");
   if (!isAbsolute(main) || (await kindOf(git)) !== "folder") {

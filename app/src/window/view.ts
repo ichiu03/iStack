@@ -36,6 +36,10 @@ export type Intent =
   | { do: "typePlan"; text: string }
   /** Sends that text to the plan's agent. */
   | { do: "changePlan" }
+  /** Every keystroke in the box for an answer to one of the shown ticket's questions: the core keeps the text. */
+  | { do: "typeAnswer"; question: string; text: string }
+  /** Answers it: with one of its answers, with what is typed, or by leaving it to its agent. */
+  | { do: "answerAgent"; question: string; said: { choice: number } | { decide: true } | "typed" }
   /** Has the shown ticket changed to another answer to a question of taste, by the option's id. */
   | { do: "pickTaste"; option: string }
   | { do: "openLog" }
@@ -61,6 +65,9 @@ export type Intent =
   | { do: "removeName"; name: string }
   /** Puts the starting names back. */
   | { do: "startingNames" }
+  /** Every keystroke in the field of the outside reviewer's login. */
+  | { do: "typeOutsider"; text: string }
+  | { do: "saveOutsider" }
   | { do: "syncNow" }
   /** Asks for a new report of what the user missed. */
   | { do: "makeReport" }
@@ -130,6 +137,9 @@ export type TicketAction =
   | "tryAgain"
   | "change"
   | "reviewAgain"
+  /** Has its pull request go on without the outside reviewer's review, or asks for that once more. */
+  | "withoutOutside"
+  | "askOutside"
   | "openPr"
   /** Opens the other pull request that is to be closed or merged before its own. */
   | "openFirst"
@@ -340,6 +350,8 @@ export interface TicketView {
   why: WhyView | null;
   /** On a high-risk ticket until it is built: the plan the user okays first. Left out for none. */
   plan?: PlanSection | null;
+  /** What its agent asked the user about the product, until its work is finished. Left out for none. */
+  questions?: QuestionSection | null;
   /** On finished work: the questions of taste its agent answered by itself. Left out for none. */
   taste?: TasteSection | null;
   /** Who builds or built it, then who reviews or reviewed it; empty when nobody named has. */
@@ -356,6 +368,8 @@ export interface TicketView {
   checkers?: CheckersView;
   /** That its work was made without pstack, with its agent's reason; left out for any other. */
   withoutPstack?: string;
+  /** That a small part of it got no answer by itself, and why; left out for any other. */
+  uncheckedPart?: string;
   /** Once a run has ended: the button for its decision log (`openDecisions`), or that there is none. */
   decisions?: { kept: boolean; text: string } | null;
   /** Its buttons in order, one of them the main one at most; empty while there is nothing to press. */
@@ -417,6 +431,37 @@ export interface PlanSection {
   /** The box to say what to change; null unless the plan waits for the user. */
   form: { text: string; canSend: boolean; busy: boolean } | null;
 }
+
+/** What an agent asked the user about the product: some of its work waits for the answer. */
+export interface QuestionSection {
+  /** "A question for you, in Molly's own words". */
+  label: string;
+  /** What iStack says goes on meanwhile; null when nothing does. */
+  says: string | null;
+  questions: AskedQuestion[];
+  /** How the user changes what they answered; null while they have answered none. */
+  change: string | null;
+}
+
+/** One of them. All but the user's answer and the labels iStack gives are its agent's own words. */
+export interface AskedQuestion {
+  id: string;
+  question: string;
+  /** What a wrong guess would mean doing again. */
+  why: string;
+  /** What of the ticket waits for it. */
+  waits: string[];
+  /** The answers to press, its agent's own first and marked so; empty once it is answered. */
+  options: { label: string; mark: string | null }[];
+  /** The button that leaves it to the agent, and the box for the user's own words; null once answered. */
+  decide: string | null;
+  form: { text: string; canSend: boolean; busy: boolean } | null;
+  /** What the user said; null until then. */
+  answer: string | null;
+}
+
+/** The longest answer the box takes: the engine's MOST_ANSWER, as the page loads none of its code. */
+export const MOST_ANSWER_TEXT = 2_000;
 
 /** What an agent asked itself about looks or taste, and answered. Nothing waits for the user here. */
 export interface TasteSection {
@@ -659,6 +704,8 @@ export interface SettingsView {
   /** Left out or null until they are read. */
   models?: ModelsView | null;
   names: NamesView;
+  /** Null or left out until the board has been read. */
+  outsider?: OutsiderView | null;
   leftovers: LeftoversView;
   /** "Checked GitHub 2 minutes ago". */
   synced: string;
@@ -707,6 +754,17 @@ export interface ModelsView {
     efforts: Option[];
     disabled: boolean;
   }[];
+}
+
+/** The outside reviewer, for the user to name or let go. */
+export interface OutsiderView {
+  /** What the field says: what the user has typed, else who it is now; "" for nobody. */
+  text: string;
+  /** What naming one does, or what the one named now needs. */
+  hint: string;
+  canSave: boolean;
+  /** Why the last change wasn't made. */
+  error: string | null;
 }
 
 /** The names agents are given, for the user to edit. */
@@ -885,6 +943,19 @@ export const IDS = {
   /** A labelled <textarea> in a <form> whose submit asks for the change. */
   planText: "ticket-plan-text",
   planChange: "ticket-plan-change",
+  /** The questions about the product: one `question` each, with `data-id`. */
+  questions: "ticket-questions",
+  questionSays: "ticket-questions-says",
+  question: "ticket-question",
+  questionWhy: "ticket-question-why",
+  questionWaits: "ticket-question-waits",
+  /** A button per answer, with `data-id`, and one that leaves it to the agent. */
+  questionPick: "ticket-question-pick",
+  /** A labelled <textarea> in a <form> whose submit sends the answer. */
+  questionText: "ticket-question-text",
+  questionSend: "ticket-question-send",
+  questionAnswer: "ticket-question-answer",
+  questionChange: "ticket-question-change",
   /** The questions of taste: one `tasteQuestion` each, with `data-id`. */
   taste: "ticket-taste",
   tasteSays: "ticket-taste-says",
@@ -905,6 +976,7 @@ export const IDS = {
   checkers: "checkers",
   checker: "checker",
   withoutPstack: "without-pstack",
+  uncheckedPart: "unchecked-part",
   openIssue: "open-issue",
   /** One per action, with `data-action`. */
   action: "ticket-action",
@@ -983,6 +1055,13 @@ export const IDS = {
   startingNames: "settings-names-reset",
   /** role="alert", beside the name field. */
   namesError: "settings-names-error",
+  outsider: "settings-outsider",
+  outsiderHint: "settings-outsider-hint",
+  /** A one-line <input> in a <form> whose submit saves it. */
+  outsiderInput: "settings-outsider-input",
+  saveOutsider: "settings-outsider-save",
+  /** role="alert", under that field. */
+  outsiderError: "settings-outsider-error",
   sync: "settings-sync",
   findLeftovers: "leftovers-find",
   cleanLeftovers: "leftovers-clean",

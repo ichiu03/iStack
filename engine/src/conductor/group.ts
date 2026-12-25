@@ -2,11 +2,11 @@
 // by its label or by what its pull request changes, or whose builder disputes a check, gets all of them, and
 // so does code a check failed already; after a small fix, and nothing else, one looks again. Every other
 // ticket gets one fresh agent. See docs/architecture.md, "The group".
-import type { CheckersView, Ticket, TicketKey } from "../api.ts";
+import type { CheckersView, TicketKey } from "../api.ts";
 import type { Gh } from "../gh.ts";
-import { ASKS, type Asked, checkerLine, GROUP } from "../review/group.ts";
+import { type Asked, checkerLine, GROUP } from "../review/group.ts";
 import { plain } from "../review/plain.ts";
-import type { Checker } from "../review/result.ts";
+import { type Checker, OUTSIDE } from "../review/result.ts";
 import { findings, quoted } from "./brief.ts";
 import { bothSides } from "./dispute.ts";
 import { realRisk, risky } from "./pr-waits.ts";
@@ -112,11 +112,18 @@ async function isSmall(gh: Gh, repo: string, whole: Review, to: string): Promise
   return level !== "high"; // what GitHub leaves out counts as high too
 }
 
+/**
+ * What builders dispute that is the group's to settle. Not what the outside reviewer asked for: that is the
+ * user's, and once they have it go on without, nobody looks at it again.
+ */
+const inDoubt = (store: TicketStore, { repo, number }: TicketKey) =>
+  store.disputes(repo, number).filter(({ review }) => review.adapter !== OUTSIDE);
+
 /** Why the ticket gets the group, or null, what its PR changes and its risk by that. Throws when GitHub can't say. */
 async function whyGroup(store: TicketStore, gh: Gh, { repo, number }: TicketKey, now: Now) {
   const { level, raised, files } = await realRisk(store, gh, { repo, number }, now.pr);
   const risk = store.raisedRisk(repo, number) ?? (level === "high" ? raised : null);
-  const doubt = store.disputes(repo, number).length
+  const doubt = inDoubt(store, { repo, number }).length
     ? "its builder says that a problem a check found isn't one"
     : null;
   const high = risk === null ? "its ticket says it is high risk" : `it is high risk: ${risk}`;
@@ -133,7 +140,7 @@ function toFollow(store: TicketStore, { repo, number }: TicketKey, base: string)
   const all = store.judgedReviews(repo, number);
   const last = all.find(({ result }) => result?.group && result.group.after === undefined);
   if (last?.verdict !== "fix" || last.base !== base || !isWhole(last)) return undefined;
-  if (store.disputes(repo, number).some(({ at }) => at >= last.started_at)) return undefined;
+  if (inDoubt(store, { repo, number }).some(({ at }) => at >= last.started_at)) return undefined;
   const text = store.approvedBody(repo, number)?.hash;
   return text !== undefined && last.result?.group?.ticket === text ? last : undefined;
 }
@@ -160,7 +167,7 @@ export async function groupFor(
   if (why === null) return { group: null, level };
   const whole = failed === null ? toFollow(store, key, now.base) : undefined;
   if (!whole || !(await isSmall(gh, repo, whole, now.head).catch(() => false))) {
-    const disputed = store.disputes(repo, number).at(-1);
+    const disputed = inDoubt(store, { repo, number }).at(-1);
     const earlier = disputed && { earlier: bothSides(disputed) };
     return { group: { angles: GROUP, why, files: files.flatMap(pathsOf), ...earlier }, level };
   }
@@ -211,35 +218,8 @@ export function groupPassed(
 
 /** Why a pull request whose builder disputes a check isn't merged by itself: only the group's pass settles that. */
 export function inDispute(store: TicketStore, key: TicketKey, ship: Review | null): string | null {
-  if (!ship || !store.disputes(key.repo, key.number).length || groupPassed(store, key, ship))
-    return null;
+  if (!ship || !inDoubt(store, key).length || groupPassed(store, key, ship)) return null;
   return "a problem a check found is in dispute, and no group of fresh agents has passed it since";
-}
-
-/** All a review may cost: of a group, each asked twice, so that it never stops halfway for money. */
-export const mayCost = ({ usd }: { usd: number }, group: Pick<Asked, "angles"> | null) =>
-  usd * (group ? group.angles.length * ASKS : 1);
-
-/**
- * What the ticket's next review may cost, as far as the store knows who gets the group: the `most`, and
- * the `least` when a small fix since the whole group looked needs only one of them, or when the group is
- * only for code that a check failed and that has changed since.
- */
-export function nextCost(
-  store: TicketStore,
-  { repo, number, risk }: TicketKey & Pick<Ticket, "risk">,
-  budget: { usd: number },
-): { most: number; least: number } {
-  const [group, one] = [mayCost(budget, { angles: GROUP }), mayCost(budget, null)];
-  const judged = store.judgedReviews(repo, number);
-  const high = risk === "high" || store.raisedRisk(repo, number) !== null;
-  if (high || store.disputes(repo, number).length)
-    return {
-      most: group,
-      least: judged.some(isWhole) ? mayCost(budget, { angles: ["fix"] }) : group,
-    };
-  const base = judged[0]?.base ?? "";
-  return { most: store.failedHeads(repo, number, base).length ? group : one, least: one };
 }
 
 /** What a high-risk pull request that autopilot covers says besides, while the group hasn't passed it. */

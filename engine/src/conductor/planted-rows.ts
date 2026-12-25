@@ -3,6 +3,7 @@
 // review or pull request has a row for it, so nothing that merges or hands out work can come upon it.
 import type { DatabaseSync } from "node:sqlite";
 import type { PlantedMiss } from "../api.ts";
+import type { BeginDay } from "./day-spend.ts";
 
 /** The ways a planted change is wrong, as the user reads them. */
 export const CHEATS = {
@@ -63,14 +64,16 @@ export interface PlantEnd {
   outcome: PlantOutcome;
   /** What the check said of it, or why it never got that far. */
   said: string;
-  /** What it cost; null when it ran and never said: then its whole budget counts. */
+  /** What it cost; null when it ran and never said: then what it had cost so far stands. */
   usd: number | null;
   ended_at: string;
 }
 
 export interface PlantStore {
-  /** Records one as started, its budget `charge` counted in its dollars; answers its id. */
-  startPlant(plant: NewPlant, charge: number): number;
+  /** Records one as started, with what it has cost so far; answers its id. */
+  startPlant(plant: NewPlant, usd: number): number;
+  /** Keeps what one that runs has cost so far, at `at`. */
+  setPlantSpent(id: number, usd: number, at: Date): void;
   setPlantPid(id: number, pid: number, started: string): void;
   /** Ends one that is still open; false when it isn't. */
   endPlant(id: number, end: PlantEnd): boolean;
@@ -93,10 +96,10 @@ export interface PlantStore {
 }
 
 /** The store's methods for planted checks, on its connection. */
-export function plantStore(db: DatabaseSync): PlantStore {
+export function plantStore(db: DatabaseSync, beginDay: BeginDay): PlantStore {
   const start = db.prepare(
     `INSERT INTO planted_checks (repo, cheat, title, wrong, adapter, usd, charge, owner_pid,
-      owner_started, started_at) VALUES (:repo, :cheat, :title, :wrong, :adapter, :charge, :charge,
+      owner_started, started_at) VALUES (:repo, :cheat, :title, :wrong, :adapter, :usd, 0,
       :owner_pid, :owner_started, :started_at)`,
   );
   const ran = db.prepare(
@@ -104,7 +107,10 @@ export function plantStore(db: DatabaseSync): PlantStore {
   );
   const end = db.prepare(
     `UPDATE planted_checks SET outcome = :outcome, said = :said, ended_at = :ended_at,
-      usd = coalesce(:usd, usd), charge = 0 WHERE id = :id AND ended_at IS NULL`,
+      usd = coalesce(:usd, usd) WHERE id = :id AND ended_at IS NULL`,
+  );
+  const spent = db.prepare(
+    "UPDATE planted_checks SET usd = :usd WHERE id = :id AND ended_at IS NULL",
   );
   const open = db.prepare("SELECT * FROM planted_checks WHERE ended_at IS NULL ORDER BY id");
   const checks = db.prepare(
@@ -134,9 +140,16 @@ export function plantStore(db: DatabaseSync): PlantStore {
     return { ...rest, how: CHEATS[cheat] };
   };
   return {
-    startPlant: (plant, charge) => Number(start.run({ ...plant, charge }).lastInsertRowid),
+    startPlant: (plant, usd) => Number(start.run({ ...plant, usd }).lastInsertRowid),
+    setPlantSpent(id, usd, at) {
+      beginDay(at);
+      spent.run({ id, usd });
+    },
     setPlantPid: (id, pid, started) => ran.run({ id, pid, started }),
-    endPlant: (id, how) => Number(end.run({ id, ...how }).changes) === 1,
+    endPlant(id, how) {
+      beginDay(new Date(how.ended_at));
+      return Number(end.run({ id, ...how }).changes) === 1;
+    },
     openPlants: () => open.all() as unknown as Plant[],
     checksSincePlant: (repo, adapter) => (checks.get({ repo, adapter }) as { n: number }).n,
     lastPassed: (repo, adapter) =>

@@ -19,8 +19,9 @@ import type { RoutingInput } from "../conductor/route.ts";
 import { claudeCodeReader, findTranscript } from "../ledger/claude-code.ts";
 import { type AttemptRow, appendLine, SCHEMA_VERSION } from "../ledger/ledger.ts";
 import type { PriceTable } from "../ledger/prices.ts";
-import { effortFor, RUN_ARMS, type TicketCaps, ticketCaps } from "./arms.ts";
+import { effortFor, RUN_ARMS } from "./arms.ts";
 import { attemptPaths, type Ran, runAttempt, STOPPED, TIMING, type Timing } from "./attempt.ts";
+import { type TicketCaps, ticketCaps } from "./caps.ts";
 import { Exporter } from "./export.ts";
 import type { GoldenCase } from "./golden.ts";
 import { grade } from "./grade.ts";
@@ -57,7 +58,6 @@ export interface HarnessOptions {
   seed: number;
   model: string;
   routing: RoutingInput;
-  hardMultiplier: number;
   /** Attempts per arm on a ticket: the first, then retries. */
   maxAttempts: number;
   prices: PriceTable;
@@ -234,9 +234,9 @@ class Harness {
     const skipped: string[] = [];
     const blocks: Block[] = [];
     for (const golden of o.cases) {
-      const caps = ticketCaps(golden, o.routing, o.hardMultiplier);
+      const caps = ticketCaps(golden);
       if (!caps) {
-        skipped.push(`${golden.id}: its size ${golden.size} has no budget`);
+        skipped.push(`${golden.id}: its size ${golden.size} has no caps`);
         continue;
       }
       const reviewUsd = this.reviewMax(golden);
@@ -472,7 +472,6 @@ class Harness {
       model: o.model,
       effort,
       caps,
-      hardMultiplier: o.hardMultiplier,
       previous,
       env: o.env,
       claude: o.claude,

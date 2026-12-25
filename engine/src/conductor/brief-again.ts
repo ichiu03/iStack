@@ -10,6 +10,7 @@ import {
   clashOf,
   findings,
   fixSection,
+  limitsLine,
   part,
   quoted,
   undoneSection,
@@ -45,6 +46,8 @@ const WENT: Partial<Record<Attempt["outcome"], string>> = {
   pr: "opened or updated its pull request",
   failed: "failed",
   killed: "was stopped",
+  paused: "was paused: the day's money was spent, and nothing was wrong with its work",
+  quiet: "was stopped, as nothing was heard of it for long",
   orphaned: "was cut short",
   unstarted: "never started",
   stopped: "was stopped by the user",
@@ -54,6 +57,7 @@ const WENT: Partial<Record<Attempt["outcome"], string>> = {
   looked: "was a last look at what the tries before it took for granted",
   planned: "handed in its plan and built nothing",
   unplanned: "ended without a plan",
+  waiting: "handed in what it had for its ticket's own branch",
   not_trivial:
     "called its change trivial, which iStack didn't take, so nothing of it was handed in",
 };
@@ -110,15 +114,24 @@ export const newPlace = (
 export const placeOf = (news: News | undefined, branch: string) =>
   news ? newPlace(news, branch) : `- You are in a clone of the repo, on branch \`${branch}\`.`;
 
+/** What it goes on for, in a line. */
+function toDo({ fix }: BriefInput, { resume }: News): string {
+  if (resume.since.at(-1)?.outcome === "paused")
+    return "Nothing went wrong: you were only paused. Go on where you left off.";
+  return fix && "picks" in fix
+    ? "The work is done but for one change the user wants."
+    : "Fix what went wrong, building on what you learned: don't repeat what failed.";
+}
+
 /** The brief of a run that goes on with an earlier one's conversation: only what is new. */
 export function resumedBrief(input: BriefInput, news: News): string {
-  const { attempt, hardMultiplier: hard, packages, fix, saved, undone, skill } = input;
-  const { number, repo, branch, effort, minutes, usd_budget: usd } = attempt;
+  const { attempt, packages, fix, saved, undone, skill } = input;
+  const { number, repo, branch, effort } = attempt;
   const [pr, said] = [prFiles(attempt.log), saidFiles(attempt.log)];
   return `# Ticket #${number} of ${repo}, attempt ${attempt.attempt}: go on
 
 This is your own conversation on this ticket. Its rules, its ticket and what you may do still hold; below
-is only what is new. ${fix && "picks" in fix ? "The work is done but for one change the user wants." : "Fix what went wrong, building on what you learned: don't repeat what failed."}
+is only what is new. ${toDo(input, news)}
 
 ## What happened since
 ${went(news.resume)}
@@ -128,13 +141,12 @@ ${since(news)}
 ## This run
 ${newPlace(news, branch, saved)}
 ${news.steps}
-- Effort: ${effort}. Budget, new for this run: ${minutes} min and $${usd}. It is stopped at
-  ${minutes * hard} min or $${(usd * hard).toFixed(2)}.
+- Effort: ${effort}. ${limitsLine(attempt)}
 ${packages ? `- Packages: ${packages}\n` : ""}${fix ? askForPush(fix, pr.body) : askForPr(pr, number)}
 - A problem with the ticket goes in \`${said.problem}\`, and other problems you spot in \`${said.drafts}\`.
 ${askTaste(said.taste, input.left)}
 ${part(skill)}${saved ? useSaved(saved, clashOf(fix)) : ""}
-${undone ? undoneSection(undone) : ""}${fix ? fixSection(fix, said.disputed) : ""}${news.rewritten ? `## The ticket, which has changed\n${proofRule(input.body)}\n${theTicket(input)}\n` : ""}`;
+${part(input.questions)}${part(input.pieces)}${undone ? undoneSection(undone) : ""}${fix ? fixSection(fix, said.disputed) : ""}${news.rewritten ? `## The ticket, which has changed\n${proofRule(input.body)}\n${theTicket(input)}\n` : ""}`;
 }
 
 /**
@@ -142,8 +154,8 @@ ${undone ? undoneSection(undone) : ""}${fix ? fixSection(fix, said.disputed) : "
  * agent remembers none of them, so it gets the ticket too.
  */
 export function lookBrief(input: BriefInput, tries: string[], news?: News): string {
-  const { attempt, hardMultiplier: hard, fix, saved } = input;
-  const { number, repo, branch, minutes, usd_budget: usd } = attempt;
+  const { attempt, fix, saved } = input;
+  const { number, repo, branch } = attempt;
   return `# Ticket #${number} of ${repo}: one last look, which changes nothing
 
 ${tries.length} tries on this ticket failed, so it goes back to the user after this. How they went:
@@ -163,7 +175,7 @@ change a pull request.
 ${part(input.pstack)}
 ## This run
 ${placeOf(news, branch)}
-- It is stopped at ${minutes * hard} min or $${(usd * hard).toFixed(2)}.
+- ${limitsLine(attempt)}
 ${input.packages ? `- Packages: ${input.packages}\n` : ""}${saved ? `- What attempt ${saved.attempt} left without handing it in is the tag \`${SAVED_TAG}\`.\n` : ""}
 ${news && !news.rewritten ? "" : `## The ticket\n${theTicket(input)}\n`}`;
 }

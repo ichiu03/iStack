@@ -176,7 +176,6 @@ export async function runCommand(request: RunRequest, deps: RunDeps): Promise<st
       runId,
       ...defaults(request, (await usualTerms(registry)).model),
       routing: await routingInput(registry, join(runDir, "settings")),
-      hardMultiplier: limits.hard_multiplier,
       maxAttempts: limits.max_failed_attempts,
       prices: await loadPrices(join(REPO, ".istack", "prices.yaml")),
       env,

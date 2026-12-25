@@ -10,6 +10,7 @@ import {
   type Board,
   CATCH_UP_REASONS,
   type CatchUpAnswer,
+  type CloudSetting,
   EFFORTS,
   type Effort,
   ENGINE_NAME,
@@ -17,6 +18,8 @@ import {
   LOOKS,
   type LookSetting,
   type NamesSetting,
+  type OutsideSetting,
+  type QuestionAnswer,
   REPORT_WINDOWS,
   type ReportWindow,
   type Results,
@@ -50,15 +53,17 @@ import { readWords } from "./conductor/autopilot-words.ts";
 import { runView } from "./conductor/board.ts";
 import { type CatchUpSource, catchUp, lastCatchUp } from "./conductor/catch-up.ts";
 import { runDecisions } from "./conductor/decision-log.ts";
-import { dailyLimitSetting } from "./conductor/dispatch.ts";
+import { dailyLimitSetting, limitTrouble } from "./conductor/dispatch.ts";
 import { readHistory } from "./conductor/history.ts";
 import { canRun, launch, type Workers } from "./conductor/launch.ts";
 import { cleanLeftovers, findLeftovers } from "./conductor/leftovers.ts";
 import { liveReads } from "./conductor/live-reads.ts";
 import { autoMergeSetting } from "./conductor/merges.ts";
+import { askAgain, goWithout, outsiderOf } from "./conductor/outside-review.ts";
 import { readPage } from "./conductor/page.ts";
 import { plantedSetting } from "./conductor/planted.ts";
 import { noteHead } from "./conductor/pr-waits.ts";
+import { allOpen, answerQuestion } from "./conductor/questions.ts";
 import { noteLooked } from "./conductor/review-minutes.ts";
 import { evidenceShown, settlePr } from "./conductor/reviews.ts";
 import { refreshWaiting, requeue, routeTickets, routingInput } from "./conductor/route.ts";
@@ -77,7 +82,9 @@ import { cleanNames, faultOf } from "./names.ts";
 import type { Problems } from "./problems/problems.ts";
 import { NO_LOOK, noteLook, pstackHome, pstackView } from "./pstack/in-use.ts";
 import { readRegistry, readRepo } from "./registry.ts";
+import { type Holds, sameRepo } from "./repos.ts";
 import { viewPr } from "./review/gather.ts";
+import { outsiderNamed } from "./review/outside-login.ts";
 import { rolesSetting } from "./roles.ts";
 import type { RoughSays } from "./rough/asked.ts";
 import { heardIn } from "./rough/on-ticket.ts";
@@ -87,6 +94,7 @@ import {
   readCloud,
   readLook,
   readNames,
+  readOutsideReviewer,
   readVoice,
   whileNothingStarts,
   writeAgent,
@@ -95,6 +103,7 @@ import {
   writeDailyLimit,
   writeLook,
   writeNames,
+  writeOutsideReviewer,
   writePlanted,
   writeRole,
   writeVoice,
@@ -102,6 +111,7 @@ import {
 import { finishedPage } from "./try/finished.ts";
 import { COMMIT } from "./try/pull.ts";
 import type { Tries } from "./try/runner.ts";
+import { everyRepo, forNamed, isAnother, type Others, reposView } from "./which-repo.ts";
 
 export interface EngineOptions {
   port: number;
@@ -114,8 +124,14 @@ export interface EngineOptions {
   ticketsFile: string;
   /** How the conductor reaches GitHub. */
   gh: Gh;
-  /** The GitHub repo the conductor works on, `owner/name`; see readRepo. */
+  /** iStack's own GitHub repo, `owner/name`, see readRepo; or the one a request is about (which-repo.ts). */
   repo: string;
+  /** iStack's own when `repo` is another; else left out. */
+  own?: string;
+  /** The other repos this engine works on. */
+  others?: Others;
+  /** What keeps a run from starting on `repo`; nothing when left out. */
+  holds?: Holds | undefined;
   /** Reported on /health; see buildId in api.ts. */
   build: string;
   /** What runs workers; without it, dispatch answers 503. */
@@ -127,7 +143,7 @@ export interface EngineOptions {
   /** The rough versions Alfred makes; without them there are none, and their writes answer 503. */
   rough?: Rough;
   /** What opens a PR's version to try; without it, that answers 503. */
-  tries?: Tries;
+  tries?: Tries | undefined;
   /** What keeps the Mac awake for autopilot and ends it; without it autopilot can't be turned on. */
   autopilot?: AutopilotWatch;
 }
@@ -154,14 +170,38 @@ export function isLocalHost(req: IncomingMessage): boolean {
   return LOCAL_NAMES.has(name);
 }
 
+/** The body of each write, read once: the repo it names is looked at before its handler has it. */
+const bodies = new WeakMap<IncomingMessage, Promise<string>>();
+
+function textOf(req: IncomingMessage): Promise<string> {
+  const reading = async () => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    return body;
+  };
+  const text = bodies.get(req) ?? reading();
+  bodies.set(req, text);
+  return text;
+}
+
+/** What a write's body names as its repo; undefined too for a body the handler is to refuse. */
+async function repoIn(req: IncomingMessage): Promise<unknown> {
+  if (req.method === "GET" || !req.headers["content-type"]?.startsWith("application/json")) return;
+  const text = await textOf(req);
+  try {
+    return (JSON.parse(text) as { repo?: unknown } | null)?.repo;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The JSON object a write sends (null counts as {}), or undefined once an error has been sent. */
 export async function readJson(req: IncomingMessage, res: ServerResponse) {
   // Browsers can't send application/json cross-origin without a CORS preflight, which we never grant.
   if (!req.headers["content-type"]?.startsWith("application/json")) {
     return send(res, 415, { error: "expected application/json" });
   }
-  let body = "";
-  for await (const chunk of req) body += chunk;
+  const body = await textOf(req);
   let parsed: unknown;
   try {
     parsed = JSON.parse(body) ?? {};
@@ -348,13 +388,16 @@ async function viewAutopilot(store: TicketStore, options: EngineOptions): Promis
 async function getBoard(_req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
   const { ticketsFile, repo, tries } = options;
   await withStore(ticketsFile, async (store) => {
-    const [board, daily_limit, planted, pstack, auto, autopilot] = await Promise.all([
+    const prices = options.dispatch?.runner.deps.prices;
+    const [board, daily_limit, planted, pstack, auto, autopilot, wrong, login] = await Promise.all([
       readPage(catchUpSource(options)),
       dailyLimit(store, options).catch(() => undefined),
       plantedSetting(store, repo, options.settingsFile).catch(() => undefined),
       pstackView(ticketsFile).catch(() => undefined),
       autoMergeSetting(store, repo, options, clock(options)),
       viewAutopilot(store, options),
+      limitTrouble({ ...options, ...(prices && { prices }) }),
+      readOutsideReviewer(options.settingsFile).catch(() => undefined),
     ]);
     const on = auto.auto_merge === "on";
     // While something holds all merging nobody asks GitHub, so what was last found may no longer be so.
@@ -364,7 +407,9 @@ async function getBoard(_req: IncomingMessage, res: ServerResponse, options: Eng
       ...mainView(store, repo, clock(options), on),
       ...(checks_off && { checks_off }),
       ...(daily_limit && { daily_limit }),
+      ...(wrong !== undefined && { limits_wrong: wrong }),
       autopilot,
+      ...(login !== undefined && { outside: { login } }),
       ...(planted && { planted }),
       ...(pstack && { pstack }),
       ...(tries?.state && { trying: tries.state }),
@@ -399,8 +444,8 @@ function ticketKey({ repo, number }: Record<string, unknown>, engineRepo: string
   if (typeof repo !== "string" || !Number.isInteger(number)) {
     return "repo must be owner/name and number an issue number";
   }
-  if (repo !== engineRepo) return `this engine works on ${engineRepo}, not ${repo}`;
-  return { repo, number } as TicketKey;
+  if (!sameRepo(repo, engineRepo)) return `this engine works on ${engineRepo}, not ${repo}`;
+  return { repo: engineRepo, number } as TicketKey;
 }
 
 /**
@@ -448,6 +493,27 @@ const postPlanChange = decision(async (store, key, { version, text }, options) =
   }
   canRun(options.dispatch);
   return changePlan(store, key, { version, text }, await routing(options), clock(options));
+});
+
+/** The user's answer to a question about the product, which nothing but the store hears of. */
+const postAnswer = decision(async (store, key, body, options) => {
+  const { attempt, place, choice, text, decide } = body;
+  if (![attempt, place].every(Number.isInteger)) {
+    throw new Refusal(400, "attempt and place must name a question");
+  }
+  const given = [choice, text, decide].filter((one) => one !== undefined).length;
+  const said: QuestionAnswer | null = Number.isInteger(choice)
+    ? { choice: choice as number }
+    : typeof text === "string"
+      ? { text }
+      : decide === true
+        ? { decide }
+        : null;
+  if (!said || given !== 1) {
+    throw new Refusal(400, "the answer must be one of choice, text or decide: true");
+  }
+  const which = { attempt, place } as { attempt: number; place: number };
+  return answerQuestion(store, key, which, said, clock(options));
 });
 
 /**
@@ -614,8 +680,10 @@ async function postEvidence(req: IncomingMessage, res: ServerResponse, options: 
   const { pr } = named;
   const { ticketsFile, gh, repo, tries } = options;
   await withStore(ticketsFile, async (store) => {
-    const read = () => evidenceShown(store, gh, repo, pr);
     const shipped = store.ticketOfPr(repo, pr)?.state === "merged";
+    // One that is merged waits for nobody any more.
+    const outside = shipped ? "" : await outsiderOf(options, repo);
+    const read = () => evidenceShown(store, gh, repo, pr, outside);
     const page = await finishedPage({ ticketsFile, gh, repo, pr, shipped, read });
     tries?.tell(pr, page.see);
     send(res, 200, page);
@@ -624,7 +692,8 @@ async function postEvidence(req: IncomingMessage, res: ServerResponse, options: 
 
 const NO_TRIES = "this engine can't open a pull request's version";
 
-async function postTryStart(req: IncomingMessage, res: ServerResponse, { tries }: EngineOptions) {
+async function postTryStart(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
+  const { tries } = options;
   const named: { pr: number; head?: unknown } | undefined = await namedPr(req, res);
   if (!named) return;
   const { pr, head } = named;
@@ -635,7 +704,8 @@ async function postTryStart(req: IncomingMessage, res: ServerResponse, { tries }
   await orRefuse(res, async () => send(res, 200, tries.start(pr, head)));
 }
 
-async function postTryStop(req: IncomingMessage, res: ServerResponse, { tries }: EngineOptions) {
+async function postTryStop(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
+  const { tries } = options;
   if (!(await readJson(req, res))) return;
   if (!tries) return send(res, 503, { error: NO_TRIES });
   await orRefuse(res, async () => send(res, 200, tries.stop()));
@@ -663,10 +733,12 @@ const getAutoMerge: Handler = (_req, res, options) =>
     send(res, 200, await autoMergeSetting(store, options.repo, options, clock(options)));
   });
 
-/** Turning it off also keeps autopilot from merging, if that is on: the user wants no merges now. */
-async function saveAutoMerge(file: string, on: Voice, { ticketsFile, repo }: EngineOptions) {
+/** Turning it off also keeps autopilot from merging, on whichever repo that is on: the user wants no merges now. */
+async function saveAutoMerge(file: string, on: Voice, options: EngineOptions) {
   if (on === "off") {
-    await withStore(ticketsFile, async (store) => store.stopAutopilotMerges(repo));
+    await withStore(options.ticketsFile, async (store) => {
+      for (const repo of everyRepo(store, options)) store.stopAutopilotMerges(repo);
+    });
   }
   await writeAutoMerge(file, on);
 }
@@ -722,8 +794,26 @@ const postAutopilotOff: Handler = async (req, res, options) => {
   );
 };
 
-const getCloud: Handler = async (_req, res, { settingsFile }) =>
-  send(res, 200, await readCloud(settingsFile));
+const NO_CLOUD =
+  "only iStack's own repo can use the cloud so far, so this one's work runs on this Mac";
+
+const getCloud: Handler = async (_req, res, options) => {
+  const saved = await readCloud(options.settingsFile);
+  const off = { ...saved, cloud: "off", why: NO_CLOUD } as const;
+  send(res, 200, (isAnother(options) ? off : saved) satisfies CloudSetting);
+};
+
+const saveCloud = putOneOf("cloud", ["on", "off"], writeCloud, getCloud);
+const putCloud: Handler = async (req, res, options, url) => {
+  if (isAnother(options)) return send(res, 409, { error: NO_CLOUD });
+  await saveCloud(req, res, options, url);
+};
+
+/** The repos there are, with how much waits for the user on each one's board. */
+const getRepos: Handler = async (_req, res, options) => {
+  const waiting = async (one: EngineOptions) => (await readPage(catchUpSource(one))).waiting.length;
+  send(res, 200, await reposView(options, waiting));
+};
 
 /** What a report is made from, as this engine has it. */
 const catchUpSource = (options: EngineOptions): CatchUpSource => ({
@@ -731,6 +821,20 @@ const catchUpSource = (options: EngineOptions): CatchUpSource => ({
   ...{ registryFile: options.registryFile, settingsFile: options.settingsFile },
   ...{ now: () => clock(options), agents: options.dispatch?.runner.agents },
 });
+
+const getOutside: Handler = async (_req, res, { settingsFile }) =>
+  send(res, 200, { login: await readOutsideReviewer(settingsFile) } satisfies OutsideSetting);
+
+/** Who the outside reviewer is, once GitHub knows that login; nobody for "". */
+const putOutside: Handler = async (req, res, options, url) => {
+  const body = await readJson(req, res);
+  if (!body) return;
+  if (typeof body.login !== "string") return send(res, 400, { error: "login must be a login" });
+  const found = await outsiderNamed(options.gh, body.login);
+  if ("error" in found) return send(res, found.status, { error: found.error });
+  await writeOutsideReviewer(options.settingsFile, found.login);
+  await getOutside(req, res, options, url);
+};
 
 const getRoles: Handler = async (_req, res, options) => send(res, 200, await rolesSetting(options));
 
@@ -756,7 +860,9 @@ const putRoles: Handler = async (req, res, options, url) => {
   if (role === "builder") {
     const input = await routing(options);
     await withStore(options.ticketsFile, async (store) =>
-      store.transaction(() => refreshWaiting(store, options.repo, input)),
+      store.transaction(() => {
+        for (const repo of everyRepo(store, options)) refreshWaiting(store, repo, input);
+      }),
     );
   }
   await getRoles(req, res, options, url);
@@ -906,6 +1012,7 @@ const HANDLERS: Record<string, Handler> = {
   [`GET ${ROUTES.health}`]: async (_req, res, options) => {
     send(res, 200, { name: ENGINE_NAME, pid: process.pid, build: options.build } satisfies Health);
   },
+  [`GET ${ROUTES.repos}`]: plainly("say which repos it is on", getRepos),
   [`GET ${ROUTES.settings}`]: async (_req, res, { settingsFile }) => {
     send(res, 200, { voice: await readVoice(settingsFile) } satisfies Settings);
   },
@@ -924,15 +1031,14 @@ const HANDLERS: Record<string, Handler> = {
   [`POST ${ROUTES.autopilotOn}`]: plainly("turn autopilot on", postAutopilotOn),
   [`POST ${ROUTES.autopilotOff}`]: plainly("turn autopilot off", postAutopilotOff),
   [`GET ${ROUTES.cloud}`]: plainly("read that setting", getCloud),
-  [`PUT ${ROUTES.cloud}`]: plainly(
-    "save that setting",
-    putOneOf("cloud", ["on", "off"], writeCloud, getCloud),
-  ),
+  [`PUT ${ROUTES.cloud}`]: plainly("save that setting", putCloud),
   [`GET ${ROUTES.dailyLimit}`]: plainly("read that setting", getDailyLimit),
   [`PUT ${ROUTES.dailyLimit}`]: plainly(
     "save that setting",
     putOneOf("daily_limit", ["on", "off"], writeDailyLimit, getDailyLimit),
   ),
+  [`GET ${ROUTES.outside}`]: plainly("read that setting", getOutside),
+  [`PUT ${ROUTES.outside}`]: plainly("save that setting", putOutside),
   [`GET ${ROUTES.planted}`]: plainly("read that setting", getPlanted),
   [`PUT ${ROUTES.planted}`]: plainly(
     "save that setting",
@@ -963,6 +1069,9 @@ const HANDLERS: Record<string, Handler> = {
   [`POST ${ROUTES.conductorApprove}`]: postApprove,
   [`POST ${ROUTES.conductorPlanChange}`]: postPlanChange,
   [`POST ${ROUTES.conductorTaste}`]: postTaste,
+  [`GET ${ROUTES.conductorQuestions}`]: async (_req, res, { ticketsFile, repo }) =>
+    withStore(ticketsFile, async (store) => send(res, 200, allOpen(store, repo))),
+  [`POST ${ROUTES.conductorAnswer}`]: postAnswer,
   [`POST ${ROUTES.conductorUnapprove}`]: decision(async (store, key) =>
     unapprove(store, key, new Date()),
   ),
@@ -972,6 +1081,12 @@ const HANDLERS: Record<string, Handler> = {
     sendBack(store, key, new Date()),
   ),
   [`POST ${ROUTES.conductorDispatch}`]: postDispatch,
+  [`POST ${ROUTES.conductorWithoutOutside}`]: decision(async (store, key, _body, options) =>
+    goWithout(store, key, clock(options)),
+  ),
+  [`POST ${ROUTES.conductorAskOutside}`]: decision(async (store, key, _body, options) =>
+    askAgain(store, key, clock(options)),
+  ),
   [`POST ${ROUTES.conductorReviewAgain}`]: postReviewAgain,
   [`POST ${ROUTES.conductorResumeReviews}`]: postResumeReviews,
   [`POST ${ROUTES.conductorStop}`]: postStop,
@@ -1020,7 +1135,10 @@ async function route(req: IncomingMessage, res: ServerResponse, options: EngineO
   const path = url.pathname.startsWith(AGENT_PATH) ? AGENT_PATH : url.pathname;
   const handler = HANDLERS[`${req.method} ${path}`];
   if (!handler) return send(res, 404, { error: "not found" });
-  await handler(req, res, options, url);
+  await orRefuse(res, async () => {
+    const named = { inUrl: url.searchParams.get("repo"), inBody: await repoIn(req) };
+    await handler(req, res, await forNamed(options, named), url);
+  });
 }
 
 /** Starts the engine on 127.0.0.1 only; resolves once it is listening. */

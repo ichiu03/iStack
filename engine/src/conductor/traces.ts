@@ -10,6 +10,7 @@ import {
   CLAUDE_TEMP,
   dropSavedRef,
   git,
+  handedRef,
   hardened,
   type IsolationPlaces,
   mirrorOf,
@@ -79,7 +80,7 @@ const DESK = /\.desk$/;
 
 /**
  * Something else a run left, and how it goes: `temp` is of no use once the run has ended, `record` (its log,
- * brief and outbox, with a proof that is still in it) and `saved` (its work, in the mirror) until its ticket is over.
+ * brief and outbox, with a proof that is still in it) and `saved` (its work and its small pull requests, in the mirror) until its ticket is over.
  */
 export interface Trace {
   run: RunKey;
@@ -134,9 +135,10 @@ async function inMirror(
   const named = refs.flatMap((ref): Trace[] => {
     const run = runOf(repo, ref, /^refs\/istack\/\w+\/(\d+)-(\d+)$/);
     if (!run) return [];
-    if (ref !== savedRef(run))
-      return [{ run, kind: "temp", remove: () => unname(mirror, ref, env) }];
-    return [{ run, kind: "saved", remove: () => dropSavedRef(places, run, env) }];
+    // What it handed in as small pull requests may wait there for days to land, and may be nowhere else.
+    if (ref === savedRef(run) || ref === handedRef(run))
+      return [{ run, kind: "saved", remove: () => dropSavedRef(places, run, env, ref) }];
+    return [{ run, kind: "temp", remove: () => unname(mirror, ref, env) }];
   });
   return [...saving, ...named];
 }

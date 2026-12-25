@@ -5,6 +5,7 @@ import {
   alreadyLeft,
   type BriefInput,
   findings,
+  limitsLine,
   part,
   quoted,
   quotedPlan,
@@ -51,8 +52,8 @@ function startsFrom({ fix, undone }: BriefInput, before?: PlanAgain): string {
 
 /** The brief of a run that only plans; with `news` it goes on with an earlier conversation. */
 export function planBrief(input: BriefInput, before?: PlanAgain, news?: News): string {
-  const { attempt, hardMultiplier: hard, agents, saved, packages } = input;
-  const { number, repo, branch, minutes, usd_budget: usd } = attempt;
+  const { attempt, agents, saved, packages } = input;
+  const { number, repo, branch } = attempt;
   return `# Ticket #${number} of ${repo}: plan it, and build nothing
 
 This ticket is high risk, so the user reads your plan before anything is built. You run headless: nobody
@@ -74,11 +75,11 @@ simple lists: no code, tables, file names or paths. If you are unsure of somethi
 If the ticket is wrong, impossible or too unclear to plan, write no plan, and say why in
 \`${saidFiles(attempt.log).problem}\` with the Write tool.
 
-${part(input.pstack)}
+${part(input.pstack)}${part(input.questions)}
 ## This run
 ${placeOf(news, branch)}
 - This clone is read-only and nothing in it is kept. Don't change, commit or build anything.
-- It is stopped at ${minutes * hard} min or $${(usd * hard).toFixed(2)}.
+- ${limitsLine(attempt)}
 ${packages ? `- Packages: ${packages}\n` : ""}${alreadyLeft(input.left)}${saved ? `- What attempt ${saved.attempt} left without handing it in is the tag \`${SAVED_TAG}\`.\n` : ""}
 ${news && !news.rewritten ? "" : `## The ticket\n${theTicket(input)}\n`}${news ? "" : `\n## AGENTS.md\n${agents?.trim() || "(this repo has no AGENTS.md)"}\n`}`;
 }

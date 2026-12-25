@@ -35,7 +35,7 @@ import { CLASH } from "../review/result.ts";
 import { readAutoMerge } from "../settings.ts";
 import { prOf } from "./approval.ts";
 import { autopilotMerges, unaskedWords } from "./autopilot.ts";
-import { type BoardTickets, clockTime, plainNames, readBoard } from "./board.ts";
+import { type BoardTickets, plainNames, readBoard } from "./board.ts";
 import {
   byUrgency,
   COPY,
@@ -48,6 +48,7 @@ import {
   labelPick,
   MERGE,
   mainPick,
+  outsideOf,
   pickOf,
   planWaits,
   resumePick,
@@ -62,7 +63,8 @@ import {
 import type { Basis, Made, Move, Payer, Whose } from "./catch-up-rows.ts";
 import { changesChecks, checkNotes } from "./check-lines.ts";
 import { CONFLICTS, leftOpenBy, NO_CHECKS, ONLY_GITHUB, settlesItself } from "./clashes.ts";
-import { NEVER_FITS, type StartLimits, startLimits, today } from "./dispatch.ts";
+import { clockTime } from "./clock-time.ts";
+import { NEVER_FITS, type StartLimits, spentToday, startLimits } from "./dispatch.ts";
 import { ghProblem } from "./gh-problem.ts";
 import {
   blockedWords,
@@ -91,6 +93,7 @@ import {
   whyNot,
   withdrawn,
 } from "./merges.ts";
+import { outsiderOf } from "./outside-review.ts";
 import { LABEL_WHY } from "./pr-waits.ts";
 import { noHome, noPaths } from "./review-words.ts";
 import { riskyWords } from "./risky.ts";
@@ -724,6 +727,8 @@ function toStart(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
 function stoppedFor({ sent_back, last_try }: BoardTicket, known: Known) {
   if (sent_back) return null;
   if (isForeign(known.reason)) return "foreign";
+  const outside = outsideOf(known.reason);
+  if (outside) return outside;
   if (last_try?.outcome === "ticket_problem") {
     if (last_try.changed) return null;
     return known.corrected ? "corrected" : "problem";
@@ -732,6 +737,11 @@ function stoppedFor({ sent_back, last_try }: BoardTicket, known: Known) {
   return isUnproven(known.reason) ? "unproven" : null;
 }
 
+/** The ones of those that are said to be so, and not only that work on it stopped. */
+const OWN = ["problem", "corrected", "unanswered", "words_only"] as const;
+const isOwn = (more: string | null): more is (typeof OWN)[number] =>
+  OWN.some((one) => one === more);
+
 /** A ticket that is with the user: it stopped, or they sent it back. */
 function withUser(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
   const kind = ticket.sent_back ? "sent_back" : "stopped";
@@ -739,7 +749,7 @@ function withUser(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
   const live = reading.live.get(ticket.number);
   const by = known(reading, ticket, run);
   const more = stoppedFor(ticket, by);
-  const what = WHAT[more === "problem" || more === "corrected" ? more : kind];
+  const what = WHAT[isOwn(more) ? more : kind];
   return {
     ...{ ...entryOf(reading, ticket), for: kind, at: cameAt(reading, ticket) },
     ...{ what, todo: todoFor(more ?? kind, ticket.github) },
@@ -778,11 +788,9 @@ function toSettle(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
   };
 }
 
-/** Whether work that isn't over can never start under the daily limit. */
-function neverFits({ state, start, run }: BoardTicket): boolean {
-  const waits = state === "in_review" && !run?.review ? run?.review_wait : null;
-  return ((state === "approved" ? start?.why : waits) ?? "").endsWith(NEVER_FITS);
-}
+/** Whether its run in the cloud can never start under the daily limit. */
+const neverFits = ({ state, start }: BoardTicket): boolean =>
+  state === "approved" && (start?.why ?? "").endsWith(NEVER_FITS);
 
 /** Whether a PR's checks can't run on it, before its first review, as it clashes. */
 const unchecked = ({ state, run }: BoardTicket) =>
@@ -841,14 +849,12 @@ function toProve(reading: Reading, ticket: BoardTicket, left: string[]): CatchUp
   };
 }
 
-/** Work whose most dollars are more than the daily limit: `todo` says how to take back a yes. */
+/** Work that may cost more in the cloud than a whole day's limit: `todo` says how to take back a yes. */
 function toFit(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
-  const { state, start, again, run } = ticket;
-  const review = state === "in_review";
-  const why = told((review ? run?.review_wait : start?.why) ?? "", reading.input);
-  const todo = review ? "limit" : again ? "limit_again" : "limit_undo";
+  const why = told(ticket.start?.why ?? "", reading.input);
+  const todo = ticket.again ? "limit_again" : "limit_undo";
   return {
-    ...{ ...entryOf(reading, ticket), for: "limit", what: WHAT[review ? "limit_review" : "limit"] },
+    ...{ ...entryOf(reading, ticket), for: "limit", what: WHAT.limit },
     ...{ todo: todoFor(todo, "open"), recommended: pickOf("limit"), why: sentence(why) },
   };
 }
@@ -866,10 +872,33 @@ function heldUp(reading: Reading, ticket: BoardTicket): CatchUpWaiting | CatchUp
   return held(reading, ticket) ? toResume(reading, ticket) : null;
 }
 
+/** A question about the product that its agent put to the user, in its own words; others are counted. */
+function toAnswer(reading: Reading, ticket: BoardTicket): CatchUpWaiting | null {
+  const open = ticket.questions?.filter(({ answer }) => answer === undefined) ?? [];
+  const [first] = open;
+  if (!first) return null;
+  const more = open.length > 1 ? ` ${open.length} questions wait.` : "";
+  const run = reading.store
+    .attempts(ticket.repo, ticket.number)
+    .find(({ attempt }) => attempt === first.attempt);
+  const say = (words: string) =>
+    quoted(words, reading.input, {
+      ...{ agent: run?.agent ?? null, model: run?.model ?? null, reason: "" },
+    });
+  return {
+    ...{ ...entryOf(reading, ticket), for: "question", at: null },
+    ...{ what: WHAT.question, todo: todoFor("question", ticket.github) },
+    recommended: { pick: null, why: `It is your call.${more}` },
+    said: say(`${first.question} I would say: ${first.options[0]}`),
+  };
+}
+
 /** What the ticket waits on the user for, if it does; or a PR that passed, for them to try. */
 function yours(reading: Reading, ticket: BoardTicket): CatchUpWaiting | CatchUpReady | null {
   // A `new` one is on the board only for what is left of it on this Mac (withCopies).
   if (ticket.state === "new") return null;
+  const asked = toAnswer(reading, ticket);
+  if (asked) return asked;
   if (ticket.state === "needs_user") return withUser(reading, ticket);
   if (ticket.state === "awaiting_approval") return toStart(reading, ticket);
   const state = reading.live.get(ticket.number)?.state ?? "OPEN";
@@ -1080,7 +1109,13 @@ function reviewedOn(store: TicketStore, { repo, number, state }: RoutedTicket): 
  */
 export async function look(
   store: TicketStore,
-  { repo, gh, now, settingsFile }: Pick<CatchUpDeps, "repo" | "gh" | "now" | "settingsFile">,
+  {
+    repo,
+    gh,
+    now,
+    settingsFile,
+    registryFile,
+  }: Pick<CatchUpDeps, "repo" | "gh" | "now" | "settingsFile" | "registryFile">,
   ms: number,
   all: TicketKey[] = finishedOn(store, repo),
 ) {
@@ -1094,7 +1129,8 @@ export async function look(
     late = true;
     over();
   }, ms);
-  const terms = { now, setting: (await readAutoMerge(settingsFile)) === "on" };
+  const setting = (await readAutoMerge(settingsFile)) === "on";
+  const terms = { now, setting, outside: await outsiderOf({ settingsFile, registryFile }, repo) };
   for (const { number } of all) {
     if (late) break;
     const pr = prOf(store, { repo, number }) as number;
@@ -1404,7 +1440,7 @@ export async function makeCatchUp(
     ...parts,
     spent: {
       ...spent,
-      today_usd: today(store, 1, new Date(until)).spent,
+      today_usd: spentToday(store, new Date(until)),
       daily_limit_usd: limits?.daily_cap_usd ?? null,
     },
     ...{
@@ -1439,7 +1475,7 @@ export interface CatchUpSource {
 
 /** What a report names agents and models by: none of the registry's when it can't be read. */
 const NO_ROUTING: RoutingInput = {
-  table: { models: {}, efforts: {}, strengths: {}, fallbackOnly: [], budgets: {}, rules: [] },
+  table: { models: {}, efforts: {}, strengths: {}, fallbackOnly: [], rules: [] },
   unavailable: new Map(),
 };
 

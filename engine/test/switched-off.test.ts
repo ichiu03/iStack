@@ -143,6 +143,14 @@ describe("a check that is switched off on GitHub", FLOW, () => {
     expect(await checksOff()).toBeUndefined();
   });
 
+  it("isn't a guard that is silent on small pull requests, which it leaves to the big one", async () => {
+    const small = (n: number) => ({ head_branch: `istack/7/piece/1-${n}` });
+    for (const n of [1, 2, 3]) switches().ran(`b${n}`, ["check"], n + 1, small(n));
+    await look();
+    expect(await checksOff()).toBeUndefined();
+    expect(m.state()).toBe("merged");
+  });
+
   it("isn't on the board while something holds all merging, as nobody looks then", async () => {
     const shown = async () => (await checksOff())?.off.map(({ what }) => what);
     const hold = (what: string | null) =>

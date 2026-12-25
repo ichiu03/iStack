@@ -16,7 +16,7 @@ import {
   type View,
   type WhyView,
 } from "../window/view.ts";
-import { checkersPart, planPart, tastePart } from "./agent-parts.ts";
+import { askingParts, checkersPart, tastePart } from "./agent-parts.ts";
 import { alfredFace, box, icon, type Mark, mark, robot } from "./arcade-art.ts";
 import { bar, howChecked, options, panel, press, section } from "./arcade-panels.ts";
 import { autopilotPill } from "./autopilot-parts.ts";
@@ -26,7 +26,7 @@ import { adviceLine, groupBox, groupHeading, noteLine, parts } from "./group-par
 import { copyNotes } from "./leftover-parts.ts";
 import { toDrafts } from "./problem-parts.ts";
 import { repoName } from "./repo-name.ts";
-import { askedParts, noPstackPart, PART, readingOrder } from "./review-parts.ts";
+import { askedParts, PART, readingOrder, saidParts } from "./review-parts.ts";
 import { toRough } from "./rough-parts.ts";
 import { checksBody, doneResults, seeBody } from "./see-parts.ts";
 
@@ -346,14 +346,14 @@ const text = (ticket: TicketView, act: Act): Child[] => [
       ticket.hasLog && fullLog(act),
     ),
   ...copyNotes(ticket, act, { note: "arc-because", button: "arc-button arc-small" }),
-  planPart(ticket.plan, act, "arc-button arc-small"),
+  ...askingParts(ticket, act, "arc-button arc-small"),
   tastePart(ticket.taste, act, "arc-button arc-small"),
   toDrafts(ticket, act, "arc-button arc-small", "arc-button arc-main"),
   ...toRough(ticket, act, "arc-button arc-small"),
   ticket.see && section(PART.see, "arc-see", seeBody(ticket.see)),
   ticket.text && h("p", { class: "arc-text", "data-testid": IDS.text }, ticket.text),
   ...sections(ticket),
-  noPstackPart(ticket, (title, body) => section(title, "arc-tests", body)),
+  ...saidParts(ticket, (title, body) => section(title, "arc-tests", body)),
   checkersPart(ticket, (title, body) => section(title, "arc-tests", body)),
   ...askedParts(ticket, (title, body) => section(title, "arc-tests", body)),
   decisionLine(ticket, act, "arc-button arc-small"),

@@ -65,7 +65,7 @@ async function gather(
   const request: GatherRequest = {
     ...{ gh: fakePrGh(world, calls), repo: REPO, pr: 7, dir: join(root, "copy"), url: origin.url },
     ...{ env: options.env ?? process.env, transcript: null, signal: new AbortController().signal },
-    budgetFor: (size) => (size === "S" ? { minutes: 20, usd: 5 } : { minutes: 40, usd: 10 }),
+    kinds: [],
   };
   return { input: await gatherInput(request), origin, calls, request };
 }
@@ -96,7 +96,6 @@ describe("gathering a review's input", { timeout: 60_000 }, () => {
         { id: "C2", text: "The README mentions add. Check: README.md" },
       ],
     });
-    expect(input.budget).toEqual({ minutes: 20, usd: 5 });
     expect(input.proof).toEqual({
       ci: {
         state: "green",
@@ -210,7 +209,6 @@ describe("gathering a review's input", { timeout: 60_000 }, () => {
     };
     const { input } = await gather({ "a.ts": "1\n" }, unlinked);
     expect(input.ticket).toBeNull();
-    expect(input.budget).toEqual({ minutes: 40, usd: 10 });
   });
 
   it("finds the closed issue and numbers checklist items only", () => {

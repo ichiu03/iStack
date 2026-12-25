@@ -8,12 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Attempt, EvidencePage, RoutedTicket, TicketKey } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
-import {
-  type ReviewSettings,
-  readReviewSettings,
-  readRunLimits,
-  reviewBudget,
-} from "../registry.ts";
+import { type ReviewSettings, readReviewSettings, readRunLimits } from "../registry.ts";
+import type { Holds } from "../repos.ts";
 import {
   markStale,
   orShort,
@@ -25,13 +21,15 @@ import {
 import { doneCheck, leftToUser } from "../review/done-check.ts";
 import { readFacts } from "../review/facts.ts";
 import { type PrView, readCi, viewPr } from "../review/gather.ts";
-import { type Asked, GROUP } from "../review/group.ts";
+import type { Asked } from "../review/group.ts";
+import { outsideComment, outsideResult } from "../review/outside.ts";
 import { plain } from "../review/plain.ts";
 import type { Reviewer } from "../review/port.ts";
-import { CLASH, type ReviewResult } from "../review/result.ts";
+import { CLASH, OUTSIDE, type ReviewResult } from "../review/result.ts";
 import { reviewerNamed } from "../review/reviewers.ts";
 import { readNames } from "../settings.ts";
 import { keepPictures } from "../try/kept-pictures.ts";
+import { NO_DAY, noDayFor, untilLimit } from "./check-limit.ts";
 import { readChecksChanged } from "./check-lines.ts";
 import { clashResult, KEPT, prClash } from "./clash-run.ts";
 import { settledFirst } from "./clash-turns.ts";
@@ -39,13 +37,27 @@ import { clashWaits, NO_CHECKS, ONLY_GITHUB } from "./clashes.ts";
 import { descendants, signal as signalAll } from "./claude-adapter.ts";
 import { toolEnv } from "./claude-worker.ts";
 import { removeTemp } from "./delete.ts";
-import { NEVER_FITS, startLimits } from "./dispatch.ts";
+import { startLimits } from "./dispatch.ts";
 import { disputeComment, disputeMarker } from "./dispute.ts";
 import { evidenceOf, keptFiles } from "./evidence-kept.ts";
-import { type Asking, groupFor, mayCost, type Now, stillEnough } from "./group.ts";
+import { type Asking, groupFor, type Now, stillEnough } from "./group.ts";
 import { defaultTip, mirrorNow } from "./isolation.ts";
 import { testsNote } from "./okayed-tests.ts";
+import {
+  askFor,
+  noteAnswer,
+  noteRefused,
+  outsiderOf,
+  type Seat,
+  saysSo,
+  seatOf,
+  stillAsks,
+  waitFor,
+  withSeat,
+} from "./outside-review.ts";
+import { piecesInCheck } from "./piece-words.ts";
 import { type Head, noteHead, prWaits } from "./pr-waits.ts";
+import { withAnswers } from "./questions.ts";
 import { type Bill, failedReview, type Judged, judgeReview } from "./review-judge.ts";
 import type { Discard, NewReview, Review } from "./review-rows.ts";
 import { cantBeUndone } from "./risk.ts";
@@ -62,6 +74,7 @@ import {
   claimReview,
   dodgesFound,
   keepClash,
+  keepOutside,
   toReview,
   type VerdictContext,
 } from "./verdict.ts";
@@ -74,6 +87,8 @@ export interface ReviewsDeps {
   repo: string;
   /** The reviewers this engine can run, one adapter each (review/reviewers.ts). */
   reviewers: readonly Reviewer[];
+  /** What keeps new checks from that repo, though one that runs goes on to its end; nothing when left out. */
+  holds?: Holds;
   /** Shorter in tests: between polls, and between done checks of a PR that isn't done. */
   timing?: { pollMs: number; recheckMs: number };
 }
@@ -84,7 +99,7 @@ const MOST_FAILURES = 2;
 /** How often one commit's review may be cut short by its engine stopping. */
 const MOST_STOPS = 3;
 /** A review that runs no reviewer, for CI red: it costs nothing, so no cap holds it. */
-const FREE: ClaimTerms = { usd: 0, cap: null, hard: 1 };
+const FREE: ClaimTerms = { cap: null };
 
 /** A ticket the watch looks at: in review, waiting on a fix of its PR, or sent to the user. */
 interface Watched {
@@ -121,6 +136,13 @@ const id = ({ repo, number }: TicketKey) => `${repo}#${number}`;
 /** Names a review: its ticket and commit. */
 const headId = (review: NewReview) => `${id(review)}@${review.head}`;
 const message = (error: unknown) => (error as Error).message;
+
+/** Why the daily limit holds a review up, and when it starts. */
+function cappedWords({ cap, unknown }: ClaimTerms): string {
+  if (unknown !== undefined) return `${unknown}; it starts once that is put right`;
+  if (cap === 0) return "the daily limit is $0, so nothing may run; it starts once you raise it";
+  return `the daily limit of $${cap} is reached; it starts when there is room, or tomorrow`;
+}
 
 /** The PR the watch follows for a ticket: its last run's, or the one it waits to change. */
 function prToWatch(store: TicketStore, { repo, number, state }: RoutedTicket): number | null {
@@ -183,8 +205,14 @@ export async function evidenceShown(
   gh: Gh,
   repo: string,
   pr: number,
+  outside = "",
 ): Promise<EvidencePage> {
-  const page = await evidence(store, gh, repo, pr);
+  const own = await evidence(store, gh, repo, pr);
+  const number = store.ticketOfPr(repo, pr)?.number;
+  const of = { repo, number: number ?? 0, pr, head: own.pr.head };
+  // Asked once iStack's own check passes, as before a merge.
+  const waits = number !== undefined && own.done && outside;
+  const page = waits ? withSeat(store, of, await seatOf(store, gh, of, outside), own) : own;
   return { ...page, checks: await readChecksChanged(gh, repo, pr, page) };
 }
 
@@ -203,13 +231,6 @@ export function unproven(
 const asNow = (number: number, { headRefOid, baseRefName }: PrView): Now => ({
   ...{ pr: number, head: headRefOid, base: baseRefName },
 });
-
-/**
- * The most that is set aside for any review, of a ticket of any size: a whole group's. A planted check, which
- * is always one agent, leaves room for it.
- */
-export const mostCost = ({ budgets }: ReviewSettings) =>
-  Math.max(...Object.values(budgets).map((budget) => mayCost(budget, { angles: GROUP })));
 
 /** Stands in where none is asked: CI red is a `fix` before any reviewer is. */
 const NONE: Reviewer = {
@@ -298,9 +319,14 @@ export class Reviews {
     return (await readReviewSettings(this.#deps.runner.deps.registryFile)).enabled;
   }
 
+  /** Whether a check may start: they are switched on, and nothing keeps new work from the repo. */
+  async #mayStart(): Promise<boolean> {
+    return (await this.#enabled()) && !(await this.#deps.holds?.());
+  }
+
   /** Whether the repo's reviews go by themselves now: on, and not paused. */
   async #reviewing(repo: string): Promise<boolean> {
-    if (!(await this.#enabled())) return false;
+    if (!(await this.#mayStart())) return false;
     return this.#withStore((store) => store.reviewPause(repo) === undefined);
   }
 
@@ -323,7 +349,8 @@ export class Reviews {
       await this.#dropAbandoned();
       // Settings that can't be read, as while they are being edited, stop no review that is running.
       if (!(await this.#enabled().catch(() => true))) this.#abortAll();
-      for (const watched of this.#withStore((store) => this.#watched(store))) {
+      const held = await this.#deps.holds?.();
+      for (const watched of held ? [] : this.#withStore((store) => this.#watched(store))) {
         if (this.#stop.signal.aborted) return;
         await this.#look(watched).then(
           () => this.#waits(watched.ticket, null),
@@ -411,7 +438,7 @@ export class Reviews {
 
   /**
    * Discards the reviews an engine that is gone left open, so their heads are reviewed again: after
-   * stopping the reviewer's own process, and counting its whole budget, since nobody knows its cost.
+   * stopping the reviewer's own process. What was last seen of its cost stays counted.
    */
   async #dropAbandoned(): Promise<void> {
     for (const review of this.#withStore((store) => store.openReviews())) {
@@ -531,7 +558,8 @@ export class Reviews {
 
   /**
    * A ticket waiting on a fix goes back to review once its PR has commits the review never saw, or
-   * once what asked for the fix is gone on the same commit: CI's failure, or a clash; then it wasn't a
+   * once what asked for the fix is gone on the same commit: CI's failure, a clash, or what the outside
+   * reviewer asked to change; then it wasn't a
    * round. One that waits to be changed to an answer the user picked isn't for this, whatever that review said.
    */
   async #fixWaiting(ticket: RoutedTicket, last: Review | undefined, pr: PrView): Promise<void> {
@@ -553,9 +581,14 @@ export class Reviews {
     );
   }
 
-  /** Whether a fix that no reviewer asked for has nothing to fix any more: CI passes, or nothing clashes. */
-  async #gone(repo: string, { result, head }: Review, { mergeable }: PrView): Promise<boolean> {
+  /**
+   * Whether a fix that no reviewer of iStack's asked for has nothing to fix any more: CI passes, nothing
+   * clashes, or the outside reviewer has taken back what it asked for, or has no seat any more.
+   */
+  async #gone(repo: string, { result, head, pr }: Review, { mergeable }: PrView): Promise<boolean> {
     if (result?.adapter === CLASH) return mergeable === "MERGEABLE";
+    if (result?.adapter === OUTSIDE)
+      return !(await stillAsks(this.#gh, repo, pr, await this.#outsider()));
     return result?.adapter === "ci" && (await readCi(this.#gh, repo, head)).state === "green";
   }
 
@@ -724,23 +757,28 @@ export class Reviews {
   }
 
   /**
-   * After `ship`: the done check, stored; again every `recheckMs` while it says not done. What it finds
-   * unproven that no wait will settle sends the ticket to the user, with why.
+   * After `ship`: the done check, stored, with what the outside reviewer says of it; again every `recheckMs`
+   * while it says not done, and as soon as that reviewer says otherwise. What it finds unproven that no wait
+   * will settle sends the ticket to the user, with why.
    */
   async #checkDone(review: Review | NewReview): Promise<void> {
     const { repo, pr } = review;
+    const seat = await this.#seat(review);
+    if (!seat) return; // its ticket moved on what the outside reviewer said, or didn't
     const had = this.#withStore((store) => store.review(review));
     const now = this.#now();
     const since = now.getTime() - Date.parse(had?.checked_at ?? "1970-01-01");
-    if (had?.done || since < this.#timing.recheckMs) return;
+    const same = this.#withStore((store) => saysSo(store, review, seat, had?.notes ?? []));
+    if (same && (had?.done || since < this.#timing.recheckMs)) return;
     const store = openStore(this.#deps.runner.deps.storeFile);
     try {
-      const page = await evidence(store, this.#gh, repo, pr);
+      const own = await evidence(store, this.#gh, repo, pr);
+      const page = withSeat(store, review, seat, own);
       const tests = await testsNote(store, this.#gh, review, page);
       const kept = (had?.result?.findings ?? []).filter(({ category }) => category === KEPT);
       const asLeft = kept.map(({ title, body }) => `${title}. ${body.replace(/\.$/, "")}`);
       const notes = [...page.reasons, ...page.flags, ...tests, ...asLeft];
-      const why = page.pr.head === review.head ? leftToUser(page) : null;
+      const why = own.pr.head === review.head ? leftToUser(own) : null;
       store.transaction(() => {
         store.setReviewDone(review, page.done, notes, now.toISOString());
         if (why !== null) unproven(store, review, why, now);
@@ -748,6 +786,70 @@ export class Reviews {
     } finally {
       store.close();
     }
+  }
+
+  /** The outside reviewer's login; "" while the user has named none. */
+  #outsider(): Promise<string> {
+    return outsiderOf(this.#deps.runner.deps, this.#deps.repo);
+  }
+
+  /**
+   * What the outside reviewer says of a commit that iStack's own check passed, acted on while reviews go by
+   * themselves: what it asks to change goes to the ticket's agent, and one that says nothing is asked once,
+   * and then the ticket is the user's. Null once that has moved the ticket.
+   */
+  async #seat(review: Review | NewReview): Promise<Seat | null> {
+    const login = await this.#outsider();
+    const store = openStore(this.#deps.runner.deps.storeFile);
+    try {
+      const seat = await seatOf(store, this.#gh, review, login);
+      const { word } = seat;
+      if (!word || !(await this.#reviewing(review.repo))) return seat;
+      if (word.says !== "waits") noteAnswer(store, review, seat, this.#now());
+      if (word.says === "changes")
+        return (await this.#takeBack(review, outsideResult(login, review.head, word.findings)))
+          ? null
+          : seat;
+      if (word.says === "passes") return seat;
+      const wait = waitFor(store, review, { login, words: word.words }, this.#now());
+      if (wait === "ask") await this.#ask(store, review, login);
+      return wait === "over" ? null : seat;
+    } finally {
+      store.close();
+    }
+  }
+
+  /** Has the agent fix what the outside reviewer asked for, in the place of the pass that commit had. */
+  async #takeBack(review: Review | NewReview, result: ReviewResult): Promise<boolean> {
+    const { repo, number, head, attempt, pr, base } = review;
+    const { pid: owner_pid, started: owner_started } = await this.#deps.runner.owner();
+    const own = {
+      repo,
+      number,
+      head,
+      attempt,
+      pr,
+      base,
+      adapter: OUTSIDE,
+      owner_pid,
+      owner_started,
+    };
+    const asked: NewReview = { ...own, started_at: this.#now().toISOString() };
+    const comment = outsideComment(result, repo);
+    const context = { ...(await this.#verdictContext()), held: await this.#held(asked, result) };
+    if (!(await this.#reviewing(repo))) return false; // they may be off or paused by now
+    const end = { result, comment, usd: 0, ended_at: this.#now().toISOString() };
+    const kept = this.#withStore((store) => keepOutside(store, asked, end, context));
+    if (kept) await this.#post({ ...asked, comment });
+    return kept;
+  }
+
+  /** Asks the outside reviewer for its review, once. When GitHub doesn't take that, the wait goes on, and the ticket says so. */
+  async #ask(store: TicketStore, review: NewReview, login: string): Promise<void> {
+    await askFor(this.#gh, review, login).catch((error) => {
+      this.#say(`${id(review)}, by ${login}`, `couldn't ask for it: ${message(error)}`);
+      noteRefused(store, review, login);
+    });
   }
 
   /** Whether CI passed on a commit: null while it hasn't finished. */
@@ -801,7 +903,7 @@ export class Reviews {
    * will need can't be read: nothing is spent on a review the engine couldn't act on.
    */
   async #begin(watched: Watched, pr: PrView): Promise<void> {
-    const { repo, size } = watched.ticket;
+    const { repo } = watched.ticket;
     const { registryFile } = this.#deps.runner.deps;
     const settings = await readReviewSettings(registryFile);
     if (!settings.enabled) return this.#noChecks(repo, pr);
@@ -810,7 +912,8 @@ export class Reviews {
     const ci = green ? "green" : "red";
     const none = { reviewer: { ...NONE, name: settings.adapter }, trial: false };
     const asked = green ? this.#toAsk(settings.adapter) : none;
-    if (!asked || this.#running.size >= settings.concurrency) return;
+    const checks = this.#withStore(piecesInCheck);
+    if (!asked || this.#running.size + checks >= settings.concurrency) return;
     const [review, context, { names }] = await Promise.all([
       this.#newReview(watched, pr, asked.reviewer.name),
       this.#verdictContext(),
@@ -822,15 +925,12 @@ export class Reviews {
     // Not GitHub's `baseRefOid`, which stays where the PR's branch began.
     const path = `repos/${repo}/commits/${encodeURIComponent(pr.baseRefName)}`;
     const { sha: tip } = JSON.parse(await this.#gh(["api", path])) as { sha: string };
-    if (!(await this.#enabled())) return; // again, last: the user may have switched them off since
+    if (!(await this.#mayStart())) return; // again, last: the user may have switched them off since
     if (this.#gaveUp(review, context)) return;
-    const budget = reviewBudget(settings, size);
-    const [usd, first] = [mayCost(budget, asking.group), budget.usd];
     const seen = { head: pr.headRefOid, tip };
     this.#withStore((store) => store.seeTip(repo, watched.pr, pr.baseRefName, seen));
-    const { daily_cap_usd: cap, hard_multiplier: hard } = await startLimits(this.#deps.runner.deps);
-    const most = settings.concurrency;
-    const terms = { usd, first, cap, hard, most, unpaused: !asked.trial, names };
+    const { daily_cap_usd: cap, unknown } = await startLimits(this.#deps.runner.deps);
+    const terms = { cap, unknown, most: settings.concurrency, unpaused: !asked.trial, names };
     this.#claim(
       { ...watched, ...asked, ...asking, ci, review, settings, context },
       green ? terms : FREE,
@@ -842,21 +942,44 @@ export class Reviews {
     const { review } = claimed;
     if (this.#stop.signal.aborted) return;
     const claim = this.#withStore((s) => claimReview(s, review, terms, this.#now()));
-    if (claim === "capped") {
-      const { usd, cap } = terms;
-      const never = cap !== null && usd > cap;
-      const when = never ? NEVER_FITS : "starts when there is room, or tomorrow";
-      throw new Error(
-        `its $${usd} budget would pass today's money limit: the daily cap is $${cap}; it ${when}`,
-      );
-    }
+    if (claim === "capped") throw new Error(cappedWords(terms));
     if (claim !== "claimed") return;
     if (claimed.ci === "green") this.#trial = false;
     const abort = new AbortController();
-    const end = this.#run(claimed, abort.signal)
+    const run = this.#run(claimed, abort.signal);
+    let limited = false;
+    const stop = () => {
+      limited = true;
+      abort.abort();
+    };
+    // One of red CI costs nothing, so the limit doesn't stop it either.
+    const end = (terms === FREE ? run : untilLimit(this.#deps.runner.deps, stop, run))
+      .then(() => {
+        if (limited) this.#limited(review);
+      })
       .catch((error) => this.#say(id(review), message(error))) // the next poll discards it
       .finally(() => this.#running.delete(id(review)));
     this.#running.set(id(review), { head: review.head, base: review.base, abort, end });
+  }
+
+  /**
+   * One stopped at the daily limit is done again when there is room, from its start; the user's once that
+   * was so two days in a row.
+   */
+  #limited(review: NewReview): void {
+    this.#withStore((store) =>
+      store.transaction(() => {
+        const { repo, number, pr } = review;
+        if (store.review(review)?.verdict || !noDayFor(store, review, this.#now())) return;
+        if (store.ticket(repo, number)?.state !== "in_review") return;
+        toUser(
+          store,
+          review,
+          `the check of PR #${pr} ${NO_DAY}, then ask for another review`,
+          this.#now(),
+        );
+      }),
+    );
   }
 
   /** Throws why a head's last try failed before the reviewer ran, until it is time for another. */
@@ -973,7 +1096,10 @@ export class Reviews {
 
   #judge(claimed: Claimed, dir: string, signal: AbortSignal, bill: Bill): Promise<Judged> {
     const { review } = claimed;
-    const approved = this.#withStore((store) => store.approvedBody(review.repo, review.number));
+    const approved = this.#withStore((store) => {
+      const body = store.approvedBody(review.repo, review.number);
+      return body && { ...body, text: withAnswers(store, review, body.text) };
+    });
     const ticket = this.#withStore((store) => asRated(store, claimed.ticket, claimed.level));
     const save = (pid: number, started: string) =>
       this.#withStore((store) => store.setReviewPid(review, pid, started));
@@ -982,10 +1108,11 @@ export class Reviews {
         .then((at) => at && save(pid, at))
         .catch((error) => this.#say(id(review), message(error)));
     };
-    const running = (usd: number) => this.#withStore((store) => store.setReviewCost(review, usd));
+    const spent = (usd: number) =>
+      this.#withStore((store) => store.setReviewSpent(review, usd, this.#now()));
     return judgeReview(
       this.#deps.runner.deps,
-      { ...claimed, ticket, approved, dir, signal, started, running },
+      { ...claimed, ticket, approved, dir, signal, started, spent },
       bill,
     );
   }

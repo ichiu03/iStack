@@ -13,6 +13,7 @@ import type { BranchChange } from "./branch-files.ts";
 import type { PrClash } from "./clash-run.ts";
 import type { IsolationPlaces } from "./isolation.ts";
 import type { LeftOut } from "./left-out.ts";
+import type { NewPiece, TicketBranch, Whole } from "./piece-rows.ts";
 import type { TrivialAnswer } from "./trivial.ts";
 import type { Undone } from "./undo-words.ts";
 
@@ -119,8 +120,6 @@ export interface WorkerContext {
   /** The issue's title and body: the ticket the worker is briefed with. */
   title: string;
   body: string;
-  /** `hard_multiplier`: the run is stopped at its soft budget times this. */
-  hard: number;
   /**
    * Set for a fix run. `attempt.branch` is then the PR's own branch: start from its head, and push
    * only a fast-forward of it. Open no second PR.
@@ -128,6 +127,15 @@ export interface WorkerContext {
   fix?: Fix;
   /** The work an earlier try of the ticket left without handing it in, for this one to use. */
   saved?: SavedWork;
+  /**
+   * The ticket's own branch, which the run works on, once small pull requests of its earlier runs go into it;
+   * `some`: at least one has; `news`: what became of those, for its brief;
+   * `small`: their pull requests' numbers.
+   */
+  own?: TicketBranch & { some: boolean; news: string; small: number[] };
+  /** It may put a question about the product to the user; and what became of those its ticket has had. */
+  asks?: boolean;
+  asked?: string;
   /** The questions of taste already left on what the ticket's PR holds: none is to be left again. */
   left?: Left[];
   /**
@@ -150,9 +158,9 @@ export interface WorkerContext {
   /**
    * Called with what the run is about to push, once that passed every check and before any of it is pushed.
    * `read` answers the files its whole branch changes. Throws NotTrivial when the run says its change is
-   * trivial and iStack doesn't take it as that: then nothing is pushed.
+   * trivial and iStack doesn't take it as that: then nothing is pushed. Answers whether it was taken as that.
    */
-  weigh?(read: () => Promise<BranchChange>): Promise<void>;
+  weigh?(read: () => Promise<BranchChange>): Promise<boolean>;
   /** What an earlier run that called the ticket's change trivial was answered. */
   trivial?: TrivialAnswer;
   /**
@@ -271,6 +279,8 @@ export interface Said {
   drafts: string | null;
   /** Questions of taste it answered itself (readTastes). */
   taste?: string | null;
+  /** What it asks the user about the product (takeQuestions). */
+  questions?: string | null;
   /** Of a fix run: which problem of the check isn't one, and why. */
   disputed?: string | null;
   /** Why the whole change is trivial, so that it was made without pstack. */
@@ -292,7 +302,7 @@ export interface WorkerOutcome {
   failure?: string;
   /**
    * What ended it, when that wasn't its own doing: something `outside` it (the model's API, the
-   * plan's limit), its `budget`, when the agent stops itself there before the Runner does, or a
+   * plan's limit), its `budget`, all that a run in the cloud may use, or a
    * `crash` of the agent's own process.
    */
   cause?: "outside" | "budget" | "crash";
@@ -307,6 +317,15 @@ export interface WorkerOutcome {
 
 /** One run of an agent, from start (or takeover) to its PR and cleanup. */
 export interface WorkerRun {
+  /**
+   * What the run asks the user so far, as it wrote it, and how it is told what became of that, while it works
+   * (questions.ts). Absent for an agent that can't be: it hears in its next run.
+   */
+  asking?(): Promise<string | null>;
+  /** Answers since when it can read it, by the clock of its files; null when it can't. */
+  answers?(text: string): Promise<number | null>;
+  /** When it last wrote the text of its pull request, by that clock; null when it has none. */
+  wrote?(): Promise<number | null>;
   /**
    * Sets up its isolation and starts the agent; resolves once it runs, with a promise that
    * resolves when it ends (on its own or stopped). Throws why it couldn't start.
@@ -330,7 +349,12 @@ export interface WorkerRun {
   leave?(): "left" | "over" | null;
   /** Its end is recorded: deletes what `pickUp` went by. */
   forget?(): Promise<void>;
-  /** Asks it to stop (budget, engine shutdown). Resolves once asked. */
+  /**
+   * Counts what it and its helpers have spent since the last look (`spent`), and answers whether anything was
+   * heard of them. Absent for an agent that says both by itself.
+   */
+  look?(): Promise<boolean>;
+  /** Asks it to stop (a pause, engine shutdown). Resolves once asked. */
   stop(): Promise<void>;
   /** Stops at once whatever a stop left running; for an engine about to exit. */
   kill(): void;
@@ -356,6 +380,13 @@ export interface WorkerRun {
    * commit the run started from. `note` is what the engine has to say of the work in the PR's text.
    */
   pr(opened: boolean, note?: string): Promise<number | null>;
+  /**
+   * What it hands in for its ticket's own branch: the small pull requests it wrote, however it ended, and, if
+   * it ended well (`well`), the whole they add up to. Nothing of it is pushed: every commit is checked as `pr`
+   * checks one, and kept in the mirror. Null for a run that hands in none, whose work goes the way of `pr`.
+   * Read once, before `pr`; absent when its agent can't.
+   */
+  pieces?(well: boolean, note?: string): Promise<Handed | null>;
   /** What it said besides its PR. Read once, before `pr`; absent when its agent can't say any. */
   said?(): Promise<Said>;
   /**
@@ -393,6 +424,15 @@ export interface WorkerRun {
   discard(keepCopy?: boolean): Promise<string | null>;
   /** Its usage for the ledger; throws when there is none (it never got going). */
   usage(): Promise<WorkerUsage>;
+}
+
+/** What a run hands in for its ticket's own branch, and the commit it started from. */
+export interface Handed {
+  base: string;
+  pieces: NewPiece[];
+  whole: Whole | null;
+  /** Why the whole it asked for can't be taken, though its pieces can. */
+  problem?: string;
 }
 
 /** An agent the conductor can run: the one thing to add, beside its registry entry. */

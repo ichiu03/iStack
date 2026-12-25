@@ -198,7 +198,6 @@ describe("a covered pull request among others", FLOW, () => {
         return standing(store, nine, {
           ...{ limits: {} as never, cloud: undefined, now: q.m.now(), main: null },
           ...{ reviews: true, merges: true, undoes: true },
-          reviewUsd: () => ({ most: 1, least: 1 }),
         });
       });
     expect(stands()).toBe("outside");

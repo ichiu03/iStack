@@ -18,12 +18,12 @@ import {
   messageIds,
   Totals,
 } from "../ledger/claude-code.ts";
-import { costUsd } from "../ledger/prices.ts";
+import { costSoFar, costUsd } from "../ledger/prices.ts";
 import { OF_PR, refuseNames } from "../private-names.ts";
 import { CLASH } from "../review/result.ts";
-import { type LockPlaces, locked } from "../try/lock.ts";
+import { installApart, NotTheTree } from "../try/packages.ts";
 import { atWork, claudesAtWork } from "./at-work.ts";
-import { branchChange } from "./branch-files.ts";
+import { branchChange, NotTrivial } from "./branch-files.ts";
 import { type BriefInput, buildBrief, clashOf } from "./brief.ts";
 import { lookBrief, type News, newPlace, resumedBrief } from "./brief-again.ts";
 import { planBrief } from "./brief-plan.ts";
@@ -54,7 +54,6 @@ import {
 } from "./claude-worker.ts";
 import { withoutMentions } from "./commit-words.ts";
 import { isFolder, orNull, remove } from "./delete.ts";
-import { ELECTRON, electronVars } from "./electron.ts";
 import { evidenceDir } from "./evidence.ts";
 import { type Holders, holders } from "./holders.ts";
 import {
@@ -68,16 +67,19 @@ import {
   discard,
   GithubFiles,
   git,
+  handedAt,
   hardened,
   harvest,
   isIn,
   isolatedClone,
   mirrorOf,
   NoCommits,
+  namesFor,
   PR_LIMITS,
   packageJson,
   pushIncoming,
   readHanded,
+  readOutboxFile,
   runsDirOf,
   SAFE,
   saveCommits,
@@ -85,9 +87,15 @@ import {
   serial,
   unsafePackages,
   unsafeToInstall,
+  writtenAt,
 } from "./isolation.ts";
+import { Refused } from "./left-out.ts";
+import { LiveSpend } from "./live-spend.ts";
 import { isOutside } from "./outside.ts";
 import { mistakesSection, readMistakes } from "./past-mistakes.ts";
+import { piecesRule } from "./piece-brief.ts";
+import type { Whole } from "./piece-rows.ts";
+import { type Asked, checkPieces, keepHanded, readPieces } from "./piece-take.ts";
 import {
   PSTACK,
   placePlaybooks,
@@ -96,18 +104,22 @@ import {
   pstackSection,
   readVendored,
 } from "./playbooks.ts";
+import { getElectron, INSTALLED, preinstall } from "./preinstall.ts";
+import { writePrivate } from "./private-file.ts";
 import { type ProofInput, proofAgain, proofSection, toolFor } from "./proof-brief.ts";
 import { answersDir, Desk, dropDesk } from "./proof-desk.ts";
 import { defaultTool, opensApp, placeTool } from "./prove-tool.ts";
 import { pstackSteps, stepsAgain } from "./pstack-steps.ts";
 import { closingOnly, publicText } from "./public-text.ts";
 import { cantGoOn, putBack } from "./put-back.ts";
+import { answersFile, askProduct, questionsFile } from "./question-brief.ts";
 import { findSecret } from "./secrets.ts";
 import { checkSettled } from "./settled.ts";
 import { type SkillEdit, skillOf, skillRule, withSkillEdit, withSkillNote } from "./skill-edit.ts";
 import { asksOnlyProof } from "./wanted-proof.ts";
 import {
   type Fix,
+  type Handed,
   Outside,
   type Planned,
   type Said,
@@ -123,6 +135,8 @@ import {
 } from "./worker.ts";
 
 const message = (error: unknown) => (error as Error).message;
+
+export { lockfileRefusal, preinstall, preinstallEnv } from "./preinstall.ts";
 
 /** What became of the work of a run whose clone is no longer there: only what was saved before is left. */
 export const CLONE_GONE = "its clone is gone";
@@ -304,148 +318,12 @@ export async function toItsEnd<T>(
   }
 }
 
-/**
- * The pre-install's own environment, from the worker's (runEnv: the allowlisted variables, the
- * empty npm config, the repo's pinned pnpm first on PATH, caches and the store in the run's temp
- * folder `tmp`): no `CLAUDE_*` variable (claude's login and settings), HOME the run's temp
- * folder (so no `~/.ssh`, `~/.npmrc` or `~/.gitconfig`), git over https only and never asking
- * or reaching for ssh, every package file copied, never hardlinked, and pnpm staying the version it
- * is: it would otherwise fetch and run the one the folder's package.json names.
- */
-export function preinstallEnv(env: NodeJS.ProcessEnv, tmp: string): NodeJS.ProcessEnv {
-  const kept = Object.entries(env).filter(([name]) => !name.startsWith("CLAUDE_"));
-  return {
-    ...Object.fromEntries(kept),
-    HOME: tmp,
-    GIT_ALLOW_PROTOCOL: "https",
-    GIT_SSH_COMMAND: "false",
-    GIT_TERMINAL_PROMPT: "0",
-    pnpm_config_package_import_method: "copy",
-    pnpm_config_manage_package_manager_versions: "false",
-    pnpm_config_pm_on_fail: "ignore",
-  };
-}
-
-/** A lockfile resolution the pre-install accepts: an integrity-pinned package, from the registry. */
-const REGISTRY_RESOLUTION =
-  /^ {4}resolution: \{integrity: sha512-[A-Za-z0-9+/]+={0,2}(?:, tarball: https:\/\/registry\.npmjs\.org\/[^\s,{}]+)?\}$/;
-
-/**
- * Why the pre-install won't use this lockfile, or null: any package resolved other than as an
- * integrity-pinned tarball from the npm registry (a tarball from another host, a git repo, a
- * local folder), or any resolution not in pnpm's one-line form, which isn't read further.
- */
-export function lockfileRefusal(text: string): string | null {
-  const lines = text.split("\n");
-  const odd = lines.find((line) => /\bresolution:/.test(line) && !REGISTRY_RESOLUTION.test(line));
-  return odd
-    ? `its lockfile has a package from outside the npm registry: ${odd.trim().slice(0, 200)}`
-    : null;
-}
-
-/** How what is told of packages that were installed begins. */
-const INSTALLED = "the engine installed the packages";
-
-/** From the lockfile alone, running nothing of the project's or a package's. */
-export const INSTALL = ["install", "--frozen-lockfile", "--ignore-scripts", "--ignore-pnpmfile"];
-
-/** Runs `command` in `dir` with `env` until it ends; `signal` kills it and everything it started. */
-function runIn(dir: string, command: string[], env: NodeJS.ProcessEnv, signal?: AbortSignal) {
-  return new Promise<void>((resolve, reject) => {
-    const [file = "", ...args] = command;
-    const child = spawn(file, args, {
-      cwd: dir,
-      env,
-      detached: true,
-      stdio: ["ignore", "ignore", "pipe"],
-    });
-    let stderr = "";
-    child.stderr?.on("data", (chunk) => {
-      stderr = `${stderr}${chunk}`.slice(-16_384);
-    });
-    // The whole group: the pinned pnpm runs under npm exec, which runs under sh.
-    const kill = () => signal_(child.pid);
-    const timer = setTimeout(kill, 600_000);
-    signal?.addEventListener("abort", kill, { once: true });
-    if (signal?.aborted) kill();
-    child.once("error", reject);
-    child.once("close", (code, sig) => {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", kill);
-      if (code === 0) resolve();
-      else {
-        const why =
-          stderr.split("\n").find((line) => /ERR_|rror/.test(line)) ?? `exit ${code ?? sig}`;
-        reject(new Error(why.trim()));
-      }
-    });
-  });
-}
-
-/** SIGKILL to a process group, if it is still there. */
-const signal_ = (pid: number | undefined) => {
-  if (pid) signal([], "SIGKILL", [pid]);
-};
-
-/**
- * The run's packages, installed by the engine before the worker starts, since `pnpm install`
- * can't run in Claude Code's sandbox (pnpm's file locks are denied there). On the base tree, from
- * its lockfile only (`--frozen-lockfile`) and only one whose every package comes from the npm
- * registry pinned by integrity (lockfileRefusal), running no package's or the project's scripts
- * (`--ignore-scripts`) and no pnpmfile (`--ignore-pnpmfile`), in its own environment
- * (preinstallEnv) from the worker's `env`, with the store in the run's temp folder `tmp`. npm and
- * pnpm are the engine's choice, not a file's in `dir` (makeTemp, preinstallEnv), and on a Mac they
- * run behind the lock of a tried pull request (try/lock.ts), since pnpm still reads the settings in
- * `dir`: they can change `dir` and `tmp` alone, or what `lock` says for a tried pull request. Unless
- * `keep` is false, that pnpm stays in `tmp`, for an agent whose sandbox can't change it there. `signal`
- * stops it. Answers what it did, in words; throws why it couldn't.
- */
-export async function preinstall(
-  { dir, tmp, lock, keep = true }: { dir: string; tmp: string; lock?: LockPlaces; keep?: boolean },
-  env: NodeJS.ProcessEnv,
-  signal?: AbortSignal,
-): Promise<string> {
-  const lockfile = join(dir, "pnpm-lock.yaml");
-  if (!(await lstat(lockfile).catch(() => null))?.isFile()) {
-    return "the repo has no pnpm-lock.yaml, so the engine installed no packages.";
-  }
-  const refused = lockfileRefusal(await readFile(lockfile, "utf8"));
-  if (refused) return `the engine installed no packages: ${refused}.`;
-  const install = [join(tmp, "bin", "pnpm"), ...INSTALL];
-  // npm is found on the PATH it runs with, so the lock is told that one.
-  const own = { env: { ...process.env, PATH: env.PATH }, own: [dir, tmp] };
-  const kept = keep ? { ISTACK_KEEP_PNPM: "1" } : {};
-  const all = { ...preinstallEnv(env, tmp), ...kept };
-  await runIn(dir, locked(install, lock ?? own), all, signal);
-  return `${INSTALLED} from pnpm-lock.yaml before you started (no scripts, no pnpmfile).`;
-}
-
 /** What to tell a run whose work put back changes what is installed: "" when it doesn't. */
 async function otherPackages(clone: Clone, point: SavePoint, env: NodeJS.ProcessEnv) {
   const other = unsafePackages(await changedBy(clone.mirror, point, env), "The work put back");
   return other
     ? ` ${other}, and the packages are those of the commit your branch began from: none of what that changes is installed.`
     : "";
-}
-
-/**
- * Gets Electron for a clone whose packages use it (electron.ts), behind the same lock: a worker's sandbox
- * reaches only the npm registry. Answers what to tell the worker: "" when it is there or isn't used.
- */
-export async function getElectron(
-  { dir, tmp }: { dir: string; tmp: string },
-  env: NodeJS.ProcessEnv,
-  signal?: AbortSignal,
-): Promise<string> {
-  if (!(await lstat(join(dir, ELECTRON)).catch(() => null))?.isFile()) return "";
-  const own = { env: { ...process.env, PATH: env.PATH }, own: [dir, tmp] };
-  try {
-    const vars = { ...preinstallEnv(env, tmp), ...(await electronVars(tmp)) };
-    await runIn(dir, locked(["node", join(dir, ELECTRON)], own), vars, signal);
-    return "";
-  } catch (error) {
-    return ` It couldn't get Electron, so the app can't be opened in this run: ${message(error)}.`;
-  }
 }
 
 /** Whether `pid` is still the worker of this session: its command line names the session id. */
@@ -495,6 +373,10 @@ export const saving = (work: Promise<Saved | null> | undefined): Promise<Saved |
     (error): Saved => ({ saved: null, lost: message(error), further: false, kept: true }),
   );
 
+/** Why a change its agent calls trivial can't come as small pull requests alone. */
+const NO_PARTS =
+  "it called its change trivial, which has no small parts: such a change is one pull request, asked for by its title and body";
+
 /** One run of headless Claude Code in its private clone. */
 export class ClaudeRun implements WorkerRun {
   protected readonly context: WorkerContext;
@@ -513,6 +395,8 @@ export class ClaudeRun implements WorkerRun {
   /** The process tree a stop signalled, for the SIGKILL that follows. */
   #tree?: number[];
   protected totals = new Totals();
+  /** What its transcripts say it used so far, once claude has started. */
+  #saved?: LiveSpend;
   /** The dollars of `totals`; undefined once they can't be priced. */
   #usd: number | undefined = 0;
   /** The messages of the conversation it goes on with, while it does: none of them is this run's. */
@@ -540,7 +424,7 @@ export class ClaudeRun implements WorkerRun {
    * Claude Code refuses it, claude starts afresh with the whole brief.
    */
   async start(): Promise<{ ended: Promise<void> }> {
-    const { attempt, deps, hard } = this.context;
+    const { attempt, deps } = this.context;
     const tools = toolEnv(deps.env);
     const point = await this.#pointToGoOnFrom(tools);
     const clone = await this.ownClone(tools, point);
@@ -575,7 +459,7 @@ export class ClaudeRun implements WorkerRun {
     const start = async (told?: News) => {
       const text = await brief(told);
       const options = { playbooks, plugin: true, look, resume: told && resume?.file };
-      const args = claudeArgs(attempt, attempt.usd_budget * hard, scripts, sandbox, options);
+      const args = claudeArgs(attempt, scripts, sandbox, options);
       return this.#spawn(clone, args, env, text);
     };
     const { ended } = await start(news);
@@ -604,11 +488,25 @@ export class ClaudeRun implements WorkerRun {
   async #packages(clone: Clone, env: NodeJS.ProcessEnv): Promise<string> {
     const { signal } = this.install;
     const unsafe = await unsafeToInstall(clone, toolEnv(this.context.deps.env));
-    if (unsafe) return `the engine installed no packages: ${unsafe}.`;
+    if (unsafe) return this.#packagesApart(clone, env, unsafe);
     const said = await preinstall(clone, env, signal).catch(
       (error) => `the engine couldn't install the packages: ${message(error).split("\n")[0]}.`,
     );
     return `${said}${await getElectron(clone, env, signal)}`;
+  }
+
+  /** The same for a branch whose own work changed what is installed: all of it in a sandbox (try/packages.ts). */
+  async #packagesApart(clone: Clone, env: NodeJS.ProcessEnv, unsafe: string): Promise<string> {
+    const lockfile = await lstat(join(clone.dir, "pnpm-lock.yaml")).catch(() => null);
+    if (!lockfile?.isFile()) return `the engine installed no packages: ${unsafe}.`;
+    try {
+      const electron = await installApart(clone, env, this.install.signal);
+      return `${INSTALLED} from pnpm-lock.yaml before you started, in a sandbox that reaches only the package registry, as ${unsafe} (no scripts, no pnpmfile).${electron}`;
+    } catch (error) {
+      if (error instanceof NotTheTree) throw error;
+      const [why] = message(error).split("\n");
+      return `the engine couldn't install the packages in a sandbox, where they have to be as ${unsafe}: ${why}.`;
+    }
   }
 
   /** Has the app opened for its agent, whose own sandbox can't on a Mac (proof-desk.ts); where it reads the answers. */
@@ -646,10 +544,16 @@ export class ClaudeRun implements WorkerRun {
   /** Makes its private clone, where the work it goes on from began, if there is any. */
   protected async ownClone(tools: NodeJS.ProcessEnv, from?: SavePoint): Promise<Clone> {
     const { deps, attempt } = this.context;
-    const made = await isolatedClone(deps.isolation, attempt, tools, from);
+    const made = await isolatedClone(deps.isolation, attempt, tools, from, this.onItsBranch);
     this.clone = { ...made, ticket: this.#ticketHash() };
     this.#ownTool = await defaultTool(this.clone, tools);
     return this.clone;
+  }
+
+  /** Its ticket's own branch, for a clone of it, once it is on GitHub. */
+  protected get onItsBranch(): { landed: string } | undefined {
+    const { own } = this.context;
+    return own?.on_github ? own : undefined;
   }
 
   /** The saved work it goes on from; undefined when there is none, or it can only be given as a tag. */
@@ -735,7 +639,7 @@ export class ClaudeRun implements WorkerRun {
       rough?: string | undefined;
     },
   ): Promise<{ news?: News; brief: (told?: News) => Promise<string> }> {
-    const { attempt, deps, hard, title, body, undone, okayed, left } = this.context;
+    const { attempt, deps, title, body, undone, okayed, left } = this.context;
     const playbooks = playbooksDir(seen.log);
     const tools = toolEnv(deps.env);
     const { fix } = found;
@@ -751,7 +655,7 @@ export class ClaudeRun implements WorkerRun {
     const skill = await skillOf(clone, tools);
     const { trivial } = this.context;
     const input: BriefInput = {
-      ...{ attempt: { ...attempt, log: seen.log }, title, body, hardMultiplier: hard, ...found },
+      ...{ attempt: { ...attempt, log: seen.log }, title, body, ...found },
       ...{ okayed, left, undone },
       agents: await defaultRules(clone, tools),
       mistakes: mistakesSection(
@@ -762,6 +666,8 @@ export class ClaudeRun implements WorkerRun {
       pstack: this.onlyLooks ? pstackReading(playbooks) : pstackSection({ dir: playbooks, type }),
       steps: `${pstackSteps({ dir: playbooks, log: seen.log, base: scopeOf(clone), trivial })}\n${proofSection(proof)}`,
       ...(skill && { skill: skillRule(seen.log, skill) }),
+      ...(!fix && { pieces: `${this.context.own?.news ?? ""}${piecesRule(seen.log)}` }),
+      questions: `${this.context.asks ? `${askProduct(seen.log)}\n` : ""}${this.context.asked ?? ""}`,
     };
     const news = await this.#news(clone, seen, playbooks, proof);
     const brief = async (told?: News) => {
@@ -871,6 +777,7 @@ export class ClaudeRun implements WorkerRun {
   #without(old: ReadonlySet<string> | undefined): void {
     this.old = old;
     this.totals = new Totals(old);
+    this.#saved = undefined;
     this.#usd = 0;
   }
 
@@ -1059,20 +966,32 @@ export class ClaudeRun implements WorkerRun {
     } catch (error) {
       this.context.log(`can't count this message: ${message(error)}`);
     }
-    this.price();
+    void this.price();
   }
 
-  /** Prices the run so far. */
-  protected price(): void {
-    this.context
+  /** Counts what its transcripts and its helpers' have gained; answers whether they gained anything. */
+  async look(): Promise<boolean> {
+    const { attempt, deps } = this.context;
+    this.#saved ??= new LiveSpend(deps.claudeProjects, attempt.session, this.old);
+    const grew = await this.#saved.look();
+    if (grew) await this.price();
+    return grew;
+  }
+
+  /** Prices the run so far: by its transcripts, or by what it printed while that is more. */
+  protected price(): Promise<void> {
+    return this.context
       .prices()
       .then((prices) => {
-        this.#usd = costUsd(prices, this.totals.byModel);
+        const [said, saved] = [this.totals, this.#saved?.totals].map((one) =>
+          one ? costSoFar(prices, one.byModel) : 0,
+        ) as [number, number];
+        this.#usd = Math.max(said, saved);
         this.context.spent(this.#usd);
       })
       .catch((error) => {
         this.#usd = undefined;
-        // The time budget and --max-budget-usd still hold; say so once.
+        // It counts at what was seen before; say so once.
         if (this.#priceError) return;
         this.#priceError = true;
         this.context.log(`can't price this run: ${message(error)}`);
@@ -1084,12 +1003,12 @@ export class ClaudeRun implements WorkerRun {
    * worker still runs (its command line carries the session id, so a reused pid is never killed).
    */
   async recover(): Promise<void> {
-    const { pid, session, log, usd } = this.context.attempt;
+    const { pid, session, log } = this.context.attempt;
     const { earlier, clone } = await readNote(log);
     if (clone) await this.#takeClone(clone);
     if (earlier) {
       this.#without(new Set(earlier));
-      this.#usd = usd > 0 ? usd : undefined; // as last seen live; $0 may be a cost nobody could tell
+      this.#usd = undefined; // nothing of it was seen by this engine: what its row has stands
     }
     if (!pid || !(await isWorker(pid, session))) return;
     const tree = [pid, ...(await descendants(pid))];
@@ -1108,7 +1027,8 @@ export class ClaudeRun implements WorkerRun {
     const disk = await lstat(deps.isolation.workDir).catch(() => null);
     const identity = { ino: clone.identity.ino, dev: disk?.dev ?? clone.identity.dev };
     const [mirror, dir] = [mirrorOf(deps.isolation, attempt.repo), attempt.worktree];
-    this.clone = { ...clone, identity, mirror, dir, gitDir: join(dir, ".git") };
+    const apart = namesFor(deps.isolation, attempt.repo); // which its note can't hold
+    this.clone = { ...clone, identity, mirror, dir, gitDir: join(dir, ".git"), apart };
     this.#worked = true;
     return this.clone;
   }
@@ -1180,20 +1100,37 @@ export class ClaudeRun implements WorkerRun {
 
   /** What it wrote in its outbox (saidFiles); a file that can't be read says why in its place. */
   async said(): Promise<Said> {
-    const files = saidFiles(this.context.attempt.log);
+    const { log } = this.context.attempt;
+    const files = saidFiles(log);
     const read = (path: string, what: string) =>
-      readHanded(this.context.attempt.log, path, PR_LIMITS.body).then(
+      readHanded(log, path, PR_LIMITS.body).then(
         (text) => text?.trim() || null, // an emptied file takes it back
         (error) => `${what} iStack couldn't read: ${message(error)}`,
       );
     const problem = await read(files.problem, "It gave a reason");
     const disputed = await read(files.disputed, "It disputes what the check found, in words");
-    const taste = await readHanded(this.context.attempt.log, files.taste, PR_LIMITS.body).catch(
-      () => null,
-    );
+    const taste = await readHanded(log, files.taste, PR_LIMITS.body).catch(() => null);
+    const questions = await readHanded(log, questionsFile(log), PR_LIMITS.body).catch(() => null);
     const trivial = await read(files.trivial, "It gave a reason");
     const drafts = await read(files.drafts, "It listed problems");
-    return { problem, disputed, trivial, drafts, taste };
+    return { problem, disputed, trivial, drafts, taste, questions };
+  }
+
+  async asking(): Promise<string | null> {
+    return readOutboxFile(questionsFile(this.context.attempt.log), PR_LIMITS.body).catch(
+      () => null,
+    );
+  }
+
+  async answers(text: string): Promise<number | null> {
+    const { log } = this.context.attempt;
+    await writePrivate(playbooksDir(log), answersFile(log), text);
+    return writtenAt(answersFile(log));
+  }
+
+  async wrote(): Promise<number | null> {
+    const { log } = this.context.attempt;
+    return handedAt(log, prFiles(log).body);
   }
 
   async looked(): Promise<string | null> {
@@ -1276,7 +1213,8 @@ export class ClaudeRun implements WorkerRun {
     if (this.onlyLooks) return null; // whatever its outbox holds
     // Its PR is already there, so only a push makes it this run's.
     if (fix_pr) return opened ? this.#pushFix(fix_pr, note) : null;
-    const found = await this.#findPr();
+    // One from its ticket's own branch is an earlier run's, maybe closed: pieces.ts finds or opens that.
+    const found = this.context.own ? null : await this.#findPr();
     if (found !== null || !opened) return found;
     return this.#openPr(note);
   }
@@ -1300,9 +1238,100 @@ export class ClaudeRun implements WorkerRun {
     return login ? (ours?.number ?? null) : null;
   }
 
-  /** Whether this run may hand in with no commit: a fix run whose review asked for nothing but proof. */
+  /** What it hands in for its ticket's own branch (WorkerRun.pieces). */
+  async pieces(well: boolean, note?: string): Promise<Handed | null> {
+    const { attempt, own } = this.context;
+    const clone = this.clone;
+    if (this.onlyLooks || attempt.fix_pr || !clone) return null;
+    const asked = await readPieces(attempt.log, clone.dir);
+    if (!asked.length && !(well && own)) return null;
+    const taken = serial(clone.mirror, () => this.#handed(clone, asked, well, note));
+    // A full disk, say, is no fault of the work: the ticket goes on from what is saved of it.
+    return taken.catch((error) => {
+      const { message: why } = error as Error;
+      if (error instanceof NotTrivial) throw error;
+      const its = error instanceof Refused || /couldn't find remote ref/.test(why); // it renamed its branch
+      throw its ? error : new Outside(why);
+    });
+  }
+
+  /** Checks what it hands in and keeps it, for `pieces`; null for nothing. */
+  async #handed(clone: Clone, asked: Asked[], well: boolean, note?: string) {
+    const { attempt, deps } = this.context;
+    const env = toolEnv(deps.env);
+    const made = await harvest(clone, attempt, env, deps.fetchMs);
+    const pieces = await checkPieces(clone, made, asked, env, (error) => this.#noGithub(error));
+    const bad = pieces.find((one) => one.problem !== undefined)?.problem;
+    const { whole, problem = bad } =
+      well && !bad ? await this.#wholeOf(clone, made, pieces.length > 0, note) : { whole: null };
+    const tip = whole?.tip ?? pieces.findLast((one) => one.tip !== null)?.tip;
+    if (tip && (await this.#isTrivial(clone, tip)))
+      return this.#straight(clone, whole, well, problem);
+    if (tip) await keepHanded(clone, attempt, tip, env);
+    const handed = { base: clone.base, pieces, whole, ...(!bad && problem && { problem }) };
+    return pieces.length || whole ? handed : null;
+  }
+
+  /**
+   * A change taken as trivial goes straight through, with no small pull request: as the whole of its ticket's
+   * branch, or, before there is one, as any other run's (`pr`).
+   */
+  async #straight(clone: Clone, whole: Whole | null, well: boolean, problem?: string) {
+    const { attempt, deps, own } = this.context;
+    if (well && !whole && !problem) throw new Refused(NO_PARTS);
+    if (!own) return null;
+    if (problem) throw new Refused(problem);
+    if (!whole) return null;
+    await keepHanded(clone, attempt, whole.tip, toolEnv(deps.env));
+    return { base: clone.base, pieces: [], whole };
+  }
+
+  /** Whether the run says that all up to `tip` is trivial, and iStack takes it as that (`weigh`). */
+  async #isTrivial(clone: Clone, tip: string): Promise<boolean> {
+    const { deps, weigh } = this.context;
+    if (tip === clone.base || !weigh) return false;
+    return weigh(() => branchChange(clone, tip, toolEnv(deps.env)));
+  }
+
+  /** Has a change that is called trivial and holds something in `.github/` answered: it isn't (`weigh`). */
+  async #noGithub(error: unknown): Promise<void> {
+    if (error instanceof GithubFiles) await this.context.weigh?.(() => Promise.reject(error));
+  }
+
+  /** The whole, or why it can't be taken: that loses none of the pieces below it. Without any, it throws. */
+  async #wholeOf(clone: Clone, made: string, hasPieces: boolean, note?: string) {
+    try {
+      return { whole: await this.#whole(clone, made, note) };
+    } catch (error) {
+      await this.#noGithub(error);
+      if (!hasPieces || !(error instanceof Refused)) throw error;
+      return { whole: null, problem: error.message };
+    }
+  }
+
+  /** The big pull request its ticket's branch is to be, if it asked for one. */
+  async #whole(clone: Clone, made: string, note?: string): Promise<Whole | null> {
+    const words = await this.#words().catch((error) => {
+      if (error instanceof Outside) throw error;
+      throw new Refused((error as Error).message); // it is what its agent wrote
+    });
+    if (words === null) return null;
+    const skill = await this.#toPush(clone, made, { body: words.body, before: "" });
+    const body = await readFile(await this.#toSend(words.body, note, skill), "utf8");
+    return { title: this.#titleOf(words.title), body, tip: skill.tip };
+  }
+
+  #titleOf(title: string): string {
+    return (title.split("\n")[0]?.trim() || this.context.title).slice(0, 256);
+  }
+
+  /**
+   * Whether this run may hand in with no commit: a fix run whose review asked for nothing but proof, or one
+   * whose ticket's work is all in its branch already.
+   */
   get #mayOnlyProve(): boolean {
-    const { fix } = this.context;
+    const { fix, own } = this.context;
+    if (own?.some) return true;
     return fix !== undefined && "review" in fix && asksOnlyProof(fix.review);
   }
 
@@ -1351,7 +1380,7 @@ export class ClaudeRun implements WorkerRun {
       const { weigh } = this.context;
       const skill = await this.#toPush(clone, made, { body: words.body, before }).catch(
         async (error) => {
-          if (error instanceof GithubFiles) await weigh?.(() => Promise.reject(error));
+          await this.#noGithub(error);
           throw error;
         },
       );
@@ -1410,7 +1439,7 @@ export class ClaudeRun implements WorkerRun {
     const asked = await this.#pushAsked(note);
     if (!asked) return null;
     const { attempt, deps, log } = this.context;
-    const title = (asked.title.split("\n")[0]?.trim() || this.context.title).slice(0, 256);
+    const title = this.#titleOf(asked.title);
     const gh = forRepo(deps.gh, attempt.repo);
     const body = ["--body-file", asked.sent];
     await github(gh(["pr", "create", "--head", attempt.branch, "--title", title, ...body]));

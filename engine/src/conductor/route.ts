@@ -1,4 +1,4 @@
-// Routing: each new ticket gets an agent, model, effort and budget from `.istack/agents.yaml`, with
+// Routing: each new ticket gets an agent, model and effort from `.istack/agents.yaml`, with
 // a plain reason, and waits for the user's approval. Rules: docs/architecture.md, "Conductor".
 import {
   type AgentSwitch,
@@ -13,7 +13,6 @@ import {
   type TicketState,
 } from "../api.ts";
 import {
-  type Budget,
   MATCH_KEYS,
   type RoutingTable,
   type Rule,
@@ -116,9 +115,8 @@ function facts(rule: Rule, ticket: Labels): string {
   return used.join(", ") || "any ticket";
 }
 
-/** The budget for a size, from the table's own keys only: `size:constructor` finds nothing. None is an M. */
-const budgetFor = ({ budgets }: RoutingTable, size: string | null) =>
-  Object.hasOwn(budgets, size ?? "M") ? budgets[size ?? "M"] : undefined;
+/** The sizes a run takes on. A ticket with none is taken on too. */
+const SIZES_RUN: readonly string[] = ["S", "M"];
 
 const userDecision = (reason: string): Decision => ({
   state: "needs_user",
@@ -139,9 +137,8 @@ export function toUser(store: TicketStore, { repo, number }: TicketKey, why: str
  */
 export function decideRoute(ticket: Labels, input: RoutingInput): Decision {
   const { table, unavailable } = input;
-  const budget = budgetFor(table, ticket.size);
-  if (!budget)
-    return userDecision(`${ticket.size ? `size ${ticket.size}` : "no size"}: too big: split it`);
+  if (ticket.size && !SIZES_RUN.includes(ticket.size))
+    return userDecision(`size ${ticket.size}: too big: split it`);
   const rule = table.rules.find((one) => matches(one, ticket));
   if (!rule) return userDecision("no routing rule matches");
   const { fallback } = rule;
@@ -156,18 +153,21 @@ export function decideRoute(ticket: Labels, input: RoutingInput): Decision {
   } else if (!unavailable.has(fallback.agent)) {
     reason += `; fallback ${fallback.agent}/${fallback.model}`;
   }
-  reason += budgetSaid(budget);
   const model = table.models[pick.agent]?.[pick.model] ?? null;
   const effort = table.efforts[pick.agent] ?? null;
   return {
     state: "awaiting_approval",
-    route: { agent: pick.agent, model, effort, ...budget, reason },
+    route: { agent: pick.agent, model, effort, minutes: null, usd: null, reason },
   };
 }
 
-/** How a route's own reason ends. What the user changes of the route comes after it. */
-export const budgetSaid = ({ minutes, usd }: Budget) => `; budget ${minutes} min, $${usd}`;
-const OWN_END = /; budget [\d.]+ min, \$[\d.]+/g;
+/** What a last look's reason ends with, before what the user picked (again.ts). */
+export const LOOKS_LAST = "; one last look";
+/**
+ * Where a route's own words end: what the user changes of the route comes after them. A route from before
+ * the daily limit was the only one names a budget there.
+ */
+const OWN_END = /\(rule [^()]*\)|; one last look|; budget [\d.]+ min, \$[\d.]+/g;
 
 /** What the user's reassignment adds to a route's reason (reassign, approval.ts). */
 const REASSIGNED = "; reassigned by the user to ";
@@ -396,6 +396,7 @@ function unapproveChanged(store: TicketStore, ticket: Ticket, now: Date): Ticket
 export function withdraw(store: TicketStore, { repo, number, state }: Ticket, now: Date): void {
   store.clearRoute(repo, number);
   if (state === "needs_user") store.forgetFailures(repo, number);
+  store.dropWaiting({ repo, number }, now.toISOString()); // its small pull requests go too
   store.setState(repo, number, "new", now);
 }
 
@@ -476,6 +477,7 @@ export function requeue(store: TicketStore, repo: string, number: number, now: D
     () => {
       store.clearRoute(repo, number);
       store.forgetFailures(repo, number);
+      store.dropWaiting({ repo, number }, now.toISOString());
       store.setState(repo, number, "new", now);
     },
   );

@@ -162,6 +162,10 @@ describe("an undo while the settings' line on a repo can't be read", FLOW, () =>
 
 it.each([
   "engine/src/repos.ts",
+  "engine/src/other-repos.ts",
+  "engine/src/repo-work.ts",
+  "engine/src/which-repo.ts",
+  "engine/src/wrong-with.ts",
   "engine/src/private-names.ts",
   "engine/src/kept-places.ts",
   ".claude/skills/alfred/whose.sh",

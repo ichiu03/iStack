@@ -18,11 +18,11 @@ import { enginePort, LOOKS } from "../api.ts";
 import { askId, freePort, webSetting } from "../prove/web-setting.ts";
 import { endLeft } from "../try/left.ts";
 import { locked } from "../try/lock.ts";
-import { preinstallEnv } from "./claude-adapter.ts";
 import { outbox, RUN_TEMP_DIRS, runEnv } from "./claude-worker.ts";
 import { isFolder, moveAway, removeAll } from "./delete.ts";
 import { PROVE } from "./evidence.ts";
 import { readOutboxFile } from "./isolation.ts";
+import { preinstallEnv } from "./preinstall.ts";
 import { writePrivate } from "./private-file.ts";
 import { toolDir, toolProgram } from "./prove-tool.ts";
 

@@ -1,21 +1,35 @@
 // An approved ticket's run on GitHub's machines (cloud-adapter.ts), end to end: the real engine and the
 // real job, on a pretend GitHub (test-support/cloud-github.ts), with a pretend Claude.
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { KEY } from "../../test-support/cant-do-world.ts";
 import type { HubRun } from "../../test-support/cloud-github.ts";
 import { type CloudWorld, cloudWorld } from "../../test-support/cloud-world.ts";
 import { MARKER } from "../../test-support/fake-resuming-claude.ts";
 import { takeNewer } from "../../test-support/pstack-world.ts";
-import { REGISTRY } from "../../test-support/worker-fake.ts";
 import { runDecisions } from "../src/conductor/decision-log.ts";
 import { readVendored } from "../src/conductor/playbooks.ts";
 
+/** The minutes a job is told it has, when a test makes them others than the engine's. */
+const told = vi.hoisted(() => ({ minutes: "" }));
+vi.mock("../src/conductor/cloud-parcel.ts", async (real) => {
+  const parcels = await real<typeof import("../src/conductor/cloud-parcel.ts")>();
+  const pack: typeof parcels.pack = (parcel, key) => {
+    const { request } = parcel;
+    const minutes = told.minutes || request.minutes;
+    return parcels.pack({ ...parcel, request: { ...request, ...(minutes && { minutes }) } }, key);
+  };
+  return { ...parcels, pack };
+});
+
 const SLOW = 60_000;
 let world: CloudWorld;
-afterEach(() => world.close());
+afterEach(async () => {
+  told.minutes = "";
+  await world.close();
+});
 
 const result = JSON.stringify({ type: "result", subtype: "success", is_error: false });
 const DONE = `echo '${result}'`;
@@ -96,11 +110,11 @@ describe("a ticket's run in the cloud", () => {
         CLAUDE_CODE_SUBAGENT_MODEL_FORCE: "1",
         CLAUDE_CODE_EFFORT_LEVEL: given("--effort"),
       });
-      expect(call?.brief).toContain("The run is stopped at 67.5 min or $15.00");
+      expect(call?.brief).toContain("The run is stopped at 68 min or $15.00");
       expect(Object.keys(run?.inputs ?? {})).toEqual([
         ...["request_id", "public_key", "parcel", "parcel_key"],
       ]);
-      expect(world.asked(run as HubRun).request).toMatchObject({ usd: "15.00", minutes: "67.5" });
+      expect(world.asked(run as HubRun).request).toMatchObject({ usd: "15.00", minutes: "68" });
       for (const hidden of [
         "TICKET-WORDS",
         "istack/7",
@@ -298,14 +312,11 @@ cp "$box/../run.playbooks/skills/figure-it-out/SKILL.md" playbook.md; commit 'Wh
     "is stopped by the job itself at its time limit, this Mac asleep or not",
     async () => {
       world = await cloudWorld({ plan: ["hangs"] });
-      const registryFile = world.file("agents.yaml");
-      const quick = "hard_multiplier: 0.001"; // 45 minutes come to 2.7 seconds
-      const text = readFileSync(REGISTRY, "utf8").replace("hard_multiplier: 1.5", quick);
-      writeFileSync(registryFile, text);
+      told.minutes = "0.045"; // the job is told 2.7 seconds
       await world.approve();
-      await world.go(1, world.engine({ registryFile }));
+      await world.go();
       expect(world.attempts()).toMatchObject([
-        { outcome: "killed", reason: "past its time budget, 45 min × 0.001", usd: 0.01 },
+        { outcome: "killed", reason: "past its time budget, 68 min", usd: 15 },
       ]);
     },
     SLOW,

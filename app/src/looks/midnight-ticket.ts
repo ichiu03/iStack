@@ -9,14 +9,14 @@ import {
   type TicketView,
   type WhyView,
 } from "../window/view.ts";
-import { checkersPart, planPart, tastePart } from "./agent-parts.ts";
+import { askingParts, checkersPart, tastePart } from "./agent-parts.ts";
 import { decisionLine } from "./decision-parts.ts";
 import { adviceLine, noFoot, noteLine } from "./group-parts.ts";
 import { copyNotes } from "./leftover-parts.ts";
 import { type Icon, icon } from "./midnight-art.ts";
 import { button, part, segments } from "./midnight-parts.ts";
 import { toDrafts } from "./problem-parts.ts";
-import { askedParts, noPstackPart, PART, readingOrder } from "./review-parts.ts";
+import { askedParts, PART, readingOrder, saidParts } from "./review-parts.ts";
 import { toRough } from "./rough-parts.ts";
 import { checksBody, doneResults, seeBody } from "./see-parts.ts";
 
@@ -183,7 +183,7 @@ export const ticketPage = (ticket: TicketView, away: boolean, act: Act): VNode =
         [
           ...copyNotes(ticket, act, { note: "because", button: "soft small" }),
           toDrafts(ticket, act, "soft small", "go"),
-          planPart(ticket.plan, act, "soft small"),
+          ...askingParts(ticket, act, "soft small"),
           written(PART.built, IDS.finished, ticket.finished ?? null),
           ticket.checks && part(PART.checks, checksBody(ticket.checks, act)),
           ticket.see && part(PART.see, seeBody(ticket.see)),
@@ -194,7 +194,7 @@ export const ticketPage = (ticket: TicketView, away: boolean, act: Act): VNode =
           written("Reasoning", IDS.reasoning, ticket.reasoning),
           ticket.done.length > 0 &&
             part(PART.done, h("ul", { class: "done" }, ticket.done.map(doneRow))),
-          noPstackPart(ticket, part),
+          ...saidParts(ticket, part),
           checkersPart(ticket, part),
           ...askedParts(ticket, part),
           written("Ticket", IDS.text, ticket.text),

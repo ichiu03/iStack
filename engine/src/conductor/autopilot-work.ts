@@ -6,6 +6,7 @@ import { leftOpenBy } from "./clashes.ts";
 import * as limits from "./dispatch.ts";
 import { NO_GROUP } from "./group.ts";
 import { DRAFT, goesElsewhere, MISSED, OTHER_BRANCH } from "./merges.ts";
+import { piecesInCheck, piecesWaiting, type Waiting } from "./piece-words.ts";
 import { risky } from "./pr-waits.ts";
 import { isLevel } from "./risk.ts";
 import type { TicketStore } from "./store.ts";
@@ -13,11 +14,10 @@ import { awaitedBy, judgeWaits } from "./waits.ts";
 
 /**
  * What a covered ticket is at. `works`: a run, a review or a start that is due. `outside`: it waits for
- * GitHub, CI or a network that is gone, which may never answer. `perhaps`: the same, and then today's money
- * has room for its check only if that is of a small fix. `behind`: for another ticket. `tomorrow`:
+ * GitHub, CI or a network that is gone, which may never answer. `behind`: for another ticket. `tomorrow`:
  * the daily limit is reached. `theirs`: over, or nothing goes on until the user does something.
  */
-export type Standing = "works" | "outside" | "perhaps" | "behind" | "tomorrow" | "theirs";
+export type Standing = "works" | "outside" | "behind" | "tomorrow" | "theirs";
 
 /** What it goes by besides the store. */
 export interface WorkFacts {
@@ -26,8 +26,6 @@ export interface WorkFacts {
   cloud: limits.CloudRoom | undefined;
   /** Automatic reviews are on: with them off or paused no pull request goes on by itself. */
   reviews: boolean;
-  /** The most dollars the ticket's next review may cost, and the most if it is of a small fix. */
-  reviewUsd(ticket: RoutedTicket): { most: number; least: number };
   /** The default branch fails its checks, so nothing merges: until iStack has undone that, or the user has. */
   main: "outside" | "theirs" | null;
   /** Merging by itself is on: iStack undoes a merge that broke the default branch, and merges what isn't covered too. */
@@ -53,8 +51,7 @@ const AFTER = /^it goes in after #\d+ \(ticket #(\d+)\), /;
 function limited(limit: limits.Limit | null): Standing {
   if (!limit || "slots" in limit) return "works";
   const { room } = limits.moneyWords(limit);
-  if (room === "never") return "theirs";
-  return room === "tomorrow" ? "tomorrow" : "works";
+  return room === "tomorrow" ? "tomorrow" : "theirs"; // a file only they can put right, or the limit
 }
 
 /** The tickets on the way to one that others wait for. */
@@ -88,21 +85,35 @@ function behind(
   if (all.some(({ now }) => now === "theirs" || now === "behind")) return "behind";
   const rest = all.flatMap(({ now, covered }) => (covered ? [] : now));
   if (!rest.length) return "behind";
-  return (["tomorrow", "perhaps"] as const).find((one) => rest.includes(one)) ?? "outside";
+  return rest.includes("tomorrow") ? "tomorrow" : "outside";
 }
 
 function starting(store: TicketStore, ticket: RoutedTicket, facts: WorkFacts, via: Via): Standing {
   const start = store.start(ticket.repo, ticket.number);
   if (!start || !ticket.route?.agent) return "theirs"; // nothing will start it
+  const pieces = piecesWaiting(store, ticket);
+  if (pieces) return onPieces(store, pieces, facts);
   // As the store has it now, not as the start last said: what it waits for may just have merged.
   const waits = judgeWaits(store, ticket);
   // Only once its start was looked at, which asks GitHub: until then a ticket it names counts as open.
   if (waits && start.wait === "ticket")
     return waits.stuck ? "behind" : behind(store, ticket, awaitedBy(store, ticket), facts, via);
   if (start.wait === "retrying") return "outside";
-  return start.wait === "daily_limit"
+  return start.wait === "daily_limit" || start.wait === "paused"
     ? limited(limits.limitReached(store, ticket, facts, facts.now))
     : "works";
+}
+
+/** One that waits for its checks, then for a fresh agent's, which may have to wait for the next day's money. */
+function toCheck(store: TicketStore, facts: WorkFacts): Standing {
+  const held = limited(limits.moneyLimit(store, facts.limits, facts.now));
+  return held === "works" ? "outside" : held;
+}
+
+/** One whose small pull requests are out (pieces.ts): on GitHub, or in their check, which costs money. */
+function onPieces(store: TicketStore, { piece }: Waiting, facts: WorkFacts): Standing {
+  if (piece?.state === "checking") return "works";
+  return piece?.state === "open" ? toCheck(store, facts) : "outside";
 }
 
 function inReview(store: TicketStore, ticket: RoutedTicket, facts: WorkFacts, via: Via): Standing {
@@ -112,24 +123,9 @@ function inReview(store: TicketStore, ticket: RoutedTicket, facts: WorkFacts, vi
   if (!facts.reviews) return "theirs";
   const last = store.latestReview(repo, number);
   if (last?.verdict !== "ship" || last.stale) {
-    // Its checks, then its review, which may have to wait for the next day's money.
-    return checking(store, facts, facts.reviewUsd(ticket));
+    return toCheck(store, facts);
   }
   return merging(store, ticket, last.head, facts, via);
-}
-
-/** One whose check comes next: whether today's money has room for it, once its CI is done. */
-function checking(
-  store: TicketStore,
-  facts: WorkFacts,
-  { most, least }: { most: number; least: number },
-): Standing {
-  const over = (usd: number) => limits.moneyLimit(store, usd, facts.limits, facts.now);
-  const limit = over(most);
-  if (!limit) return "outside";
-  const held = limited(limit);
-  if (held === "works" || over(least)) return held;
-  return held === "tomorrow" ? "perhaps" : "outside";
 }
 
 /** A pull request that passed its review at `head`: iStack merges it, or it waits. */
@@ -195,11 +191,15 @@ export function progress(store: TicketStore, ticket: RoutedTicket, most: number)
   const running = store.openReviews();
   const mine = running.find((one) => one.repo === repo && one.number === number);
   const last = store.latestReview(repo, number);
-  const waits = state === "in_review" && !mine && (last?.verdict !== "ship" || last.stale);
+  const small = state === "approved" ? piecesWaiting(store, ticket) : undefined;
+  const big = state === "in_review" && !mine && (last?.verdict !== "ship" || last.stale);
+  const waits = big || small?.piece?.state === "open";
+  const checked = small?.piece?.state === "checking" ? small.piece.started_at : null;
+  const at = small ? ` ${small.piece?.n ?? "whole"}` : "";
   return {
-    to: `${state} ${store.attempts(repo, number).length} ${last?.started_at}`,
-    review: mine?.started_at ?? null,
-    queued: waits && running.length >= most,
+    to: `${state} ${store.attempts(repo, number).length} ${last?.started_at}${at}`,
+    review: mine?.started_at ?? checked,
+    queued: waits && running.length + piecesInCheck(store) >= most,
   };
 }
 

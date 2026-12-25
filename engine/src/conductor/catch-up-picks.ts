@@ -206,7 +206,7 @@ const HELD_UP: Record<"clash" | "clash_late" | "limit", CatchUpPick> = {
   ),
   limit: pick(
     "Raise or switch off the daily limit in the settings.",
-    "It may cost more than a whole day's limit, so waiting won't help.",
+    "In the cloud it may cost more than a whole day's limit, so waiting won't help.",
   ),
 };
 export const pickOf = (what: keyof typeof HELD_UP): CatchUpPick => HELD_UP[what];
@@ -217,8 +217,33 @@ const STUCK = pick(
   "Its agent couldn't settle its conflicts with what has merged since. Once you have, ask for another review.",
 );
 
+/** One whose PR the outside reviewer never answered on (outside-review.ts). */
+const UNANSWERED =
+  /^\S+ hasn't reviewed the newest commit of PR #\d+ in \d+ hours, so you decide: /;
+/** One whose PR it left words on, with neither an approval nor a change it asks for. */
+const WORDS_ONLY =
+  /^\S+ reviewed PR #\d+ without approving it or asking for a change, so you decide: /;
+export function outsideOf(reason: string | null): "unanswered" | "words_only" | null {
+  if (UNANSWERED.test(reason ?? "")) return "unanswered";
+  return WORDS_ONLY.test(reason ?? "") ? "words_only" : null;
+}
+
 /** What the engine writes on a ticket it gives to the user, and what helps; first match wins. */
 const STOPPED: [RegExp, CatchUpPick][] = [
+  [
+    UNANSWERED,
+    pick(
+      "Let it go on without that review.",
+      "iStack's own check has passed it, and every other rule still holds before it is merged.",
+    ),
+  ],
+  [
+    WORDS_ONLY,
+    pick(
+      "Read that review on its pull request.",
+      "It may name a problem: iStack goes only by an approval, or by a change it asks for.",
+    ),
+  ],
   [
     /^\d+ failed attempts, /,
     pick(CHANGE, "It keeps failing as it is, and one more try of the same rarely helps."),
@@ -248,6 +273,13 @@ const STOPPED: [RegExp, CatchUpPick][] = [
   [
     /^the review of PR #\d+ didn't complete: /,
     pick("Ask for another review.", "This one never reached a verdict on the work."),
+  ],
+  [
+    /^the check of PR #\d+ doesn't fit in a day: /,
+    pick(
+      "Raise or switch off the daily limit in the settings, then ask for another review.",
+      "Its check costs more than a day has left for it, so waiting won't help.",
+    ),
   ],
   [/, after \d+ fix rounds, /, pick(CHANGE, "It still needed fixes after every round it gets.")],
   [
@@ -458,7 +490,11 @@ const PRESS: [RegExp, Press][] = [
   [/^(?:Send it back|Answer it on the ticket|Change what its ticket asks for),/, "change"],
   [/^Correct what its issue says/, "change"],
   [/^Ask for another review\./, "review_again"],
-  [/^(?:Look at what isn't proven|Check the pull request for|Update its branch on)/, "open_pr"],
+  [/^Let it go on without that review\./, "without_outside"],
+  [
+    /^(?:Look at what isn't proven|Read that review on|Check the pull request for|Update its branch on)/,
+    "open_pr",
+  ],
   [/^Close or merge #/, "open_first"],
   [/^Raise or switch off the daily limit/, "settings"],
   [/^Try it, /, "try"],
@@ -481,7 +517,7 @@ export function pressFor({
 type Closer =
   | "clash_stuck"
   | ("again" | "problem" | "corrected" | "foreign" | "limit_undo" | "limit_again")
-  | ("clash_late" | "clash_left" | "plan" | "pick" | "missed");
+  | ("clash_late" | "clash_left" | "plan" | "pick" | "missed" | "unanswered" | "words_only");
 
 /** What the user can do about each thing that waits. */
 const TODO: Record<CatchUpWaiting["for"] | Closer, string> = {
@@ -494,6 +530,8 @@ const TODO: Record<CatchUpWaiting["for"] | Closer, string> = {
   problem: "Change its ticket, then try again.",
   corrected: "Say yes to Alfred's corrected ticket, or change it yourself, then try again.",
   unproven: "Look at its pull request on GitHub, or ask for another review.",
+  unanswered: "Let it go on without that review, or ask for it again.",
+  words_only: "Read that review. Then let it go on without an approval, or ask for another review.",
   check: "Try it, then merge its pull request on GitHub.",
   label: "Look at the test changes, then add the tests-approved label on GitHub.",
   foreign: "File it again yourself, if you want it done.",
@@ -506,6 +544,7 @@ const TODO: Record<CatchUpWaiting["for"] | Closer, string> = {
   limit_undo: "Raise or switch off the daily limit in the settings, or undo your yes.",
   limit_again: "Raise or switch off the daily limit in the settings, or stop it.",
   sent_back: "Say what to change, or put it back in line.",
+  question: "Answer it on its page, or let its agent decide.",
   copy: "Keep that work, or delete it for good.",
   main: "Do what that asks for on GitHub.",
 };
@@ -520,8 +559,8 @@ export function todoFor(what: keyof typeof TODO, github: GithubStatus): string {
 /** What each thing that waits is, in a sentence. */
 export const WHAT: Record<
   | CatchUpWaiting["for"]
-  | ("again" | "saved" | "fix" | "problem" | "corrected" | "limit_review")
-  | ("clash_late" | "clash_left" | "plan" | "pick" | "missed"),
+  | ("again" | "saved" | "fix" | "problem" | "corrected")
+  | ("clash_late" | "clash_left" | "plan" | "pick" | "missed" | "unanswered" | "words_only"),
   string
 > = {
   yes: "It is ready to start and needs your yes.",
@@ -534,6 +573,9 @@ export const WHAT: Record<
   missed: "It is finished, but the answer you picked couldn't be made.",
   fix: "Its pull request was sent back for fixes, and making them needs your yes.",
   stopped: "Work on it stopped, and it came back to you.",
+  unanswered: "iStack's own check passed it, but the outside reviewer never answered.",
+  words_only:
+    "iStack's own check passed it, but the outside reviewer neither approved it nor asked for a change.",
   check: "It is finished, and waits for you to try and merge it.",
   label: "It is finished, but the test-change guard asks for your yes to what it changes.",
   resume: "It is built, but its review waits until you resume automatic reviews.",
@@ -542,8 +584,9 @@ export const WHAT: Record<
   clash_left: "It is built, but another pull request that is still open changes the same files.",
   unproven: "Its review passed, but not all of it is proven, and nothing will prove it by itself.",
   limit: "You said yes to it, but it can never start under the daily limit.",
-  limit_review: "It is built, but its review can never start under the daily limit.",
   sent_back: "You sent it back, and it waits for you to say what to change.",
+  question:
+    "Its agent asked you what the product should do, and some of the work waits for your answer.",
   copy: "Some of its work is only on this Mac, and waits for you to keep or delete it.",
   main: "Main waits for you since it was merged.",
 };
@@ -561,6 +604,7 @@ const URGENT: Record<CatchUpWaiting["for"], number> = {
     label: 2,
     unproven: 2,
     stopped: 3,
+    question: 3,
     clash: 3,
     limit: 3,
     yes: 5,

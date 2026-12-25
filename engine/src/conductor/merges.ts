@@ -14,6 +14,7 @@ import type {
   TicketKey,
 } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
+import type { Holds } from "../repos.ts";
 import { leftToUser } from "../review/done-check.ts";
 import { plain } from "../review/plain.ts";
 import { readAutoMerge, withLock } from "../settings.ts";
@@ -26,6 +27,7 @@ import { groupPassed, inDispute, riskWaits } from "./group.ts";
 import { type Standing, stillStands } from "./latest.ts";
 import type { MergeRow } from "./merge-rows.ts";
 import { changedFiles } from "./okayed-tests.ts";
+import { outsiderOf, seatOf, seatWhy, withSeat } from "./outside-review.ts";
 import {
   type AlwaysAsks,
   alwaysAsks,
@@ -57,7 +59,7 @@ import {
   lookAtChecks,
 } from "./switched-off.ts";
 import { fetchIssue, TRIAGE_LABEL } from "./sync.ts";
-import { missedPick } from "./taste.ts";
+import { isUnanswered, missedPick } from "./taste.ts";
 import {
   afterWhy,
   type Finished,
@@ -79,6 +81,8 @@ export interface MergesDeps {
   runner: Runner;
   /** The GitHub repo the conductor works on. */
   repo: string;
+  /** What keeps the next merge from that repo, though one GitHub was asked for is settled; nothing when left out. */
+  holds?: Holds;
   /** How often to look; shorter in tests. */
   pollMs?: number;
   /** iStack's own rules that rate a change's files: the engine's `.istack/risk.yaml` unless a test says. */
@@ -168,6 +172,10 @@ export const EDITED =
 /** Why a PR isn't merged with an answer that the user turned down. */
 export const MISSED = "the answer you picked couldn't be made, so pick again or keep it as it is";
 
+/** Why a PR isn't merged that stands on an answer its agent gave to a question of the user's. */
+export const UNANSWERED =
+  "its agent went on with its own answer to a question it asked you, so it waits for you";
+
 /** Why a PR isn't merged that only the user can get any further. */
 export const DRAFT = "it is a draft";
 export const OTHER_BRANCH = "its branch isn't the one iStack's run opened it from";
@@ -218,6 +226,8 @@ export interface Readiness extends Pick<AlwaysAsks, "label" | "label_why" | "one
   held: boolean;
   /** Nothing but its base's newest code, or its turn, is still to come. */
   ready: boolean;
+  /** The outside reviewer it was judged with ("" for none), and why its seat still keeps the PR, or null. */
+  outside: { login: string; waits: string | null };
   /** Its verdict against its base's newest commit, and since when that is; null when nobody compared them. */
   latest: Latest | null;
   /** Why it isn't merged by itself as it stands, in plain words; null when it could be. */
@@ -238,6 +248,8 @@ export interface ReadinessTerms {
   riskFile?: string;
   /** The user's setting merges by itself, as when left out; else only what autopilot covers takes turns. */
   setting?: boolean;
+  /** The outside reviewer's login; none when left out, and then iStack merges it only while the user names none. */
+  outside?: string;
 }
 
 /** The first of these that holds, or null: a reason or null, or one with whether it holds. */
@@ -282,22 +294,24 @@ async function compared(
 interface ToDo extends Pick<Step, "after" | "again"> {
   held: string | null;
   old: string | null;
+  /** The outside reviewer's word is still to come. */
+  seat: string | null;
 }
 
 /**
  * Why a PR isn't merged, by what comes first, given what its risk asks for (`riskStep`). A check for that costs
  * money, so it is for one that nothing else holds. One on the newest code comes before it, as that is a check of
- * the risk there is now too.
+ * the risk there is now too. The outside reviewer comes last, so that what it reviews is what goes in.
  */
-function leftToDo(more: Recheck | null, { held, after, again, old }: ToDo) {
+function leftToDo(more: Recheck | null, { held, after, again, old, seat }: ToDo) {
   const stuck = held === null && more?.again === false;
   const reason = stuck ? more.why : held;
   const asRisky = held === null && more?.again ? more.why : null;
-  const why = first([reason, after, again, old, asRisky]);
+  const why = first([reason, after, again, old, asRisky, seat]);
   return {
-    ...{ why, alone: first([reason, again, old]), held: stuck },
+    ...{ why, alone: first([reason, again, old, seat]), held: stuck },
     ...{ recheck: why !== null && why === again, rejudge: why !== null && why === asRisky },
-    ready: reason === null && asRisky === null,
+    ready: reason === null && asRisky === null && seat === null,
   };
 }
 
@@ -318,6 +332,12 @@ function coverOf(
   const edited = !covered && store.isCovered(of);
   // One without a risk label stays the user's, whatever its files say: nobody rated it.
   return { covered, edited, ...riskWaits(store, of, covered && isLevel(facts.risk), risk) };
+}
+
+/** The outside reviewer's seat of a PR, and what of it the merge goes by. */
+async function seated(store: TicketStore, gh: Gh, of: Candidate, login = "") {
+  const seat = await seatOf(store, gh, of, login);
+  return { seat, outside: { login: seat.login, waits: seatWhy(store, of, seat) } };
 }
 
 /**
@@ -341,6 +361,7 @@ export async function readiness(
   const agreed = store.approvedBody(repo, number)?.text;
   const others = { earlier: earlierThan(store, ticket, pr), left: leftBefore(store, ticket, pr) };
   const missed = missedPick(store, ticket);
+  const unanswered = isUnanswered(store, ticket);
   const checked = await evidence(store, gh, repo, pr);
   const filesOf = (of: number) => changedFiles(gh, repo, of);
   const [named, files] = await Promise.all([
@@ -375,6 +396,7 @@ export async function readiness(
     unreviewed(shipped, view.headRefOid, base),
     inDispute(store, ticket, shipped),
     [missed, MISSED],
+    [unanswered, UNANSWERED],
     [files.length >= MOST_FILES, TOO_MANY],
     waits,
     left,
@@ -400,10 +422,13 @@ export async function readiness(
     pilot.waits,
   ]);
   const more = judged && riskStep(store, judged, risk);
-  const todo = leftToDo(more, { held, after, again, old });
+  // The very last: what it says now is what counts.
+  const { seat, outside } = await seated(store, gh, mine, terms.outside);
+  const todo = leftToDo(more, { held, after, again, old, seat: outside.waits });
   return {
     conflicts: view.mergeable === "CONFLICTING",
-    ...{ page, base, state: view.state, label, label_why, risk, one_way, always: asks.why },
+    ...{ page: withSeat(store, mine, seat, page), outside },
+    ...{ base, state: view.state, label, label_why, risk, one_way, always: asks.why },
     ...{ covered: pilot.covered, edited: pilot.edited, autopilot: pilot.autopilot, ours },
     ...{ latest, ...todo, unsafe: (risk.level === "medium" && more?.what) || null },
     held: todo.held || first([gone, stuck, asks.why, pilot.waits]) !== null,
@@ -512,6 +537,8 @@ const YOURS = { held: true, ready: false };
 
 /** What a merge that is ready goes by, and the branch it goes into. */
 interface Ready extends Pick<Readiness, "base" | "covered" | "autopilot"> {
+  /** The outside reviewer whose word was asked for; "" for none. */
+  outsider: string;
   proof: MergeProof;
   /** Since when nothing else may have gone in: its verdict was compared with its base then. */
   at: string;
@@ -519,8 +546,9 @@ interface Ready extends Pick<Readiness, "base" | "covered" | "autopilot"> {
 
 /** What a merge goes by, when nothing holds it and its verdict stands; else null. */
 function readyOf(now: Readiness, proof: MergeProof): Ready | null {
-  const { base, covered, autopilot, latest, why } = now;
-  return why === null && latest ? { base, covered, autopilot, proof, at: latest.at } : null;
+  const { base, covered, autopilot, latest, why, outside } = now;
+  const by = { base, covered, autopilot, outsider: outside.login };
+  return why === null && latest ? { ...by, proof, at: latest.at } : null;
 }
 
 type Claiming = Ready & { by: LetsIn };
@@ -542,10 +570,10 @@ function stillMay(
 /**
  * Claims a PR's merge in one write transaction, so two engines never both ask GitHub: its ticket is
  * open and still in review with that PR, whose head a finished review shipped as a change to `base`,
- * reviews aren't paused, the default branch isn't broken, no pick of the user's is left unmade, no merge
- * of it was ever asked for that GitHub hasn't answered, no other PR's turn has begun, and no merge of
- * another was asked for since its verdict was compared with that branch; and `stillMay`. So they go in one
- * at a time. Says why when it is for another PR, which is soon over.
+ * reviews aren't paused, the default branch isn't broken, no pick of the user's is left unmade, the user was
+ * asked nothing they haven't answered, no merge of it was ever asked for that GitHub hasn't answered, no other
+ * PR's turn has begun, and no merge of another was asked for since its verdict was compared with that branch;
+ * and `stillMay`. So they go in one at a time. Says why when it is for another PR, which is soon over.
  */
 function claim(
   store: TicketStore,
@@ -558,6 +586,7 @@ function claim(
     const ticket = store.ticket(repo, number);
     const inReview = ticket?.state === "in_review" && ticket.github === "open";
     if (!inReview || prOf(store, of) !== pr || missedPick(store, of)) return false;
+    if (isUnanswered(store, of)) return false;
     if (!stillMay(store, { ...of, head }, ready)) return false;
     const judged = unreviewed(shipReview(store, of, pr), head, base) === null;
     return judged && store.reviewPause(repo) === undefined && mainHolds(store, repo, now) === null;
@@ -586,9 +615,9 @@ function claim(
 }
 
 /** How long to leave a PR that wasn't merged: one checked again at this commit goes in as soon as it has passed. */
-function nextLook({ why, rejudge }: Readiness): number {
+function nextLook({ why, rejudge, outside }: Readiness): number {
   if (rejudge) return 0;
-  return why === WORKING_IT_OUT ? SOON_MS : AGAIN_MS;
+  return why === WORKING_IT_OUT || (why !== null && why === outside.waits) ? SOON_MS : AGAIN_MS;
 }
 
 /**
@@ -596,7 +625,8 @@ function nextLook({ why, rejudge }: Readiness): number {
  * while that clashes: its agent settles the clash first (reviews.ts), and it is all judged anew then.
  */
 function settleUnproven(store: TicketStore, candidate: Candidate, now: Readiness, at: Date): void {
-  if (now.why === CONFLICTS) return;
+  // What only waits for the outside reviewer isn't left to the user: the review watch counts that wait.
+  if (now.why === CONFLICTS || now.outside.waits !== null) return;
   const open = now.state === "OPEN" && now.page.pr.head === candidate.head;
   const left = open ? leftToUser(now.page) : null;
   if (left !== null) store.transaction(() => unproven(store, candidate, left, at));
@@ -647,9 +677,10 @@ export class Merges extends Watch<MergesDeps> {
 
   /**
    * What lets it merge this one, or any at all when none is named: the user's setting, or autopilot; null
-   * for neither, or while reviews, which every merge rests on, are off.
+   * for neither, or while reviews, which every merge rests on, are off, or the repo takes no new work.
    */
   async #may(candidate?: Candidate): Promise<LetsIn | null> {
+    if (await this.deps.holds?.()) return null;
     const store = openStore(this.#with.storeFile);
     try {
       const [{ repo, runner }, options] = [this.deps, this.#with];
@@ -739,7 +770,8 @@ export class Merges extends Watch<MergesDeps> {
     const store = openStore(this.#with.storeFile);
     try {
       const { runner, riskFile } = this.deps;
-      const terms = { now: () => runner.now(), riskFile, setting: by === "setting" };
+      const outside = await outsiderOf(this.#with, candidate.repo);
+      const terms = { now: () => runner.now(), riskFile, setting: by === "setting", outside };
       const now = await readiness(store, this.#with.gh, candidate, candidate.pr, terms);
       if (!now.covered && (await this.#may(candidate)) !== "setting") {
         // Edited on GitHub since autopilot covered it; or autopilot went off meanwhile.
@@ -885,22 +917,27 @@ export class Merges extends Watch<MergesDeps> {
   }
 
   /** Starts something on GitHub under the settings lock; null once it may not merge it, or stops. */
-  #whileMay<T>(candidate: Candidate, start: (by: LetsIn) => T): Promise<T | null> {
+  #whileMay<T>(
+    candidate: Candidate,
+    start: (by: LetsIn, outsider: string) => T,
+  ): Promise<T | null> {
     return withLock(this.#with.settingsFile, async () => {
       const by = await this.#may(candidate);
-      return by && !this.stopped ? start(by) : null;
+      const outsider = await outsiderOf(this.#with, candidate.repo);
+      return by && !this.stopped ? start(by, outsider) : null;
     });
   }
 
   /**
    * Asks GitHub for the merge, once, of exactly the commit that was checked. The setting is read again,
    * the merge claimed and gh started under the settings lock, so once a write of `off`, or autopilot's
-   * Turn off, has ended, nothing more starts.
+   * Turn off, has ended, nothing more starts; nor once the user has named another outside reviewer.
    */
   async #merge(candidate: Candidate, ready: Ready, seen: Readiness): Promise<void> {
     const { repo, pr, head } = candidate;
-    const asked = await this.#whileMay(candidate, (by) => {
+    const asked = await this.#whileMay(candidate, (by, outsider) => {
       const now = this.deps.runner.now();
+      if (outsider !== ready.outsider) return null;
       if (by === "autopilot" && !ready.covered) return null;
       const row = this.#inStore((store) => claim(store, candidate, { ...ready, by }, now));
       if (row === null || typeof row === "string") return row;

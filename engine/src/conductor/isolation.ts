@@ -15,7 +15,7 @@ import { checkPaths } from "./commit-paths.ts";
 import { isFolder, moveAway, orNull, type Place, remove, removeAll, removeTemp } from "./delete.ts";
 import { type LeftOut, onlyCase, Refused, sayable, sortOut, whyRefused } from "./left-out.ts";
 import { findPackages, Tracked, takesAnyCase } from "./packages.ts";
-import { findNewSecret, isSecretFile } from "./secrets.ts";
+import { findNewSecret, type Had, isSecretFile } from "./secrets.ts";
 import type { Saved, SavePoint } from "./worker.ts";
 
 /** Where the engine keeps its mirrors and its runs' clones, and where a repo's origin is. */
@@ -214,6 +214,30 @@ export async function pushOwn(
   await git(["-C", mirror, ...SAFE, ...CREDENTIALS, ...push], hardened(env), 300_000);
 }
 
+/** The check of what is made for a repo (Clone.apart), by the repos there are when it is asked. */
+export const namesFor =
+  ({ apart }: Pick<IsolationPlaces, "apart">, repo: string): NonNullable<Clone["apart"]> =>
+  async () =>
+    (await apart?.(repo)) ?? null;
+
+/**
+ * The same for a branch only the engine writes to: refused unless GitHub still has it at `from`, or, for null,
+ * has none. `tip` must descend from there, so nothing is ever taken out of it.
+ */
+export async function pushFrom(
+  mirror: string,
+  tip: string,
+  { branch, from }: { branch: string; from: string | null },
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
+  const safe = hardened(env);
+  const g = (...args: string[]) => git(["-C", mirror, ...SAFE, ...args], safe);
+  if (from && !(await isIn(g, from, tip))) throw new Error(`${tip} doesn't come after ${from}`);
+  const lease = `--force-with-lease=refs/heads/${branch}:${from ?? ""}`;
+  const push = ["push", "--quiet", "--no-verify", lease, "origin", `${tip}:refs/heads/${branch}`];
+  await git(["-C", mirror, ...SAFE, ...CREDENTIALS, ...push], safe, 300_000);
+}
+
 /** A run's private clone, as the engine made it: what harvest checks before it trusts it. */
 export interface Clone {
   mirror: string;
@@ -249,32 +273,40 @@ export interface Clone {
  * A clone that shares a file with anything (`find -links +1`) is refused. Then the run's temp
  * folder (runTemp), with a `pnpm` that runs the repo's pinned pnpm through npm. `at` is an earlier commit
  * of that branch to start from: where a run on another machine did; or saved work, whose own start it
- * takes when the branch still has it (stillThere).
+ * takes when the branch still has it (stillThere). `own`: the run's branch is its ticket's, on GitHub already
+ * with the small pull requests that landed (pieces.ts), so the clone is of that, while it is as iStack left it.
  */
 export async function isolatedClone(
   places: IsolationPlaces,
   attempt: Attempt,
   env: NodeJS.ProcessEnv,
   at?: string | SavePoint,
+  own?: { landed: string | null },
 ): Promise<Clone> {
   const mirror = mirrorOf(places, attempt.repo);
   const url = (places.remote ?? github)(attempt.repo);
   const dir = attempt.worktree;
   const safe = hardened(env);
   await removeRunTemp(places, attempt); // what a crashed engine left; its copy's path is for makeRoom
-  const { defaultBranch, baseBranch } = await serial(mirror, async () => {
+  const { defaultBranch, baseBranch, from } = await serial(mirror, async () => {
     const defaultBranch = await refreshMirror(mirror, url, env);
-    const baseBranch = attempt.fix_pr ? attempt.branch : defaultBranch;
+    if (own?.landed) await asLeft(mirror, attempt.branch, own.landed, safe);
+    const baseBranch = attempt.fix_pr || own ? attempt.branch : defaultBranch;
+    const from = own?.landed === null ? defaultBranch : baseBranch; // its own may be gone
     await mkdir(dirname(dir), { recursive: true, mode: 0o700 });
-    const clone = ["clone", "--quiet", "--no-local", "--single-branch", "-b", baseBranch];
+    const clone = ["clone", "--quiet", "--no-local", "--single-branch", "-b", from];
     await git([...SAFE, ...clone, "--config", "core.hooksPath=/dev/null", mirror, dir], safe);
-    return { defaultBranch, baseBranch };
+    // Wherever the branch is by now: the mirror has had this commit since the run began from it.
+    if (from !== baseBranch) {
+      await git(["-C", dir, ...SAFE, "fetch", "--quiet", "--no-tags", mirror, at as string], safe);
+    }
+    return { defaultBranch, baseBranch, from };
   });
   const g = (...args: string[]) => git(["-C", dir, ...SAFE, ...args], safe);
-  if (baseBranch !== attempt.branch) await g("switch", "--quiet", "-c", attempt.branch);
+  if (from !== attempt.branch) await g("switch", "--quiet", "-c", attempt.branch);
   await g("remote", "remove", "origin");
-  const from = typeof at === "object" ? await stillThere(g, at, attempt.fix_pr != null) : at;
-  if (from) await g("reset", "--quiet", "--hard", `${from}^{commit}`);
+  const start = typeof at === "object" ? await stillThere(g, at, attempt.fix_pr != null) : at;
+  if (start) await g("reset", "--quiet", "--hard", `${start}^{commit}`);
   const base = (await g("rev-parse", "HEAD")).trim();
   const shared = await linkedFile(dir);
   if (shared) throw new Error(`its clone shares a file with another (${shared})`);
@@ -282,9 +314,18 @@ export async function isolatedClone(
   const { dev, ino } = await lstat(gitDir);
   const config = await readFile(join(gitDir, "config"), "utf8");
   const tmp = await makeTemp(attempt, dir, await gitIdentity(env));
-  const apart = async () => (await places.apart?.(attempt.repo)) ?? null;
+  const apart = namesFor(places, attempt.repo);
   const made = { mirror, dir, gitDir, defaultBranch, baseBranch, base, apart };
   return { ...made, identity: { dev, ino }, config, tmp };
+}
+
+/** Throws when a ticket's own branch isn't at the commit iStack last put there. */
+async function asLeft(mirror: string, branch: string, landed: string, env: NodeJS.ProcessEnv) {
+  const ref = ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`];
+  const now = (await git(["-C", mirror, ...SAFE, ...ref], env).catch(() => "")).trim();
+  if (now === landed) return;
+  const is = now ? `is at ${now}` : "is gone";
+  throw new Error(`its branch ${branch} ${is} on GitHub, not at ${landed} where iStack left it`);
 }
 
 /**
@@ -352,7 +393,7 @@ export async function changedSince(
 }
 
 /** Files pnpm reads its packages, settings and code from, in any folder. */
-const PACKAGE_FILE = /^(package\.(json5?|yaml)|pnpm-[^/]*|\.npmrc|\.pnpmfile\.[^/]*)$/i;
+export const PACKAGE_FILE = /^(package\.(json5?|yaml)|pnpm-[^/]*|\.npmrc|\.pnpmfile\.[^/]*)$/i;
 
 /**
  * Why the engine mustn't run pnpm, outside any sandbox, in a run's clone; null when it may.
@@ -614,16 +655,21 @@ export async function fetchFrom(
 export const savedRef = ({ number, attempt }: TicketKey & { attempt: number }) =>
   `refs/istack/saved/${number}-${attempt}`;
 
-/** Deletes the ref of a run's saved work. */
+/** The ref that keeps what a run handed in as small pull requests in the mirror (piece-take.ts). */
+export const handedRef = ({ number, attempt }: TicketKey & { attempt: number }) =>
+  `refs/istack/pieces/${number}-${attempt}`;
+
+/** Deletes the ref of a run's saved work, or `ref`. */
 export async function dropSavedRef(
   places: IsolationPlaces,
   run: TicketKey & { attempt: number },
   env: NodeJS.ProcessEnv,
+  ref = savedRef(run),
 ): Promise<void> {
   const mirror = mirrorOf(places, run.repo);
   if (!(await lstat(join(mirror, "HEAD")).catch(orNull))) return;
-  await serial(mirror, () => unlockSaved(mirror, run));
-  await unname(mirror, savedRef(run), env);
+  if (ref === savedRef(run)) await serial(mirror, () => unlockSaved(mirror, run));
+  await unname(mirror, ref, env);
 }
 
 /**
@@ -771,12 +817,13 @@ async function commitRest(
     await g("rev-list", "--disk-usage", "--objects", ...ownCommits({ base, merged }, tip))
   ).trim();
   const room = Math.max(0, PUSH_LIMITS.bytes - Number(used));
-  const known = async (path: string) => {
-    if (!merged) return null;
-    const show = ["-C", mirror, ...SAFE, "cat-file", "blob", `${merged}:${path}`];
-    const had = await gitBytes(show, hardened(env)).catch(() => null);
-    return had?.toString("latin1") ?? null;
-  };
+  const bytes = (...args: string[]) => gitBytes(["-C", mirror, ...SAFE, ...args], hardened(env));
+  const there = onGithub({ base, merged });
+  const known = (path: string) =>
+    heldAt(
+      bytes,
+      there.map((commit) => `${commit}:${path}`),
+    );
   const read = (path: string) => readUntrusted(join(dir, path), room);
   const names = (await apart?.()) ?? null;
   const { take, gone, left } = await sortOut(dir, looked, { room, read, known, names });
@@ -1053,7 +1100,8 @@ export class GithubFiles extends Refused {
  * Checks the snapshot before it is pushed: at least one commit, descending from where the clone
  * started, no merges (a merge could bring in a whole other history) but the one of the newest base in a
  * run that settles a clash, within PUSH_LIMITS, and no secret or other repo's name in anything it pushes (scanObjects). What
- * that base has is on GitHub already, so it isn't the run's. `own` of the commits are iStack's, on top.
+ * a file held where the run started, or holds in that base, is on GitHub already, so it isn't the run's.
+ * `own` of the commits are iStack's, on top.
  */
 export async function checkIncoming(clone: Clone, tip: string, env: NodeJS.ProcessEnv, own = 0) {
   const g = (...args: string[]) => git(["-C", clone.mirror, ...SAFE, ...args], hardened(env));
@@ -1073,7 +1121,7 @@ export async function checkIncoming(clone: Clone, tip: string, env: NodeJS.Proce
   await checkMerges(clone, range, env);
   await countPaths(clone.mirror, base, range, env); // first: what follows lists every path
   await refuseGithubFiles(clone.mirror, range, env);
-  const secret = await scanObjects(clone.mirror, range, env, clone.merged);
+  const secret = await scanObjects(clone.mirror, range, env, onGithub(clone));
   if (secret) throw new Refused(`its commits hold what looks like a secret: ${secret}`);
   const named = await namedIn(clone, range, env);
   if (named) throw new Refused(`its commits name ${named}`);
@@ -1082,8 +1130,32 @@ export async function checkIncoming(clone: Clone, tip: string, env: NodeJS.Proce
 /** Where the commits of a range name another repo that may be private, in the guard's words; null for nowhere. */
 async function namedIn(clone: Clone, range: string[], env: NodeJS.ProcessEnv) {
   const check = await clone.apart?.();
-  return check ? scanObjects(clone.mirror, range, env, clone.merged, check) : null;
+  return check ? scanObjects(clone.mirror, range, env, onGithub(clone), check) : null;
 }
+
+/**
+ * Looks once more, just before a push for a ticket's own branch, whether what it adds to `landed`, which GitHub has,
+ * names another repo that may be private: there may be one more than when the run handed it in. Throws, saying so.
+ */
+export async function refuseNamed(
+  places: IsolationPlaces,
+  { repo, landed }: { repo: string; landed: string },
+  tip: string,
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
+  const check = await places.apart?.(repo);
+  if (!check) return;
+  const range = [tip, `^${landed}`];
+  const named = await scanObjects(mirrorOf(places, repo), range, env, landed, check);
+  if (named) throw new Error(`its commits name ${named}, so nothing was pushed`);
+}
+
+/**
+ * The commits a run's files are compared with, each one GitHub has: the one it started from, which isolatedClone
+ * takes from a branch as GitHub has it and never from saved work, and the newest base when it merges that in.
+ */
+const onGithub = ({ base, merged }: Pick<Clone, "base" | "merged">): string[] =>
+  merged ? [base, merged] : [base];
 
 /** For git, the commits up to `tip` that are the run's: none that its base has, or the one it merges in. */
 export const ownCommits = (
@@ -1138,19 +1210,19 @@ async function refuseGithubFiles(mirror: string, range: string[], env: NodeJS.Pr
 }
 
 /** What is wrong with a text, or null; `had` is the same file as it is on GitHub already, null for none. */
-type Find = (text: string, had: string | null) => string | null | Promise<string | null>;
+type Find = (text: string, had: Had) => string | null | Promise<string | null>;
 
 /**
  * The first secret in what `range` would push, or whatever else `find` finds, or null: every file name any of its commits
  * touches (isSecretFile), every folder name, and every object it adds, read whole as bytes (not a diff, so a token
  * added in one commit and removed in the next still counts; commits with their messages). What a file
- * holds in `known` too, a commit GitHub has, isn't the range's: a merge writes such a file anew.
+ * holds in `known` too, one or more commits GitHub has, isn't the range's: any change writes a file anew.
  */
 export async function scanObjects(
   mirror: string,
   range: string[],
   env: NodeJS.ProcessEnv,
-  known?: string,
+  known: string | readonly string[] = [],
   find: Find = findNewSecret,
 ) {
   const g = (...args: string[]) => gitBytes(["-C", mirror, ...SAFE, ...args], hardened(env));
@@ -1168,10 +1240,12 @@ export async function scanObjects(
   const found = listed.filter(Boolean).map((line) => /^(\S+) ?(.*)$/.exec(line) ?? ["", "", ""]);
   const input = `${found.map(([, sha]) => sha).join("\n")}\n`;
   const batch = ["-C", mirror, ...SAFE, "cat-file", "--batch"];
+  const commits = { range, known: [known].flat() };
+  const places = placesIn(g, commits, new Set(found.map(([, sha = ""]) => sha)));
   let n = 0;
   for (const { type, body } of objects(await gitBytes(batch, hardened(env), 120_000, input))) {
     const [, id = "", path] = found[n] ?? [];
-    const secret = await secretOf(g, { range, known, find }, { type, body, id, path });
+    const secret = await secretOf({ places, find }, { type, body, id, path });
     if (secret) return secret;
     n += 1;
   }
@@ -1193,49 +1267,93 @@ export async function movedIn(
   return moved;
 }
 
-/**
- * Every file, of any commit in the range, whose content is `blob`, with what it is called at the commit
- * `known`: a file that moved since is there under its old name.
- */
-async function pathsOf(
-  g: BytesInMirror,
-  { range, known }: { range: string[]; known: string },
-  blob: string,
-): Promise<Map<string, string>> {
-  const commits = (await g("rev-list", ...range)).toString("utf8").split("\n").filter(Boolean);
-  const paths = new Map<string, string>();
-  for (const commit of commits) {
+/** What each of these files, `<commit>:<path>`, holds; one that isn't there is left out. */
+async function heldAt(g: BytesInMirror, files: string[]): Promise<string[]> {
+  const show = (file: string) => g("cat-file", "blob", file).catch(() => null);
+  const held = await Promise.all(files.map(show));
+  return held.flatMap((body) => (body ? [body.toString("latin1")] : []));
+}
+
+/** The files of each commit of the range that hold one of `blobs`, by that blob, and the commit's place in it. */
+async function filesWith(g: BytesInMirror, commits: string[], blobs: ReadonlySet<string>) {
+  const all = new Map<string, { at: number; file: string }[]>();
+  for (const [at, commit] of commits.entries()) {
     const listed = (await g("ls-tree", "-r", "-z", commit)).toString("utf8").split("\0");
-    const its = listed.flatMap((line) => {
-      const [what = "", path = ""] = line.split(/\t([\s\S]*)/);
-      return what.endsWith(` ${blob}`) ? [path] : [];
-    });
-    const moved = its.length ? await movedIn(g, known, commit) : new Map<string, string>();
-    for (const path of its) paths.set(path, moved.get(path) ?? path);
+    for (const line of listed) {
+      const tab = line.indexOf("\t");
+      const blob = line.slice(line.lastIndexOf(" ", tab) + 1, tab);
+      if (!blobs.has(blob)) continue;
+      const its = all.get(blob) ?? [];
+      all.set(blob, its);
+      its.push({ at, file: line.slice(tab + 1) });
+    }
   }
-  return paths;
+  return all;
+}
+
+/** What `make` answers for a key, asked for once. */
+function once<K, V>(make: (key: K) => V): (key: K) => V {
+  const made = new Map<K, V>();
+  return (key) => {
+    const value = made.get(key) ?? make(key);
+    made.set(key, value);
+    return value;
+  };
+}
+
+type Places = (blob: string) => AsyncGenerator<{ file: string; had: string[] }>;
+
+/**
+ * Finds every file whose content is one of `blobs`, in each commit of the range that has it, with what it held at
+ * the commits `known`: one that had moved by then is there under its old name. Told for each commit, as a file moved
+ * in one is a copy in the next that puts the old one back, but only once for the same file and old names. Each
+ * commit's files and moves are asked of git once, and only when a blob is asked for.
+ */
+function placesIn(
+  g: BytesInMirror,
+  { range, known }: { range: string[]; known: readonly string[] },
+  blobs: ReadonlySet<string>,
+): Places {
+  const listed = once(async (_: null) => {
+    const commits = (await g("rev-list", ...range)).toString("utf8").split("\n").filter(Boolean);
+    return { commits, files: await filesWith(g, commits, blobs) };
+  });
+  const moves = once((commit: string) => Promise.all(known.map((at) => movedIn(g, at, commit))));
+  const held = once((file: string) => heldAt(g, [file]));
+  return async function* (blob) {
+    if (!known.length) return;
+    const { commits, files } = await listed(null);
+    const told = new Set<string>();
+    for (const { at, file } of files.get(blob) ?? []) {
+      const moved = await moves(commits[at] ?? "");
+      const old = known.map((commit, i) => `${commit}:${moved[i]?.get(file) ?? file}`);
+      const key = [file, ...old].join("\0");
+      if (told.has(key)) continue;
+      told.add(key);
+      yield { file, had: (await Promise.all(old.map(held))).flat() };
+    }
+  };
 }
 
 /**
- * The first secret, or what `find` finds, in an object of the range and where it is, but for one that its file holds at the commit
- * `known` too. Git lists a file's content once, however many paths have it, so it is old only where each of
- * them had it.
+ * The first secret, or what `find` finds, in an object of the range and where it is, but for one that its file holds at one of
+ * the commits `known` too. Git lists a file's content once, however many paths have it, so it is old only where
+ * each of them had it.
  */
 async function secretOf(
-  g: BytesInMirror,
-  { range, known, find }: { range: string[]; known: string | undefined; find: Find },
+  { places, find }: { places: Places; find: Find },
   { type, body, id, path }: { type: string; body: string; id: string; path: string | undefined },
 ): Promise<string | null> {
   const first = type === "tree" ? null : await find(body, null);
   if (first === null) return null;
   if (type !== "blob") return `${first} in a ${type} message`;
-  if (known === undefined) return `${first} in ${path}`;
-  for (const [file, was] of await pathsOf(g, { range, known }, id)) {
-    const had = await g("cat-file", "blob", `${known}:${was}`).catch(() => null);
-    const secret = await find(body, had?.toString("latin1") ?? null);
+  let compared = false;
+  for await (const { file, had } of places(id)) {
+    const secret = await find(body, had);
     if (secret) return `${secret} in ${file}`;
+    compared = true;
   }
-  return null;
+  return compared ? null : `${first} in ${path}`;
 }
 
 /** How a merge that an agent settles shows both sides: with what was there before them. */
@@ -1461,6 +1579,17 @@ export async function takenBox(log: string): Promise<string> {
 /** A file of a run that has ended, by the path it had in its outbox: readOutboxFile, from takenBox. */
 export const readHanded = async (log: string, path: string, limit: number) =>
   readOutboxFile(join(await takenBox(log), relative(outbox(log), path)), limit);
+
+/** When a file was last written; null for none. */
+export const writtenAt = (path: string): Promise<number | null> =>
+  lstat(path).then(
+    ({ mtimeMs }) => mtimeMs,
+    () => null,
+  );
+
+/** The same of a file of a run that has ended, by the path it had in its outbox. */
+export const handedAt = async (log: string, path: string) =>
+  writtenAt(join(await takenBox(log), relative(outbox(log), path)));
 
 /**
  * A file the worker could have written, read without trusting it: never through a symlink, only

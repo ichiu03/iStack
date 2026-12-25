@@ -2,11 +2,13 @@
 // share. See docs/architecture.md, "Runs".
 import type { Attempt, RoutedTicket, TicketKey } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
+import type { Holds } from "../repos.ts";
 import { type PrView, readCi, viewPr } from "../review/gather.ts";
-import { CLASH } from "../review/result.ts";
+import { CLASH, OUTSIDE } from "../review/result.ts";
 import { readNames } from "../settings.ts";
 import { isAgain } from "./again.ts";
 import { claimRun, type FixedPr, type RunPlaces, startLimits } from "./dispatch.ts";
+import { outsiderOf, stillAsks } from "./outside-review.ts";
 import { prWaits } from "./pr-waits.ts";
 import { routingInput } from "./route.ts";
 import type { Runner } from "./run.ts";
@@ -26,6 +28,8 @@ export interface LaunchDeps extends Workers {
   gh: Gh;
   registryFile: string;
   settingsFile: string;
+  /** What keeps new work from the ticket's repo; nothing when left out. */
+  holds?: Holds | undefined;
 }
 
 /** What a launch is for, when it isn't the user's own Run. */
@@ -54,6 +58,12 @@ export function canRun(workers: Workers | undefined): Workers {
   );
 }
 
+/** Refuses while the repo takes no new work. */
+async function mayStart(holds?: Holds): Promise<void> {
+  const why = await holds?.();
+  if (why) throw new Refusal(503, why);
+}
+
 /** Where a ticket that couldn't start a run went, in words; one still `approved` waits for others. */
 const WENT = {
   needs_user: "went to you",
@@ -61,6 +71,12 @@ const WENT = {
   in_review: "went back to review",
   approved: "hasn't started yet",
 };
+
+/** What a fix's PR is asked about by: when, and who the outside reviewer is. */
+interface Asking {
+  now: Date;
+  outsider: () => Promise<string>;
+}
 
 /**
  * The PR a run would change, as GitHub has it now. What the user picked waits for nothing there: the window
@@ -70,12 +86,12 @@ async function changedPr(
   store: TicketStore,
   gh: Gh,
   key: TicketKey,
-  now: Date,
+  asking: Asking,
 ): Promise<FixedPr | null> {
   const change = changeOf(store, key);
   if (!change) return null;
   return "review" in change
-    ? fixedPr(store, gh, key, change, now)
+    ? fixedPr(store, gh, key, change, asking)
     : viewPr(gh, key.repo, change.pr);
 }
 
@@ -98,15 +114,17 @@ async function fixedPr(
   gh: Gh,
   key: TicketKey,
   { pr, head, review }: PendingFix,
-  now: Date,
+  { now, outsider }: Asking,
 ): Promise<FixedPr> {
   const view = await viewPr(gh, key.repo, pr);
   const ciPassed = review.adapter === "ci" && (await readCi(gh, key.repo, head)).state === "green";
+  const outside = review.adapter === OUTSIDE && view.state === "OPEN" && view.headRefOid === head;
+  const pleased = outside && !(await stillAsks(gh, key.repo, pr, await outsider()));
   const clash = review.adapter === CLASH && view.state === "OPEN" && view.headRefOid === head;
   const unclashed = clash && !stillClashes(pr, view, mainFirst(store, key.repo, now));
-  const asks = view.state === "OPEN" && !ciPassed && !unclashed;
+  const asks = view.state === "OPEN" && !ciPassed && !unclashed && !pleased;
   const waits = asks ? await prWaits(store, gh, key, pr) : null; // which also notes a raised risk
-  return { ...view, ciPassed, unclashed, waits: isAgain(store, key) ? waits : null };
+  return { ...view, ciPassed, unclashed, pleased, waits: isAgain(store, key) ? waits : null };
 }
 
 /**
@@ -121,6 +139,7 @@ export async function launch(
   { start, signal, since }: LaunchFor = {},
 ): Promise<Launched | null> {
   const { runner, places } = canRun(deps);
+  await mayStart(deps.holds);
   const asking = { now: () => runner.now(), since: since ?? runner.now(), signal };
   const { repo, number } = key;
   if (!store.ticket(repo, number)) throw new Refusal(404, `no ticket ${repo}#${number}`);
@@ -132,14 +151,16 @@ export async function launch(
     runner.owner(),
     runner.login(),
     readNames(deps.settingsFile),
-    runner.cloudRoom(),
+    runner.cloudRoom(repo),
   ]);
   const trusted = [repo.split("/")[0] as string, ...(login ? [login] : [])];
   const bodyHash = bodyFacts(issue.body).hash;
   // A fix runs on its PR's branch: only while GitHub has the PR open at the commit reviewed.
-  const pr = await changedPr(store, deps.gh, key, runner.now());
+  const outsider = () => outsiderOf(deps, key.repo);
+  const pr = await changedPr(store, deps.gh, key, { now: runner.now(), outsider });
   await askAwaited(store, deps.gh, key, asking);
   const limits = await startLimits(deps); // last: the user may have switched the daily limit on since
+  await mayStart(deps.holds); // or this repo off
   if (signal?.aborted) return null;
   const { author } = issue;
   const run = { input, limits, places, owner, author, trusted, bodyHash, pr, start, names, cloud };

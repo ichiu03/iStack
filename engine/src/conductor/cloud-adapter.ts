@@ -17,7 +17,7 @@ import { gunzip } from "node:zlib";
 import { messageIds } from "../ledger/claude-code.ts";
 import { costUsd } from "../ledger/prices.ts";
 import { addsTo, bringBase } from "./clash-run.ts";
-import { ClaudeRun, lockfileRefusal } from "./claude-adapter.ts";
+import { ClaudeRun } from "./claude-adapter.ts";
 import {
   lookFile,
   outbox,
@@ -32,7 +32,6 @@ import {
   callFile,
   forgetRun,
   forgetWork,
-  fullUsd,
   type KeptRun,
   keepRun,
   keptRun,
@@ -81,8 +80,11 @@ import {
   saveWork,
   serial,
 } from "./isolation.ts";
+import { piecesDir } from "./piece-take.ts";
 import { PSTACK } from "./playbooks.ts";
+import { lockfileRefusal } from "./preinstall.ts";
 import { writePrivate } from "./private-file.ts";
+import { questionsFile } from "./question-brief.ts";
 import { makeRoom } from "./unsaved.ts";
 import {
   type CloudPlaces,
@@ -104,6 +106,13 @@ const TIMING = { findMs: 3_000, finds: 20, pollMs: 15_000, againMs: AGAIN_MS, go
 const TRIES = 4;
 /** How many lines of what a run printed are read before anything else gets a turn. */
 const LINES = 500;
+
+/** Where each small pull request the job handed in goes, with its text. */
+const pieceFiles = (log: string, { pieces }: Pick<OpenedResult, "pieces">) =>
+  Object.entries(pieces ?? {}).map(([n, text]): [string, string] => [
+    join(piecesDir(log), `${n}.json`),
+    text,
+  ]);
 
 /** Thrown to leave what is being done: the user stopped the run, or its engine is going. */
 class Halt extends Error {}
@@ -196,7 +205,7 @@ class CloudRun extends ClaudeRun {
   }
 
   async #prepare(): Promise<KeptRun> {
-    const { attempt, deps, hard } = this.context;
+    const { attempt, deps } = this.context;
     const tools = toolEnv(deps.env);
     const clone = await this.ownClone(tools);
     const found = {
@@ -212,9 +221,9 @@ class CloudRun extends ClaudeRun {
       public_key: publicKey,
       ...{ base: clone.base, branch: attempt.branch },
       ...{ model: attempt.model, effort: attempt.effort },
-      usd: fullUsd(attempt.usd_budget, hard),
+      usd: attempt.usd_budget.toFixed(2),
       brief: "",
-      minutes: String(Number((attempt.minutes * hard).toFixed(3))),
+      minutes: String(attempt.minutes),
       ...(this.onlyLooks && { look: "yes" }),
       ...(clone.merged && { merge: clone.merged }),
     };
@@ -479,13 +488,28 @@ class CloudRun extends ClaudeRun {
     return "over";
   }
 
+  /** What a job asks comes back as it ends, and nothing gets into one that runs. */
+  override async asking(): Promise<string | null> {
+    return null;
+  }
+  override async answers(): Promise<number | null> {
+    return null;
+  }
+
   /** Its clone as the engine that started it made it, which left its own at the path. */
   async #cloneAgain(base: string): Promise<Clone> {
     const { attempt, deps, log } = this.context;
     const env = toolEnv(deps.env);
-    const older = await makeRoom(deps.isolation, attempt, env, true);
+    const older = await makeRoom(
+      deps.isolation,
+      { ...attempt, small: this.context.own?.small },
+      env,
+      true,
+    );
     if (older) log(older);
-    return isolatedClone(deps.isolation, attempt, env, base);
+    // Its ticket's branch may have moved since: that is seen to before anything is pushed (pieces.ts).
+    const own = this.onItsBranch && { landed: null };
+    return isolatedClone(deps.isolation, attempt, env, base, own);
   }
 
   /** Puts what the job handed back where a local agent would have left it. */
@@ -499,12 +523,14 @@ class CloudRun extends ClaudeRun {
       [saidFiles(attempt.log).problem, result.ticketProblem],
       [saidFiles(attempt.log).drafts, result.drafts],
       [saidFiles(attempt.log).taste, result.taste],
+      [questionsFile(attempt.log), result.questions],
       [saidFiles(attempt.log).disputed, result.disputed],
       [saidFiles(attempt.log).trivial, result.trivial],
       [skillEditFile(attempt.log), result.skill],
       [lookFile(attempt.log), result.looked],
       [planFile(attempt.log), result.plan],
       [decisionsFile(attempt.log), result.decisions],
+      ...pieceFiles(attempt.log, result),
     ];
     for (const [file, text] of files) {
       if (typeof text === "string") await writePrivate(box, file, asHere(text, clone.dir));
@@ -574,7 +600,7 @@ class CloudRun extends ClaudeRun {
   }
 
   /** Only once, when all of it is added up (#estimate). */
-  protected override price(): void {}
+  protected override async price(): Promise<void> {}
 
   #trouble(error: unknown): void {
     const why = message(error);
@@ -663,8 +689,7 @@ class CloudRun extends ClaudeRun {
       return { failure, cause: "outside", denied };
     }
     if (got.outOfTime) {
-      const { attempt, hard } = this.context;
-      const failure = `past its time budget, ${attempt.minutes} min × ${hard}`;
+      const failure = `past its time budget, ${this.context.attempt.minutes} min`;
       return { failure, cause: "budget", denied };
     }
     if (!got.finished) {

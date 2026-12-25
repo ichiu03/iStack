@@ -1456,6 +1456,9 @@
   display: flex;
   gap: 8px;
 }
+[data-look="kitchen"] .k-check + .k-staff-add {
+  margin-top: 8px;
+}
 [data-look="kitchen"] .k-staff-add :where(input) {
   flex: 1;
   min-width: 0;

@@ -18,6 +18,7 @@ import { onAutopilot } from "./core-autopilot.ts";
 import { modelLine, plainText, quoted } from "./core-names.ts";
 import { partOf, waitsOf } from "./core-order.ts";
 import { aboutToStart, planning, planningWords } from "./core-plan.ts";
+import { asksUser } from "./core-question.ts";
 import { tryActions } from "./core-see.ts";
 import { idOf, proofOf, type State } from "./core-state.ts";
 import { missed, queued } from "./core-taste.ts";
@@ -46,6 +47,8 @@ const BUTTONS: Record<TicketAction, Pick<ActionButton, "label" | "key">> = {
   tryAgain: { label: "Try again", key: null },
   change: { label: "Say what to change", key: null },
   reviewAgain: { label: "Review again", key: null },
+  withoutOutside: { label: "Go on without it", key: null },
+  askOutside: { label: "Ask it again", key: null },
   openPr: { label: "Open pull request", key: null },
   openFirst: { label: "Open the other pull request", key: null },
   openRuns: { label: "See on GitHub", key: null },
@@ -89,15 +92,17 @@ const TIMES = ["Didn't finish", "Failed once", "Failed twice"];
 /** The mark of a ticket whose last run opened no pull request. */
 function triedMark({ outcome, failures, saved }: LastTry): string {
   if (outcome === "stopped") return "You stopped it";
+  if (outcome === "waiting") return "Handed in small parts";
   // None of these counts as a failed run (RUN_OUTCOMES).
-  if (["orphaned", "unstarted", "outside", "not_trivial"].includes(outcome)) return "Didn't finish";
+  if (["orphaned", "unstarted", "outside", "paused", "quiet", "not_trivial"].includes(outcome))
+    return "Didn't finish";
   if (outcome === "killed" && saved) return "Didn't finish";
   return TIMES[failures] ?? `Failed ${failures} times`;
 }
 
 const dollars = (usd: number) => `$${usd.toFixed(2)}`;
 
-/** What a run in the cloud counts for: its whole budget, since only its own agent says what it used. */
+/** What a run in the cloud counts for: all it may cost, since only its own agent says what it used. */
 const counted = (usd: number, { about_usd: about }: CloudRunView) =>
   `counts as ${dollars(usd)}, its whole budget${about === null ? "" : ` (by its own word, about ${dollars(about)})`}`;
 
@@ -222,8 +227,24 @@ function whyStopped(ticket: BoardTicket, state: State): string {
   return [reason, howItWent(ticket, state), gone].filter(Boolean).join(" ");
 }
 
+/** Whether iStack may merge a ticket's pull request by itself. */
+const mayMerge = (state: State, { number }: BoardTicket) =>
+  state.autoMerge?.auto_merge === "on" || onAutopilot(state, number);
+
+/** Its pull request got neither a yes nor a no from the outside reviewer: the user says whether it goes on without. */
+function unanswered(ticket: BoardTicket, state: State): Said {
+  const tag = ticket.outside?.wrote ? "No outside approval" : "No outside review";
+  return said(tag, {
+    ...{ tag, tone: "problem", because: whyStopped(ticket, state) },
+    actions: ["withoutOutside", "askOutside", ...openPr(ticket)],
+    ...(mayMerge(state, ticket) && { mainLabel: "Merge without it" }),
+    hasLog: ticket.last_try !== undefined,
+  });
+}
+
 function stopped(ticket: BoardTicket, state: State, now: number): Said {
   if (ticket.sent_back && ticket.github === "open") return sentBack(ticket, state, now);
+  if (ticket.outside?.silent) return unanswered(ticket, state);
   const undo = undoable(state, ticket, now);
   const last = ticket.last_try;
   const review: TicketAction[] =
@@ -234,6 +255,7 @@ function stopped(ticket: BoardTicket, state: State, now: number): Said {
     because: whyStopped(ticket, state),
     actions: [
       ...(undo ? (["undo"] as const) : wayOn(ticket)),
+      ...(ticket.outside ? (["withoutOutside"] as const) : []),
       ...[...review, ...openPr(ticket), ...openRuns(ticket)],
     ],
     hasLog: last !== undefined,
@@ -245,8 +267,11 @@ const seconds = (n: number) => `${n} second${n === 1 ? "" : "s"}`;
 const HELD: Record<Exclude<StartView["state"], "undo" | "starting">, string> = {
   slot: "Waiting for a free slot",
   daily_limit: "At the daily limit",
+  paused: "Paused: daily limit",
   retrying: "Trying again",
   ticket: "Waiting for a ticket",
+  piece: "Checking its small parts",
+  question: "Waiting for your answer",
 };
 
 const sentence = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
@@ -257,7 +282,8 @@ function startsAgain(ticket: BoardTicket, { state, why }: StartView): Said {
   const wait = held && why && `${sentence(why.replace(/\.$/, ""))}.`;
   const { because, ...on } = goesOn(ticket);
   const says = [because, wait].filter(Boolean).join(" ");
-  return said(held ?? "Starting again", { ...on, because: says, actions: ["stop"] });
+  const tag = state === "paused" ? held : on.tag; // no try of it was used up
+  return said(held ?? "Starting again", { ...on, tag, because: says, actions: ["stop"] });
 }
 
 /** What is said as it starts, by what `aboutToStart` calls it; its plan for the rest. */
@@ -267,7 +293,8 @@ const STARTING: Record<string, string> = {
 
 function approved(ticket: BoardTicket, _state: State, now: number): Said {
   const { start, again } = ticket;
-  if (start && again) return startsAgain(ticket, start);
+  if (start && (again || start.state === "piece" || start.state === "question"))
+    return startsAgain(ticket, start);
   if (!start) {
     const because = "It is approved, but nothing has started it.";
     return said("Approved", { because, actions: ["run", "undo"] });
@@ -291,7 +318,7 @@ const OPENING =
 const INTERNAL = /^(?:stderr:|snapshot:|stdin:|can't (?:count this message|price this run):)/;
 /** What it logs once the worker is done or stopped (run.ts, claude-adapter.ts): commands and paths. */
 const CLOSING =
-  /^(?:couldn't (?:open its PR|(?:push to|check its|update) PR #\d+|remove its clone)\b|its PR #\d+ holds |PR #\d+ .*so nothing was pushed$|(?:opened its|pushed its fixes to) PR\b|killed \d+ process|stopping: (?:you stopped it|past its|the engine)|ended(?:: \w+(?: \(|$)| elsewhere$)|it says the ticket has a problem$|it handed in its plan$|it committed changes too\b|it listed \d+ other problems?\b|(?:saved|couldn't save all) its work: |kept its conversation for |couldn't keep its conversation: |\(that was all it said\)$|ledger: \$|no ledger row: )/;
+  /^(?:couldn't (?:open its PR|(?:push to|check its|update) PR #\d+|remove its clone)\b|its PR #\d+ holds |PR #\d+ .*so nothing was pushed$|(?:opened its|pushed its fixes to) PR\b|killed \d+ process|stopping: (?:you stopped it|past its|the engine|the daily limit|it said nothing)|ended(?:: \w+(?: \(|$)| elsewhere$)|it says the ticket has a problem$|it handed in its plan$|it committed changes too\b|it listed \d+ other problems?\b|(?:saved|couldn't save all) its work: |kept its conversation for |couldn't keep its conversation: |\(that was all it said\)$|ledger: \$|no ledger row: )/;
 
 /** Where a run in the cloud is. Nothing it says is heard before it ends. */
 const IN_CLOUD: Record<CloudRunView["state"], string> = {
@@ -337,13 +364,15 @@ function spentSoFar(run: BoardRun | null, now: number): string | null {
 }
 
 /** The minutes without a word after which a run may be stuck. */
-const QUIET = 10;
+const QUIET = 20;
 
-/** That nothing was heard from a run for a while; null when it was. Nothing is stopped for it. */
+/** That nothing was heard from a run for a while; null when it was. At QUIET_STOP the engine starts it again (pause.ts). */
 function quiet(run: BoardRun | null, now: number): string | null {
   if (run?.cloud) return null; // it never says a word before it ends
   const minutes = Math.floor((now - Date.parse(run?.last_word ?? "")) / 60_000);
-  return minutes >= QUIET ? `No word from it for ${minutes} minutes` : null;
+  return minutes >= QUIET
+    ? `No word from it for ${minutes} minutes. At 40 iStack saves its work and starts it again from there`
+    : null;
 }
 
 const TO_PICK = "Its work is done. The same agent is changing it to the answer you picked.";
@@ -362,6 +391,7 @@ function running(ticket: BoardTicket, state: State, now: number): Said {
     ...(planning(ticket) && { tag: "Planning", because: planningWords(ticket), calm: true }),
     ...(queued(ticket) && { tag: "Your pick", because: TO_PICK, calm: true }),
     ...goesOn(ticket),
+    ...(asksUser(ticket) && { tag: "Asks you something" }),
     actions: run?.cloud?.stopping ? [] : ["stop"], // it is pressed
     ...(stopping && { mainLabel: "Stopping…" }),
   });
@@ -393,8 +423,7 @@ function reviewWait({ run }: BoardTicket, { board }: State): string {
 /** Why iStack hasn't merged a ready ticket by itself, while it may; null when it has nothing to say. */
 function notMerged(ticket: BoardTicket, state: State): string | null {
   const { autoMerge } = state;
-  const may = autoMerge?.auto_merge === "on" || onAutopilot(state, ticket.number);
-  if (!may || autoMerge?.held) return null;
+  if (!mayMerge(state, ticket) || autoMerge?.held) return null;
   const waits = waitsFor(ticket, state);
   if (waits) return waits.not_merged; // by what GitHub shows now, not at the last look at merging it
   return ticket.run?.merge_wait ? `Not merged: ${ticket.run.merge_wait}.` : null;
@@ -493,7 +522,7 @@ export const waitsFor = (ticket: BoardTicket, { board }: State): BoardWaiting | 
 /** The buttons that do what is recommended, the first a ticket has being the one. */
 const PRESSED: Record<Exclude<Press, "none" | "draft">, TicketAction[]> = {
   ...{ change: ["change", "sendBack"], review_again: ["reviewAgain"], open_pr: ["openPr"] },
-  open_first: ["openFirst"],
+  ...{ open_first: ["openFirst"], without_outside: ["withoutOutside"] },
   ...{ try: ["tryIt"], resume: ["resume"], settings: ["settings"] },
 };
 

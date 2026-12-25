@@ -95,10 +95,7 @@ export async function problemsWorld(
     issue: async (number: number) =>
       (await fake.github()).issues.find((one) => one.number === number),
     /** Spends dollars of today's limit, which is $200. */
-    spend: (usd: number) =>
-      store((s) =>
-        s.endAlfredRun(s.startAlfredRun("other", usd, clock.now.toISOString()), usd, "now"),
-      ),
+    spend: (usd: number) => store((s) => s.startAlfredRun("other", usd, clock.now.toISOString())),
     callFile: () => readFile(file("agent-drafts.md"), "utf8").catch(() => ""),
     async close() {
       await Promise.all(made.map((one) => one.stop()));

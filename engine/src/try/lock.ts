@@ -92,7 +92,7 @@ function onPath(name: string, { env, own }: LockPlaces): string | null {
  * Where node and npm are, for those that are in a home folder: the folders of the programs and npm's
  * own files, never a folder that holds a home.
  */
-function programs(places: LockPlaces): string[] {
+export function programs(places: LockPlaces): string[] {
   const { env, node = process.execPath } = places;
   const found = [node, onPath("node", places), onPath("npm", places)].filter((one) => !!one);
   const bins = (found as string[]).flatMap((one) => [dirname(one), dirname(real(one))]);
@@ -124,7 +124,7 @@ export interface LockPlaces {
   local?: boolean;
   /**
    * Of this Mac's own ports it reaches and opens only this one, so no other program's server, such as
-   * another run's app: `local`, and less.
+   * another run's app: `local`, and less. An install's is a proxy to the package registry (registry-lock.ts).
    */
   only?: number;
 }

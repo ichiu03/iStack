@@ -24,20 +24,24 @@ import { AUTOPILOT_TABLES, type AutopilotStore, autopilotStore } from "./autopil
 import { CATCH_UP_TABLES, type CatchUpStore, catchUpStore } from "./catch-up-rows.ts";
 import { CLEANUP_TABLES, type CleanupStore, cleanupStore } from "./cleanup-rows.ts";
 import { CLOUD_TABLES, type CloudStore, cloudStore } from "./cloud-rows.ts";
+import { DAY_STARTS_TABLE, type DayStore, dayStore } from "./day-spend.ts";
 import { DECISIONS_TABLE, type DecisionStore, decisionStore } from "./decision-rows.ts";
 import { KEPT_TABLES, type KeptStore, keptStore } from "./kept-rows.ts";
 import { LOOKS_TABLE, type LookStore, lookStore } from "./look-rows.ts";
 import { MERGE_FACTS_TABLE, MERGES_TABLE, type MergeStore, mergeStore } from "./merge-rows.ts";
 import { NAMES_TABLE, type NameStore, nameStore } from "./name-rows.ts";
 import { ONE_WAYS_TABLE, type OneWayStore, oneWayStore } from "./one-way-rows.ts";
+import { OUTSIDE_TABLES, type OutsideStore, outsideStore } from "./outside-review-rows.ts";
+import { PIECE_TABLES, type PieceStore, pieceStore } from "./piece-rows.ts";
 import { PLAN_TABLES, type PlanStore, planStore } from "./plan-rows.ts";
 import { PLANTED_TABLE, type PlantStore, plantStore } from "./planted-rows.ts";
+import { QUESTIONS_TABLE, type QuestionStore, questionStore } from "./question-rows.ts";
 import { RETESTS_TABLE, type RetestStore, retestStore } from "./retest-rows.ts";
 import {
   CI_TABLE,
-  EARLIER,
   EARLIER_ROUNDS_TABLE,
   GROUP_TABLES,
+  LIMITED_TABLE,
   REVIEW_BASE,
   REVIEWS_MIGRATION,
   type ReviewStore,
@@ -159,8 +163,8 @@ export const MIGRATIONS = [
 ];
 
 /**
- * The outcomes that count as a failed attempt: a finished try that failed, and one out of time or money
- * with nothing new to show (FAILED). Not a crash of the agent (CRASHED), `orphaned` (the engine stopped,
+ * The outcomes that count as a failed attempt: a finished try that failed, one in the cloud that used
+ * all it may and one gone quiet twice, with nothing new to show (FAILED). Not a crash of the agent (CRASHED), `orphaned` (the engine stopped,
  * not the run), `unstarted` (claude never ran), `stopped` (the user did), `outside` (the network, GitHub
  * or Claude's API did) nor `ticket_problem` (the ticket is at fault).
  */
@@ -274,6 +278,7 @@ export interface TicketStore
     StartStore,
     WaitStore,
     SentBackStore,
+    DayStore,
     CleanupStore,
     AlfredStore,
     NameStore,
@@ -286,6 +291,7 @@ export interface TicketStore
     CatchUpStore,
     UndoStore,
     KeptStore,
+    PieceStore,
     ProblemStore,
     RoughStore,
     AgainStore,
@@ -294,7 +300,9 @@ export interface TicketStore
     UpdateStore,
     PlanStore,
     TrivialStore,
+    OutsideStore,
     TasteStore,
+    QuestionStore,
     CloudStore {
   /** The file it is in, which the engine's other places are beside. */
   readonly file: string;
@@ -315,7 +323,7 @@ export interface TicketStore
   setRoute(repo: string, number: number, route: Route): void;
   /** The ticket with its route; undefined for an unknown ticket. */
   routedTicket(repo: string, number: number): RoutedTicket | undefined;
-  /** Changes the user may make to a stored route; its budget, labels and time stay. */
+  /** Changes the user may make to a stored route; its labels and time stay. */
   updateRoute(repo: string, number: number, change: RouteChange): void;
   /** Whether the ticket's type, risk, size or complexity changed since its route was decided. */
   routeIsStale(repo: string, number: number): boolean;
@@ -329,18 +337,9 @@ export interface TicketStore
   /** Records a run as started (`running`). */
   startAttempt(attempt: NewAttempt): void;
   setAttemptPid(key: AttemptKey, pid: number): void;
-  setAttemptUsd(key: AttemptKey, usd: number): void;
+  setAttemptUsd(key: AttemptKey, usd: number, at?: Date): void;
   /** Ends an attempt that is still open; false when it had already ended. */
   endAttempt(key: AttemptKey, end: AttemptEnd): boolean;
-  /**
-   * Dollars of the attempts, reviews and Alfred's runs started at or after `since` (ISO), as the daily
-   * limit counts them: whatever still runs at its whole budget, an attempt's being `hard` times the
-   * one its brief states, or what it has spent when that is more. A review or a run of Alfred's whose
-   * cost was never learned stays at its budget.
-   */
-  spentSince(since: string, hard?: number): number;
-  /** The part of `spentSince` that isn't spent: only set aside for what still runs. */
-  heldSince(since: string, hard?: number): number;
   /** The ticket's failed attempts since it was last requeued, or changed to the user's pick (SINCE_PICK). */
   failedAttempts(repo: string, number: number): number;
   /**
@@ -447,6 +446,7 @@ function connect(file: string): DatabaseSync {
     db.exec(SENT_BACK_TABLE);
     db.exec(AWAITED_TABLE);
     db.exec(KEPT_TABLES);
+    db.exec(PIECE_TABLES);
     db.exec(CLEANUP_TABLES);
     db.exec(ONE_WAYS_TABLE);
     db.exec(LOOKS_TABLE);
@@ -457,8 +457,10 @@ function connect(file: string): DatabaseSync {
     db.exec(AGAIN_TABLES);
     db.exec(PLAN_TABLES);
     db.exec(TRIVIAL_TABLE);
+    db.exec(OUTSIDE_TABLES);
     db.exec(GROUP_TABLES);
     db.exec(TASTE_TABLES);
+    db.exec(QUESTIONS_TABLE);
     db.exec(PROBLEM_TABLE);
     db.exec(AUTOPILOT_TABLES);
     db.exec(ROUGH_TABLE);
@@ -466,6 +468,8 @@ function connect(file: string): DatabaseSync {
     db.exec(PLANTED_TABLE);
     db.exec(PSTACK_TABLE);
     db.exec(EARLIER_ROUNDS_TABLE);
+    db.exec(DAY_STARTS_TABLE);
+    db.exec(LIMITED_TABLE);
     return db;
   } catch (error) {
     db.close();
@@ -520,19 +524,6 @@ export function openStore(file: string): TicketStore {
     `UPDATE attempts SET ended_at = :ended_at, outcome = :outcome, reason = :reason, pr = :pr,
       usd = :usd ${attemptKey} AND ended_at IS NULL`,
   );
-  const left = "max(usd_budget * :hard - usd, 0)";
-  const day = db.prepare(
-    `SELECT coalesce(sum(spent), 0) AS spent, coalesce(sum(held), 0) AS held FROM (
-      SELECT usd AS spent, iif(ended_at IS NULL, ${left}, 0) AS held, started_at FROM attempts
-      UNION ALL SELECT usd - charge - ${EARLIER}, charge, started_at FROM reviews
-      UNION ALL SELECT usd, 0, started_at FROM earlier_reviews
-      UNION ALL SELECT usd - charge, charge, started_at FROM planted_checks
-      UNION ALL SELECT usd - charge, charge, started_at FROM pstack_updates
-      UNION ALL SELECT iif(ended_at IS NULL, 0, usd), iif(ended_at IS NULL, usd, 0), started_at
-        FROM alfred_runs) WHERE started_at >= :since`,
-  );
-  const daySince = (since: string, hard = 1) =>
-    day.get({ since, hard }) as { spent: number; held: number };
   const failed = db.prepare(
     `SELECT * FROM attempts ${key} AND counted = 1 AND ${FAILED} AND ${SINCE_PICK}
       ORDER BY attempt`,
@@ -552,11 +543,13 @@ export function openStore(file: string): TicketStore {
   const prTicket = db.prepare(
     "SELECT number FROM attempts WHERE repo = :repo AND pr = :pr ORDER BY attempt DESC LIMIT 1",
   );
-  const reviews = reviewStore(db);
+  const day = dayStore(db);
+  const reviews = reviewStore(db, day.beginDay);
   const starts = startStore(db);
   const catchUps = catchUpStore(db);
   const agains = againStore(db);
   const undos = undoStore(db);
+  const pieces = pieceStore(db, day.beginDay);
   const tastes = tasteStore(db);
   /** What no longer holds of a ticket that is the user's or done: its yes, and a pick still to be made. */
   const letGo = (of: TicketKey, to: TicketState) => {
@@ -583,6 +576,13 @@ export function openStore(file: string): TicketStore {
 
   const attemptsOf = (repo: string, number: number) =>
     asAttempts(ticketAttempts.all({ repo, number }));
+  /** Those since its last small pull request landed: with that its tries start again. */
+  const failedRuns = (repo: string, number: number) => {
+    const since = pieces.lastLanded({ repo, number }) ?? "";
+    return asAttempts(failed.all({ repo, number })).filter(
+      ({ ended_at }) => (ended_at ?? "") > since,
+    );
+  };
   const routedTicket = (repo: string, number: number) => {
     const found = ticket(repo, number);
     const row = oneRoute.get({ repo, number });
@@ -594,6 +594,7 @@ export function openStore(file: string): TicketStore {
     ...starts,
     ...waitStore(db),
     ...sentBackStore(db),
+    ...day,
     ...oneWayStore(db),
     ...lookStore(db),
     ...retestStore(db),
@@ -601,10 +602,11 @@ export function openStore(file: string): TicketStore {
     ...mergeStore(db),
     ...undos,
     ...catchUps,
-    ...alfredStore(db),
+    ...alfredStore(db, day.beginDay),
     ...nameStore(db),
     ...decisionStore(db),
     ...keptStore(db),
+    ...pieces,
     ...cleanupStore(db),
     ...problemStore(db),
     ...autopilotStore(db),
@@ -612,10 +614,12 @@ export function openStore(file: string): TicketStore {
     ...agains,
     ...planStore(db),
     ...trivialStore(db),
+    ...outsideStore(db),
     ...tastes,
+    ...questionStore(db),
     ...cloudStore(db),
-    ...plantStore(db),
-    ...updateStore(db),
+    ...plantStore(db, day.beginDay),
+    ...updateStore(db, day.beginDay),
     tickets: () => all.all() as unknown as Ticket[],
     ticket,
     upsert(facts, now) {
@@ -662,25 +666,26 @@ export function openStore(file: string): TicketStore {
     openAttempts: () => asAttempts(open.all()),
     startAttempt: (attempt) => addAttempt.run(pick(attempt, NEW_ATTEMPT)),
     setAttemptPid: (at, value) => pid.run({ ...keyOf(at), pid: value }),
-    setAttemptUsd: (at, usd) => spend.run({ ...keyOf(at), usd }),
-    endAttempt: (at, how) =>
-      Number(end.run({ ...keyOf(at), ...pick(how, ATTEMPT_END) }).changes) === 1,
-    spentSince(since, hard) {
-      const { spent, held } = daySince(since, hard);
-      return spent + held;
+    setAttemptUsd(of, usd, at) {
+      if (at) day.beginDay(at);
+      spend.run({ ...keyOf(of), usd });
     },
-    heldSince: (since, hard) => daySince(since, hard).held,
+    endAttempt(at, how) {
+      day.beginDay(new Date(how.ended_at));
+      return Number(end.run({ ...keyOf(at), ...pick(how, ATTEMPT_END) }).changes) === 1;
+    },
     forgetFailure: (at) => forgetOne.run({ ...keyOf(at) }),
-    failedAttempts: (repo, number) => failed.all({ repo, number }).length,
+    failedAttempts: (repo, number) => failedRuns(repo, number).length,
     failedTries(repo, number) {
       const runs = [
-        ...asAttempts(failed.all({ repo, number })),
+        ...failedRuns(repo, number),
         ...reviews.fixesAskedOf(repo, number),
         ...undos.brokeMain({ repo, number }),
+        ...pieces.refused({ repo, number }),
       ];
       return new Set(runs.map(({ attempt }) => attempt)).size;
     },
-    failedRuns: (repo, number) => asAttempts(failed.all({ repo, number })),
+    failedRuns,
     forgetFailures(repo, number) {
       forget.run({ repo, number });
       undos.forgetUndone({ repo, number });

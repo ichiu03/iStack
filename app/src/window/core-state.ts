@@ -115,6 +115,8 @@ export interface State {
   sentBack: { id: string; until: number } | null;
   /** What the user is typing to change in a ticket's plan, by `idOf`. */
   planTexts: Map<string, string>;
+  /** What the user is typing in answer to an agent's question, by ticket and question (core-question.ts). */
+  answerTexts: Map<string, string>;
   /** By `proofKey`. */
   proofs: Map<string, ProofRead>;
   results: { window: ReportWindow; read: Results | null; error: string | null };
@@ -131,6 +133,9 @@ export interface State {
   names: NamesSetting | null;
   nameText: string;
   namesError: string | null;
+  /** What the user is typing for the outside reviewer's login, null for nothing, and what went wrong. */
+  outsiderText: string | null;
+  outsiderError: string | null;
   saving: boolean;
   settingsError: string | null;
   sync: { at: number | null; running: boolean; error: string | null };
@@ -151,11 +156,13 @@ export const firstState = (): State => ({
     last: null,
     sentBack: null,
     planTexts: new Map(),
+    answerTexts: new Map(),
     proofs: new Map(),
   },
   results: { window: "30d", read: null, error: null },
   ...{ voice: null, agents: [], saving: false, settingsError: null },
   ...{ autoMerge: null, cloud: null, roles: null, names: null, nameText: "", namesError: null },
+  ...{ outsiderText: null, outsiderError: null },
   sync: { at: null, running: false, error: null },
   report: { last: null, read: false, making: false, error: null, left: null },
   leftovers: { found: null, doing: null, error: null, said: null, ticked: new Set() },

@@ -2,7 +2,8 @@ name: Mac lock
 
 # The lock around a pull request that is tried exists only on a Mac (engine/src/try/lock.ts). On
 # changes to it, or to what runs behind it: its tests, a real Vite app opened behind it, then one press of
-# "Try it" that installs, builds and opens a version of iStack. Its own workflow, since GitHub can be short of Macs and no
+# "Try it" that installs, builds and opens a version of iStack, and the packages nobody
+# vouches for, installed behind it (engine/src/try/packages.ts). Its own workflow, since GitHub can be short of Macs and no
 # other change should wait for one. No secrets; the job reads the repo and nothing else.
 
 on:
@@ -13,12 +14,16 @@ on:
       - engine/src/prove/web-setting.ts
       - engine/src/conductor/claude-adapter.ts
       - engine/src/conductor/isolation.ts
+      - engine/src/conductor/preinstall.ts
+      - engine/src/review/check-place.ts
       - package.json
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
       - engine/test/try*.ts
       - engine/test/conductor-preinstall.test.ts
+      - engine/test/check-new-packages.test.ts
       - e2e/try-it.spec.ts
+      - test-support/packages-fake.ts
       - test-support/practice.ts
       - test-support/try-world.ts
       - test-support/try-web-world.ts
@@ -30,6 +35,8 @@ permissions:
 
 jobs:
   mac-lock:
+    # Not for a ticket's small pull requests (ci/small-pr.ts): it runs on the big one they add up to.
+    if: "!(startsWith(github.head_ref, 'istack/') && contains(github.head_ref, '/piece/') && startsWith(github.base_ref, 'istack/'))"
     # The rules belong to the system's version: the newest, and the one before it.
     strategy:
       fail-fast: false
@@ -48,8 +55,8 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm vitest run engine/test/try-lock.test.ts engine/test/try-left.test.ts engine/test/try.test.ts engine/test/conductor-preinstall.test.ts
-      - run: pnpm vitest run engine/test/try-web.test.ts
+      - run: pnpm vitest run engine/test/try-lock.test.ts engine/test/try-left.test.ts engine/test/try.test.ts engine/test/conductor-preinstall.test.ts engine/test/check-new-packages.test.ts
+      - run: pnpm vitest run engine/test/try-web.test.ts engine/test/try-packages.test.ts
         if: always()
         env:
           ISTACK_REAL_PACKAGES: "1"

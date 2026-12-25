@@ -15,6 +15,7 @@ const bridge: IstackBridge = {
   setLook: (look) => invoke("look:set", look),
   getNames: () => invoke("names:get"),
   setNames: (names) => invoke("names:set", names),
+  setOutside: (login) => invoke("outside:set", login),
   getAutoMerge: () => invoke("auto-merge:get"),
   setAutoMerge: (on) => invoke("auto-merge:set", on),
   getCloud: () => invoke("cloud:get"),
@@ -51,11 +52,14 @@ const bridge: IstackBridge = {
   setTicketEffort: (key, effort) => invoke("conductor:decide", "conductorEffort", key, { effort }),
   changePlan: (key, version, text) =>
     invoke("conductor:decide", "conductorPlanChange", key, { version, text }),
+  answerQuestion: (key, answer) => invoke("conductor:decide", "conductorAnswer", key, answer),
   pickTaste: (key, pick) => invoke("conductor:decide", "conductorTaste", key, pick),
   sendBack: (key) => invoke("conductor:decide", "conductorSendBack", key),
   requeue: (key, undo) =>
     invoke("conductor:decide", "conductorRequeue", key, undo ? { undo: true } : {}),
   reviewAgain: (key) => invoke("conductor:decide", "conductorReviewAgain", key),
+  withoutOutside: (key) => invoke("conductor:decide", "conductorWithoutOutside", key),
+  askOutside: (key) => invoke("conductor:decide", "conductorAskOutside", key),
   stop: (key) => invoke("conductor:decide", "conductorStop", key),
   dispatch: (key) => invoke("conductor:decide", "conductorDispatch", key),
   answerCopy: (key, answer) => invoke("conductor:decide", "conductorCopy", key, answer),

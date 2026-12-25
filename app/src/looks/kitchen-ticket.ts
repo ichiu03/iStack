@@ -11,13 +11,13 @@ import {
   type View,
   type WhyView,
 } from "../window/view.ts";
-import { checkersPart, planPart, tastePart } from "./agent-parts.ts";
+import { askingParts, checkersPart, tastePart } from "./agent-parts.ts";
 import { decisionLine } from "./decision-parts.ts";
 import { adviceLine, noFoot, noteLine } from "./group-parts.ts";
 import { button, choices, icon, part } from "./kitchen-parts.ts";
 import { copyNotes } from "./leftover-parts.ts";
 import { toDrafts } from "./problem-parts.ts";
-import { askedParts, noPstackPart, PART, readingOrder } from "./review-parts.ts";
+import { askedParts, PART, readingOrder, saidParts } from "./review-parts.ts";
 import { toRough } from "./rough-parts.ts";
 import { checksBody, doneResults, seeBody } from "./see-parts.ts";
 
@@ -93,7 +93,7 @@ function drawText(ticket: TicketView, act: Act): Child[] {
         ticket.hasLog && openLog(act),
       ),
     ...copyNotes(ticket, act, { note: "k-because", button: "k-soft" }),
-    planPart(ticket.plan, act, "k-soft"),
+    ...askingParts(ticket, act, "k-soft"),
     toDrafts(ticket, act, "k-soft", "k-go"),
     ...drawFinished(ticket, act),
     tastePart(ticket.taste, act, "k-soft"),
@@ -101,7 +101,7 @@ function drawText(ticket: TicketView, act: Act): Child[] {
     goal !== null && part("Goal", h("p", { "data-testid": IDS.goal, class: "k-goal" }, goal)),
     reasoning !== null && part("Reasoning", h("p", { "data-testid": IDS.reasoning }, reasoning)),
     done.length > 0 && part(PART.done, h("ul", { class: "k-done" }, done.map(drawDone))),
-    noPstackPart(ticket, part),
+    ...saidParts(ticket, part),
     checkersPart(ticket, part),
     ...askedParts(ticket, part),
     text !== null && h("p", { "data-testid": IDS.text, class: "k-text" }, text),

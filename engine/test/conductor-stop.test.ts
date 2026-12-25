@@ -126,7 +126,7 @@ describe("the user's Stop", () => {
     await start(7);
     await relabel(UNSIZED);
     expect(await stop(7)).toMatchObject({ status: 200, body: { state: "awaiting_approval" } });
-    expect((await w.shown(7)).route).toMatchObject({ minutes: 120, usd: 25 });
+    expect((await w.shown(7)).route).toMatchObject({ minutes: null, usd: null });
   });
 
   it("takes a second press, and is refused once nothing runs", async () => {
@@ -287,7 +287,7 @@ describe("a ticket whose last run failed", () => {
     await w.end(7);
     await note();
     const again = expect.stringMatching(
-      /^Another try: any ticket → Opus 5\.6 \(rule default\); (?!.*(?:Command failed|\/Users|attempt))/,
+      /^Another try: any ticket → Opus 5\.6 \(rule default\)(?!.*(?:Command failed|\/Users|attempt))/,
     );
     expect(reasons).toEqual({ approved: again, running: again, in_review: again });
   });

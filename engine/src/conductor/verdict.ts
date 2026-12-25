@@ -5,13 +5,15 @@ import type { ReviewsState, ReviewView, RoutedTicket, TicketKey } from "../api.t
 import { readReviewSettings } from "../registry.ts";
 import { dodgesIn } from "../review/dodges.ts";
 import { plain } from "../review/plain.ts";
-import { CLASH, type ReviewResult } from "../review/result.ts";
+import { CLASH, OUTSIDE, type ReviewResult } from "../review/result.ts";
 import { lastClashed, nextTry, onOthers } from "./again.ts";
 import { settledFirst } from "./clash-turns.ts";
 import { moneyLimit } from "./dispatch.ts";
+import { piecesInCheck } from "./piece-words.ts";
 import type { NewReview, Review, ReviewEnd } from "./review-rows.ts";
 import { type RoutingInput, toUser } from "./route.ts";
 import { onTicket, Refusal, type TicketStore } from "./store.ts";
+import { shipReview } from "./turns.ts";
 
 const many = (n: number, one: string, more = `${one}s`) =>
   n ? [`${n} ${n === 1 ? one : more}`] : [];
@@ -23,6 +25,9 @@ export function fixesAsked({ adapter, findings, criteria }: ReviewResult): strin
   }
   if (adapter === "ci") {
     return `CI failed: ${many(findings.length, "failing job").join("") || "no job named"}`;
+  }
+  if (adapter === OUTSIDE) {
+    return `the outside reviewer asked for changes: ${many(findings.length, "comment").join("")}`;
   }
   const severe = (severity: string) => findings.filter((one) => one.severity === severity).length;
   const counts = [
@@ -105,12 +110,10 @@ export function applyVerdict(
 }
 
 export interface ClaimTerms {
-  usd: number;
-  /** What its first agent may cost, when it is a group's; `usd` when left out. */
-  first?: number;
+  /** The daily limit; null while the user has it off, or for one that costs nothing. */
   cap: number | null;
-  /** `hard_multiplier`: a run going on counts at its budget times this. */
-  hard: number;
+  /** Why nobody can tell whether it is reached: nothing is claimed then. */
+  unknown?: string | undefined;
   /** The most reviews at once, over all repos; no limit when left out. */
   most?: number;
   unpaused?: boolean;
@@ -127,21 +130,20 @@ function isTaken(store: TicketStore, review: NewReview, most = Number.POSITIVE_I
   if (had?.verdict && !had.stale && had.counted) return true;
   const going = store.openReviews();
   const { repo, number } = review;
-  return going.length >= most || going.some((one) => one.repo === repo && one.number === number);
+  const all = going.length + piecesInCheck(store);
+  return all >= most || going.some((one) => one.repo === repo && one.number === number);
 }
 
 /**
  * Claims the review of a ticket's PR at a head, in one write transaction, so two engines never
  * review one ticket at once: the ticket is in review, nothing reviews it now, and this head has no
- * verdict that stands. Its whole budget, `usd`, counts toward the day's dollars from here on, so
- * reviews and runs going on at once see each other; one that would pass the daily `cap` (null while
- * the user has it off) waits, and so does one with `most` going on already, in whatever repo; one with
- * `unpaused` set isn't claimed while reviews are paused.
+ * verdict that stands. Once the day's dollars have reached the daily `cap` it waits, and so does one with
+ * `most` going on already, in whatever repo; one with `unpaused` set isn't claimed while reviews are paused.
  */
 export function claimReview(
   store: TicketStore,
   review: NewReview,
-  { usd, first = usd, cap, hard, most, unpaused, names = [] }: ClaimTerms,
+  { cap, unknown, most, unpaused, names = [] }: ClaimTerms,
   now: Date,
 ): "claimed" | "busy" | "capped" {
   const { repo, number } = review;
@@ -149,9 +151,8 @@ export function claimReview(
     if (store.ticket(repo, number)?.state !== "in_review") return "busy";
     if (isTaken(store, review, most)) return "busy";
     if (unpaused && store.reviewPause(repo) !== undefined) return "busy";
-    if (moneyLimit(store, usd, { daily_cap_usd: cap, hard_multiplier: hard }, now)) return "capped";
-    store.startReview(review, usd);
-    store.setReviewCost(review, first);
+    if (moneyLimit(store, { daily_cap_usd: cap, unknown }, now)) return "capped";
+    store.startReview(review, 0);
     store.nameAgent(review, names);
     return "claimed";
   });
@@ -168,17 +169,52 @@ export function keepClash(
   end: ReviewEnd,
   context: VerdictContext,
 ): { kept: boolean; first: string | null } {
-  const { repo, number } = review;
   return store.transaction(() => {
-    const ticket = store.routedTicket(repo, number);
-    const open = store.openReviews().some((one) => one.repo === repo && one.number === number);
-    if (ticket?.state !== "in_review" || open) return { kept: false, first: null };
+    const ticket = unreviewed(store, review);
+    if (!ticket) return { kept: false, first: null };
     const first = settledFirst(store, review);
     if (first) return { kept: false, first };
-    store.startReview(review, 0);
-    store.endReview(review, end);
-    applyVerdict(store, ticket, { ...review, result: end.result }, context);
+    takeOver(store, ticket, review, end, context);
     return { kept: true, first: null };
+  });
+}
+
+/** The ticket in review that nothing reviews now; undefined for one that moved on. */
+function unreviewed(store: TicketStore, { repo, number }: TicketKey): RoutedTicket | undefined {
+  const ticket = store.routedTicket(repo, number);
+  const open = store.openReviews().some((one) => one.repo === repo && one.number === number);
+  return ticket?.state === "in_review" && !open ? ticket : undefined;
+}
+
+/** Puts a verdict that no reviewer was asked for in the place of any on that commit, and moves the ticket on it. */
+function takeOver(
+  store: TicketStore,
+  ticket: RoutedTicket,
+  review: NewReview,
+  end: ReviewEnd,
+  context: VerdictContext,
+): void {
+  store.startReview(review, 0);
+  store.endReview(review, end);
+  applyVerdict(store, ticket, { ...review, result: end.result }, context);
+}
+
+/**
+ * Keeps what the outside reviewer asked to change in the place of the pass that iStack's own check gave that
+ * commit, and moves the ticket on it as on that check's own `fix`: the same agent, within the same rounds.
+ * False when that pass no longer stands, so that none of it is still to be answered.
+ */
+export function keepOutside(
+  store: TicketStore,
+  review: NewReview,
+  end: ReviewEnd,
+  context: VerdictContext,
+): boolean {
+  return store.transaction(() => {
+    const ticket = unreviewed(store, review);
+    if (!ticket || shipReview(store, review, review.pr)?.head !== review.head) return false;
+    takeOver(store, ticket, review, end, context);
+    return true;
   });
 }
 

@@ -17,6 +17,7 @@ import { effortOptions, resultsView, settingsView } from "./core-panels.ts";
 import { planSection } from "./core-plan.ts";
 import { missCards, missNotice } from "./core-planted.ts";
 import { pstackCards, pstackNotice } from "./core-pstack.ts";
+import { questionSection } from "./core-question.ts";
 import { adviceOf, hasNews, reportPanelView } from "./core-report-view.ts";
 import { reviewSection } from "./core-review.ts";
 import { roughButtons } from "./core-rough.ts";
@@ -107,10 +108,13 @@ function why(ticket: BoardTicket, state: State): WhyView | null {
   };
 }
 
-/** What iStack would do about a ticket that waits for the user; null for one they just sent back. */
+/**
+ * What iStack would do about a ticket that waits for the user; null for one they just sent back,
+ * and for a question of its agent's, which has its own answer beside it.
+ */
 function advice(ticket: BoardTicket, state: State): TicketView["advice"] {
   const one = waitsFor(ticket, state);
-  if (!one || one.for === "sent_back") return null;
+  if (!one || one.for === "sent_back" || one.for === "question") return null;
   const { pick, why } = adviceOf(one);
   return { pick, why: plainText(state, why) };
 }
@@ -133,6 +137,7 @@ function ticketView(ticket: BoardTicket, board: Board, state: State, now: number
     advice: advice(ticket, state),
     ...{ done: doneRows(ticket, state), ...testsView(ticket), text },
     ...{ plan: planSection(ticket, state), taste: tasteSection(ticket, state) },
+    questions: questionSection(ticket, state),
     ...{ agents: agentsOn(ticket), finished: finished(ticket, state) },
     ...{ checks: checksView(ticket, state), see: seeView(ticket, state) },
     review: reviewSection(ticket, state, because),
@@ -141,6 +146,7 @@ function ticketView(ticket: BoardTicket, board: Board, state: State, now: number
     decisions: decisionsOf(ticket),
     ...checkersOf(ticket, state),
     ...(ticket.without_pstack && { withoutPstack: ticket.without_pstack }),
+    ...(ticket.unchecked_part && { uncheckedPart: ticket.unchecked_part }),
     ...{ still, spent, place: placeSaid(ticket), hasLog, actions: buttons(said) },
     busy: state.busy.has(idOf(ticket)),
     ...leftView(ticket),
@@ -159,6 +165,7 @@ export interface Notice {
     | "paused"
     | "main"
     | "checks"
+    | "limits"
     | "left"
     | "report"
     | "off";
@@ -173,6 +180,14 @@ function mainNotice({ board }: State, broken: boolean): Notice | null {
     kind: "main",
     notice: { text: main.says, tone: broken ? "error" : "info", action: null },
   };
+}
+
+/** That a file iStack's limits come from is wrong, so that nothing new starts. */
+function limitsNotice(state: State): Notice | null {
+  const why = state.board?.limits_wrong;
+  if (!why) return null;
+  const text = plainText(state, `Nothing new starts until this is put right: ${why}`);
+  return { kind: "limits", notice: { text, tone: "error", action: null } };
 }
 
 /** That private conversations no longer needed are still on this Mac. */
@@ -234,6 +249,7 @@ function troubles(state: State): Notice | null {
   // A broken main first: its words say so too once only a check that is off holds its undo.
   return (
     mainNotice(state, true) ??
+    limitsNotice(state) ??
     (off ? { kind: "checks", notice: error(off, null) } : null) ??
     leftNotice(state) ??
     lesserNotice(state, because)

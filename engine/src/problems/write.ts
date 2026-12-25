@@ -4,6 +4,7 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { foldersOf } from "../alfred/alfred.ts";
+import type { Spent } from "../alfred/by-itself.ts";
 import { dryRun, type FilingRun } from "../alfred/filing.ts";
 import { readBase } from "../alfred/issues.ts";
 import { orSay, Shown } from "../alfred/words.ts";
@@ -35,8 +36,8 @@ export interface WriteDeps {
   engineFiles: string[];
   /** What he runs on (roles.ts). */
   terms: RoleTerms;
-  /** Runs `ask` with the dollars it may take, and counts what it cost. */
-  paid: (ask: (usd: number) => Promise<AdapterAnswer>) => Promise<unknown>;
+  /** Runs `ask`, and counts what it says it has cost so far. */
+  paid: (ask: (spent: Spent) => Promise<AdapterAnswer>) => Promise<unknown>;
 }
 
 /** What he is told besides the problem. */
@@ -98,8 +99,8 @@ export async function writeDraft(
   await mkdir(cwd, { recursive: true, mode: 0o700 });
   const folders = foldersOf(run.dir, clone);
   const told = { base, from: around.from, others };
-  const ask = (usd: number, wrong: string | null): Ask => ({
-    ...{ command: deps.command, cwd, usd, engineFiles: deps.engineFiles, clone },
+  const ask = (spent: Spent, wrong: string | null): Ask => ({
+    ...{ command: deps.command, cwd, spent, engineFiles: deps.engineFiles, clone },
     ...{ signal: run.signal, started: run.started, env: workerEnv(run.env) },
     ...{ ...deps.terms, schema: DRAFT_SCHEMA },
     ...{ system: system(run.rules, base !== null), stdin: brief(problem, clone, told, wrong) },
@@ -107,7 +108,7 @@ export async function writeDraft(
   let wrong: string | null = null;
   for (let tries = 1; tries <= TRIES; tries++) {
     const asked = wrong;
-    const raw = await deps.paid((usd) => askClaude(ask(usd, asked)));
+    const raw = await deps.paid((spent) => askClaude(ask(spent, asked)));
     const written = readWritten(raw, { base, folders, others: names });
     if (!("draft" in written) && !("wrong" in written)) return { ...written, base };
     wrong =

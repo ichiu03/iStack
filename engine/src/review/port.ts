@@ -67,6 +67,8 @@ export interface ReviewTicket {
   decisions?: string;
   /** What else is known: the user's words, their decisions and Alfred's guesses, each marked as what it is. */
   known?: string;
+  /** What the user answered while it was built (withAnswers in conductor/questions.ts); left out for nothing. */
+  answered?: string;
   /** The proof the user wants to see; left out for a ticket that doesn't say. */
   wanted?: string;
   /** Its `type:` label, where whoever asks knows it. */
@@ -118,8 +120,11 @@ export interface ReviewInput {
   transcript: string | null;
   /** `REVIEW.md` and `AGENTS.md` from the repo's default branch, never from the PR's head or base. */
   rules: { review: string | null; agents: string | null };
-  budget: { minutes: number; usd: number };
+  /** The most it may take, for the benchmark alone: the daily limit is the only one there is. */
+  budget?: { minutes: number; usd: number };
   signal: AbortSignal;
+  /** Hears what the review has cost so far. */
+  spent?: (usd: number) => void;
   /** For one of a group (group.ts): what it looks for besides. */
   angle?: Angle;
   /**
@@ -437,8 +442,8 @@ function judge(
 /**
  * Reviews the PR in `input` with `reviewer`. CI red gives `fix` without calling the adapter; CI
  * not finished (or not found) gives `error`, since nothing is reviewed without CI's results. The
- * adapter gets the budget's minutes (its signal aborts past them); a throw, a timeout or an answer
- * that fails the schema is `error`.
+ * adapter gets as long as it takes, but for a benchmark's (its signal aborts past those minutes); a throw,
+ * a timeout or an answer that fails the schema is `error`.
  */
 export async function runReview(
   reviewer: Reviewer,
@@ -456,6 +461,13 @@ export interface Tried {
   pictures?: LinePicture[];
 }
 
+/** When it is stopped: by its signal, and one with a budget after its minutes. */
+function timeOf({ budget, signal }: ReviewInput) {
+  if (!budget) return { signal };
+  const timeout = AbortSignal.timeout(budget.minutes * 60_000);
+  return { most: budget.minutes, timeout, signal: AbortSignal.any([signal, timeout]) };
+}
+
 /** As runReview, also answering whether the reviewer can review at all (see ReviewFailure). */
 export async function tryReview(
   reviewer: Reviewer,
@@ -470,8 +482,7 @@ export async function tryReview(
     return sound(errorResult(input, reviewer.name, why));
   }
   const start = now();
-  const timeout = AbortSignal.timeout(input.budget.minutes * 60_000);
-  const signal = AbortSignal.any([input.signal, timeout]);
+  const { most, timeout, signal } = timeOf(input);
   try {
     const answer = await reviewer.review({ ...input, signal }, started);
     const diff = await readFile(input.pr.diff, "utf8");
@@ -480,9 +491,7 @@ export async function tryReview(
     if (typeof judged !== "string") return { ...sound(judged), pictures };
     return sound({ ...errorResult(input, reviewer.name, judged), model, costUsd });
   } catch (error) {
-    const why = timeout.aborted
-      ? `the review took over ${input.budget.minutes} min`
-      : (error as Error).message;
+    const why = timeout?.aborted ? `the review took over ${most} min` : (error as Error).message;
     const failed = errorResult(input, reviewer.name, `the review failed: ${why}`);
     if (!(error instanceof ReviewFailure)) return { result: failed, broken: !signal.aborted };
     const { model, costUsd, ofThisReview } = error;

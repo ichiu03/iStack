@@ -88,17 +88,6 @@ describe("routing rules, one row per rule of a table with several (all agents av
     const { route } = decideRoute(labels("migration", "medium", "M"), several());
     expect(route.reason).toContain("(rule default)");
   });
-
-  it("gives the budget for the ticket's size", async () => {
-    expect(decideRoute(labels("feature", "low", "S"), await input()).route).toMatchObject({
-      minutes: 45,
-      usd: 10,
-    });
-    expect(decideRoute(labels("feature", "low", "M"), await input()).route).toMatchObject({
-      minutes: 120,
-      usd: 25,
-    });
-  });
 });
 
 describe("fallbacks", () => {
@@ -118,7 +107,7 @@ describe("fallbacks", () => {
     expect(route).toMatchObject({ agent: "claude-code", model: OPUS, effort: "medium" });
     expect(route.reason).toBe(
       "type docs, size S → codex/cheap (rule small-mechanical-to-cheap); codex has no adapter yet" +
-        " → fallback claude-code/default; budget 45 min, $10",
+        " → fallback claude-code/default",
     );
   });
 
@@ -199,7 +188,7 @@ describe("the repo's own routing: Claude does every ticket for now", () => {
   it("says why in one line, for every mix as the engine routes it today, naming no agent that is off", async () => {
     const now = await routing({});
     expect(decideRoute(labels("docs", "low", "S", "low"), now).route.reason).toBe(
-      "any ticket → claude-code/default (rule default); budget 45 min, $10",
+      "any ticket → claude-code/default (rule default)",
     );
     for (const ticket of MIXES) {
       expect(decideRoute(ticket, now).route.reason).toMatch(
@@ -233,7 +222,7 @@ describe("a rule that matches on complexity", () => {
   const agent = (name: string) =>
     `  ${name}:\n    models:\n      default: ${name}-1\n    strengths: [docs]\n`;
   const text =
-    `agents:\n${agent("a")}${agent("b")}budgets:\n  S: {minutes: 1, usd: 2}\nrouting:\n` +
+    `agents:\n${agent("a")}${agent("b")}routing:\n` +
     rule("hard", "{complexity: high}", "a", "b") +
     rule("usual", "{type: docs, complexity: [medium]}", "b", "a") +
     rule("rest", "{}", "a", "b");
@@ -320,10 +309,10 @@ describe("repo", () => {
 
 describe("routing table", () => {
   const text = (rules: string) =>
-    `agents:\n  a:\n    enabled: true\n    models:\n      default: m1\nbudgets:\n  S: {minutes: 1, usd: 2}\nrouting:\n${rules}`;
+    `agents:\n  a:\n    enabled: true\n    models:\n      default: m1\nrouting:\n${rules}`;
   const rule = "  - name: r\n    match: {}\n    agent: a\n    model: default\n";
 
-  it("reads rules, models and budgets", () => {
+  it("reads rules and models", () => {
     const table = parseRoutingTable(
       text(`${rule}    fallback: {agent: a, model: default}   # note\n`),
     );
@@ -337,7 +326,6 @@ describe("routing table", () => {
       },
     ]);
     expect(table.models).toEqual({ a: { default: "m1" } });
-    expect(table.budgets).toEqual({ S: { minutes: 1, usd: 2 } });
   });
 
   it("rejects a rule matching on a label other than type, risk or size", () => {
@@ -352,18 +340,6 @@ describe("routing table", () => {
     expect(() =>
       parseRoutingTable(text(`${odd}    fallback: {agent: a, model: default}\n`)),
     ).toThrow(/rule "r" can match complexity only on low, medium, high/);
-  });
-
-  it.each([
-    ["zero minutes", "{minutes: 0, usd: 2}"],
-    ["no usd", "{minutes: 1}"],
-    ["a word for a number", "{minutes: many, usd: 2}"],
-  ])("rejects a budget with %s", (_name, budget) => {
-    const bad = text(`${rule}    fallback: {agent: a, model: default}\n`).replace(
-      "{minutes: 1, usd: 2}",
-      budget,
-    );
-    expect(() => parseRoutingTable(bad)).toThrow(/budget S needs \{minutes: <n>, usd: <n>\}/);
   });
 
   it("rejects a rule without a fallback, or naming an unknown agent or model", () => {
@@ -400,7 +376,7 @@ describe("routing the store", () => {
     expect(byNumber(1)).toMatchObject({
       state: "awaiting_approval",
       updated_at: T1.toISOString(),
-      route: { agent: "claude-code", model: USUAL, effort: "medium", minutes: 120, usd: 25 },
+      route: { agent: "claude-code", model: USUAL, effort: "medium", minutes: null, usd: null },
     });
     expect(byNumber(1)?.route?.routed_at).toBe(T1.toISOString());
     expect(byNumber(2)).toMatchObject({ state: "needs_user", route: { agent: null } });
@@ -547,7 +523,10 @@ describe("store migration", () => {
     try {
       expect(store.ticket(R, 1)).toMatchObject({ title: "Old", state: "new" });
       const result = routeTickets(store, R, await input(), T1);
-      expect(result.tickets[0]).toMatchObject({ state: "awaiting_approval", route: { usd: 25 } });
+      expect(result.tickets[0]).toMatchObject({
+        state: "awaiting_approval",
+        route: { model: USUAL },
+      });
     } finally {
       store.close();
     }

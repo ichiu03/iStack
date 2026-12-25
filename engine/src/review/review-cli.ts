@@ -1,5 +1,5 @@
-// `pnpm review --pr <n> [--adapter fake|fresh-agent] [--post]`: review one PR of the repo
-// `.istack/agents.yaml` names, now, from any folder, and print the result. Only `--post` writes to
+// `pnpm review --pr <n> [--repo <owner>/<name>] [--adapter fake|fresh-agent] [--post]`: review one PR of the
+// repo `.istack/agents.yaml` names, or of another that is on, now, from any folder, and print the result. Only `--post` writes to
 // GitHub: it marks an older review comment stale, then posts or edits the one review comment, and
 // never when the PR's head moved during the review. `ISTACK_REMOTE_URL` overrides where git fetches
 // the PR from (tests). See docs/plans/reviewer-v1.md.
@@ -16,8 +16,8 @@ import { type Gh, runGh } from "../gh.ts";
 import { everyPlace, othersTemps } from "../kept-places.ts";
 import { ledgerPath } from "../ledger/ledger.ts";
 import { apart, guarded } from "../private-names.ts";
-import { readRepo, readReviewSettings, registryPath, reviewBudget } from "../registry.ts";
-import { type Repos, readRepos } from "../repos.ts";
+import { readRepo, registryPath } from "../registry.ts";
+import { askedRepo, type Repos, readRepos, remoteUrl } from "../repos.ts";
 import { linkablePaths, markStale, postReview, renderReview } from "./comment.ts";
 import { fakeReviewer } from "./fake.ts";
 import { gatherInput, viewPr } from "./gather.ts";
@@ -26,7 +26,7 @@ import type { ReviewResult } from "./result.ts";
 import { reviewerNamed, reviewers } from "./reviewers.ts";
 
 const USAGE =
-  "Usage: pnpm review --pr <n> [--adapter fake|fresh-agent] [--post] [--model <id>] [--effort <level>] [--transcript <file>]";
+  "Usage: pnpm review --pr <n> [--repo <owner>/<name>] [--adapter fake|fresh-agent] [--post] [--model <id>] [--effort <level>] [--transcript <file>]";
 
 /** How a user stops it: Ctrl-C, a `kill`, or the terminal closed. */
 const STOPS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
@@ -74,6 +74,7 @@ export async function main(argv: string[], any: Gh = runGh()): Promise<string> {
   const { values } = parseArgs({
     options: {
       pr: { type: "string" },
+      repo: { type: "string" },
       adapter: { type: "string", default: "fake" },
       post: { type: "boolean", default: false },
       model: { type: "string" },
@@ -85,11 +86,11 @@ export async function main(argv: string[], any: Gh = runGh()): Promise<string> {
   const pr = Number(values.pr);
   if (!Number.isSafeInteger(pr) || pr < 1) throw new Error(USAGE);
   const registry = registryPath(import.meta.dirname);
-  const [repo, settings] = await Promise.all([readRepo(registry), readReviewSettings(registry)]);
-  const repos = () => readRepos(settingsPath(process.env), repo);
+  const own = await readRepo(registry);
+  const repos = () => readRepos(settingsPath(process.env), own);
+  const repo = values.repo ? askedRepo(await repos(), values.repo) : own;
   const reviewer = adapter(values.adapter, values, repos);
   const gh = guarded(any, apart(any, repos));
-  const budgetFor = (size: string | null) => reviewBudget(settings, size);
   const transcript = values.transcript ? await readFile(values.transcript, "utf8") : null;
   const dir = await mkdtemp(join(tmpdir(), "istack-review-"));
   const stopping = new AbortController();
@@ -98,8 +99,11 @@ export async function main(argv: string[], any: Gh = runGh()): Promise<string> {
   const stop = () => stopping.abort(new Error("Stopped: nothing was posted."));
   for (const name of STOPS) process.on(name, stop);
   try {
-    const url = process.env.ISTACK_REMOTE_URL; // tests: a local repository standing in for GitHub
-    const request = { gh, repo, pr, dir, url, env: process.env, transcript, budgetFor, signal };
+    const url = remoteUrl(process.env)?.(repo); // tests: a local repository standing in for GitHub
+    const request = {
+      ...{ gh, repo, pr, dir, url, env: process.env, transcript, signal },
+      kinds: [], // nobody keeps them here
+    };
     const input = await gatherInput(request);
     if (values.post) await markStale(gh, repo, pr, input.pr.head);
     const result = await runReview(reviewer, input);

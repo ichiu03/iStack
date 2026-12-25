@@ -30,13 +30,23 @@ import { isAgain } from "./again.ts";
 import { agentChoices, isSentBack, prOf, waitingOn } from "./approval.ts";
 import { builtWords, unaskedWords } from "./autopilot.ts";
 import { AS_RISKY } from "./clashes.ts";
+import { clockTime } from "./clock-time.ts";
 import { ticketDecisions } from "./decision-log.ts";
 import { checkersView } from "./group.ts";
-import { againView, lastLookView, lastTry, notStarted, reasonWords } from "./last-try.ts";
+import {
+  againView,
+  foldedWords,
+  lastLookView,
+  lastTry,
+  notStarted,
+  reasonWords,
+} from "./last-try.ts";
 import { brokeMain, whyMerged } from "./merged-words.ts";
 import type { AgentWork } from "./name-rows.ts";
 import { shownTests } from "./named-tests.ts";
+import { outsideView } from "./outside-review.ts";
 import { planView } from "./plan.ts";
+import { questionsView, waitsForUser } from "./questions.ts";
 import { reviewWords } from "./review-words.ts";
 import type { RoutingInput } from "./route.ts";
 import type { TicketStore } from "./store.ts";
@@ -115,10 +125,6 @@ function bodyOf(store: TicketStore, { repo, number, state }: RoutedTicket): stri
   if (!approved || approved.hash === now?.hash) return now?.text ?? null;
   return approved.text;
 }
-
-/** A time on this Mac's clock: "2:05 PM". */
-export const clockTime = (at: string) =>
-  new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 
 /** Where an approval that starts the work stands; null for a ticket with none queued. */
 function startView(store: TicketStore, { repo, number }: TicketKey, now: Date): StartView | null {
@@ -273,8 +279,10 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
   const left = leftOf(store, ticket);
   const body = bodyOf(store, ticket);
   const missed = missedPick(store, ticket);
+  const asked = questionsView(store, ticket);
+  const asks = waitsForUser(asked);
   const category =
-    ticketCategory({ state, review, ci, reviews, missed }) ?? placeOfLeft(ticket, left);
+    ticketCategory({ state, review, ci, reviews, missed, asks }) ?? placeOfLeft(ticket, left);
   if (!category) return [];
   const named = (text: string) => plain(route ? plainNames(text, route, input) : text, BLOCK, true);
   const waiting = state === "awaiting_approval" ? waitingOn(store, ticket, input) : null;
@@ -299,10 +307,13 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
     ...lastLookView(store, ticket),
     ...planView(store, ticket),
     ...tasteView(store, ticket),
+    ...asked,
     ...ticketDecisions(store, ticket),
     ...checkersView(store, ticket),
     ...withoutPstack(store, ticket, prOf(store, ticket)),
+    ...foldedWords(store, ticket),
     ...unaskedOf(store, ticket),
+    ...outsideView(store, ticket),
     ...roughOn(store, ticket, body),
     ...(isSentBack(ticket) && { sent_back: true as const }),
     ...agentsOf(store, ticket),
