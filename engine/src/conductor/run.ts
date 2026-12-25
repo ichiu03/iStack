@@ -21,7 +21,7 @@ import { proofsFolder } from "../try/kept-pictures.ts";
 import { afterLastLook, nextTry } from "./again.ts";
 import { agentLine, readPlan } from "./agent-words.ts";
 import { isOver } from "./clashes.ts";
-import { CLONE_GONE, claudeCode, command, startedAt } from "./claude-adapter.ts";
+import { CLONE_GONE, claudeCode, command, saving, startedAt } from "./claude-adapter.ts";
 import { cloudBeside, forgetOthers } from "./cloud-kept.ts";
 import { endStray } from "./cloud-strays.ts";
 import { type Conversations, conversationsBeside, conversationsIn } from "./conversations.ts";
@@ -205,6 +205,10 @@ interface Live {
   superseded?: string;
 }
 
+/** How long a kept clone's work waits after it was tried again in vain: twice as long each time, up to the most. */
+const SAVE_AGAIN_MS = 30_000;
+const MOST_WAIT_MS = 60 * 60_000;
+
 /** How a run ends that its engine's stop cut short. */
 const ENGINE_STOPPED = { outcome: "orphaned", why: "the engine stopped" } as const;
 
@@ -214,6 +218,11 @@ const YOU_STOPPED = { outcome: "stopped", why: "you stopped it" } as const;
 interface Exit {
   unstarted?: string;
 }
+
+const isOf =
+  ({ repo, number }: TicketKey) =>
+  (one: TicketKey) =>
+    one.repo === repo && one.number === number;
 
 const id = (attempt: Attempt) => `${attempt.repo}#${attempt.number}/${attempt.attempt}`;
 const message = (error: unknown) => (error as Error).message;
@@ -259,6 +268,11 @@ export class Runner {
   #trouble = "";
   #login?: Promise<string | null>;
   #recovering: Promise<number> = Promise.resolve(0);
+  /** The sessions of the runs it took over from an engine that is gone: its own to finish, should that fail. */
+  readonly #taken = new Set<string>();
+  #savingKept: Promise<void> = Promise.resolve();
+  /** How often a kept clone's work was tried again in vain, and when it is due again. */
+  readonly #tried = new Map<string, { times: number; due: number }>();
 
   constructor(deps: RunnerDeps) {
     this.deps = deps;
@@ -477,7 +491,6 @@ export class Runner {
     if (attempt.fix_pr) {
       live.fix = this.#withStore((s) => changeFor(s, attempt));
     }
-    live.saved = this.#withStore((store) => savedFor(store, attempt));
     live.leftBefore = this.#withStore((store) => leftOf(store, attempt));
     Object.assign(
       live,
@@ -487,6 +500,9 @@ export class Runner {
     let ended: Promise<void> | undefined;
     try {
       await this.#openLog(live);
+      if (this.#withStore((store) => store.keptClones()).some(isOf(attempt)))
+        await this.#saveKept(attempt);
+      live.saved = this.#withStore((store) => savedFor(store, attempt));
       await this.#resume(live);
       if (!live.stopped) {
         const work = this.#work(live, body);
@@ -666,9 +682,12 @@ export class Runner {
     await this.#close(live);
   }
 
+  readonly #closeLog = (live: Live) =>
+    new Promise((resolve) => (live.log ? live.log.end(resolve) : resolve(null)));
+
   /** Lets go of a run that has nothing more to record. */
   async #close(live: Live): Promise<void> {
-    await new Promise((resolve) => (live.log ? live.log.end(resolve) : resolve(null)));
+    await this.#closeLog(live);
     this.live.delete(id(live.attempt));
     live.over.resolve();
   }
@@ -829,11 +848,10 @@ export class Runner {
     const pr = await this.#pr(live, exit, outcome);
     const ended = withSecret(live, judge(live, exit, outcome, pr));
     const picked = await this.#picksMade(live, pr);
-    const kept = await this.#keepWork(live, ended.outcome, pr);
-    const verdict = this.#quietAgain(live, ended, kept);
+    const saved = await this.#keepWork(live, ended.outcome, pr);
+    const verdict = this.#quietAgain(live, ended, saved);
     await this.#keepConversation(live);
-    const left = (await work?.discard()) ?? null;
-    if (left) this.#write(live, `couldn't remove its clone: ${left}`);
+    if (!saved?.kept) await this.#discard(live);
     const cost = await this.#cost(live, outcome);
     const ended_at = this.now().toISOString();
     const end = { ...verdict, pr, usd: cost.usd, ended_at };
@@ -852,7 +870,12 @@ export class Runner {
     }
     const said = verdict.reason ? ` (${verdict.reason})` : "";
     this.#write(live, claimed ? `ended: ${verdict.outcome}${said}` : "ended elsewhere");
-    await new Promise((resolve) => (live.log ? live.log.end(resolve) : resolve(null)));
+    await this.#closeLog(live);
+  }
+
+  async #discard(live: Live): Promise<void> {
+    const left = (await live.work?.discard()) ?? null;
+    if (left) this.#write(live, `couldn't remove its clone: ${left}`);
   }
 
   /**
@@ -960,7 +983,8 @@ export class Runner {
   /**
    * Has its adapter save the work of a run that handed in no PR, before its clone goes. Noted at once, so an
    * engine that stops right after loses nothing: one that finds the clone gone has what is noted, and one
-   * that finds it there saves it again.
+   * that finds it there saves it again. Answers `kept` when that failed for something that isn't in the work: its
+   * clone must stay.
    */
   async #keepWork(live: Live, outcome: RunOutcome, pr: number | null): Promise<Saved | null> {
     const { attempt, work } = live;
@@ -968,16 +992,70 @@ export class Runner {
     const handedIn = outcome === "pr" || (pr !== null && !live.superseded);
     if (handedIn) return this.#dropSaved(attempt);
     if (!this.#saves(live)) return null;
-    const got = await Promise.resolve(work?.save?.()).then(
-      (one) => one ?? null,
-      (error): Saved => ({ saved: null, lost: message(error), further: false }),
-    );
+    const got = await saving(work?.save?.());
+    return this.#noteLast(live, got);
+  }
+
+  /** Notes what the last save of a run came to, beside what was saved of it before. */
+  async #noteLast(live: Live, got: Saved | null): Promise<Saved | null> {
+    const { attempt } = live;
     const before = this.#withStore((store) => store.savedBy(attempt));
-    if (got?.lost === CLONE_GONE) return before ?? null;
+    if (got?.lost === CLONE_GONE) {
+      const { lost } = got;
+      return before?.kept
+        ? this.#noteSaved(live, { ...before, lost, kept: false })
+        : (before ?? null);
+    }
     if (!got) return this.#dropSaved(attempt);
     // What was saved while it worked still stands when the last save came to nothing.
     const stands = !got.saved && !got.point && got.lost !== null && before?.saved;
-    return this.#noteSaved(live, stands ? { ...before, lost: got.lost } : got);
+    const { lost, kept } = got;
+    return this.#noteSaved(live, stands ? { ...before, lost, kept: kept === true } : got);
+  }
+
+  /**
+   * Tries again to save the work of runs that are over whose clone was kept, as that failed: of all of them, each
+   * after a while that grows with its tries, or at once of the one ticket `of`, whose next run is about to
+   * start. Then the clone goes.
+   */
+  #saveKept(of?: TicketKey): Promise<void> {
+    const now = this.#savingKept.then(async () => {
+      const kept = this.#withStore((store) => store.keptClones());
+      for (const run of kept) {
+        const due = of ? isOf(of)(run) : this.#isDue(run);
+        if (due && (await this.#claimKept(run))) await this.#saveAgain(run);
+      }
+    });
+    this.#savingKept = now.catch(() => {});
+    return now;
+  }
+
+  /** Makes a run whose clone is kept this engine's; false while another engine has it. */
+  async #claimKept(run: Attempt): Promise<boolean> {
+    const owner = await this.owner();
+    if (run.owner_pid === owner.pid && run.owner_started === owner.started) return true;
+    return !(await ownerRuns(run)) && this.#withStore((store) => store.takeKept(run, owner));
+  }
+
+  readonly #isDue = (run: Attempt) => (this.#tried.get(id(run))?.due ?? 0) <= Date.now();
+
+  async #saveAgain(run: Attempt): Promise<void> {
+    const live = this.#newLive(run, "");
+    live.work = this.#work(live, "", true);
+    await this.#openLog(live);
+    try {
+      const got = await saving(live.work.saveAgain?.());
+      await this.#noteLast(live, got);
+      if (!got?.kept) {
+        await this.#discard(live);
+        return;
+      }
+      const times = (this.#tried.get(id(run))?.times ?? 0) + 1;
+      const wait = Math.min(SAVE_AGAIN_MS * 2 ** times, MOST_WAIT_MS);
+      this.#tried.set(id(run), { times, due: Date.now() + wait });
+    } finally {
+      await this.#closeLog(live);
+    }
   }
 
   /** Whether a run's work is any use to a later one: half of a change of taste isn't, but to that change. */
@@ -1006,6 +1084,8 @@ export class Runner {
     const left = [filesLeft(saved.left ?? []), commitsLeft(saved.left ?? [])].filter(Boolean);
     if (saved.lost) left.push(saved.lost);
     if (left.length) this.#write(live, `couldn't save all its work: ${left.join("; ")}`);
+    if (saved.kept)
+      this.#write(live, `its clone is kept, and iStack tries again: ${attempt.worktree}`);
     return saved;
   }
 
@@ -1074,6 +1154,11 @@ export class Runner {
 
   async #dropSavesOf(repo: string, numbers: Set<number>): Promise<void> {
     const { isolation, env } = this.deps;
+    const kept = this.#withStore((store) => store.keptClones());
+    for (const run of kept.filter((one) => one.repo === repo && numbers.has(one.number))) {
+      if (await this.#claimKept(run)) await this.#work(this.#newLive(run, ""), "", true).discard();
+      else numbers.delete(run.number); // the engine that has it does all this
+    }
     for (const run of await savedRuns(isolation, repo, env)) {
       if (numbers.has(run.number)) await dropSavedRef(isolation, run, env);
     }
@@ -1292,14 +1377,20 @@ export class Runner {
     const still = (one: Attempt) =>
       open.some((now) => now.session === one.session && !this.live.has(id(one)));
     for (const attempt of (noted ?? open).filter(still)) {
-      if (!(await ownerRuns(attempt)) && (await this.#takeBack(attempt))) taken += 1;
+      if (!(await this.#isTheirs(attempt)) && (await this.#takeBack(attempt))) taken += 1;
     }
     await this.#endStrays();
     for (const attempt of this.#withStore(unsettled)) {
-      if (this.live.has(id(attempt)) || (await ownerRuns(attempt))) continue;
+      if (this.live.has(id(attempt)) || (await this.#isTheirs(attempt))) continue;
       await this.#settle(attempt, attempt);
     }
+    await this.#saveKept(); // last: it makes them this engine's
     return taken;
+  }
+
+  /** Whether the engine a run belongs to still works on it: another, or this one unless it took it over. */
+  async #isTheirs(attempt: Attempt): Promise<boolean> {
+    return !this.#taken.has(attempt.session) && (await ownerRuns(attempt));
   }
 
   /** Stops the runs that GitHub listed, or showed again, only after their ticket's run had ended. */
@@ -1311,9 +1402,12 @@ export class Runner {
     }
   }
 
-  /** Takes over one run of an engine that is gone; false when another engine did. */
+  /**
+   * Takes over one run of an engine that is gone; false when another engine did. Claimed before anything of it
+   * is touched: two engines at once would delete what the other is saving.
+   */
   async #takeBack(attempt: Attempt): Promise<boolean> {
-    if (this.#isInCloud(attempt) && !(await this.#takeOver(attempt))) return false;
+    if (!(await this.#takeOver(attempt))) return false;
     const earlier = await this.#earlier(attempt);
     const live: Live = {
       ...this.#newLive(attempt, ""),
@@ -1333,11 +1427,13 @@ export class Runner {
     return true;
   }
 
-  /** Makes a run left in the cloud this engine's, if no other was first. */
+  /** Makes a run this engine's, if no other was first. */
   async #takeOver(attempt: Attempt): Promise<boolean> {
     if (this.#stopping) return false;
     const owner = await this.owner();
-    return this.#withStore((store) => store.takeOver(attempt, owner));
+    const took = this.#withStore((store) => store.takeOver(attempt, owner));
+    if (took) this.#taken.add(attempt.session);
+    return took;
   }
 
   /**

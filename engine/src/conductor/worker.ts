@@ -226,6 +226,8 @@ export interface SavePoint {
   base: string;
   /** The default branch's commit it merges in, for a run that settles a clash. */
   merged?: string;
+  /** A hash of the ticket's text as the work began, however many runs have gone on with it since. */
+  ticket?: string;
 }
 
 /** What became of the work of a run that handed in no PR: the commit it is saved as, and why any of it isn't. */
@@ -240,6 +242,8 @@ export interface Saved {
   point?: SavePoint;
   /** The run itself went on from an earlier save, so the next one goes on from this, further or not. */
   wentOn?: boolean;
+  /** Not all of it could be saved, for a reason that isn't in it: its clone is kept, to try again (saveAgain). */
+  kept?: boolean;
 }
 
 /** What a run said besides its PR, in its own words; null for what it didn't say. */
@@ -342,10 +346,16 @@ export interface WorkerRun {
   said?(): Promise<Said>;
   /**
    * Saves what it committed and what it left uncommitted, before `discard`, for a run that handed in
-   * no PR: null when there is nothing. Only work that passes the checks a push does is saved. Absent
-   * when the adapter can't.
+   * no PR: null when there is nothing. Only work that passes the checks a push does is saved. Throws, or
+   * answers `kept`, when it failed for something else: the clone is then not to be discarded. Absent when the
+   * adapter can't.
    */
   save?(): Promise<Saved | null>;
+  /**
+   * Tries again what `save` couldn't, from a run's clone that was kept for that, by whichever engine: as it, it
+   * throws when that still isn't for something in the work. Absent when the adapter can't.
+   */
+  saveAgain?(): Promise<Saved | null>;
   /**
    * Saves what it has committed so far while it goes on, or answers null when that is nothing new. What is
    * uncommitted isn't read: the agent may be writing it. Absent when the adapter can't.

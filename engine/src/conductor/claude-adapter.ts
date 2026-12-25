@@ -456,6 +456,8 @@ interface StartNote {
   pstack?: string;
   /** Its clone as claude was started in it, for an engine that takes the run over to save its work from. */
   clone?: Clone;
+  /** That all of the work a kept clone holds is committed, but for what this says (saveWork). */
+  whole?: { left: string | null };
 }
 
 const readNote = (log: string): Promise<StartNote> =>
@@ -466,6 +468,13 @@ const readNote = (log: string): Promise<StartNote> =>
 
 /** The commit a run's clone started at; undefined when it never got one. */
 export const startedAt = async (log: string) => (await readNote(log)).base;
+
+/** What a last save came to; one that threw keeps the clone, for another go (Saved). */
+export const saving = (work: Promise<Saved | null> | undefined): Promise<Saved | null> =>
+  Promise.resolve(work).then(
+    (one) => one ?? null,
+    (error): Saved => ({ saved: null, lost: message(error), further: false, kept: true }),
+  );
 
 /** One run of headless Claude Code in its private clone. */
 export class ClaudeRun implements WorkerRun {
@@ -615,7 +624,8 @@ export class ClaudeRun implements WorkerRun {
   /** Makes its private clone, where the work it goes on from began, if there is any. */
   protected async ownClone(tools: NodeJS.ProcessEnv, from?: SavePoint): Promise<Clone> {
     const { deps, attempt } = this.context;
-    this.clone = await isolatedClone(deps.isolation, attempt, tools, from);
+    const made = await isolatedClone(deps.isolation, attempt, tools, from);
+    this.clone = { ...made, ticket: this.#ticketHash() };
     return this.clone;
   }
 
@@ -669,6 +679,8 @@ export class ClaudeRun implements WorkerRun {
     if (saved && from) {
       try {
         await putBack(clone, from, toolEnv(deps.env), begin);
+        this.#savedTip = from.tip; // so what stands is replaced by more alone
+        clone.ticket = (await this.#madeFor(saved)) ?? clone.ticket;
         log(`goes on from the work of attempt ${saved.attempt}, put back as it was`);
         return { ...saved, back: true, moved: await this.#isBehind(clone) };
       } catch (error) {
@@ -944,7 +956,7 @@ export class ClaudeRun implements WorkerRun {
       );
       return undefined;
     }
-    const then = saved.log ? (await readNote(saved.log)).ticket : undefined;
+    const then = await this.#madeFor(saved);
     const rewritten = then !== undefined && then !== this.#ticketHash();
     return bringSaved(clone, from, toolEnv(deps.env)).then(
       (moved) => ({ ...saved, moved, ...(rewritten && { rewritten }) }),
@@ -953,6 +965,11 @@ export class ClaudeRun implements WorkerRun {
         return undefined;
       },
     );
+  }
+
+  /** The ticket's text that work was begun for, as a hash; undefined when nobody noted it. */
+  async #madeFor({ point, log }: SavedWork): Promise<string | undefined> {
+    return point?.ticket ?? (log ? (await readNote(log)).ticket : undefined);
   }
 
   /**
@@ -1076,13 +1093,14 @@ export class ClaudeRun implements WorkerRun {
    * The clone claude was started in, by an engine that is gone. A disk's own number can change when the machine
    * starts again, so it is the one the clones' folder has now.
    */
-  async #takeClone(clone: Clone): Promise<void> {
+  async #takeClone(clone: Clone): Promise<Clone> {
     const { attempt, deps } = this.context;
     const disk = await lstat(deps.isolation.workDir).catch(() => null);
     const identity = { ino: clone.identity.ino, dev: disk?.dev ?? clone.identity.dev };
     const [mirror, dir] = [mirrorOf(deps.isolation, attempt.repo), attempt.worktree];
     this.clone = { ...clone, identity, mirror, dir, gitDir: join(dir, ".git") };
     this.#worked = true;
+    return this.clone;
   }
 
   /**
@@ -1215,6 +1233,20 @@ export class ClaudeRun implements WorkerRun {
     return serial(clone.mirror, () => saveWork(clone, attempt, toolEnv(deps.env), deps.fetchMs));
   }
 
+  /** What save does, of a run that is over, from the clone that was kept for it. */
+  async saveAgain(): Promise<Saved | null> {
+    const { attempt, deps } = this.context;
+    const { clone, whole } = await readNote(attempt.log);
+    if (!clone || !(await isFolder(attempt.worktree)))
+      return { saved: null, lost: CLONE_GONE, further: false };
+    const its = await this.#takeClone(clone);
+    return serial(its.mirror, () => saveWork(its, attempt, toolEnv(deps.env), deps.fetchMs, whole));
+  }
+
+  /** Notes how a clone is to be saved from later (saveAgain), when that isn't as claude was started in it. */
+  protected noteWhole = (clone: Clone, left: string | null) =>
+    this.#noteStart({ clone, whole: { left } });
+
   /** Its commits so far (saveCommits), while claude works on. */
   async saveNow(): Promise<Saved | null> {
     const clone = this.clone;
@@ -1304,7 +1336,7 @@ export class ClaudeRun implements WorkerRun {
       log(`snapshot: ${made}`);
       const words = await this.#words();
       if (words === null) return null;
-      const skill = await this.#toPush(clone, made, { body: words.own, before });
+      const skill = await this.#toPush(clone, made, { body: words.body, before });
       const { tip } = skill;
       await ready(clone);
       const same = tip === clone.base;
@@ -1318,11 +1350,8 @@ export class ClaudeRun implements WorkerRun {
     });
   }
 
-  /**
-   * The PR's title and body it wrote in its outbox, read untrusted, as they may be public, and the body as it
-   * is its `own`; null when it asked for nothing.
-   */
-  async #words(): Promise<{ title: string; body: string; own: string } | null> {
+  /** The PR's title and body it wrote in its outbox, read untrusted; null when it asked for nothing. */
+  async #words(): Promise<{ title: string; body: string } | null> {
     const { attempt } = this.context;
     const files = prFiles(attempt.log);
     const body = await readHanded(attempt.log, files.body, PR_LIMITS.body);
@@ -1331,7 +1360,7 @@ export class ClaudeRun implements WorkerRun {
     const secret = findSecret(`${title}\n${body}`);
     if (secret) throw new Error(`its PR's title or body holds what looks like a secret: ${secret}`);
     const dir = this.clone?.dir ?? "";
-    return { title: publicText(title, dir), body: publicText(body, dir), own: body };
+    return { title: publicText(title, dir), body: publicText(body, dir) };
   }
 
   /** The file holding the PR body to send (withNote, prBody), beside the log, out of the worker's reach. */
@@ -1349,7 +1378,7 @@ export class ClaudeRun implements WorkerRun {
    * one found in its clone, and left as it was, is none.
    */
   async #onlyDisputes(): Promise<boolean> {
-    const left = await this.save();
+    const left = await saving(this.save());
     if (left && (left.further || left.lost !== null || left.left?.length)) return false;
     if (left?.saved && left.point?.tip !== this.context.saved?.point?.tip) return false;
     return this.context.onlyDisputes?.() === true;

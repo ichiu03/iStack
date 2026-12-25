@@ -692,12 +692,11 @@ class CloudRun extends ClaudeRun {
     const branch = `refs/heads/${attempt.branch}`;
     const save = async (commit: string, left: string | null) => {
       await git(["-C", clone.dir, ...SAFE, "update-ref", branch, commit], hardened(env));
+      await this.noteWhole(clone, left); // for another go, should this one fail
       return serial(clone.mirror, () => saveWork(clone, attempt, env, deps.fetchMs, { left }));
     };
     const left = got.restProblem || null;
-    const all = await save(got.rest || got.tip, left).catch(
-      (error): Saved => ({ saved: null, lost: message(error), further: false }),
-    );
+    const all = await save(got.rest || got.tip, left);
     if (!all?.lost || all.saved || (got.rest || got.tip) === got.tip) return all;
     return save(got.tip, all.lost);
   }

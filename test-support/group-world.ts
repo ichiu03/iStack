@@ -10,6 +10,8 @@ const modified = (filename: string) => ({ filename, status: "modified" });
 const LOW = ["a.ts", "b.ts", "c.ts", "d.ts"].map(modified);
 /** With a file it rates high, though the ticket says low. */
 export const RISKY = [modified("engine/src/registry.ts"), modified("a.test.ts"), ...LOW];
+/** With one it rates medium. */
+export const MEDIUM = [modified("AGENTS.md"), ...LOW];
 /** With none it does. */
 export const PLAIN = [{ filename: "page-1.md", status: "added" }, ...LOW];
 

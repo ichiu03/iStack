@@ -104,8 +104,8 @@ exit $code
     { mode: 0o755 },
   );
 
-  const port = await freePort();
-  const env = engineEnv(w, port);
+  const first = await freePort();
+  const env = engineEnv(w, first);
   const store = env.ISTACK_DB as string;
   const read = <T>(work: (store: TicketStore) => T) => inStore(store, work);
   const engines: ChildProcess[] = [];
@@ -133,8 +133,10 @@ exit $code
 
   return {
     ...{ w, file, repo, read, attempts, mirror, sayYes },
-    async engine(): Promise<ChildProcess> {
-      const engine = spawn(process.execPath, [MAIN], { env, stdio: "ignore" });
+    /** Starts an engine, on a port of its own if another is to run beside it. */
+    async engine(port = first): Promise<ChildProcess> {
+      const own = { ...env, ISTACK_ENGINE_PORT: String(port) };
+      const engine = spawn(process.execPath, [MAIN], { env: own, stdio: "ignore" });
       engines.push(engine);
       const until = Date.now() + 15_000;
       while ((await engineHealth(port))?.pid !== engine.pid) {

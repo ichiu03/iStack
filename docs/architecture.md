@@ -64,6 +64,7 @@ process calls the engine.
   ticket waits for: read and judged), `wait-rows.ts` (the `awaited` table), `watch.ts` (the watches'
   loop), `board.ts` (the one-page window's data), `merges.ts` (`Merges`: the watch that merges by
   itself, and `readiness`, whether a PR may be), `merge-rows.ts` (its `merges` and `merge_facts` tables),
+  `merged-words.ts` (what the ticket and the report say of one it merged),
   `risk.ts` (a finished change's risk by its files, and whether it can be undone), `one-way-rows.ts`
   (its `one_ways` table), `named-tests.ts` (the existing tests a ticket says change, which the
   user's yes covers: read, and told to the worker), `wanted-proof.ts` (the proof the user wants to see, told to the worker),
@@ -73,7 +74,7 @@ process calls the engine.
   `clashes.ts` (open PRs that changed the same file, whose clash is settled first), `clash-run.ts` (what a PR
   clashes on or settled, and the merge its agent ends), `settled.ts` (whether it is settled, and what was done by hand),
   `clash-turns.ts` (whose clash is settled next), `latest.ts` (whether a PR's verdict still stands on the
-  newest code), `turns.ts` (what is done about one that doesn't, and whose turn it is), `retest-rows.ts` (its `retests` and `seen_tips` tables),
+  newest code), `turns.ts` (what is done about one that doesn't, and whose turn it is), `retest-rows.ts` (its `retests`, `seen_tips` and `risk_checks` tables),
   `gh-problem.ts` (a gh failure in plain words), `catch-up.ts` (the catch-up report),
   `page.ts` and `live-reads.ts` (the main page's lists, and what GitHub last showed of each PR),
   `catch-up-picks.ts` (what it recommends, and what comes first), `last-words.ts` (an agent's final
@@ -1320,26 +1321,42 @@ even a line nothing reads now, like the `effort=` an older version saved.
     writing them. `Runner.saveNow` saves the commits at once, and answers when they are on the disk and noted.
   - In this order: the ref, written through to the disk (`core.fsync`), then its row, then the clone goes. So an
     engine killed anywhere between leaves either the clone, saved again by the next one, or a row whose ref is there.
+  - When a save fails: what is refused is given up, as no second look would change it (`Refused`). Anything else, a
+    full disk or a git that was cut off, never costs the work: the clone stays (`Saved.kept`), its commits are saved
+    if they can be, and the ticket and the log say so and where it is. It is tried again at the engine's next look
+    (`#saveKept`), then after a wait that doubles up to an hour, and at once as the ticket's next run starts; by any
+    engine, when the one that kept it is gone. It goes when it is saved, or the ticket's work has merged. A lock that
+    a power loss left on the save's own ref is cleared first. Commits that git's own check refuses, and a run whose
+    branch is gone, keep their clone in the same way: git fails on them, and nobody else has them.
+  - Two engines: one claims a run it takes over (`takeOver`), or a kept clone (`takeKept`), before it touches
+    anything of it, so neither deletes what the other is saving.
   - What isn't saved (`left-out.ts`): a file with what looks like a secret or that is named as one (`.npmrc`), one
     in `.github/`, a link, a file that is also another file (it could be one the worker may not read), a pipe or
     device, one whose name git's own folder could have on some disk, and the biggest when all of it is over 20 MB.
     Each is named with why, never with what it holds, on the ticket, in the log and to the next run; the rest is saved.
     A run's last commits that a push would be refused for are kept as uncommitted changes, without what is
     refused of them. Ignored files, `node_modules` and repositories inside the clone aren't saved either, nor
-    any file mode but whether it can be run, nor what was staged. With a submodule in the branch the commits alone are.
+    any file mode but whether it can be run, nor what was staged. With a submodule in the branch the commits alone are. A name that looks like a secret is
+    never written down either, a folder's included. An uncommitted `.gitattributes` or `.gitmodules` that git's own
+    check refuses is left out by itself. A file or folder renamed in upper and lower case alone is saved under its
+    new name, though git sees no change on a Mac's disk (`onlyCase`).
   - It is `further` when its files are neither those the run started from nor those any run of the ticket
     saved before. Only then does it keep a run from being a failed try, so one that stands still counts.
   - Back (`put-back.ts`): the work the next run goes on from is the last since the ticket's last PR
     (`goesOnFrom`). Its clone starts at the commit that work began from, not at the newest of the default
     branch, has its commits as commits and the rest uncommitted, and nothing staged. The brief says so, that the
-    ticket's text has changed since if it has, and that iStack brings the default branch in, as with any PR that is
+    ticket's text has changed since the work began if it has (a hash of it goes along with the save, from run to run), and that iStack brings the default branch in, as with any PR that is
     behind. Refused (`cantGoOn`): a ref that isn't that run's or doesn't hold what the row says, and work that adds
     a link or a submodule. A PR's branch must still be where that run found it or pushed it. Git writes the
     files, from its objects alone: it goes through no link and never into `.git`, and runs no filter.
   - When it can't be put back, the next run starts at its branch as it is and gets the work as the tag `saved-work` alone
     (`bringSaved`), with how to look at it; when that branch has moved on since, the brief says to make only the changes
     `git diff HEAD...saved-work` shows, for the tag's whole files would undo what was merged. So does one in the cloud, always. The
-    user can fetch the ref too: the run's log has the command.
+    user can fetch the ref too: the run's log has the command. It goes on with the ticket's conversation all the same: its
+    brief says that the clone it remembers is gone, with all it didn't hand in, and where that work is.
+  - Known gaps. A run that goes on from uncommitted files, commits something new and then loses its whole clone
+    leaves its commits alone: those files stay in the save of the run before, by its ref, but aren't put back. A save
+    that is dropped frees no disk, as nothing prunes the mirror.
   - It goes once its run hands in a PR after all, and once the ticket's PR has merged and nothing can undo that
     (`dropSaves`). A ticket closed without a merge keeps it: it may be all there is of the work.
 - pstack (`playbooks.ts`): each run gets its own copy of `vendor/pstack/` in `.playbooks/` beside its
@@ -1357,7 +1374,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
   - No hook runs (`disableAllHooks`): one in a plugin would run outside the sandbox. pstack has none, which
     `playbooks.test.ts` checks.
   - `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0` (`runEnv`): by default Claude Code stops helpers 10 minutes
-    after the lead goes quiet, and pstack's lead waits while they work. The run's time limit still ends them.
+    after the lead goes quiet, and pstack's lead waits while they work. One that hangs beside a quiet lead is noticed as the run gone quiet is.
   - A change the agent finds trivial skips pstack. Its checks are the same, and the PR says so.
   - Read-only: `--add-dir` opens the folder to Claude Code's file tools, and to its shell for writing
     too, whatever the files' modes. So the folder is in the sandbox's `denyWrite` (without it a
@@ -1407,7 +1424,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
   flags, in order: `--output-format stream-json --verbose --restricted --tools
   Read,Edit,Write,Glob,Grep,Bash,WebSearch,WebFetch,Agent --permission-mode dontAsk
   --permission-prompts none --strict-mcp-config --settings <workerSettings> --add-dir <outbox> <playbooks>
-  --plugin-dir <playbooks> --model --effort --session-id --max-budget-usd <usd × hard_multiplier> --allowedTools …
+  --plugin-dir <playbooks> --model --effort --session-id --allowedTools …
   --disallowedTools …`. `dontAsk` denies anything not on the allowed list: edits inside the
   clone and outbox, web search and fetch, `pnpm install` and the clone's `package.json`
   scripts except the ones that start or package the app (`start`, `engine`, `ledger`,
@@ -2513,7 +2530,10 @@ pstack's text steers every agent, so a run works by the newest version, but neve
   draft, from the branch the ticket's run opened it on, into the default branch, its head is the one
   the review shipped and the done check read, the guard passed (not merely for want of
   `tests-approved`), the done check passed, and GitHub says `MERGEABLE` with `CLEAN` or `HAS_HOOKS`.
-  `UNSTABLE` (a check that isn't required fails or still runs) waits too. A criterion
+  `UNSTABLE` (a check that isn't required fails or still runs) waits too. So does a run of CI that succeeded
+  without its job `check` (`ciGate`, `done-check.ts`): GitHub takes a skipped one for passed. The run needs at
+  least one job of that name, each of them `success`, and no more jobs than iStack reads (100). Any other job may
+  be skipped. A criterion
   without proof fails the done check, so it holds the merge. The done check's flags, such as rows
   matched by order, don't; the report shows them.
 - A review counts only for the branch it judged the PR against (`reviews.base`, migration 8): moved to
@@ -2533,9 +2553,25 @@ pstack's text steers every agent, so a run works by the newest version, but neve
   nothing. Okayed or not, the label stays the user's to add: iStack never does. The done check's notes
   say the same, so the ticket in the window does while merging by itself is off. A PR of 3000 files or more, GitHub's limit
   for that list, waits.
-- A change that is high risk, or whose ticket has no `risk:` label it knows, waits for the user
-  (`docs/vision.md`), and so does one whose issue was closed or lost `status:triage`, by the store or
-  by GitHub now.
+- By risk (`risky`, `pr-waits.ts`): a low or medium change merges on the fresh agent's PASS and on PASS+NOTES,
+  as both are a review that shipped it. Above low that review must have proven what makes the change safe (next point). A high one waits for the user whatever the review said, a
+  whole group's pass included (`docs/vision.md`), and so does one whose ticket has no `risk:` label it knows. Their yes
+  is merging it on GitHub: the window has no button for it, and `tests-approved` isn't it. The review watch
+  then moves the ticket, and the report has it as theirs. Of several `risk:` labels the highest counts
+  in any spelling, `Risk: High` too (`ticketLabels`, `gh.ts`), and a word it doesn't know counts above medium.
+- A review takes a ticket labelled low as medium when its files are, by what GitHub lists as it starts
+  (`groupFor`, `asRated`), so it is asked what makes the change safe and nothing has to be checked twice. That
+  alone brings no group: only high risk, a dispute or a failed check does. The label itself stays.
+- A change whose risk rose after its check, by its label or its files: a review is asked what makes the change safe
+  only for the risk it knew. So one that is above low now, and whose pass has no proven safety fact, doesn't
+  merge. It is checked again as what it is now (`riskStep` and `asRated`, `turns.ts`), and its ticket says so
+  meanwhile. That is done once per head and risk (`risk_checks`), and only once nothing else holds the
+  merge: the newest code comes first, and nothing is checked again while the switch or a check is off. When the
+  new check can't prove the safety either, the change goes to the user, as any such review does. Review again,
+  by the user, starts afresh. While iStack merges nothing by itself, the report doesn't recommend merging such a
+  change, and says under "Look closely" what its check hasn't shown (`Readiness.unsafe`). With reviews off or
+  paused its ticket says that, not that it is checked again.
+- A change whose issue was closed or lost `status:triage`, by the store or by GitHub now, waits too.
 - Its risk (`changeRisk`, `conductor/risk.ts`) is the higher of the ticket's label and what
   `.istack/risk.yaml`'s `paths:` make of the files GitHub lists for the PR, a rename by both its names.
   The files only raise it, and `why` names the one that did. It is high when the rules can't be read
@@ -2564,6 +2600,12 @@ pstack's text steers every agent, so a run works by the newest version, but neve
   was closed (`earlierThan`, `isOver`). Any other is nobody's work, so a PR that shares a file with it waits
   for the user to close or merge that one (`leftBefore`, `Clash.left`). With none in its way, it is checked
   against the newest code, as below.
+- Once merged, the ticket's page and the report say that iStack did it, how risky the change was, and why that
+  was enough (`why_merged`, by `whyMerged` in `merged-words.ts`). The risk is the one it merged at, by its files
+  too, kept with what the merge went by (`MergeProof.risk`), never the label as it is now. A merge from
+  before that was kept has only its label's risk in the report, and no such words. One the user merged has none.
+  Nor has one that hasn't settled: only a `merged` row says that iStack's own request did it, for the commit that
+  was checked. The words go once the merge broke main or was undone.
 - The ticket in the window says why it wasn't merged (`BoardRun.merge_wait`, from the `merges` row for
   the reviewed head) while merging by itself is on; the report says what was raised with it off too.
   A clash is nothing for the user to do only while it is on and not held; else the report asks for the
@@ -2602,7 +2644,8 @@ pstack's text steers every agent, so a run works by the newest version, but neve
     as soon as that has a commit the PR lacks: until then GitHub has nothing to update it with, and it waits,
     holding up no other. A review from before `seen_tips` was kept isn't known of, nor what CI alone passed with.
   - Not looked for: a push or merge by hand, or by an engine on another Mac, between the last look and the
-    merge.
+    merge. Nor a `risk:` label raised in the seconds between reading the issue and asking for the merge: the
+    claim reads nothing from GitHub, and the last answer from there is about the PR, not its issue.
 - **One at a time** (`conductor/turns.ts`): of the PRs that only have to be checked again, or wait for their
   turn (`MergeRow.ready`), the one opened first is updated, checked and merged, whether or not they share files;
   the others wait and say "after #n". So each of five ready at once is checked again about once.

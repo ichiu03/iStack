@@ -28,7 +28,7 @@ import {
 /** The whole group. */
 export const GROUP: readonly AngleId[] = ["ticket", "break", "around"];
 /** How often each is asked before its answer counts as missing. */
-export const ASKS = 2;
+const ASKS = 2;
 
 const NAMES: Record<AngleId, string> = {
   ticket: "What the ticket asks",

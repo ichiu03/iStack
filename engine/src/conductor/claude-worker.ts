@@ -436,7 +436,7 @@ const wholePaths = (path = "") => path.split(delimiter).filter(isAbsolute);
  * config says, to run no hooks and no fsmonitor. Claude Code sets its sandboxed commands' TMPDIR
  * to its own session temp folder whatever this says (probe 9). Claude Code waits for helpers still at
  * work in the background, however long the lead has been quiet: by default it stops them after 10
- * minutes. The run's own time limit still ends them all.
+ * minutes. A run nothing is heard of, helpers included, is stopped as gone quiet all the same.
  */
 export function runEnv(
   env: NodeJS.ProcessEnv,

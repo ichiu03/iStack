@@ -67,9 +67,9 @@ const ALWAYS = [
  * Protected: tests (`*.test.ts`, `e2e/`, `test/` folders, `test-*.sh`, `test-support/`) and what
  * judges them: test, lint and type config, `package.json`, the review rules, the fast-test hook,
  * the CI scripts in `ci/` (this guard, the new-tests check and the proof comment), and everything
- * in ALWAYS. Also what sets the limits on agents and judges their work: `AGENTS.md`, the registry
- * with its budgets, the prices they are counted in, the risk rules, the code that reads those, runs
- * a worker within them (here or in the cloud), scans for secrets, asks for and keeps the evidence of
+ * in ALWAYS. Also what sets the limits on agents and judges their work: `AGENTS.md`, the registry,
+ * the prices the daily limit is counted in, the risk rules, the code that reads those, counts what is
+ * spent, pauses work at the limit, runs a worker (here or in the cloud), scans for secrets, asks for and keeps the evidence of
  * its work, decides on a review, a verdict, a merge or its undo and shows the user what a change does
  * to the checks, the reviewer, the sandbox a pull request is tried in on the user's Mac, and what
  * proves a change in the real app: iStack's skill, and the tool every other repo gets.
@@ -86,7 +86,7 @@ const PROTECTED = [
   /^\.istack\/(agents|prices|risk)\.yaml$/,
   /^AGENTS\.md$/,
   /^engine\/src\/registry\.ts$/,
-  /^engine\/src\/conductor\/(browser|clashes|claude-worker|cloud-[^/]*|check-lines|dispatch|dispute|evidence[^/]*|group|isolation|latest|left-out|main-checks|merge-rows|merges|named-tests|okayed-tests|planted[^/]*|pr-waits|proof-(?:brief|desk)|prove-tool|put-back|retest-rows|review-judge|review-rows|reviews|risk|secrets|settled|skill-edit|switched-off(?:-rows)?|turns|undo|undo-git|undo-words|verdict|wanted-proof)\.ts$/,
+  /^engine\/src\/conductor\/(browser|clashes|claude-worker|cloud-[^/]*|check-limit|check-lines|day-spend|dispatch|dispute|evidence[^/]*|group|isolation|latest|left-out|live-spend|main-checks|merge-rows|merges|named-tests|okayed-tests|pause|planted[^/]*|pr-waits|proof-(?:brief|desk)|prove-tool|put-back|retest-rows|review-judge|review-rows|reviews|risk|secrets|settled|skill-edit|switched-off(?:-rows)?|turns|undo|undo-git|undo-words|verdict|wanted-proof)\.ts$/,
   /^engine\/src\/review\//,
   /^engine\/src\/pstack\//,
   /^engine\/src\/try\/lock\.ts$/,

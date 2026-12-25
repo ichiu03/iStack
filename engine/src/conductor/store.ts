@@ -156,8 +156,8 @@ export const MIGRATIONS = [
 ];
 
 /**
- * The outcomes that count as a failed attempt: a finished try that failed, and one out of time or money
- * with nothing new to show (FAILED). Not a crash of the agent (CRASHED), `orphaned` (the engine stopped,
+ * The outcomes that count as a failed attempt: a finished try that failed, one in the cloud that used
+ * all it may and one gone quiet twice, with nothing new to show (FAILED). Not a crash of the agent (CRASHED), `orphaned` (the engine stopped,
  * not the run), `unstarted` (claude never ran), `stopped` (the user did), `outside` (the network, GitHub
  * or Claude's API did) nor `ticket_problem` (the ticket is at fault).
  */
@@ -310,7 +310,7 @@ export interface TicketStore
   setRoute(repo: string, number: number, route: Route): void;
   /** The ticket with its route; undefined for an unknown ticket. */
   routedTicket(repo: string, number: number): RoutedTicket | undefined;
-  /** Changes the user may make to a stored route; its budget, labels and time stay. */
+  /** Changes the user may make to a stored route; its labels and time stay. */
   updateRoute(repo: string, number: number, change: RouteChange): void;
   /** Whether the ticket's type, risk, size or complexity changed since its route was decided. */
   routeIsStale(repo: string, number: number): boolean;

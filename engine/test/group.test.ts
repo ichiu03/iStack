@@ -7,10 +7,12 @@ import {
   crashes,
   type GroupWorld,
   groupWorld,
+  MEDIUM,
   PLAIN,
   RISKY,
   signedOut,
 } from "../../test-support/group-world.ts";
+import { safely } from "../../test-support/proven-change.ts";
 import { answer, hanging, PR_BODY } from "../../test-support/review-world.ts";
 import type { ReviewInput } from "../src/review/port.ts";
 
@@ -50,6 +52,26 @@ describe("who gets the group", FLOW, () => {
     await g.review();
     expect(g.seen).toHaveLength(4);
     expect((await g.shown())?.checkers?.lines).toHaveLength(3);
+  });
+
+  it("gives one whose files are medium risk one, told that it is, and calls it high nowhere", async () => {
+    await judged([safely()], MEDIUM);
+    expect(g.seen.map(({ ticket }) => ticket?.risk)).toEqual(["medium"]);
+    expect(verdict()).toBe("ship");
+    expect(raised()).toBeNull();
+    expect((await g.shown())?.checkers).toBeUndefined();
+    await g.close();
+
+    // Nor when it gets the group for another reason.
+    g = await groupWorld([fail, safely(), safely(), safely()], MEDIUM);
+    await g.fixed();
+    g.disputed("Problem 1. The page never said that.");
+    await g.review();
+    expect(g.seen).toHaveLength(4);
+    const { checkers } = (await g.shown()) ?? {};
+    expect(checkers?.title).toContain(
+      "because its builder says that a problem a check found isn't one",
+    );
   });
 
   it("counts a risk noted before, whatever the files are now", async () => {

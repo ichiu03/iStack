@@ -360,7 +360,7 @@ export interface AgentChoice {
 
 /**
  * A ticket waiting for approval as the queue shows it. `version` stands for its route's agent,
- * model, effort and budget, and its issue's body: approving sends it back, so the user approves
+ * model and effort, and its issue's body: approving sends it back, so the user approves
  * only what they saw. `excerpt` is the start of the issue body, whitespace collapsed.
  */
 export interface WaitingTicket extends RoutedTicket {
@@ -1029,7 +1029,7 @@ export interface CloudRunView {
   state: CloudState;
   /**
    * What its conversation says it cost, once it is finished: only an estimate, since its agent could
-   * have written it. The daily limit counts the run's whole budget instead (`attempt.usd`).
+   * have written it. The daily limit counts all the run may cost instead (`attempt.usd`).
    */
   about_usd: number | null;
   /** The user stopped it, and GitHub hasn't ended it yet; else left out. */
@@ -1116,6 +1116,11 @@ export interface BoardTicket extends RoutedTicket {
   rough?: RoughOnTicket[];
   /** The PR its runs opened, if any. */
   pr: number | null;
+  /**
+   * That iStack merged that PR by itself, how risky it was and why that was enough, in plain words; left
+   * out for one the user merged, and for a merge from before its risk was kept.
+   */
+  why_merged?: string;
   /**
    * Who is building it now, else who built what its PR holds; left out when nobody did, or the run
    * is from before agents had names.
@@ -1235,13 +1240,17 @@ export interface MergeProof {
   review: { verdict: "ship"; summary: string; findings: { severity: string; title: string }[] };
   /** What the done check would have flagged to the user, such as a criterion without proof. */
   notes: string[];
+  /** How risky it was, by its files and its ticket's label; left out by a merge from before this was kept. */
+  risk?: string | null;
 }
 
 /** A PR the engine merged by itself. */
 export interface CatchUpMerged extends CatchUpTicket, MergeProof {
   at: string;
-  /** The ticket's `risk:` label. */
+  /** How risky the change really was; its ticket's `risk:` label for a merge that didn't keep that. */
   risk: string | null;
+  /** As `BoardTicket.why_merged`. */
+  why_merged?: string;
 }
 
 /** A ticket shipped some other way: the user merged its PR. */
@@ -1696,7 +1705,7 @@ export interface RoughView {
  * - GET autoMerge: AutoMergeSetting. PUT autoMerge {auto_merge: "on" | "off"}: AutoMergeSetting. Once
  *   turning it off has answered, no merge starts; one already with GitHub still ends
  * - GET dailyLimit: DailyLimitSetting. PUT dailyLimit {daily_limit: "on" | "off"}: DailyLimitSetting.
- *   Off, what today has cost holds nothing up; each ticket's own budget still does. What waits at the
+ *   Off, what today has cost holds nothing up. What waits at the
  *   limit starts by itself once it is off
  * - GET planted: PlantedSetting. PUT planted {planted: "on" | "off"}: PlantedSetting. Off, one that is
  *   running is stopped at the engine's next look. POST plantedSeen {id}: PlantedSetting. The user has seen
@@ -1757,9 +1766,9 @@ export interface RoughView {
  *     again, its failures forgotten. `undo: true` undoes a Send back instead: straight back to
  *     `awaiting_approval`, its route and failures as they were; 409 when the user didn't send it back
  *   - POST conductorDispatch {repo, number}: starts a worker on an `approved` ticket, answering
- *     its Attempt once the run has started. 409 when the agent is at its concurrency, what the run
- *     may cost doesn't fit in the daily limit, or the ticket no longer fits its route (issue not open,
- *     agent off, labels changed, no budget), which also sends it back to `awaiting_approval`
+ *     its Attempt once the run has started. 409 when the agent is at its concurrency, the daily limit
+ *     is reached, or the ticket no longer fits its route (issue not open,
+ *     agent off, labels changed), which also sends it back to `awaiting_approval`
  *     with the reason, or to `in_review` when the PR it was to fix merged or got new commits; also
  *     when it waits for tickets that haven't merged, and then it starts by itself once they have,
  *     or goes to `needs_user` when it never could (a circle, or one closed unmerged or missing);
