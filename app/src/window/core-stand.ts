@@ -89,7 +89,7 @@ const TIMES = ["Didn't finish", "Failed once", "Failed twice"];
 function triedMark({ outcome, failures, saved }: LastTry): string {
   if (outcome === "stopped") return "You stopped it";
   // None of these counts as a failed run (RUN_OUTCOMES).
-  if (["orphaned", "unstarted", "outside"].includes(outcome)) return "Didn't finish";
+  if (["orphaned", "unstarted", "outside", "not_trivial"].includes(outcome)) return "Didn't finish";
   if (outcome === "killed" && saved) return "Didn't finish";
   return TIMES[failures] ?? `Failed ${failures} times`;
 }

@@ -14,16 +14,19 @@ export { askedParts }; // parts of the page as well
 export const PART = {
   ...{ built: "What was done", see: SEE, done: "Definition of done", wanted: WANTED },
   ...{ checkers: CHECKERS, checks: CHECKS, tests: TESTS },
-  because: "because",
+  ...{ noPstack: "Without pstack", because: "because" },
 };
 const RISKY = "The risky parts";
 
 /**
  * The parts that come first, by their keys: why it needs the user, in sight without a scroll (midnight has
- * that under its title), what was built and how to try it, then the proof: `done`, the proof the user
+ * that under its title), what was built, whether that went without pstack and how to try it, then the proof: `done`, the proof the user
  * wanted and what fresh agents found.
  */
-const FIRST = [PART.because, PART.built, PART.see, PART.done, PART.wanted, PART.checkers];
+const FIRST = [
+  ...[PART.because, PART.built, PART.noPstack, PART.see],
+  ...[PART.done, PART.wanted, PART.checkers],
+];
 /** What `riskyBody` says, so it isn't said by itself as well. */
 const IN_RISKY = [PART.tests, PART.checks];
 
@@ -59,3 +62,12 @@ const riskyBody = ({ because, review, tests, checks }: TicketView, act: Act): VN
       !checks &&
       h("p", null, `iStack found nothing ${because ? "else " : ""}risky in it.`),
   );
+
+/** That it went without pstack, and why, in the look's own `section`; null for work made with it. */
+export const noPstackPart = (
+  { withoutPstack }: TicketView,
+  section: (heading: string, body: VNode) => VNode,
+): VNode | null =>
+  withoutPstack
+    ? section(PART.noPstack, h("p", { "data-testid": IDS.withoutPstack }, withoutPstack))
+    : null;

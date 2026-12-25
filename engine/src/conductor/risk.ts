@@ -374,8 +374,9 @@ function newAct(part: string): string | null {
 /** What a file's change does that can't be undone, or null. */
 function finalAct({ filename, patch }: ChangedFile): string | null {
   if (!patch || harmless(filename)) return null;
+  // Never by `^` with `m`: to that, a carriage return in the middle of an added line ends it.
   const found = patch
-    .split(/^@@.*$/m)
+    .split(/(?:^|\n)@@[^\n]*/)
     .map(newAct)
     .find(Boolean);
   return found ? `${named(filename)} ${found}` : null;
@@ -447,6 +448,13 @@ export interface Undoable {
   files: ChangedFile[];
 }
 
+/** Why a change can't be undone, by what is said of it and what its lines do, or null. */
+export const whyFinal = ({ tickets, body, files }: Undoable): string | null =>
+  (tickets.some((text) => saysOneWay(text).length) && "its ticket says so") ||
+  (saysOneWay(body).length && "its pull request says so") ||
+  files.map(finalAct).find(Boolean) ||
+  null;
+
 /**
  * Why a PR's change can't be undone, in plain words, or null when nothing says so. Such a change
  * always waits for the user, whatever else is on: every way of merging by itself asks this. The
@@ -456,15 +464,11 @@ export interface Undoable {
 export function cantBeUndone(
   store: TicketStore,
   { repo, pr }: { repo: string; pr: number },
-  { tickets, body, files }: Undoable,
+  change: Undoable,
 ): string | null {
   const kept = store.oneWay(repo, pr);
   if (kept) return kept;
-  const why =
-    (tickets.some((text) => saysOneWay(text).length) && "its ticket says so") ||
-    (saysOneWay(body).length && "its pull request says so") ||
-    files.map(finalAct).find(Boolean) ||
-    null;
+  const why = whyFinal(change);
   if (why) store.setOneWay(repo, pr, why);
   return why;
 }
