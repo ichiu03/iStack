@@ -18,26 +18,24 @@ export interface Vendored {
   files: Record<string, string>;
 }
 
-export const readVendored = async (): Promise<Vendored> =>
-  JSON.parse(await readFile(join(PSTACK, "vendored.json"), "utf8"));
+export const readVendored = async (from = PSTACK): Promise<Vendored> =>
+  JSON.parse(await readFile(join(from, "vendored.json"), "utf8"));
 
 /** One of the playbooks, whole and as pstack has it. */
 export const playbookText = (name: string) => readFile(join(PSTACK, FOLDER, `${name}.md`), "utf8");
 
-/** Every vendored file, by its path in a run's copy. */
-export async function readPlaybooks(): Promise<[path: string, text: string][]> {
-  const paths = Object.keys((await readVendored()).files);
+/** Every file of the pstack in `from`, by its path in a run's copy: the one iStack ships, or a newer one (pstack/). */
+export async function readPlaybooks(from = PSTACK): Promise<[path: string, text: string][]> {
+  const paths = Object.keys((await readVendored(from)).files);
   return Promise.all(
-    paths.map(
-      async (path) => [path, await readFile(join(PSTACK, path), "utf8")] as [string, string],
-    ),
+    paths.map(async (path) => [path, await readFile(join(from, path), "utf8")] as [string, string]),
   );
 }
 
-/** Puts a fresh copy of every vendored file in `dir`, for one run to read. */
-export async function placePlaybooks(dir: string): Promise<void> {
+/** Puts a fresh copy of every file of the pstack in `from` in `dir`, for one run to read. */
+export async function placePlaybooks(dir: string, from = PSTACK): Promise<void> {
   await rm(dir, { recursive: true, force: true }); // what a crashed engine left there
-  for (const [path, text] of await readPlaybooks()) {
+  for (const [path, text] of await readPlaybooks(from)) {
     const to = join(dir, path);
     await mkdir(dirname(to), { recursive: true, mode: 0o700 });
     await writeFile(to, text, { mode: 0o400 });
@@ -50,8 +48,8 @@ const ROUTER = "skills/poteto-mode";
  * pstack's router, the `poteto-mode` skill, as a brief starts with it: whole, but for its front matter.
  * Not as its slash command, for which Claude Code would send the brief twice.
  */
-export async function potetoMode(dir: string): Promise<string> {
-  const skill = await readFile(join(PSTACK, ROUTER, "SKILL.md"), "utf8");
+export async function potetoMode(dir: string, from = PSTACK): Promise<string> {
+  const skill = await readFile(join(from, ROUTER, "SKILL.md"), "utf8");
   return `You work in pstack's poteto mode. This is its skill, whole. Paths in it start from \`${dir}/${ROUTER}/\`.
 
 ${skill.replace(/^---\n[\s\S]*?\n---\n+/, "").trim()}
