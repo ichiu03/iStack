@@ -1,0 +1,12 @@
+name: Trial loop
+description: Uploads a made-up file again and again beside other steps. A trial, taken out again.
+inputs:
+  folder:
+    description: Where the file is
+    required: true
+  prefix:
+    description: What the two uploads' names begin with
+    required: true
+runs:
+  using: node24
+  main: loop.mjs
