@@ -1,0 +1,50 @@
+name: New tests
+
+# This runs the pull request's own code, so its token only ever reads.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+  issues: read
+
+concurrency:
+  group: new-tests-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  new-tests:
+    name: New tests prove something
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/istack
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Should anything change?
+        id: words
+        run: node istack/ci/new-tests/says-refactor.ts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps --only-shell chromium
+      # Ubuntu forbids the process space that the check gives each run, unless told otherwise.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # iStack's check judges the repo that its own ci/ folder is in.
+      - run: rm -rf ci && cp -R istack/ci ci
+      - name: Does each new test prove something?
+        run: node ci/new-tests/run.ts "$BASE" "$HEAD"
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          NOTHING_CHANGES: ${{ steps.words.outputs.unchanged }}

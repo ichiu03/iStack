@@ -1,0 +1,73 @@
+name: Ticket
+description: One result that could ship by itself, in iStack's short ticket format. Usually filed by Alfred.
+labels: ["status:triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        State outcomes, not methods. The agent gets this ticket plus `AGENTS.md`, nothing else.
+        Alfred files bodies with the same `###` sections, and the `risk:` label is derived from Risk.
+        By hand, set that label yourself, and a `type:` label, which picks the agent's playbook.
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: One or two sentences on the end state someone sees.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why
+      description: What it is for, with links the agent needs.
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done criteria
+      description: Outcomes, one check each, not how to build it. They lock once the ticket has its yes.
+      value: |
+        - [ ] <observable outcome>. Check: <command, test or real run the agent can do from its own branch>
+    validations:
+      required: true
+  - type: textarea
+    id: proof
+    attributes:
+      label: Proof wanted
+      description: What you want to see once it is done, and of what. A video of the flow, the real output, a number before and after, or a page to click through.
+    validations:
+      required: true
+  - type: textarea
+    id: known
+    attributes:
+      label: Already known
+      description: What you know that the agent would have to find out, what your own words for things mean, what you decided (on how to build it too) and what is a guess.
+  - type: textarea
+    id: limits
+    attributes:
+      label: Limits
+      description: Only real ones. What to leave alone, and what must stay as it is.
+  - type: dropdown
+    id: risk
+    attributes:
+      label: Risk
+      description: From `.istack/risk.yaml`. The highest match wins; when unsure, go up a level.
+      options: [low, medium, high]
+    validations:
+      required: true
+  - type: textarea
+    id: risk_reason
+    attributes:
+      label: Risk reason
+      description: 'Which rule in `.istack/risk.yaml` matched, then "Can be undone.", or a line of its own: "**Door:** one-way: <what can''t be undone>". When existing tests have to change, name each in one line: "**Changes tests:** `<path>`: <why>; `<path>`: <why>".'
+    validations:
+      required: true
+  - type: input
+    id: depends
+    attributes:
+      label: Depends on
+      description: 'What has to merge first, as issue numbers, or none. "needs the Mac: <what for>" when only the Mac will do.'
+      value: none
+    validations:
+      required: true

@@ -1,0 +1,10 @@
+{
+  // iStack's new-tests check builds with this file and looks for dist/. `pnpm build` doesn't use it.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "outDir": "dist"
+  }
+}

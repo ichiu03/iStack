@@ -1,0 +1,15 @@
+name: Test-change guard trigger
+
+# A pull request brings its own copy of this file, so it does nothing: test-guard.yml trusts only which run it was.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+
+permissions: {}
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "The test-change guard judges this pull request from the default branch once this ends."
