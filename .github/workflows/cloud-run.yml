@@ -310,7 +310,7 @@ jobs:
       # limit, so a run out of time still has its saved work uploaded.
       - name: Run the agent
         timeout-minutes: 200
-        run: export GITHUB_EVENT_PATH=$RUNNER_TEMP/event.json; node trial/key.mjs > $GITHUB_EVENT_PATH; exec /opt/istack/bin/node engine/src/conductor/cloud-job.ts test-support/cloud-saves-agent.ts
+        run: export GITHUB_EVENT_PATH=$RUNNER_TEMP/event.json; node trial/key.mjs > $GITHUB_EVENT_PATH; exec /opt/istack/bin/node engine/src/conductor/cloud-job.ts trial/agent.ts
         env:
           CLOUD_JOB_USER: agent
           CLOUD_JOB_HOME: /home/agent

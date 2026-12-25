@@ -6,7 +6,7 @@ import { its } from "./key.mjs";
 const repo = process.env.GITHUB_REPOSITORY;
 const gh = async (args) => (await promisify(execFile)("gh", args, { maxBuffer: 1 << 28 })).stdout;
 const say = (...what) => console.log(new Date().toISOString(), ...what);
-const show = (g) => JSON.stringify(g && { save: g.save, tip: g.tip.slice(0, 8), rest: g.rest?.slice(0, 8), restProblem: g.restProblem, steady: g.steady, finished: g.finished });
+const show = (g) => JSON.stringify(g && { save: g.save, tip: g.tip.slice(0, 8), rest: g.rest?.slice(0, 8), restProblem: g.restProblem, steady: g.steady, finished: g.finished, last: g.conversation.match(/at 2026[^"]*/g)?.at(-1) });
 let id;
 while (!id) {
   const { workflow_runs } = JSON.parse(await gh(["api", `repos/${repo}/actions/runs?head_sha=${process.env.GITHUB_SHA}&per_page=50`]));
