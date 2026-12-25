@@ -21,6 +21,7 @@ import {
 import { costUsd } from "../ledger/prices.ts";
 import { CLASH } from "../review/result.ts";
 import { type LockPlaces, locked } from "../try/lock.ts";
+import { atWork, claudesAtWork } from "./at-work.ts";
 import { branchChange } from "./branch-files.ts";
 import { type BriefInput, buildBrief, clashOf } from "./brief.ts";
 import { lookBrief, type News, newPlace, resumedBrief } from "./brief-again.ts";
@@ -174,7 +175,8 @@ async function isRealFolder(path: string): Promise<boolean> {
  * folders that are still the real folders at those paths: a worker could swap one for a link to
  * `/`, and every process would be found. And any whose environment says that its Claude Code's own
  * temp folder is one of `dirs` (marked), which finds one that left and holds nothing. Answers how
- * many it killed. Best effort: a process that holds nothing there and dropped its environment
+ * many it killed. Never a claude of another run that is still at work, nor what runs below it (at-work.ts):
+ * it only looks into the folder. Best effort: a process that holds nothing there and dropped its environment
  * survives until runs get a container.
  */
 export async function sweep(dirs: string[], tree: number[] = [], look = holders): Promise<number> {
@@ -196,9 +198,19 @@ async function sweepHolders(dirs: string[], gone: number[], look: Holders): Prom
   const holding = await look(real, roots);
   // A folder swapped for a link meanwhile: the answer may name anything, so drop it.
   if ((await realFolders(real)).length !== real.length) return 0;
-  const found = holding.filter((one) => one !== process.pid && !gone.includes(one));
+  const left = holding.filter((one) => one !== process.pid && !gone.includes(one));
+  // The run's own claude is among those gone, so it shelters nothing here.
+  const others = claudesAtWork().filter((one) => !gone.includes(one));
+  const found = await notBelow(others, left);
   signal(found, "SIGKILL");
   return found.length;
+}
+
+/** Those of `pids` that are none of `claudes`, nor below one. */
+async function notBelow(claudes: number[], pids: number[]): Promise<number[]> {
+  if (!pids.length || !claudes.length) return pids;
+  const spared = [...claudes, ...(await Promise.all(claudes.map(descendants))).flat()];
+  return pids.filter((pid) => !spared.includes(pid));
 }
 
 /** The variable every program of a run inherits, naming a folder that is that run's alone (runEnv). */
@@ -771,7 +783,7 @@ export class ClaudeRun implements WorkerRun {
     await this.#noteStart({ clone });
     this.#worked = true;
     log(`run ${id}: claude in ${clone.dir} on ${attempt.branch} from ${clone.base}`);
-    const child = spawn("claude", args, { cwd: clone.dir, env, detached: true });
+    const child = atWork(spawn("claude", args, { cwd: clone.dir, env, detached: true }));
     this.#child = child; // at once, so a stop while it starts finds it
     await new Promise<void>((resolve, reject) => {
       child.once("spawn", resolve);
