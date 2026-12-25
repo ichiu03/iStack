@@ -16,12 +16,13 @@ import {
 } from "../../test-support/clash-world.ts";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { seedInReview } from "../../test-support/review-seed.ts";
-import { switchReviews } from "../../test-support/review-world.ts";
+import { answer, switchReviews } from "../../test-support/review-world.ts";
 import { TASTE_FILE } from "../../test-support/taste-file.ts";
 import type { Ticket, TicketState } from "../src/api.ts";
 import { settles } from "../src/conductor/clash-turns.ts";
 import { pickTaste } from "../src/conductor/taste.ts";
 import type { WatchRow } from "../src/conductor/undo-rows.ts";
+import { toReview } from "../src/conductor/verdict.ts";
 
 let w: ClashWorld;
 afterEach(() => w?.close());
@@ -374,6 +375,20 @@ describe("the clash of a finished PR", { timeout: 60_000 }, () => {
     expect(w.runs(7)).toHaveLength(4);
   });
 
+  it("is looked for only once a review that found problems has had its agent told of them", async () => {
+    w = await clashWorld({}, [7], {}, [answer("fix", ["major"])]);
+    await w.finish(7);
+    await w.checks();
+    // The review stands on the PR's commit, with the ticket still in review.
+    w.read((store) => toReview(store, KEY, w.clock.now));
+    await w.push(SHARED, someones("someone"), "Say it better (#55)");
+    await w.checks();
+    expect([w.state(7), said()]).toEqual(["approved", 0]);
+    await w.run();
+    expect(w.brief(7, 2)).toMatch(/A review asked for fixes\..*Problem 1/s);
+    expect(w.brief(7, 2)).not.toContain("The clash this run settles");
+  });
+
   it("is said on the PR only once iStack has taken it on", async () => {
     await clashing({ "7/2": SETTLES });
     // The ticket moves on while GitHub is asked about the PR.
@@ -386,30 +401,43 @@ describe("the clash of a finished PR", { timeout: 60_000 }, () => {
     expect([w.state(7), said()]).toEqual(["needs_user", 0]);
   });
 
-  it("tells the user, the reviewer and the pull request what its agent handed in as it was left", async () => {
-    const draws = (what: string) => `printf '\\0${what}' > pic.bin\n`;
-    const why = `printf '\\nKept pic.bin: ours is newer than theirs\\n' >> "$here/pr-body-7.md"\n`;
-    const acts = { "7/1": `${draws("ours")}${LEAVES_IT}`, "7/2": `${why}${LEAVES_IT}` };
-    w = await clashWorld(acts, [7], { "pic.bin": "\0one" });
-    await w.finish(7);
-    await w.push("pic.bin", "\0theirs", "Draw it better (#55)");
-    await writeFile(w.file("settings"), "daily_limit=off\nauto_merge=off\n");
-    await w.looks(4);
-    const told = 'Its agent says why: "ours is newer than theirs"';
-    expect(w.seen.at(-1)?.pr.settled).toEqual([expect.stringContaining(told)]);
-    const notes = (await w.shown(7))?.run?.review?.notes;
-    expect(notes).toContainEqual(
-      expect.stringMatching(/^pic\.bin was handed in as the merge left it/),
-    );
-    expect(notes?.join()).toContain(told);
-    expect(w.github.of(7).comments.at(-1)?.body).toMatch(
-      /pic\\\.bin was handed in as the merge left it/,
-    );
-    // The same words again are no reason for the next time.
-    await w.push("pic.bin", "\0theirs again", "Draw it again (#56)");
-    await w.looks(2);
-    expect(w.runs(7).at(-1)).toEqual(["failed", 107]);
-  });
+  it.each([
+    ["", ""],
+    [", also where its path looks like a mention", "app/@modal/"],
+  ])(
+    "tells the user, the reviewer and the pull request what its agent handed in as it was left%s",
+    async (_name, folder) => {
+      const file = `${folder}pic.bin`;
+      const why = `printf '\\nKept ${file}: ours is newer than theirs\\n' >> "$here/pr-body-7.md"\n`;
+      const acts = {
+        "7/1": `printf '\\0ours' > ${file}\n${LEAVES_IT}`,
+        "7/2": `${why}${LEAVES_IT}`,
+        "7/3": LEAVES_IT,
+      };
+      w = await clashWorld(acts, [7], { [file]: "\0one" });
+      await w.finish(7);
+      await w.push(file, "\0theirs", "Draw it better (#55)");
+      await writeFile(w.file("settings"), "daily_limit=off\nauto_merge=off\n");
+      await w.looks(4);
+      const told = 'Its agent says why: "ours is newer than theirs"';
+      expect(w.seen.at(-1)?.pr.settled).toEqual([expect.stringContaining(told)]);
+      const notes = (await w.shown(7))?.run?.review?.notes;
+      expect(notes).toContainEqual(
+        expect.stringMatching(new RegExp(`^${folder}pic\\.bin was handed in as the merge left it`)),
+      );
+      expect(notes?.join()).toContain(told);
+      expect(w.github.of(7).comments.at(-1)?.body).toMatch(
+        /pic\\\.bin was handed in as the merge left it/,
+      );
+      // The same words again are no reason for the next time.
+      await w.push(file, "\0theirs again", "Draw it again (#56)");
+      await w.looks(2);
+      expect(w.runs(7).at(-1)).toEqual(["failed", 107]);
+      expect(w.attempts(7).at(-1)?.reason).toContain(
+        `${file} is as the merge left it, and its PR doesn't say why`,
+      );
+    },
+  );
 
   it("is told to the reviewer of the PR that settled it, with the files, and to no other", async () => {
     await clashing({ "7/2": SETTLES });
