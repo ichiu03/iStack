@@ -49,7 +49,7 @@ export async function keepFiles(
   files: RoughFile[],
 ): Promise<void> {
   const made = join(home, `.${id}`);
-  await removeTemp(made);
+  await removeOne(made);
   await writeFiles(join(made, "files"), files);
   const page = files.find(([path]) => path === PAGE)?.[1];
   if (page) await writeFiles(made, [["open.html", Buffer.from(holding(title, `${page}`))]]);
@@ -57,7 +57,7 @@ export async function keepFiles(
   await rename(made, join(home, id));
 }
 
-/** Removes a folder and all in it, if it is there. */
-export const removeTemp = (dir: string) => rm(dir, { recursive: true, force: true });
+/** Removes a folder of the ones here and all in it, if it is there: only the engine writes in them. */
+const removeOne = (dir: string) => rm(dir, { recursive: true, force: true });
 
-export const letGo = (home: string, id: string) => removeTemp(join(home, id));
+export const letGo = (home: string, id: string) => removeOne(join(home, id));

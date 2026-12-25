@@ -6,6 +6,7 @@
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeTemp } from "../conductor/delete.ts";
 import { moneyLimit, startLimits } from "../conductor/dispatch.ts";
 import { placePlaybooks, readVendored } from "../conductor/playbooks.ts";
 import { stopLeft } from "../conductor/reviews.ts";
@@ -108,7 +109,7 @@ export class Newest extends Watch<NewestDeps> {
       await this.#mend(source);
       return await this.#seek(source);
     } finally {
-      await rm(dir, { recursive: true, force: true });
+      await removeTemp(dir); // an agent worked in it
     }
   }
 

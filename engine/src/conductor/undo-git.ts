@@ -2,11 +2,12 @@
 // user's checkout: `git revert -m 1` on the default branch's newest commit, and whether that takes out
 // exactly what the merge brought. Nothing here goes by what a pull request says.
 // See docs/architecture.md, "When main breaks".
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { changedFiles, inGithub, isExactUndo } from "../../../ci/exact-undo.ts";
 import { toolEnv } from "./claude-worker.ts";
+import { removeTemp } from "./delete.ts";
 import {
   freshMirror,
   git,
@@ -112,7 +113,7 @@ async function reverted<T>(
     }
     return await use(g, await g("write-tree"), dir);
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await removeTemp(dir);
   }
 }
 

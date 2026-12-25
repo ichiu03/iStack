@@ -10,7 +10,7 @@ on:
       - engine/src/review/**
       - engine/src/conductor/claude-*.ts
       - engine/src/conductor/isolation.ts
-      - engine/src/conductor/drop-tree.ts
+      - engine/src/conductor/delete*.ts
       - test-support/confined/**
       - engine/src/bench/container.ts
       - test-support/check-world.ts

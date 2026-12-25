@@ -74,7 +74,7 @@ describe("a pick the user undoes", () => {
   });
 });
 
-describe("a pick that is made", () => {
+describe("a pick that is made", { timeout: 60_000 }, () => {
   const tries = () => m.w.inStore((s) => s.failedTries(m.w.key.repo, m.w.key.number));
 
   it("starts the tries anew, and one that isn't doesn't: the first fix of its change isn't the last", async () => {

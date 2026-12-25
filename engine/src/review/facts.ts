@@ -3,7 +3,8 @@
 // `test-guard` status, CI's proof comment, and, only when the PR names them, the head's files and
 // the screenshots in CI's `e2e-results`. Every `gh` command that takes `-R` gets it; `gh api` takes
 // none, so its endpoints start `repos/<owner>/<name>/`. All of it is untrusted data.
-import { lstat, mkdtemp, readdir, rm } from "node:fs/promises";
+
+import { lstat, mkdtemp, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -13,6 +14,7 @@ import {
   type Run,
   skipReason,
 } from "../../../ci/proof-comment.ts";
+import { removeTemp } from "../conductor/delete.ts";
 import { forRepo, type Gh } from "../gh.ts";
 import { proofRefs, proofRows } from "./markdown.ts";
 
@@ -157,7 +159,7 @@ export async function withScreenshots<T>(
     }
     return await read({ artifactId: artifact.id, files }, dir);
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await removeTemp(dir);
   }
 }
 

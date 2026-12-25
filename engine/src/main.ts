@@ -6,6 +6,7 @@ import { Alfred } from "./alfred/alfred.ts";
 import { rulesPath } from "./alfred/rules.ts";
 import { buildId, enginePort, settingsPath } from "./api.ts";
 import { AutopilotWatch } from "./conductor/autopilot-watch.ts";
+import { Cleanups } from "./conductor/cleanup.ts";
 import { Merges } from "./conductor/merges.ts";
 import { Plants } from "./conductor/planted.ts";
 import { ReviewMinutes } from "./conductor/review-minutes.ts";
@@ -160,6 +161,9 @@ try {
   // Likewise: merges by itself what passed everything, while the user's setting is on.
   const merges = new Merges({ runner: runs.runner, repo });
   merges.start();
+  // Likewise: clears this Mac of what was made for tickets that are over.
+  const cleanups = new Cleanups({ runner: runs.runner });
+  cleanups.start();
   // Likewise: goes on with autopilot, if the user has it on.
   autopilot.start();
   // Likewise: watches what those merges do to the default branch, and undoes one that breaks it.
@@ -204,6 +208,7 @@ try {
       const ended = Promise.all([
         starts.stop(),
         merges.stop(),
+        cleanups.stop(),
         autopilot.stop(),
         undos.stop(),
         minutes.stop(),

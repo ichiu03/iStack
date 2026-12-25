@@ -11,11 +11,13 @@ import {
   type CallsView,
   type CatchUpAnswer,
   type CatchUpReason,
+  type CleanedLeftovers,
   type CloudSetting,
   type DailyLimitSetting,
   ENGINE_NAME,
   type EvidencePage,
   type Health,
+  type Leftovers,
   type Look,
   type LookSetting,
   type NamesSetting,
@@ -303,15 +305,22 @@ export const DECISIONS = [
   "conductorDispatch",
   "conductorReviewAgain",
   "conductorStop",
+  "conductorCopy",
   "conductorLooked",
 ] as const;
 export type Decision = (typeof DECISIONS)[number];
 
-/** One decision on a ticket, with its extra fields (agent and model, effort, version, or what to change). */
+/** One decision on a ticket, with its extra fields (agent, version, what a copy holds, what to change). */
 export function decide(url: string, decision: Decision, key: TicketKey, extra: object = {}) {
   if (!DECISIONS.includes(decision)) throw new Error(`no decision "${decision}"`);
   return call<RoutedTicket>(url, ROUTES[decision], { ...key, ...extra }, "POST");
 }
+
+/** What iStack left on this Mac. */
+export const getLeftovers = (url: string) => call<Leftovers>(url, ROUTES.leftovers);
+
+export const cleanLeftovers = (url: string, ids: { shown: string[]; yes: string[] }) =>
+  call<CleanedLeftovers>(url, ROUTES.leftovers, ids, "POST");
 
 /** The done check on one PR, as the engine reads it from GitHub. */
 export const getEvidence = (url: string, pr: number) =>

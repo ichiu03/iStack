@@ -3,12 +3,25 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 
+/** One part of a big ticket: a change that can be checked by itself on top of the others. */
+export type Part = {
+  name: string;
+  /** Its own hidden tests, a shell command as in `hiddenTests`. */
+  command: string;
+};
+
+/** A PR merged on the way to the case's fix, when several built it. */
+export type EarlierPr = { pr: number; issue: number | null; commit: string };
+
 export type GoldenCase = {
   id: string;
   /** The case's folder, holding meta.yaml, ticket.md and hidden-tests.patch. */
   dir: string;
   sourcePr: number;
-  sourceIssue: number;
+  /** Null when the PR had no issue. */
+  sourceIssue: number | null;
+  /** The PRs before `sourcePr` that built the fix with it, oldest first; none for most cases. */
+  earlierPrs: EarlierPr[];
   /** The merge base the PR was cut from: every arm starts here. */
   baseCommit: string;
   /** The PR's merge commit. */
@@ -20,6 +33,8 @@ export type GoldenCase = {
   frozen: string;
   /** Shell commands, run from the checkout root after the patch is applied. */
   hiddenTests: string[];
+  /** A big ticket's parts, whose commands are its `hiddenTests`; none for any other case. */
+  parts: Part[];
   /** Full names of base-suite tests that flake; they're left out of the suite runs. */
   flakyTests: string[];
 };
@@ -84,6 +99,48 @@ function commit(file: string, key: string, value: string): string {
   return value;
 }
 
+/** Fewer parts than this and a ticket is no big one. */
+const LEAST_PARTS = 3;
+
+/** `parts`: `<name>: <command>` items. */
+function partsOf(file: string, items: string[]): Part[] {
+  const parts = items.map((item) => {
+    const [, name, command] = /^([^:]+): +(.+)$/.exec(item) ?? [];
+    if (!name || !command)
+      throw new Error(`${file}: parts must be "<name>: <command>", not "${item}"`);
+    return { name, command };
+  });
+  if (parts.length < LEAST_PARTS)
+    throw new Error(
+      `${file}: parts lists ${parts.length}; a big ticket has ${LEAST_PARTS} or more`,
+    );
+  if (new Set(parts.map(({ name }) => name)).size < parts.length)
+    throw new Error(`${file}: parts names one twice`);
+  return parts;
+}
+
+/** The case's hidden tests: a list of commands, or a big ticket's parts, never both. */
+function testsOf(file: string, lists: Meta["lists"]) {
+  const [listed, items] = [lists.get("hidden_tests"), lists.get("parts")];
+  if (listed && items) throw new Error(`${file}: has both hidden_tests and parts`);
+  const parts = items ? partsOf(file, items) : [];
+  const hiddenTests = items ? parts.map(({ command }) => command) : (listed ?? []);
+  if (hiddenTests.length === 0) throw new Error(`${file}: hidden_tests lists no command`);
+  return { hiddenTests, parts };
+}
+
+/** `earlier_prs`: `#<pr>, issue #<issue>, merged as <commit>` items, or `no issue`. */
+function earlierPr(file: string, item: string): EarlierPr {
+  const [, pr, issue, merged] =
+    /^#(\d+), (?:issue #(\d+)|no issue), merged as ([0-9a-f]{40})$/.exec(item) ?? [];
+  if (!pr || !merged) {
+    throw new Error(
+      `${file}: earlier_prs must be "#<pr>, issue #<issue>, merged as <full commit id>", not "${item}"`,
+    );
+  }
+  return { pr: Number(pr), issue: issue ? Number(issue) : null, commit: merged };
+}
+
 /** Reads and checks one case folder; throws naming the file and the field that's wrong. */
 export async function readCase(dir: string): Promise<GoldenCase> {
   const file = join(dir, "meta.yaml");
@@ -93,8 +150,8 @@ export async function readCase(dir: string): Promise<GoldenCase> {
     if (value === undefined) throw new Error(`${file}: ${key} is missing`);
     return value;
   };
-  const hiddenTests = lists.get("hidden_tests") ?? [];
-  if (hiddenTests.length === 0) throw new Error(`${file}: hidden_tests lists no command`);
+  const tests = testsOf(file, lists);
+  const issue = get("source_issue");
   for (const name of ["ticket.md", "hidden-tests.patch"]) {
     await stat(join(dir, name)).catch(() => {
       throw new Error(`${dir}: ${name} is missing`);
@@ -104,7 +161,8 @@ export async function readCase(dir: string): Promise<GoldenCase> {
     id: get("id"),
     dir,
     sourcePr: positive(file, "source_pr", get("source_pr")),
-    sourceIssue: positive(file, "source_issue", get("source_issue")),
+    sourceIssue: issue === "none" ? null : positive(file, "source_issue", issue),
+    earlierPrs: (lists.get("earlier_prs") ?? []).map((item) => earlierPr(file, item)),
     baseCommit: commit(file, "base_commit", get("base_commit")),
     fixCommit: commit(file, "fix_commit", get("fix_commit")),
     type: get("type"),
@@ -112,7 +170,7 @@ export async function readCase(dir: string): Promise<GoldenCase> {
     size: get("size"),
     complexity: get("complexity"),
     frozen: get("frozen"),
-    hiddenTests,
+    ...tests,
     flakyTests: lists.get("flaky_tests") ?? [],
   };
 }

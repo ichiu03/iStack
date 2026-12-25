@@ -33,7 +33,7 @@ type RunKey = TicketKey & { attempt: number };
 export interface Plan {
   attempt: number;
   words: PlanWords;
-  /** The run committed changes all the same, which were thrown away. */
+  /** The run committed changes all the same, which aren't used. */
   thrownAway: boolean;
   /** The user okayed it. */
   okayed: boolean;

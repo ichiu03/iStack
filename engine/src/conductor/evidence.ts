@@ -10,7 +10,7 @@ import type { Attempt, Shown, ShownFile, ShownKind } from "../api.ts";
 import { plain } from "../review/plain.ts";
 import { FILE_NAMES, PROOF_NAME } from "../review/shown-files.ts";
 import { outbox } from "./claude-worker.ts";
-import { isFolder } from "./drop-tree.ts";
+import { isFolder } from "./delete.ts";
 import { handedText } from "./handed-in.ts";
 import { readUntrusted, takenBox } from "./isolation.ts";
 

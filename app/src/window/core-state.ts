@@ -7,6 +7,7 @@ import type {
   CatchUp,
   CloudSetting,
   EvidencePage,
+  Leftovers,
   Look,
   NamesSetting,
   ReportWindow,
@@ -53,6 +54,17 @@ export interface ReportState {
   error: string | null;
   /** When the user left the report for a ticket in it: back soon, they find the same one. */
   left: number | null;
+}
+
+/** What iStack left on this Mac (core-leftovers.ts). */
+export interface LeftoversState {
+  /** As the engine last listed it; null until the user asks. */
+  found: Leftovers | null;
+  doing: "looking" | "cleaning" | null;
+  error: string | null;
+  said: string | null;
+  /** The ids the user said yes to, of those that aren't clean. */
+  ticked: Set<string>;
 }
 
 /** What the window has read of a ticket's decision logs. */
@@ -114,6 +126,7 @@ export interface State {
   /** What each of Claude's roles runs on; the settings leave them out until it is read. */
   roles: RolesSetting | null;
   report: ReportState;
+  leftovers: LeftoversState;
   /** The names agents go by, once read; what the user is typing beside them, and what went wrong. */
   names: NamesSetting | null;
   nameText: string;
@@ -145,6 +158,7 @@ export const firstState = (): State => ({
   ...{ autoMerge: null, cloud: null, roles: null, names: null, nameText: "", namesError: null },
   sync: { at: null, running: false, error: null },
   report: { last: null, read: false, making: false, error: null, left: null },
+  leftovers: { found: null, doing: null, error: null, said: null, ticked: new Set() },
   ...{ log: "Loading…", decisions: NOT_READ, noAlfred: null },
 });
 

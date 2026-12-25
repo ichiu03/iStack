@@ -46,7 +46,8 @@ const atStep =
   };
 
 const SAVED = "refs/istack/saved/7-1";
-const OVER = "update-ref -d refs/istack/incoming/7-1";
+/** The first look at what the clone still holds: right after the note, and before the clone goes. */
+const NOTED = "init .*/[.]checking-";
 
 describe("the next run goes on from where a run was killed", { timeout: 90_000 }, () => {
   it.each<[string, Parameters<typeof killedAt>[0]]>([
@@ -68,14 +69,14 @@ describe("the next run goes on from where a run was killed", { timeout: 90_000 }
     ["the engine died as it read the commits", atStep("saving-7-1 .*refs/istack/incoming/7-1")],
     ["the engine died before the save had its name", atStep("saving-7-1 .*commit-tree")],
     ["the engine died with the save named and not yet noted", atStep(`${SAVED}:${SAVED}`)],
-    ["the engine died with the save noted and the clone still there", atStep(OVER)],
+    ["the engine died with the save noted and the clone still there", atStep(NOTED)],
     [
       "the engine died with the save noted and the clone gone",
-      atStep(OVER, () => rm(x.attempts()[0]?.worktree as string, { recursive: true })),
+      atStep(NOTED, () => rm(x.attempts()[0]?.worktree as string, { recursive: true })),
     ],
     [
       "the note is there and the save it names isn't, but the clone is",
-      atStep(OVER, async () => void x.inMirror("update-ref", "-d", SAVED)),
+      atStep(NOTED, async () => void x.inMirror("update-ref", "-d", SAVED)),
     ],
   ])("when %s", async (_when, how) => {
     const left = await killedAt(how);

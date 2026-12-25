@@ -13,7 +13,7 @@ import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import type { MergeWorld } from "../../test-support/merge-world.ts";
 import { PR, TICKET } from "../../test-support/review-world.ts";
 import { type EvidencePage, ROUTES } from "../src/api.ts";
-import type * as trees from "../src/conductor/drop-tree.ts";
+import type * as deletes from "../src/conductor/delete.ts";
 import type { Gh } from "../src/gh.ts";
 import type { CheckPlan } from "../src/review/check-answer.ts";
 import { tryReview } from "../src/review/port.ts";
@@ -21,13 +21,13 @@ import { finishedPage } from "../src/try/finished.ts";
 import { keepPictures, picturesOf } from "../src/try/kept-pictures.ts";
 
 const dropped = vi.hoisted(() => [] as string[]);
-vi.mock("../src/conductor/drop-tree.ts", async (real) => {
-  const all = await real<typeof trees>();
-  const dropTree = (dir: string) => {
+vi.mock("../src/conductor/delete.ts", async (real) => {
+  const all = await real<typeof deletes>();
+  const removeAll = (dir: string, place: deletes.Place) => {
     dropped.push(dir);
-    return all.dropTree(dir);
+    return all.removeAll(dir, place);
   };
-  return { ...all, dropTree };
+  return { ...all, removeAll };
 });
 
 const FLOW = { timeout: 60_000 };
