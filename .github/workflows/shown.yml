@@ -9,6 +9,7 @@ on:
       - .claude/skills/verify-istack/**
       - .github/actions/cloud-machine/**
       - .github/workflows/shown.yml
+      - engine/src/conductor/asks.ts
       - engine/src/conductor/claude-worker.ts
       - engine/src/conductor/cloud-*.ts
       - engine/src/conductor/evidence.ts

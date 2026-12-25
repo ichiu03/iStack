@@ -35,6 +35,7 @@ const NAMED = [
     "switched-off.ts",
     "switched-off-rows.ts",
   ],
+  ...["asks.ts", "package-desk.ts"],
   ...["undo.ts", "undo-git.ts", "undo-words.ts", "verdict.ts", "wanted-proof.ts"],
 ];
 /** Told of as every one whose name begins so. */

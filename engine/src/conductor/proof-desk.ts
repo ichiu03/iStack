@@ -10,7 +10,7 @@
 // where the worker could have put a link: what came of it stays in a folder the worker can only read,
 // and prove.ts takes it to $EVIDENCE from there. See docs/architecture.md, "Proof on the real app".
 import { spawn } from "node:child_process";
-import { lstat, mkdir, readdir, realpath, rename, writeFile } from "node:fs/promises";
+import { lstat, mkdir, realpath, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
@@ -18,12 +18,12 @@ import { enginePort, LOOKS } from "../api.ts";
 import { askId, freePort, webSetting } from "../prove/web-setting.ts";
 import { endLeft } from "../try/left.ts";
 import { locked } from "../try/lock.ts";
+import { Asks } from "./asks.ts";
 import { outbox, RUN_TEMP_DIRS, runEnv } from "./claude-worker.ts";
 import { isFolder, moveAway, removeAll } from "./delete.ts";
 import { PROVE } from "./evidence.ts";
 import { readOutboxFile } from "./isolation.ts";
 import { preinstallEnv } from "./preinstall.ts";
-import { writePrivate } from "./private-file.ts";
 import { toolDir, toolProgram } from "./prove-tool.ts";
 
 /** All of a run's desk, beside its log. */
@@ -148,10 +148,7 @@ export class Desk {
   readonly #places: DeskPlaces;
   readonly #timing: typeof TIMING;
   readonly #lock: typeof locked;
-  readonly #seen = new Set<string>();
-  readonly #end = new AbortController();
-  #timer?: NodeJS.Timeout;
-  #going: Promise<void> = Promise.resolve();
+  readonly #asks: Asks;
   /** The real path of each folder it opens an app from, from before its agent started. */
   readonly #roots = new Map<string, string>();
   /** The real paths of what opens a web app, from then too: the lock knows no other. */
@@ -163,6 +160,17 @@ export class Desk {
     this.#places = places;
     this.#timing = { ...TIMING, ...timing };
     this.#lock = lock;
+    const { log, say } = places;
+    this.#asks = new Asks({
+      ...{ box: outbox(log), asks: asksDir(log), answers: answersDir(log), say },
+      lookMs: this.#timing.lookMs,
+      answer: (id) =>
+        this.#answer(id).catch((error) => {
+          const why = error instanceof Refused ? `: ${error.message}` : "";
+          say(`couldn't open the app for it: ${(error as Error).message}`);
+          return { status: 1, said: `iStack couldn't open the app here${why}.` };
+        }),
+    });
   }
 
   async open(): Promise<void> {
@@ -174,43 +182,12 @@ export class Desk {
     await mkdir(answersDir(log), { recursive: true, mode: 0o700 });
     await mkdir(join(deskDir(log), "in"), { mode: 0o700 });
     await writeFile(markOf(log), "", { flag: "wx", mode: 0o600 });
-    this.#later();
+    this.#asks.start();
   }
 
   /** Ends what is being done, and takes no more. */
-  async close(): Promise<void> {
-    this.#end.abort();
-    clearTimeout(this.#timer);
-    await this.#going;
-  }
-
-  #later(): void {
-    if (this.#end.signal.aborted) return;
-    this.#timer = setTimeout(() => {
-      this.#going = this.#look().finally(() => this.#later());
-    }, this.#timing.lookMs);
-  }
-
-  async #look(): Promise<void> {
-    const { log } = this.#places;
-    for (const dir of [outbox(log), asksDir(log)]) if (!(await isFolder(dir))) return;
-    const names = await readdir(asksDir(log)).catch(() => []);
-    for (const file of names.sort()) {
-      const id = /^([a-z0-9-]{1,80})\.json$/.exec(file)?.[1];
-      if (!id || this.#seen.has(id)) continue;
-      if (this.#end.signal.aborted) return;
-      this.#seen.add(id);
-      const answer = await this.#answer(id).catch((error) => {
-        const why = error instanceof Refused ? `: ${error.message}` : "";
-        this.#places.say(`couldn't open the app for it: ${(error as Error).message}`);
-        return { status: 1, said: `iStack couldn't open the app here${why}.` };
-      });
-      // Where it can't be written, as on a full disk, this ask alone goes without one.
-      const to = join(answersDir(log), `${id}.json`);
-      await writePrivate(answersDir(log), to, JSON.stringify(answer)).catch((error: Error) =>
-        this.#places.say(`couldn't leave it the answer: ${error.message}`),
-      );
-    }
+  close(): Promise<void> {
+    return this.#asks.close();
   }
 
   /** Throws when a folder it opens an app from has been put elsewhere. */
@@ -223,7 +200,7 @@ export class Desk {
 
   /** What is asked, and the folder of the version it is for; throws why it won't be opened. */
   async #asked(id: string): Promise<{ ask: Ask; root: string }> {
-    if (this.#seen.size > MOST_ASKS)
+    if (this.#asks.count > MOST_ASKS)
       throw new Refused(`a run may ask for it ${MOST_ASKS} times, and this one has`);
     if (this.#shut) throw new Refused(this.#shut);
     await this.#inPlace();
@@ -308,7 +285,7 @@ export class Desk {
         async (dir) => ({ PROVE_BROWSER: await realpath(dir) }),
         ({ message }: Error) => ({ PROVE_NO_BROWSER: message }),
       ),
-      sleep(BROWSER_MS, { PROVE_NO_BROWSER: late }, { ref: false, signal: this.#end.signal }),
+      sleep(BROWSER_MS, { PROVE_NO_BROWSER: late }, { ref: false, signal: this.#asks.signal }),
     ]);
     const bin = join(tmp, "bin");
     const port = await this.#hold(said?.port ?? null); // last: whoever has it gives it back
@@ -333,7 +310,7 @@ export class Desk {
       }
       if (Date.now() > until)
         throw new Refused(`another run's app is on port ${port}: ask again in a few minutes`);
-      await sleep(this.#timing.lookMs, null, { signal: this.#end.signal });
+      await sleep(this.#timing.lookMs, null, { signal: this.#asks.signal });
     }
   }
 
@@ -356,7 +333,7 @@ export class Desk {
   /** Runs it to its end, its time limit, or the desk's; answers what it printed. */
   #run(command: string[], env: NodeJS.ProcessEnv, cwd: string): Promise<Answer> {
     const [file = "", ...args] = command;
-    const signal = AbortSignal.any([this.#end.signal, AbortSignal.timeout(this.#timing.mostMs)]);
+    const signal = AbortSignal.any([this.#asks.signal, AbortSignal.timeout(this.#timing.mostMs)]);
     return new Promise((resolve, reject) => {
       const stdio: ["ignore", "pipe", "pipe"] = ["ignore", "pipe", "pipe"];
       const child = spawn(file, args, { cwd, env, stdio, detached: true });
