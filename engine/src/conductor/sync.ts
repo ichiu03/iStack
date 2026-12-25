@@ -94,6 +94,9 @@ export async function fetchAwaited(
   return "closed";
 }
 
+/** How many missing tickets GitHub is asked about at a time: a new one shows only once all are answered. */
+const MOST_AT_ONCE = 6;
+
 /** A missing ticket's facts as GitHub now shows them, or as they were, marked gone. */
 async function recheck(gh: Gh, repo: string, ticket: Ticket): Promise<TicketFacts> {
   try {
@@ -128,7 +131,10 @@ export async function syncTickets(
     .tickets()
     .filter((t) => t.repo === repo && t.github === "open" && !seen.has(t.number));
   const rechecked: TicketFacts[] = [];
-  for (const ticket of missing) rechecked.push(await recheck(gh, repo, ticket));
+  for (let at = 0; at < missing.length; at += MOST_AT_ONCE) {
+    const some = missing.slice(at, at + MOST_AT_ONCE);
+    rechecked.push(...(await Promise.all(some.map((ticket) => recheck(gh, repo, ticket)))));
+  }
   const result: SyncResult = { repo, added: [], updated: [], tickets: [] };
   store.transaction(() => {
     for (const one of [...listed, ...rechecked].sort((a, b) => a.number - b.number)) {

@@ -42,6 +42,7 @@ describe("the test-change guard on the rules agents work under", () => {
     "engine/src/conductor/verdict.ts",
     "engine/src/review/verdict.ts",
     "engine/src/try/lock.ts",
+    "engine/src/try/web-app.ts",
     ".claude/skills/verify-istack/SKILL.md",
     ".claude/skills/verify-istack/features/proof.md",
     ".claude/skills/try-it/SKILL.md",
