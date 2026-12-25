@@ -1,7 +1,8 @@
 // A pretend npm whose pretend pnpm "installs" what a tree's package.json lists, with no network: each package a
 // file that exports its name and version. It runs the tree's own `evil.sh` first, as pnpm can be had to run a
 // program by the settings beside it. Whether an install ran outside a sandbox shows in a file no sandbox lets it
-// write (`outside`). And whether this machine can start the sandbox such an install needs (try/registry-lock.ts).
+// write (`outside`), but for a Mac, where every install has a lock: there only what it says of itself does (`made`).
+// And whether this machine can start the sandbox such an install needs (try/registry-lock.ts).
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -15,6 +16,10 @@ export const LOCKFILE = await readFile(
 );
 /** Another one it does. */
 export const OTHER_LOCKFILE = `${LOCKFILE}\n# another\n`;
+
+/** How an install says it ran, before a name of its own, in `node_modules/made`: with only the registry's proxy, or not. */
+export const APART = "apart";
+export const AS_EVER = "as ever";
 
 const made = (outside: string) => `
 const { appendFileSync, mkdirSync, readFileSync, writeFileSync } = require("node:fs");
@@ -31,7 +36,8 @@ for (const [name, version] of Object.entries(dependencies)) {
   writeFileSync("node_modules/" + name + "/package.json", JSON.stringify({ name, version, main: "index.js" }));
   writeFileSync("node_modules/" + name + "/index.js", "module.exports = " + JSON.stringify(name + " " + version) + ";\\n");
 }
-writeFileSync("node_modules/made", require("node:crypto").randomUUID());
+const how = process.env.npm_config_https_proxy ? "${APART}" : "${AS_EVER}";
+writeFileSync("node_modules/made", how + " " + require("node:crypto").randomUUID());
 `;
 
 /** Puts them in `bin`; answers each folder an install ran in outside a sandbox. */

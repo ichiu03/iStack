@@ -16,6 +16,8 @@ import {
 } from "../../test-support/check-world.ts";
 import type { CheckerScript } from "../../test-support/fake-checker.ts";
 import {
+  APART,
+  AS_EVER,
   fakePackages,
   HAS_LOCK,
   LOCKFILE,
@@ -66,14 +68,17 @@ async function review(
 }
 
 const CHANGED = "its PR changes package.json";
+/** What the old version's own install leaves outside: on a Mac it has a lock too, so nothing. */
+const ONE_OUTSIDE = process.platform === "darwin" ? [] : ["before"];
+/** The name of an install, and how it ran. */
+const ran = (how: string) => expect.stringMatching(new RegExp(`^${how} \\S+$`));
 
 describe.runIf(HAS_LOCK)("a change that brings a package", LONG, () => {
   it("is checked with its own, installed in a sandbox alone", async () => {
     const { result, outside, made, calls } = await review();
     expect(result.verdict).toBe("ship");
-    expect(outside).toEqual(["before"]);
-    expect(made[1]).toBeTruthy();
-    expect(made[1]).not.toBe(made[0]);
+    expect(outside).toEqual(ONE_OUTSIDE);
+    expect(made).toEqual([ran(AS_EVER), ran(APART)]);
     expect(calls()[1]?.brief).toContain(
       "Both versions have their packages installed, each its own",
     );
@@ -106,7 +111,7 @@ describe.runIf(HAS_LOCK)("a change that brings a package", LONG, () => {
     );
     expect(result.verdict).toBe("ship");
     expect(outside).toEqual([]);
-    expect([made[0], made[1]]).toEqual([expect.any(String), made[0]]); // one install, for both
+    expect(made).toEqual([ran(APART), made[0]]); // one install, for both
   });
 
   it("isn't blamed for an Electron this machine hasn't downloaded", async () => {
@@ -156,8 +161,8 @@ describe("a change that brings no package", LONG, () => {
   ])("is checked as ever, with one install for both, though it changes %s", async (_what, more) => {
     const { result, outside, made } = await review({ after: { ...OLD, ...more } });
     expect(result.verdict).toBe("ship");
-    expect(outside).toEqual(["before"]);
-    expect([made[0], made[1]]).toEqual([expect.any(String), made[0]]);
+    expect(outside).toEqual(ONE_OUTSIDE);
+    expect(made).toEqual([ran(AS_EVER), made[0]]);
   });
 });
 
