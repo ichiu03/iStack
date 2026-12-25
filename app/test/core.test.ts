@@ -392,6 +392,22 @@ test("the second click of a double-click presses no button of a ticket, notice o
   expect([0, 1].map((detail) => click(detail, IDS.action))).toEqual([0, 0]); // a key, a click
 });
 
+test("a double-click that began on autopilot's switch presses nothing that took its place", async () => {
+  await open(10);
+  /** Which of the clicks, each a button and how often it was pressed by now, are dropped. */
+  const dropped = (...clicks: [string, number][]) =>
+    clicks.map(([on, detail]) => {
+      let stopped = false;
+      const target = { closest: (all: string) => (all.includes(`"${on}"`) ? {} : null) };
+      clicked({ detail, target, stopPropagation: () => (stopped = true) });
+      return stopped;
+    });
+  for (const id of [IDS.autopilotAction, IDS.autopilotOff]) {
+    expect(dropped([id, 1], [id, 2], [IDS.card, 2])).toEqual([false, true, true]);
+    expect(dropped([IDS.card, 1], [IDS.card, 2])).toEqual([false, false]);
+  }
+});
+
 test("the ticket the window opened on isn't swapped for one A would approve unread", async () => {
   const github = holdGithub();
   await open(10, 11);
