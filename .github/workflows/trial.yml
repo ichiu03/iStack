@@ -1,0 +1,91 @@
+name: Trial
+on:
+  push:
+    branches: [claude/wonderful-einstein-09sitk]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  fails-half-way:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - name: Send
+        id: saves
+        background: true
+        uses: ./.github/actions/send-saves
+        with:
+          folder: ${{ runner.temp }}/cloud-run
+          uploader: actions/upload-artifact/cf430e030ddbb5b0abf93d22962f4752f3646cd9
+          every: "1"
+          limit: "3"
+          again: "2"
+          later: "4"
+          attempt: 8
+      - name: Saves, two of them too large for the limit
+        run: |
+          mkdir -p "$RUNNER_TEMP/cloud-run"
+          list() { date +%T; gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq '.artifacts[] | select(.name | startswith("cloud-run-8")) | [.name, .size_in_bytes, .created_at, .id] | @tsv'; }
+          put() { mv "$RUNNER_TEMP/new" "$RUNNER_TEMP/cloud-run/cloud-run-8.sealed"; }
+          small() { echo "save $1 $(date)" > "$RUNNER_TEMP/new"; put; }
+          for n in 1 2; do small $n; sleep 8; done; list
+          head -c 3000000000 /dev/urandom > "$RUNNER_TEMP/new"; put; sleep 22; list
+          for n in 4 5 6; do small $n; sleep 10; list; done
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Stop sending
+        cancel: saves
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/cloud-run/cloud-run-8.sealed
+          archive: false
+          retention-days: 1
+  sends-saves:
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/cloud-machine
+      - name: Send the work as it goes
+        id: saves
+        background: true
+        uses: ./.github/actions/send-saves
+        with:
+          folder: ${{ runner.temp }}/cloud-run
+          uploader: actions/upload-artifact/cf430e030ddbb5b0abf93d22962f4752f3646cd9
+          every: "10"
+          soon: "2"
+          attempt: 9${{ github.run_attempt }}
+      - name: The work is there while the agent works, and the token out of its reach
+        run: >-
+          exec /opt/istack/bin/node test-support/cloud-saves-proof.ts
+          "$(git ls-remote origin refs/heads/main | cut -f1)" "$RUNNER_TEMP/cloud-run" "$RUNNER_TEMP/over" "9$GITHUB_RUN_ATTEMPT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Stop sending
+        cancel: saves
+      - name: Hand back the sealed work
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/cloud-run/cloud-run-9${{ github.run_attempt }}.sealed
+          archive: false
+          retention-days: 1
+      - name: The job is over within a minute of its agent
+        run: |
+          took=$(($(date +%s) - $(cat "$RUNNER_TEMP/over")))
+          echo "$took s after it"
+          [ "$took" -lt 60 ]
