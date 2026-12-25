@@ -412,20 +412,26 @@ describe("a check that asked for nothing but proof, handed in with no commit", F
     expect(g.seen).toHaveLength(3);
   });
 
-  it("isn't answered by a run the engine stopped as it handed in: what the check found still counts", async () => {
-    await failed([noProof, ship]);
-    const { runner } = g.w;
-    const { gh } = runner.deps;
-    runner.deps.gh = (args, signal) => {
-      if (args[0] === "pr" && args[1] === "edit") void runner.stopAll();
-      return gh(args, signal);
-    };
-    const { attempts } = await handsIn();
-    runner.deps.gh = gh;
-    expect(attempts.at(-1)).toMatchObject({ outcome: "orphaned", pr: PR });
-    expect([failedTries(), g.last()?.verdict]).toEqual([1, "fix"]);
-    await g.review();
-    expect(g.seen).toHaveLength(1);
+  it("isn't answered by proof alone when the engine stopped the run as it handed in, but is by a dispute", async () => {
+    for (const [disputed, tries, asked] of [
+      [undefined, 1, 1],
+      [WORDS, 0, 4],
+    ] as const) {
+      await failed([noProof, ship, ship, ship]);
+      const { runner } = g.w;
+      const { gh } = runner.deps;
+      runner.deps.gh = (args, signal) => {
+        if (args[0] === "pr" && args[1] === "edit") void runner.stopAll();
+        return gh(args, signal);
+      };
+      const { attempts } = await handsIn(disputed ? { disputed } : {});
+      runner.deps.gh = gh;
+      expect(attempts.at(-1)).toMatchObject({ outcome: "orphaned", pr: PR });
+      expect(failedTries()).toBe(tries);
+      await g.review();
+      expect(g.seen).toHaveLength(asked);
+      await g.close();
+    }
   });
 
   it("is the group's when an agent then failed that code, or had before", async () => {

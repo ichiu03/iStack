@@ -61,14 +61,15 @@ process calls the engine.
   the watch of those approvals), `start-rows.ts` (their `starts` table), `waits.ts` (the tickets a
   ticket waits for: read and judged), `wait-rows.ts` (the `awaited` table), `watch.ts` (the watches'
   loop), `board.ts` (the one-page window's data), `merges.ts` (`Merges`: the watch that merges by
-  itself, and `readiness`, whether a PR may be), `merge-rows.ts` (its `merges` table),
+  itself, and `readiness`, whether a PR may be), `merge-rows.ts` (its `merges` and `merge_facts` tables),
   `risk.ts` (a finished change's risk by its files, and whether it can be undone), `one-way-rows.ts`
   (its `one_ways` table), `named-tests.ts` (the existing tests a ticket says change, which the
   user's yes covers: read, and told to the worker), `wanted-proof.ts` (the proof the user wants to see, told to the worker),
   `okayed-tests.ts` (a finished PR compared with them),
   `check-lines.ts` (what a change does to the tests and checks, line by line),
   `switched-off.ts` (checks switched off on GitHub) and `switched-off-rows.ts` (its `checks_off` table),
-  `clashes.ts` (open PRs that changed the same file),
+  `clashes.ts` (open PRs that changed the same file), `latest.ts` (whether a PR's verdict still stands on the
+  newest code), `turns.ts` (what is done about one that doesn't, and whose turn it is), `retest-rows.ts` (its `retests` and `seen_tips` tables),
   `gh-problem.ts` (a gh failure in plain words), `catch-up.ts` (the catch-up report),
   `page.ts` and `live-reads.ts` (the main page's lists, and what GitHub last showed of each PR),
   `catch-up-picks.ts` (what it recommends, and what comes first), `last-words.ts` (an agent's final
@@ -92,6 +93,10 @@ process calls the engine.
   skills. Left out: `poteto-mode/scripts/` (PR and worktree tools a worker can't run),
   `skills/statechart/` (it needs Bun and Lean) and the guide's pictures. `vendored.json` has the
   source, version, commit and each file's git blob id there.
+- `engine/src/pstack/`: always the newest pstack. `newest.ts` (`Newest`: the daily look), `copy.ts` (a version
+  got from GitHub, kept in a folder of its own, and what is wrong with it), `load.ts` (whether Claude Code
+  loads it), `judge.ts` (the fresh agent that reads what changed), `rows.ts` (the `pstack_updates` table) and
+  `in-use.ts` (which one runs work by, and what the user is told).
 - `engine/src/review/`: Layer 6, the AI reviewer (run by the conductor, or by hand with
   `pnpm review`) and the done check (`pnpm done-check`). Reviewer: `result.ts` (`ReviewResult`, its JSON
   Schema and validator; no dependencies), `port.ts` (`ReviewInput`, `Reviewer`, `runReview`, the
@@ -352,8 +357,9 @@ process calls the engine.
   tests (`*.test.ts`, `e2e/`, `test/` folders, `test-*.sh`, `test-support/`) and what judges them
   (test config, `package.json`, `ci/`), and the rules
   agents work under (`.istack/` `agents.yaml`, `prices.yaml` and `risk.yaml`, `AGENTS.md`,
-  `engine/src/registry.ts`, `engine/src/review/` and, in
-  `engine/src/conductor/`, `dispatch.ts`, `merges.ts`, `clashes.ts`, `undo.ts`, `undo-git.ts`,
+  `engine/src/registry.ts`, `engine/src/review/`, `engine/src/pstack/` and, in
+  `engine/src/conductor/`, `dispatch.ts`, `merges.ts`, `clashes.ts`, `latest.ts`, `turns.ts`, `merge-rows.ts`,
+  `retest-rows.ts`, `undo.ts`, `undo-git.ts`,
   `undo-words.ts`, `main-checks.ts`, `pr-waits.ts`, `named-tests.ts`, `okayed-tests.ts`, `check-lines.ts`,
   `switched-off.ts`, `switched-off-rows.ts`, `risk.ts`, `reviews.ts`, `review-judge.ts`, `review-rows.ts`,
   `verdict.ts`, `skill-edit.ts`, `proof-brief.ts`, `wanted-proof.ts`, `proof-desk.ts`, `claude-worker.ts`, `secrets.ts`,
@@ -1743,6 +1749,48 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
   with the evidence, at the end of the PR's text (`withNote`), and in the attempt's and the ticket's reason. A bug that won't show when forced is a
   ticket that can't be done as asked (`ticket-problem.md`): no PR, and no try used up.
 
+## Always the newest pstack
+pstack's text steers every agent, so a run works by the newest version, but never by one nobody has looked at.
+- **When** (`Newest`): once a day, and as an engine starts. An hour later when GitHub couldn't be read or the day's money
+  limit has no room. An engine on a store of its own (`ISTACK_DB`: a test's, a sample's) looks only where
+  `ISTACK_PSTACK_URL` says. Once no look has worked for a week (`noteLook`), the user is told on the card one that is
+  `broken` has.
+- **Getting it** (`fetch.ts`): the newest commit of `cursor/plugins`, in a repo of its own for each look, deleted after: one
+  git was stopped in would refuse the next. Only the list of files comes, then the files a run gets, and it stops at
+  32 MB. No login goes along, no redirect is followed. Only `harness/pstack/claude-code` counts, less what
+  `vendor/pstack/` leaves out: a version is known by a hash of the files a run gets (`tree`), so a change of anything
+  else is no newer one, and nothing brings back one the user went back from. Each file that comes must have the id git
+  named it by. A run never gets anything from GitHub itself.
+- **Whether runs would work by it** (`copy.ts`: `fileWrong`, `wrongWith`), which asks no model and comes before Claude Code sees it.
+  It may hold only what it holds today: `.claude-plugin/plugin.json`, three files at its root, `agents/*.md`,
+  `skills/**` and `docs/**`, in that very case and plain text, as Claude Code runs or loads files of other names by itself. All
+  the files iStack leads an agent to are there, the decision log's columns are the same, the manifests and the heads of
+  agents and skills say no more than a list of harmless keys, and no skill's text has a command Claude Code would
+  run as it loads the skill. Then Claude Code is started on it up to the list of what it loaded, with no login and an
+  address that leads nowhere (`loadWrong`). One that fails is `broken`: never used, and the user is told why.
+- **What changed** (`judge.ts`): a fresh agent with only Read, Glob and Grep gets all of git's diff against the version in use, in
+  what it is asked, so that it can't pass a part it never opened; and both versions to look things up in. The diff is made
+  of the files' own bytes: nothing in them says how git is to read them. The agent is asked for anything that would have an
+  agent send something out, read logins, run code from elsewhere, get around a limit or a check, hide something or
+  claim a yes. It runs on what a `checker` runs on, for at most $5 and 20 minutes, counted in the day's limit. A check that never
+  ended is done again a day later, not before.
+- **For the user whatever the agent says** (`doubts`): characters nobody can see, another licence, a lower number than the one in
+  use. And a change over 300,000 characters, which no agent is asked about.
+- **Then:** a clean one is `taken`: the next run copies it (`pstackInUse`), and its log says which version it works by. The next
+  "What you missed" says so in a line, with a button that goes back to the one before until there is a newer one.
+  One with something odd is `waiting`: a card under "Needs you" with Use it and Keep the old one (`POST /pstack/answer`), and
+  runs go on with the one before. One the user left isn't asked about again; a later one is compared with the one in use.
+  When pstack's makers go back to a version runs worked by before, so do runs, with nothing to read again; and one that
+  waits is asked about no more once they took it back.
+- **A conversation keeps the pstack it began with** (`StartNote.pstack`), while runs may work by it. Else its next run gets the
+  new router, and is told that pstack has changed.
+- Each is kept in `~/.istack/pstack/<tree>/`, for a month from the day it was taken, the last two for longer, and is used only while every file still has the id it
+  was checked with. Otherwise runs work by `vendor/pstack/`, as they do until one is taken, and the next look gets the same
+  one again. An iStack that ships another copy starts over.
+- Known gaps: the agent can miss something, and what it says is only its word: the run's sandbox and denials are what hold.
+  A run on GitHub's machines works by the copy iStack ships. Rough versions use the shipped prototype playbook. No real
+  model has judged an update yet.
+
 ## High risk: a plan first
 - A ticket is high risk by its `risk:high` label, or by what a pull request of it changed (`raisedRisk`,
   noted by `realRisk` before its review and as a fix is judged, and again by `launch` before any fix of a PR whose CI hasn't passed starts,
@@ -2190,8 +2238,8 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
   - no renamed file, none added, as it can't have seen that, and none without a diff to count: a picture, any other binary, one too big to show.
 - Anything else, or anything unknown, and the whole group looks again; also when one of them failed this very
   code, when GitHub can't say, or when the new commit isn't on top of that one. The
-  one that looks at a small fix also gets the problems found before, as it runs the change. What a branch
-  brought up to date with its base brings is mostly files the PR didn't change, so the whole group looks.
+  one that looks at a small fix also gets the problems found before, as it runs the change. A branch
+  that was brought up to date with its base since is no small fix, whatever that brought: the whole group looks.
   The new commit gets all any other does: CI has to finish on it first, and its done check comes after.
 - `groupPassed(store, ticket, {pr, head})` says whether it passed at that commit: what a switch that merges
   high-risk work asks, on top of `readiness`. It is false for what one fresh agent passed, and for a small
@@ -2351,15 +2399,63 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
 - Clashes (`conductor/clashes.ts`) are between the PRs iStack's runs opened, by the files each changed.
   While an open PR with a lower number shares a file with it, whatever that PR's ticket waits for, a PR
   waits, as long as that ticket is worked on: its issue is open, or its run or review goes on though it
-  was closed (`earlierThan`, `isOver`). Any other is nobody's work, so a PR that shares a file with it waits for the user to close or merge that
-  one (`leftBefore`, `Clash.left`). With none in its way, GitHub is always asked what the base has gained that its head lacks, as
-  the user merges by hand too. If that touches one of its files, iStack asks GitHub to update its branch
-  (`update-branch`, only at the head it looked at, under the settings lock like a merge). The new head
-  drops the review, so CI, the review and the done check all pass again on both changes before it merges.
+  was closed (`earlierThan`, `isOver`). Any other is nobody's work, so a PR that shares a file with it waits
+  for the user to close or merge that one (`leftBefore`, `Clash.left`). With none in its way, it is checked
+  against the newest code, as below.
 - The ticket in the window says why it wasn't merged (`BoardRun.merge_wait`, from the `merges` row for
   the reviewed head) while merging by itself is on; the report says what was raised with it off too.
   A clash is nothing for the user to do only while it is on and not held; else the report asks for the
   label the PR needs.
+- **Checked against the newest code**: when the default branch has a commit that the PR's head lacks, whatever is
+  in it, the PR is brought up to date and checked again. Its pass stands only when there is none. So a change and
+  its revert count, as CI may have passed the PR with the first alone, and so does an empty commit.
+  - It costs about one more check for each finished change, as every merge makes the others' checks old.
+  - `stillStands` (`conductor/latest.ts`) is the one place that says so. It asks GitHub last of all before a
+    merge, as the user merges by hand too. What the branch has is from one answer, as a second one may be older;
+    all else is asked by commit. GitHub's list of files is for the words only.
+  - GitHub may answer as it did before the last merge iStack asked for. So for 10 minutes after that was seen
+    (`lastMerged`, whoever the merge is credited to) an answer that says the PR lacks nothing, but doesn't have
+    it, isn't taken, and the PR is looked at again in a minute. Later the branch was taken back.
+  - To check it again iStack asks GitHub to update the branch (`update-branch`, only at the head it looked at,
+    under the settings lock like a merge). The new head drops the review, so CI, the review and the done check
+    all have to pass again on both changes before it merges. A check that fails goes to the ticket's own agent
+    as any does, on a branch that has the newest code. One whose newest commit isn't iStack's
+    (`isOwnCommit`) is the user's to update: they pushed to it. An update is told from a merge of theirs
+    (`isUpdate`): GitHub made it, of iStack's commit and one that the default branch has. One they made in
+    GitHub's own conflict editor looks the same.
+  - A PR isn't updated while anything else holds it: the label, a yes, a draft, a clash, a conflict, a check that
+    isn't done, proof that is missing, or a check that is switched off. A label
+    stays after the update, unless that touched a protected file the PR changes too (`touchedChanges`).
+  - Each is kept (`retests`, one row per head) with why, before GitHub is asked, so one that timed out or that
+    the engine died on counts too. It is taken back only when GitHub surely refused the first request for it
+    and the head shows no such update: another engine's request may have done it. A merge's `notes` in the
+    report say each one.
+  - At most 3 for one run's work, then it waits for the user. While it is a PR's turn nothing else of iStack's
+    goes in, so these run out only when the branch moves by a push or merge of the user's, or by another PR
+    once its two hours are over.
+  - A branch that was taken back: where it was as each review of the PR began is kept (`seen_tips`), and what each
+    update brought (`retests.tip`). When it lacks such a commit now and the PR's branch still has some of what
+    was dropped, the PR waits for the user, as merging would bring that in again; that ends once the
+    branch has it again. When the PR was only checked with it, it is checked again on what the branch is now,
+    as soon as that has a commit the PR lacks: until then GitHub has nothing to update it with, and it waits,
+    holding up no other. A review from before `seen_tips` was kept isn't known of, nor what CI alone passed with.
+  - Not looked for: a push or merge by hand, or by an engine on another Mac, between the last look and the
+    merge.
+- **One at a time** (`conductor/turns.ts`): of the PRs that only have to be checked again, or wait for their
+  turn (`MergeRow.ready`), the one opened first is updated, checked and merged, whether or not they share files;
+  the others wait and say "after #n". So each of five ready at once is checked again about once.
+  - A turn lasts from the update for 2 hours at most, and ends sooner when the PR goes in, goes back to its
+    agent, has its ticket closed, or is held by something that only the user or another PR can end
+    (`MergeRow.held`). So a stuck one never holds the rest for good; one whose update GitHub never made goes last.
+  - One whose pass still stands waits too while another has its turn, or it would make that check old.
+  - The claim of a merge, and of a turn, look at this again in their own transaction. The claim also refuses
+    when any other PR's merge was asked for since this one was compared, is still unanswered, or was seen to be
+    answered since (`mergingSince`, `merge_facts.ended_at`), whichever engine asked, and keeps that as why; and no PR
+    is looked at while GitHub hasn't said what became of one. A time later than now is from a clock that was set
+    back since, and holds nothing up; when it was set back since the look itself, the PR is looked at again.
+- As what iStack merges now has the very files that passed on its PR, a check that then fails on the default
+  branch is one that changed its mind ("When main breaks": nobody is blamed), unless something came in
+  between the last look and the merge.
 - So nothing is merged while automatic reviews are off or paused, nor while the default branch fails its
   checks since something the engine merged ("When main breaks"). The setting's answer says so (`held`).
 - The command is `gh pr merge <n> --merge --match-head-commit <head> -R <repo>`: never `--admin` or
@@ -2412,7 +2508,7 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
 
 ## Switched-off checks
 - While merging by itself is on, `switched-off.ts` says whether the checks are on, by what GitHub says
-  right before each merge, else every 5 minutes. While one is off or can't be read it is asked once a
+  right before each merge and each update of a branch, else every 5 minutes. While one is off or can't be read it is asked once a
   minute, and nothing is asked for each waiting PR, however many there are. The undo of a merge that
   broke main waits for it too (`#offFirst`, `undo.ts`), and is still made and opened. Whatever else holds
   that undo, or keeps main from passing, comes after it, since with CI off no check ever starts.

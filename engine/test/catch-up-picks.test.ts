@@ -208,7 +208,7 @@ describe("a finished pull request", () => {
   const PASSED = "Its checks and its review passed.";
   const live = (page: object = {}, why: string | null = null, more: object = {}) =>
     ({
-      ...{ base: "main", state: "OPEN", label: false, why, recheck: false },
+      ...{ base: "main", state: "OPEN", label: false, why, alone: why, recheck: false },
       ...{ risk: { level: "low", raised: null }, one_way: null, ...more },
       page: {
         ...{ done: true, ci: { state: "success" }, verdict: { current: true }, reasons: [] },

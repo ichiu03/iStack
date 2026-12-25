@@ -213,6 +213,23 @@ describe("after a fix", FLOW, () => {
     expect(g.seen).toHaveLength(6);
   });
 
+  it("asks the whole group again once the branch is brought up to date, whatever that brings", async () => {
+    const page = { filename: "page-1.md", status: "added" };
+    g = await groupWorld([ship, fail, ship, ...Array(4).fill(ship)], [...RISKY, page]);
+    await g.review();
+    const { head } = g.w.github;
+    g.w.github.commit({ "page-1.md": "The page.\nFixed.\n" });
+    await g.w.reviews.poll(); // sees that it was fixed
+    await g.review();
+    expect(g.last()?.result?.group?.after).toBe(head);
+    expect(g.seen).toHaveLength(4);
+    g.w.github.gain({}); // a commit that leaves every file as it was
+    g.w.github.update();
+    await g.review();
+    expect(g.seen).toHaveLength(7);
+    expect(g.last()?.result?.group?.after).toBeUndefined();
+  });
+
   it("measures small fixes together, from the last commit the whole group looked at", async () => {
     const before = await after(changed(30, "a.ts"), fail, ship, ship, ship);
     expect(g.seen).toHaveLength(4);

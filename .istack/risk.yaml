@@ -19,6 +19,10 @@ levels:
       - "engine/src/conductor/cloud-*.ts"    # runs beside the Claude sign-in
       - "engine/src/conductor/dispatch.ts"   # enforces the money limits
       - "engine/src/conductor/merges.ts"     # merging
+      - "engine/src/conductor/merge-rows.ts"      # keeps what was merged, and what is ready to be
+      - "engine/src/conductor/retest-rows.ts"     # keeps whose turn it is
+      - "engine/src/conductor/latest.ts"     # says whether a check still counts on the newest main
+      - "engine/src/conductor/turns.ts"      # says what is done about one that doesn't, and whose turn it is
       - "engine/src/conductor/pr-waits.ts"       # says what waits for the user's label
       - "engine/src/conductor/okayed-tests.ts"   # says which test changes a yes covers
       - "engine/src/conductor/check-lines.ts"    # finds the changed lines of a check
@@ -47,6 +51,7 @@ levels:
       - "engine/src/conductor/wanted-proof.ts" # and what proof the user asked for
       - "engine/src/conductor/proof-desk.ts" # runs an agent's app outside its own sandbox
       - "engine/src/review/**"   # the checking agents
+      - "engine/src/pstack/**"   # which text from outside steers every agent
       - "engine/src/try/lock.ts" # the sandbox a pull request is tried in
       - "engine/src/work-skills.ts"          # the checking agents' rules
       - "ci/**"                  # judges every change

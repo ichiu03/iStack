@@ -16,6 +16,7 @@ import type {
   TicketState,
 } from "../api.ts";
 import { PROBLEM_TABLE, type ProblemStore, problemStore } from "../problems/rows.ts";
+import { PSTACK_TABLE, type UpdateStore, updateStore } from "../pstack/rows.ts";
 import type { ReviewResult } from "../review/result.ts";
 import { ROUGH_TABLE, type RoughStore, roughStore } from "../rough/rows.ts";
 import { AGAIN_TABLES, type AgainStore, againStore } from "./again-rows.ts";
@@ -24,11 +25,12 @@ import { CLOUD_TABLES, type CloudStore, cloudStore } from "./cloud-rows.ts";
 import { DECISIONS_TABLE, type DecisionStore, decisionStore } from "./decision-rows.ts";
 import { KEPT_TABLES, type KeptStore, keptStore } from "./kept-rows.ts";
 import { LOOKS_TABLE, type LookStore, lookStore } from "./look-rows.ts";
-import { MERGES_TABLE, type MergeStore, mergeStore } from "./merge-rows.ts";
+import { MERGE_FACTS_TABLE, MERGES_TABLE, type MergeStore, mergeStore } from "./merge-rows.ts";
 import { NAMES_TABLE, type NameStore, nameStore } from "./name-rows.ts";
 import { ONE_WAYS_TABLE, type OneWayStore, oneWayStore } from "./one-way-rows.ts";
 import { PLAN_TABLES, type PlanStore, planStore } from "./plan-rows.ts";
 import { PLANTED_TABLE, type PlantStore, plantStore } from "./planted-rows.ts";
+import { RETESTS_TABLE, type RetestStore, retestStore } from "./retest-rows.ts";
 import {
   CI_TABLE,
   EARLIER,
@@ -274,6 +276,7 @@ export interface TicketStore
     MergeStore,
     OneWayStore,
     LookStore,
+    RetestStore,
     ChecksOffStore,
     DecisionStore,
     CatchUpStore,
@@ -283,6 +286,7 @@ export interface TicketStore
     RoughStore,
     AgainStore,
     PlantStore,
+    UpdateStore,
     PlanStore,
     TasteStore,
     CloudStore {
@@ -439,6 +443,8 @@ function connect(file: string): DatabaseSync {
     db.exec(KEPT_TABLES);
     db.exec(ONE_WAYS_TABLE);
     db.exec(LOOKS_TABLE);
+    db.exec(RETESTS_TABLE);
+    db.exec(MERGE_FACTS_TABLE);
     db.exec(CHECKS_OFF_TABLE);
     db.exec(UNDO_TABLES);
     db.exec(AGAIN_TABLES);
@@ -449,6 +455,7 @@ function connect(file: string): DatabaseSync {
     db.exec(ROUGH_TABLE);
     db.exec(CLOUD_TABLES);
     db.exec(PLANTED_TABLE);
+    db.exec(PSTACK_TABLE);
     db.exec(EARLIER_ROUNDS_TABLE);
     return db;
   } catch (error) {
@@ -511,6 +518,7 @@ export function openStore(file: string): TicketStore {
       UNION ALL SELECT usd - charge - ${EARLIER}, charge, started_at FROM reviews
       UNION ALL SELECT usd, 0, started_at FROM earlier_reviews
       UNION ALL SELECT usd - charge, charge, started_at FROM planted_checks
+      UNION ALL SELECT usd - charge, charge, started_at FROM pstack_updates
       UNION ALL SELECT iif(ended_at IS NULL, 0, usd), iif(ended_at IS NULL, usd, 0), started_at
         FROM alfred_runs) WHERE started_at >= :since`,
   );
@@ -579,6 +587,7 @@ export function openStore(file: string): TicketStore {
     ...sentBackStore(db),
     ...oneWayStore(db),
     ...lookStore(db),
+    ...retestStore(db),
     ...checksOffStore(db),
     ...mergeStore(db),
     ...undos,
@@ -594,6 +603,7 @@ export function openStore(file: string): TicketStore {
     ...tastes,
     ...cloudStore(db),
     ...plantStore(db),
+    ...updateStore(db),
     tickets: () => all.all() as unknown as Ticket[],
     ticket,
     upsert(facts, now) {

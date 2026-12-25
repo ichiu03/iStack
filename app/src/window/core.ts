@@ -34,6 +34,7 @@ import { listed, ordered, selectedTicket, takeOrder } from "./core-order.ts";
 import { planPart, planUndone } from "./core-plan.ts";
 import { missCards, missOf } from "./core-planted.ts";
 import { problemsPart } from "./core-problems.ts";
+import { PSTACK_CARD, pstackAnswer, pstackCards } from "./core-pstack.ts";
 import { reportPart } from "./core-report.ts";
 import { roughPart } from "./core-rough.ts";
 import { stand, waitsFor } from "./core-stand.ts";
@@ -53,7 +54,7 @@ import {
 } from "./core-state.ts";
 import { namesPart } from "./core-tags.ts";
 import { tastePart } from "./core-taste.ts";
-import { buildView, noticeOf } from "./core-view.ts";
+import { buildView, type Notice, noticeOf } from "./core-view.ts";
 import { render } from "./h.ts";
 import {
   type AlfredView,
@@ -550,7 +551,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     const left = asked !== null && idOf(asked) !== id;
     if (left) alfred.leaveQuestion(true);
     if (id !== state.selected) Object.assign(state, { whyOpen: false, log: "Loading…" });
-    Object.assign(state, { selected: id, arriving: null, miss: null });
+    Object.assign(state, { selected: id, arriving: null, miss: null, pstackOpen: false });
     swapped = 0;
     turned = true;
     turnedTo(id);
@@ -769,6 +770,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   /** Opens what is said of a mistake the check passed, or closes it. */
   function openMiss(id: number): void {
     state.miss = state.miss === id ? null : id;
+    state.pstackOpen = false;
     draw();
     reveal(byTestId(IDS.notice));
   }
@@ -789,7 +791,31 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     );
   }
 
-  const NOTICES = {
+  /** Opens what is said of a newer pstack, or closes it. */
+  function openPstack(): void {
+    state.pstackOpen = !state.pstackOpen;
+    state.miss = null;
+    draw();
+    reveal(byTestId(IDS.notice));
+  }
+
+  /** The user has said whether to use it, or that they want one in use no longer. */
+  function answerPstack(said: { id: number; use: boolean } | null): Promise<void> | undefined {
+    if (!said) return;
+    return bridge.answerPstack(said.id, said.use).then(
+      () => {
+        state.pstackOpen = false;
+        return refresh();
+      },
+      (error) => {
+        state.failed = `Couldn't note that about pstack: ${whyNot(error)}`;
+        draw();
+      },
+    );
+  }
+
+  /** What the button of each does; `other` for its second one. */
+  const NOTICES: Record<Notice["kind"], (other: boolean) => unknown> = {
     failed: () => {
       state.failed = null;
       draw();
@@ -797,6 +823,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     proof: () => readProof(true),
     sync,
     planted: seeMiss,
+    pstack: (other) => answerPstack(pstackAnswer(state, other)),
     paused: resumeReviews,
     main: () => {},
     report: () => showPanel("report"),
@@ -809,12 +836,13 @@ export function startCore(root: Element, bridge: IstackBridge): void {
 
   const handlers: Handlers = {
     select: ({ ticket }) => {
+      if (ticket === PSTACK_CARD) return openPstack();
       const miss = missOf(ticket);
       return miss === null ? pick(ticket) : openMiss(miss);
     },
     openGroup: ({ category }) => {
       const [first] = ordered(state, category);
-      const [miss] = category === "needs_yes" ? missCards(state) : [];
+      const [miss] = category === "needs_yes" ? [...missCards(state), ...pstackCards(state)] : [];
       if (!first && miss) return focus.to(`[data-ticket="${miss.id}"]`);
       if (first) pick(idOf(first));
       focus.to(SELECTED);
@@ -848,9 +876,9 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     openRepo: () => {
       if (state.board) window.open(`https://github.com/${state.board.repo}`);
     },
-    notice: () => {
+    notice: ({ other = false }) => {
       const shown = noticeOf(state);
-      if (shown) return NOTICES[shown.kind]();
+      if (shown) return NOTICES[shown.kind](other);
     },
     resultsWindow: ({ window }) => {
       state.results = { window, read: null, error: null };
@@ -894,6 +922,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     },
     openLink: ({ link }) => window.open(link), // main opens only what it knows the engine gave
     resumeReviews,
+    pstackBack: ({ id }) => answerPstack({ id, use: false }),
   };
 
   /** The user is at the window: what they look at or point at stays where it is (core-order.ts). */
@@ -944,7 +973,9 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   /** A button may swap for another under the pointer, so a double-click must not press both. */
   function dropSecondClick(event: Event): void {
     const again = (event as MouseEvent).detail > 1;
-    const pressed = [IDS.action, IDS.noticeAction, IDS.tastePick].map((id) => byTestId(id)).join();
+    const pressed = [IDS.action, IDS.noticeAction, IDS.tastePick, IDS.reportButton]
+      .map((id) => byTestId(id))
+      .join();
     if (again && (event.target as Element).closest(pressed)) event.stopPropagation();
   }
 

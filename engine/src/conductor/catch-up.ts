@@ -74,6 +74,7 @@ import { type LiveReads, liveReads } from "./live-reads.ts";
 import type { MergeRow } from "./merge-rows.ts";
 import {
   autoMergeSetting,
+  GOING_IN,
   MISSED,
   type Readiness,
   readiness,
@@ -348,14 +349,22 @@ function stuck(reading: Reading, ticket: BoardTicket, row: MergeRow | undefined)
   const now = reading.live.get(ticket.number);
   // What came of asking GitHub is told as that, not as why it wasn't asked.
   const kept = row?.claimed_at ? null : row?.why;
-  const why = andChecks(reading, now ? now.why : (withdrawn(ticket.github) ?? kept ?? null));
+  // Of that one GitHub shows nothing.
+  const going = kept === GOING_IN ? kept : null;
+  const live = now ? (now.why ?? going) : (withdrawn(ticket.github) ?? kept ?? null);
+  const why = andChecks(reading, live);
   if (why) return `Not merged: ${why}.`;
   return asked(row) ?? (now ? NEXT : "iStack hasn't checked it on GitHub yet.");
 }
 
-/** What the user should know before they merge a PR themselves: more risk than its ticket says. */
+/** What the user should know before they merge a PR themselves: more risk than its ticket says, or newer code. */
 function warnings(live: Readiness | undefined, one_way = live?.one_way): string[] {
-  const all = [one_way && `it can't be undone (${one_way})`, live?.risk.raised].filter(Boolean);
+  const { moved } = live?.latest ?? {};
+  const all = [
+    one_way && `it can't be undone (${one_way})`,
+    live?.risk.raised,
+    moved && `since it was checked, ${moved}`,
+  ].filter(Boolean);
   return all.length ? [`Look closely: ${all.join("; ")}.`] : [];
 }
 
@@ -969,7 +978,7 @@ function reviewedOn(store: TicketStore, { repo, number, state }: RoutedTicket): 
  */
 export async function look(
   store: TicketStore,
-  { repo, gh }: Pick<CatchUpDeps, "repo" | "gh">,
+  { repo, gh, now }: Pick<CatchUpDeps, "repo" | "gh" | "now">,
   ms: number,
   all: TicketKey[] = finishedOn(store, repo),
 ) {
@@ -986,8 +995,8 @@ export async function look(
   for (const { number } of all) {
     if (late) break;
     const pr = prOf(store, { repo, number }) as number;
-    const now = await inTime(readiness(store, gh, { repo, number }, pr), up);
-    if (now) live.set(number, now);
+    const read = await inTime(readiness(store, gh, { repo, number }, pr, { now }), up);
+    if (read) live.set(number, read);
   }
   clearTimeout(timer);
   return { live, stale: live.size < all.length ? NOT_READ : null };
@@ -1006,7 +1015,15 @@ function roughs({ store, board, since, until }: Pick<Lately, "store" | "board" |
 }
 
 type Since = { since: string | null };
-type Parts = Now & Pick<CatchUp, "merged" | "shipped" | "rough" | "planted_missed">;
+type Parts = Now & Pick<CatchUp, "merged" | "shipped" | "rough" | "planted_missed" | "pstack">;
+
+/** The newer pstack that runs work by since the period, if the user wasn't asked about it. */
+function newPstack(store: TicketStore, since: string | null, until: string) {
+  const row = store.tookUpdate(since, until);
+  if (!row) return undefined;
+  const { id, version, changed, ended_at } = row;
+  return { id, version, changed, at: ended_at ?? until };
+}
 
 /** What happened in a report's period besides what its lists show. */
 interface Period {
@@ -1050,6 +1067,12 @@ function roughWords(all: CatchUpRough[]): string[] {
   ];
 }
 
+/** What changed in how iStack itself works. */
+const changedWords = ({ pstack }: Parts, paused: boolean): string[] => [
+  ...(paused ? ["automatic reviews paused"] : []),
+  ...(pstack ? ["pstack updated"] : []),
+];
+
 /** The report's one line, after what is wrong with main. */
 const summed = (parts: Parts, usd: number, period: Period) =>
   [period.main, counted(parts, usd, period)].filter(Boolean).join(" ");
@@ -1074,7 +1097,7 @@ function counted(parts: Parts, usd: number, { empty, first, paused }: Period) {
     ...count(parts.stuck.length, "got stuck", "got stuck"),
     ...count(parts.sent_back.length, "sent back for fixes", "sent back for fixes"),
     ...roughWords(parts.rough ?? []),
-    ...(paused ? ["automatic reviews paused"] : []),
+    ...changedWords(parts, paused),
   ];
   const news = happened.length || waits.length ? happened : ["nothing shipped or got stuck"];
   const opens = waits.length ? waits : ["Nothing waits for you"];
@@ -1109,7 +1132,8 @@ function quiet(now: Lately, last: Made | undefined): boolean {
     ended({ ...now, since }).length +
     store.moves(board.repo, since, until).length +
     roughs({ ...now, since }).length +
-    store.missesBetween(board.repo, since, until).length;
+    store.missesBetween(board.repo, since, until).length +
+    (newPstack(store, since, until) ? 1 : 0);
   return spent < CENT && !news;
 }
 
@@ -1245,10 +1269,12 @@ export async function makeCatchUp(
   deps.seen?.keep(board.tickets, live, deps.now());
   const missed = store.missesBetween(repo, since, until);
   const made_for = roughs(reading);
+  const pstack = newPstack(store, since, until);
   const parts: Parts = {
     ...{ ...standing(reading), ...shipped(reading) },
     ...(missed.length && { planted_missed: missed }),
     ...(made_for.length && { rough: made_for }),
+    ...(pstack && { pstack }),
   };
   const basis: Basis = { payers: store.payers(repo), stood: stands(reading) };
   const spent = spentSince(basis.payers, costs, last);

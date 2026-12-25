@@ -69,6 +69,9 @@ const compared = async (gh: Gh, repo: string, from: string, to: string) =>
   JSON.parse(await gh(["api", `repos/${repo}/compare/${from}...${to}`])) as {
     status: string;
     files: ChangedFile[];
+    /** At most 250 of them. */
+    commits?: { parents?: unknown[] }[];
+    total_commits?: number;
   };
 
 const passed = ({ said }: Checker) => said === "pass" || said === "notes";
@@ -93,10 +96,13 @@ const counts = ({ filename, previous_filename, status, patch }: ChangedFile, had
 
 /**
  * Whether what came on top of the commit the whole group judged is small, as GitHub shows it: few lines, in
- * files it saw, none of them high risk. Throws when GitHub can't say.
+ * files it saw, none of them high risk, and no other branch's work, as when it was brought up to date. Throws
+ * when GitHub can't say.
  */
 async function isSmall(gh: Gh, repo: string, whole: Review, to: string): Promise<boolean> {
-  const { status, files } = await compared(gh, repo, whole.head, to);
+  const { status, files, commits = [], total_commits } = await compared(gh, repo, whole.head, to);
+  const joins = commits.some(({ parents = [] }) => parents.length > 1);
+  if (joins || (total_commits ?? 0) > commits.length) return false;
   const had = whole.result?.group?.files ?? [];
   if (files.length > SMALL.files || !files.every((one) => counts(one, had))) return false;
   const lines = files.reduce((sum, { changes = Number.POSITIVE_INFINITY }) => sum + changes, 0);

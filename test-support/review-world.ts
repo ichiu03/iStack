@@ -74,10 +74,13 @@ interface Comment {
 
 const CONCLUSION = { green: "success", red: "failure", pending: null, cancelled: "cancelled" };
 
-/** GitHub, as far as a review looks: PR 107's state, CI per commit, its comments. */
+/** GitHub, as far as a review looks: one PR's state (107's), CI per commit, its comments. */
 export class ReviewGithub {
   readonly origin: string;
-  issue: RunIssue = issue(TICKET, DOCS_TICKET);
+  readonly ticket: number;
+  readonly #pr: number;
+  readonly #branch: string;
+  issue: RunIssue;
   pr = { title: "Explain it", body: PR_BODY, state: "OPEN", mergeable: "MERGEABLE" };
   /** CI's result for a commit; `ci` for one not named. */
   ci: Ci = "green";
@@ -97,54 +100,80 @@ export class ReviewGithub {
   afterView: () => Promise<unknown> = async () => {};
   readonly #runs: Gh;
   #head = "";
+  /** Where `main` was as the PR was first asked for. */
+  #opened = "";
 
-  constructor(origin: string, prsFile: string) {
+  constructor(origin: string, prsFile: string, ticket = TICKET) {
     this.origin = origin;
+    this.ticket = ticket;
+    this.#pr = ticket + 100;
+    this.#branch = `istack/${ticket}/claude-code/1`;
+    this.issue = issue(ticket, DOCS_TICKET);
+    this.pr.body = PR_BODY.replace(`#${TICKET}`, `#${ticket}`);
     this.#runs = fakeRunGh(() => world(this.issue), prsFile);
   }
 
   git(...args: string[]): string {
-    return execFileSync("git", ["-C", this.origin, ...args], { encoding: "utf8" }).trim();
+    // Who runs the tests may have git name them as the committer: here that is who GitHub says it is.
+    const env = { ...process.env, GIT_COMMITTER_NAME: undefined };
+    return execFileSync("git", ["-C", this.origin, ...args], { encoding: "utf8", env }).trim();
   }
 
   /** The PR branch's commit (the last one known once the branch is gone), also as its pull ref. */
   get head(): string {
-    const ref = `refs/heads/${BRANCH}`;
+    const ref = `refs/heads/${this.#branch}`;
     const now = this.git("for-each-ref", "--format=%(objectname)", ref);
     if (now) this.#head = now;
-    this.git("update-ref", `refs/pull/${PR}/head`, this.#head);
+    this.git("update-ref", `refs/pull/${this.#pr}/head`, this.#head);
     return this.#head;
+  }
+
+  /** Commits a tree on `parents`, as someone does on GitHub: a branch's new head. */
+  #commit(branch: string, title: string, tree: string, parents: string[], by = "t"): void {
+    const who = ["-c", `user.name=${by}`, "-c", "user.email=t@example.com"];
+    const from = parents.flatMap((one) => ["-p", one]);
+    const made = this.git(...who, "commit-tree", tree, "-m", title, ...from);
+    this.git("update-ref", `refs/heads/${branch}`, made);
+  }
+
+  /** `main` gains `files` (null for one it loses), as when someone merges them. */
+  gain(files: Record<string, string | null>): void {
+    const tree = this.#with("main", files);
+    this.#commit("main", "What someone merged", tree, [this.git("rev-parse", "main")]);
+  }
+
+  /** The PR's branch gains `files`, as when someone pushes them. */
+  commit(files: Record<string, string | null>): void {
+    this.#commit(this.#branch, "a change", this.#with(this.head, files), [this.head]);
+  }
+
+  /** The tree of `of` with `files` in it (null for one it loses). */
+  #with(of: string, files: Record<string, string | null>): string {
+    const env = { ...process.env, GIT_INDEX_FILE: join(this.origin, "gaining") };
+    const git = (args: string[], input?: string) =>
+      execFileSync("git", ["-C", this.origin, ...args], { encoding: "utf8", env, input }).trim();
+    git(["read-tree", of]);
+    for (const [name, text] of Object.entries(files)) {
+      const blob = text === null ? "0".repeat(40) : git(["hash-object", "-w", "--stdin"], text);
+      const mode = text === null ? "0" : "100644";
+      git(["update-index", "--index-info"], `${mode} ${blob}\t${name}\n`);
+    }
+    return git(["write-tree"]);
   }
 
   /** Brings the PR's branch up to date as GitHub does when asked: a merge of `main`, once it has `files`. */
   update(files: Record<string, string> = {}): string {
-    const env = { ...process.env, GIT_INDEX_FILE: join(this.origin, "updating") };
-    const who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
-    const git = (args: string[], input?: string) =>
-      execFileSync("git", ["-C", this.origin, ...who, ...args], {
-        ...{ encoding: "utf8", env, input },
-      }).trim();
-    const commit = (branch: string, title: string, ...parents: string[]) => {
-      git(["read-tree", parents[0] as string]);
-      for (const [name, text] of Object.entries(files)) {
-        const blob = git(["hash-object", "-w", "--stdin"], text);
-        git(["update-index", "--add", "--cacheinfo", `100644,${blob},${name}`]);
-      }
-      const from = parents.flatMap((one) => ["-p", one]);
-      const made = git(["commit-tree", git(["write-tree"]), "-m", title, ...from]);
-      git(["update-ref", `refs/heads/${branch}`, made]);
-      return made;
-    };
-    const [main, before] = [this.git("rev-parse", "refs/heads/main"), this.head];
-    const theirs = Object.keys(files).length ? commit("main", "What someone merged", main) : main;
-    commit(BRANCH, "Merge branch 'main'", before, theirs);
+    if (Object.keys(files).length) this.gain(files);
+    const [ours, main] = [this.head, this.git("rev-parse", "main")];
+    const tree = this.git("merge-tree", "--write-tree", ours, main);
+    this.#commit(this.#branch, "Merge branch 'main'", tree, [ours, main], "web-flow");
     return this.head;
   }
 
   /** Merges the PR as the user does on GitHub: into main, its branch deleted. */
   merge(): void {
     this.git("update-ref", "refs/heads/main", this.head);
-    this.git("update-ref", "-d", `refs/heads/${BRANCH}`);
+    this.git("update-ref", "-d", `refs/heads/${this.#branch}`);
     this.pr.state = "MERGED";
   }
 
@@ -169,7 +198,7 @@ export class ReviewGithub {
       return view;
     },
     "pr edit": async (args) => {
-      if (args[2] !== String(PR) || args[3] !== "--body-file" || args.length !== 7) {
+      if (args[2] !== String(this.#pr) || args[3] !== "--body-file" || args.length !== 7) {
         throw new Error(`unexpected pr edit: ${args.join(" ")}`);
       }
       this.pr.body = await readFile(args[4] as string, "utf8");
@@ -186,11 +215,13 @@ export class ReviewGithub {
   };
 
   #view() {
+    this.#opened ||= this.git("rev-parse", "refs/heads/main");
     const [owner, name] = FAKE_REPO.split("/");
     const repository = { name, owner: { login: owner } };
     return {
-      ...{ number: PR, headRefOid: this.head, baseRefName: "main", ...this.pr },
-      baseRefOid: this.git("rev-parse", "refs/heads/main"),
+      ...{ number: this.#pr, headRefOid: this.head, baseRefName: "main", ...this.pr },
+      // As on GitHub: where `main` was as the PR was opened, not where it is now.
+      baseRefOid: this.#opened,
       labels: this.labels.map(({ name }) => ({ name })),
       closingIssuesReferences: [...this.pr.body.matchAll(/Closes #(\d+)/g)].map(([, n]) => ({
         number: Number(n),
@@ -228,20 +259,72 @@ export class ReviewGithub {
       found.body = body;
       return JSON.stringify(found);
     }
-    if (!args.includes("POST") || path !== `issues/${PR}/comments`) return null;
+    if (args.includes("PUT") && path === `pulls/${this.#pr}/update-branch`) {
+      this.update();
+      return JSON.stringify({ message: "Updating pull request branch." });
+    }
+    if (!args.includes("POST") || path !== `issues/${this.#pr}/comments`) return null;
     const made = { id: 500 + this.comments.length, body, user: { login: FAKE_LOGIN } };
     this.comments.push(made);
     return JSON.stringify(made);
   }
 
+  /** A commit as GitHub shows it; a 404 for one it hasn't got. */
+  #commitOf(ref: string) {
+    try {
+      const said = this.git("log", "-1", "--format=%H%n%cn%n%P", ref).split("\n");
+      const [sha, login, parents = ""] = said;
+      const on = parents.split(" ").filter(Boolean);
+      return { sha, committer: { login }, parents: on.map((one) => ({ sha: one })) };
+    } catch {
+      throw new Error("gh: Not Found (HTTP 404)");
+    }
+  }
+
+  /** What `to` has that `from` lacks, and the other way round, as GitHub compares two commits. */
+  #compare(from: string, to: string) {
+    this.#commitOf(from);
+    this.#commitOf(to);
+    const [behind = 0, ahead = 0] = this.git(
+      "rev-list",
+      "--left-right",
+      "--count",
+      `${from}...${to}`,
+    )
+      .split("\t")
+      .map(Number);
+    const news = this.git("rev-list", "--reverse", `${from}..${to}`).split("\n").filter(Boolean);
+    const one = behind ? "behind" : "identical";
+    return {
+      ...{ ahead_by: ahead, behind_by: behind, total_commits: ahead },
+      status: ahead ? (behind ? "diverged" : "ahead") : one,
+      ...{ commits: news.map((sha) => this.#commitOf(sha)), files: this.#counted(from, to) },
+      merge_base_commit: this.#commitOf(this.git("merge-base", from, to)),
+    };
+  }
+
+  /** What `to` changed since it and `from` parted, with how many lines of each file. */
+  #counted(from: string, to: string) {
+    const lines = this.git("diff", "--numstat", "--no-renames", `${from}...${to}`).split("\n");
+    return this.changed(from, to).map((file, i) => {
+      const [added, removed] = (lines[i] ?? "").split("\t").map(Number);
+      const patch = `@@ -1 +1 @@${"\n+a".repeat(added || 0)}${"\n-a".repeat(removed || 0)}`;
+      return { ...file, changes: (added || 0) + (removed || 0), patch };
+    });
+  }
+
   #read(path: string): unknown {
+    const [, from, to] = /^compare\/(\w+)\.\.\.(\w+)$/.exec(path) ?? [];
+    return from && to ? this.#compare(from, to) : this.#about(path);
+  }
+
+  #about(path: string): unknown {
+    // Any other branch that a test only names is where `main` is.
+    if (/^commits\/(?![0-9a-f]{40})/.test(path)) return this.#commitOf("main");
     const sha = /[0-9a-f]{40}/.exec(path)?.[0] ?? "";
     if (path.startsWith("actions/runs?")) return { workflow_runs: [this.#run(sha)] };
     if (path.startsWith("actions/runs/900/jobs")) return { jobs: this.#jobs(this.head) };
-    if (path === `commits/${sha}`) {
-      const parents = this.git("rev-list", "--parents", "-n1", sha).split(" ").slice(1);
-      return { parents: parents.map((one) => ({ sha: one })) };
-    }
+    if (path === `commits/${sha}`) return this.#commitOf(sha);
     if (path === `git/trees/${sha}?recursive=1`) {
       const files = this.git("ls-tree", "-r", sha).split("\n");
       const tree = files.map((line) => {
@@ -250,20 +333,18 @@ export class ReviewGithub {
       });
       return { truncated: false, tree };
     }
-    const [, from, to] = /^compare\/([0-9a-f]{40})\.\.\.([0-9a-f]{40})$/.exec(path) ?? [];
-    if (from && to) return this.#compared(from, to);
     if (path === `commits/${sha}/status`) {
       return { statuses: [{ context: "test-guard", target_url: "", ...this.guard }] };
     }
     const lists: Record<string, () => unknown[]> = {
-      [`issues/${PR}/comments`]: () => [
+      [`issues/${this.#pr}/comments`]: () => [
         ...(this.proofPosted ? [this.#proofComment()] : []),
         ...this.comments,
       ],
-      [`pulls/${PR}/files`]: () => this.changed(),
+      [`pulls/${this.#pr}/files`]: () => this.changed(),
       // Another ticket's, which a test puts at this one's commit.
-      [`pulls/${PR + 1}/files`]: () => this.changed(),
-      [`issues/${PR}/events`]: () =>
+      [`pulls/${this.#pr + 1}/files`]: () => this.changed(),
+      [`issues/${this.#pr}/events`]: () =>
         this.labels.map(({ name, by }) => ({
           ...{ event: "labeled", label: { name }, actor: { type: by } },
           created_at: "2026-12-18T00:00:00Z",
@@ -273,27 +354,9 @@ export class ReviewGithub {
     return list && [list()];
   }
 
-  /** What changed from one commit to another, as GitHub compares the two. */
-  #compared(from: string, to: string) {
-    const [ahead, behind] = [`${from}..${to}`, `${to}..${from}`].map(
-      (range) => this.git("rev-list", "--count", range) !== "0",
-    );
-    const diff = (how: string) =>
-      this.git("diff", how, "--no-renames", `${from}...${to}`).split("\n").filter(Boolean);
-    const did = diff("--name-status").map(([letter = ""]) => STATUS[letter] ?? "changed");
-    const files = diff("--numstat").map((line, i) => {
-      const [added, removed, filename] = line.split("\t");
-      const lines = [Number(added), Number(removed)] as const;
-      const patch = `@@ -1 +1 @@${"\n+a".repeat(lines[0])}${"\n-a".repeat(lines[1])}`;
-      return { filename, status: did[i], changes: lines[0] + lines[1], patch };
-    });
-    const status = ahead ? (behind ? "diverged" : "ahead") : behind ? "behind" : "identical";
-    return { status, files };
-  }
-
-  /** What the PR changes, as GitHub lists its files. */
-  changed() {
-    const lines = this.git("diff", "--name-status", "--no-renames", `main...${this.head}`);
+  /** What the PR changes, or `to` since it and `from` parted, as GitHub lists files. */
+  changed(from = "main", to = this.head) {
+    const lines = this.git("diff", "--name-status", "--no-renames", `${from}...${to}`);
     return lines.split("\n").flatMap((line) => {
       const [letter = "", filename] = line.split("\t");
       return filename ? [{ filename, status: STATUS[letter] ?? "changed" }] : [];

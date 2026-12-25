@@ -15,6 +15,7 @@ import { CATEGORIES, ordered, partOf, selectedTicket } from "./core-order.ts";
 import { effortOptions, resultsView, settingsView } from "./core-panels.ts";
 import { planSection } from "./core-plan.ts";
 import { missCards, missNotice } from "./core-planted.ts";
+import { pstackCards, pstackNotice } from "./core-pstack.ts";
 import { adviceOf, hasNews, reportPanelView } from "./core-report-view.ts";
 import { reviewSection } from "./core-review.ts";
 import { roughButtons } from "./core-rough.ts";
@@ -42,7 +43,8 @@ function groups(state: State, now: number): Group[] {
       const at = { place: placeOf(one), agent: atWork(one) };
       return { ...names, selected: one === on, line, tag, tone, ...at };
     });
-    const cards = category === "needs_yes" ? [...missCards(state), ...tickets] : tickets;
+    const cards =
+      category === "needs_yes" ? [...missCards(state), ...pstackCards(state), ...tickets] : tickets;
     const count = category === "shipped" ? (state.board?.shipped ?? 0) : cards.length;
     const elsewhere = category === "ready" ? finishedWaits(state) : 0;
     return { category, label: LABELS[category], count, cards, ...(elsewhere && { elsewhere }) };
@@ -142,10 +144,11 @@ function ticketView(ticket: BoardTicket, board: Board, state: State, now: number
 }
 
 /** One notice, and which it is, so the core knows what its button does. */
-interface Notice {
+export interface Notice {
   kind:
     | "failed"
     | "planted"
+    | "pstack"
     | "proof"
     | "sync"
     | "paused"
@@ -188,7 +191,7 @@ function lesserNotice(state: State, because: string | null): Notice | null {
 
 /** The one notice shown: what the user opened or did comes first, then the worst. */
 export function noticeOf(state: State): Notice | null {
-  if (!state.failed) return missNotice(state) ?? troubles(state);
+  if (!state.failed) return missNotice(state) ?? pstackNotice(state) ?? troubles(state);
   const text = plainText(state, state.failed);
   return { kind: "failed", notice: { text, tone: "error", action: "OK" } };
 }

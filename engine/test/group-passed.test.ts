@@ -14,7 +14,7 @@ import {
 import { onPlant, plantedWorld } from "../../test-support/planted-world.ts";
 import { seededReview } from "../../test-support/review-seed.ts";
 import { answer, PR } from "../../test-support/review-world.ts";
-import { groupPassed } from "../src/conductor/group.ts";
+import { groupPassed, inDispute } from "../src/conductor/group.ts";
 import { changeRisk } from "../src/conductor/risk.ts";
 import type { TicketStore } from "../src/conductor/store.ts";
 import { GROUP } from "../src/review/group.ts";
@@ -164,7 +164,7 @@ describe("a review kept as passed that shouldn't be", { timeout: 60_000 }, () =>
     expect(whole("main", { ticket: "0".repeat(64) })).toBe(false);
   });
 
-  it("is a pass, but a planted check's is none, of its own numbers or of the ticket's", async () => {
+  it("is a pass that settles a dispute, but a planted check's is none, of its own numbers or of the ticket's", async () => {
     const p = await plantedWorld([onPlant("ship")]);
     try {
       await p.plant();
@@ -175,7 +175,18 @@ describe("a review kept as passed that shouldn't be", { timeout: 60_000 }, () =>
         p.w.inStore((store) => groupPassed(store, { ...p.w.key, number: key }, of));
       for (const key of [ticket?.number ?? 0, p.w.key.number])
         for (const one of [number ?? 0, PR]) expect(counts(key, { pr: one, head })).toBe(false);
+      const { repo, number: own } = p.w.key;
+      const open = () =>
+        p.w.inStore((store) => inDispute(store, p.w.key, store.latestReview(repo, own) ?? null));
+      p.w.inStore((store) => {
+        const { head: judged = "", result: review } = store.latestReview(repo, own) ?? {};
+        if (!review) throw new Error("the ticket wasn't checked");
+        const at = "2020-01-01T00:00:00.000Z";
+        store.keepDispute(p.w.key, { attempt: 1, head: judged, at, review, words: "No." });
+      });
+      expect(open()).toContain("in dispute");
       kept(p.w.github.head, "main", { checkers: all }, "ship", p.w);
+      expect(open()).toBeNull();
       expect(counts(p.w.key.number, { pr: PR, head: p.w.github.head })).toBe(true);
     } finally {
       await p.close();
