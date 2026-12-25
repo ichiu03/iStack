@@ -1,9 +1,10 @@
 // A finished PR that clashes with what has merged since is settled by its own agent, in the same PR: as
 // one of its tries, one ticket at a time, and never with a rewritten branch. One that is only behind
 // starts no run, and one the user has commits on waits for them.
+import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { afterEach, describe, expect, it } from "vitest";
-import { ends, KEY } from "../../test-support/cant-do-world.ts";
+import { COMMITS, ends, KEY } from "../../test-support/cant-do-world.ts";
 import {
   CHANGES,
   type ClashWorld,
@@ -85,6 +86,52 @@ describe("a finished PR that clashes with what merged since", { timeout: 60_000 
     expect(w.state(7)).toBe("merged");
     expect(w.onMain(SHARED)).toBe("one\ntwo of 7\ntwo of someone\nthree");
     expect(w.brief(7, 3)).toContain("`git diff newest-base...saved-work`");
+  });
+
+  /** What is asked about of the copy its second run left, and whether that is still there. */
+  const leftOf = () => {
+    const kept = w.read((store) => store.keptCopies({ repo: FAKE_REPO, number: 7 }));
+    const copy = w.attempts(7)[1]?.worktree as string;
+    return [w.runs(7)[1]?.[0], kept.map(({ what }) => what), existsSync(copy)];
+  };
+
+  it.each([
+    ["was cut off with it half settled", HALF],
+    ["was cut off with it half settled, and staged", HALF.replace(ends(), `git add -A\n${ends()}`)],
+    ["was cut off with a new file too", `echo more > new.md\n${ends()}`],
+    ["was cut off as it changed a file that didn't clash", `echo more >> theirs.md\n${ends()}`],
+    ["did nothing", ends()],
+    ["settled it, and didn't hand it in", HALF.replace(ends(), COMMITS + ends())],
+  ])("leaves a copy that goes unasked, as any other run's, when its agent %s", async (_, act) => {
+    await clashing({ "7/2": act });
+    await w.push("theirs.md", "one\n", "Say more (#56)");
+    await w.looks(2);
+    expect(leftOf()).toEqual(["failed", [], false]);
+  });
+
+  const AS = "git -c user.name=w -c user.email=w@example.com";
+  const merges = "git merge --abort\ngit checkout -q -b own HEAD~1\necho own > own.md\n";
+  it.each([
+    [
+      "staged words that its files don't have any more",
+      `echo mine > ${SHARED}\ngit add ${SHARED}\necho other > ${SHARED}\n${ends()}`,
+      `1 changed or new file (${SHARED}) and an unfinished merge`,
+    ],
+    [
+      "put words of its own among those that clash in git's index, and left its files",
+      `mine=$(echo mine | git hash-object -w --stdin)
+printf "100644 $mine 2\\t${SHARED}\\n" | git update-index --index-info\n${ends()}`,
+      `1 changed or new file (${SHARED})`,
+    ],
+    [
+      "began another merge instead",
+      `${merges}${COMMITS}git checkout -q -\n${AS} merge -q --no-ff --no-commit own\n${ends()}`,
+      "1 commit, 1 changed or new file (own.md) and an unfinished merge",
+    ],
+  ])("leaves a copy that is asked about when its agent %s", async (_, act, what) => {
+    await clashing({ "7/2": act });
+    await w.looks(2);
+    expect(leftOf()).toEqual(["failed", [what], true]);
   });
 
   it("names a file git left no markers in, and takes it as it was left only with a reason", async () => {

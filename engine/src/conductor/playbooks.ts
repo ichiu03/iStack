@@ -2,9 +2,10 @@
 // its Claude Code loads as a plugin (claudeArgs), and how its brief starts pstack. A copy, because in
 // the packaged app the originals are inside app.asar, which only this process can read (Electron's
 // node:fs).
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { packageRoot } from "../registry.ts";
+import { remove } from "./delete.ts";
 
 /** The copy in the package the engine runs from: the repo, or app.asar in the packaged app. */
 export const PSTACK = join(packageRoot(import.meta.dirname), "vendor", "pstack");
@@ -34,7 +35,7 @@ export async function readPlaybooks(from = PSTACK): Promise<[path: string, text:
 
 /** Puts a fresh copy of every file of the pstack in `from` in `dir`, for one run to read. */
 export async function placePlaybooks(dir: string, from = PSTACK): Promise<void> {
-  await rm(dir, { recursive: true, force: true }); // what a crashed engine left there
+  await remove(dir, { in: dirname(dir) }); // what a crashed engine left there
   for (const [path, text] of await readPlaybooks(from)) {
     const to = join(dir, path);
     await mkdir(dirname(to), { recursive: true, mode: 0o700 });

@@ -1,5 +1,6 @@
 // The messages of a run's commits, before the engine pushes them: GitHub messages whoever one mentions,
 // in code or not.
+import { createHash } from "node:crypto";
 import { type Clone, git, gitBytes, hardened, ownCommits, SAFE } from "./isolation.ts";
 import { unmentioned } from "./public-text.ts";
 
@@ -42,4 +43,29 @@ export async function withoutMentions(
     parent = now === was ? commit : (await made()).toString().trim();
   }
   return parent;
+}
+
+/** The id git gives a commit of these bytes, in a repo whose ids are as long as `like`. */
+const idOf = (commit: string, like: string): string =>
+  createHash(like.length === 40 ? "sha1" : "sha256")
+    .update(`commit ${commit.length}\0`)
+    .update(commit, "latin1")
+    .digest("hex");
+
+/**
+ * What withoutMentions makes of each of these commits, given parents first: by their ids, those that it
+ * makes again. `read` gives a commit's bytes.
+ */
+export async function madeAgain(
+  commits: string[],
+  read: (commit: string) => Promise<Buffer>,
+): Promise<Map<string, string>> {
+  const again = new Map<string, string>();
+  for (const commit of commits) {
+    const was = (await read(commit)).toString("latin1");
+    const [, parent = ""] = /^parent (\w+)$/m.exec(was) ?? [];
+    const now = reworded(was, again.get(parent) ?? parent);
+    if (now !== was) again.set(commit, idOf(now, commit));
+  }
+  return again;
 }

@@ -15,9 +15,9 @@ import {
   WORK,
 } from "../../test-support/cant-do-world.ts";
 import { sqlOn } from "../../test-support/one-owner-world.ts";
-import { Starts } from "../src/conductor/starts.ts";
+import { Cleanups } from "../src/conductor/cleanup.ts";
 
-const { readFile, rm, writeFile } = promises;
+const { mkdir, readFile, rm, writeFile } = promises;
 const TOKEN = `ghp_${"a".repeat(36)}`; // GitHub's shape, made up
 const wait = { timeout: 10_000, interval: 20 };
 /** Shell that waits for the test to make the file `name`. */
@@ -277,19 +277,18 @@ echo '${hook}' > .claude/settings.json; echo '${server}' > .mcp.json\n`;
 
 describe("the saves of a ticket", () => {
   const tidy = async () => {
-    const places = { workDir: x.file("work"), runsDir: x.file("runs") };
-    const starts = new Starts({ runner: x.runner, places, repo: KEY.repo });
-    await starts.poll();
-    await starts.idle();
-    await starts.stop();
+    await mkdir(x.file("temp"), { recursive: true });
+    await new Cleanups({ runner: x.runner, temp: x.file("temp") }).look();
   };
   const state = (now: string, github = "open") =>
     sqlOn(x.file("conductor.db"), `UPDATE tickets SET state = '${now}', github = '${github}'`);
 
   it("go once its work is merged, also one an engine that died never noted, and no other ticket's", async () => {
     await x.run(`${WORK}${OUT_OF_MONEY}`);
-    for (const name of ["7-9", "77-1"])
-      x.inMirror("update-ref", `refs/istack/saved/${name}`, "refs/istack/saved/7-1");
+    await x.run(`echo more > more.txt\n${OUT_OF_MONEY}`);
+    for (const table of ["save_points", "saved_work"])
+      sqlOn(x.file("conductor.db"), `DELETE FROM ${table} WHERE attempt = 2`);
+    x.inMirror("update-ref", "refs/istack/saved/77-1", "refs/istack/saved/7-1");
     await tidy();
     expect(refs().split("\n")).toHaveLength(3);
     state("merged", "closed");

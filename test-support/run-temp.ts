@@ -201,6 +201,9 @@ export default function setup(): () => void {
     if (existsSync(join(temp, name))) symlinkSync(join(temp, name), join(dir, name));
   }
   process.env.TMPDIR = dir;
+  // And where Claude Code's temp folders are, which the engine looks for beside those of the user's own runs.
+  process.env.ISTACK_CLAUDE_TEMP = join(dir, "claude");
+  mkdirSync(process.env.ISTACK_CLAUDE_TEMP);
   return () => {
     ended = true;
   };

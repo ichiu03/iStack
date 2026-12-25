@@ -1,7 +1,7 @@
 // Rough versions, in the real app: asked for by the skill's script as a call runs it, made by the real
 // engine once that script has ended, shown in every look, and opened as a page that reaches nothing.
 import { execFile } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { resolve } from "node:path";
@@ -26,6 +26,11 @@ async function ask(s: Shown): Promise<string> {
   expect(stdout).toContain("iStack makes it now");
   return /rough-[0-9a-f]{8}/.exec(stdout)?.[0] as string;
 }
+
+/** How often he has begun to make one. */
+const tries = async (s: Shown) =>
+  (await readFile(s.file("rough-turns/rough/claude-calls.jsonl"), "utf8")).match(/\n/g)?.length ??
+  0;
 
 /** The real app with a `claude` that makes them, and each page it would open noted instead. */
 const starts = (turns: (s: Shown) => Turn[]) => ({
@@ -101,6 +106,8 @@ test("one cut off by the engine's end is made again by itself, and what you miss
   } as Setup);
   await ask(s);
   await expect(s.by(IDS.madeKind)).toContainText("goes on after a call", { timeout: 20_000 });
+  // The window says so while the repo is still being copied: only from his first call on is one cut off.
+  await expect.poll(() => tries(s), { timeout: 20_000 }).toBe(1);
   await s.restart(); // the engine too, which else goes on after the app quits
   await expect(s.by(IDS.madeKind)).toContainText("goes on after a call", { timeout: 20_000 });
   await writeFile(s.file("go"), "");

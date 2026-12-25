@@ -60,11 +60,13 @@ describe.each(LOOKS)("a high-risk ticket, in %s", (look) => {
     expect(text(IDS.ticketAgent)).toEqual(["Planned by Molly"]);
   });
 
-  it("says honestly what its agent left out, and that changes it made were thrown away", () => {
+  it("says honestly what its agent left out, and that changes it made aren't used", () => {
     const one = plan({ words: { ...WORDS, breaks: [] }, thrown_away: true, by: undefined });
     const { by, text, says } = drawn(look, "awaiting_approval", one);
     expect(text(IDS.planPart)[1]).toBe("What could breakIts agent didn't say what could break.");
-    expect(says).toContain("changed files while it planned, too. iStack threw those changes away.");
+    expect(says).toContain(
+      "changed files while it planned, too. iStack doesn't use those changes.",
+    );
     expect(words(by(IDS.plan)[0] ?? "")).toContain("Its agent's plan, in its own words");
   });
 

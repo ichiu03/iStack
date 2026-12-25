@@ -53,7 +53,7 @@ import {
   toolEnv,
 } from "./claude-worker.ts";
 import { withoutMentions } from "./commit-words.ts";
-import { isFolder } from "./drop-tree.ts";
+import { isFolder, orNull, remove } from "./delete.ts";
 import { ELECTRON, electronVars } from "./electron.ts";
 import { evidenceDir } from "./evidence.ts";
 import { type Holders, holders } from "./holders.ts";
@@ -78,6 +78,7 @@ import {
   packageJson,
   pushIncoming,
   readHanded,
+  runsDirOf,
   SAFE,
   saveCommits,
   saveWork,
@@ -475,11 +476,14 @@ interface StartNote {
   whole?: { left: string | null };
 }
 
-const readNote = (log: string): Promise<StartNote> =>
-  readFile(startFile(log), "utf8").then(
-    (text) => JSON.parse(text) as StartNote,
-    () => ({}),
-  );
+async function readNote(log: string): Promise<StartNote> {
+  const text = await readFile(startFile(log), "utf8").catch(orNull);
+  try {
+    return JSON.parse(text ?? "{}") as StartNote;
+  } catch {
+    return {}; // half written, as an engine that was killed leaves it
+  }
+}
 
 /** The commit a run's clone started at; undefined when it never got one. */
 export const startedAt = async (log: string) => (await readNote(log)).base;
@@ -1466,10 +1470,10 @@ export class ClaudeRun implements WorkerRun {
     return pr;
   }
 
-  async discard(): Promise<string | null> {
+  async discard(keepCopy = false): Promise<string | null> {
     const { attempt, deps } = this.context;
-    const left = await discard(deps.isolation, attempt, toolEnv(deps.env));
-    const copy = rm(playbooksDir(attempt.log), { recursive: true, force: true });
+    const left = await discard(deps.isolation, attempt, toolEnv(deps.env), keepCopy);
+    const copy = remove(playbooksDir(attempt.log), { in: runsDirOf(deps.isolation) });
     const kept = await copy.then(() => dropDesk(attempt.log)).then(() => null, message);
     return left ?? kept;
   }

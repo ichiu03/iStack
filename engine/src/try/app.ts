@@ -9,23 +9,22 @@
 // those. Once any of it has run, iStack opens nothing in its two folders, nor the paths of these: a
 // link may be there.
 import { type ChildProcess, execFile, spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { closeSync, constants, existsSync, openSync } from "node:fs";
-import { open, readFile, rm, writeFile } from "node:fs/promises";
+import { open, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { preinstall, preinstallEnv } from "../conductor/claude-adapter.ts";
-import { claudeTemp, runEnv } from "../conductor/claude-worker.ts";
+import { runEnv } from "../conductor/claude-worker.ts";
 import { ELECTRON, electronVars } from "../conductor/electron.ts";
 import { makeTemp } from "../conductor/isolation.ts";
 import type { Gh } from "../gh.ts";
 import { type WebSetting, webSetting } from "../prove/web-setting.ts";
 import { packageRoot } from "../registry.ts";
 import { copyPr } from "../review/clone.ts";
-import { endLeft } from "./left.ts";
 import { type LockPlaces, locked } from "./lock.ts";
+import { markOf, removeTry } from "./owner.ts";
 import { TRY_LOOK } from "./pictures.ts";
 import type { TryPull } from "./pull.ts";
 
@@ -46,8 +45,9 @@ export interface CopyRequest {
   /** Where git fetches from; GitHub when not given. */
   url?: string;
   env: NodeJS.ProcessEnv;
-  /** An empty folder everything goes in. */
+  /** The folder everything goes in, and the session it is named after (newTry). */
   dir: string;
+  session: string;
   /** Stops whatever is running for it. */
   signal: AbortSignal;
   say: (line: string) => void;
@@ -227,9 +227,8 @@ async function install(copy: Copy, says: string, tmp: string, signal: AbortSigna
 
 /** The pull request's commit, copied, installed and built in `dir`; `clean` ends and removes it. */
 export function appCopy(request: CopyRequest) {
-  const { gh, repo, pull, url, env, dir, signal, say, more = [] } = request;
-  const session = randomUUID();
-  const mark = join(dir, "mark");
+  const { gh, repo, pull, url, env, dir, session, signal, say, more = [] } = request;
+  const mark = markOf(dir);
   return {
     async make(): Promise<Copy> {
       const node = await findNode(env);
@@ -258,22 +257,8 @@ export function appCopy(request: CopyRequest) {
       await step("The build", ["pnpm", "run", "build"], copy, signal);
       return copy;
     },
-    /**
-     * Ends whatever it left running, then deletes it. Answers null, or in plain words what is still
-     * there: with one of its programs running, nothing is deleted, since it could put a link to the
-     * user's files in the way.
-     */
-    async clean(): Promise<string | null> {
-      const left = existsSync(mark) ? await endLeft(mark) : null;
-      if (left) return `${left} Its copy is still in ${dir}.`;
-      // From the window this runs on Electron's node, which takes a .asar file, as Electron itself in
-      // the copy has, for a folder: it could never delete it.
-      Object.assign(process, { noAsar: true });
-      const gone = { recursive: true, force: true, maxRetries: 10, retryDelay: 200 };
-      await rm(claudeTemp(session), gone);
-      await rm(dir, gone);
-      return null;
-    },
+    /** Ends whatever it left running, then deletes it. Answers null, or what is still there (removeTry). */
+    clean: () => removeTry(dir),
   };
 }
 

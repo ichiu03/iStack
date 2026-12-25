@@ -12,7 +12,7 @@
 // at the judge's maximum for the case, and spent from the run's cap, never the arm's dollars.
 import { randomUUID } from "node:crypto";
 import { mkdir, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { claudeTemp, runTemp } from "../conductor/claude-worker.ts";
 import { discard } from "../conductor/isolation.ts";
 import type { RoutingInput } from "../conductor/route.ts";
@@ -590,9 +590,10 @@ class Harness {
     };
   }
 
-  /** The clone and both temp folders (by path, under the run's `work/` only), and the grading repo. */
+  /** The clone and both temp folders (by path, each only where the run keeps such), and the grading repo. */
   async cleanUp(ran: Ran) {
-    const places = { mirrorsDir: ran.paths.mirrors, workDir: join(this.o.runDir, "work") };
+    const [workDir, runsDir] = [join(this.o.runDir, "work"), dirname(ran.paths.log)];
+    const places = { mirrorsDir: ran.paths.mirrors, workDir, runsDir };
     const left = await discard(places, ran.attempt, this.o.env);
     if (left) this.say(`couldn't remove ${ran.paths.name}'s clone: ${left}`);
     await rm(ran.paths.mirrors, { recursive: true, force: true });

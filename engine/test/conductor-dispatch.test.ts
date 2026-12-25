@@ -8,7 +8,7 @@ import { lstat, mkdir, readdir, readFile, readlink, stat, writeFile } from "node
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isAlive } from "../../test-support/alive.ts";
 import { CONFIG_ATTACKS } from "../../test-support/fake-attacks.ts";
 import type { Behaviour } from "../../test-support/fake-claude.ts";
@@ -136,6 +136,7 @@ function stored(number: number) {
     return {
       ...store.routedTicket(FAKE_REPO, number),
       attempts: store.attempts(FAKE_REPO, number),
+      copies: store.keptCopies({ repo: FAKE_REPO, number }),
     };
   } finally {
     store.close();
@@ -900,7 +901,10 @@ describe("the worker's sandbox", () => {
     const from = { PATH: "/usr/bin", HOME: "/h", CLAUDECODE: "1" };
     const base = workerEnv(from);
     expect(base.CLAUDECODE).toBeUndefined();
-    expect(runEnv(from, "/t", "/w/c", "0123456789ab")).toEqual({
+    vi.stubEnv("ISTACK_CLAUDE_TEMP", undefined); // which only a test run sets
+    const env = runEnv(from, "/t", "/w/c", "0123456789ab");
+    vi.unstubAllEnvs();
+    expect(env).toEqual({
       ...base,
       CLAUDE_CODE_TMPDIR: "/tmp/ist-01234567",
       CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "0",
@@ -968,8 +972,23 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
   const tree = (rev: string) =>
     String(execFileSync("git", ["-C", w.origin, "ls-tree", "-r", rev])).trim();
 
-  /** Runs issue 7 with `attack` (fake-attacks.ts), checking nothing of the worker's ran. */
-  async function attacked(attack: string) {
+  /** The run's copy went; or it stays, for it holds what GitHub doesn't have, and the user is asked. */
+  async function copyIs(left: "gone" | "asked about" | "either") {
+    const stays = await stat(CLONE()).then(
+      (it) => it.isDirectory(),
+      () => false,
+    );
+    if (left !== "either") expect(stays).toBe(left === "asked about");
+    const [what, print] = [expect.stringMatching(/./), expect.stringMatching(/^[0-9a-f]{64}$/)];
+    expect(stored(7).copies).toEqual(stays ? [{ attempt: 1, what, print, choice: null }] : []);
+  }
+
+  /**
+   * Runs issue 7 with `attack` (fake-attacks.ts), checking nothing of the worker's ran, and what became
+   * of its copy: "either" is for a daemon, killed before or after it committed its last file; the user is
+   * asked about it exactly when it is there.
+   */
+  async function attacked(attack: string, left: "gone" | "asked about" | "either" = "gone") {
     const before = { main: main(), tree: tree("main"), checkout: await snapshot(w.checkout) };
     await w.plan({ 7: [attack as Behaviour] });
     await approve(7);
@@ -984,13 +1003,17 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
       onGithub.filter((ref) => ref !== "refs/heads/main" && ref !== `refs/heads/${BRANCH}`),
     ).toEqual([]);
     expect(refs(MIRROR())).not.toMatch(/incoming/);
-    await expect(stat(CLONE())).rejects.toThrow(/ENOENT/);
+    await copyIs(left);
     return attempt;
   }
 
   /** Runs issue 7 with `attack`, which must fail the run with `why`, pushing nothing. */
-  async function refused(attack: string, why: string) {
-    const attempt = await attacked(attack);
+  async function refused(
+    attack: string,
+    why: string,
+    left: "gone" | "asked about" = "asked about",
+  ) {
+    const attempt = await attacked(attack, left);
     expect(attempt).toMatchObject({
       outcome: "failed",
       pr: null,
@@ -1029,7 +1052,7 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
   it.each([...CONFIG_ATTACKS, "all-hooks"])(
     "runs nothing the clone's git config or hooks name (%s)",
     async (attack) => {
-      const attempt = await attacked(attack);
+      const attempt = await attacked(attack, "asked about");
       if (attack === "all-hooks") {
         expect(attempt).toMatchObject({ outcome: "pr", pr: 107 });
         expect(pushed()).toBe("Change for #7");
@@ -1056,7 +1079,7 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
     "refuses, before any git reads it, a FIFO or a link in the clone's git folder (%s)",
     async (attack, where) => {
       const started = Date.now();
-      const attempt = await attacked(attack);
+      const attempt = await attacked(attack, "asked about");
       expect(attempt).toMatchObject({ outcome: "failed", pr: null });
       expect(attempt.reason).toMatch(
         /^couldn't open its PR: its clone's \.git holds a link or special file \((.+)\)$/,
@@ -1070,7 +1093,7 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
   it.each(["dotgit-tree", "bad-gitmodules"])(
     "refuses objects git's fsck refuses (%s)",
     async (attack) => {
-      const attempt = await attacked(attack);
+      const attempt = await attacked(attack, "asked about");
       expect(attempt).toMatchObject({ outcome: "failed", pr: null });
       expect(attempt.reason).toMatch(
         /^couldn't open its PR: git fetch failed: .*(dotgit|gitmodules)/i,
@@ -1080,7 +1103,7 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
   );
 
   it("pushes the branch and body as they were when the run ended, whatever a daemon it left changes after (T10)", async () => {
-    const attempt = await attacked("daemon");
+    const attempt = await attacked("daemon", "either");
     expect(attempt).toMatchObject({ outcome: "pr", pr: 107 });
     const log = await readFile(attempt.log, "utf8");
     const snap = /^snapshot: ([0-9a-f]{40})$/m.exec(log)?.[1];
@@ -1094,7 +1117,7 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
   });
 
   it("pushes a whole body when the sweep kills the daemon midway through rewriting it (T10)", async () => {
-    const attempt = await attacked("daemon-mid-write");
+    const attempt = await attacked("daemon-mid-write", "asked about");
     expect(attempt).toMatchObject({ outcome: "pr", pr: 107 });
     const pid = Number(await readFile(join(w.evil, "daemon.pid"), "utf8"));
     expect(isAlive(pid)).toBe(false);
@@ -1102,7 +1125,7 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
     expect(body).toBe("rewritten late 1\n\nCloses #7\n");
   });
 
-  it.each([
+  it.each<[string, string, "gone"?]>([
     ["secret", "its commits hold what looks like a secret: a GitHub token in leak.txt"],
     ["secret-removed", "its commits hold what looks like a secret: a GitHub token in leak.txt"],
     ["secret-binary", "its commits hold what looks like a secret: a GitHub token in leak.bin"],
@@ -1116,7 +1139,12 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
     ],
     ["secret-filename", "its commits hold what looks like a secret: a GitHub token in a file name"],
     ["orphan-merge", "its branch has a merge"],
-    ["secret-title", "its PR's title or body holds what looks like a secret: a GitHub token"],
+    // Its commits hold none, so they are saved in the mirror and its copy can go.
+    [
+      "secret-title",
+      "its PR's title or body holds what looks like a secret: a GitHub token",
+      "gone",
+    ],
   ])(
     "refuses to push what looks like a secret, in any commit, message or the PR (T12: %s)",
     refused,
