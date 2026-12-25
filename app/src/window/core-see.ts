@@ -38,11 +38,12 @@ const GOING: Record<TryState["phase"], (says: string) => string> = {
   stopping: (says) => says,
   closed: (says) => says,
   left: (says) => says,
+  died: (says) => says,
   failed: (says) => `It didn't open: ${says}`,
 };
 const TONES: Record<TryState["phase"], NonNullable<SeeView["trying"]>["tone"]> = {
   ...{ preparing: "live", open: "live", stopping: "live", closed: "normal", left: "problem" },
-  failed: "problem",
+  ...{ died: "problem", failed: "problem" },
 };
 
 const leadOf = ({ kind, checks, web }: ToSee) =>

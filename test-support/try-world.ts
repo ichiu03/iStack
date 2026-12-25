@@ -10,18 +10,28 @@ const REPO_DIR = resolve(import.meta.dirname, "..");
 /** Text of the pull request's own version alone, on its board. */
 export const CHANGED = "Yours to say";
 
-/** What the pull request changes: a heading, and a port its window can be read through. */
-const CHANGES: [file: string, from: string, to: (port: number) => string][] = [
-  ["app/src/window/core-view.ts", '"Needs you"', () => JSON.stringify(CHANGED)],
+/**
+ * What the pull request changes: a heading, and a port its window can be read through. The app picks a free
+ * one as it starts and prints it (`DEVTOOLS`): one picked here could be taken by then, and then it opens none.
+ * No GPU, as in the other windows of these tests (e2e/build.ts), but on a Mac, where it is part of the proof
+ * that the app opens behind the lock.
+ */
+const CHANGES: [file: string, from: string, to: string][] = [
+  ["app/src/window/core-view.ts", '"Needs you"', JSON.stringify(CHANGED)],
   [
     "app/src/main.ts",
     "const handle =",
-    (port) => `app.commandLine.appendSwitch("remote-debugging-port", "${port}");\nconst handle =`,
+    `app.commandLine.appendSwitch("remote-debugging-port", "0");
+if (process.platform !== "darwin") app.commandLine.appendSwitch("disable-gpu");
+const handle =`,
   ],
 ];
 
+/** The line in its log that says where its window can be read. */
+export const DEVTOOLS = /^DevTools listening on ws:\/\/(\S+?)\//m;
+
 /** Puts the pull request in a repository under `dir`; answers where that is, and its commit. */
-export async function originToTry(dir: string, pr: number, port: number) {
+export async function originToTry(dir: string, pr: number) {
   const url = join(dir, "to-try.git");
   const work = join(dir, "to-try");
   const files = git(REPO_DIR, "ls-files", "-co", "--exclude-standard").split("\n");
@@ -34,7 +44,7 @@ export async function originToTry(dir: string, pr: number, port: number) {
     if (!text.includes(from)) throw new Error(`${file} has no ${from} to change`);
     await writeFile(
       join(work, file),
-      text.replace(from, () => to(port)),
+      text.replace(from, () => to),
     );
   }
   git(dir, "init", "--quiet", "--bare", url);

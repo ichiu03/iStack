@@ -105,6 +105,12 @@ describe("a finished ticket whose pull request changes the app", () => {
     expect(view.see?.trying?.tone).toBe(tone);
   });
 
+  it("doesn't say of one that stopped by itself that it didn't open", () => {
+    const view = shown(APP, {}, { pr: 70, phase: "died", says: "Words." });
+    expect(actions(view)).toEqual(["openPr", "tryIt"]);
+    expect(view.see?.trying).toEqual({ text: "Words.", tone: "problem" });
+  });
+
   it("says nothing of another pull request that is being tried", () => {
     const view = shown(APP, {}, { pr: 71, phase: "open", says: "Words." });
     expect(actions(view)).toEqual(["openPr", "tryIt"]);
