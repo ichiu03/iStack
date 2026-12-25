@@ -442,7 +442,7 @@ const postTaste = decision(async (store, key, { attempt, place, choice }, option
   if (!over && view?.state !== "MERGED") {
     canRun(options.dispatch);
     // Said beside the answers from now on; what GitHub can't say now, the review watch does.
-    if (view) await noteHead(store, options.gh, key, view.headRefOid).catch(() => {});
+    if (view) await noteHead(store, options.gh, key, view).catch(() => {});
     return pickTaste(store, key, pick, clock(options)) satisfies TasteAnswer;
   }
   // First, or a pick that waits for its run would start the finished work over.

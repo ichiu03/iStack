@@ -32,7 +32,7 @@ import { NEVER_FITS, startLimits } from "./dispatch.ts";
 import { evidenceOf, keptFiles } from "./evidence-kept.ts";
 import { groupFor } from "./group.ts";
 import { testsNote } from "./okayed-tests.ts";
-import { noteHead, prWaits } from "./pr-waits.ts";
+import { type Head, noteHead, prWaits } from "./pr-waits.ts";
 import { type Bill, failedReview, type Judged, judgeReview } from "./review-judge.ts";
 import type { Discard, NewReview, Review } from "./review-rows.ts";
 import { cantBeUndone } from "./risk.ts";
@@ -407,7 +407,7 @@ export class Reviews {
     const last = await this.#lastReview(ticket, number, head);
     if (ticket.state !== "in_review") return this.#fixWaiting(ticket, last, pr);
     if (running) return;
-    await this.#noteHead(ticket, head, last);
+    await this.#noteHead(ticket, pr, last);
     await this.#noteCi(ticket, number, head);
     const stands = last?.head === head && !last.stale && !this.#otherBase(last, pr);
     if (stands) return this.#judgedAlready(ticket, last);
@@ -540,11 +540,11 @@ export class Reviews {
   }
 
   /** Settles whose commit the PR's head is: before its verdict counts as a try, and for the window. */
-  async #noteHead(ticket: TicketKey, head: string, last: Review | undefined): Promise<void> {
-    if (last?.head === head) return;
+  async #noteHead(ticket: TicketKey, pr: Head, last: Review | undefined): Promise<void> {
+    if (last?.head === pr.headRefOid) return;
     const store = openStore(this.#deps.runner.deps.storeFile);
     try {
-      await noteHead(store, this.#gh, ticket, head);
+      await noteHead(store, this.#gh, ticket, pr);
     } finally {
       store.close();
     }
@@ -654,8 +654,13 @@ export class Reviews {
     this.#checkLater(review);
     const group = await this.#group(review, pr, ci);
     if (await this.#secret(watched)) return;
+    // Not GitHub's `baseRefOid`, which stays where the PR's branch began.
+    const path = `repos/${repo}/commits/${encodeURIComponent(pr.baseRefName)}`;
+    const { sha: tip } = JSON.parse(await this.#gh(["api", path])) as { sha: string };
     if (!(await this.#enabled())) return; // again, last: the user may have switched them off since
     if (this.#gaveUp(review, context)) return;
+    const seen = { head: pr.headRefOid, tip };
+    this.#withStore((store) => store.seeTip(repo, watched.pr, pr.baseRefName, seen));
     const usd = mayCost(reviewBudget(settings, size), group);
     const { daily_cap_usd: cap, hard_multiplier: hard } = await startLimits(this.#deps.runner.deps);
     const terms = { usd, cap, hard, unpaused: !asked.trial, names };
