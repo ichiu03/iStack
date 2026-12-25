@@ -1570,7 +1570,14 @@ is here keeps the others apart from it once it works on them too.
      Face, Anthropic, OpenAI and Google key shapes, private-key headers, `_authToken=`,
      passwords in URLs; `.env*` but examples, SSH keys, `*.pem`/`*.p12`/`*.key`, `.npmrc`,
      `credentials.json`; every pattern is bounded, so the scan stays linear on hostile input).
-     A match fails the run before anything leaves.
+     A match fails the run before anything leaves, but for what the same file (or its old name, if it moved)
+     held word for word at the commit the run started from, or in the newest base that it merges in: both are
+     GitHub's, never saved work, whose commits are the run's and read whole again. So a run may add a line to a
+     file that already holds such text, but not a second one, nor copy it to another file (a whole file copied as it
+     is adds no object, so nothing of it is read). An npm auth token's value is compared to the end of its line, and of
+     those its code goes on in, as the pattern sees only its first character. A secret with no known shape isn't found in
+     such a file, as in any other. Names and messages are compared with nothing. A save (`left-out.ts`), an undo (with the default branch's newest commit) and
+     the check for other repos' names go by the same rule.
   4. Push from the mirror: the checked commit by its id, to `refs/heads/<branch>`, never
      forced (a branch that moved on GitHub is refused), `--no-verify`.
   5. The body, with closing keywords for any other issue dropped (the reference stays) and
@@ -2423,7 +2430,10 @@ skips nothing else: CI, the fresh agent, the newest code and the high-risk list 
     the report read both (`SENT_BACK`), so it counts as a round like any other. For any other review a run
     with no commit fails, as ever.
   - Before the claim: the limits, the routing rules a verdict needs, and a secret scan of the PR's
-    diff and body, whoever pushed the head. A secret sends the ticket to `needs_user`. Anything
+    diff and body, whoever pushed the head (`secretInPr`; the Runner's of every run's PR is the same). In the diff, what a
+    file's own lines from before the change show (taken out, unchanged, or in a hunk's heading) isn't the PR's, word for word,
+    so a line changed beside such text passes; the body, headers, copies and a diff that isn't as git writes one are
+    compared with nothing. A secret sends the ticket to `needs_user`. Anything
     that can't be read only waits.
   - A new head aborts a running review (its verdict is never used), marks a finished one stale in
     the store and in the comment, and is reviewed once CI has run on it. The head and CI are read
