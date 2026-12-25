@@ -21,7 +21,7 @@ import {
 import { costSoFar, costUsd } from "../ledger/prices.ts";
 import { OF_PR, refuseNames } from "../private-names.ts";
 import { CLASH } from "../review/result.ts";
-import { type LockPlaces, locked } from "../try/lock.ts";
+import { installApart, NotTheTree } from "../try/packages.ts";
 import { atWork, claudesAtWork } from "./at-work.ts";
 import { branchChange, NotTrivial } from "./branch-files.ts";
 import { type BriefInput, buildBrief, clashOf } from "./brief.ts";
@@ -54,7 +54,6 @@ import {
 } from "./claude-worker.ts";
 import { withoutMentions } from "./commit-words.ts";
 import { isFolder, orNull, remove } from "./delete.ts";
-import { ELECTRON, electronVars } from "./electron.ts";
 import { evidenceDir } from "./evidence.ts";
 import { type Holders, holders } from "./holders.ts";
 import {
@@ -105,6 +104,7 @@ import {
   pstackSection,
   readVendored,
 } from "./playbooks.ts";
+import { getElectron, INSTALLED, preinstall } from "./preinstall.ts";
 import { writePrivate } from "./private-file.ts";
 import { type ProofInput, proofAgain, proofSection, toolFor } from "./proof-brief.ts";
 import { answersDir, Desk, dropDesk } from "./proof-desk.ts";
@@ -135,6 +135,8 @@ import {
 } from "./worker.ts";
 
 const message = (error: unknown) => (error as Error).message;
+
+export { lockfileRefusal, preinstall, preinstallEnv } from "./preinstall.ts";
 
 /** What became of the work of a run whose clone is no longer there: only what was saved before is left. */
 export const CLONE_GONE = "its clone is gone";
@@ -316,148 +318,12 @@ export async function toItsEnd<T>(
   }
 }
 
-/**
- * The pre-install's own environment, from the worker's (runEnv: the allowlisted variables, the
- * empty npm config, the repo's pinned pnpm first on PATH, caches and the store in the run's temp
- * folder `tmp`): no `CLAUDE_*` variable (claude's login and settings), HOME the run's temp
- * folder (so no `~/.ssh`, `~/.npmrc` or `~/.gitconfig`), git over https only and never asking
- * or reaching for ssh, every package file copied, never hardlinked, and pnpm staying the version it
- * is: it would otherwise fetch and run the one the folder's package.json names.
- */
-export function preinstallEnv(env: NodeJS.ProcessEnv, tmp: string): NodeJS.ProcessEnv {
-  const kept = Object.entries(env).filter(([name]) => !name.startsWith("CLAUDE_"));
-  return {
-    ...Object.fromEntries(kept),
-    HOME: tmp,
-    GIT_ALLOW_PROTOCOL: "https",
-    GIT_SSH_COMMAND: "false",
-    GIT_TERMINAL_PROMPT: "0",
-    pnpm_config_package_import_method: "copy",
-    pnpm_config_manage_package_manager_versions: "false",
-    pnpm_config_pm_on_fail: "ignore",
-  };
-}
-
-/** A lockfile resolution the pre-install accepts: an integrity-pinned package, from the registry. */
-const REGISTRY_RESOLUTION =
-  /^ {4}resolution: \{integrity: sha512-[A-Za-z0-9+/]+={0,2}(?:, tarball: https:\/\/registry\.npmjs\.org\/[^\s,{}]+)?\}$/;
-
-/**
- * Why the pre-install won't use this lockfile, or null: any package resolved other than as an
- * integrity-pinned tarball from the npm registry (a tarball from another host, a git repo, a
- * local folder), or any resolution not in pnpm's one-line form, which isn't read further.
- */
-export function lockfileRefusal(text: string): string | null {
-  const lines = text.split("\n");
-  const odd = lines.find((line) => /\bresolution:/.test(line) && !REGISTRY_RESOLUTION.test(line));
-  return odd
-    ? `its lockfile has a package from outside the npm registry: ${odd.trim().slice(0, 200)}`
-    : null;
-}
-
-/** How what is told of packages that were installed begins. */
-const INSTALLED = "the engine installed the packages";
-
-/** From the lockfile alone, running nothing of the project's or a package's. */
-export const INSTALL = ["install", "--frozen-lockfile", "--ignore-scripts", "--ignore-pnpmfile"];
-
-/** Runs `command` in `dir` with `env` until it ends; `signal` kills it and everything it started. */
-function runIn(dir: string, command: string[], env: NodeJS.ProcessEnv, signal?: AbortSignal) {
-  return new Promise<void>((resolve, reject) => {
-    const [file = "", ...args] = command;
-    const child = spawn(file, args, {
-      cwd: dir,
-      env,
-      detached: true,
-      stdio: ["ignore", "ignore", "pipe"],
-    });
-    let stderr = "";
-    child.stderr?.on("data", (chunk) => {
-      stderr = `${stderr}${chunk}`.slice(-16_384);
-    });
-    // The whole group: the pinned pnpm runs under npm exec, which runs under sh.
-    const kill = () => signal_(child.pid);
-    const timer = setTimeout(kill, 600_000);
-    signal?.addEventListener("abort", kill, { once: true });
-    if (signal?.aborted) kill();
-    child.once("error", reject);
-    child.once("close", (code, sig) => {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", kill);
-      if (code === 0) resolve();
-      else {
-        const why =
-          stderr.split("\n").find((line) => /ERR_|rror/.test(line)) ?? `exit ${code ?? sig}`;
-        reject(new Error(why.trim()));
-      }
-    });
-  });
-}
-
-/** SIGKILL to a process group, if it is still there. */
-const signal_ = (pid: number | undefined) => {
-  if (pid) signal([], "SIGKILL", [pid]);
-};
-
-/**
- * The run's packages, installed by the engine before the worker starts, since `pnpm install`
- * can't run in Claude Code's sandbox (pnpm's file locks are denied there). On the base tree, from
- * its lockfile only (`--frozen-lockfile`) and only one whose every package comes from the npm
- * registry pinned by integrity (lockfileRefusal), running no package's or the project's scripts
- * (`--ignore-scripts`) and no pnpmfile (`--ignore-pnpmfile`), in its own environment
- * (preinstallEnv) from the worker's `env`, with the store in the run's temp folder `tmp`. npm and
- * pnpm are the engine's choice, not a file's in `dir` (makeTemp, preinstallEnv), and on a Mac they
- * run behind the lock of a tried pull request (try/lock.ts), since pnpm still reads the settings in
- * `dir`: they can change `dir` and `tmp` alone, or what `lock` says for a tried pull request. Unless
- * `keep` is false, that pnpm stays in `tmp`, for an agent whose sandbox can't change it there. `signal`
- * stops it. Answers what it did, in words; throws why it couldn't.
- */
-export async function preinstall(
-  { dir, tmp, lock, keep = true }: { dir: string; tmp: string; lock?: LockPlaces; keep?: boolean },
-  env: NodeJS.ProcessEnv,
-  signal?: AbortSignal,
-): Promise<string> {
-  const lockfile = join(dir, "pnpm-lock.yaml");
-  if (!(await lstat(lockfile).catch(() => null))?.isFile()) {
-    return "the repo has no pnpm-lock.yaml, so the engine installed no packages.";
-  }
-  const refused = lockfileRefusal(await readFile(lockfile, "utf8"));
-  if (refused) return `the engine installed no packages: ${refused}.`;
-  const install = [join(tmp, "bin", "pnpm"), ...INSTALL];
-  // npm is found on the PATH it runs with, so the lock is told that one.
-  const own = { env: { ...process.env, PATH: env.PATH }, own: [dir, tmp] };
-  const kept = keep ? { ISTACK_KEEP_PNPM: "1" } : {};
-  const all = { ...preinstallEnv(env, tmp), ...kept };
-  await runIn(dir, locked(install, lock ?? own), all, signal);
-  return `${INSTALLED} from pnpm-lock.yaml before you started (no scripts, no pnpmfile).`;
-}
-
 /** What to tell a run whose work put back changes what is installed: "" when it doesn't. */
 async function otherPackages(clone: Clone, point: SavePoint, env: NodeJS.ProcessEnv) {
   const other = unsafePackages(await changedBy(clone.mirror, point, env), "The work put back");
   return other
     ? ` ${other}, and the packages are those of the commit your branch began from: none of what that changes is installed.`
     : "";
-}
-
-/**
- * Gets Electron for a clone whose packages use it (electron.ts), behind the same lock: a worker's sandbox
- * reaches only the npm registry. Answers what to tell the worker: "" when it is there or isn't used.
- */
-export async function getElectron(
-  { dir, tmp }: { dir: string; tmp: string },
-  env: NodeJS.ProcessEnv,
-  signal?: AbortSignal,
-): Promise<string> {
-  if (!(await lstat(join(dir, ELECTRON)).catch(() => null))?.isFile()) return "";
-  const own = { env: { ...process.env, PATH: env.PATH }, own: [dir, tmp] };
-  try {
-    const vars = { ...preinstallEnv(env, tmp), ...(await electronVars(tmp)) };
-    await runIn(dir, locked(["node", join(dir, ELECTRON)], own), vars, signal);
-    return "";
-  } catch (error) {
-    return ` It couldn't get Electron, so the app can't be opened in this run: ${message(error)}.`;
-  }
 }
 
 /** Whether `pid` is still the worker of this session: its command line names the session id. */
@@ -622,11 +488,25 @@ export class ClaudeRun implements WorkerRun {
   async #packages(clone: Clone, env: NodeJS.ProcessEnv): Promise<string> {
     const { signal } = this.install;
     const unsafe = await unsafeToInstall(clone, toolEnv(this.context.deps.env));
-    if (unsafe) return `the engine installed no packages: ${unsafe}.`;
+    if (unsafe) return this.#packagesApart(clone, env, unsafe);
     const said = await preinstall(clone, env, signal).catch(
       (error) => `the engine couldn't install the packages: ${message(error).split("\n")[0]}.`,
     );
     return `${said}${await getElectron(clone, env, signal)}`;
+  }
+
+  /** The same for a branch whose own work changed what is installed: all of it in a sandbox (try/packages.ts). */
+  async #packagesApart(clone: Clone, env: NodeJS.ProcessEnv, unsafe: string): Promise<string> {
+    const lockfile = await lstat(join(clone.dir, "pnpm-lock.yaml")).catch(() => null);
+    if (!lockfile?.isFile()) return `the engine installed no packages: ${unsafe}.`;
+    try {
+      const electron = await installApart(clone, env, this.install.signal);
+      return `${INSTALLED} from pnpm-lock.yaml before you started, in a sandbox that reaches only the package registry, as ${unsafe} (no scripts, no pnpmfile).${electron}`;
+    } catch (error) {
+      if (error instanceof NotTheTree) throw error;
+      const [why] = message(error).split("\n");
+      return `the engine couldn't install the packages in a sandbox, where they have to be as ${unsafe}: ${why}.`;
+    }
   }
 
   /** Has the app opened for its agent, whose own sandbox can't on a Mac (proof-desk.ts); where it reads the answers. */

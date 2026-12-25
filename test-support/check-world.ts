@@ -1,6 +1,6 @@
 // The fresh agent in tests, on a small program with two versions: `greet.mjs`, which the pull request
 // adds. A pretend claude (fake-checker.ts) really runs it; GitHub is a fake over a local repository.
-import { mkdtemp, realpath } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CheckAnswer, CheckFinding, CheckPlan } from "../engine/src/review/check-answer.ts";
@@ -124,6 +124,21 @@ export async function checkWorld(how: CheckerScript, given: CheckedPr = {}) {
     ...{ root, input, agent, calls, checksDir },
     review: () => runReview(agent, input),
   };
+}
+
+/** Puts these files in the two versions that a review was given. */
+export async function writeVersions(
+  { before, clone }: { before?: string; clone?: string | null },
+  ...[old, now]: [Record<string, string>, Record<string, string>]
+): Promise<void> {
+  for (const [dir, files] of [
+    [before, old],
+    [clone, now],
+  ] as const)
+    for (const [name, text] of Object.entries(files)) {
+      await mkdir(join(dir ?? "", name, ".."), { recursive: true });
+      await writeFile(join(dir ?? "", name), text);
+    }
 }
 
 /** One review by a fresh agent that follows `how`, to its result. */

@@ -146,6 +146,7 @@ function ticketView(ticket: BoardTicket, board: Board, state: State, now: number
     decisions: decisionsOf(ticket),
     ...checkersOf(ticket, state),
     ...(ticket.without_pstack && { withoutPstack: ticket.without_pstack }),
+    ...(ticket.unchecked_part && { uncheckedPart: ticket.unchecked_part }),
     ...{ still, spent, place: placeSaid(ticket), hasLog, actions: buttons(said) },
     busy: state.busy.has(idOf(ticket)),
     ...leftView(ticket),

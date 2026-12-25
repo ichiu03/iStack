@@ -15,7 +15,7 @@ export { askedParts }; // parts of the page as well
 export const PART = {
   ...{ built: "What was done", see: SEE, done: "Definition of done", wanted: WANTED },
   ...{ checkers: CHECKERS, checks: CHECKS, tests: TESTS },
-  ...{ noPstack: "Without pstack", because: "because" },
+  ...{ noPstack: "Without pstack", unchecked: "Checked with the rest", because: "because" },
 };
 const RISKY = "The risky parts";
 
@@ -68,11 +68,18 @@ const riskyBody = ({ because, review, tests, checks }: TicketView, act: Act): VN
       h("p", null, `iStack found nothing ${because ? "else " : ""}risky in it.`),
   );
 
-/** That it went without pstack, and why, in the look's own `section`; null for work made with it. */
-export const noPstackPart = (
-  { withoutPstack }: TicketView,
+/**
+ * What a sentence says of how it came about, each in the look's own `section`, which is left out where there is
+ * nothing to say: that it went without pstack, and that a small part of it got no answer by itself.
+ */
+export const saidParts = (
+  { withoutPstack, uncheckedPart }: TicketView,
   section: (heading: string, body: VNode) => VNode,
-): VNode | null =>
-  withoutPstack
-    ? section(PART.noPstack, h("p", { "data-testid": IDS.withoutPstack }, withoutPstack))
-    : null;
+): (VNode | null)[] => {
+  const say = (heading: string, id: string, said?: string) =>
+    said ? section(heading, h("p", { "data-testid": id }, said)) : null;
+  return [
+    say(PART.noPstack, IDS.withoutPstack, withoutPstack),
+    say(PART.unchecked, IDS.uncheckedPart, uncheckedPart),
+  ];
+};

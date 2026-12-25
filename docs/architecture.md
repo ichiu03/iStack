@@ -43,7 +43,7 @@ process calls the engine.
   part on it), `outside.ts` (whether the engine's own GitHub call failed for a
   reason outside the run), `handed-in.ts` (what a worker says of its ticket and of other problems,
   made safe to show), `delete.ts` with its child `delete-child.ts` (the one way a copy, or any folder agents' code wrote in, is deleted),
-  `unsaved.ts` with `copy-files.ts`, `git-folder.ts` and `fingerprint.ts` (what a copy holds that isn't on GitHub; its files, but for those made again; what is in its git folder that git didn't put there), `packages.ts` (which `node_modules` an install makes), `cleanup.ts` (`Cleanups`: the watch that deletes what a finished ticket left),
+  `unsaved.ts` with `copy-files.ts`, `git-folder.ts` and `fingerprint.ts` (what a copy holds that isn't on GitHub; its files, but for those made again; what is in its git folder that git didn't put there), `packages.ts` (which `node_modules` an install makes), `preinstall.ts` (the engine's own install, and its limits), `cleanup.ts` (`Cleanups`: the watch that deletes what a finished ticket left),
   `traces.ts` (where its runs' things are), `cleanup-rows.ts` (its `left_copies`, `left_saved` and
   `cleanup_failures` tables), `leftovers.ts` ("Clean up old leftovers"), `kept-rows.ts` (the `saved_work`, `save_points` and `spotted` tables), `left-out.ts` (what a save of a run's work
   leaves out, and why), `put-back.ts` (that work back in the next run's clone), `pstack-steps.ts` (its
@@ -137,7 +137,8 @@ process calls the engine.
   run filter, so both read CI the same way.
 - `engine/src/try/`: `node engine/src/try/cli.ts --pr <n>`, one command to try a pull request.
   `pull.ts` (which ones it takes), `app.ts` (the copy, its environment, opening and deleting it),
-  `lock.ts` (what its code is kept from), `page.ts`, `pictures.ts` and `notes.ts` (the page). For the
+  `lock.ts` (what its code is kept from), `registry-lock.ts` (that lock, or bubblewrap on Linux, with only the package registry in reach) and `packages.ts`
+  (an install behind it, for the checks and the runs: "New packages"), `page.ts`, `pictures.ts` and `notes.ts` (the page). For the
   window: `runner.ts` (runs that command for the button), `see.ts` (what there is to see, from the
   PR's description) `finished.ts` (a finished ticket's page, and keeping it) and
   `kept-pictures.ts` (the fresh agent's pictures of its lines, and the limit on all of them). See "Trying a pull
@@ -177,7 +178,7 @@ process calls the engine.
   `attempt.ts` (the history-free clone, a clean Claude config, claude sandboxed and watched),
   `grading.ts` (snapshot, bundle, guard, secret scan, suite, hidden tests, leak scan),
   `judge.ts` (the reviewer that judges real PRs, given one graded attempt blind),
-  `grade-sandbox.ts` (the sandbox grading runs the attempt's code in), `container.ts` (whether this
+  `grade-sandbox.ts` (the sandbox grading runs the attempt's code in, over `try/registry-lock.ts`), `container.ts` (whether this
   is the benchmark's container, and what Claude Code's Linux sandbox needs told differently),
   `export.ts` (copies a run's records to the host), `gaps.ts` (what makes a comparison
   inconclusive), `run-command.ts` (the `run`
@@ -1369,7 +1370,7 @@ is here keeps the others apart from it once it works on them too.
   excerpt (`bodies`, migration 5). The queue shows the excerpt, and its `version` is 8 hex of
   the route's version then 8 of the body's hash, so approving after either changed is refused,
   naming which; approving records the body hash approved.
-- Pre-install (`preinstall` in `claude-adapter.ts`): after the clone and before claude starts,
+- Pre-install (`preinstall.ts`): after the clone and before claude starts,
   the engine runs `pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile` in the
   clone, on the base tree, outside Claude's sandbox (pnpm's file locks are denied inside it), and on
   a Mac behind the lock of a tried pull request (`try/lock.ts`), with the clone and the run's temp
@@ -1528,8 +1529,8 @@ is here keeps the others apart from it once it works on them too.
   asked for isn't started once CI passes on that commit: the ticket goes back to review. A fix may hand in
   a dispute (`disputed.md`), with a commit or without ("The group").
   - The PR's tree was written by an earlier worker, so what the engine does outside the sandbox
-    can't trust it: no pre-install when the PR changes a file pnpm reads, adds a link or holds a
-    `node_modules` (`unsafeToInstall`), and `AGENTS.md` comes from the default branch.
+    can't trust it: when the PR changes a file pnpm reads, adds a link or holds a
+    `node_modules` (`unsafeToInstall`), its packages come from "New packages" or not at all, and `AGENTS.md` comes from the default branch.
 - Logs: `<runs>/<owner>/<name>/issue-<n>-<attempt>.log`, where `<runs>` is `runs/` beside the
   ticket store (`~/.istack/runs`); the brief sits beside it as `.brief.md`, and `.out/` (`.out.taken/` once it ended) beside
   it is the run's outbox, the one folder outside the clone its file tools may write to
@@ -1941,9 +1942,39 @@ Design: `docs/plans/istack-plus-pstack-big-pr.md`; this is its step 2, so they l
 - **On GitHub** a small PR gets `ci.yml` alone. The test-change guard, the proof comment, the new-tests check and the others
   run on the big one (`ci/small-pr.ts`: `isSmallPr` in the scripts, the same in each job's `if`). It goes by the branch a PR comes from,
   so a PR into `build/…` stays guarded, and so does one from a piece's branch into anything but its ticket's.
-- Known limits: a piece whose branch changed a package file is checked without packages, and so are those after it; the
-  small PRs' branches stay on GitHub; the ledger's row of a run that waits is written as it ends, so it is `open` with no PR,
+- **A piece that brings packages** is checked with them, and so are those after it ("New packages"). When they can't be
+  installed that is no answer, not a no. The ticket names a piece that went into the big one, and why (`unchecked_part`, `foldedWords`).
+- Known limits: the small PRs' branches stay on GitHub; the ledger's row of a run that waits is written as it ends, so it is `open` with no PR,
   also once the big one is there.
+
+## New packages
+A package, a lockfile or a pnpm setting that nobody has looked at is installed behind a lock, for the check of
+the change that brings it and for the ticket's runs that begin from it. `installApart` (`engine/src/try/packages.ts`) does it.
+- **Who gets them so.** The fresh agent's new version, when a file pnpm reads other than `package.json` differs from
+  the old version's and it has a lockfile (`bringsOthers`), unless it holds a `node_modules` of its own, which it keeps; its old version, when that holds a landed piece's packages; and a run
+  whose branch changed such a file (`unsafeToInstall`). All else is installed as before, once, the new version getting a copy.
+  A change to `package.json` alone brings nothing: pnpm refuses one that its lockfile doesn't match. A cloud run's machine is thrown away, so its job installs as before.
+- **The lock** (`registry-lock.ts`) is the benchmark's on Linux (bubblewrap, no network of its own) and "Try it"'s on a Mac
+  (`lock.ts`, with `only`). Both reach one thing: a proxy of the engine's that connects to `registry.npmjs.org:443`
+  and answers 403 for the rest. "Try it" itself leaves the network open. Where the lock can't start nothing is installed.
+- **What is in reach:** a copy of the tree without `.git`, a temp folder made for it with a store and a cache of its own, and to read
+  only, the engine's pnpm and the system's programs. No login is in its environment. pnpm itself is fetched first, with nothing of the tree there.
+- **What comes out:** `node_modules` folders alone, each a real folder in a folder the tree has. The tree waits where nothing in the lock can write, and
+  is put back as it was, so an install can't change the code that is checked. The rest is deleted. An install can lock its copy so that it stays there
+  (a Mac's flags and access lists, a folder's rights): `moveOut` takes that off first. If it still can't be moved, or something of the install still runs, nothing
+  goes on in that folder (`NotTheTree`): the run doesn't start, and the check gives no answer.
+- pnpm runs with the same options as the pre-install, so a package's scripts don't run. The rules
+  don't lean on that: the settings beside a lockfile can have pnpm run a program, so all of it is taken for hostile. Lockfiles that name
+  anything but the registry are refused as ever (`lockfileRefusal`).
+- **Electron's download** isn't on the registry. A version among this machine's downloads is copied in; for another the agent is told that the app can't be opened,
+  and a run that failed for want of it shows nothing.
+- **It fails, or hangs:** no yes. What it left running is ended, and nobody waits for output such a program holds open (`runIn`). A check pays for no step, all its lines are unproven with why. A run goes on without packages, and its brief says why.
+- **What a hostile package still can do:** take the time there is (10 minutes, and a third of a check's own limit where it has one),
+  up to 12 GB of disk while it is there (`most`, looked at twice a second), and the machine's processor and memory for that time, which nothing limits; send
+  what the tree holds to the registry's own host; and bring packages that lie to the tests, as the change's own code could.
+  Then a yes to a small part can be wrong. It can't write to what a check runs on (`check-packages.ts`), and the big one,
+  its harder checks, CI and the user come after.
+- Proof: `try-packages.test.ts`, `check-new-packages.test.ts`, `pieces-packages.test.ts`; `mac-lock.yml` runs the first two on a Mac, with one real package.
 
 ## Cleaning up
 The rule: when iStack can't tell whether something would be missed, it keeps it and asks.
@@ -2634,8 +2665,7 @@ skips nothing else: CI, the fresh agent, the newest code and the high-risk list 
     A `CLAUDE.md`, rule, skill or hook in the change isn't loaded: `--restricted` sees to it. Before step 1 is paid for, the engine installs the old version's packages from the base's lockfile and
     runs no script but Electron's own download. If that fails and the old version lists packages, every line of
     this ticket is unproven with the reason, no step is paid for, and no other's review stops; time that runs
-    out there costs nothing either. The new version gets a copy only if its lockfile is the same. A
-    PR that changes packages therefore can't be run whole, and waits for the user.
+    out there costs nothing either. The new version gets a copy if its lockfile is the same, and else its own, by the same rule ("New packages").
   - The change's code runs in the same sandbox as the checks that judge it, so what a check runs on is out
     of its reach: the programs and settings of the temp folder, as a worker's; the check programs; and
     each version's packages (`lockPackages`), whole, since pnpm's are links and a link is locked only by
