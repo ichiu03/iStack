@@ -12,6 +12,10 @@ export default defineConfig({
     // Node's compile cache keeps the result between processes (a changed file misses it), so a
     // busy machine doesn't push those tests past their timeout.
     // https://nodejs.org/api/module.html#module-compile-cache
-    env: { NODE_COMPILE_CACHE: join(tmpdir(), "istack-test-compile-cache") },
+    env: {
+      NODE_COMPILE_CACHE: join(tmpdir(), "istack-test-compile-cache"),
+      // The fake GitHub's one repo, which goes by iStack's own rules but where a test says otherwise.
+      ISTACK_OWN_REPO: "owner/repo",
+    },
   },
 });

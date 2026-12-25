@@ -96,6 +96,8 @@ function breaker(path: string) {
     [Date, (value: Date) => new Date(value.getTime() + 86_400_000)],
   ];
   const wrongInside = (value: unknown, depth: number): unknown => {
+    // Part of a page: nothing in its place, as a wrong one would only crash what draws it.
+    if (typeof value === "object" && value !== null && "$$typeof" in value) return null;
     const kind = wrongKinds.find(([one]) => value instanceof one);
     if (kind) return kind[1](value as never);
     const plain = typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype;
@@ -146,7 +148,7 @@ export function withSwitches(
   const before = new Map<number, string>();
   const after = new Map<number, string>();
   const breaks: Break[] = [];
-  for (const node of nodes(source)) {
+  for (const node of nodes(source, file)) {
     const found = breakable(node);
     for (const { what, at } of found ? [found] : constants(node)) {
       const id = first + breaks.length;

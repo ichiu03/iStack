@@ -1217,7 +1217,7 @@ export class Runner {
   async #weigh(live: Live, read: () => Promise<BranchChange>): Promise<void> {
     if (live.trivial === undefined) return;
     const withStore = <T>(work: (store: TicketStore) => T) => this.#withStore(work);
-    const took = await weighTrivial(withStore, live.attempt, live.trivial, read);
+    const took = await weighTrivial(withStore, this.deps.gh, live.attempt, live.trivial, read);
     live.withoutPstack = took;
     const said = took
       ? "iStack takes it as that"

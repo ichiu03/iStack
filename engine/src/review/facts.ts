@@ -16,6 +16,7 @@ import {
 } from "../../../ci/proof-comment.ts";
 import { removeTemp } from "../conductor/delete.ts";
 import { forRepo, type Gh } from "../gh.ts";
+import { isOwnRepo } from "../repos.ts";
 import { proofRefs, proofRows } from "./markdown.ts";
 
 export interface CommitStatus {
@@ -33,6 +34,8 @@ export interface IssueComment {
 
 export interface PrFacts {
   repo: string;
+  /** It is iStack's own repo, whose settings say which tests are run. */
+  is_own: boolean;
   number: number;
   title: string;
   body: string;
@@ -202,6 +205,7 @@ export async function readFacts(
   ]);
   return {
     repo,
+    is_own: await isOwnRepo(repo),
     number: pr.number,
     title: pr.title,
     body: pr.body,
