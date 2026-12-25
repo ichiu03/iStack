@@ -212,13 +212,17 @@ export interface Waits {
   stuck: boolean;
 }
 
+/** The tickets it waits for that haven't merged, as the store has them now. */
+export const awaitedBy = (store: TicketStore, ticket: Ticket): number[] =>
+  namedBy(store, ticket).numbers.filter((one) => standing(store, ticket.repo, one) !== "merged");
+
 /** What a ticket waits for as the store has it now, in plain words; null once all of it has merged. */
 export function judgeWaits(store: TicketStore, ticket: Ticket): Waits | null {
   const { repo } = ticket;
   const named = namedBy(store, ticket);
   const never = neverStarts(store, ticket, named);
   if (never) return { why: `${never}; correct that on its issue, then try again`, stuck: true };
-  const left = named.numbers.filter((one) => standing(store, repo, one) !== "merged");
+  const left = awaitedBy(store, ticket);
   if (!left.length) return null;
   const next = nextIn(store, repo);
   const held = left.flatMap((one) => heldUp(store, repo, one, next) ?? []);

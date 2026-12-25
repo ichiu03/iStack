@@ -82,6 +82,7 @@ export async function reviewInput(overrides: Partial<ReviewInput> = {}): Promise
     transcript: null,
     rules: { review: null, agents: "# AGENTS.md" },
     budget: { minutes: 20, usd: 5 },
+    kinds: [],
     signal: new AbortController().signal,
     ...overrides,
   };

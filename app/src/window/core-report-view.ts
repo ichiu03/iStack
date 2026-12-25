@@ -131,7 +131,11 @@ const entry = (state: State, one: CatchUpTicket, id: string, more: Told): Report
   ...{ id, number: `#${one.number}`, title: one.title, tag: null, what: null, advice: null },
   ...{ risk: null, todo: null, why: null, said: null, proof: null },
   ...{ buttons: buttons(state, one), ...more },
-  notes: [...(more.notes ?? []), ...tastes(state, one)],
+  notes: [
+    ...(more.notes ?? []),
+    ...(one.without_pstack ? [one.without_pstack] : []),
+    ...tastes(state, one),
+  ],
 });
 
 /** What an agent or a reviewer said, never as iStack's own words. */

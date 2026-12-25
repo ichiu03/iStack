@@ -1,5 +1,5 @@
-// The store's `corrections` table: each mistake the user corrected in a request that is filed, until and
-// after its row is in `docs/mistakes.md`. See docs/architecture.md, "Corrections".
+// The store's `corrections` table: each mistake the user corrected in a request that is filed, and each the
+// final check found on two tickets, until and after its row is in `docs/mistakes.md`. See docs/architecture.md, "Corrections".
 import type { DatabaseSync } from "node:sqlite";
 import { FIX, type Row } from "../mistakes.ts";
 
@@ -8,9 +8,14 @@ export const CORRECTIONS_TABLE = `CREATE TABLE IF NOT EXISTS corrections (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     repo TEXT NOT NULL,
     data TEXT NOT NULL
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS kinds_asked (
+    repo TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    PRIMARY KEY (repo, kind)
   ) STRICT`;
 
-/** A mistake the user corrected, in Alfred's public words, checked and made harmless. */
+/** A mistake the user corrected, in Alfred's public words, or one the final check found: checked and made harmless. */
 export interface Correction {
   /** The user's own day, `2026-12-23`. */
   date: string;
@@ -54,6 +59,9 @@ export interface CorrectionStore {
   /** Keeps a new one, or one that has an id as it is now. */
   putCorrection(repo: string, correction: Correction & { id?: number }): void;
   dropCorrection(id: number): void;
+  /** The kinds the final check found on two tickets that the user was asked about, whatever they said. */
+  kindsAsked(repo: string): string[];
+  askedKind(repo: string, kind: string): void;
 }
 
 /** The store's methods for it, on its connection. */
@@ -64,6 +72,8 @@ export function correctionStore(db: DatabaseSync): CorrectionStore {
       ON CONFLICT (id) DO UPDATE SET data = excluded.data`,
   );
   const drop = db.prepare("DELETE FROM corrections WHERE id = :id");
+  const asked = db.prepare("SELECT kind FROM kinds_asked WHERE repo = :repo");
+  const ask = db.prepare("INSERT OR IGNORE INTO kinds_asked (repo, kind) VALUES (:repo, :kind)");
   return {
     corrections: (repo) =>
       (all.all({ repo }) as { id: number; data: string }[]).map(({ id, data }) => ({
@@ -73,5 +83,7 @@ export function correctionStore(db: DatabaseSync): CorrectionStore {
     putCorrection: (repo, { id = null, ...data }: Correction & { id?: number | null }) =>
       put.run({ id, repo, data: JSON.stringify(data) }),
     dropCorrection: (id) => drop.run({ id }),
+    kindsAsked: (repo) => (asked.all({ repo }) as { kind: string }[]).map(({ kind }) => kind),
+    askedKind: (repo, kind) => ask.run({ repo, kind }),
   };
 }
