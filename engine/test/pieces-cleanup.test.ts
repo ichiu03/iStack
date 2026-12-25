@@ -1,7 +1,7 @@
 // Cleaning up (cleanup.ts) beside a ticket whose small pull requests are on their way: what still waits for
 // its turn, or went into the big one, is nowhere else, so it stays until the ticket is over, and goes then.
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, utimesSync } from "node:fs";
+import { existsSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { KEY } from "../../test-support/cant-do-world.ts";
@@ -14,6 +14,8 @@ import {
   ranWorld,
   WHOLE,
 } from "../../test-support/piece-world.ts";
+import { ASKED } from "../../test-support/question-file.ts";
+import { answer, askedWorld, asks } from "../../test-support/question-world.ts";
 import { CLOSED_MS, Cleanups } from "../src/conductor/cleanup.ts";
 import { UNNAMED } from "../src/conductor/isolation.ts";
 
@@ -71,6 +73,36 @@ describe("the clean-up leaves alone", LONG, () => {
     await cleans(w);
     expect(kept(w)).toContain(HANDED);
     await w.sayYes();
+    await isIn(w, ["Part 1", "Part 2", "The rest"]);
+  });
+
+  it("the same of a ticket that waits a week for the user's answer to its agent", async () => {
+    const w = await askedWorld(`${asks({ ...ASKED, waits: ["C2"] })}${part(1)}${part(2)}`, WHOLE);
+    // Its conversation, and a copy that holds work nothing else has, as an engine that died would leave it.
+    const talk = w.file("talk.jsonl");
+    writeFileSync(talk, "{}\n");
+    const { conversations } = w.engine.runner;
+    await conversations.save({ ...KEY, attempt: 1 }, talk);
+    const copy = w.file(`work/${KEY.repo}/issue-7-1`);
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-c", "user.name=w", "-c", "user.email=w@example.com", ...args]);
+    git("clone", "-q", w.github.origin, copy);
+    git("-C", copy, "commit", "-q", "--allow-empty", "-m", "Only here");
+    const all = async () => {
+      await cleans(w);
+      await w.engine.runner.dropConversations();
+      expect(kept(w)).toEqual(expect.arrayContaining([HANDED, "refs/istack/saved/7-1"]));
+      expect(existsSync(copy)).toBe(true);
+      expect(asked(w)).toBeUndefined();
+      expect(await conversations.tickets()).toEqual([KEY]);
+    };
+    w.pass(7 * DAY_MS);
+    await all();
+    await w.settle();
+    await all();
+    answer(w, { choice: 1 });
+    await w.go();
+    expect(w.brief(2)).toContain(ASKED.others[0]);
     await isIn(w, ["Part 1", "Part 2", "The rest"]);
   });
 

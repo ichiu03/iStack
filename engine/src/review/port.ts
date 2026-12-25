@@ -67,6 +67,8 @@ export interface ReviewTicket {
   decisions?: string;
   /** What else is known: the user's words, their decisions and Alfred's guesses, each marked as what it is. */
   known?: string;
+  /** What the user answered while it was built (withAnswers in conductor/questions.ts); left out for nothing. */
+  answered?: string;
   /** The proof the user wants to see; left out for a ticket that doesn't say. */
   wanted?: string;
   /** Its `type:` label, where whoever asks knows it. */

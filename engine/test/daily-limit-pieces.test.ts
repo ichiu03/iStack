@@ -2,46 +2,28 @@
 // a check waits for room and is stopped at the limit with nothing used up, one that passed lands all the same,
 // and a run that is paused with parts handed in loses none of them.
 import { once } from "node:events";
-import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { KEY } from "../../test-support/cant-do-world.ts";
-import { HOUR, message, wait } from "../../test-support/limit-world.ts";
+import { HOUR } from "../../test-support/limit-world.ts";
 import { sqlOn } from "../../test-support/one-owner-world.ts";
+import { atWork, others, pause, setLimit } from "../../test-support/piece-limit.ts";
 import {
   ALL_IN,
   closeWorlds,
   OWN,
-  type PieceOptions,
   type PieceWorld,
   part,
   pieceOf,
-  pieceWorld,
   ranWorld,
   WHOLE,
 } from "../../test-support/piece-world.ts";
-import { outbox } from "../src/conductor/claude-worker.ts";
 import { dayStart } from "../src/conductor/day-spend.ts";
 import type { Reviewer, ReviewInput } from "../src/review/port.ts";
 
 const FLOW = { timeout: 60_000 };
 const TWO = `${part(1)}${part(2)}`;
-let own: PieceWorld | undefined;
-afterEach(async () => {
-  await closeWorlds();
-  await own?.close();
-  own = undefined;
-});
+afterEach(closeWorlds);
 
-/** Other work of now cost `usd`. */
-const others = (w: PieceWorld, usd: number) =>
-  w.read((store) => {
-    const at = w.clock.now.toISOString();
-    store.endAlfredRun(store.startAlfredRun("other", 0, at), usd, at);
-  });
-const setLimit = (w: PieceWorld, on: "on" | "off") =>
-  writeFile(w.file("settings"), `daily_limit=${on}\n`);
 /** What the day `w` is in has spent. */
 const today = (w: PieceWorld) => w.read((store) => store.spentSince(dayStart(w.clock.now)));
 
@@ -68,22 +50,6 @@ const goesOn =
     await once(signal, "abort");
     throw new Error("stopped");
   };
-
-/** A world whose first run has handed in `turn` and is at work still; the runs after it do `rest`. */
-async function atWork(turn: string, rest: string[], options?: PieceOptions) {
-  const w = await pieceWorld([`${turn}exec sleep 600\n`, ...rest], options);
-  own = w;
-  w.pass(60_000);
-  await w.engine.starts.poll();
-  await w.engine.starts.idle();
-  const last = turn.lastIndexOf("/pieces/");
-  const name = turn.slice(last + "/pieces/".length).split(".")[0];
-  const run = () => w.attempts().at(-1);
-  await expect
-    .poll(() => existsSync(join(outbox(run()?.log ?? ""), "pieces", `${name}.json`)), wait)
-    .toBe(true);
-  return w;
-}
 
 describe("what the check of a small pull request costs", FLOW, () => {
   it("counts as it goes, each part of it on the day it was spent, and once", async () => {
@@ -230,13 +196,10 @@ describe("the check of a small pull request at the daily limit", FLOW, () => {
 
 describe("a run paused at the daily limit that had handed in parts", FLOW, () => {
   it("loses none, opens none twice, and goes on from what landed, in the same conversation", async () => {
-    const w = await atWork(TWO, [`${part(3)}${WHOLE}`]);
-    const { claudeProjects } = w.engine.runner.deps;
-    const folder = join(claudeProjects, "clone");
-    await mkdir(folder, { recursive: true });
-    await writeFile(join(folder, `${w.attempts()[0]?.session}.jsonl`), message("m1", 1000));
-    others(w, 200);
-    await w.engine.runner.idle();
+    const taste = [{ question: "Which colour?", pick: "Blue", others: ["Red"] }];
+    const asks = `echo '${JSON.stringify(taste)}' > "$box/taste.json"\n`;
+    const w = await atWork(`${asks}${TWO}`, [`${part(3)}${WHOLE}`]);
+    await pause(w);
     expect(w.attempts()).toMatchObject([{ outcome: "paused", pr: null }]);
     expect(w.pieces()).toEqual(["1 handed", "2 handed"]);
     await w.look(2);
@@ -263,12 +226,13 @@ describe("a run paused at the daily limit that had handed in parts", FLOW, () =>
       [OWN, "main", "OPEN"],
     ]);
     expect(w.subjects(OWN)).toEqual(["Part 1", "Part 2", "Part 3", "The rest"]);
+    // What it left to the user's taste is in those parts.
+    expect((await w.shown()).taste).toMatchObject([{ attempt: 1, question: "Which colour?" }]);
   });
 
   it("goes on before work that hasn't begun, once they are answered", async () => {
     const w = await atWork(part(1), [ALL_IN]);
-    others(w, 200);
-    await w.engine.runner.idle();
+    await pause(w);
     w.another(8);
     sqlOn(
       w.file("conductor.db"),
@@ -288,18 +252,19 @@ describe("a run paused at the daily limit that had handed in parts", FLOW, () =>
 
   it("doesn't use up one of the ten rounds on its yes", async () => {
     const w = await atWork(part(1), [ALL_IN]);
-    others(w, 200);
-    await w.engine.runner.idle();
-    // As if nine others had each handed in parts before it, and this were the next.
-    const columns =
-      "repo, number, agent, model, effort, minutes, usd_budget, branch, worktree, log, session, owner_pid, owner_started, started_at, ended_at";
-    const nine = Array.from({ length: 9 }, (_, i) => `SELECT ${i + 1} AS a`).join(" UNION ");
+    await pause(w);
+    // As if nine others had each handed in a part before it, and this were the next.
+    const copy = (table: string, nth: number, set: string) =>
+      `CREATE TEMP TABLE one AS SELECT * FROM ${table} WHERE attempt = 10;
+        UPDATE one SET attempt = ${nth}, ${set}; INSERT INTO ${table} SELECT * FROM one; DROP TABLE one;`;
+    const nine = Array.from({ length: 9 }, (_, i) => [
+      copy("attempts", i + 1, "outcome = 'waiting'"),
+      copy("pieces", i + 1, "state = 'landed', over = 1"),
+    ]);
     sqlOn(
       w.file("conductor.db"),
       `PRAGMA foreign_keys = OFF;
-        UPDATE attempts SET attempt = 10; UPDATE pieces SET attempt = 10;
-        INSERT INTO attempts (attempt, outcome, ${columns})
-          SELECT a, 'waiting', ${columns} FROM attempts, (${nine})`,
+        UPDATE attempts SET attempt = 10; UPDATE pieces SET attempt = 10; ${nine.flat().join(" ")}`,
     );
     w.pass(12 * HOUR);
     await w.settle();

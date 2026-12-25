@@ -68,6 +68,7 @@ import {
   discard,
   GithubFiles,
   git,
+  handedAt,
   hardened,
   harvest,
   isIn,
@@ -79,6 +80,7 @@ import {
   packageJson,
   pushIncoming,
   readHanded,
+  readOutboxFile,
   runsDirOf,
   SAFE,
   saveCommits,
@@ -86,6 +88,7 @@ import {
   serial,
   unsafePackages,
   unsafeToInstall,
+  writtenAt,
 } from "./isolation.ts";
 import { Refused } from "./left-out.ts";
 import { LiveSpend } from "./live-spend.ts";
@@ -102,12 +105,14 @@ import {
   pstackSection,
   readVendored,
 } from "./playbooks.ts";
+import { writePrivate } from "./private-file.ts";
 import { type ProofInput, proofAgain, proofSection, toolFor } from "./proof-brief.ts";
 import { answersDir, Desk, dropDesk } from "./proof-desk.ts";
 import { defaultTool, opensApp, placeTool } from "./prove-tool.ts";
 import { pstackSteps, stepsAgain } from "./pstack-steps.ts";
 import { closingOnly, publicText } from "./public-text.ts";
 import { cantGoOn, putBack } from "./put-back.ts";
+import { answersFile, askProduct, questionsFile } from "./question-brief.ts";
 import { findSecret } from "./secrets.ts";
 import { checkSettled } from "./settled.ts";
 import { type SkillEdit, skillOf, skillRule, withSkillEdit, withSkillNote } from "./skill-edit.ts";
@@ -782,6 +787,7 @@ export class ClaudeRun implements WorkerRun {
       steps: `${pstackSteps({ dir: playbooks, log: seen.log, base: scopeOf(clone), trivial })}\n${proofSection(proof)}`,
       ...(skill && { skill: skillRule(seen.log, skill) }),
       ...(!fix && { pieces: `${this.context.own?.news ?? ""}${piecesRule(seen.log)}` }),
+      questions: `${this.context.asks ? `${askProduct(seen.log)}\n` : ""}${this.context.asked ?? ""}`,
     };
     const news = await this.#news(clone, seen, playbooks, proof);
     const brief = async (told?: News) => {
@@ -1214,20 +1220,37 @@ export class ClaudeRun implements WorkerRun {
 
   /** What it wrote in its outbox (saidFiles); a file that can't be read says why in its place. */
   async said(): Promise<Said> {
-    const files = saidFiles(this.context.attempt.log);
+    const { log } = this.context.attempt;
+    const files = saidFiles(log);
     const read = (path: string, what: string) =>
-      readHanded(this.context.attempt.log, path, PR_LIMITS.body).then(
+      readHanded(log, path, PR_LIMITS.body).then(
         (text) => text?.trim() || null, // an emptied file takes it back
         (error) => `${what} iStack couldn't read: ${message(error)}`,
       );
     const problem = await read(files.problem, "It gave a reason");
     const disputed = await read(files.disputed, "It disputes what the check found, in words");
-    const taste = await readHanded(this.context.attempt.log, files.taste, PR_LIMITS.body).catch(
-      () => null,
-    );
+    const taste = await readHanded(log, files.taste, PR_LIMITS.body).catch(() => null);
+    const questions = await readHanded(log, questionsFile(log), PR_LIMITS.body).catch(() => null);
     const trivial = await read(files.trivial, "It gave a reason");
     const drafts = await read(files.drafts, "It listed problems");
-    return { problem, disputed, trivial, drafts, taste };
+    return { problem, disputed, trivial, drafts, taste, questions };
+  }
+
+  async asking(): Promise<string | null> {
+    return readOutboxFile(questionsFile(this.context.attempt.log), PR_LIMITS.body).catch(
+      () => null,
+    );
+  }
+
+  async answers(text: string): Promise<number | null> {
+    const { log } = this.context.attempt;
+    await writePrivate(playbooksDir(log), answersFile(log), text);
+    return writtenAt(answersFile(log));
+  }
+
+  async wrote(): Promise<number | null> {
+    const { log } = this.context.attempt;
+    return handedAt(log, prFiles(log).body);
   }
 
   async looked(): Promise<string | null> {

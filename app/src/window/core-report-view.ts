@@ -35,6 +35,7 @@ const WAITS_IN: Record<Exclude<CatchUpWaiting["for"], "copy" | "main">, TicketSt
   ...{ check: ["in_review"], label: ["in_review"], resume: ["in_review"], clash: ["in_review"] },
   unproven: ["in_review"],
   limit: ["approved"],
+  question: ["approved", "running"],
 };
 
 /** Where a ticket that waited, or was ready to merge, has got to since the report. */
@@ -122,9 +123,9 @@ function tastes(state: State, one: CatchUpTicket): string[] {
     ({ attempt, place }) =>
       !now || now.taste?.some((q) => q.attempt === attempt && q.place === place && open(q)),
   );
-  return asked.map(({ question, options: [own, ...others], by }) => {
+  return asked.map(({ question, options: [own, ...others], by, asked }) => {
     const said = `“${question}” Its pick: “${own}”. The others: “${others.join("”, “")}”.`;
-    return `A question of taste, in ${by ? `${by}'s` : "its agent's"} own words: ${said} Nothing waits for you here.`;
+    return `A question of taste, in ${by ? `${by}'s` : "its agent's"} own words: ${said} ${asked ? "You were asked it: merge the work to keep that pick." : "Nothing waits for you here."}`;
   });
 }
 

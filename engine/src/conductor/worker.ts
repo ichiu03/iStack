@@ -133,6 +133,9 @@ export interface WorkerContext {
    * `small`: their pull requests' numbers.
    */
   own?: TicketBranch & { some: boolean; news: string; small: number[] };
+  /** It may put a question about the product to the user; and what became of those its ticket has had. */
+  asks?: boolean;
+  asked?: string;
   /** The questions of taste already left on what the ticket's PR holds: none is to be left again. */
   left?: Left[];
   /**
@@ -276,6 +279,8 @@ export interface Said {
   drafts: string | null;
   /** Questions of taste it answered itself (readTastes). */
   taste?: string | null;
+  /** What it asks the user about the product (takeQuestions). */
+  questions?: string | null;
   /** Of a fix run: which problem of the check isn't one, and why. */
   disputed?: string | null;
   /** Why the whole change is trivial, so that it was made without pstack. */
@@ -312,6 +317,15 @@ export interface WorkerOutcome {
 
 /** One run of an agent, from start (or takeover) to its PR and cleanup. */
 export interface WorkerRun {
+  /**
+   * What the run asks the user so far, as it wrote it, and how it is told what became of that, while it works
+   * (questions.ts). Absent for an agent that can't be: it hears in its next run.
+   */
+  asking?(): Promise<string | null>;
+  /** Answers since when it can read it, by the clock of its files; null when it can't. */
+  answers?(text: string): Promise<number | null>;
+  /** When it last wrote the text of its pull request, by that clock; null when it has none. */
+  wrote?(): Promise<number | null>;
   /**
    * Sets up its isolation and starts the agent; resolves once it runs, with a promise that
    * resolves when it ends (on its own or stopped). Throws why it couldn't start.

@@ -19,7 +19,7 @@ import {
 } from "./dispatch.ts";
 import { launch, type Workers } from "./launch.ts";
 import { pausedWait } from "./pause.ts";
-import { piecesWait } from "./piece-words.ts";
+import { ownWait, pickLate } from "./questions.ts";
 import { routingInput } from "./route.ts";
 import type { QueuedStart, StartWait } from "./start-rows.ts";
 import { openStore, Refusal, type TicketStore } from "./store.ts";
@@ -105,6 +105,7 @@ export class Starts {
       const store = openStore(this.#deps.runner.deps.storeFile);
       try {
         const since = this.#deps.runner.now();
+        pickLate(store, this.#deps.repo, since);
         for (const start of store.dueStarts(this.#deps.repo, since)) {
           if (this.#stop.signal.aborted) return;
           await this.#look(store, start, since);
@@ -271,7 +272,7 @@ export class Starts {
 
 /**
  * What holds a start up besides the limits: its ticket's own small pull requests, whose check `limit` may hold
- * up, or other tickets; "ask" when GitHub has to be asked about those again. Null for nothing.
+ * up, the user's answer, or other tickets; "ask" when GitHub has to be asked about those again. Null for nothing.
  */
 function heldByOthers(
   store: TicketStore,
@@ -279,8 +280,8 @@ function heldByOthers(
   limit: MoneyLimit | null,
   now: Date,
 ): StartWait | "ask" | null {
-  const pieces = piecesWait(store, ticket, limit);
-  if (pieces) return { wait: "piece", why: pieces };
+  const own = ownWait(store, ticket, limit);
+  if (own) return own;
   const waits = judgeWaits(store, ticket);
   if (waits) {
     if (waits.stuck || askDue(store, ticket, now)) return "ask";

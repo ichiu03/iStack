@@ -1580,6 +1580,17 @@ export async function takenBox(log: string): Promise<string> {
 export const readHanded = async (log: string, path: string, limit: number) =>
   readOutboxFile(join(await takenBox(log), relative(outbox(log), path)), limit);
 
+/** When a file was last written; null for none. */
+export const writtenAt = (path: string): Promise<number | null> =>
+  lstat(path).then(
+    ({ mtimeMs }) => mtimeMs,
+    () => null,
+  );
+
+/** The same of a file of a run that has ended, by the path it had in its outbox. */
+export const handedAt = async (log: string, path: string) =>
+  writtenAt(join(await takenBox(log), relative(outbox(log), path)));
+
 /**
  * A file the worker could have written, read without trusting it: never through a symlink, only
  * a regular file with no other link to it, at most `limit` bytes. Null when there is none.

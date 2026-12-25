@@ -17,6 +17,7 @@ import { effortOptions, resultsView, settingsView } from "./core-panels.ts";
 import { planSection } from "./core-plan.ts";
 import { missCards, missNotice } from "./core-planted.ts";
 import { pstackCards, pstackNotice } from "./core-pstack.ts";
+import { questionSection } from "./core-question.ts";
 import { adviceOf, hasNews, reportPanelView } from "./core-report-view.ts";
 import { reviewSection } from "./core-review.ts";
 import { roughButtons } from "./core-rough.ts";
@@ -107,10 +108,13 @@ function why(ticket: BoardTicket, state: State): WhyView | null {
   };
 }
 
-/** What iStack would do about a ticket that waits for the user; null for one they just sent back. */
+/**
+ * What iStack would do about a ticket that waits for the user; null for one they just sent back,
+ * and for a question of its agent's, which has its own answer beside it.
+ */
 function advice(ticket: BoardTicket, state: State): TicketView["advice"] {
   const one = waitsFor(ticket, state);
-  if (!one || one.for === "sent_back") return null;
+  if (!one || one.for === "sent_back" || one.for === "question") return null;
   const { pick, why } = adviceOf(one);
   return { pick, why: plainText(state, why) };
 }
@@ -133,6 +137,7 @@ function ticketView(ticket: BoardTicket, board: Board, state: State, now: number
     advice: advice(ticket, state),
     ...{ done: doneRows(ticket, state), ...testsView(ticket), text },
     ...{ plan: planSection(ticket, state), taste: tasteSection(ticket, state) },
+    questions: questionSection(ticket, state),
     ...{ agents: agentsOn(ticket), finished: finished(ticket, state) },
     ...{ checks: checksView(ticket, state), see: seeView(ticket, state) },
     review: reviewSection(ticket, state, because),

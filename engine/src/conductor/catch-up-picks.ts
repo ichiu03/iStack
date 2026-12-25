@@ -544,6 +544,7 @@ const TODO: Record<CatchUpWaiting["for"] | Closer, string> = {
   limit_undo: "Raise or switch off the daily limit in the settings, or undo your yes.",
   limit_again: "Raise or switch off the daily limit in the settings, or stop it.",
   sent_back: "Say what to change, or put it back in line.",
+  question: "Answer it on its page, or let its agent decide.",
   copy: "Keep that work, or delete it for good.",
   main: "Do what that asks for on GitHub.",
 };
@@ -584,6 +585,8 @@ export const WHAT: Record<
   unproven: "Its review passed, but not all of it is proven, and nothing will prove it by itself.",
   limit: "You said yes to it, but it can never start under the daily limit.",
   sent_back: "You sent it back, and it waits for you to say what to change.",
+  question:
+    "Its agent asked you what the product should do, and some of the work waits for your answer.",
   copy: "Some of its work is only on this Mac, and waits for you to keep or delete it.",
   main: "Main waits for you since it was merged.",
 };
@@ -601,6 +604,7 @@ const URGENT: Record<CatchUpWaiting["for"], number> = {
     label: 2,
     unproven: 2,
     stopped: 3,
+    question: 3,
     clash: 3,
     limit: 3,
     yes: 5,

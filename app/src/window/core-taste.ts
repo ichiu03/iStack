@@ -15,6 +15,7 @@ export const missed = ({ state, taste }: BoardTicket) =>
 const canPick = (ticket: BoardTicket) =>
   ["in_review", "merged"].includes(ticket.state) || (ticket.state === "approved" && queued(ticket));
 
+const ASKED = "You were asked this. Merge its pull request to keep its agent's answer.";
 const OTHERS =
   "Its pull request also holds commits iStack didn't make. The change goes on top of them.";
 
@@ -23,7 +24,8 @@ function saysOf(ticket: BoardTicket): string | null {
   if (ticket.state === "merged")
     return "This has shipped. Pick another answer, and Alfred drafts a new ticket for it.";
   const picks = "Pick another answer, and the same agent makes the change.";
-  const says = missed(ticket) ? picks : `Nothing waits for you here. ${picks}`;
+  const asked = ticket.taste?.some((one) => one.asked) ? ASKED : "Nothing waits for you here.";
+  const says = missed(ticket) ? picks : `${asked} ${picks}`;
   return (
     [!queued(ticket) && says, ticket.others_commits && OTHERS].filter(Boolean).join(" ") || null
   );

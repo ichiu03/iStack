@@ -21,7 +21,7 @@ export const STARTS_TABLE = `CREATE TABLE starts (
 export interface StartWait {
   wait: Extract<
     StartView["state"],
-    "slot" | "daily_limit" | "paused" | "retrying" | "ticket" | "piece"
+    "slot" | "daily_limit" | "paused" | "retrying" | "ticket" | "piece" | "question"
   >;
   why: string;
 }

@@ -92,7 +92,8 @@ process calls the engine.
   `ci/broke-main.ts`),
   `undo-rows.ts` (its `main_watches` table), `undo-words.ts` (what the window and the next run are told
   of it), `plan.ts`, `plan-rows.ts` and `brief-plan.ts` (a high-risk ticket's plan: its rules, its table
-  and its brief), `taste.ts` and `taste-rows.ts` (questions of taste), `agent-words.ts` (what an agent
+  and its brief), `taste.ts` and `taste-rows.ts` (questions of taste), `questions.ts`,
+  `question-rows.ts` and `question-brief.ts` (questions about the product), `agent-words.ts` (what an agent
   wrote, as the user may read it), `planted.ts` (`Plants`: the final check tested with a change that is
   wrong on purpose), `planted-rows.ts` (its `planted_checks` table), `pieces.ts` (`Pieces`: the watch that opens, checks and
   lands a ticket's small pull requests, then opens its big one), `piece-rows.ts` (their tables), `piece-take.ts` (what a run
@@ -309,7 +310,8 @@ process calls the engine.
   - `again`, `yes_again` and `last_look` (`last-try.ts`, `board.ts`): that the ticket goes on by itself,
     which try it is and why; why it didn't; and what its used-up tries came to. See "One agent per ticket".
   - `plan` (`PlanView`, by `planView`) and `taste` (`TasteView`, by `tasteView`): what a high-risk ticket's
-    agent plans, and the questions of taste on finished work. See "High risk: a plan first" and "Questions
+    agent plans, and the questions of taste on finished work, and `questions` for the user while it is built
+    ("Product questions"). See "High risk: a plan first" and "Questions
     of taste". In the window: `core-plan.ts`, `core-taste.ts`, `looks/agent-parts.ts`.
     The sentences are made from the reasons `judge` (`run.ts`) writes (`plainWhy`), so a new one there
     needs its sentence. Only a `ticket_problem` shows the agent's own words, for they are what the user
@@ -393,6 +395,7 @@ process calls the engine.
   `retest-rows.ts`, `undo.ts`, `undo-git.ts`,
   `undo-words.ts`, `main-checks.ts`, `pr-waits.ts`, `named-tests.ts`, `okayed-tests.ts`, `check-lines.ts`,
   `switched-off.ts`, `switched-off-rows.ts`, `risk.ts`, `reviews.ts`, `review-judge.ts`, `review-rows.ts`,
+  `questions.ts` (what checkers read of the user's answers),
   `trivial.ts`, `trivial-rows.ts`, `outside-review.ts`, `outside-review-rows.ts`, `branch-files.ts`, `verdict.ts`, `group.ts`, `awake.ts`, `skill-edit.ts`, `proof-brief.ts`, `wanted-proof.ts`, `proof-desk.ts`, `prove-tool.ts`, `browser.ts`, `claude-worker.ts`, `secrets.ts`,
   `isolation.ts` (it runs the secret scan), `left-out.ts` and `put-back.ts` (what is saved of a killed run, and
   how it comes back) and every `piece*.ts`, `planted*.ts`, `evidence*.ts`, `cloud-*.ts` and `autopilot*.ts`; `engine/src/prove/`, what
@@ -964,7 +967,8 @@ is here keeps the others apart from it once it works on them too.
   iStack's own beside the settings, any other's in `calls/<owner>/<name>/`. The scripts pick by the remotes of
   the folder the call is in (the skill's `whose.sh`), and say nothing in a copy of two of the repos. What a call
   about another repo asked for stays, and iStack's own file says only that something does. Autopilot covers
-  iStack's own tickets, so such a call can turn it off and no more.
+  iStack's own tickets, so such a call can turn it off and no more; agents' questions are read out, and answered, only on a
+  call about their own repo.
 - **The last guard** (`private-names.ts`), beside the secret scan. A push (its files, their names, its
   messages), a pull request, an issue, a comment or a label to one repo that names another in the settings, on
   or off, is refused with the reason, unless GitHub says that anyone can read that one; when GitHub can't be
@@ -1292,6 +1296,10 @@ is here keeps the others apart from it once it works on them too.
   - "Small pull requests" go on at the limit but for their checks: one is opened, and one that passed lands, as that costs
     nothing. One whose check was stopped is as it was before: no try of it is used, and it isn't a no. It goes to the user by the
     same rule of two days in a row.
+  - "Product questions" wait beside it. A paused run keeps its questions open, and its next run is told every answer that
+    came meanwhile; it goes on without one too, as it was cut short. An answer starts nothing over the limit: the start then
+    waits for room. Of a ticket that waits for both, the start says the answer, which the user can give; one that is
+    paused says so, with the question beside it.
   - The outside reviewer ("An outside reviewer") costs nothing. A pull request goes on waiting for it while the limit is
     reached: iStack still asks for its review and gives up after the same 2 hours. What it asks to change, and a check
     after it, wait for room like any other work.
@@ -1917,7 +1925,7 @@ Design: `docs/plans/istack-plus-pstack-big-pr.md`; this is its step 2, so they l
      and the ticket still waits. GitHub then shows it as merged; one it doesn't is closed after 2 minutes.
 - **A no** (the agent's `fix`, or red CI) stops it and those above it, whose PRs are closed. The same agent goes on from
   what landed, with the reason quoted in its brief (`piecesNews`). It counts as a failed try, but the count starts again
-  once something landed. After 10 runs of one yes that handed in parts, however they ended but for a pause, the user is asked again.
+  once something landed. After 10 runs of one yes that handed in parts, however they ended but for a pause, the user is asked again; one that only asked them something isn't counted.
 - **No answer** (no CI after 20 minutes, CI cancelled or without an end after 90, the agent couldn't tell twice, or a step failed twice for a reason other than GitHub or the network being away) is no no:
   that piece and those above go into the big one, whose checks are harder.
 - **Someone else's hand in it** (a push to a small PR, closing it, another base, or a push to the ticket's branch) gives the ticket to the user,
@@ -2370,11 +2378,54 @@ pstack's text steers every agent, so a run works by the newest version, but neve
   whatever its markup, under the part it was written in. When the parts still leave something out (code, a
   comment, a picture, what is too long), the plan says so and has the whole text to open (`PlanWords.whole`).
 
+## Product questions
+- An agent that builds a ticket may ask the user what the product should do, where the ticket doesn't say and a
+  wrong guess means real rework. It pauses only what waits for the answer. It writes `questions.json` in its
+  outbox: the question, its own pick, 1 to 3 others, why, and the done criteria that wait (`question-brief.ts`).
+  Not one that plans, fixes, looks last or changes a taste (`mayAsk`), and none while autopilot covers the ticket.
+- `takeQuestions` (`questions.ts`) decides by plain rules what counts: whole, no secret, no code or path in it, not
+  over its length (`LONG`), `waits` naming the ticket's own criteria, not asked before, 3 at most for a ticket
+  (`MOST_QUESTIONS`). One that doesn't is never put to the user: its agent is told why while it works, and so is the
+  ticket's next run (`refused_questions`). So it is for a file that is no JSON list, once it is no longer being
+  written. No model is asked.
+- Read on the runner's tick (`#hear`) and as the run ends; in the cloud only as it ends. What became of each is
+  written to `answers.md` in the run's read-only playbooks folder, and quoted in the next run's brief.
+- A run that ends by itself with no PR and a question open, or answered since it started, is `waiting`, which is no
+  failed try, but only while the ticket has work handed in or saved, or all its criteria wait for an answer
+  (`endsAsking`). Else it did nothing of what it could: a failed try, and the question stays open. On autopilot
+  nothing waits, so asking excuses nothing. The next start is held (`questionWait`, start state `question`) while one
+  is open, no answer is still to be told, no part got a no, and that run had nothing else to do (`rested`): not one
+  cut short, that handed in three parts, or whose whole couldn't be taken. Its small parts are checked and land
+  meanwhile.
+- `POST /conductor/answer` keeps the user's answer as they said it; the first stands, another is a 409. The held
+  start then goes by itself. Who checks the work, each part and the whole, gets the answers with
+  the ticket's text (`withAnswers`, under `ANSWERED`), a changed ticket counting over an older one.
+- Agents' and the user's words go to an agent or a checker through `quotedWords`: an HTML comment in them would hide
+  what stands after it from who reads the ticket's text.
+- One given as the run that built the whole ended is in no work: neither `told` to a run that starts nor `heard` by
+  one that works. One that reached `answers.md` only after the run last wrote its pull request's text isn't `heard`
+  either (`unhearAnswers`, by the files' own times). The start watch then has the finished work changed to it, as a
+  taste's pick is (`pickLate`).
+- `settleQuestions` has the agent's own pick stand: when autopilot covers the ticket (as one is asked, at each
+  tick and as a run is claimed), when the whole is handed in, and on "Let it decide". Those join the questions of
+  taste. A question asked of a text of the ticket that has changed since is over.
+- With the whole handed in, the row is `passed`: the user was asked and hasn't said. The work is reviewed, but doesn't
+  merge by itself (`isUnanswered`, `UNANSWERED` in `merges.ts`, asked again in the claim): the user merges it to keep
+  its agent's answer, or picks another. "Let it decide" and autopilot wait for nothing. An answer that is still to be
+  made holds the merge as well.
+- The outside reviewer's seat ("An outside reviewer") is another wait of the user's: a question shows only on a
+  ticket that is approved or running, that one only on one that is `needs_user`, and neither answer touches the
+  other. An answer that came late waits until the ticket is back in review, and the changed commit needs that
+  reviewer's word anew.
+- Kept in `questions` (`question-rows.ts`). The next engine reads the same file and keeps none twice.
+- The user sees it under "Needs you", also while the run goes on (`core-question.ts`, `looks/question-part.ts`), in
+  the catch-up (`for: "question"`), and on a call through the skill's `agent-questions.sh`.
+
 ## Questions of taste
 - An agent that meets a question of looks or taste answers it itself, finishes, and hands in `taste.json`:
   each question, its pick and the others (`readTastes`, at most `MOST_TASTE`; made plain as a plan is). They
   are kept with the attempt (`tastes`) once its work is on a PR. Nothing reads them to decide anything: not
-  the review, the done check or merging.
+  the review, the done check or merging, but for one the user was asked ("Product questions").
 - `POST /conductor/taste` is the user's pick of another answer. GitHub is asked first whether the PR has
   merged, as the store may not have heard.
   - Open: the ticket goes to `approved`, its start queued with the time to undo, for the same agent to change

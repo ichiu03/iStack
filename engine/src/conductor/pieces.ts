@@ -36,6 +36,7 @@ import {
 import { afterNoPr, afterPieces, askAgain, piecesHeld } from "./piece-next.ts";
 import type { PieceRow, TicketBranch } from "./piece-rows.ts";
 import { isPending, piecesInCheck, piecesWaiting, type Waiting } from "./piece-words.ts";
+import { withAnswers } from "./questions.ts";
 import { stopLeft } from "./reviews.ts";
 import { routingInput, toUser } from "./route.ts";
 import { NEEDS_USER_LABEL, noteUnshown, ownerRuns, processStart, type Runner } from "./run.ts";
@@ -453,7 +454,7 @@ export class Pieces extends Watch<PiecesDeps> {
     const { repo, number } = piece;
     const [ticket, approved, kinds] = this.#withStore((store) => [
       store.routedTicket(repo, number) as RoutedTicket,
-      store.approvedBody(repo, number)?.text ?? null,
+      withAnswers(store, piece, store.approvedBody(repo, number)?.text ?? null),
       kindsFound(store, repo),
     ]);
     const started = (pid: number) => {
