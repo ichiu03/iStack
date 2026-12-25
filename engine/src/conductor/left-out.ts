@@ -6,7 +6,7 @@ import { lstat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { NameCheck } from "../private-names.ts";
 import { plain } from "../review/plain.ts";
-import { findNewSecret, findSecret, isSecretFile } from "./secrets.ts";
+import { findNewSecret, findSecret, type Had, isSecretFile } from "./secrets.ts";
 
 /**
  * A run's work, or its clone, breaks a rule, so it is refused however often it is looked at. Any other error
@@ -158,8 +158,8 @@ export interface Reading {
   room: number;
   /** Reads a file without following anything (readUntrusted). */
   read: (path: string) => Promise<Buffer | null>;
-  /** What a file holds on GitHub's side of a merge, whose secrets aren't this run's; null for nothing. */
-  known: (path: string) => Promise<string | null>;
+  /** What a file holds on GitHub already, whose secrets aren't this run's. */
+  known: (path: string) => Promise<Had>;
   /** What of a file, or of its path, names another repo that may be private; null when there is no other. */
   names: NameCheck | null;
 }

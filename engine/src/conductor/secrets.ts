@@ -108,18 +108,27 @@ function* wholes(text: string): Generator<{ what: string; whole: string }> {
   }
 }
 
+/** Those of a file that a newer version of it may hold too. */
+function toCompare(text: string): string[] {
+  const all = new Set<string>();
+  for (const { whole } of wholes(text)) {
+    if (all.size >= MOST_COMPARED) break;
+    all.add(whole);
+  }
+  return [...all];
+}
+
+/** A file as it is on GitHub already, in one commit or in more; null for a text that is in none. */
+export type Had = string | readonly string[] | null;
+
 /**
  * The first secret-shaped thing in a file's `text` that `had`, the same file as it is on GitHub already,
  * doesn't hold word for word; null for none. With no `had`, any one counts.
  */
-export function findNewSecret(text: string, had: string | null): string | null {
+export function findNewSecret(text: string, had: Had): string | null {
   const first = findSecret(text);
   if (first === null || had === null) return first;
-  const old = new Set<string>();
-  for (const { whole } of wholes(had)) {
-    if (old.size >= MOST_COMPARED) break;
-    old.add(whole);
-  }
+  const old = new Set([had].flat().flatMap(toCompare));
   let compared = 0;
   for (const { what, whole } of wholes(text)) {
     compared += 1;

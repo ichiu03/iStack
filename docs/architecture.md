@@ -1540,7 +1540,12 @@ is here keeps the others apart from it once it works on them too.
      Face, Anthropic, OpenAI and Google key shapes, private-key headers, `_authToken=`,
      passwords in URLs; `.env*` but examples, SSH keys, `*.pem`/`*.p12`/`*.key`, `.npmrc`,
      `credentials.json`; every pattern is bounded, so the scan stays linear on hostile input).
-     A match fails the run before anything leaves.
+     A match fails the run before anything leaves, but for what the same file (or its old name, if it moved)
+     held word for word at the commit the run started from, or in the newest base that it merges in: both are
+     GitHub's, never saved work, whose commits are the run's and read whole again. So a run may add a line to a
+     file that already holds such text, but not a second one, nor copy it to another file (a whole file copied as it
+     is adds no object, so nothing of it is read). Names and messages are compared with nothing. A save (`left-out.ts`), an undo (with the default branch's newest commit) and
+     the check for other repos' names go by the same rule.
   4. Push from the mirror: the checked commit by its id, to `refs/heads/<branch>`, never
      forced (a branch that moved on GitHub is refused), `--no-verify`.
   5. The body, with closing keywords for any other issue dropped (the reference stays) and
