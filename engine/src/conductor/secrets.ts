@@ -42,18 +42,6 @@ const PATTERNS: [string, RegExp][] = [
 ];
 
 /**
- * What looks like a secret in the PR's diff or body, as GitHub has them now, or null. Throws when gh
- * can't show them, so a PR nobody could look over never counts as clean. `gh` is bound to its repo.
- */
-export async function secretInPr(gh: Gh, pr: number): Promise<string | null> {
-  const [diff, body] = await Promise.all([
-    gh(["pr", "diff", String(pr)]),
-    gh(["pr", "view", String(pr), "--json", "body", "--jq", ".body"]),
-  ]);
-  return findSecret(`${body}\n${diff}`);
-}
-
-/**
  * What captured output can put inside a token without showing: colour codes (as they are, or
  * escaped, as JSON and source write them), NUL bytes (text in UTF-16) and characters of no width.
  * Those are here twice: as text, and as their UTF-8 bytes, since a blob is read a byte a character.
@@ -135,6 +123,99 @@ export function findNewSecret(text: string, had: Had): string | null {
     if (compared > MOST_COMPARED || !old.has(whole)) return what;
   }
   return null;
+}
+
+/** A file of a diff, as far as that shows it: its lines before the change and after it. */
+interface Shown {
+  was: string[];
+  now: string[];
+  /** Git says it is a copy, so what it held before is another file's. */
+  copied: boolean;
+}
+
+/** A hunk's header: how many lines there were and are, 1 when it doesn't say, and the old line git names it by. */
+const HUNK = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@([\s\S]*)$/;
+const NO_NEWLINE = "\\ No newline at end of file";
+/** How many lines, of the old file and of the new, one with this mark is. */
+const MARKS: Record<string, readonly [number, number]> = { " ": [1, 1], "-": [1, 0], "+": [0, 1] };
+
+/** Where the hunk ends whose first line is `at`: by its counts, so no text of a file is taken for a header. */
+function hunkEnd(lines: string[], at: number, was: number, now: number): number {
+  let [end, old, next] = [at, was, now];
+  for (; old > 0 || next > 0; end += 1) {
+    if (lines[end] === NO_NEWLINE) continue;
+    const mark = MARKS[lines[end]?.[0] ?? ""];
+    if (!mark) throw new Error("a hunk is cut off");
+    old -= mark[0];
+    next -= mark[1];
+  }
+  if (old < 0 || next < 0) throw new Error("a hunk isn't as long as it says");
+  return end;
+}
+
+/** Notes a line that is in no hunk: a file's header, or what git says of one it shows no lines of. */
+function readHeader(files: Shown[], line: string): void {
+  const file = files.at(-1);
+  if (line.startsWith("diff --git ")) files.push({ was: [], now: [], copied: false });
+  else if (file?.now.length && line !== NO_NEWLINE) throw new Error("a file without its header");
+  else if (file && line.startsWith("copy from ")) file.copied = true;
+}
+
+/** A diff's files, and the text that is in none of their hunks. Throws when any of it isn't as git writes one. */
+function readDiff(diff: string): { files: Shown[]; rest: string[] } {
+  const lines = diff.split("\n");
+  if (lines.pop() !== "") throw new Error("a line is cut off");
+  const [files, rest]: [Shown[], string[]] = [[], []];
+  for (let at = 0; at < lines.length; ) {
+    const line = lines[at] ?? "";
+    const hunk = HUNK.exec(line);
+    at += 1;
+    if (!hunk) {
+      rest.push(line);
+      readHeader(files, line);
+      continue;
+    }
+    const file = files.at(-1);
+    if (!file) throw new Error("a hunk of no file");
+    const [, was = "1", now = "1", near = ""] = hunk;
+    const end = hunkEnd(lines, at, Number(was), Number(now));
+    const shown = lines.slice(at, end).filter((one) => one !== NO_NEWLINE);
+    const without = (mark: string) =>
+      shown.filter((one) => one[0] !== mark).map((one) => one.slice(1));
+    file.was.push(near, ...without("+"));
+    file.now.push(near, ...without("-"));
+    at = end;
+  }
+  return { files, rest };
+}
+
+/** The first secret in a diff that its files, as they were, don't show too. */
+function secretInDiff(diff: string): string | null {
+  let read: ReturnType<typeof readDiff>;
+  try {
+    read = readDiff(diff);
+  } catch {
+    return findSecret(diff);
+  }
+  const { files, rest } = read;
+  const found = files.map(({ was, now, copied }) =>
+    findNewSecret(now.join("\n"), copied ? null : was.join("\n")),
+  );
+  return findSecret(rest.join("\n")) ?? found.find((one) => one !== null) ?? null;
+}
+
+/**
+ * What looks like a secret in the PR's diff or body, as GitHub has them now, or null. Throws when gh
+ * can't show them, so a PR nobody could look over never counts as clean. `gh` is bound to its repo. What
+ * a file's lines before the change show is on GitHub already, so the same after it isn't the PR's
+ * (findNewSecret). The body, the files' names and a diff that can't be read as one are compared with nothing.
+ */
+export async function secretInPr(gh: Gh, pr: number): Promise<string | null> {
+  const [diff, body] = await Promise.all([
+    gh(["pr", "diff", String(pr)]),
+    gh(["pr", "view", String(pr), "--json", "body", "--jq", ".body"]),
+  ]);
+  return findSecret(body) ?? secretInDiff(diff);
 }
 
 /**

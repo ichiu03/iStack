@@ -2348,7 +2348,10 @@ skips nothing else: CI, the fresh agent, the newest code and the high-risk list 
     the report read both (`SENT_BACK`), so it counts as a round like any other. For any other review a run
     with no commit fails, as ever.
   - Before the claim: the limits, the routing rules a verdict needs, and a secret scan of the PR's
-    diff and body, whoever pushed the head. A secret sends the ticket to `needs_user`. Anything
+    diff and body, whoever pushed the head (`secretInPr`; the Runner's of every run's PR is the same). In the diff, what a
+    file's own lines from before the change show (taken out, unchanged, or in a hunk's heading) isn't the PR's, word for word,
+    so a line changed beside such text passes; the body, headers, copies and a diff that isn't as git writes one are
+    compared with nothing. A secret sends the ticket to `needs_user`. Anything
     that can't be read only waits.
   - A new head aborts a running review (its verdict is never used), marks a finished one stale in
     the store and in the comment, and is reviewed once CI has run on it. The head and CI are read
