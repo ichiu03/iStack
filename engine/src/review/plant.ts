@@ -98,7 +98,7 @@ export interface PlantRequest {
   /** What to plant: the first whose files the repo doesn't have yet. */
   changes: readonly PlantedChange[];
   budget: ReviewInput["budget"];
-  /** What a real check is told of the repo's earlier mistakes: without it, its checker could tell the two apart. */
+  /** What a real one is told of the kinds found before, so that a checker can't tell the two apart. */
   kinds: string[];
   signal: AbortSignal;
 }
