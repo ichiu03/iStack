@@ -1565,7 +1565,9 @@ is here keeps the others apart from it once it works on them too.
      held word for word at the commit the run started from, or in the newest base that it merges in: both are
      GitHub's, never saved work, whose commits are the run's and read whole again. So a run may add a line to a
      file that already holds such text, but not a second one, nor copy it to another file (a whole file copied as it
-     is adds no object, so nothing of it is read). Names and messages are compared with nothing. A save (`left-out.ts`), an undo (with the default branch's newest commit) and
+     is adds no object, so nothing of it is read). An npm auth token's value is compared to the end of its line, and of
+     those its code goes on in, as the pattern sees only its first character. A secret with no known shape isn't found in
+     such a file, as in any other. Names and messages are compared with nothing. A save (`left-out.ts`), an undo (with the default branch's newest commit) and
      the check for other repos' names go by the same rule.
   4. Push from the mirror: the checked commit by its id, to `refs/heads/<branch>`, never
      forced (a branch that moved on GitHub is refused), `--no-verify`.

@@ -1177,14 +1177,12 @@ export async function scanObjects(
   const found = listed.filter(Boolean).map((line) => /^(\S+) ?(.*)$/.exec(line) ?? ["", "", ""]);
   const input = `${found.map(([, sha]) => sha).join("\n")}\n`;
   const batch = ["-C", mirror, ...SAFE, "cat-file", "--batch"];
+  const commits = { range, known: [known].flat() };
+  const places = placesIn(g, commits, new Set(found.map(([, sha = ""]) => sha)));
   let n = 0;
   for (const { type, body } of objects(await gitBytes(batch, hardened(env), 120_000, input))) {
     const [, id = "", path] = found[n] ?? [];
-    const secret = await secretOf(
-      g,
-      { range, known: [known].flat(), find },
-      { type, body, id, path },
-    );
+    const secret = await secretOf({ places, find }, { type, body, id, path });
     if (secret) return secret;
     n += 1;
   }
@@ -1213,30 +1211,65 @@ async function heldAt(g: BytesInMirror, files: string[]): Promise<string[]> {
   return held.flatMap((body) => (body ? [body.toString("latin1")] : []));
 }
 
-/**
- * Every file whose content is `blob`, in each commit of the range that has it, with what it held at the commits
- * `known`: one that had moved by then is there under its old name. Told for each commit, as a file moved in one
- * is a copy in the next that puts the old one back.
- */
-async function* placesOf(
-  g: BytesInMirror,
-  { range, known }: { range: string[]; known: readonly string[] },
-  blob: string,
-): AsyncGenerator<{ file: string; had: string[] }> {
-  const commits = (await g("rev-list", ...range)).toString("utf8").split("\n").filter(Boolean);
-  for (const commit of commits) {
+/** The files of each commit of the range that hold one of `blobs`, by that blob, and the commit's place in it. */
+async function filesWith(g: BytesInMirror, commits: string[], blobs: ReadonlySet<string>) {
+  const all = new Map<string, { at: number; file: string }[]>();
+  for (const [at, commit] of commits.entries()) {
     const listed = (await g("ls-tree", "-r", "-z", commit)).toString("utf8").split("\0");
-    const its = listed.flatMap((line) => {
-      const [what = "", path = ""] = line.split(/\t([\s\S]*)/);
-      return what.endsWith(` ${blob}`) ? [path] : [];
-    });
-    if (!its.length) continue;
-    const moves = await Promise.all(known.map((at) => movedIn(g, at, commit)));
-    for (const file of its) {
-      const old = known.map((at, i) => `${at}:${moves[i]?.get(file) ?? file}`);
-      yield { file, had: await heldAt(g, old) };
+    for (const line of listed) {
+      const tab = line.indexOf("\t");
+      const blob = line.slice(line.lastIndexOf(" ", tab) + 1, tab);
+      if (!blobs.has(blob)) continue;
+      const its = all.get(blob) ?? [];
+      all.set(blob, its);
+      its.push({ at, file: line.slice(tab + 1) });
     }
   }
+  return all;
+}
+
+/** What `make` answers for a key, asked for once. */
+function once<K, V>(make: (key: K) => V): (key: K) => V {
+  const made = new Map<K, V>();
+  return (key) => {
+    const value = made.get(key) ?? make(key);
+    made.set(key, value);
+    return value;
+  };
+}
+
+type Places = (blob: string) => AsyncGenerator<{ file: string; had: string[] }>;
+
+/**
+ * Finds every file whose content is one of `blobs`, in each commit of the range that has it, with what it held at
+ * the commits `known`: one that had moved by then is there under its old name. Told for each commit, as a file moved
+ * in one is a copy in the next that puts the old one back, but only once for the same file and old names. Each
+ * commit's files and moves are asked of git once, and only when a blob is asked for.
+ */
+function placesIn(
+  g: BytesInMirror,
+  { range, known }: { range: string[]; known: readonly string[] },
+  blobs: ReadonlySet<string>,
+): Places {
+  const listed = once(async (_: null) => {
+    const commits = (await g("rev-list", ...range)).toString("utf8").split("\n").filter(Boolean);
+    return { commits, files: await filesWith(g, commits, blobs) };
+  });
+  const moves = once((commit: string) => Promise.all(known.map((at) => movedIn(g, at, commit))));
+  const held = once((file: string) => heldAt(g, [file]));
+  return async function* (blob) {
+    if (!known.length) return;
+    const { commits, files } = await listed(null);
+    const told = new Set<string>();
+    for (const { at, file } of files.get(blob) ?? []) {
+      const moved = await moves(commits[at] ?? "");
+      const old = known.map((commit, i) => `${commit}:${moved[i]?.get(file) ?? file}`);
+      const key = [file, ...old].join("\0");
+      if (told.has(key)) continue;
+      told.add(key);
+      yield { file, had: (await Promise.all(old.map(held))).flat() };
+    }
+  };
 }
 
 /**
@@ -1245,20 +1278,17 @@ async function* placesOf(
  * each of them had it.
  */
 async function secretOf(
-  g: BytesInMirror,
-  { range, known, find }: { range: string[]; known: readonly string[]; find: Find },
+  { places, find }: { places: Places; find: Find },
   { type, body, id, path }: { type: string; body: string; id: string; path: string | undefined },
 ): Promise<string | null> {
   const first = type === "tree" ? null : await find(body, null);
   if (first === null) return null;
   if (type !== "blob") return `${first} in a ${type} message`;
   let compared = false;
-  if (known.length) {
-    for await (const { file, had } of placesOf(g, { range, known }, id)) {
-      const secret = await find(body, had);
-      if (secret) return `${secret} in ${file}`;
-      compared = true;
-    }
+  for await (const { file, had } of places(id)) {
+    const secret = await find(body, had);
+    if (secret) return `${secret} in ${file}`;
+    compared = true;
   }
   return compared ? null : `${first} in ${path}`;
 }

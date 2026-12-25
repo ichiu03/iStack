@@ -6,6 +6,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
+import { VALUES } from "../../test-support/npm-values.ts";
 import {
   commitFiles,
   gitIn,
@@ -207,6 +208,40 @@ describe("a run", () => {
     expect(await refusal()).toBe(`${NPM} ${OTHER}`);
   });
 
+  it("is refused for a value put where an npm auth token had none, and pushed with a line beside it", async () => {
+    await begin();
+    const held = VALUES.map(([, was]) => `${was}\n\nmore\n`).join("");
+    const from = await mergedSince(x, [[FILE, held]]);
+    await startRun({ attempt: 3 });
+    expect(run.clone.base).toBe(from);
+    for (const [where, was, put] of VALUES) {
+      git("reset", "-q", "--hard", from);
+      await commit([FILE, held.replace(was, put)]);
+      expect([where, await refusal()]).toEqual([where, `${NPM} ${FILE}`]);
+      await writeFile(join(run.clone.dir, FILE), held.replace(was, put));
+      git("reset", "-q", from);
+      const saved = await saveWork(run.clone, run.attempt, env);
+      expect([where, saved?.left]).toEqual([where, [{ path: FILE, why: "secret" }]]);
+    }
+    git("reset", "-q", "--hard", from);
+    await commit([FILE, held.replaceAll("\n\nmore", "\n\none more\nmore")]);
+    await handIn();
+    expect(isPushed()).toBe(true);
+  });
+
+  it("may move and change the file in one commit, but not copy it and then take the old one away", async () => {
+    await begin();
+    await commitFiles(run.clone.dir, [[FILE, null]]);
+    git("reset", "-q", "--soft", "HEAD~1");
+    await commit([OTHER, `${HELD}Moved.\n`]);
+    expect(git("diff", "-M", "--name-status", "HEAD~1", "HEAD")).toMatch(/^R\d+\t/);
+    await handIn();
+    expect(isPushed()).toBe(true);
+    await startRun({ attempt: 3 });
+    await commit([OTHER, `${HELD}Copied.\n`], [FILE, null]);
+    expect(await refusal()).toBe(`${NPM} ${OTHER}`);
+  });
+
   it("is refused for such text in a message or a name, though a file held it", async () => {
     await begin();
     git("commit", "-q", "--allow-empty", "-m", `Set ${OLD}`);
@@ -256,10 +291,15 @@ describe("a run", () => {
     expect(said?.left).toEqual([{ path: FILE, why: "secret" }]);
   });
 
-  it("may name another repo where the file did, and nowhere else", async () => {
+  it("may name another repo where the file did, and nowhere else, nor a second one there", async () => {
+    const PLAIN = "docs/plain.md";
     x = await runClone("octo/demo", BRANCH);
-    await mergedSince(x, [[FILE, "As octo/second has it.\n"]]);
-    const repos = { own: "octo/demo", others: [{ repo: "octo/second", on: true }] };
+    await mergedSince(x, [
+      [FILE, "As octo/second has it.\n"],
+      [PLAIN, "It names none.\n"],
+    ]);
+    const others = ["octo/second", "octo/third"].map((repo) => ({ repo, on: true }));
+    const repos = { own: "octo/demo", others };
     const names = apart(
       async () => "private\n",
       async () => repos,
@@ -269,6 +309,12 @@ describe("a run", () => {
     await commit([OTHER, "As octo/second has it, too.\n"]);
     expect(await refusal()).toBe(`its commits name ${NAMED} in ${OTHER}`);
     expect(isPushed()).toBe(false);
+    git("reset", "-q", "--hard", "HEAD~1");
+    await commit([PLAIN, "Now as octo/second has it.\n"]);
+    expect(await refusal()).toBe(`its commits name ${NAMED} in ${PLAIN}`);
+    git("reset", "-q", "--hard", "HEAD~1");
+    await commit([FILE, "As octo/second has it, and octo/third.\n"]);
+    expect(await refusal()).toBe(`its commits name ${NAMED} in ${FILE}`);
     git("reset", "-q", "--hard", "HEAD~1");
     await commit([FILE, "As octo/second has it.\nOne more line.\n"]);
     await handIn();

@@ -7,18 +7,31 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type ClashWorld, clashWorld, LEAVES_IT } from "../../test-support/clash-world.ts";
+import { NAME, VALUES } from "../../test-support/npm-values.ts";
 import { commitFiles, gitIn } from "../../test-support/run-clone.ts";
-import { secretInPr } from "../src/conductor/secrets.ts";
+import { findNewSecret, secretInPr } from "../src/conductor/secrets.ts";
 import type { Gh } from "../src/gh.ts";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 /** What the scan takes for secrets: built here, none written whole in the repo. */
-const NAME = `${"_auth"}Token=`;
 const [OLD, SECOND] = [`${NAME}example`, `${NAME}another-one`];
 const [KEY, END] = ["BEGIN", "END"].map((at) => `-----${at} PRIVATE KEY-----`) as [string, string];
 const GITHUB = ["gh", "p_", "a1B2c3D4e5".repeat(4)].join("");
 const NPM = "an npm auth token";
+
+it("an npm auth token's value that stands anywhere GitHub's file had another is new", () => {
+  for (const [how, was, now] of VALUES) {
+    expect([how, findNewSecret(`one\n${now}\ntwo\n`, `one\n${was}\ntwo\n`)]).toEqual([how, NPM]);
+    expect([how, findNewSecret(`1\n${was}\n2\n`, `one\n${was}\ntwo\n`)]).toEqual([how, null]);
+  }
+});
+
+it("a password with a quote after its last @ is compared whole", () => {
+  const url = (end: string) => `https:${"//me"}:p@ss"${end}@example.com/`;
+  expect(findNewSecret(url("new"), url("old"))).toBe("a password in a URL");
+  expect(findNewSecret(`${url("old")} more`, url("old"))).toBeNull();
+});
 
 describe("the diff of a pull request", () => {
   let dir: string;
@@ -148,6 +161,16 @@ describe("the diff of a pull request", () => {
     expect(await found(await diffOf(was, now))).toBe(what);
   });
 
+  it.each(VALUES)("holds a value put in %s", async (_where, was, now) => {
+    const [before, after] = [was, now].map((text) => HELD.replace("line 10", text)) as [
+      string,
+      string,
+    ];
+    expect(await found(await diffOf({ "a.md": before }, { "a.md": after }))).toBe(NPM);
+    const more = `${before}one more\n`;
+    expect(await found(await diffOf({ "a.md": before }, { "a.md": more }))).toBeNull();
+  });
+
   it("holds one that git says is in a copy of its file", async () => {
     const diff = await diffOf(
       { "a.md": HELD },
@@ -186,6 +209,12 @@ describe("the diff of a pull request", () => {
     };
     for (const [what, text] of Object.entries(odd))
       expect([what, await found(text)]).toEqual([what, NPM]);
+  });
+
+  it("holds one in a file's name that is cut off", async () => {
+    const diff = await diffOf({ "a.md": HELD }, { "a.md": near("one more") });
+    expect(await found(`${diff}diff --git a/${GITHUB}`)).toBe("a GitHub token");
+    expect(await found(`${diff}diff --git a/${GITHUB}.md b/${GITHUB}`)).toBe("a GitHub token");
   });
 
   it("holds one whose end is cut off, though what is left was there", async () => {

@@ -77,11 +77,51 @@ const EVERY = PATTERNS.map(([what, { source, flags }]) => [what, source, `${flag
 const MOST_COMPARED = 1000;
 const KEY_BYTES = 16_384;
 
-/** What follows a match and is part of it: patterns see only enough of a token to know it. */
-function restOf(what: string, text: string, from: number): string {
-  const rest = text.slice(from, from + KEY_BYTES);
-  const end = what === "a private key" ? /^[\s\S]*?-----END/ : /^[^\s"'`]*/;
-  return end.exec(rest)?.[0] ?? rest;
+/** A line without the comment at its end, by how most languages begin one. */
+const code = (line: string) => line.replace(/(?:\/\/|\/\*|#).*$/, "").trimEnd();
+/** Whether a line goes on in the next: it is a comment or ends with an operator, or the next begins with one. */
+const goesOn = (line: string, next: string) =>
+  [line, code(line) || "+"].some((one) => /[+(\\|&?]/.test(one.slice(-1))) ||
+  /^(?:[+?:]|\|\||&&)/.test(next);
+const holdsValue = (line: string) => /[a-z0-9]/i.test(code(line));
+/** What is left of a line of Markdown that only names the setting, in backticks, and a next line that may have its value. */
+const [ONLY_NAMED, QUOTED] = [/^`[.,;:)]{0,3}$/, /^`|"|(?<![a-z0-9])'/i];
+
+/**
+ * An npm auth token's value, from its first character. That may be a quote or a backslash before the token, and
+ * the token may be on a line after it, so it is all up to the end of the first line that has a letter or a digit
+ * outside a comment, and of those the code goes on in. Blank lines don't count.
+ */
+function authValue(rest: string): string {
+  const [first = "", ...more] = rest.split(/[\r\n]+/).flatMap((line) => line.trim() || []);
+  const value = [first];
+  let holds = holdsValue(first);
+  for (const next of more) {
+    const other = holds || (ONLY_NAMED.test(first) && !QUOTED.test(next));
+    if (other && !goesOn(value.at(-1) ?? "", next)) break;
+    value.push(next);
+    holds ||= holdsValue(next);
+  }
+  return value.join("\n");
+}
+
+/**
+ * How each goes on from the last character that its pattern saw, for those that may hold a space or a quote: a
+ * key to its end, and a password to the last `@` of its address.
+ */
+const WHOLE: Record<string, (rest: string) => string | undefined> = {
+  "a private key": (rest) => /^[\s\S]*?-----END/.exec(rest)?.[0],
+  "a password in a URL": (rest) => /^(?:[^\s/]*@)?[^\s"'`]*/.exec(rest)?.[0],
+  "an npm auth token": authValue,
+};
+/** How any other does: a token has neither in it. */
+const token = (rest: string) => /^[^\s"'`]*/.exec(rest)?.[0];
+
+/** The whole of what a pattern found in `text`, which it sees only enough of to know it. */
+function wholeOf(what: string, text: string, { 0: found, index }: RegExpExecArray): string {
+  const last = index + found.length - 1;
+  const rest = text.slice(last, last + KEY_BYTES);
+  return found.slice(0, -1) + ((WHOLE[what] ?? token)(rest) ?? rest);
 }
 
 /** All secret-shaped things in `text`, each whole, with what doesn't show (UNSEEN) and without it. */
@@ -90,8 +130,8 @@ function* wholes(text: string): Generator<{ what: string; whole: string }> {
   const forms = shown.length < text.length ? [text, shown] : [text];
   const looks = forms.flatMap((form) => EVERY.map((pattern) => [form, ...pattern] as const));
   for (const [form, what, source, flags] of looks) {
-    for (const { 0: found, index } of form.matchAll(new RegExp(source, flags))) {
-      yield { what, whole: found + restOf(what, form, index + found.length) };
+    for (const found of form.matchAll(new RegExp(source, flags))) {
+      yield { what, whole: wholeOf(what, form, found) };
     }
   }
 }
