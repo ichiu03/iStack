@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { type BothRepos, bothRepos, ON, OWN, SECOND } from "../../test-support/both-repos-world.ts";
 import { TICKET } from "../../test-support/review-world.ts";
-import { type Board, type CloudSetting, ROUTES } from "../src/api.ts";
+import { type AutopilotView, type Board, type CloudSetting, ROUTES } from "../src/api.ts";
 
 const FLOW = { timeout: 60_000 };
 const SOON = { timeout: 20_000 };
@@ -151,4 +151,33 @@ it("can't open the second repo's app to try, and says so", FLOW, async () => {
     status: 503,
     body: { error: `iStack can't open the app of ${SECOND} to try yet` },
   });
+});
+
+it(
+  "ends autopilot's merges in every repo as the user turns merging by itself off",
+  FLOW,
+  async () => {
+    for (const repo of [OWN, SECOND]) {
+      await b.approve(repo);
+      const { offer } = await b.get<AutopilotView>(ROUTES.autopilot, repo);
+      await b.post(ROUTES.autopilotOn, { repo, version: offer?.version, bed: false });
+    }
+    const merging = () => [OWN, SECOND].map((repo) => b.inStore((s) => s.autopilot(repo)?.merges));
+    const before = merging();
+    await b.ask("PUT", ROUTES.autoMerge, { auto_merge: "off" });
+    expect([before, merging()]).toEqual([
+      [true, true],
+      [false, false],
+    ]);
+  },
+);
+
+it("gives every repo's waiting ticket the builder's new effort", FLOW, async () => {
+  const efforts = () =>
+    [OWN, SECOND].map((repo) => b.inStore((s) => s.routedTicket(repo, TICKET)?.route?.effort));
+  expect(efforts()).toEqual(["medium", "medium"]);
+  expect(await b.ask("PUT", ROUTES.roles, { role: "builder", effort: "high" })).toMatchObject({
+    status: 200,
+  });
+  expect(efforts()).toEqual(["high", "high"]);
 });
