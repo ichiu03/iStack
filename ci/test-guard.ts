@@ -87,7 +87,7 @@ const PROTECTED = [
   /^\.istack\/(agents|prices|risk)\.yaml$/,
   /^AGENTS\.md$/,
   /^engine\/src\/(gh|kept-places|lines|private-names|registry|repos)\.ts$/,
-  /^engine\/src\/conductor\/(autopilot[^/]*|awake|branch-files|browser|clashes|claude-worker|cloud-[^/]*|check-limit|check-lines|day-spend|dispatch|dispute|evidence[^/]*|group|isolation|latest|left-out|live-spend|main-checks|merge-rows|merges|named-tests|okayed-tests|pause|planted[^/]*|pr-waits|proof-(?:brief|desk)|prove-tool|put-back|retest-rows|review-judge|review-rows|reviews|risk|secrets|settled|skill-edit|switched-off(?:-rows)?|trivial(?:-rows)?|turns|undo|undo-git|undo-words|verdict|wanted-proof)\.ts$/,
+  /^engine\/src\/conductor\/(autopilot[^/]*|awake|branch-files|browser|clashes|claude-worker|cloud-[^/]*|check-limit|check-lines|day-spend|dispatch|dispute|evidence[^/]*|group|isolation|latest|left-out|live-spend|main-checks|merge-rows|merges|named-tests|okayed-tests|outside-review(?:-rows)?|pause|planted[^/]*|pr-waits|proof-(?:brief|desk)|prove-tool|put-back|retest-rows|review-judge|review-rows|reviews|risk|secrets|settled|skill-edit|switched-off(?:-rows)?|trivial(?:-rows)?|turns|undo|undo-git|undo-words|verdict|wanted-proof)\.ts$/,
   /^engine\/src\/review\//,
   /^engine\/src\/pstack\//,
   /^engine\/src\/try\/(lock|web-app)\.ts$/,

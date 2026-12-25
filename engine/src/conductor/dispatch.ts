@@ -140,6 +140,8 @@ export interface FixedPr {
   ciPassed?: boolean;
   /** The clash that asked for the fix is gone. */
   unclashed?: boolean;
+  /** The outside reviewer, which asked for the fix, has taken that back, or has no seat any more. */
+  pleased?: boolean;
   /** Why it waits for the user (prWaits), asked for a fix that would go on by itself; null for not. */
   waits?: string | null;
 }
@@ -350,10 +352,15 @@ const picksMoved = (pr?: FixedPr | null): Moved | undefined =>
     ? undefined
     : { back: `its PR is ${pr?.state.toLowerCase() ?? "gone"}`, to: "in_review" };
 
-/** Whether what asked for a fix of an open PR is gone on the same commit: CI's failure, or a clash. */
+/** Whether what asked for a fix of an open PR is gone on the same commit: CI's failure, a clash, or the outside reviewer. */
 function nothingToFix(pr: FixedPr, name: string): Moved | undefined {
-  if (!pr.ciPassed && !pr.unclashed) return undefined;
-  const now = pr.unclashed ? `${name} no longer clashes` : `CI passes on ${name} now`;
+  const gone = [
+    pr.unclashed && `${name} no longer clashes`,
+    pr.pleased && `the outside reviewer asks for no change to ${name} any more`,
+    pr.ciPassed && `CI passes on ${name} now`,
+  ];
+  const now = gone.find(Boolean);
+  if (!now) return undefined;
   return {
     ...{ back: `${now}, so there is nothing to fix`, to: "in_review" },
     withdraw: pr.headRefOid,
@@ -362,8 +369,7 @@ function nothingToFix(pr: FixedPr, name: string): Moved | undefined {
 
 /**
  * Why an approved fix can't run on its PR, and where its ticket goes, or undefined when it can: in
- * review again when the PR merged, has commits the review never saw, or CI passes or its clash is gone
- * after all; waiting, for the user to send back and requeue, when it was closed.
+ * review again when the PR merged, has commits the review never saw, or what asked for it is gone after all; waiting, for the user to send back and requeue, when it was closed.
  */
 function fixMoved(
   store: TicketStore,

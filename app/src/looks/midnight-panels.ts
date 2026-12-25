@@ -20,7 +20,7 @@ import { decisionBody } from "./decision-parts.ts";
 import { icon } from "./midnight-art.ts";
 import { button, closer, dialog, part, segments } from "./midnight-parts.ts";
 import { modelRows } from "./model-rows.ts";
-import { nameForm } from "./name-form.ts";
+import { nameForm, outsider } from "./name-form.ts";
 import { approvalsLine, makeReport, reportBody } from "./report-parts.ts";
 import { askedParts } from "./wanted-part.ts";
 
@@ -214,6 +214,9 @@ const settings = (view: SettingsView, act: Act): VNode =>
           view.syncing ? "Checking GitHub…" : "Check GitHub now",
         ),
       ),
+      outsider(view.outsider, act, {
+        ...{ section: "names", hint: "quiet", error: "wrong", button: "soft small" },
+      }),
       leftovers(view.leftovers, act, { button: "soft small", error: "wrong" }),
       names(view.names, act), // last: it grows with the list
     ),

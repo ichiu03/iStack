@@ -46,6 +46,8 @@ const BUTTONS: Record<TicketAction, Pick<ActionButton, "label" | "key">> = {
   tryAgain: { label: "Try again", key: null },
   change: { label: "Say what to change", key: null },
   reviewAgain: { label: "Review again", key: null },
+  withoutOutside: { label: "Go on without it", key: null },
+  askOutside: { label: "Ask it again", key: null },
   openPr: { label: "Open pull request", key: null },
   openFirst: { label: "Open the other pull request", key: null },
   openRuns: { label: "See on GitHub", key: null },
@@ -223,8 +225,24 @@ function whyStopped(ticket: BoardTicket, state: State): string {
   return [reason, howItWent(ticket, state), gone].filter(Boolean).join(" ");
 }
 
+/** Whether iStack may merge a ticket's pull request by itself. */
+const mayMerge = (state: State, { number }: BoardTicket) =>
+  state.autoMerge?.auto_merge === "on" || onAutopilot(state, number);
+
+/** Its pull request got neither a yes nor a no from the outside reviewer: the user says whether it goes on without. */
+function unanswered(ticket: BoardTicket, state: State): Said {
+  const tag = ticket.outside?.wrote ? "No outside approval" : "No outside review";
+  return said(tag, {
+    ...{ tag, tone: "problem", because: whyStopped(ticket, state) },
+    actions: ["withoutOutside", "askOutside", ...openPr(ticket)],
+    ...(mayMerge(state, ticket) && { mainLabel: "Merge without it" }),
+    hasLog: ticket.last_try !== undefined,
+  });
+}
+
 function stopped(ticket: BoardTicket, state: State, now: number): Said {
   if (ticket.sent_back && ticket.github === "open") return sentBack(ticket, state, now);
+  if (ticket.outside?.silent) return unanswered(ticket, state);
   const undo = undoable(state, ticket, now);
   const last = ticket.last_try;
   const review: TicketAction[] =
@@ -235,6 +253,7 @@ function stopped(ticket: BoardTicket, state: State, now: number): Said {
     because: whyStopped(ticket, state),
     actions: [
       ...(undo ? (["undo"] as const) : wayOn(ticket)),
+      ...(ticket.outside ? (["withoutOutside"] as const) : []),
       ...[...review, ...openPr(ticket), ...openRuns(ticket)],
     ],
     hasLog: last !== undefined,
@@ -398,8 +417,7 @@ function reviewWait({ run }: BoardTicket, { board }: State): string {
 /** Why iStack hasn't merged a ready ticket by itself, while it may; null when it has nothing to say. */
 function notMerged(ticket: BoardTicket, state: State): string | null {
   const { autoMerge } = state;
-  const may = autoMerge?.auto_merge === "on" || onAutopilot(state, ticket.number);
-  if (!may || autoMerge?.held) return null;
+  if (!mayMerge(state, ticket) || autoMerge?.held) return null;
   const waits = waitsFor(ticket, state);
   if (waits) return waits.not_merged; // by what GitHub shows now, not at the last look at merging it
   return ticket.run?.merge_wait ? `Not merged: ${ticket.run.merge_wait}.` : null;
@@ -498,7 +516,7 @@ export const waitsFor = (ticket: BoardTicket, { board }: State): BoardWaiting | 
 /** The buttons that do what is recommended, the first a ticket has being the one. */
 const PRESSED: Record<Exclude<Press, "none" | "draft">, TicketAction[]> = {
   ...{ change: ["change", "sendBack"], review_again: ["reviewAgain"], open_pr: ["openPr"] },
-  open_first: ["openFirst"],
+  ...{ open_first: ["openFirst"], without_outside: ["withoutOutside"] },
   ...{ try: ["tryIt"], resume: ["resume"], settings: ["settings"] },
 };
 
