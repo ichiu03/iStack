@@ -76,6 +76,17 @@ const isMadeAgain = (path: string) => {
 };
 const isPackages = (path: string) => basename(path) === "node_modules";
 
+/** What `git ls-files -t --stage --modified --others` lists: changed files, new ones, and submodules. */
+function byTag(listed: string[]): Record<"changed" | "added" | "links", string[]> {
+  const of = (starts: string) => listed.filter((one) => one.startsWith(starts));
+  const path = (one: string) => one.slice(one.indexOf("\t") + 1); // "C <mode> <id> <stage>", then the path
+  return {
+    changed: of("C ").map(path),
+    added: of("? ").map((one) => one.slice(2)),
+    links: of("H 160000 ").map(path),
+  };
+}
+
 const lines = (text: string) => text.split("\n").filter(Boolean);
 const names = (text: string) => text.split("\0").filter(Boolean);
 const HISTORY_LIMIT = 16 * 1024 * 1024;
@@ -131,6 +142,22 @@ const PASSED_OVER = /'(.*)'|'(.*)$/;
 /** What it says that of when it can't read what the repo ignores (a link, say): then it only lists more. */
 const RULES = /(?:^|\/)\.git(?:ignore|attributes)$/;
 
+/** Does these at the same time, and once all have ended answers theirs, or throws what the first of them did. */
+async function together<T extends unknown[]>(
+  ...work: { [K in keyof T]: Promise<T[K]> }
+): Promise<T> {
+  const failed = (await Promise.allSettled(work)).find((one) => one.status === "rejected");
+  if (failed) throw failed.reason;
+  return Promise.all(work) as Promise<T>;
+}
+
+/** What a ref is at: a commit's id, or a tag's or a file's. */
+interface Ref {
+  id: string;
+  name: string;
+  type: string;
+}
+
 /** A throwaway repo that reads the mirror's objects, and has what GitHub has now. */
 class Aside {
   readonly dir: string;
@@ -139,6 +166,8 @@ class Aside {
   readonly ms: number;
   /** All git complained of so far. */
   readonly complaints: string[] = [];
+  #refs?: Promise<Ref[]>;
+  #saved?: Promise<Ref[]>;
 
   constructor(check: Aside["check"], dir: string) {
     this.check = check;
@@ -192,27 +221,40 @@ class Aside {
     return lines((await said.catch(this.#failed)).toString("utf8"));
   }
 
-  /** The commits in the mirror of these refs. */
-  async inMirror(...refs: string[]): Promise<string[]> {
-    if (!(await isThere(join(this.mirror, "HEAD")))) return [];
-    const list = ["for-each-ref", "--format=%(objectname)", ...refs];
-    return lines(await this.git(list, {}, ["-C", this.mirror]));
+  async #refsOf(repo: string, ...refs: string[]): Promise<Ref[]> {
+    const list = ["for-each-ref", "--format=%(objectname) %(refname) %(objecttype)", ...refs];
+    return lines(await this.git(list, {}, ["-C", repo])).map((line) => {
+      const [id = "", name = "", type = ""] = line.split(" ");
+      return { id, name, type };
+    });
   }
 
-  /** The ticket's saved work: the commits its tries' refs are at. */
-  readonly saved = () => this.inMirror(`refs/istack/saved/${this.check.attempt.number}-*`);
+  /**
+   * GitHub's refs (`refs/github/…`) and the copy's (`refs/copy/…`), as fetched. Asked once, after all that
+   * is fetched: nothing else ever writes to this repo.
+   */
+  refs(): Promise<Ref[]> {
+    this.#refs ??= this.#refsOf(this.dir, "refs/github", "refs/copy");
+    return this.#refs;
+  }
+
+  /** The refs of the ticket's saved work in the mirror, asked once a look. */
+  saved(): Promise<Ref[]> {
+    this.#saved ??= (async () => {
+      if (!(await isThere(join(this.mirror, "HEAD")))) return [];
+      return this.#refsOf(this.mirror, `refs/istack/saved/${this.check.attempt.number}-*`);
+    })();
+    return this.#saved;
+  }
 
   /**
    * Every commit of these that GitHub doesn't have, nor, if that stays, the ticket's saved work. One GitHub
    * has with a mention taken out of its message, or out of an earlier one's, is there (withoutMentions).
    */
   async missing(tips: string[]): Promise<string[]> {
-    const github = ["for-each-ref", "--format=%(objectname)", "refs/github"];
-    const known = [
-      ...lines(await this.git(github)),
-      ...(this.check.saved ? await this.saved() : []),
-    ];
-    const but = known.map((one) => `^${one}`);
+    const github = (await this.refs()).filter(({ name }) => name.startsWith("refs/github/"));
+    const known = [...github, ...(this.check.saved ? await this.saved() : [])];
+    const but = known.map(({ id }) => `^${id}`);
     const from = ["rev-list", "--stdin", "--topo-order", "--reverse"];
     const lost = await this.fed(from, [...tips, ...but]);
     const commit = ["-C", this.dir, ...SAFE, "cat-file", "commit"];
@@ -263,18 +305,20 @@ class Look {
     );
   }
 
-  /** Of these, by its type, what is there still. What has gone from the copy too can't be lost with it. */
-  async #kinds(ids: string[]): Promise<[id: string, type: string][]> {
+  /**
+   * What these are, by what each was asked by: an id, a ref, or `<id>^{}`, for a tag what it is of. Of one
+   * that has gone from the copy too, nothing: it can't be lost with it.
+   */
+  async #kinds(asked: string[]): Promise<Map<string, { id: string; type: string }>> {
+    const all = [...new Set(asked)];
     const ask = ["cat-file", "--batch-check=%(objectname) %(objecttype)"];
-    const said = await this.#aside.fed(ask, [...new Set(ids)]);
-    const all = said.map((line) => line.split(" ") as [string, string]);
-    return all.filter(([, type]) => type !== "missing");
-  }
-
-  /** Of these, the commits that are there still, a tag as what it is of. */
-  async #real(ids: string[]): Promise<string[]> {
-    const all = await this.#kinds(ids.map((one) => `${one}^{}`));
-    return all.flatMap(([id, type]) => (type === "commit" ? [id] : []));
+    const said = all.length ? await this.#aside.fed(ask, all) : [];
+    if (said.length !== all.length) throw new Odd("git can't read all of it");
+    const there = all.flatMap((one, i) => {
+      const [id = "", type = ""] = said[i]?.split(" ") ?? [];
+      return type === "missing" ? [] : [[one, { id, type }] as const];
+    });
+    return new Map(there);
   }
 
   /** What git keeps of each work tree made from it, by its path in the git folder. */
@@ -319,15 +363,12 @@ class Look {
   }
 
   async #own(): Promise<Own> {
-    const refs = ["for-each-ref", "--format=%(objectname) %(refname) %(objecttype)", "refs/copy"];
-    const at = lines(await this.#aside.git(refs)).map(
-      (line) => line.split(" ") as [string, string, string],
-    );
+    const at = (await this.#aside.refs()).filter(({ name }) => name.startsWith("refs/copy/"));
     // One with a message of its own, or on a file: any other is a name for a commit, as a branch is.
-    const tags = at.filter(([, , type]) => type !== "commit").map(([id]) => id);
+    const tags = at.filter(({ type }) => type !== "commit").map(({ id }) => id);
     const isStash = (name: string) => name.endsWith("refs/stash");
-    const tips = at.filter(([, name]) => !isStash(name)).map(([id]) => id);
-    const stashes = at.filter(([, name]) => isStash(name)).map(([id]) => id);
+    const tips = at.filter(({ name }) => !isStash(name)).map(({ id }) => id);
+    const stashes = at.filter(({ name }) => isStash(name)).map(({ id }) => id);
     // Where HEAD, the branches and the stash were.
     const logs = await this.#found(await this.#each(["logs"]));
     const were = logs.filter((log) => !isStash(log));
@@ -335,18 +376,24 @@ class Look {
     const more = [...(await this.#each(CAME_FROM)), ...(await this.#found(of))];
     const ids = await this.#named([...were, ...more]);
     tips.push(...ids);
-    // A tag or a file that was fetched by its name is in FETCH_HEAD only.
-    tags.push(...(await this.#kinds(ids)).flatMap(([id, type]) => (type === "commit" ? [] : [id])));
     const aside = [...logs.filter(isStash), ...(await this.#each(SET_ASIDE))];
     stashes.push(...(await this.#named(aside)));
-    return { tips: await this.#real(tips), stashes: await this.#real(stashes), tags };
+    const peeled = (id: string) => `${id}^{}`;
+    const kinds = await this.#kinds([...ids, ...[...tips, ...stashes].map(peeled)]);
+    // A tag or a file that was fetched by its name is in FETCH_HEAD only.
+    tags.push(...ids.filter((id) => (kinds.get(id)?.type ?? "commit") !== "commit"));
+    const commits = (all: string[]) => {
+      const real = all.flatMap((one) => kinds.get(peeled(one)) ?? []);
+      return [...new Set(real.filter(({ type }) => type === "commit").map(({ id }) => id))];
+    };
+    return { tips: commits(tips), stashes: commits(stashes), tags };
   }
 
   /** The commits, stashes and tags that are nowhere else, and the names of all of them. */
   async commits(): Promise<Record<"commits" | "stashes" | "tags", number> & { ids: string[] }> {
     const { tips, stashes, tags } = await this.#own();
     const commits = await this.#aside.missing(tips);
-    const ids = await this.#aside.missing([...tips, ...stashes]);
+    const ids = stashes.length ? await this.#aside.missing([...tips, ...stashes]) : commits;
     const lost = new Set(ids);
     const only = stashes.filter((one) => lost.has(one) && !commits.includes(one));
     const named = await this.#aside.missingTags(tags);
@@ -374,12 +421,16 @@ class Look {
    */
   async #base(): Promise<{ base: string; head: string }> {
     const aside = this.#aside;
-    const head = (await aside.git(["rev-parse", "--verify", "refs/copy/HEAD^{commit}"])).trim();
+    const at = (await aside.refs()).find(({ name }) => name === "refs/copy/HEAD");
+    if (at?.type !== "commit") throw new Odd("its commits can't be read");
+    const head = at.id;
     if (aside.check.elsewhere) {
       const base = await this.#checkedOut(head);
       return { base, head: base };
     }
-    const [saved] = aside.check.saved ? await aside.inMirror(savedRef(this.#copy)) : [];
+    const own = savedRef(this.#copy);
+    const kept = aside.check.saved ? await aside.saved() : [];
+    const saved = kept.find(({ name }) => name === own)?.id;
     if (!saved) return { base: head, head };
     const from = ["merge-base", "--is-ancestor", head, saved];
     const further = await aside.git(from).then(
@@ -405,28 +456,31 @@ class Look {
     const listed = async (...args: string[]) =>
       names(await this.#aside.git(["ls-files", "-z", ...args], own, [...paths, ...ignore]));
     await this.#aside.git(["read-tree", base], own, [...paths, ...ignore]);
-    const within = [...(await innerRepos(worktree)), ...(await this.#inSubmodules(listed))];
-    const repos = [...within, ...(await this.#keptModules())]
+    const others = ["--others", "--exclude-standard"];
+    const [inner, tracked, modules, shut, unlisted, staged] = await together(
+      innerRepos(worktree),
+      // Packages come back with an install, also where the repo forgot to ignore them. A file of that name doesn't.
+      listed("-t", "--stage", "--modified", ...others, "-x", "node_modules/").then(byTag),
+      this.#keptModules(),
+      shutBelow(worktree, (path) => path !== ".git" && !isPackages(path)),
+      listed(...others, "--ignored", "--directory"),
+      this.#staged(head, base),
+    );
+    const { changed, added, links } = tracked;
+    const repos = [...inner, ...(await this.#filled(links)), ...modules]
       .filter((one, i, all) => all.indexOf(one) === i)
       .filter((one, _, all) => !all.some((other) => one.startsWith(`${other}/`)))
       .toSorted();
-    const shut = await shutBelow(worktree, (path) => path !== ".git" && !isPackages(path));
     // What is in one of these goes by that one.
     const inRepo = (path: string) =>
       [...repos, ...shut].some((one) => `${path}/`.startsWith(`${one}/`));
-    const others = ["--others", "--exclude-standard"];
-    const changed = await listed("--modified");
-    // Packages come back with an install, also where the repo forgot to ignore them. A file of that name doesn't.
-    const added = await listed(...others, "-x", "node_modules/");
-    const ignored = (await listed(...others, "--ignored", "--directory")).filter(
-      (path) => !isMadeAgain(path),
-    );
+    const ignored = unlisted.filter((path) => !isMadeAgain(path));
     const opens = (path: string) => !isMadeAgain(`${path}/`) && !inRepo(path);
     const opened = await Promise.all(ignored.map((path) => filesBelow(worktree, path, opens)));
     const loose = [...changed, ...added, ...opened.flat().filter((path) => !isMadeAgain(path))];
     const files = [...new Set(loose)].filter((path) => !inRepo(path.replace(/\/$/, "")));
     shut.push(...(await this.#unseen(files)));
-    return { files, repos, staged: await this.#staged(head, base), shut: oneEach(shut) };
+    return { files, repos, staged, shut: oneEach(shut) };
   }
 
   /** The folders of those files that git lists and this program can't see: by a path too long, or no text. */
@@ -451,11 +505,9 @@ class Look {
     if (!this.#aside.complaints.every(isTold)) throw new Odd("git can't read all of it");
   }
 
-  /** The submodules' folders with something in them: git tells nothing of what that is. */
-  async #inSubmodules(listed: (...args: string[]) => Promise<string[]>): Promise<string[]> {
+  /** Of these submodules' folders, those with something in them: git tells nothing of what that is. */
+  async #filled(paths: string[]): Promise<string[]> {
     const { worktree } = this.#copy;
-    const links = (await listed("--stage")).filter((one) => one.startsWith("160000 "));
-    const paths = links.map((one) => one.slice(one.indexOf("\t") + 1));
     const below = (path: string) => filesBelow(worktree, path, (one) => !isPackages(one));
     const filled = await Promise.all(paths.map(async (path) => (await below(path)).length > 0));
     return paths.filter((_, i) => filled[i]);
@@ -474,8 +526,8 @@ class Look {
   async #headOf(kept: string, other: string): Promise<string> {
     const text = await readOutboxFile(join(this.#gitDir, kept, "HEAD"), 4096).catch(() => null);
     const at = text?.trim().replace(/^ref: /, "refs/copy/") ?? "";
-    const [head] = at ? await this.#real([at]) : [];
-    return head ?? other;
+    const head = at ? (await this.#kinds([`${at}^{}`])).get(`${at}^{}`) : undefined;
+    return head?.type === "commit" ? head.id : other;
   }
 
   /** What was put in git's index, its own or a work tree's, that no commit has: it may be in no file any more. */
@@ -508,9 +560,8 @@ class Look {
 
   /** All it holds that is nowhere else; null when that is nothing. */
   async holds(): Promise<Held | null> {
-    const { ids, ...counts } = await this.commits();
-    const { files, repos, staged, shut } = await this.files();
-    const { begun, marks: state } = await this.#unfinished();
+    const [{ ids, ...counts }, { files, repos, staged, shut }, { begun, marks: state }] =
+      await together(this.commits(), this.files(), this.#unfinished());
     this.#checkPassedOver(shut);
     const { worktree } = this.#copy;
     const all = [...new Set([...files, ...staged.map((one) => one.split("\0")[0] ?? "")])];
@@ -724,7 +775,7 @@ export async function unsavedInMirror(
 ): Promise<Held | null> {
   return aside({ ...check, saved: false }, async (one) => {
     const saved = await one.saved();
-    const ids = saved.length ? await one.missing(saved) : [];
+    const ids = saved.length ? await one.missing(saved.map(({ id }) => id)) : [];
     if (!ids.length) return null;
     return {
       what: words({ ...NONE, commits: ids.length }),

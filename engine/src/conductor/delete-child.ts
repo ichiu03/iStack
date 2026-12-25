@@ -1,4 +1,6 @@
-// The program that deletes a folder for the engine (`remove`, delete.ts): `<this file> <parent> <name>`.
+// The program that deletes a folder for the engine (`remove`, delete.ts): `<this file> <parent> <name>`, or
+// without those, each it is told of on a line, `["<parent>","<name>"]`, until one can't be deleted. It
+// answers a line for each that went, and ends when no more can come.
 // It goes into each folder and then checks that it is in the one it looked at, so a folder that is
 // swapped for a link meanwhile is never followed out: from there on it names files by where it is, not by
 // a path. A folder its owner has no right to change, as an agent or a package can leave one, gets the rights
@@ -22,6 +24,7 @@ import {
   statSync,
   unlinkSync,
 } from "node:fs";
+import { createInterface } from "node:readline";
 
 /** How it ends when a disk is mounted in the folder; delete.ts knows it. */
 const MOUNTED = 3;
@@ -200,7 +203,8 @@ class Walk {
   }
 }
 
-function main([parent = "", name = ""]: string[]): void {
+/** Deletes what is called `name` in the folder at `parent`; whether it all went. Says why it didn't. */
+function deleted(parent: string, name: string): boolean {
   process.chdir(parent);
   const here = statSync(".", { bigint: true });
   try {
@@ -208,11 +212,25 @@ function main([parent = "", name = ""]: string[]): void {
     const walk = new Walk(true);
     walk.all(name, here);
     if (walk.failed) throw new Stop(walk.failed);
+    return true;
   } catch (error) {
     if (!(error instanceof Stop)) throw error;
     console.error(error.message);
     process.exitCode = error.code;
+    return false;
   }
 }
 
-if (import.meta.main) main(process.argv.slice(2));
+/** One it couldn't delete is its last: it may be somewhere it never meant to go. */
+async function main([parent, name]: string[]): Promise<void> {
+  if (parent && name) return void deleted(parent, name);
+  for await (const line of createInterface({ input: process.stdin })) {
+    const [parent, name] = JSON.parse(line) as [string, string];
+    if (!deleted(parent, name)) break;
+    process.chdir("/"); // so it is in nobody's way
+    process.stdout.write("\n");
+  }
+  process.stdin.destroy();
+}
+
+if (import.meta.main) await main(process.argv.slice(2));

@@ -3,9 +3,10 @@
 // removed as a link. A folder is then given another name (GONE), where no program that may write in it by
 // its path can, and a child process deletes it (delete-child.ts) without ever following a link or going
 // into another disk. What was looked at first can be looked at once more in between. See docs/architecture.md, "Cleaning up".
-import { execFile } from "node:child_process";
+import { type ChildProcessWithoutNullStreams, execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstat, readdir, realpath, rename } from "node:fs/promises";
+import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -73,13 +74,69 @@ async function ownPath(path: string, { in: folder, named }: Place): Promise<stri
   throw new Error(`${path} isn't in ${folder}, so it isn't deleted`);
 }
 
-/** Runs the child on what is at `real`. */
-const emptied = (real: string) =>
-  promisify(execFile)(process.execPath, [CHILD, dirname(real), basename(real)], {
+type Child = ChildProcessWithoutNullStreams;
+/** How long a child waits for the next folder: starting one takes far longer than most deletes, and a run has several. */
+const WAIT_MS = 3000;
+/** The children that wait for one, each with what ends it. They keep no engine running, and end with it. */
+const waiting = new Map<Child, NodeJS.Timeout>();
+
+/** Whether this program goes on for as long as the child does. */
+function hold(child: Child, how: "ref" | "unref"): void {
+  const pipes = [child.stdin, child.stdout, child.stderr] as unknown as Socket[];
+  for (const one of [child, ...pipes]) one[how]();
+}
+
+/** A new one; with no `pid` when it couldn't be started, which its "error" says. */
+function started(): Child {
+  const child = spawn(process.execPath, [CHILD], {
     // Under Electron this makes the child a node, as it did this one.
     env: { ELECTRON_RUN_AS_NODE: process.env.ELECTRON_RUN_AS_NODE },
-    maxBuffer: 16 * 1024 * 1024,
   });
+  const unheard = () => {}; // when it has ended, its end says why
+  child.on("error", unheard);
+  if (child.pid) child.stdin.on("error", unheard);
+  return child.once("close", () => stopWaiting(child));
+}
+
+function stopWaiting(child: Child): void {
+  clearTimeout(waiting.get(child));
+  waiting.delete(child);
+}
+
+/** Leaves it to wait for another folder, for a while. */
+function rest(child: Child): void {
+  hold(child, "unref");
+  const end = () => {
+    stopWaiting(child);
+    child.stdin.end();
+  };
+  waiting.set(child, setTimeout(end, WAIT_MS).unref());
+}
+
+/** Has a child delete what is at `real`. Throws what it said when it couldn't, and then it has ended. */
+function emptied(real: string): Promise<void> {
+  const [idle] = waiting.keys();
+  const child = idle ?? started();
+  return new Promise((resolve, reject) => {
+    child.once("error", reject);
+    if (!child.pid) return;
+    stopWaiting(child);
+    hold(child, "ref");
+    let stderr = "";
+    const listen = (chunk: Buffer) => {
+      stderr = `${stderr}${chunk}`.slice(0, 64 * 1024);
+    };
+    const ended = (code: number | null, signal: string | null) =>
+      reject(Object.assign(new Error(`it ended (${signal ?? code})`), { code, stderr }));
+    child.once("close", ended).stderr.on("data", listen);
+    child.stdout.once("data", () => {
+      child.off("error", reject).off("close", ended).stderr.off("data", listen);
+      rest(child);
+      resolve();
+    });
+    child.stdin.write(`${JSON.stringify([dirname(real), basename(real)])}\n`);
+  });
+}
 
 /** What the child said, else why it couldn't run. */
 const said = ({ stderr, message }: ChildError) => (stderr ?? "").trim().split("\n")[0] || message;

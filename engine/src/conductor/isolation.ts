@@ -943,7 +943,9 @@ export async function readUntrusted(path: string, limit: number): Promise<Buffer
     if (!info.isFile()) throw new Error(`${basename(path)} is not a regular file`);
     if (info.nlink !== 1) throw new Error(`${basename(path)} has other links to it`);
     if (info.size > limit) throw new Error(`${basename(path)} is over ${limit} bytes`);
-    const { buffer, bytesRead } = await file.read(Buffer.alloc(limit + 1), 0, limit + 1, 0);
+    const upTo = (most: number) => file.read(Buffer.alloc(most + 1), 0, most + 1, 0);
+    let { buffer, bytesRead } = await upTo(info.size);
+    if (bytesRead > info.size) ({ buffer, bytesRead } = await upTo(limit)); // it has grown since
     if (bytesRead > limit) throw new Error(`${basename(path)} is over ${limit} bytes`);
     return buffer.subarray(0, bytesRead);
   } finally {
