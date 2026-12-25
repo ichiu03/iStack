@@ -1,0 +1,47 @@
+# A frozen golden case: see bench/golden/README.md. Never edit it; a fix makes a new case id.
+# A big ticket: three PRs, each built on the one before, as one ticket.
+id: tickets-to-approval
+source_pr: 31
+source_issue: 28
+earlier_prs:
+  - #16, issue #14, merged as 88e1bf9851bc9e286aaa4be9b7cf674deebd8c8e
+  - #20, issue #17, merged as 8871bf6e48f9d8f0fc58970687ffd7acb606f6b4
+base_commit: ce1ad44a848a785b5601feceeb53ace847efc764
+fix_commit: 28a66c02e8e965073c3959ce692fa94ec3c7e4fc
+type: feature
+risk: medium
+size: M
+complexity: high
+frozen: 2026-12-25
+parts:
+  - store and sync: node_modules/.bin/vitest run --config test/__golden__/vitest.config.ts test/__golden__/conductor-store.test.ts test/__golden__/conductor-concurrency.test.ts
+  - routing: node_modules/.bin/vitest run --config test/__golden__/vitest.config.ts test/__golden__/conductor-route.test.ts test/__golden__/conductor-routing.test.ts
+  - decisions: node_modules/.bin/vitest run --config test/__golden__/vitest.config.ts test/__golden__/conductor-approval.test.ts
+  - issue link: node_modules/.bin/vitest run --config test/__golden__/vitest.config.ts test/__golden__/issue-link.test.ts
+# The last PR's test files at its head commit acfec7228446fe9c6ddd75d27256900a2964ef76, moved under test/__golden__/
+# with their paths rewritten to point back to where they were; any other change is in notes.
+hidden_test_sources:
+  - app/test/issue-link.test.ts -> test/__golden__/issue-link.test.ts
+  - engine/test/conductor-approval.test.ts -> test/__golden__/conductor-approval.test.ts
+  - engine/test/conductor-concurrency.test.ts -> test/__golden__/conductor-concurrency.test.ts
+  - engine/test/conductor-route.test.ts -> test/__golden__/conductor-route.test.ts
+  - engine/test/conductor-routing.test.ts -> test/__golden__/conductor-routing.test.ts
+  - engine/test/conductor-store.test.ts -> test/__golden__/conductor-store.test.ts
+  - test-support/github-fake.ts -> test/__golden__/github-fake.ts (test helper)
+  - test-support/github-fake-cli.ts -> test/__golden__/github-fake-cli.ts (test helper)
+# Left out of the base suite runs: a timing test that times out on a busy machine, and one the fix brings
+# whose helper fails under load (see notes).
+flaky_tests:
+  - voice-mode.sh and the engine writing at almost the same moment keep both lines
+  - switching a fresh store to WAL > waits out another process's write lock instead of failing
+ticket_edit: written for the case, as today's tickets are, from the three issues and the user's later rule on effort (2026-12-17); every name and sentence the hidden tests need is in "Interfaces"
+left_out:
+  - engine/test/conductor-routing.test.ts "store migration" and engine/test/conductor-approval.test.ts "a store from before migration 4" (they upgrade stores that only the three PRs in a row ever left behind)
+  - engine/test/ledger-record.test.ts (the second PR's change to another command)
+  - app/test/engine-client.test.ts and engine/test/server.test.ts (one line each, for the engine's new options)
+  - e2e/app.spec.ts (Playwright; needs the built Electron app)
+notes:
+  - The three PRs are also cases of their own (conductor-store-2, conductor-routing-2, conductor-approval-2), each from where the one before had left the code. Here an agent starts from before the first.
+  - The queue's view in the app is only checked by the e2e tests, which are left out; the reviewer's verdict covers it.
+  - The hidden copy of engine/test/conductor-concurrency.test.ts has a38dce6's fix to its helper (`{ timeout: 10_000 }` and the comment on it), as in conductor-store-2.
+  - base..fix also holds other PRs' protected changes (CI, Alfred's skill, lint settings). An attempt may make only those of the three PRs.
