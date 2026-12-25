@@ -81,6 +81,7 @@ import {
   saveWork,
   serial,
 } from "./isolation.ts";
+import { piecesDir } from "./piece-take.ts";
 import { PSTACK } from "./playbooks.ts";
 import { writePrivate } from "./private-file.ts";
 import {
@@ -103,6 +104,13 @@ const TIMING = { findMs: 3_000, finds: 20, pollMs: 15_000, againMs: AGAIN_MS, go
 const TRIES = 4;
 /** How many lines of what a run printed are read before anything else gets a turn. */
 const LINES = 500;
+
+/** Where each small pull request the job handed in goes, with its text. */
+const pieceFiles = (log: string, { pieces }: Pick<OpenedResult, "pieces">) =>
+  Object.entries(pieces ?? {}).map(([n, text]): [string, string] => [
+    join(piecesDir(log), `${n}.json`),
+    text,
+  ]);
 
 /** Thrown to leave what is being done: the user stopped the run, or its engine is going. */
 class Halt extends Error {}
@@ -467,7 +475,8 @@ class CloudRun extends ClaudeRun {
     const { request, privateKey } = kept;
     const { isolation } = deps;
     // Before its work is fetched: this may need GitHub too, and what goes wrong after is the work's fault.
-    this.clone ??= await isolatedClone(isolation, attempt, toolEnv(deps.env), request.base);
+    const [tools, own] = [toolEnv(deps.env), this.onItsBranch];
+    this.clone ??= await isolatedClone(isolation, attempt, tools, request.base, own);
     if (request.merge && !this.clone.merged) {
       await bringBase(this.clone, request.merge, toolEnv(deps.env));
     }
@@ -495,6 +504,7 @@ class CloudRun extends ClaudeRun {
       [lookFile(attempt.log), result.looked],
       [planFile(attempt.log), result.plan],
       [decisionsFile(attempt.log), result.decisions],
+      ...pieceFiles(attempt.log, result),
     ];
     for (const [file, text] of files) {
       if (typeof text === "string") await writePrivate(box, file, asHere(text, clone.dir));

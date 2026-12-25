@@ -21,6 +21,8 @@ concurrency:
 
 jobs:
   new-tests:
+    # Not for a ticket's small pull requests (ci/small-pr.ts): it runs on the big one they add up to.
+    if: "!(startsWith(github.head_ref, 'istack/') && contains(github.head_ref, '/piece/') && startsWith(github.base_ref, 'istack/'))"
     name: New tests prove something
     runs-on: ubuntu-latest
     # The check ends itself some minutes earlier, with what it found (MOST_MS in run.ts).

@@ -659,7 +659,9 @@ export interface TryState {
  * ticket is wrong, unclear or impossible, in `reason`, so the ticket is with the user); `outside`
  * (the network, GitHub or Claude's API ended it or kept its work from being handed in); `looked` (the
  * last look after the last failed try, with what it found in `reason`); `planned` (a run that only
- * plans handed in its plan) and `unplanned` (it ended without one the user can read). Only `failed`,
+ * plans handed in its plan); `unplanned` (it ended without one the user can read); and `waiting` (it handed
+ * in small pull requests, or the whole that ends them, which the engine now has to open, check and land;
+ * once its ticket's one big pull request is open it is `pr`). Only `failed`,
  * and `killed` with no new work saved by anything but a crash, count toward `max_failed_attempts`.
  */
 export const RUN_OUTCOMES = [
@@ -676,6 +678,7 @@ export const RUN_OUTCOMES = [
   "looked",
   "planned",
   "unplanned",
+  "waiting",
 ] as const;
 export type RunOutcome = (typeof RUN_OUTCOMES)[number];
 
@@ -941,10 +944,10 @@ export const UNDO_MS = 6_000;
  * starts after `at` unless un-approved; `starting`: any moment now. The rest wait and start by
  * themselves: `slot` for a run to end, `daily_limit` for room in the daily money limit, tomorrow at
  * the latest, `retrying` after something failed, such as reaching GitHub, `ticket` for the tickets its
- * issue says it waits for to merge.
+ * issue says it waits for to merge, `piece` for its own small pull requests to be checked and land.
  */
 export interface StartView {
-  state: "undo" | "starting" | "slot" | "daily_limit" | "retrying" | "ticket";
+  state: "undo" | "starting" | "slot" | "daily_limit" | "retrying" | "ticket" | "piece";
   /** When its undo time ends (ISO). */
   at: string;
   /** What it waits for, in plain words; null in `undo` and `starting`. */

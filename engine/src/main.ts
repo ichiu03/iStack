@@ -9,6 +9,7 @@ import { cloudBeside } from "./conductor/cloud-kept.ts";
 import { conversationsBeside } from "./conductor/conversations.ts";
 import { evidenceBeside } from "./conductor/evidence-kept.ts";
 import { Merges } from "./conductor/merges.ts";
+import { Pieces } from "./conductor/pieces.ts";
 import { Plants } from "./conductor/planted.ts";
 import { ReviewMinutes } from "./conductor/review-minutes.ts";
 import { Reviews } from "./conductor/reviews.ts";
@@ -133,6 +134,9 @@ try {
   // Likewise: now and then, a change that is wrong on purpose, to see whether they catch it.
   const plants = new Plants({ runner: runs.runner, repo, reviewers: checkers });
   plants.start();
+  // Likewise: opens, checks and lands the small pull requests that runs hand in, then the big one.
+  const pieces = new Pieces({ runner: runs.runner, repo, reviewers: checkers });
+  pieces.start();
   // Likewise, whether it reviews or not: what the fresh agent of an engine that died left behind.
   void dropLeft(checksDir).catch((error: Error) =>
     console.error(`istack engine: the checks' folder: ${error.message}`),
@@ -197,6 +201,7 @@ try {
         runs.runner.shutdown(20_000),
         reviews.stop(),
         plants.stop(),
+        pieces.stop(),
         pstack?.stop(),
         alfred.stop(),
         problems.stop(),

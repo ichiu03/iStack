@@ -3,14 +3,18 @@
 import { type Clone, git, gitBytes, hardened, ownCommits, SAFE } from "./isolation.ts";
 import { unmentioned } from "./public-text.ts";
 
+/** The character that keeps a mention from being one, as its bytes are read here. */
+const BROKEN = Buffer.from("\u200b").toString("latin1");
+
 /**
  * A commit's bytes, one character each, with no mention in its message, now a child of `parent`: a merge
  * keeps its second one, the newest base.
  */
 function reworded(commit: string, parent: string): string {
   const end = `${commit}\n\n`.indexOf("\n\n");
-  const message = commit.slice(end);
-  const said = unmentioned(message).replaceAll("\u200b", Buffer.from("\u200b").toString("latin1"));
+  // Read as that character, so that one reworded before stays as it is.
+  const message = commit.slice(end).replaceAll(BROKEN, "\u200b");
+  const said = unmentioned(message).replaceAll("\u200b", BROKEN);
   const head = commit.slice(0, end).replace(/^parent .*$/m, `parent ${parent}`);
   const now = `${head}${said}`;
   // A signature is of the commit as it was.
@@ -23,7 +27,7 @@ function reworded(commit: string, parent: string): string {
  * the same but for those words, their parents and any signature.
  */
 export async function withoutMentions(
-  clone: Clone,
+  clone: Pick<Clone, "mirror" | "base" | "merged">,
   tip: string,
   env: NodeJS.ProcessEnv,
 ): Promise<string> {

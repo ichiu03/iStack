@@ -63,9 +63,11 @@ concurrency:
 jobs:
   agent:
     # Only this repo's own PRs, not forks', and never a dispatch: that is a real ticket's.
+    # Not for a ticket's small pull requests (ci/small-pr.ts) either: it runs on the big one.
     if: >-
       github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == github.repository
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !(startsWith(github.head_ref, 'istack/') && contains(github.head_ref, '/piece/') && startsWith(github.base_ref, 'istack/'))
     runs-on: ubuntu-latest
     timeout-minutes: 210
     # Actions are pinned to commit SHAs (tag in the comment), as in ci.yml.
@@ -157,7 +159,9 @@ jobs:
   # behind the login's proxy, in its own sandbox, and that nothing the agent's user runs, in that
   # sandbox or out of it, finds the login.
   claude-sandbox:
-    if: github.event_name == 'pull_request'
+    if: >-
+      github.event_name == 'pull_request' &&
+      !(startsWith(github.head_ref, 'istack/') && contains(github.head_ref, '/piece/') && startsWith(github.base_ref, 'istack/'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -176,7 +180,9 @@ jobs:
   # The agent has no login to push with. This tries with the best one a job here has, the job's own
   # token, and passes only if GitHub refuses it.
   push-refused:
-    if: github.event_name == 'pull_request'
+    if: >-
+      github.event_name == 'pull_request' &&
+      !(startsWith(github.head_ref, 'istack/') && contains(github.head_ref, '/piece/') && startsWith(github.base_ref, 'istack/'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

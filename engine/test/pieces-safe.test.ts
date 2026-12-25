@@ -1,0 +1,121 @@
+// What a small pull request may hold and who may hand it in: everything is checked before any of it is
+// pushed, as for the big one, and a run that hands in none is as it was.
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  ALL_IN,
+  closeWorlds,
+  OWN,
+  part,
+  pieceOf,
+  ranWorld,
+  WHOLE,
+} from "../../test-support/piece-world.ts";
+import { piecesRule } from "../src/conductor/piece-brief.ts";
+import { PIECE_LIMITS, readPiece } from "../src/conductor/piece-take.ts";
+
+afterEach(closeWorlds);
+const opened = (...turns: string[]) => ranWorld(turns);
+const LONG = { timeout: 60_000 };
+// Put together here, so that no scan of this file takes it for one.
+const KEY = `AKIA${"Q7".repeat(8)}`;
+const inShell = `printf 'AKIA%s' ${"Q7".repeat(8)}`;
+
+describe("a small pull request that may not be public", LONG, () => {
+  const refused = async (bad: string, why: RegExp) => {
+    const w = await opened(`${part(1)}${bad}${part(3)}${WHOLE}`, WHOLE);
+    expect(w.pieces()).toEqual(["1 handed", "2 no", "3 stopped"]);
+    expect(w.rows()[1]?.reason).toMatch(why);
+    await w.settle();
+    expect(w.pieces()).toEqual(["1 landed", "2 no", "3 stopped"]);
+    // Only the first was ever pushed.
+    expect(w.github.prs.map(({ head }) => head)).toEqual([pieceOf(1, 1)]);
+    expect(w.github.at(pieceOf(1, 2))).toBe("");
+    expect(w.subjects("--all")).toEqual(["Part 1"]);
+    return w;
+  };
+
+  it("changes nothing in .github/, and its agent is told why in its next run", async () => {
+    const w = await refused(part(2, { file: ".github/workflows/x.yml" }), /\.github/);
+    await w.go();
+    expect(w.brief(2)).toMatch(/- 2, "Title 2", got a no[\s\S]+\.github/);
+  });
+
+  it("holds no secret in its commits, also when a later one takes it out", async () => {
+    const bad = `${inShell} > key.txt\ngit add . && git -c user.name=w -c user.email=w@example.com commit -qm Key\nrm key.txt\n`;
+    await refused(`${bad}${part(2)}`, /secret/);
+  });
+
+  it("holds no secret in its words", async () => {
+    const bad = `${part(2)}sed -i "s/Body 2/$(${inShell})/" "$box/pieces/2.json"\n`;
+    const w = await refused(bad, /secret/);
+    expect(JSON.stringify(w.rows())).not.toContain(KEY);
+  });
+
+  it("comes after the one below it", async () => {
+    const bad = `${part(2)}cp "$box/pieces/1.json" "$box/pieces/2.json"\n`;
+    await refused(bad, /doesn't come after the piece below it/);
+  });
+
+  it("is on the run's own branch", async () => {
+    const other = `git checkout -q -b other\n${part(2)}git checkout -q -\n`;
+    await refused(other, /isn't on the run's branch/);
+  });
+});
+
+describe("how a piece is read", () => {
+  const good = { commit: "a".repeat(40), title: "T", body: "B", checks: ["It works"] };
+  const read = (change: object) => readPiece(1, JSON.stringify({ ...good, ...change }), "/clone");
+
+  it("is by its commit, its words and its checks", () => {
+    expect(read({})).toEqual({ n: 1, ...good });
+    expect(read({ body: "In /clone/a.ts, @someone" }).body).not.toMatch(/\/clone\/|@someone/);
+  });
+
+  it.each([
+    ["a short commit", { commit: "abc" }],
+    ["an option for a commit", { commit: "--upload-pack=x" }],
+    ["no title", { title: " " }],
+    ["no body", { body: undefined }],
+    ["no checks", { checks: [] }],
+    ["too many checks", { checks: Array(PIECE_LIMITS.checks + 1).fill("a") }],
+    ["a check that is no text", { checks: [1] }],
+  ])("isn't with %s", (_, change) => {
+    expect(read(change).problem).toContain("pieces/1.json can't be used");
+  });
+
+  it("isn't when it is no JSON, or null", () => {
+    expect(readPiece(1, "{", "/clone").problem).toContain("isn't JSON");
+    expect(readPiece(1, "null", "/clone").problem).toContain("can't be used");
+  });
+});
+
+describe("a run that hands in none", LONG, () => {
+  it("opens its one pull request itself, as it ends", async () => {
+    const w = await opened(WHOLE);
+    expect(w.state()).toBe("in_review");
+    expect(w.github.writes).toEqual([`opens ${OWN} into main`]);
+    expect(w.attempts()).toMatchObject([{ outcome: "pr", pr: 201 }]);
+    expect(w.pieces()).toEqual([]);
+    await w.look(2);
+    expect(w.github.writes).toHaveLength(1);
+  });
+
+  it("is a failed try when it asked for nothing at all", async () => {
+    const w = await opened("echo half > half.md\n", ALL_IN);
+    expect(w.attempts()).toMatchObject([{ outcome: "failed" }]);
+  });
+});
+
+describe("what a worker is told of them", LONG, () => {
+  it("is how to hand one in, and that all the rest is iStack's", async () => {
+    const w = await opened(WHOLE);
+    const log = w.attempts()[0]?.log as string;
+    expect(w.brief(1)).toContain(piecesRule(log));
+    const rule = piecesRule(log).replace(/\s+/g, " ");
+    expect(rule).toContain(`${log.replace(/\.log$/, "")}.out/pieces/1.json`);
+    expect(rule).toContain(
+      "You never push, open, stack, rebase, retarget, merge or land one yourself",
+    );
+    expect(rule).toContain("For a trivial change, or work that is one part, hand in none");
+  });
+});

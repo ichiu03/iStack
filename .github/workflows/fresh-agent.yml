@@ -23,6 +23,8 @@ permissions:
 
 jobs:
   confined:
+    # Not for a ticket's small pull requests (ci/small-pr.ts): it runs on the big one they add up to.
+    if: "!(startsWith(github.head_ref, 'istack/') && contains(github.head_ref, '/piece/') && startsWith(github.base_ref, 'istack/'))"
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # Actions are pinned to commit SHAs (tag in the comment), as in ci.yml.

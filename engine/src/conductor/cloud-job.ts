@@ -58,6 +58,7 @@ import {
   type CloudResult,
   CONVERSATION_BYTES,
   EVIDENCE_BYTES,
+  MOST_PIECES,
   RESULT_BYTES,
   requestIn,
   TRANSCRIPT_BYTES,
@@ -78,6 +79,7 @@ import {
   SAVED_TAG,
   SAVER,
 } from "./isolation.ts";
+import { piecesDir } from "./piece-take.ts";
 import { readPlaybooks } from "./playbooks.ts";
 import { readTool } from "./prove-tool.ts";
 
@@ -383,6 +385,30 @@ async function evidence(): Promise<CloudEvidence | null> {
   }
 }
 
+/**
+ * Prints the small pull requests in a folder, as JSON: each file's text by its number, lowest first, and ""
+ * for one that is no ordinary small file. Run as the agent.
+ */
+const READ_PIECES = `const { lstatSync, readdirSync, readFileSync } = require("node:fs");
+const [dir, most, size] = [process.argv[1], Number(process.argv[2]), Number(process.argv[3])];
+const names = () => { try { return lstatSync(dir).isDirectory() ? readdirSync(dir) : []; } catch { return []; } };
+const numbers = names().flatMap((name) => Number(/^([1-9]\\d?)\\.json$/.exec(name)?.[1]) || []);
+const read = (n) => {
+  const info = lstatSync(dir + "/" + n + ".json");
+  const text = info.isFile() && info.size <= size ? readFileSync(dir + "/" + n + ".json", "utf8") : "";
+  return Buffer.byteLength(text) <= size ? text : "";
+};
+const all = numbers.sort((a, b) => a - b).slice(0, most).map((n) => [n, read(n)]);
+process.stdout.write(JSON.stringify(Object.fromEntries(all)));`;
+
+/** The small pull requests the agent has handed in so far; null for none. */
+async function pieces(): Promise<Record<string, string> | null> {
+  const limits = [`${MOST_PIECES}`, `${PR_LIMITS.body}`];
+  const command = [process.execPath, "-e", READ_PIECES, piecesDir(log), ...limits];
+  const got = JSON.parse((await run(home, command, { most: MOST_BYTES })).toString()) as object;
+  return Object.keys(got).length ? (got as Record<string, string>) : null;
+}
+
 type End = Partial<Pick<CloudResult, "finished" | "exit" | "problem" | "outOfTime">>;
 
 /** This run, as its sealed file names it. */
@@ -462,7 +488,10 @@ class Work {
     const problem = problems.join("; ") || null;
     const { base, branch } = this.#request;
     const rest = { finished: false, exit: null, ...end, problem, base, branch, title, body };
-    const said = { ticketProblem, drafts, taste, disputed, skill, looked, plan, decisions };
+    const parts = await or("its small pull requests", pieces(), null);
+    const said = {
+      ...{ ticketProblem, drafts, taste, disputed, skill, looked, plan, decisions, pieces: parts },
+    };
     const more = { restProblem, ...said, resumed: this.resumed };
     const state = JSON.stringify([rest, more, this.#commits.tip, this.#commits.rest, printed]);
     if (state === this.#saved) return;

@@ -799,7 +799,9 @@ export class Reviews {
     const ci = green ? "green" : "red";
     const none = { reviewer: { ...NONE, name: settings.adapter }, trial: false };
     const asked = green ? this.#toAsk(settings.adapter) : none;
-    if (!asked || this.#running.size >= settings.concurrency) return;
+    const pieces = this.#withStore((store) => store.openPieces(repo)); // they share its slot
+    const checks = pieces.filter((one) => one.state === "checking").length;
+    if (!asked || this.#running.size + checks >= settings.concurrency) return;
     const [review, context, { names }] = await Promise.all([
       this.#newReview(watched, pr, asked.reviewer.name),
       this.#verdictContext(),

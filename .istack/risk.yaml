@@ -40,6 +40,7 @@ levels:
       - "engine/src/conductor/verdict.ts"    # turns a check's verdict into the next step
       - "engine/src/conductor/group.ts"      # who several fresh agents check, and whether they passed
       - "engine/src/conductor/dispute.ts"    # whether a builder disputes what a check found
+      - "engine/src/conductor/piece*.ts"     # opens, checks and lands a ticket's small pull requests
       - "engine/src/conductor/planted*.ts"   # tests the check that judges every change
       - "engine/src/conductor/risk.ts"       # judges a finished change's risk
       - "engine/src/conductor/claude-worker.ts"   # sign-in and what an agent may do

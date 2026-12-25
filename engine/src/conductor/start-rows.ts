@@ -19,7 +19,7 @@ export const STARTS_TABLE = `CREATE TABLE starts (
 
 /** What holds up a start whose undo time has passed, and why, in plain words. */
 export interface StartWait {
-  wait: Extract<StartView["state"], "slot" | "daily_limit" | "retrying" | "ticket">;
+  wait: Extract<StartView["state"], "slot" | "daily_limit" | "retrying" | "ticket" | "piece">;
   why: string;
 }
 

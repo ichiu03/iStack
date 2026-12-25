@@ -1,0 +1,261 @@
+// A ticket, #7, whose agent hands in small pull requests: the real Claude Code adapter with real git, a
+// `claude` on PATH that does what each run's shell script says, the watch that starts what is due, the watch
+// that opens, checks and lands pieces, and PieceGithub. Nothing polls by itself, and nothing here touches
+// ~/.istack. `killed` runs those watches in another process, for one that dies on the way.
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { BoardTicket } from "../engine/src/api.ts";
+import { stopTicket, unapprove } from "../engine/src/conductor/approval.ts";
+import type { PieceRow } from "../engine/src/conductor/piece-rows.ts";
+import { Pieces } from "../engine/src/conductor/pieces.ts";
+import { routingInput } from "../engine/src/conductor/route.ts";
+import { Runner } from "../engine/src/conductor/run.ts";
+import { Starts } from "../engine/src/conductor/starts.ts";
+import type { Reviewer, ReviewInput } from "../engine/src/review/port.ts";
+import type { ReviewerOutput } from "../engine/src/review/result.ts";
+import { KEY, storeAt } from "./cant-do-world.ts";
+import { FAKE_REPO } from "./github-fake.ts";
+import { PieceGithub } from "./piece-github.ts";
+import { switchReviews } from "./review-world.ts";
+import { REGISTRY, runWorld } from "./worker-fake.ts";
+
+/** The big pull request's branch, the ticket's own. */
+export const OWN = "istack/7/claude-code/1";
+export const pieceOf = (run: number, n: number) => `istack/7/piece/${run}-${n}`;
+
+/** Shell that commits a file for the piece `n`, and hands it in unless `asked` says otherwise. */
+export function part(
+  n: number,
+  { subject = `Part ${n}`, file = `part-${n}.md`, text = "Done." } = {},
+) {
+  const json = `{"commit": "%s", "title": "Title ${n}", "body": "Body ${n}", "checks": ["Part ${n} works"]}`;
+  return `mkdir -p "$box/pieces" "$(dirname '${file}')"
+echo '${text}' >> '${file}'
+git add . && git -c user.name=w -c user.email=w@example.com commit -qm '${subject}'
+printf '${json}' "$(git rev-parse HEAD)" > "$box/pieces/${n}.json"
+`;
+}
+/** Shell that has more commits, and asks for the big pull request. */
+export const WHOLE = `echo 'The rest.' >> rest.md
+git add . && git -c user.name=w -c user.email=w@example.com commit -qm 'The rest'
+echo 'The whole' > "$box/pr-title.txt"
+printf '## What and why\\nAll of it.\\n' > "$box/pr-body.md"
+`;
+/** Shell that asks for the big pull request with nothing more. */
+export const ALL_IN = `echo 'The whole' > "$box/pr-title.txt"
+printf '## What and why\\nAll of it.\\n' > "$box/pr-body.md"
+`;
+
+type Verdict = ReviewerOutput["verdict"];
+/** What a check answers, by the piece's title; a yes for any other. */
+export type Answers = Record<string, Verdict | (() => Promise<Verdict>)>;
+
+/** A reviewer that answers by the pull request's title, at $1 each. */
+export function byTitle(answers: Answers, seen: ReviewInput[] = []): Reviewer {
+  return {
+    name: "claude",
+    async review(input) {
+      seen.push(input);
+      const said = answers[input.pr.title] ?? "ship";
+      const verdict = typeof said === "string" ? said : await said();
+      const finding = {
+        file: "part-1.md",
+        line: 1,
+        severity: "major" as const,
+        title: "It is wrong",
+      };
+      const raw: ReviewerOutput = {
+        verdict,
+        findings:
+          verdict === "fix" ? [{ ...finding, body: "Say it right.", category: "wrong" }] : [],
+        criteria: (input.ticket?.criteria ?? []).map(({ id }) => ({
+          ...{ id, status: verdict === "ship" ? "met" : "not-judged", proof: "CI", why: "seen" },
+        })),
+        summary: `The fake says ${verdict}.`,
+      };
+      return { raw, model: "fake-1", costUsd: 1 };
+    },
+  };
+}
+
+/** The engine's watches on the world in `dir`: a new engine each time. */
+export function enginesOf(
+  dir: string,
+  env: NodeJS.ProcessEnv,
+  github: PieceGithub,
+  how: { reviewer: Reviewer; now: () => Date },
+) {
+  const file = (name: string) => join(dir, name);
+  const runner = new Runner({
+    ...{ storeFile: file("conductor.db"), registryFile: file("agents.yaml"), gh: github.gh, env },
+    ...{ settingsFile: file("settings"), ledgerFile: file("ledger.jsonl"), sandbox: true },
+    ...{ claudeProjects: join(dir, "claude", "projects"), prices: async () => ({}) as never },
+    isolation: { mirrorsDir: file("mirrors"), workDir: file("work"), remote: () => github.origin },
+    timing: { minuteMs: 60_000, tickMs: 20, graceMs: 300, fetchMs: 10_000, scanRetryMs: 1 },
+    now: how.now,
+  });
+  const places = { workDir: file("work"), runsDir: file("runs") };
+  const reviewers = [how.reviewer];
+  return {
+    runner,
+    starts: new Starts({ runner, places, repo: FAKE_REPO }),
+    pieces: new Pieces({ runner, repo: FAKE_REPO, reviewers }),
+  };
+}
+
+export interface PieceOptions {
+  answers?: Answers;
+  /** The registry's text changed. */
+  registry?: (text: string) => string;
+}
+
+/** The world, the ticket approved, each of whose runs does the next of `turns` in its clone. */
+export async function pieceWorld(turns: string[], options: PieceOptions = {}) {
+  const w = await runWorld();
+  const file = (name: string) => join(w.dir, name);
+  const registry = switchReviews(await readFile(REGISTRY, "utf8"), true);
+  await writeFile(file("agents.yaml"), (options.registry ?? ((text) => text))(registry));
+  await mkdir(file("turns"));
+  for (const [i, turn] of turns.entries()) await writeFile(file(`turns/${i + 1}`), turn);
+  const claude = `#!/bin/sh
+here='${w.dir}'
+echo run >> "$here/turns/count"
+n=$(($(wc -l < "$here/turns/count")))
+cat > "$here/turns/brief-$n.md"
+while [ $# -gt 0 ]; do [ "$1" = --add-dir ] && box=$2; shift; done
+. "$here/turns/$n"
+echo '{"type":"result","subtype":"success","is_error":false,"result":"done","permission_denials":[]}'
+`;
+  await writeFile(join(w.bin, "claude"), claude, { mode: 0o755 });
+  // git for an engine that is killed right after the call that `kill-after` describes has done its work.
+  const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  const dying = `#!/bin/sh
+'${real}' "$@"
+code=$?
+if [ -s '${file("kill-after")}' ] && printf 'git %s' "$*" | grep -qE -- "$(cat '${file("kill-after")}')"; then
+  kill -KILL $PPID
+fi
+exit $code
+`;
+  await mkdir(file("dying"));
+  await writeFile(file("dying/git"), dying, { mode: 0o755 });
+  const github = new PieceGithub(w.dir, w.origin, w.prsFile);
+  const clock = { now: new Date(2026, 11, 21, 12) };
+  const seen: ReviewInput[] = [];
+  const answers = options.answers ?? {};
+  const newEngine = () =>
+    enginesOf(w.dir, w.env, github, { reviewer: byTitle(answers, seen), now: () => clock.now });
+  const engine = newEngine();
+  const store = storeAt(file("conductor.db"));
+  const { read, attempts } = store;
+  const input = () => routingInput(file("agents.yaml"), file("settings"), engine.runner.agents);
+  await store.syncTicket(await input(), github.gh, clock.now);
+  store.sayYes(await input(), clock.now, true);
+  const pass = (ms: number) => {
+    clock.now = new Date(clock.now.getTime() + ms);
+  };
+  /** One look at what is due, each run it starts to its end. */
+  const go = async ({ starts, runner } = engine) => {
+    pass(60_000);
+    await starts.poll();
+    await starts.idle();
+    await runner.idle();
+  };
+  /** Looks at the pieces, each check to its end. */
+  const look = async (times = 1, { pieces } = engine) => {
+    for (let i = 0; i < times; i++) {
+      await pieces.poll();
+      await pieces.idle();
+    }
+  };
+  const state = () => read((s) => s.ticket(KEY.repo, KEY.number)?.state);
+  return {
+    ...{
+      w,
+      file,
+      github,
+      clock,
+      seen,
+      answers,
+      engine,
+      newEngine,
+      read,
+      attempts,
+      go,
+      look,
+      pass,
+      state,
+    },
+    /** The pieces of a run, "1 landed". */
+    pieces: (run = 1): string[] =>
+      read((s) => s.piecesOf({ ...KEY, attempt: run })).map(
+        (one: PieceRow) => `${one.n} ${one.state}`,
+      ),
+    rows: (run = 1) => read((s) => s.piecesOf({ ...KEY, attempt: run })),
+    /** Looks until every piece is answered and what that leads to is done, or nothing changes any more. */
+    async settle() {
+      const now = () => JSON.stringify([state(), read((s) => s.ticketPieces(KEY)), github.writes]);
+      for (let was = ""; was !== now(); ) {
+        was = now();
+        await look();
+      }
+    },
+    brief: (run: number) => readFileSync(file(`turns/brief-${run}.md`), "utf8"),
+    /** The ticket as the window gets it. */
+    shown: async (): Promise<BoardTicket> => store.ticketShown(await input(), clock.now),
+    route: () => read((s) => s.routedTicket(KEY.repo, KEY.number)?.route?.reason),
+    /** The user takes their yes back, or presses Stop. */
+    hold: () => read((s) => unapprove(s, KEY, clock.now)),
+    stop: () => read((s) => stopTicket(s, KEY, clock.now)),
+    sync: async () => store.syncTicket(await input(), github.gh, clock.now),
+    async sayYes() {
+      store.sayYes(await input(), clock.now, true);
+    },
+    subjects: (branch: string) =>
+      github
+        .git("log", "--topo-order", "--reverse", "--format=%s", branch, "^main")
+        .split("\n")
+        .filter(Boolean),
+    /**
+     * Has an engine in another process look on until all is over, killed right after it did what `pattern`
+     * describes (a git or gh call, or "review"); answers whether it was. Without one, it goes to the end.
+     */
+    async other(pattern = ""): Promise<boolean> {
+      writeFileSync(file("kill-after"), pattern);
+      const cli = join(import.meta.dirname, "piece-engine-cli.ts");
+      const args = [cli, w.dir, w.origin, w.prsFile, clock.now.toISOString()];
+      const child = spawn(process.execPath, args, {
+        env: w.env,
+        stdio: ["ignore", "ignore", "inherit"],
+      });
+      await new Promise((done) => child.once("exit", done));
+      const killed = child.signalCode === "SIGKILL";
+      await rm(file("kill-after"), { force: true });
+      return killed;
+    },
+    exists: (name: string) => existsSync(file(name)),
+    async close() {
+      await engine.pieces.stop();
+      await engine.runner.stopAll();
+      await engine.runner.idle();
+    },
+  };
+}
+
+export type PieceWorld = Awaited<ReturnType<typeof pieceWorld>>;
+
+const ran: PieceWorld[] = [];
+
+/** That world with its first run done, until `closeWorlds`. */
+export async function ranWorld(turns: string[], options?: PieceOptions): Promise<PieceWorld> {
+  const w = await pieceWorld(turns, options);
+  ran.push(w);
+  await w.go();
+  return w;
+}
+
+export async function closeWorlds(): Promise<void> {
+  await Promise.all(ran.splice(0).map((w) => w.close()));
+}

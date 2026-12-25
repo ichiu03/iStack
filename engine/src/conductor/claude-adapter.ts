@@ -82,6 +82,9 @@ import {
 } from "./isolation.ts";
 import { isOutside } from "./outside.ts";
 import { mistakesSection, readMistakes } from "./past-mistakes.ts";
+import { piecesRule } from "./piece-brief.ts";
+import type { Whole } from "./piece-rows.ts";
+import { checkPieces, keepHanded, readPieces } from "./piece-take.ts";
 import {
   PSTACK,
   placePlaybooks,
@@ -102,6 +105,7 @@ import { type SkillEdit, skillOf, skillRule, withSkillEdit, withSkillNote } from
 import { asksOnlyProof } from "./wanted-proof.ts";
 import {
   type Fix,
+  type Handed,
   Outside,
   type Planned,
   type Said,
@@ -612,8 +616,14 @@ export class ClaudeRun implements WorkerRun {
   /** Makes its private clone, where the work it goes on from began, if there is any. */
   protected async ownClone(tools: NodeJS.ProcessEnv, from?: SavePoint): Promise<Clone> {
     const { deps, attempt } = this.context;
-    this.clone = await isolatedClone(deps.isolation, attempt, tools, from);
+    this.clone = await isolatedClone(deps.isolation, attempt, tools, from, this.onItsBranch);
     return this.clone;
+  }
+
+  /** Its ticket's own branch, for a clone of it, once it is on GitHub. */
+  protected get onItsBranch(): { landed: string } | undefined {
+    const { own } = this.context;
+    return own?.on_github ? own : undefined;
   }
 
   /** The saved work it goes on from; undefined when there is none, or it can only be given as a tag. */
@@ -724,6 +734,7 @@ export class ClaudeRun implements WorkerRun {
       pstack: this.onlyLooks ? pstackReading(playbooks) : pstackSection({ dir: playbooks, type }),
       steps: `${pstackSteps({ dir: playbooks, log: seen.log, base: scopeOf(clone) })}\n${proofSection(proof)}`,
       ...(skill && { skill: skillRule(seen.log, skill) }),
+      ...(!fix && { pieces: `${this.context.own?.news ?? ""}${piecesRule(seen.log)}` }),
     };
     const news = await this.#news(clone, seen, playbooks, proof);
     const brief = async (told?: News) => {
@@ -1240,9 +1251,45 @@ export class ClaudeRun implements WorkerRun {
     return login ? (ours?.number ?? null) : null;
   }
 
-  /** Whether this run may hand in with no commit: a fix run whose review asked for nothing but proof. */
+  /** What it hands in for its ticket's own branch (WorkerRun.pieces). */
+  async pieces(well: boolean, note?: string): Promise<Handed | null> {
+    const { attempt, deps, own } = this.context;
+    const clone = this.clone;
+    if (this.onlyLooks || attempt.fix_pr || !clone) return null;
+    const asked = await readPieces(attempt.log, clone.dir);
+    if (!asked.length && !(well && own)) return null;
+    const env = toolEnv(deps.env);
+    return serial(clone.mirror, async () => {
+      const made = await harvest(clone, attempt, env, deps.fetchMs);
+      const pieces = await checkPieces(clone, made, asked, env);
+      const good = well && !pieces.some(({ problem }) => problem !== undefined);
+      const whole = good ? await this.#whole(clone, made, note) : null;
+      const tip = whole?.tip ?? pieces.findLast((one) => one.tip !== null)?.tip;
+      if (tip) await keepHanded(clone, attempt, tip, env);
+      return pieces.length || whole ? { base: clone.base, pieces, whole } : null;
+    });
+  }
+
+  /** The big pull request its ticket's branch is to be, if it asked for one. */
+  async #whole(clone: Clone, made: string, note?: string): Promise<Whole | null> {
+    const words = await this.#words();
+    if (words === null) return null;
+    const skill = await this.#toPush(clone, made, { body: words.own, before: "" });
+    const body = await readFile(await this.#toSend(words.body, note, skill), "utf8");
+    return { title: this.#titleOf(words.title), body, tip: skill.tip };
+  }
+
+  #titleOf(title: string): string {
+    return (title.split("\n")[0]?.trim() || this.context.title).slice(0, 256);
+  }
+
+  /**
+   * Whether this run may hand in with no commit: a fix run whose review asked for nothing but proof, or one
+   * whose ticket's work is all in its branch already.
+   */
   get #mayOnlyProve(): boolean {
-    const { fix } = this.context;
+    const { fix, own } = this.context;
+    if (own?.some) return true;
     return fix !== undefined && "review" in fix && asksOnlyProof(fix.review);
   }
 
@@ -1344,7 +1391,7 @@ export class ClaudeRun implements WorkerRun {
     const asked = await this.#pushAsked(note);
     if (!asked) return null;
     const { attempt, deps, log } = this.context;
-    const title = (asked.title.split("\n")[0]?.trim() || this.context.title).slice(0, 256);
+    const title = this.#titleOf(asked.title);
     const gh = forRepo(deps.gh, attempt.repo);
     const body = ["--body-file", asked.sent];
     await github(gh(["pr", "create", "--head", attempt.branch, "--title", title, ...body]));

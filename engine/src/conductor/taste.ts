@@ -94,7 +94,10 @@ const same = (question: string) =>
 function tastesNow(store: TicketStore, key: TicketKey): Taste[] {
   const undone = store.undoneMerges(key).map(({ pr }) => pr);
   const prs = [lastBuilt(store, key)?.pr, ...undone];
-  const runs = store.attempts(key.repo, key.number).filter(({ pr }) => pr && prs.includes(pr));
+  // Its earlier runs left theirs on the small pull requests it is made of (pieces.ts).
+  const runs = store
+    .attempts(key.repo, key.number)
+    .filter(({ pr, outcome }) => (pr ? prs.includes(pr) : outcome === "waiting"));
   const from = new Set(runs.map(({ attempt }) => attempt));
   const left = store.tastes(key.repo, key.number).filter(({ attempt }) => from.has(attempt));
   return [...new Map(left.map((one) => [same(one.question), one])).values()];

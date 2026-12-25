@@ -37,6 +37,9 @@ import { dropSavedRef, type IsolationPlaces, mirrorOf, savedRef, savedRuns } fro
 import { plainWhy, triesOf } from "./last-try.ts";
 import { commitsLeft, filesLeft } from "./left-out.ts";
 import { isOutside } from "./outside.ts";
+import { afterPieces } from "./piece-next.ts";
+import { savedOnLanded } from "./piece-take.ts";
+import { piecesNews } from "./piece-words.ts";
 import { afterPlan, PLANNED } from "./plan.ts";
 import { routingInput, toUser } from "./route.ts";
 import { secretInPr } from "./secrets.ts";
@@ -169,6 +172,10 @@ interface Live {
   tastes: Asked[];
   /** The work an earlier try left, for this one. */
   saved?: SavedWork;
+  /** Its ticket's own branch, once small pull requests go there (WorkerContext.own). */
+  own?: WorkerContext["own"];
+  /** It handed in work for that branch, which is noted (WorkerRun.pieces). */
+  handed?: boolean;
   /** The questions of taste already left on what its ticket's PR holds. */
   leftBefore?: Left[];
   /** What it changes its PR for, for a fix run. */
@@ -387,6 +394,7 @@ export class Runner {
         live.provedAt = head;
       },
       look: live.look,
+      own: live.own,
       undone: this.#withStore((s) => undoneFor(s, attempt)),
       plan: live.plan,
       okayed: live.okayed,
@@ -464,6 +472,7 @@ export class Runner {
       live.fix = this.#withStore((s) => changeFor(s, attempt));
     }
     live.saved = this.#withStore((store) => savedFor(store, attempt));
+    live.own = this.#withStore((store) => ownBranch(store, attempt));
     live.leftBefore = this.#withStore((store) => leftOf(store, attempt));
     Object.assign(
       live,
@@ -474,6 +483,7 @@ export class Runner {
     try {
       await this.#openLog(live);
       live.hard = (await readRunLimits(this.deps.registryFile)).hard_multiplier;
+      await this.#ontoLanded(live);
       await this.#resume(live);
       if (!live.stopped) {
         const work = this.#work(live, body);
@@ -488,6 +498,20 @@ export class Runner {
     }
     if (!ended) return this.#end(live, {}); // stopped before it had a worker: it never gets one
     this.#track(this.#watch(live, ended));
+  }
+
+  /** Brings the work it goes on from onto what has landed in its ticket's branch (savedOnLanded). */
+  async #ontoLanded(live: Live): Promise<void> {
+    const { attempt, saved, own } = live;
+    if (!saved || !own?.on_github) return;
+    const run = { repo: attempt.repo, number: attempt.number, attempt: saved.attempt };
+    const before = this.#withStore((store) => store.savedBy(run));
+    if (!before) return;
+    const { isolation, env } = this.deps;
+    const now = await savedOnLanded(isolation, run, own, before, env);
+    if (!now) return;
+    this.#withStore((store) => store.transaction(() => store.keepSaved(run, now)));
+    live.saved = this.#withStore((store) => savedFor(store, attempt));
   }
 
   /**
@@ -1031,8 +1055,7 @@ export class Runner {
     let pr: number | null;
     live.handingIn = true;
     try {
-      const well = !live.stopped && !outcome.failure && live.problem === undefined;
-      pr = await live.work.pr(well, live.unshown);
+      pr = await this.#handedPr(live, live.work, outcome);
     } catch (error) {
       return this.#noPr(live, error);
     }
@@ -1041,6 +1064,33 @@ export class Runner {
     // A fix pushed by an engine that is gone isn't this run's to hand in, but it is on GitHub.
     const scanned = pr ?? this.#pushedFix(live);
     return scanned === null || (await this.#isClean(live, scanned)) ? pr : null;
+  }
+
+  /** The PR the adapter has for the run; null too when it handed in small ones, whose PR comes later. */
+  async #handedPr(live: Live, work: WorkerRun, { failure }: WorkerOutcome) {
+    const well = !live.stopped && !failure && live.problem === undefined;
+    return (await this.#handsIn(live, well)) ? null : work.pr(well, live.unshown);
+  }
+
+  /**
+   * Takes what a run hands in for its ticket's own branch (WorkerRun.pieces); answers whether it did. Noted
+   * at once, so an engine that stops before the run's end is recorded loses none: what is noted stands. Not
+   * of a run the user stopped, or one whose ticket has a problem.
+   */
+  async #handsIn(live: Live, well: boolean): Promise<boolean> {
+    const { attempt, work } = live;
+    if (live.stopped?.outcome === "stopped" || live.problem !== undefined) return false;
+    live.handed = this.#withStore((store) => hasHandedIn(store, attempt));
+    if (live.handed) return true;
+    const got = (await work?.pieces?.(well, live.unshown)) ?? null;
+    if (!got) return false;
+    const { base, pieces, whole } = got;
+    const from = { branch: attempt.branch, base };
+    const at = this.now().toISOString();
+    this.#withStore((s) => s.transaction(() => s.takePieces(attempt, from, pieces, whole, at)));
+    this.#write(live, `handed in ${pieces.length} small part(s)${whole ? " and the whole" : ""}`);
+    live.handed = true;
+    return true;
   }
 
   /** The PR a taken-over run may have pushed its fix to; null for any other run. */
@@ -1171,7 +1221,7 @@ export class Runner {
         started_at: attempt.started_at,
         ended_at: ended.toISOString(),
         wall_clock_s: (ended.getTime() - Date.parse(attempt.started_at)) / 1000,
-        outcome: pr ? "open" : "failed",
+        outcome: pr || live.handed ? "open" : "failed",
         review_minutes: null,
         sessions: used.sessions,
       };
@@ -1263,6 +1313,7 @@ export class Runner {
       stopped: { outcome: "orphaned", why: "the engine stopped or restarted mid-run" },
       ...this.#withStore((store) => asked(store, attempt)),
       resume: typeof earlier === "string" ? undefined : earlier,
+      own: this.#withStore((store) => ownBranch(store, attempt)),
     };
     const work = this.#work(live, "", true);
     if (work.pickUp) {
@@ -1337,12 +1388,19 @@ const SECRET_IN_PR = /^its PR #\d+ holds what looks like a secret/m;
 const SECRET_STOPS =
   "its pull request on GitHub holds something that looks like a password or a key, so replace that one and close the pull request first";
 
+/** What asLeft (isolation.ts) says of a ticket's own branch that isn't as iStack left it. */
+const BRANCH_MOVED = /its branch \S+ is (?:at [0-9a-f]{40}|gone) on GitHub, not at /;
+
 /** Why the next try waits for the user at once, by how the last one ended: another would go no better. */
 const STOPS: [RegExp, string][] = [
   [SECRET_IN_PR, SECRET_STOPS],
   [
     /^cut short on GitHub by a refused login/,
     "the login on GitHub's machines has to be renewed first",
+  ],
+  [
+    BRANCH_MOVED,
+    "someone else changed or deleted its own branch on GitHub, so put that back first",
   ],
 ];
 
@@ -1363,6 +1421,18 @@ function asked(store: TicketStore, attempt: Attempt): Pick<Live, "look" | "plan"
   if (store.isTasteRun(attempt)) return {};
   return okayed && same ? { okayed: words } : {};
 }
+
+/** Its ticket's own branch, for a run that goes on there. */
+function ownBranch(store: TicketStore, attempt: Attempt): Live["own"] {
+  const branch = store.ticketBranch(attempt);
+  if (!branch || attempt.fix_pr || branch.branch !== attempt.branch) return undefined;
+  const some = store.ticketPieces(attempt).some(({ state }) => state === "landed");
+  return { ...branch, some, news: piecesNews(store, attempt, attempt.attempt) };
+}
+
+/** Whether what a run handed in for its ticket's own branch is noted already. */
+const hasHandedIn = (store: TicketStore, attempt: Attempt) =>
+  store.piecesOf(attempt).length > 0 || store.ticketBranch(attempt)?.attempt === attempt.attempt;
 
 /** What a fix run that starts changes its PR for. */
 function changeFor(store: TicketStore, attempt: Attempt): Fix | undefined {
@@ -1423,7 +1493,7 @@ function keepSaid(store: TicketStore, live: Live, how: Leaves): void {
   if (picked) store.madeTastes(attempt);
   if (decisions) store.keepDecisions(keyOf(attempt), decisions);
   store.keepSpotted(attempt, drafts);
-  if (outcome === "pr") keepLeft(store, attempt, tastes);
+  if (outcome === "pr" || outcome === "waiting") keepLeft(store, attempt, tastes);
   if (outcome === "planned" && planned?.words) {
     store.keepPlan(attempt, planned.words, planned.committed);
   }
@@ -1459,6 +1529,9 @@ function judge(live: Live, exit: Exit, outcome: WorkerOutcome, pr: number | null
   if (live.look) return lookEnd(live, outcome, why);
   if (live.problem !== undefined) return { outcome: "ticket_problem", reason: live.problem };
   if (live.plan) return planEnd(live, outcome, why);
+  if (live.handed) {
+    return { outcome: "waiting", reason: why(live.stopped?.why ?? outcome.failure ?? "") };
+  }
   if (live.stopped) return { outcome: live.stopped.outcome, reason: why(live.stopped.why) };
   return builtEnd(live, outcome, pr, why);
 }
@@ -1542,7 +1615,11 @@ function tasteSettles(
 }
 
 /** Has the ticket's reason say that its bug was never shown, or, once it was, no longer. */
-function noteUnshown(store: TicketStore, { repo, number, route }: RoutedTicket, unshown: boolean) {
+export function noteUnshown(
+  store: TicketStore,
+  { repo, number, route }: RoutedTicket,
+  unshown: boolean,
+) {
   if (!route || (!unshown && !route.reason.includes(NOT_SHOWN))) return;
   const own = route.reason.replaceAll(`; ${NOT_SHOWN}`, "");
   store.setRoute(repo, number, { ...route, reason: unshown ? `${own}; ${NOT_SHOWN}` : own });
@@ -1556,6 +1633,15 @@ const cameToAnEnd = (store: TicketStore, attempt: Attempt, end: Verdict & { pr: 
   end.pr !== null ||
   (!SECRET_IN_PR.test(end.reason ?? "") && (end.outcome === "failed" || store.hasPushed(attempt)));
 
+/** Why a run that just ended leaves its ticket with the user, whatever else it did; null when it doesn't. */
+function endsWithUser(store: TicketStore, attempt: Attempt, end: Verdict & { pr: number | null }) {
+  if (end.outcome === "ticket_problem") {
+    const says = `attempt ${attempt.attempt} says the ticket is wrong, unclear or impossible`;
+    return `${says}: ${end.reason}`;
+  }
+  return cameToAnEnd(store, attempt, end) ? usersToSettle(store, attempt) : null;
+}
+
 /** Moves a ticket whose run just ended; answers whether the issue needs the needs-user label. */
 function nextState(
   store: TicketStore,
@@ -1566,15 +1652,13 @@ function nextState(
 ): boolean {
   const { repo, number } = ticket;
   if (tasteSettles(store, ticket, attempt, end, { input, now })) return false;
-  if (end.outcome === "ticket_problem") {
-    const says = `attempt ${attempt.attempt} says the ticket is wrong, unclear or impossible`;
-    toUser(store, ticket, `${says}: ${end.reason}`, now);
+  const users = endsWithUser(store, attempt, end);
+  if (users !== null) {
+    toUser(store, ticket, users, now);
     return true;
   }
-  const disputed = cameToAnEnd(store, attempt, end) ? usersToSettle(store, attempt) : null;
-  if (disputed !== null) {
-    toUser(store, ticket, disputed, now);
-    return true;
+  if (end.outcome === "waiting") {
+    return afterPieces(store, ticket, { most: limits.max_failed_attempts, input, now });
   }
   if (end.outcome === "pr" || end.pr !== null) {
     // A PR is there to review, however the run ended.
