@@ -140,9 +140,9 @@ describe("a check's ticket that he changes", () => {
     const { drafts: made } = await offered();
     const [first, second] = made[0]?.done.map(({ text, check }) => `${text} ${check}`) ?? [];
     expect(first).toMatch(
-      /first of these that works: 1\. code .*2\. types .*3\. a lint .*4\. a test/,
+      /as high on this ladder as fits: 1\. the code .*types .*2\. a lint .*3\. a test/,
     );
-    expect(first).toContain("for each before it, why that can't work");
+    expect(first).toContain("why not a higher one");
     expect(second).toContain("the compiler, lint or a test refuses that");
   });
 

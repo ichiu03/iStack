@@ -186,9 +186,9 @@ attaches the proof itself, and a deliberately weakened test is blocked until the
 branch's existing tests, Playwright end-to-end tests and the test-change guard. Then one fresh AI
 reviewer reads the code, the proof and the agent's transcript, and judges the work against the
 ticket's goal. The user chooses the reviewer: a fresh-context Claude agent by default, or CodeRabbit or Greptile.
-Repeat mistakes become permanent fixes, strongest first (the first two added by the user on
-2026-12-24): code that leaves no way to make the mistake, then types that refuse it, then a lint rule
-or a hook, then a test, then a reviewer rule, and a rules-file line only as a last resort.
+Repeat mistakes become permanent fixes, as high on this ladder as fits (the user, 2026-12-25: a
+guide, not a strict order): the code itself, whose design and types leave no way to make the mistake; a lint
+rule or a hook; a test; a reviewer rule; and a rules-file line only as a last resort.
 
 **Why (confirmed):** agents game tests when they can, so proof must come from CI, not the agent. One
 fresh reviewer catches what tests miss without a reviewer on every step. Turning repeat mistakes into
