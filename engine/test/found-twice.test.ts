@@ -12,7 +12,7 @@ import type { TicketStore } from "../src/conductor/store.ts";
 import { readRows } from "../src/mistakes.ts";
 import { checkSystem } from "../src/review/check-words.ts";
 import type { ReviewInput } from "../src/review/port.ts";
-import type { Finding } from "../src/review/result.ts";
+import type { Finding, ReviewResult } from "../src/review/result.ts";
 
 let a: AlfredWorld;
 let m: MergeWorld | undefined;
@@ -34,16 +34,18 @@ function sentBack(
   store: TicketStore,
   { repo, dir, number }: { repo: string; dir: string; number: number },
   findings: Finding[],
-): void {
+  ran: ReviewResult["ran"] | null = { commands: 2, dropped: 0 },
+): ReviewResult {
   seedInReview(store, repo, dir, number, `Ticket ${number}`);
   const claim = seededReview(repo, number, String(number).padStart(40, "a"));
   store.startReview({ ...claim, base: "main" }, 0);
   const result = {
-    ...{ verdict: "fix", findings, criteria: [], summary: "", head: claim.head },
-    ...{ adapter: "claude", model: "m", costUsd: 1 },
-  } as unknown as Parameters<TicketStore["endReview"]>[1]["result"];
+    ...{ verdict: "fix", findings, criteria: [], summary: "" },
+    ...{ adapter: "fresh-agent", model: "m", costUsd: 1, ...(ran && { ran }) },
+  } as unknown as ReviewResult;
   const ended_at = new Date(Date.parse(claim.started_at) + number).toISOString();
   store.endReview(claim, { result, comment: "", usd: 1, ended_at });
+  return result;
 }
 
 /** What a filing script asks of the repo's labels. */
@@ -126,6 +128,22 @@ describe("a kind of mistake the final check found on two tickets", () => {
   ] as [string, [number, Finding[]][]][])("isn't offered when %s", async (_, all) => {
     await open();
     put(...all);
+    expect((await filed()).phase).toBe("filed");
+  });
+
+  it.each([
+    ["was only read, and no run showed it", false],
+    ["is one its builder disputes", true],
+  ])("isn't offered when one %s", async (_, disputed) => {
+    await open();
+    put([21, [mistake("One.")]]);
+    a.store((store) => {
+      const key = { repo: REPO, number: 22 };
+      const back = { ...key, dir: a.w.dir };
+      const review = sentBack(store, back, [mistake("Two.")], disputed ? undefined : null);
+      const said = { attempt: 1, head: "b".repeat(40), at: "then", words: "It is right." };
+      if (disputed) store.keepDispute(key, { ...said, review });
+    });
     expect((await filed()).phase).toBe("filed");
   });
 

@@ -2,9 +2,10 @@
 // one the user corrected twice, so it is offered as a check too (mistakes.ts). A kind is a slug the checker
 // writes, and it is told those named before, so that the same kind gets the same name. See
 // docs/architecture.md, "Corrections".
+import type { TicketKey } from "../api.ts";
 import type { TicketStore } from "../conductor/store.ts";
 import { isDodge } from "../review/dodges.ts";
-import type { Finding } from "../review/result.ts";
+import type { Finding, ReviewResult } from "../review/result.ts";
 import { PROOF_ASKED } from "../review/shown-files.ts";
 import type { Correction } from "./correction-rows.ts";
 
@@ -22,10 +23,23 @@ export interface Found extends Finding {
   at: string;
 }
 
-/** What sent the repo's tickets back for a mistake in the code, oldest first. */
+/**
+ * Whether what a review found is proven: it ran the change, and the builder didn't dispute it. One that loses
+ * its dispute is found again by the review after, which counts by itself.
+ */
+function isProven(store: TicketStore, key: TicketKey, result: ReviewResult): boolean {
+  const said = JSON.stringify(result);
+  const disputed = store.disputes(key.repo, key.number);
+  return (
+    result.ran !== undefined && !disputed.some(({ review }) => JSON.stringify(review) === said)
+  );
+}
+
+/** What sent the repo's tickets back for a proven mistake in the code, oldest first. */
 const found = (store: TicketStore, repo: string): Found[] =>
   store
     .sentBack(repo, null, "9999")
+    .filter(({ number, result }) => isProven(store, { repo, number }, result))
     .flatMap(({ number, at, result }) =>
       result.findings.filter(isMistake).map((one) => ({ ...one, number, at })),
     );
