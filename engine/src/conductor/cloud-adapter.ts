@@ -84,6 +84,7 @@ import {
 import { piecesDir } from "./piece-take.ts";
 import { PSTACK } from "./playbooks.ts";
 import { writePrivate } from "./private-file.ts";
+import { questionsFile } from "./question-brief.ts";
 import { makeRoom } from "./unsaved.ts";
 import {
   type CloudPlaces,
@@ -487,6 +488,14 @@ class CloudRun extends ClaudeRun {
     return "over";
   }
 
+  /** What a job asks comes back as it ends, and nothing gets into one that runs. */
+  override async asking(): Promise<string | null> {
+    return null;
+  }
+  override async answers(): Promise<number | null> {
+    return null;
+  }
+
   /** Its clone as the engine that started it made it, which left its own at the path. */
   async #cloneAgain(base: string): Promise<Clone> {
     const { attempt, deps, log } = this.context;
@@ -514,6 +523,7 @@ class CloudRun extends ClaudeRun {
       [saidFiles(attempt.log).problem, result.ticketProblem],
       [saidFiles(attempt.log).drafts, result.drafts],
       [saidFiles(attempt.log).taste, result.taste],
+      [questionsFile(attempt.log), result.questions],
       [saidFiles(attempt.log).disputed, result.disputed],
       [saidFiles(attempt.log).trivial, result.trivial],
       [skillEditFile(attempt.log), result.skill],

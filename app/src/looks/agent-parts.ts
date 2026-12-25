@@ -13,6 +13,8 @@ import {
   type TasteSection,
   type TicketView,
 } from "../window/view.ts";
+import { questionPart } from "./question-part.ts";
+import { sayBox } from "./say-box.ts";
 
 const partOf = ({ id, label, lines, missing }: PlanPart): VNode =>
   h(
@@ -28,46 +30,21 @@ const partOf = ({ id, label, lines, missing }: PlanPart): VNode =>
         ),
   );
 
-const form = (
-  { text, busy, canSend }: NonNullable<PlanSection["form"]>,
-  act: Act,
-  button: string,
-): VNode =>
-  h(
-    "form",
+const form = (now: NonNullable<PlanSection["form"]>, act: Act, look: string): VNode =>
+  sayBox(
+    now,
     {
-      ...{ key: "form", class: "plan-form" },
-      onsubmit: (event: Event) => {
-        event.preventDefault();
-        act({ do: "changePlan" });
-      },
+      ...{ label: "What to change in the plan", button: "Ask for this change" },
+      ...{ hint: "For example: keep a copy of the old file", most: MOST_PLAN_TEXT },
+      ids: [IDS.planText, IDS.planChange],
+      typed: (text) => act({ do: "typePlan", text }),
+      send: () => act({ do: "changePlan" }),
     },
-    h(
-      "label",
-      null,
-      h("span", null, "What to change in the plan"),
-      h("textarea", {
-        ...{
-          rows: 2,
-          class: "plan-text",
-          "data-testid": IDS.planText,
-          maxlength: MOST_PLAN_TEXT,
-          value: text,
-        },
-        ...{ placeholder: "For example: keep a copy of the old file", disabled: busy },
-        oninput: (event: Event) =>
-          act({ do: "typePlan", text: (event.currentTarget as HTMLTextAreaElement).value }),
-      }),
-    ),
-    h(
-      "button",
-      { type: "submit", class: button, "data-testid": IDS.planChange, disabled: !canSend },
-      "Ask for this change",
-    ),
+    look,
   );
 
 /** The plan's part of a ticket; `button` is the look's class for a button that isn't the main one. */
-export const planPart = (plan: PlanSection | null | undefined, act: Act, button: string): Child =>
+const planPart = (plan: PlanSection | null | undefined, act: Act, button: string): Child =>
   plan &&
   h(
     "section",
@@ -93,6 +70,12 @@ export const planPart = (plan: PlanSection | null | undefined, act: Act, button:
       ),
     plan.form && form(plan.form, act, button),
   );
+
+/** What its agent asks of the user before it goes on: questions about the product, then its plan. */
+export const askingParts = ({ questions, plan }: TicketView, act: Act, button: string): Child[] => [
+  questionPart(questions, act, button),
+  planPart(plan, act, button),
+];
 
 interface Drawn {
   act: Act;

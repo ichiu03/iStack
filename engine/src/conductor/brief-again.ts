@@ -135,7 +135,7 @@ ${packages ? `- Packages: ${packages}\n` : ""}${fix ? askForPush(fix, pr.body) :
 - A problem with the ticket goes in \`${said.problem}\`, and other problems you spot in \`${said.drafts}\`.
 ${askTaste(said.taste, input.left)}
 ${part(skill)}${saved ? useSaved(saved, clashOf(fix)) : ""}
-${part(input.pieces)}${undone ? undoneSection(undone) : ""}${fix ? fixSection(fix, said.disputed) : ""}${news.rewritten ? `## The ticket, which has changed\n${proofRule(input.body)}\n${theTicket(input)}\n` : ""}`;
+${part(input.questions)}${part(input.pieces)}${undone ? undoneSection(undone) : ""}${fix ? fixSection(fix, said.disputed) : ""}${news.rewritten ? `## The ticket, which has changed\n${proofRule(input.body)}\n${theTicket(input)}\n` : ""}`;
 }
 
 /**

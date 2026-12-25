@@ -7,6 +7,7 @@ import { changedSinceYes, nextTry } from "./again.ts";
 import type { Taken } from "./piece-github.ts";
 import type { PieceRow, TicketBranch } from "./piece-rows.ts";
 import { piecesReason, piecesWait, theirsWords } from "./piece-words.ts";
+import { questionWait } from "./questions.ts";
 import { type RoutingInput, toUser } from "./route.ts";
 import type { TicketStore } from "./store.ts";
 
@@ -37,8 +38,8 @@ function tooMany(store: TicketStore, { repo, number }: RoutedTicket): string | n
   const parts = new Set(store.ticketPieces({ repo, number }).map((piece) => piece.attempt));
   const rounds = store
     .attempts(repo, number)
-    // Also one that failed since: its big pull request couldn't be opened.
-    .filter((run) => run.attempt > after && (run.outcome === "waiting" || parts.has(run.attempt)));
+    // However it ended: also one whose big pull request couldn't be opened, but none that only asked the user.
+    .filter((run) => run.attempt > after && parts.has(run.attempt));
   if (rounds.length < MOST_ROUNDS) return null;
   return `it has had ${rounds.length} runs in a row that handed in small parts, the most before you are asked again`;
 }
@@ -71,7 +72,11 @@ export function afterPieces(store: TicketStore, ticket: RoutedTicket, after: Aft
     return true;
   }
   const what = piecesReason(store, run);
-  return nextTry(store, ticket, { what, most, input, held: tooMany(store, ticket), now });
+  const isUsers = nextTry(store, ticket, { what, most, input, held: tooMany(store, ticket), now });
+  const start = store.start(repo, number);
+  const answer = start && questionWait(store, ticket);
+  if (answer) store.setStartWait(start.id, { wait: "question", why: answer });
+  return isUsers;
 }
 
 /**
