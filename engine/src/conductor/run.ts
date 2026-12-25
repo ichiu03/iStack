@@ -10,6 +10,7 @@ import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promi
 import { rowOf } from "../alfred/correction-rows.ts";
 import type { Attempt, PlanWords, RoutedTicket, RunOutcome, TicketKey } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
+import { Hearing } from "../hearing.ts";
 import { othersPlaces } from "../kept-places.ts";
 import { type AttemptRow, appendRow, rowRepo, SCHEMA_VERSION } from "../ledger/ledger.ts";
 import type { PriceTable } from "../ledger/prices.ts";
@@ -41,7 +42,7 @@ import { dropSavedRef, type IsolationPlaces, mirrorOf, savedRef } from "./isolat
 import { CALLED_TRIVIAL, plainWhy, triesOf } from "./last-try.ts";
 import { commitsLeft, filesLeft } from "./left-out.ts";
 import { isOutside } from "./outside.ts";
-import { atLimit, type Halt, Hearing, QUIET_STOP, QUIET_TWICE, wentQuiet } from "./pause.ts";
+import { atLimit, type Halt, QUIET_STOP, QUIET_TWICE, wentQuiet } from "./pause.ts";
 import { afterPlan, builtPlan, PLANNED } from "./plan.ts";
 import { routingInput, toUser } from "./route.ts";
 import { secretInPr } from "./secrets.ts";

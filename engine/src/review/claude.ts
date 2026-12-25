@@ -15,6 +15,7 @@ import { atWork } from "../conductor/at-work.ts";
 import { HOME_SECRETS } from "../conductor/claude-worker.ts";
 import { removeTemp } from "../conductor/delete.ts";
 import { ghPath } from "../gh.ts";
+import { Hearing } from "../hearing.ts";
 import { registryPath } from "../registry.ts";
 import { usualTerms } from "../roles.ts";
 import { reviewerRules } from "../work-skills.ts";
@@ -323,6 +324,8 @@ export interface GroupRun {
  * it waits for after 10 minutes at most, so no command takes it this long.
  */
 export const QUIET_MS = 20 * 60_000;
+/** How often it is looked at. */
+const LISTEN_MS = 1_000;
 
 /** Gathers stdout from its chunks: all of it, or with `line` only the lines that takes. */
 function gather(line: GroupRun["line"]): (chunk: string) => string {
@@ -370,13 +373,18 @@ export function runGroup(run: GroupRun) {
     };
     signal.addEventListener("abort", kill, { once: true });
     let isQuiet = false;
-    const quiet = setTimeout(() => {
-      isQuiet = true;
-      kill();
-    }, quietMs);
-    if (!line) clearTimeout(quiet);
+    const hearing = new Hearing();
+    const quiet = setInterval(
+      () => {
+        if (hearing.quietMs() < quietMs) return;
+        isQuiet = true;
+        kill();
+      },
+      Math.min(LISTEN_MS, quietMs / 4),
+    );
+    if (!line) clearInterval(quiet);
     child.stdout.on("data", (chunk) => {
-      if (line) quiet.refresh();
+      hearing.heard();
       out = gathered(String(chunk));
       if (out.length > 16 * 1024 * 1024) kill();
     });
@@ -384,12 +392,12 @@ export function runGroup(run: GroupRun) {
       err = `${err}${chunk}`.slice(-2000);
     });
     child.once("error", (error) => {
-      clearTimeout(quiet);
+      clearInterval(quiet);
       reject(child.pid ? error : new ReviewFailure(error.message, null, 0));
     });
     child.once("exit", killGroup);
     child.once("close", (code) => {
-      clearTimeout(quiet);
+      clearInterval(quiet);
       signal.removeEventListener("abort", kill);
       const stopped = isQuiet ? wentQuiet(quietMs) : signal.aborted && new Error("stopped");
       const failed = stopped || failure(command, code, out, err);

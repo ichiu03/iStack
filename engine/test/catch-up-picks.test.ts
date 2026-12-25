@@ -165,6 +165,7 @@ describe("one that stopped", () => {
     ],
     ["the review of PR #7 was blocked: wrong", /^Change what its ticket asks for/],
     ["the review of PR #7 didn't complete: x", /^Ask for another review/],
+    ["the check of PR #7 doesn't fit in a day: it was", /^Raise or switch off the daily limit/],
     ["CI failed: 1 job, after 2 fix rounds, the most", /^Change what its ticket asks for/],
     ["PR #7 holds what looks like a secret: a token", /^Check the pull request/],
     [

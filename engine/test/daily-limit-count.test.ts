@@ -1,7 +1,11 @@
 // What the daily limit counts of work that is going, and how long a run has been quiet.
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Hearing } from "../src/conductor/pause.ts";
+import { LiveSpend } from "../src/conductor/live-spend.ts";
+import { Hearing } from "../src/hearing.ts";
+import { Totals } from "../src/ledger/claude-code.ts";
 import { costSoFar, costUsd, loadPrices } from "../src/ledger/prices.ts";
 import { meter } from "../src/review/meter.ts";
 
@@ -40,6 +44,25 @@ describe("what one question to claude has cost so far", () => {
     expect(heard).toEqual([...new Set(heard)].toSorted((a, b) => a - b));
   });
 
+  it.each([
+    ["in fast mode", { speed: "fast" }],
+    ["in the US alone", { inference_geo: "us" }],
+  ])("counts what is asked %s at the dearest price, which has none of its own", async (_, how) => {
+    const heard: number[] = [];
+    const count = meter((usd) => heard.push(usd), prices);
+    const usage = { input_tokens: 0, output_tokens: 1_000_000, ...how };
+    count(
+      line({
+        type: "stream_event",
+        event: { type: "message_start", message: { id: "m1", model: MODEL, usage } },
+      }),
+    );
+    const dearest = Math.max(...Object.values((await prices()).models).map((one) => one.output));
+    await expect.poll(() => heard.at(-1)).toBe(dearest);
+    const message = { type: "assistant", message: { id: "m1", model: MODEL, usage } };
+    expect(() => new Totals().add(message)).toThrow("doesn't cover"); // the ledger never guesses
+  });
+
   it("counts a model with no price as the dearest there is, which the ledger never does", async () => {
     const table = await prices();
     const tokens = { input: 0, output: 1_000_000, cache_write_5m: 0, cache_write_1h: 0 };
@@ -47,6 +70,34 @@ describe("what one question to claude has cost so far", () => {
     const dearest = Math.max(...Object.values(table.models).map(({ output }) => output));
     expect(costSoFar(table, used)).toBe(dearest);
     expect(() => costUsd(table, used)).toThrow("claude-next");
+  });
+});
+
+describe("what a run has used so far, by its transcript", () => {
+  let dir = "";
+  afterEach(() => rm(dir, { recursive: true, force: true }));
+
+  it("goes on past a line that is too long to read, and past usage without a price", async () => {
+    dir = await mkdtemp(join(tmpdir(), "istack-live-"));
+    await mkdir(join(dir, "project"));
+    const file = join(dir, "project", "s1.jsonl");
+    const says = (id: string, how = {}) => {
+      const usage = { input_tokens: 0, output_tokens: 1_000, ...how };
+      return `${line({ type: "assistant", message: { id, model: MODEL, usage } })}\n`;
+    };
+    const live = new LiveSpend(dir, "s1");
+    const written = () => live.totals.tokens.output;
+    await writeFile(file, says("m1"));
+    expect(await live.look()).toBe(true);
+    expect(written()).toBe(1_000);
+
+    await appendFile(file, "x".repeat(17 * 1024 * 1024)); // one line, still being written
+    for (let n = 0; n < 3; n++) await live.look();
+    await appendFile(file, `${"x".repeat(17 * 1024 * 1024)}\n${says("m2")}`);
+    await appendFile(file, says("m3", { speed: "fast" }));
+    for (let n = 0; n < 3; n++) await live.look();
+    expect(written()).toBe(3_000);
+    expect(await live.look()).toBe(false);
   });
 });
 

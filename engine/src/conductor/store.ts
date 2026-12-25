@@ -38,6 +38,7 @@ import {
   CI_TABLE,
   EARLIER_ROUNDS_TABLE,
   GROUP_TABLES,
+  LIMITED_TABLE,
   REVIEW_BASE,
   REVIEWS_MIGRATION,
   type ReviewStore,
@@ -459,6 +460,7 @@ function connect(file: string): DatabaseSync {
     db.exec(PSTACK_TABLE);
     db.exec(EARLIER_ROUNDS_TABLE);
     db.exec(DAY_STARTS_TABLE);
+    db.exec(LIMITED_TABLE);
     return db;
   } catch (error) {
     db.close();

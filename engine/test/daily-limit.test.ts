@@ -4,6 +4,7 @@
 // daily-limit-pause.test.ts.
 import { readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { issue } from "../../test-support/github-fake.ts";
 import { runsWith, type StartsWorld, startsWorld } from "../../test-support/starts-world.ts";
@@ -141,6 +142,30 @@ describe("with the limit on", () => {
     expect(startedRuns()).toEqual([...order, ...order.slice(0, 2)]);
   });
 
+  it("a paused ticket goes on before one that was approved earlier and never began", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const registryFile = w.file("agents.yaml");
+    const registry = await readFile(REGISTRY, "utf8");
+    await writeFile(registryFile, registry.replace("concurrency: 2", "concurrency: 1"));
+    Object.assign(w.runner.deps, { registryFile });
+    for (const number of [7, 8, 9, 10]) await start(number); // the last three queue behind the first
+    await w.end(7);
+    await w.poll();
+    expect(startedRuns()).toEqual([7, 8]); // it begins after the other two were due
+    w.runs[1]?.context.spent(200);
+    await vi.waitFor(() => {
+      vi.advanceTimersByTime(MINUTE);
+      expect(w.attempts(8)[0]?.outcome).toBe("paused");
+    });
+    await w.runner.idle();
+    w.pass(24 * 60 * MINUTE);
+    await w.poll();
+    expect(startedRuns()).toEqual([7, 8, 8]);
+    await w.end(8);
+    await w.poll();
+    expect(startedRuns()).toEqual([7, 8, 8, 9]);
+  });
+
   it("counts a run that goes on at what it has spent so far", async () => {
     await spentAlready(169);
     await start(8);
@@ -250,6 +275,43 @@ describe("the switch", () => {
       expect(w.attempts(7)).toMatchObject([{ outcome: "pr" }]); // not stopped, so by itself
     },
   );
+
+  it("a run that is handing in its work isn't stopped at it, though its pause had begun", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const saved = Promise.withResolvers<null>();
+    let saving = false;
+    const saveNow = () => {
+      saving = true;
+      return saved.promise;
+    };
+    runsWith(w.runner, { saveNow });
+    await start(7);
+    w.runs[0]?.context.spent(200);
+    await vi.waitFor(() => {
+      vi.advanceTimersByTime(MINUTE);
+      expect(saving).toBe(true); // it is about to be stopped
+    });
+    w.runs[0]?.end(); // by itself, before that
+    await nextTurn();
+    saved.resolve(null);
+    await w.runner.idle();
+    expect(w.attempts(7)).toMatchObject([{ outcome: "pr", pr: 107 }]);
+    expect(w.state(7)).toBe("in_review");
+  });
+
+  it("never counts less than nothing, for a run that turns out to have cost less than it had by midnight", async () => {
+    await start(7, 8);
+    w.pass(12 * 60 * MINUTE); // past midnight
+    const midnight = new Date(w.clock.now);
+    midnight.setHours(0, 0, 0, 0);
+    const today = () => w.inStore((store) => store.spentSince(midnight.toISOString()));
+    costs(7, 50);
+    costs(8, 0);
+    w.inStore((store) => store.beginDay(midnight));
+    costs(7, 30); // what it really cost, counted once it has ended
+    costs(8, 5);
+    expect(today()).toBe(5);
+  });
 
   it("is on when nothing, or nothing it knows, is saved, or the file can't be read", async () => {
     expect((await setting()).daily_limit).toBe("on");

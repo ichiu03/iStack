@@ -249,6 +249,13 @@ const STOPPED: [RegExp, CatchUpPick][] = [
     /^the review of PR #\d+ didn't complete: /,
     pick("Ask for another review.", "This one never reached a verdict on the work."),
   ],
+  [
+    /^the check of PR #\d+ doesn't fit in a day: /,
+    pick(
+      "Raise or switch off the daily limit in the settings, then ask for another review.",
+      "Its check costs more than a day has left for it, so waiting won't help.",
+    ),
+  ],
   [/, after \d+ fix rounds, /, pick(CHANGE, "It still needed fixes after every round it gets.")],
   [
     /^PR #\d+ was closed without merging$/,

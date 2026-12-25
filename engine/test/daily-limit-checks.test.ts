@@ -57,6 +57,45 @@ describe("at the daily limit", FLOW, () => {
     expect(w.spent()).toBeCloseTo(2 + 200 + 0.5 + 1);
   });
 
+  it("one stopped two days in a row is the user's, and isn't started again each day", async () => {
+    let w: World | undefined;
+    const clock = { now: new Date(2026, 11, 21, 12) };
+    const { check, signals } = goesOn(() => w && others(w, 200, clock.now));
+    const opened = await openedWorld([check, check, check, answer("ship")], {
+      now: () => clock.now,
+    });
+    w = opened.w;
+    close = () => opened.w.close();
+    const day = async (days: number) => {
+      clock.now = new Date(clock.now.getTime() + days * 24 * 3_600_000);
+      await opened.w.review();
+      return w?.ticket().state;
+    };
+    expect(await day(0)).toBe("in_review");
+    expect(await day(2)).toBe("in_review"); // not the day after, so it was only a dear day
+    expect(await day(1)).toBe("needs_user");
+    const why = /^the check of PR #\d+ doesn't fit in a day: .* raise the limit or switch it off/;
+    expect(w.ticket().route?.reason).toMatch(why);
+    await day(1);
+    expect(signals).toHaveLength(3);
+    // The user's Review again starts it once more, and begins the count anew.
+    await writeFile(w.file("settings"), "daily_limit=off\n");
+    await w.reviewAgain();
+    await w.review();
+    expect((await w.inReview())?.review).toMatchObject({ verdict: "ship" });
+  });
+
+  it("what red CI says goes to its agent all the same, as that costs nothing", async () => {
+    const { w } = await openedWorld([]);
+    close = () => w.close();
+    w.github.ci = "red";
+    others(w, 200);
+    await w.review();
+    const review = { ...w.key, head: w.github.head };
+    expect(w.inStore((store) => store.review(review))).toMatchObject({ verdict: "fix", usd: 0 });
+    expect(w.ticket().state).toBe("approved");
+  });
+
   it("none is stopped while the limit is switched off", async () => {
     const { w } = await openedWorld([]);
     close = () => w.close();

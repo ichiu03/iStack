@@ -307,7 +307,7 @@ export const part = (text?: string) => (text ? `${text}\n` : "");
 export const limitsLine = ({ minutes, usd_budget: usd }: BriefInput["attempt"]) =>
   usd > 0
     ? `The run is stopped at ${minutes} min or $${usd.toFixed(2)} (API list-price\n  equivalent, subagents included).`
-    : "The run has no time or money limit of its own. Once the day's money is spent, your\n  work is saved as it stands and you go on from there later.";
+    : "The run has no time or money limit of its own. Once the day's money is spent, your\n  work is saved as it stands and you go on from there later. 40 minutes without a word stop a run too: say\n  something, or have a long command print, at least every 30 minutes.";
 
 export function buildBrief(input: BriefInput): string {
   const { attempt, title, body, agents, scripts, packages } = input;

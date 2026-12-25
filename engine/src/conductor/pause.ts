@@ -65,25 +65,3 @@ export function pausedWait(saved: Saved | undefined, limit?: MoneyLimit): StartW
     why: `${why}; ${keptWords(saved)}; it goes on from there ${goesOnWords(limit)}`,
   };
 }
-
-/** A gap between two looks that only a Mac that slept leaves. */
-const SLEPT_MS = 60_000;
-
-/** How long a run has been quiet. The time this Mac slept is none of it: nothing could be heard then. */
-export class Hearing {
-  #word = Date.now();
-  #looked = Date.now();
-
-  heard(): void {
-    this.#word = Date.now();
-  }
-
-  /** The milliseconds since its last word, as one look after another counts them. */
-  quietMs(): number {
-    const now = Date.now();
-    const gap = now - this.#looked;
-    if (gap > SLEPT_MS) this.#word += gap;
-    this.#looked = now;
-    return now - this.#word;
-  }
-}

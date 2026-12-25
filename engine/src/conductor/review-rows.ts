@@ -94,6 +94,18 @@ export const EARLIER_ROUNDS_TABLE = `CREATE TABLE IF NOT EXISTS earlier_rounds (
     FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
   ) STRICT`;
 
+/**
+ * The days on which the check of a commit was stopped at the daily limit, for one that doesn't fit in a day.
+ * Made when missing as a store is opened.
+ */
+export const LIMITED_TABLE = `CREATE TABLE IF NOT EXISTS limited_reviews (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    head TEXT NOT NULL,
+    day TEXT NOT NULL,
+    PRIMARY KEY (repo, number, head, day)
+  ) STRICT`;
+
 /** Every `fix` verdict, also one whose commit was reviewed again since. */
 export const SENT_BACK = `(SELECT repo, number, head, attempt, result, counted, started_at, ended_at,
     adapter, rowid AS place FROM reviews WHERE verdict = 'fix'
@@ -297,6 +309,8 @@ export interface ReviewStore {
   resumeReviews(repo: string): void;
   /** Why the ticket's review hasn't started, beyond CI not having finished; null for nothing. */
   reviewWait(repo: string, number: number): string | null;
+  /** Notes that a commit's check was stopped at the daily limit on `day`; answers whether it was on `before` too. */
+  limitReview(of: ReviewKey, day: string, before: string): boolean;
   setReviewWait(key: TicketKey, why: string | null): void;
   /** CI's finished result on the ticket's PR's head, as last noted; null for none. */
   ciResult(repo: string, number: number): CiFinished | null;
@@ -409,6 +423,11 @@ export function reviewStore(db: DatabaseSync, beginDay: BeginDay): ReviewStore {
     `UPDATE reviews SET counted = 0, failures = 0, stops = 0 WHERE ${ticket}`,
   );
   const forgetEarlier = db.prepare(`UPDATE earlier_rounds SET counted = 0 WHERE ${ticket}`);
+  const limited = db.prepare(
+    "INSERT OR IGNORE INTO limited_reviews VALUES (:repo, :number, :head, :day)",
+  );
+  const wasLimited = db.prepare(`SELECT 1 FROM limited_reviews ${at} AND day = :day`);
+  const forgetLimited = db.prepare(`DELETE FROM limited_reviews WHERE ${ticket}`);
   const forgetRisks = db.prepare(`DELETE FROM risk_checks WHERE ${ticket}`);
   const keepRound = db.prepare(
     `INSERT OR REPLACE INTO earlier_rounds (repo, number, head, attempt, result, started_at, ended_at, place)
@@ -511,6 +530,10 @@ export function reviewStore(db: DatabaseSync, beginDay: BeginDay): ReviewStore {
       })),
     clashes: (repo, number) =>
       (clashes.all({ repo, number }) as { attempt: number }[]).map(({ attempt }) => attempt),
+    limitReview(of, day, before) {
+      limited.run({ ...key(of), day });
+      return wasLimited.get({ ...key(of), day: before }) !== undefined;
+    },
     withdrawReview: (of) => withdraw.run({ ...key(of), started_at: of.started_at ?? null }),
     reviewAnew(of) {
       keepRound.run(key(of));
@@ -520,6 +543,7 @@ export function reviewStore(db: DatabaseSync, beginDay: BeginDay): ReviewStore {
       forget.run({ repo, number });
       forgetEarlier.run({ repo, number });
       forgetRisks.run({ repo, number });
+      forgetLimited.run({ repo, number });
     },
     reviewPause: (repo) => why(pause.get({ repo })),
     reviewsPausedAt: (repo) =>

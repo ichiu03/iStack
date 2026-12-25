@@ -35,7 +35,7 @@ import { clashWaits, NO_CHECKS, ONLY_GITHUB } from "./clashes.ts";
 import { descendants, signal as signalAll } from "./claude-adapter.ts";
 import { toolEnv } from "./claude-worker.ts";
 import { removeTemp } from "./delete.ts";
-import { startLimits } from "./dispatch.ts";
+import { dayStart, startLimits } from "./dispatch.ts";
 import { disputeComment, disputeMarker } from "./dispute.ts";
 import { evidenceOf, keptFiles } from "./evidence-kept.ts";
 import { type Asking, groupFor, type Now, stillEnough } from "./group.ts";
@@ -117,6 +117,10 @@ const id = ({ repo, number }: TicketKey) => `${repo}#${number}`;
 /** Names a review: its ticket and commit. */
 const headId = (review: NewReview) => `${id(review)}@${review.head}`;
 const message = (error: unknown) => (error as Error).message;
+
+/** Why a check isn't started again and again, each day anew. */
+const NO_DAY =
+  "doesn't fit in a day: it was stopped at the daily limit two days in a row, so raise the limit or switch it off, then ask for another review";
 
 /** Why the daily limit holds a review up, and when it starts. */
 function cappedWords({ cap, unknown }: ClaimTerms): string {
@@ -839,13 +843,37 @@ export class Reviews {
     if (claim !== "claimed") return;
     if (claimed.ci === "green") this.#trial = false;
     const abort = new AbortController();
-    const stop = () => abort.abort();
     const run = this.#run(claimed, abort.signal);
+    let limited = false;
+    const stop = () => {
+      limited = true;
+      abort.abort();
+    };
     // One of red CI costs nothing, so the limit doesn't stop it either.
     const end = (terms === FREE ? run : untilLimit(this.#deps.runner.deps, stop, run))
+      .then(() => {
+        if (limited) this.#limited(review);
+      })
       .catch((error) => this.#say(id(review), message(error))) // the next poll discards it
       .finally(() => this.#running.delete(id(review)));
     this.#running.set(id(review), { head: review.head, base: review.base, abort, end });
+  }
+
+  /**
+   * One stopped at the daily limit is done again when there is room, from its start. Two days in a row it
+   * would only ever spend each day's money again: then it is the user's.
+   */
+  #limited(review: NewReview): void {
+    const today = dayStart(this.#now());
+    const before = dayStart(new Date(Date.parse(today) - 1));
+    this.#withStore((store) =>
+      store.transaction(() => {
+        const { repo, number, pr } = review;
+        if (store.review(review)?.verdict || !store.limitReview(review, today, before)) return;
+        if (store.ticket(repo, number)?.state !== "in_review") return;
+        toUser(store, review, `the check of PR #${pr} ${NO_DAY}`, this.#now());
+      }),
+    );
   }
 
   /** Throws why a head's last try failed before the reviewer ran, until it is time for another. */

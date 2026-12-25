@@ -39,7 +39,7 @@ export function meter(
   let last = 0;
   let failed = false;
   const tell = async () => {
-    const totals = new Totals();
+    const totals = new Totals(undefined, true);
     for (const message of said.values()) totals.add({ type: "assistant", message });
     const usd = costSoFar(await table, totals.byModel);
     if (usd <= last) return;

@@ -15,6 +15,7 @@ import {
   wait,
   working,
 } from "../../test-support/limit-world.ts";
+import { pausedWait } from "../src/conductor/pause.ts";
 
 let w: LimitWorld;
 afterEach(() => w.close());
@@ -66,6 +67,43 @@ describe("at the daily limit", { timeout: 60_000 }, () => {
     expect(w.git("show", "FETCH_HEAD:done.txt")).toBe("done");
     expect(w.git("show", "FETCH_HEAD:half.txt")).toBe("the first half of a sen");
     expect(w.failures()).toBe(0);
+  });
+
+  it("says what was left out of the save, and never that nothing is lost then", async () => {
+    w = await working("hangs");
+    await writeFile(join(w.last().worktree, "done.txt"), "done\n");
+    await writeFile(join(w.last().worktree, "keys.txt"), `AKIA${"Q7".repeat(8)}\n`);
+    w.others(200);
+    await w.ended("paused");
+    await w.runner.idle();
+    const kept =
+      "; its work is saved, but for keys.txt (it holds something that looks like a password or a key); it goes on from there after midnight,";
+    for (const look of [async () => {}, w.look]) {
+      await look(); // at once, and at a later look
+      const why = (await w.shown()).start?.why;
+      expect(why).toContain(kept);
+      expect(why).not.toContain("nothing is lost");
+    }
+  });
+
+  it.each([
+    ["not all of it", { saved: "abc", lost: "over 3", further: true }, "could be saved"],
+    ["not yet", { saved: null, lost: "git failed", further: false, kept: true }, "is saved yet"],
+  ])("nor when %s could be saved", (_which, saved, words) => {
+    const { why } = pausedWait(saved, { spent: 200, cap: 200 });
+    expect(why).toContain(`; not all of its work ${words}`);
+    expect(why).not.toContain("nothing is lost");
+  });
+
+  it("a run that makes the user's pick keeps its half-done work too, as it goes on from there", async () => {
+    w = await working("hangs");
+    w.read((store) => store.noteTasteRun(w.last()));
+    await writeFile(join(w.last().worktree, "half.txt"), "the first half of a sen");
+    w.others(200);
+    await w.ended("paused");
+    await w.runner.idle();
+    const saved = w.read((store) => store.savedBy(w.last()));
+    expect(saved).toMatchObject({ saved: expect.stringMatching(/^[0-9a-f]{40}$/), lost: null });
   });
 
   it("saves what is committed before it stops the run", async () => {
