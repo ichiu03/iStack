@@ -124,6 +124,34 @@ it("says what a merge went by, and what in it wasn't proven", () => {
   });
 });
 
+it("says of what waits or is ready that the user never okayed its plan", () => {
+  const unasked = "Built on autopilot: you didn't okay its plan.";
+  const waiting = [waits(1, "check", { unasked, not_merged: "Not merged: high risk." })];
+  const ready = [{ ...FULL.ready[0], unasked }] as CatchUp["ready"];
+  const notes = (now?: TicketState) =>
+    shownOf(report("a", { waiting, ready }), "on", now).groups.map(
+      (group) => group.entries[0]?.notes,
+    );
+  expect(notes("in_review")).toEqual([
+    ["Not merged: high risk.", unasked],
+    [NEXT, unasked],
+  ]);
+  expect(notes("merged")[0]).toEqual([]); // merged since
+});
+
+it("says of a merge what the user never okayed", () => {
+  const unasked = "Merged on autopilot: you didn't okay this merge.";
+  const [one] = FULL.merged;
+  const why_merged = "iStack merged it by itself.";
+  const merged = [{ ...one, why_merged, unasked }, one] as CatchUp["merged"];
+  const { groups } = shownOf(report("a", { merged }));
+  // Why it was merged stands above that.
+  expect(groups[0]?.entries.map(({ why, notes }) => [why, notes])).toEqual([
+    [why_merged, [unasked]],
+    [null, []],
+  ]);
+});
+
 it("says what to do about each ticket that waits, and why it wasn't merged", () => {
   const kinds = ["yes", "stopped", "check", "label", "resume"];
   const more = { notes: ["a flag"], not_merged: "Not merged: high risk." };

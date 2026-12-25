@@ -14,6 +14,7 @@ import { plain } from "../review/plain.ts";
 import { CLASH, type ReviewResult } from "../review/result.ts";
 import { isAgain, lastClashed } from "./again.ts";
 import { isUnproven } from "./catch-up-picks.ts";
+import { commitsLeft, filesLeft } from "./left-out.ts";
 import { PLANNED } from "./plan.ts";
 import { reviewWords } from "./review-words.ts";
 import type { PendingFix, TicketStore } from "./store.ts";
@@ -38,11 +39,19 @@ export type Cause =
   | ("user" | "cut" | "limit" | "login" | "cloud_login" | "budget" | "silent" | "problem")
   | ("secret" | "own");
 
+/** How the reason starts of a run whose change iStack didn't take as trivial: a whole sentence for the user. */
+export const CALLED_TRIVIAL = "Its agent called the change trivial, but";
+
 /**
  * What the reasons the engine writes mean (run.ts, `judge`), first match wins. What a run was denied
  * is said only of one that ended by itself with nothing to show: another was ended by something else.
  */
 const MEANS: [RegExp, string, Cause][] = [
+  [
+    new RegExp(`^${CALLED_TRIVIAL} `),
+    "It called its change trivial, and iStack doesn't take it as that",
+    "cut",
+  ],
   [/^you stopped it$/, "You stopped it", "user"],
   [/^the engine stopped/, "iStack closed while it was working", "cut"],
   [/^couldn't start: /, "iStack couldn't get it started", "cut"],
@@ -147,7 +156,7 @@ export function secretPr(store: TicketStore, { repo, number }: TicketKey): numbe
 
 const WITHOUT_PR: readonly RunOutcome[] = [
   ...(["failed", "killed", "orphaned", "unstarted", "stopped", "outside"] as const),
-  ...(["ticket_problem", "unplanned"] as const),
+  ...(["ticket_problem", "unplanned", "not_trivial"] as const),
 ];
 
 /** What iStack writes in place of what an agent said of its ticket, when it has none of it. */
@@ -203,28 +212,39 @@ const LOST: [RegExp, string][] = [
   [/, over \d+$/, "there is too much of it"],
 ];
 
-/** Some of its files are in a folder that is never saved (commitRest). */
-const LEFT = /^left out /;
+/** That a run's clone is kept, as its work couldn't be saved from it yet (saveAgain). */
+const keptWords = ({ saved }: Saved, { worktree }: Attempt) =>
+  `${
+    saved
+      ? "Only what it had committed is saved for the next try so far"
+      : "What it had done isn't saved yet"
+  }: something went wrong on this Mac. Nothing is lost: its folder is kept, ${worktree}, and iStack tries again by itself.`;
 
 /** `workWords`, by what is kept of its work. */
-function savedWords(work: Saved | undefined): string {
-  if (!work) return "";
+const savedWords = (work: Saved | undefined, run: Attempt): string =>
+  work?.kept ? keptWords(work, run) : work ? overWords(work) : "";
+
+/** The same of a run whose clone is gone. */
+function overWords(work: Saved): string {
   const why = LOST.find(([pattern]) => pattern.test(work.lost ?? ""))?.[1];
   const lost = `couldn't be saved: ${why ?? "iStack couldn't read it safely"}`;
-  if (!work.saved) return `What it had done ${lost}.`;
-  if (LEFT.test(work.lost ?? ""))
-    return "What it had done is saved for the next try, but for a folder iStack never saves.";
+  if (!work.saved && work.lost) return `What it had done ${lost}.`;
   if (work.lost) return `What it had committed is saved for the next try. The rest ${lost}.`;
-  if (!work.further) return "It left nothing new to save.";
-  return "What it had done is saved for the next try.";
+  const [files, commits] = [filesLeft(work.left ?? [], true), commitsLeft(work.left ?? [])];
+  const but = files && `, but for ${files}`;
+  const said = work.further
+    ? `What it had done is saved for the next try${but}.`
+    : `It left nothing new to save.${files && ` Left out: ${files}.`}`;
+  return [said, commits].filter(Boolean).join(" ");
 }
 
 /** What became of the work of a run that handed in no PR, in a sentence; empty when it had none. */
 export const workWords = (store: TicketStore, run: Attempt): string =>
-  savedWords(store.savedBy(run));
+  savedWords(store.savedBy(run), run);
 
 /** Why a run ended, for the user: in its agent's own words when they are about the ticket. */
 function ended({ outcome, reason }: Attempt): string | null {
+  if (outcome === "not_trivial") return `${reason}.`;
   if (outcome !== "ticket_problem") return plainWhy(reason) ?? `${ERROR}.`;
   return reason && (UNSAID.test(reason) ? reason : ownWords("agent", reason));
 }
@@ -236,7 +256,7 @@ const mayRun = (store: TicketStore, run: Attempt) =>
 
 /** Why a run ended, and what became of its work, for the user. */
 const wentHow = (store: TicketStore, run: Attempt): string =>
-  [ended(run), mayRun(store, run), savedWords(store.savedBy(run))].filter(Boolean).join(" ");
+  [ended(run), mayRun(store, run), savedWords(store.savedBy(run), run)].filter(Boolean).join(" ");
 
 /** Whether the issue's body isn't the one approved, which the last run was given. */
 function issueChanged(store: TicketStore, { repo, number }: TicketKey): boolean {

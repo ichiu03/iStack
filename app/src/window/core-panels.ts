@@ -117,8 +117,14 @@ const MERGES =
   "Merges what passed every check and the review. High-risk tickets, and ones that need the tests-approved label, still wait for you";
 
 /** Who merges; while the engine merges nothing though it may, why. */
-const mergeHint = ({ auto_merge, held }: AutoMergeSetting, state: State): string =>
-  auto_merge === "on" ? (held ?? checksOffWords(state) ?? MERGES) : "You merge each pull request";
+const mergeHint = (
+  { auto_merge, held }: AutoMergeSetting,
+  state: State,
+  autopilot: boolean,
+): string => {
+  if (auto_merge === "on") return held ?? checksOffWords(state) ?? MERGES;
+  return `You merge each pull request${autopilot ? ", but for those autopilot is on for" : ""}`;
+};
 
 /** Where tickets run. That GitHub has to be ready for it is said here; that it wasn't, on the ticket. */
 const cloudHint = ({ cloud, at_once }: CloudSetting): string =>
@@ -164,7 +170,7 @@ function toggles(state: State): SettingsView["toggles"] {
       ...{
         id: "auto_merge",
         label: "Merge by itself",
-        hint: autoMerge && mergeHint(autoMerge, state),
+        hint: autoMerge && mergeHint(autoMerge, state, !!board?.autopilot?.on),
       },
       ...{ on: autoMerge?.auto_merge === "on", disabled: saving || autoMerge === null },
     },

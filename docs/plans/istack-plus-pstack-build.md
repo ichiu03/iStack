@@ -787,3 +787,19 @@ change 4.2; those stay as built until their replacement is in.
   A window test that failed now and then (`why-merged`) held up #164, #169 and #173: the check of contrast measured pages that still moved. #178 has it
   measure only one that kept still, which showed that its own style moved scrolled lists: #164's fix for that goes in with it.
   Autopilot (#156) is joined with the newest merge rules and has its last fresh check. 10.4's second step is pushed and still being tested.
+- 2026-12-25, night: Autopilot (#156) is in, and with it 9.3 and 8.6: 63 of 75. Its last check found five small points, all on the safe side; they follow
+  on a branch of their own. Going on from the save (#172) answers all eleven points and waits for CI; the trivial path (#177) is joined on top of it, and
+  two repos that never mix (#179) on top of that, so each join is made once. In #177 a refused change now goes on from its own saved work.
+  #179 was tried on a real Mac with the real Claude Code and a pretend API, which no test on Linux could stand in for: once there was a second repo, a
+  run couldn't reach its own temp folder, as a Mac's `/tmp` is a link and the link was shut too. Fixed, with a test; its fresh check is under way.
+  The clean-up's (#164) last check found one way to lose work: commits an agent took back and gave up went unasked once any other commit on GitHub
+  had the same files. That and an amended commit that had dropped a file go back to its builder.
+- 2026-12-25, towards morning: Going on from the save (#172), the steadier contrast check (#178) and autopilot's five points (#180) are in; still 63 of 75, as
+  10.4 has more steps. Autopilot now stays on while any work is left, and ends when only the user is. #178 was needed at once: the same window test failed on
+  #177 and #180 with another text each time, measured while the page still faded in.
+  Two repos that never mix (#179): its fresh check found ten points, all fixed, with a test each that was seen to fail. The one that mattered: work that named
+  the other repo was refused, saved with the name in it, and so refused again for good. Now a save leaves out what names it.
+  Why `bench-container` failed once is found, and it was no shaky test (#181): the end of one benchmark run killed the other's Claude, which looks for an
+  instant into every folder it is told to stay out of, and the harness took that for the agent's own failure. Checks and other runs could be hit the same way.
+  Benchmark results from before may hold such failures.
+  Started: the product question that waits for the user (10.6), the outside reviewer's seat (10.10), and big tickets in the benchmark (10.11). Not started: 10.13.

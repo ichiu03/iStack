@@ -219,8 +219,9 @@ export function nextTry(store: TicketStore, ticket: RoutedTicket, next: Next): b
 }
 
 /**
- * Queues the same run once more when the last one was only cut short, and the yes still covers it. Answers
- * whether it did: for a run that is none of its ticket's tries.
+ * Queues the same run once more when the last one was only cut short, or has to be done with pstack
+ * (NotTrivial), and the yes still covers it. Answers whether it did: for a run that is none of its ticket's
+ * tries.
  */
 export function goesOn(
   store: TicketStore,
@@ -229,7 +230,8 @@ export function goesOn(
   now: Date,
 ): boolean {
   const run = lastOf(store, ticket) as Attempt;
-  if (!wasCutShort(store, run) || run.outcome === "superseded") return false;
+  const goes = run.outcome === "not_trivial" || wasCutShort(store, run);
+  if (!goes || run.outcome === "superseded") return false;
   if (noYes(store, ticket, input) ?? cutShortTooOften(store, ticket)) return false;
   queue(store, ticket, run, now);
   return true;
