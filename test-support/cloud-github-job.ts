@@ -144,7 +144,7 @@ function send(dir: string, out: string) {
   return spawn(process.execPath, [script], {
     stdio: "ignore",
     env: {
-      ...{ PATH: process.env.PATH, GITHUB_RUN_ATTEMPT: "1", RUNNER_WORKSPACE: join(dir, "repo") },
+      ...{ PATH: process.env.PATH, INPUT_ATTEMPT: "1", RUNNER_WORKSPACE: join(dir, "repo") },
       ...{ INPUT_FOLDER: out, INPUT_UPLOADER: "pretend", ACTIONS_RUNTIME_TOKEN: "for-uploads" },
       ...{ INPUT_EVERY: String(every), INPUT_SOON: String(soon), PRETEND_UPLOADS: uploads },
     },

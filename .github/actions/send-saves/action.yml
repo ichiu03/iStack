@@ -11,6 +11,9 @@ inputs:
   uploader:
     description: The actions/upload-artifact the job uses, as owner/name/commit
     required: true
+  attempt:
+    description: The attempt in the files' names, when that isn't the run's own
+    default: ${{ github.run_attempt }}
   every:
     description: The seconds from one upload to the next
     default: "240"

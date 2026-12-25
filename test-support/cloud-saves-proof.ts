@@ -5,7 +5,7 @@
 // upload token, of which this prints nothing. Its last line's time is when the agent ended, for the job to say how
 // soon it is over.
 //
-//   /opt/istack/bin/node test-support/cloud-saves-proof.ts <commit> <where the saves go> <file for that time>
+//   /opt/istack/bin/node test-support/cloud-saves-proof.ts <commit> <where the saves go> <file for that time> <attempt>
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -21,8 +21,8 @@ import { newKeys, open } from "../engine/src/conductor/cloud-seal.ts";
 import type { Gh } from "../engine/src/gh.ts";
 import { asAgent, check, endProof, HOME } from "./cloud-job-world.ts";
 
-const [base = "", out = "", overAt = ""] = process.argv.slice(2);
-const { GITHUB_REPOSITORY: repo = "", GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT } = process.env;
+const [base = "", out = "", overAt = "", GITHUB_RUN_ATTEMPT = ""] = process.argv.slice(2);
+const { GITHUB_REPOSITORY: repo = "", GITHUB_RUN_ID } = process.env;
 const [id, attempt] = [Number(GITHUB_RUN_ID), Number(GITHUB_RUN_ATTEMPT)];
 const agent = join(import.meta.dirname, "cloud-saves-agent.ts");
 
@@ -60,10 +60,8 @@ async function until(n: number) {
 
 const first = await until(1);
 check("the agent's first part is on GitHub while it works", child.exitCode === null && first);
-check(
-  "with its commit, and what it hasn't committed",
-  first?.tip !== base && first?.rest !== first?.tip,
-);
+check("with its commit", first && first.tip !== base);
+check("and what it hasn't committed", first && first.rest !== first.tip, first?.restProblem);
 
 /** The token itself, which this user can read, to look for its hash. */
 const sender = readdirSync("/proc").find((pid) => {

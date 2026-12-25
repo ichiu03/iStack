@@ -202,6 +202,7 @@ jobs:
         run: exec /opt/istack/bin/node test-support/cloud-login-proof.ts
 
   # That a run's work reaches GitHub while its agent works, and the agent can't get at the token for that.
+  # As attempt 9<n>, since a run's artifacts are one lot: the `agent` job beside it has its own by these names.
   sends-saves:
     if: >-
       github.event_name == 'pull_request' &&
@@ -228,10 +229,11 @@ jobs:
           uploader: actions/upload-artifact/cf430e030ddbb5b0abf93d22962f4752f3646cd9
           every: "10"
           soon: "2"
+          attempt: 9${{ github.run_attempt }}
       - name: The work is there while the agent works, and the token out of its reach
         run: >-
           exec /opt/istack/bin/node test-support/cloud-saves-proof.ts
-          "$(git ls-remote origin refs/heads/main | cut -f1)" "$RUNNER_TEMP/cloud-run" "$RUNNER_TEMP/over"
+          "$(git ls-remote origin refs/heads/main | cut -f1)" "$RUNNER_TEMP/cloud-run" "$RUNNER_TEMP/over" "9$GITHUB_RUN_ATTEMPT"
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Stop sending
@@ -239,7 +241,7 @@ jobs:
       - name: Hand back the sealed work
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          path: ${{ runner.temp }}/cloud-run/cloud-run-${{ github.run_attempt }}.sealed
+          path: ${{ runner.temp }}/cloud-run/cloud-run-9${{ github.run_attempt }}.sealed
           archive: false
           retention-days: 1
       - name: The job is over within a minute of its agent

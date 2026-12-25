@@ -22,7 +22,7 @@ const need = (name: string) => {
 const seconds = (name: string, otherwise: number) => Number(env[name] || otherwise) * 1000;
 
 const folder = need("INPUT_FOLDER");
-const attempt = Number(need("GITHUB_RUN_ATTEMPT"));
+const attempt = Number(need("INPUT_ATTEMPT"));
 /** Where GitHub's runner keeps the actions a job uses: `<owner>/<name>/<commit>` each. */
 const program = join(
   ...[
