@@ -94,22 +94,39 @@ export async function nextKnowsTwo(w: PieceWorld) {
   expect(w.state()).toBe("in_review");
 }
 
+/** Puts a git on the engine's PATH that runs this shell before each call. */
+function gitOf(w: PieceWorld, first: string) {
+  const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  const git = join(w.w.bin, "git");
+  writeFileSync(`${git}.new`, `#!/bin/sh\n${first}\nexec '${real}' "$@"\n`, { mode: 0o755 });
+  renameSync(`${git}.new`, git);
+}
+
+/** Has every git call of the engine whose words match `pattern` fail from the `from`th on, until the answered call. */
+export function failGit(w: PieceWorld, pattern: string, from = 1) {
+  const calls = w.file("failing-calls");
+  gitOf(
+    w,
+    `if printf '%s' "$*" | grep -qE -- '${pattern}'; then
+  echo >> '${calls}'
+  [ "$(wc -l < '${calls}')" -lt ${from} ] || exit 1
+fi`,
+  );
+  return () => gitOf(w, "");
+}
+
 /**
  * Holds the engine's next git call whose words match `pattern`, until the answered `letGo`; `held` waits for one. The
  * agent's own git calls go through the same program, so a pattern is to match none of those.
  */
 export function holdGit(w: PieceWorld, pattern: string) {
-  const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
-  const held = `#!/bin/sh
-if [ ! -e '${w.file("let-go")}' ] && printf '%s' "$*" | grep -qE -- '${pattern}'; then
+  gitOf(
+    w,
+    `if [ ! -e '${w.file("let-go")}' ] && printf '%s' "$*" | grep -qE -- '${pattern}'; then
   echo > '${w.file("at-held")}'
   until [ -e '${w.file("let-go")}' ]; do sleep 0.02; done
-fi
-exec '${real}' "$@"
-`;
-  const git = join(w.w.bin, "git");
-  writeFileSync(`${git}.new`, held, { mode: 0o755 });
-  renameSync(`${git}.new`, git);
+fi`,
+  );
   return { held: () => reaches(w, "held"), letGo: () => writeFileSync(w.file("let-go"), "") };
 }
 

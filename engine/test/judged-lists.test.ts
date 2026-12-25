@@ -65,6 +65,14 @@ it("a change to any of them is high risk and needs the label", async () => {
   expect(await Promise.all(found)).toEqual(all.map((path) => [path, "high", 1]));
 });
 
+it("so is one to the step that is given the token to send a cloud run's work with", async () => {
+  const path = ".github/actions/send-saves/action.yml";
+  expect(await read(path)).toContain("cloud-send.ts");
+  const { level } = await changeRisk("low", [{ filename: path, status: "modified", patch: "" }]);
+  expect(level).toBe("high");
+  expect(protectedChanges(`M\0${path}\0`)).toHaveLength(1);
+});
+
 it("each is told of as such to agents and in the architecture", async () => {
   const names = [...NAMED, ...ELSEWHERE, PSTACK, ...FAMILIES.map((name) => `${name}*.ts`)];
   const architecture = await read("docs/architecture.md");

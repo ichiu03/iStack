@@ -55,7 +55,8 @@ process calls the engine.
   `again-rows.ts` (its `yeses`, `last_looks`, `resumed_runs`, `own_commits` and `left_conversations` tables), `conversations.ts` (where a
   ticket's conversation is kept), `cloud-adapter.ts` (the Claude Code adapter's run on GitHub's machines),
   `cloud-kept.ts` (what an engine keeps of one on disk), `private-file.ts` (files for the user alone), `cloud-parcel.ts` (all a run is
-  asked, encrypted), `cloud-key.ts` (`pnpm cloud-key`), `cloud-strays.ts` (runs GitHub lists too late),
+  asked, encrypted), `cloud-send.ts` (the step that sends a run's work while it works), `cloud-names.ts` (under which names),
+  `cloud-saves.ts` (what the engine takes of that), `cloud-key.ts` (`pnpm cloud-key`), `cloud-strays.ts` (runs GitHub lists too late),
   `cloud-words.ts` (a conversation cut to its words), `needs-mac.ts` (how a ticket says it needs the Mac), `cloud-rows.ts` (the `cloud_runs` and `cloud_refusals` tables), `cloud-run.ts` (GitHub
   asked to start, find, stop and hand over a run), `cloud-job.ts` (the script GitHub runs), `cloud-result.ts`
   and `cloud-seal.ts` (what the two send each other, and its encryption), `brief-again.ts` (the brief of a run that goes on with one, and of a last
@@ -1824,6 +1825,31 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   public half is `cloud_key` in the settings. It changes nothing unless only `main` may use that environment.
 - The job gives the agent its own user, no login to GitHub, and Claude through a proxy that holds the login.
   The job itself ends the agent at its time limit, so a Mac asleep changes nothing.
+- Sent on the way (`cloud-send.ts`, `.github/actions/send-saves`): the job seals its file again every few seconds, and a
+  step that runs beside the agent's uploads it, every 4 minutes when anything is new and 30 s after a small pull request
+  is in it. It has two names in turn (`savedName`), since an upload takes the old file of its name away first: one is
+  always whole. An upload may take 45 s. One that failed is made again 15 s later, or a minute after another that failed, as
+  a job may make 500 at most, and by a name never used before: GitHub can keep the old one for a half-made file it doesn't list,
+  and refuse every later one of it (409; actions/upload-artifact, issue 839). With one failure 6 minutes at most are lost, with two in a row 8.
+  Those numbers are `SEND_SECONDS`, and a test holds them to this. A `cancel` step ends it, which GitHub runs however the agent's step ended but for a cancel
+  by force; the job's last upload follows, within a minute of the agent. Nothing but an `uses:` step gets the token to
+  upload with, so it is an action, in a process the agent's user can't read or signal, and what it sends is in the
+  folder that user can't open. The `sends-saves` job proves both on GitHub's machine for a pull request that changes any of it.
+- Taken on the way (`cloud-saves.ts`): the engine looks every 45 s while the run works. Each upload is read once, by the
+  checks of a finished run's file (its size, the seal with run, attempt and request, `readResult`), and the newest is
+  told by the job's own number inside the seal, never by name or time. One that is half there, old, another's or without a
+  number is passed over, with a line in the run's log; when a newer one replaces it as it is read, the list is read again.
+  One that GitHub can't hand over hides none of the others. Which was made last goes by its time there, as a later one may have a lower id.
+  Its small pull requests land as on the Mac ("While the run works"), and its work, with what wasn't committed, is saved every
+  5 minutes. Its commits go into the quarantine alone, never into the run's clone, so an engine that takes over
+  finds nothing half done there; `sent` in the run's file on disk says which was saved last.
+- At its end the last file counts. When there is none, or it is older than what was taken in (`fetchResult`), the
+  newest one sent stands in for it, as an unfinished run's. A file GitHub has but can't hand over is asked
+  for four times first, so a short trouble of GitHub's costs no work. One that is there but can't be used is refused, as ever. Of a run
+  whose end never comes, what was saved on the way stands. A job from before this sends nothing, and ends as it did.
+- What it can't do: say anything to a job that works. A no, an answer to a question and a pause at the daily
+  limit reach its next run. GitHub may take long to say that a machine is lost (one it had lost was `in_progress` for 24 more
+  minutes, past its job's own limit), and the next run starts only then; small pull requests land meanwhile.
 - On disk (`cloud-kept.ts`): `cloud/<owner>/<name>/<ticket>-<attempt>.json` beside the store holds the request
   and its private key, 0600 in folders of 0700. It is written before GitHub is asked, and deleted once the run's end
   is recorded. It is in `engineFiles`, so no worker reads it.
@@ -1951,11 +1977,12 @@ still commented out. No other job in that file takes a dispatch, so none hands a
 ## Small pull requests
 A ticket's work may reach GitHub in parts: a run hands in small pull requests, the engine lands each in the
 ticket's own branch once CI and a fresh agent passed it, and then opens the one big pull request they add up to.
-Design: `docs/plans/istack-plus-pstack-big-pr.md`; this is its step 3: on the Mac they land while the run works on, and
-those of a cloud run once it has ended.
+Design: `docs/plans/istack-plus-pstack-big-pr.md`; this is its steps 3 and 4: they land while the run works on, on the
+Mac and in the cloud.
 - **Handed in.** For each part the worker writes `<outbox>/pieces/<n>.json` (`commit`, `title`, `body`, 1 to 20
   `checks`), and never pushes, opens, stacks or lands anything itself (`piece-brief.ts`). A run may hand in 20. In the
-  cloud they come back in the sealed result (`pieces`). A trivial change, or one part, hands in none, and
+  cloud they come in the sealed file (`pieces`), also while it works: one is taken once the job read it the same at two
+  saves running (`steady`), and none after a no, which that run can't be told of. A trivial change, or one part, hands in none, and
   then all is as in "Runs".
 - **Taken** (`piece-take.ts`), as the run ends or while it works: each commit is on the run's branch and after the one below it, all it brings
   is checked as every push is (`checkIncoming`: secrets, `.github/`), and so are its words, which can open no HTML comment (`noComment`), as that would hide the ticket from who checks the piece. Mentions
