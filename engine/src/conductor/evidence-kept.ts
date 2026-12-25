@@ -4,9 +4,9 @@
 // here puts any of it on GitHub. It outlives the ticket, and goes when it is old, or when all of it
 // takes too much room, the oldest first.
 import { readdir, readFile, rename, rmdir, stat } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { RunShown, TicketKey } from "../api.ts";
-import { dropRest, dropTree, goneName } from "./drop-tree.ts";
+import { GONE, removeAll } from "./delete.ts";
 import { SHOWN_LIMITS, type Taken } from "./evidence.ts";
 import { readUntrusted } from "./isolation.ts";
 import { writePrivate } from "./private-file.ts";
@@ -93,9 +93,11 @@ export function evidenceIn(folder: string, most = KEPT): Evidence {
     }
     return dirs;
   };
+  /** Deletes a folder, with what was left of an earlier go. */
+  const gone = (dir: string) => removeAll(dir, { in: folder });
   /** The folder, and those above it that this leaves empty. */
-  const drop = async (dir: string, how: (dir: string) => Promise<unknown> = dropTree) => {
-    await how(dir);
+  const drop = async (dir: string) => {
+    await gone(dir);
     for (let up = dirname(dir); up !== folder; up = dirname(up)) await rmdir(up).catch(() => {});
   };
   /** A run's folder with when it was kept; 0 for one not whole. */
@@ -105,9 +107,8 @@ export function evidenceIn(folder: string, most = KEPT): Evidence {
   };
   /** Every run there is, whole, and when it was kept. Deletes what an engine that stopped left half of. */
   const whole = async (now: Date) => {
-    const gone = goneName("");
-    const [halves, dirs] = split(await all(), (dir) => dir.endsWith(gone));
-    for (const dir of halves) await drop(dir.slice(0, -gone.length), dropRest);
+    const [halves, dirs] = split(await all(), (dir) => GONE.test(basename(dir)));
+    for (const dir of halves) await drop(dir);
     const [unfinished, runs] = split(await Promise.all(dirs.map(dated)), ({ at }) => !at);
     for (const { dir } of unfinished) if (await isLeft(dir, now)) await drop(dir);
     return runs;
@@ -116,7 +117,7 @@ export function evidenceIn(folder: string, most = KEPT): Evidence {
     folder,
     async save(run, taken, notes, now) {
       const dir = newName(runDir(run));
-      await dropTree(dir);
+      await gone(dir);
       for (const { shown, bytes } of taken) {
         for (const [file, content] of bytes)
           await writePrivate(folder, join(dir, shown.name, file), content);
@@ -129,7 +130,7 @@ export function evidenceIn(folder: string, most = KEPT): Evidence {
         shown,
       };
       await writePrivate(folder, join(dir, INDEX), JSON.stringify(index));
-      await dropTree(runDir(run));
+      await gone(runDir(run));
       await rename(dir, runDir(run));
     },
     async renote(run, notes) {

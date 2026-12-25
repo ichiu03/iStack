@@ -72,10 +72,11 @@ describe("in the cloud", { timeout: 60_000 }, () => {
     expect(world.state()).toBe("in_review");
   });
 
-  it("commits that come with a plan are thrown away, and the user is told", async () => {
+  it("commits that come with a plan are never used, and the user is asked about the copy with them", async () => {
     await highRisk("plans-and-commits");
     await world.go();
     expect(await shown()).toMatchObject({ plan: { step: "waits", thrown_away: true } });
+    expect(await shown()).toMatchObject({ copies: [{ attempt: 1, holds: "1 commit" }] });
     expect(branches()).toBe("main");
     expect(world.read((store) => store.lastSaved(KEY.repo, KEY.number))).toBeUndefined();
   });

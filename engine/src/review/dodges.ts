@@ -90,6 +90,9 @@ async function textsOf(all: { version: string | null | undefined; path: string |
   return texts;
 }
 
+/** Whether a `<p>` in a file may be part of a page: in plain TypeScript it is a type. */
+const hasPage = (path: string | null | undefined) => /\.(?:[jt]sx|js)$/.test(path ?? "");
+
 /** A test file the change touches, as it was and as it is: null for one that can't be read. */
 interface Read {
   file: string;
@@ -99,15 +102,14 @@ interface Read {
 
 async function testFiles({ pr, signal }: ReviewInput, changed: ChangedFile[]): Promise<Read[]> {
   const files = changed.filter(({ now, was }) => isTestFile(now) || isTestFile(was));
-  const texts = await textsOf(
-    files.flatMap(({ now, was }) => [
-      { version: pr.before, path: was },
-      { version: pr.clone, path: now },
-    ]),
-  );
+  const sides = files.flatMap(({ now, was }) => [
+    { version: pr.before, path: was },
+    { version: pr.clone, path: now },
+  ]);
+  const texts = await textsOf(sides);
   const known = texts.flatMap((text, at) => (text === null ? [] : [{ text, at }]));
   const read = await readTests(
-    known.map(({ text }) => text),
+    known.map(({ text, at }) => (hasPage(sides[at]?.path) ? { page: text } : text)),
     { signal },
   );
   const tests = new Map(known.map(({ at }, n) => [at, read[n] ?? null]));

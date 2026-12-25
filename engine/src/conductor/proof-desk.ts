@@ -20,7 +20,7 @@ import { endLeft } from "../try/left.ts";
 import { locked } from "../try/lock.ts";
 import { preinstallEnv } from "./claude-adapter.ts";
 import { outbox, RUN_TEMP_DIRS, runEnv } from "./claude-worker.ts";
-import { dropTree, isFolder, moveAway } from "./drop-tree.ts";
+import { isFolder, moveAway, removeAll } from "./delete.ts";
 import { PROVE } from "./evidence.ts";
 import { readOutboxFile } from "./isolation.ts";
 import { writePrivate } from "./private-file.ts";
@@ -36,6 +36,9 @@ const markOf = (log: string) => join(deskDir(log), "in", "mark");
 const roomOf = (log: string) => join(deskDir(log), "in", "room");
 /** Where the room goes once its programs are ended, which none of them may change. */
 const endedOf = (log: string) => join(deskDir(log), "ended");
+
+/** Deletes a run's desk or something in it, with what was left of an earlier go. */
+const drop = (log: string, dir: string) => removeAll(dir, { in: dirname(log) });
 
 /** How often it looks for an ask, how long one may take and may wait for a port, and how many a run may have. */
 const TIMING = { lookMs: 300, mostMs: 5 * 60_000, portMs: 60_000 };
@@ -238,7 +241,7 @@ export class Desk {
     const { log, say } = this.#places;
     const { ask, root } = await this.#asked(id);
     const room = roomOf(log);
-    await dropTree(room);
+    await drop(log, room);
     for (const dir of ["", ...RUN_TEMP_DIRS, "evidence"])
       await mkdir(join(room, dir), { recursive: true, mode: 0o700 });
     const { command, vars } = await this.#command(ask, root);
@@ -261,7 +264,7 @@ export class Desk {
     const room = roomOf(log);
     const ends = ask.script === null ? ".txt" : SCRIPTS[ask.script as keyof typeof SCRIPTS];
     const steps = join(deskDir(log), "in", `steps${ends}`);
-    await dropTree(steps);
+    await drop(log, steps);
     await writeFile(steps, ask.steps, { mode: 0o600, flag: "wx" });
     const { web: its } = this.#places;
     const web = its ? await this.#web(root, its) : null;
@@ -341,13 +344,13 @@ export class Desk {
   async #take(name: string, id: string): Promise<void> {
     const { log } = this.#places;
     const ended = endedOf(log);
-    await dropTree(ended);
+    await drop(log, ended);
     await moveAway(roomOf(log), ended);
     const made = join(ended, "evidence", name);
     let real = true;
     for (const dir of [ended, dirname(made), made]) real &&= await isFolder(dir);
     if (real) await rename(made, join(answersDir(log), id));
-    await dropTree(ended);
+    await drop(log, ended);
   }
 
   /** Runs it to its end, its time limit, or the desk's; answers what it printed. */
@@ -396,5 +399,5 @@ export async function dropDesk(log: string): Promise<void> {
     if (left) throw new Error(left);
   }
   giveBack(log);
-  await dropTree(deskDir(log));
+  await drop(log, deskDir(log));
 }

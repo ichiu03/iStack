@@ -22,6 +22,7 @@ export const PIECE_TABLES = `CREATE TABLE IF NOT EXISTS pieces (
     opened_at TEXT,
     answered_at TEXT,
     over INTEGER NOT NULL DEFAULT 0,
+    added INTEGER NOT NULL DEFAULT 0,
     tries INTEGER NOT NULL DEFAULT 0,
     owner_pid INTEGER,
     owner_started TEXT,
@@ -32,6 +33,14 @@ export const PIECE_TABLES = `CREATE TABLE IF NOT EXISTS pieces (
     started_at TEXT,
     PRIMARY KEY (repo, number, attempt, n),
     FOREIGN KEY (repo, number, attempt) REFERENCES attempts (repo, number, attempt)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS earlier_piece_checks (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    attempt INTEGER NOT NULL,
+    n INTEGER NOT NULL,
+    usd REAL NOT NULL,
+    started_at TEXT NOT NULL
   ) STRICT;
   CREATE TABLE IF NOT EXISTS ticket_branches (
     repo TEXT NOT NULL,
@@ -87,12 +96,15 @@ export interface PieceRow extends RunKey {
   answered_at: string | null;
   /** Its PR is no longer open on GitHub, or was never asked for: nothing is left to close. */
   over: boolean;
+  /** Someone else pushed something to its PR that the ticket's branch doesn't have. */
+  added: boolean;
   /** How often a step of it (opening it, checking it, landing it) came to nothing. */
   tries: number;
   owner_pid: number | null;
   owner_started: string | null;
   pid: number | null;
   pid_started: string | null;
+  /** What its last check cost, and what of that is only what it may cost; one before it is kept apart. */
   usd: number;
   charge: number;
   started_at: string | null;
@@ -156,6 +168,8 @@ export interface PieceStore {
   /** All of a ticket's, oldest first. */
   ticketPieces(key: TicketKey): PieceRow[];
   changePiece(key: RunKey & { n: number }, change: Partial<PieceRow>): void;
+  /** Keeps what a piece's last check cost by its own time, before another begins: the day it counts in. */
+  keepCheckCost(key: RunKey & { n: number }): void;
   changeBranch(of: Pick<TicketBranch, "repo" | "branch">, change: Partial<TicketBranch>): void;
   /** Those with a PR open: of the repo, or of all of them. */
   openPieces(repo?: string): PieceRow[];
@@ -171,10 +185,15 @@ export interface PieceStore {
   handedInAs(run: RunKey, pr: number): void;
 }
 
-type Row = Omit<PieceRow, "checks" | "over"> & { checks: string; over: number };
+type Row = Omit<PieceRow, "checks" | "over" | "added"> & {
+  checks: string;
+  over: number;
+  added: number;
+};
 const asPiece = (row: unknown): PieceRow => {
-  const { checks, over, ...rest } = row as Row;
-  return { ...rest, checks: JSON.parse(checks) as string[], over: over === 1 };
+  const { checks, over, added, ...rest } = row as Row;
+  const flags = { over: over === 1, added: added === 1 };
+  return { ...rest, ...flags, checks: JSON.parse(checks) as string[] };
 };
 const asBranch = (row: unknown): TicketBranch => {
   type Flags = { on_github: number; retake: number; has_work: number };
@@ -267,6 +286,10 @@ export function pieceStore(db: DatabaseSync): PieceStore {
     `UPDATE ticket_branches SET attempt = NULL, tip = NULL, problem = :reason
       WHERE ${ticket} AND attempt = :attempt`,
   );
+  const keepCost = db.prepare(
+    `INSERT INTO earlier_piece_checks SELECT repo, number, attempt, n, usd, started_at FROM pieces
+      WHERE ${ticket} AND attempt = :attempt AND n = :n AND usd > 0 AND started_at IS NOT NULL`,
+  );
   const ticketBranch = (key: TicketKey) => {
     const row = current.get(only(key));
     return row && asBranch(row);
@@ -302,6 +325,7 @@ export function pieceStore(db: DatabaseSync): PieceStore {
         { ...run(key), n: key.n },
         to,
       ),
+    keepCheckCost: (key) => keepCost.run({ ...run(key), n: key.n }),
     changeBranch,
     openPieces: (repo = "") => open.all({ repo }).map(asPiece),
     leftOpen: (repo) => left.all({ repo }).map(asPiece),

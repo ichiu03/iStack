@@ -177,6 +177,10 @@ handle("conductor:resume", async () => engine.resumeReviews(await url()));
 handle("conductor:decide", async (decision: engine.Decision, key: TicketKey, extra?: object) =>
   engine.decide(await url(), decision, key, extra),
 );
+handle("leftovers:get", async () => engine.getLeftovers(await url()));
+handle("leftovers:clean", async (ids: { shown: string[]; yes: string[] }) =>
+  engine.cleanLeftovers(await url(), ids),
+);
 const aPr = (pr: number) => {
   if (!Number.isSafeInteger(pr) || pr <= 0) throw new Error("pr must be a PR number");
   return pr;

@@ -64,19 +64,20 @@ const ALWAYS = [
 ];
 
 /**
- * Protected: tests (`*.test.ts`, `e2e/`, `test/` folders, `test-*.sh`, `test-support/`) and what
+ * Protected: tests (`*.test.ts`, `*.spec.tsx` and the like, `e2e/`, `test/` folders, `test-*.sh`, `test-support/`) and what
  * judges them: test, lint and type config, `package.json`, the review rules, the fast-test hook,
  * the CI scripts in `ci/` (this guard, the new-tests check and the proof comment), and everything
  * in ALWAYS. Also what sets the limits on agents and judges their work: `AGENTS.md`, the registry
- * with its budgets, the prices they are counted in, the risk rules, the code that reads those, runs
- * a worker within them (here or in the cloud), scans for secrets, asks for and keeps the evidence of
+ * with its budgets, the prices they are counted in, the risk rules, the code that reads those or asks GitHub for
+ * another repo's, runs a worker within them (here or in the cloud), scans for secrets, asks for and keeps the evidence of
  * its work, decides on a review, a verdict, a merge, its undo or autopilot, and shows the user what a change does
  * to the checks, the reviewer, the sandbox a pull request is tried in on the user's Mac and what picks it, and what
  * proves a change in the real app: iStack's skill, and the tool every other repo gets.
  * `pnpm-lock.yaml` is left out, since ordinary updates touch it: a known gap (docs/architecture.md).
  */
 const PROTECTED = [
-  /\.test\.ts$/,
+  /\.(test|spec)\.[cm]?[jt]sx?$/,
+  /(^|\/)__snapshots__\//,
   /(^|\/)(e2e|test)\//,
   /(^|\/)test-[^/]*\.sh$/,
   /^test-support\//,
@@ -85,8 +86,7 @@ const PROTECTED = [
   /^ci\//,
   /^\.istack\/(agents|prices|risk)\.yaml$/,
   /^AGENTS\.md$/,
-  /^engine\/src\/registry\.ts$/,
-  /^engine\/src\/(kept-places|private-names|repos)\.ts$/,
+  /^engine\/src\/(gh|kept-places|lines|private-names|registry|repos)\.ts$/,
   /^engine\/src\/conductor\/(autopilot[^/]*|awake|branch-files|browser|clashes|claude-worker|cloud-[^/]*|check-lines|dispatch|dispute|evidence[^/]*|group|isolation|latest|left-out|main-checks|merge-rows|merges|named-tests|okayed-tests|piece[^/]*|planted[^/]*|pr-waits|proof-(?:brief|desk)|prove-tool|put-back|retest-rows|review-judge|review-rows|reviews|risk|secrets|settled|skill-edit|switched-off(?:-rows)?|trivial(?:-rows)?|turns|undo|undo-git|undo-words|verdict|wanted-proof)\.ts$/,
   /^engine\/src\/review\//,
   /^engine\/src\/pstack\//,
@@ -185,11 +185,11 @@ const hasLinks = (git: Git, commit: string) =>
   /(?:^|\0)120000 /.test(git(["ls-tree", "-r", "-z", commit]));
 
 /** The other entries that put code where lint, the types or the duplicate check pass over it. */
-export const unwatched = (prDiff: string, known: Entry[]): Entry[] =>
+export const unwatched = (prDiff: string, known: Entry[], isOwn = true): Entry[] =>
   others(prDiff, known).filter(
     ({ status, paths }) =>
       /^[ACR]/.test(status) &&
-      leavesChecks(paths.at(-1) ?? "", status.startsWith("R") ? paths[0] : undefined),
+      leavesChecks(paths.at(-1) ?? "", status.startsWith("R") ? paths[0] : undefined, isOwn),
   );
 
 /** A diff's entries less those of files in `known`. */
@@ -433,8 +433,19 @@ async function undoOfBroken(
   }
 }
 
+/** The repo being judged, and whether it is iStack's own, whose lint and types look in known folders. */
+interface Judged {
+  repo: string;
+  isOwn: boolean;
+}
+
 /** Judges one PR at its head, removing the label if its approval no longer holds. */
-async function judgePull(github: GitHub, repo: string, pull: Pull, git: Git): Promise<Verdict> {
+async function judgePull(
+  github: GitHub,
+  { repo, isOwn }: Judged,
+  pull: Pull,
+  git: Git,
+): Promise<Verdict> {
   const head = pull.head.sha;
   // The PR's commits, as data only; `refs/pull/<n>/head` is how GitHub serves any PR's head.
   git(["fetch", "--no-tags", "origin", `refs/pull/${pull.number}/head`]);
@@ -462,7 +473,7 @@ async function judgePull(github: GitHub, repo: string, pull: Pull, git: Git): Pr
     hasLinks(git, head),
   );
   const linked = links(raw, changed);
-  const away = unwatched(diff(range), changed);
+  const away = unwatched(diff(range), changed, isOwn);
   // Each link the PR brings, also in place of a test, which the first list tells only as changed.
   const changes = [...changed, ...silencers, ...links(raw, []), ...away];
   const undone = changes.length > 0 ? await undoOfBroken(github, repo, pull, git) : null;
@@ -490,11 +501,12 @@ async function judgePull(github: GitHub, repo: string, pull: Pull, git: Git): Pr
  */
 async function guardHead(
   github: GitHub,
-  repo: string,
+  judged: Judged,
   head: string,
   git: Git,
   runUrl?: string,
 ): Promise<string> {
+  const { repo } = judged;
   const pulls = (await openPulls(github, repo, head)).filter((pull) => pull.head.sha === head);
   const status = (state: string, description: string) =>
     github.send("POST", `/repos/${repo}/statuses/${head}`, {
@@ -507,7 +519,7 @@ async function guardHead(
   try {
     const verdicts = [];
     for (const pull of pulls)
-      verdicts.push({ pull, ...(await judgePull(github, repo, pull, git)) });
+      verdicts.push({ pull, ...(await judgePull(github, judged, pull, git)) });
     const failed = verdicts.find((verdict) => !verdict.pass);
     const shown = failed ?? verdicts[0];
     const prefix = verdicts.length > 1 && shown ? `PR #${shown.pull.number}: ` : "";
@@ -530,7 +542,7 @@ async function guardHead(
  * a `test-guard` status on each head; returns the log. Judging the current head rather than the
  * run's means a run that waited behind others still checks what the PR is now, so no head is left
  * without a verdict when the concurrency group drops a newer run. `runUrl` links each status to
- * this guard run's log.
+ * this guard run's log; `isOwn` is false where these scripts judge a repo that isn't iStack's.
  */
 export async function runGuard(
   github: GitHub,
@@ -538,6 +550,7 @@ export async function runGuard(
   runId: number,
   git: Git,
   runUrl?: string,
+  isOwn = true,
 ): Promise<string> {
   const { repo } = site;
   const run = await github.get<Run>(`/repos/${repo}/actions/runs/${runId}`);
@@ -546,6 +559,6 @@ export async function runGuard(
   const heads = [...new Set((await openPulls(github, repo, run.head_sha)).map((p) => p.head.sha))];
   if (heads.length === 0) return `Skipped: no open PR from ${repo} contains ${run.head_sha}.`;
   const logs = [];
-  for (const head of heads) logs.push(await guardHead(github, repo, head, git, runUrl));
+  for (const head of heads) logs.push(await guardHead(github, { repo, isOwn }, head, git, runUrl));
   return logs.join("\n\n");
 }

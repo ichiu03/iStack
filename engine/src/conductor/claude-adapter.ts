@@ -53,7 +53,7 @@ import {
   toolEnv,
 } from "./claude-worker.ts";
 import { withoutMentions } from "./commit-words.ts";
-import { isFolder } from "./drop-tree.ts";
+import { isFolder, orNull, remove } from "./delete.ts";
 import { ELECTRON, electronVars } from "./electron.ts";
 import { evidenceDir } from "./evidence.ts";
 import { type Holders, holders } from "./holders.ts";
@@ -78,6 +78,7 @@ import {
   packageJson,
   pushIncoming,
   readHanded,
+  runsDirOf,
   SAFE,
   saveCommits,
   saveWork,
@@ -480,11 +481,14 @@ interface StartNote {
   whole?: { left: string | null };
 }
 
-const readNote = (log: string): Promise<StartNote> =>
-  readFile(startFile(log), "utf8").then(
-    (text) => JSON.parse(text) as StartNote,
-    () => ({}),
-  );
+async function readNote(log: string): Promise<StartNote> {
+  const text = await readFile(startFile(log), "utf8").catch(orNull);
+  try {
+    return JSON.parse(text ?? "{}") as StartNote;
+  } catch {
+    return {}; // half written, as an engine that was killed leaves it
+  }
+}
 
 /** The commit a run's clone started at; undefined when it never got one. */
 export const startedAt = async (log: string) => (await readNote(log)).base;
@@ -1288,7 +1292,8 @@ export class ClaudeRun implements WorkerRun {
     if (this.onlyLooks) return null; // whatever its outbox holds
     // Its PR is already there, so only a push makes it this run's.
     if (fix_pr) return opened ? this.#pushFix(fix_pr, note) : null;
-    const found = await this.#findPr();
+    // One from its ticket's own branch is an earlier run's, maybe closed: pieces.ts finds or opens that.
+    const found = this.context.own ? null : await this.#findPr();
     if (found !== null || !opened) return found;
     return this.#openPr(note);
   }
@@ -1314,7 +1319,7 @@ export class ClaudeRun implements WorkerRun {
 
   /** What it hands in for its ticket's own branch (WorkerRun.pieces). */
   async pieces(well: boolean, note?: string): Promise<Handed | null> {
-    const { attempt, deps, own } = this.context;
+    const { attempt, own } = this.context;
     const clone = this.clone;
     if (this.onlyLooks || attempt.fix_pr || !clone) return null;
     const asked = await readPieces(attempt.log, clone.dir);
@@ -1573,10 +1578,10 @@ export class ClaudeRun implements WorkerRun {
     return pr;
   }
 
-  async discard(): Promise<string | null> {
+  async discard(keepCopy = false): Promise<string | null> {
     const { attempt, deps } = this.context;
-    const left = await discard(deps.isolation, attempt, toolEnv(deps.env));
-    const copy = rm(playbooksDir(attempt.log), { recursive: true, force: true });
+    const left = await discard(deps.isolation, attempt, toolEnv(deps.env), keepCopy);
+    const copy = remove(playbooksDir(attempt.log), { in: runsDirOf(deps.isolation) });
     const kept = await copy.then(() => dropDesk(attempt.log)).then(() => null, message);
     return left ?? kept;
   }

@@ -30,6 +30,9 @@ export async function windowGhBin(bin: string, files: GithubFiles, repo: string)
   await writeFile(join(bin, "gh"), `#!/bin/sh\nexec ${command} "$@"\n`, { mode: 0o755 });
 }
 
+/** Whether GitHub has a commit: of the runs' work, not of the PR the done check reads. */
+const IS_THERE = /\/commits\/[0-9a-f]{40}$/;
+
 /** What is read of the PR a finished ticket shows: its proof, what to see of it, and whose it is. */
 const PR_READS = [
   "closingIssuesReferences",
@@ -39,7 +42,7 @@ const PR_READS = [
 
 /** The done check's own reads and the merges': the rest of GitHub's API, and that PR. */
 const isProof = (args: string[]) =>
-  (args[0] === "api" && args[1] !== "user") ||
+  (args[0] === "api" && args[1] !== "user" && !IS_THERE.test(args[1] ?? "")) ||
   args[0] === "run" ||
   args.some((arg) => arg.includes("mergeStateStatus") || PR_READS.some((one) => arg.endsWith(one)));
 

@@ -55,7 +55,7 @@ function saysOf(plan: PlanView): string[] {
     );
   }
   if (words && thrown_away) {
-    lines.push("Its agent changed files while it planned, too. iStack threw those changes away.");
+    lines.push("Its agent changed files while it planned, too. iStack doesn't use those changes.");
   }
   if (words?.whole) {
     lines.push("Some of it isn't shown here, such as code. Open the whole plan to read it.");

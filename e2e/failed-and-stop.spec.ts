@@ -4,7 +4,7 @@
 import type { Look } from "../engine/src/api.ts";
 import { isAlive } from "../test-support/alive.ts";
 import type { Behaviour } from "../test-support/fake-claude.ts";
-import { FITS, legible, misfits } from "./checks.ts";
+import { readable } from "./readable.ts";
 import { expect, IDS, LOOKS, REPO, type Setup, type Shown, TICKETS, test } from "./window.ts";
 
 /** Opens the window with #21 on show, whose runs go as `runs` say. */
@@ -25,12 +25,6 @@ async function approve(s: Shown) {
 
 /** The box that says why the ticket waits. */
 const box = (s: Shown) => s.by(IDS.because).locator("..");
-
-async function readable(s: Shown, where: string) {
-  expect(await misfits(s.page), where).toEqual(FITS);
-  await legible(s.page, where);
-  await s.shoot(where);
-}
 
 const attempts = (s: Shown) => s.store((store) => store.attempts(REPO, 21));
 

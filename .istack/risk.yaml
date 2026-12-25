@@ -15,6 +15,8 @@ levels:
       - ".istack/prices.yaml"    # what the money limits count in
       - "engine/src/registry.ts" # reads the money limits
       - "engine/src/settings.ts" # the limit and merge switches
+      - "engine/src/lines.ts"    # reads the settings and the registry's lines
+      - "engine/src/gh.ts"       # asks GitHub for another repo's risk rules, and for what is merged
       - "engine/src/conductor/run.ts"        # stops a run at its money limit
       - "engine/src/conductor/cloud-*.ts"    # runs beside the Claude sign-in
       - "engine/src/conductor/dispatch.ts"   # enforces the money limits

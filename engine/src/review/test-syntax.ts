@@ -6,6 +6,7 @@ import {
   type Held,
   HOOKS,
   type Link,
+  type Source,
   type Span,
   TESTS,
   TestCalls,
@@ -87,7 +88,7 @@ class TestFile extends TestCalls {
   readonly #around: Defined[] = [];
   readonly tests: Tests = { off: [], on: [] };
 
-  constructor(source: string) {
+  constructor(source: Source) {
     super(source, [...TESTS, ...HOOKS], [...OFF_BY_NAME.keys()]);
     for (const at of this.tokens.keys()) if (this.isTest(at)) this.#look(this.chainAt(at));
   }
@@ -433,4 +434,4 @@ class TestFile extends TestCalls {
 }
 
 /** The tests of a file. Throws where it can't read one. */
-export const testsOf = (source: string): Tests => new TestFile(source).tests;
+export const testsOf = (source: Source): Tests => new TestFile(source).tests;

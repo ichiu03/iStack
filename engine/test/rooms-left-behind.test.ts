@@ -8,17 +8,17 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { checkWorld, script } from "../../test-support/check-world.ts";
 import { claudeTemp } from "../src/conductor/claude-worker.ts";
-import type * as trees from "../src/conductor/drop-tree.ts";
+import type * as deletes from "../src/conductor/delete.ts";
 import { dropLeft } from "../src/review/check-place.ts";
 
 const stuck = vi.hoisted(() => ({ temp: false }));
-vi.mock("../src/conductor/drop-tree.ts", async (real) => {
-  const all = await real<typeof trees>();
-  const dropTree = (dir: string) =>
-    stuck.temp && dir.startsWith("/tmp/ist-")
+vi.mock("../src/conductor/delete.ts", async (real) => {
+  const all = await real<typeof deletes>();
+  const removeAll = (dir: string, place: deletes.Place) =>
+    stuck.temp && /\/ist-[0-9a-f]{8}$/.test(dir)
       ? Promise.reject(new Error("Operation not permitted"))
-      : all.dropTree(dir);
-  return { ...all, dropTree };
+      : all.removeAll(dir, place);
+  return { ...all, removeAll };
 });
 
 const said = vi.spyOn(console, "error").mockImplementation(() => {});

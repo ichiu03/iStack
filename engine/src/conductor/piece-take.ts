@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { Attempt, TicketKey } from "../api.ts";
 import { outbox } from "./claude-worker.ts";
 import { withoutMentions } from "./commit-words.ts";
-import { isFolder } from "./drop-tree.ts";
+import { isFolder } from "./delete.ts";
 import {
   type Clone,
   checkIncoming,

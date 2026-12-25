@@ -7,7 +7,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Gh } from "../engine/src/gh.ts";
 import type { Behaviour } from "./fake-claude.ts";
-import { FAKE_REPO, type FakeIssue, type FakeWorld, fakeGh, world } from "./github-fake.ts";
+import {
+  commandFor,
+  FAKE_REPO,
+  type FakeIssue,
+  type FakeWorld,
+  fakeGh,
+  world,
+} from "./github-fake.ts";
 
 /** The repo's own registry, which the conductor tests route by. */
 export const REGISTRY = join(import.meta.dirname, "..", ".istack", "agents.yaml");
@@ -60,8 +67,7 @@ export async function runWorld(): Promise<RunWorld> {
   const checkout = join(dir, "checkout");
   const origin = join(dir, "origin.git");
   const bin = join(dir, "bin");
-  await mkdir(checkout);
-  await mkdir(bin);
+  for (const one of [checkout, bin, join(dir, "temp"), join(dir, "claude-temp")]) await mkdir(one);
   await writeFile(join(checkout, "AGENTS.md"), "# AGENTS.md\nRun the tests before you push.\n");
   // `engine` and `start` are scripts a worker never gets (workerScripts).
   const scripts = { test: "vitest run", lint: "biome check", engine: "node main", start: "app" };
@@ -120,11 +126,15 @@ export async function runWorld(): Promise<RunWorld> {
 export const engineEnv = (w: RunWorld, port: number): Record<string, string> =>
   ({
     ...w.env,
+    ISTACK_OWN_REPO: "", // a real engine's own repo is the one its registry names
     ISTACK_ENGINE_PORT: String(port),
     ISTACK_SETTINGS: join(w.dir, "settings"),
     ISTACK_LEDGER: join(w.dir, "ledger.jsonl"),
     ISTACK_DB: join(w.dir, "conductor.db"),
     ISTACK_REMOTE_URL: w.origin,
+    // It cleans up after dead runs there: never in this machine's own.
+    TMPDIR: join(w.dir, "temp"),
+    ISTACK_CLAUDE_TEMP: join(w.dir, "claude-temp"),
   }) as Record<string, string>;
 
 /** The login the fake gh is signed in as (`gh api user`): not the repo's owner. */
@@ -182,15 +192,17 @@ export function fakeRunGh(
       return JSON.stringify(pr ? [listed(pr)] : []);
     },
   };
+  /** Who is signed in; and of commits, that GitHub has none but those it was sent as a branch. */
+  const api: Gh = async (args) => {
+    calls.push(args);
+    if (args[1] === "user") return `${FAKE_LOGIN}\n`;
+    if (args[1]?.startsWith(`repos/${repo}/commits/`))
+      throw new Error("gh: No commit found (HTTP 422)");
+    throw new Error(`no answer to gh ${args.join(" ")}`);
+  };
   return async (args) => {
-    if (args.slice(0, 2).join(" ") === "api user") {
-      calls.push(args);
-      return `${FAKE_LOGIN}\n`;
-    }
-    if (args.slice(-2).join(" ") !== `-R ${repo}`) {
-      throw new Error(`gh call without -R ${repo} last: gh ${args.join(" ")}`);
-    }
-    const command = args.slice(0, 2).join(" ");
+    if (args[0] === "api") return api(args);
+    const command = commandFor(repo, args);
     const run = runs[command];
     if (run) {
       calls.push(args);

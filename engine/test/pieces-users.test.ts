@@ -1,6 +1,7 @@
 // What the user does to a ticket while its small pull requests go in, or GitHub to its big one, and what the
 // ticket goes on from then: no way back leaves it stuck, and nothing goes in that they hold.
 import { afterEach, describe, expect, it } from "vitest";
+import { KEY } from "../../test-support/cant-do-world.ts";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import {
   ALL_IN,
@@ -12,6 +13,11 @@ import {
   ranWorld,
   WHOLE,
 } from "../../test-support/piece-world.ts";
+import type { Attempt, RoutedTicket } from "../src/api.ts";
+import { piecesWords } from "../src/conductor/piece-words.ts";
+import { routingInput } from "../src/conductor/route.ts";
+import { applyVerdict } from "../src/conductor/verdict.ts";
+import type { ReviewResult } from "../src/review/result.ts";
 
 afterEach(closeWorlds);
 const LONG = { timeout: 60_000 };
@@ -54,6 +60,37 @@ describe("a ticket the user holds just before iStack writes to GitHub", LONG, ()
     expect(w.pieces()).toEqual(["1 landing"]);
     expect(w.subjects(OWN)).toEqual([]);
   });
+
+  it("has nothing more pushed to its branch, also when they do so as that is about to be", async () => {
+    const w = await ranWorld([`${part(1)}${WHOLE}`]);
+    await w.look(2);
+    expect(w.pieces()).toEqual(["1 landed"]);
+    const { isolation } = w.engine.runner.deps;
+    const { apart } = isolation;
+    // The last thing it does before the push.
+    isolation.apart = (repo) => {
+      w.hold();
+      return apart?.(repo) ?? Promise.resolve(null);
+    };
+    await w.look();
+    expect(w.state()).toBe("awaiting_approval");
+    expect(w.subjects(OWN)).toEqual(["Part 1"]);
+  });
+
+  it.each(["ship", "fix"] as const)(
+    "goes by no answer that comes after they sent it back (%s)",
+    async (verdict) => {
+      const w = await ranWorld([`${part(1)}${WHOLE}`]);
+      w.answers["Title 1"] = async () => {
+        w.hold();
+        await w.sendOn();
+        return verdict;
+      };
+      await w.look(2);
+      expect(w.pieces()).toEqual(["1 stopped"]);
+      expect(w.subjects(OWN)).toEqual([]);
+    },
+  );
 
   it("has no big one opened, until they say yes again", async () => {
     const w = await ranWorld([`${part(1)}${WHOLE}`]);
@@ -230,6 +267,16 @@ describe("a pull request that iStack opened but didn't go on with", LONG, () => 
     expect(w.subjects(OWN)).toEqual(["Part 1", "The rest"]);
   });
 
+  it("isn't the next run's own once they closed it, so what that one leaves unfinished is kept", async () => {
+    const cutShort = `${part(2).split("printf")[0]}exit 1\n`;
+    const w = await heldAfterBig(cutShort);
+    w.github.change(202, { state: "CLOSED" });
+    await w.sendOn();
+    await w.go();
+    expect(w.attempts()[1]).toMatchObject({ outcome: "failed", pr: null });
+    expect(w.read((store) => store.savedBy({ ...KEY, attempt: 2 }))?.saved).toBeTruthy();
+  });
+
   it("has the words of the run that goes on with it", async () => {
     const w = await heldAfterBig(ALL_IN.replace("The whole", "Said better"));
     await w.sendOn();
@@ -272,6 +319,107 @@ describe("a pull request that iStack opened but didn't go on with", LONG, () => 
     const [small, big] = w.github.prs;
     expect(small?.state).toBe("CLOSED");
     expect(big?.sha).not.toBe(small?.sha);
+  });
+});
+
+describe("what someone else pushed to a small pull request", LONG, () => {
+  it("is told to them and to the next run, by its number, while the ticket's branch lacks it", async () => {
+    const w = await ranWorld([`${part(1)}${WHOLE}`, WHOLE]);
+    await w.look();
+    const theirs = w.github.push(pieceOf(1, 1));
+    await w.look(2);
+    expect(w.route()).toContain("pushed to small pull request #201. What they pushed isn't in");
+    await w.sendOn();
+    await w.go();
+    const said = "someone else pushed something to its pull request #201 that isn't in your branch";
+    expect(w.brief(2).toLowerCase()).toContain(said);
+  });
+
+  it("isn't told to the next run once they merged it into the ticket's branch", async () => {
+    const w = await ranWorld([`${part(1)}${part(2)}`, ALL_IN]);
+    await w.look();
+    const theirs = w.github.push(pieceOf(1, 1));
+    w.github.change(201, { base: "main" }); // so GitHub doesn't show it as merged there
+    await w.look(2);
+    w.github.git("update-ref", `refs/heads/${OWN}`, theirs);
+    await w.sendOn();
+    await w.go();
+    expect(w.rows()).toMatchObject([{ state: "landed", added: false }, { state: "stopped" }]);
+    expect(w.brief(2)).not.toContain("Someone else pushed something");
+  });
+
+  it("is told on the ticket too, when it came as iStack closed that one", async () => {
+    const w = await ranWorld([`${part(1)}${WHOLE}`]);
+    w.github.ci("Part 1", "cancelled");
+    await w.look(2);
+    expect(w.pieces()).toEqual(["1 folded"]);
+    w.github.push(pieceOf(1, 1));
+    await w.look();
+    expect(w.rows()).toMatchObject([{ added: true, over: true }]);
+    const words = w.read((store) => piecesWords(store, w.attempts()[0] as Attempt));
+    expect(words).toContain("What someone else pushed to #201 isn't in the ticket's branch.");
+  });
+});
+
+describe("a ticket's branch that someone moved between two runs", LONG, () => {
+  it("starts no run, and says that sending it back and on again goes on from there", async () => {
+    const w = await ranWorld([part(1), ALL_IN]);
+    await w.settle();
+    expect(w.state()).toBe("approved");
+    w.github.push(OWN);
+    await w.go();
+    expect(w.exists("turns/brief-2.md")).toBe(false);
+    expect(w.attempts()[1]?.reason).toContain("where iStack left it");
+    const said = JSON.stringify(await w.shown());
+    expect(said).toContain(
+      "Send the ticket back and then on again, to go on from the branch as it is now",
+    );
+    await w.sendOn();
+    await w.go();
+    await opensOne(w);
+    expect(w.subjects(OWN).slice(0, 2)).toEqual(["Part 1", "Someone else's"]);
+  });
+});
+
+describe("a run that puts the big one right", LONG, () => {
+  it("hands in no small ones, whatever it leaves", async () => {
+    const w = await ranWorld([`${part(1)}${WHOLE}`, `${part(2)}${ALL_IN}`]);
+    await w.settle();
+    expect(w.state()).toBe("in_review");
+    const { runner } = w.engine;
+    const input = await routingInput(w.file("agents.yaml"), w.file("settings"), runner.agents);
+    w.read((store) => {
+      const ticket = store.routedTicket(KEY.repo, KEY.number) as RoutedTicket;
+      const head = w.github.at(OWN);
+      const review = { ...KEY, attempt: 1, pr: 202, head, base: "main", adapter: "fresh-agent" };
+      const claim = {
+        ...review,
+        owner_pid: 1,
+        owner_started: "then",
+        started_at: w.clock.now.toISOString(),
+      };
+      const result = {
+        verdict: "fix",
+        findings: [],
+        criteria: [],
+        summary: "",
+        adapter: "fresh-agent",
+      };
+      const ended = {
+        result: result as unknown as ReviewResult,
+        comment: "",
+        usd: 1,
+        ended_at: claim.started_at,
+      };
+      store.startReview(claim, 0);
+      store.endReview(claim, ended);
+      const terms = { input, most: 3, tries: 2, held: null, now: w.clock.now };
+      applyVerdict(store, ticket, { ...ended, ...review }, terms);
+    });
+    await w.go();
+    expect(w.attempts()[1]).toMatchObject({ fix_pr: 202, outcome: "pr", pr: 202 });
+    expect(w.pieces(2)).toEqual([]);
+    expect(w.github.prs).toHaveLength(2);
   });
 });
 

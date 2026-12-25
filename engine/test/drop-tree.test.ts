@@ -1,19 +1,26 @@
-// dropTree (engine/src/conductor/drop-tree.ts) deletes a folder that a program still running may
+// A delete (removeAll, engine/src/conductor/delete.ts) of a folder that a program still running may
 // change: one that swaps a folder in it for a link must not have the engine delete what is behind it.
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { promisify } from "node:util";
 import { afterEach, expect, it } from "vitest";
+import { deepFolders, endDeep } from "../../test-support/deep.ts";
 import { claudeTemp } from "../src/conductor/claude-worker.ts";
-import { dropTree } from "../src/conductor/drop-tree.ts";
+import { removeAll } from "../src/conductor/delete.ts";
 import { discard } from "../src/conductor/isolation.ts";
 
 const FILES = 1500;
+/** Deletes a folder, and what was left of an earlier delete of it. */
+const dropTree = (dir: string) => removeAll(dir, { in: dirname(dir) });
 let swapper: ChildProcess | undefined;
-afterEach(() => void swapper?.kill("SIGKILL"));
+afterEach(() => {
+  swapper?.kill("SIGKILL");
+  endDeep();
+});
 
 /** In each of `folders`, once the first file goes, puts a link to `mine` in the folder's place. */
 const SWAPS = `const { existsSync, renameSync, symlinkSync } = require("node:fs");
@@ -78,7 +85,7 @@ it("a program that goes on filling it can't keep it from going", async () => {
   });
   await once(swapper.stdout as NodeJS.ReadableStream, "data");
   const said = await dropTree(dir).catch(({ message }: Error) => message);
-  expect([said, existsSync(dir), existsSync(`${dir}.gone`)]).toEqual([undefined, false, false]);
+  expect([said, await readdir(dirname(dir))]).toEqual([undefined, []]);
 });
 
 it("nor one still in a worker's clone", async () => {
@@ -108,15 +115,19 @@ it("goes whatever its modes are, and takes along what an engine left half delete
   expect(await readdir(root)).toEqual([]);
 });
 
-it("a tree too deep for a path to name goes too", async () => {
+/** The program that deletes for it, with so little room that calling itself for each folder would end it. */
+const child = join(import.meta.dirname, "../src/conductor/delete-child.ts");
+const littleRoom = (root: string) =>
+  promisify(execFile)(process.execPath, ["--stack-size=100", child, root, "room"]);
+
+// No deeper: a Mac makes each folder slower than the one it is in.
+it.each([
+  ["for a path to name", 60, 200, (root: string) => dropTree(join(root, "room"))],
+  ["for a program that calls itself for each folder", 1500, 1, littleRoom],
+])("a tree too deep %s goes too", { timeout: 60_000 }, async (_, folders, long, drop) => {
   const root = await folder();
-  const deep = `const { mkdirSync } = require("node:fs");
-const name = "d".repeat(200);
-process.chdir(process.argv[1]);
-for (let at = 0; at < 60; at++) { mkdirSync(name); process.chdir(name); }`;
   await mkdir(join(root, "room"));
-  const made = spawn(process.execPath, ["-e", deep, join(root, "room")], { stdio: "inherit" });
-  expect(await once(made, "exit")).toEqual([0, null]);
-  await dropTree(join(root, "room"));
+  await deepFolders(join(root, "room"), folders, long);
+  await drop(root);
   expect(await readdir(root)).toEqual([]);
 });

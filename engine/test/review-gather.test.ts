@@ -66,6 +66,7 @@ async function gather(
     ...{ gh: fakePrGh(world, calls), repo: REPO, pr: 7, dir: join(root, "copy"), url: origin.url },
     ...{ env: options.env ?? process.env, transcript: null, signal: new AbortController().signal },
     budgetFor: (size) => (size === "S" ? { minutes: 20, usd: 5 } : { minutes: 40, usd: 10 }),
+    kinds: [],
   };
   return { input: await gatherInput(request), origin, calls, request };
 }

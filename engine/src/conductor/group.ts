@@ -12,7 +12,7 @@ import { bothSides } from "./dispute.ts";
 import { realRisk, risky } from "./pr-waits.ts";
 import type { Review } from "./review-rows.ts";
 import { reviewWords } from "./review-words.ts";
-import { type ChangedFile, type ChangeRisk, changeRisk, pathsOf } from "./risk.ts";
+import { type ChangedFile, type ChangeRisk, changeRisk, pathsOf, rulesOf } from "./risk.ts";
 import type { TicketStore } from "./store.ts";
 
 /** The most that may have changed since the whole group looked, for one of them to look again. */
@@ -108,7 +108,8 @@ async function isSmall(gh: Gh, repo: string, whole: Review, to: string): Promise
   const lines = files.reduce((sum, { changes = Number.POSITIVE_INFINITY }) => sum + changes, 0);
   const characters = files.reduce((sum, { patch = "" }) => sum + patch.length, 0);
   if (status !== "ahead" || lines > SMALL.lines || characters > SMALL.characters) return false;
-  return (await changeRisk(null, files)).level !== "high"; // what GitHub leaves out counts as high too
+  const { level } = await changeRisk(null, files, await rulesOf(gh, repo));
+  return level !== "high"; // what GitHub leaves out counts as high too
 }
 
 /** Why the ticket gets the group, or null, what its PR changes and its risk by that. Throws when GitHub can't say. */

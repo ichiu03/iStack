@@ -4,7 +4,7 @@
 import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { EvidencePage } from "../api.ts";
-import { dropTree } from "../conductor/drop-tree.ts";
+import { removeAll } from "../conductor/delete.ts";
 import type { LinePicture } from "../review/check-pictures.ts";
 
 export interface KeptFor {
@@ -61,7 +61,7 @@ async function tidy(proofs: string, just: string, most: number): Promise<void> {
   for (const { path, bytes } of (await held(proofs)).sort((a, b) => b.at - a.at)) {
     left -= bytes;
     if (left >= 0 || path === just) continue;
-    await (path.endsWith(".json") ? withoutPictures(path) : dropTree(path));
+    await (path.endsWith(".json") ? withoutPictures(path) : removeAll(path, { in: proofs }));
   }
 }
 
@@ -73,7 +73,7 @@ export async function keepPictures(
 ): Promise<void> {
   const folder = folderOf(kept);
   try {
-    await dropTree(folder);
+    await removeAll(folder, { in: proofsFolder(kept) });
     if (!pictures.length) return;
     await mkdir(folder, { recursive: true, mode: 0o700 });
     for (const [at, { criterion, png }] of pictures.entries())

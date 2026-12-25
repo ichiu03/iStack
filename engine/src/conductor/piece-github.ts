@@ -34,6 +34,10 @@ export interface GithubDeps extends GitDeps {
   still(): void;
 }
 
+/** What becomes of what someone else pushed to a small pull request, for the user. */
+export const LEFT_OUT =
+  "What they pushed isn't in the ticket's branch, so the big pull request won't have it unless they merge it into that branch";
+
 /** The ticket may not go on just now: it was held or stopped, or the engine is closing. Nothing is wrong. */
 export class Held extends Error {}
 
@@ -86,19 +90,22 @@ async function openPr(
   return { number: made, open: true, there: false };
 }
 
+/** Text of a small pull request's, with no word that would close an issue once it lands. */
+const closesNone = (text: string, repo: string) => closingOnly(text, repo, 0).text;
+
 /**
  * A small pull request's text. What the engine says is first and the agent's own words last, so that nothing
  * in those can hide or stand in for it. It closes no issue: the big one does.
  */
 export function smallBody({ number, body, checks }: PieceRow, repo: string): string {
-  const own = closingOnly(body, repo, 0).text.replace(/^#{1,2}(?=\s)/gm, "###");
+  const own = closesNone(body, repo).replace(/^#{1,2}(?=\s)/gm, "###");
   return `Part of #${number}. It goes into that ticket's own branch, which becomes one pull request.
 
 ## Done criteria and proof
 ${[...checks, ...EVERY].map((_, i) => `- C${i + 1} \`check\``).join("\n")}
 
 ## What it says works
-${checks.map((one, i) => `${i + 1}. ${one}`).join("\n")}
+${checks.map((one, i) => `${i + 1}. ${closesNone(one, repo)}`).join("\n")}
 
 ## In its author's words
 ${own || "Nothing more."}
@@ -150,14 +157,15 @@ export async function openPiece(
   await serial(mirrorOf(deps.isolation, piece.repo), async () => {
     const { mirror, now } = await branchNow(deps, { ...own, branch });
     if (now === tip) return;
-    if (now) throw new Theirs(`pushed to ${branch}, the branch of small part ${piece.n}`);
+    if (now)
+      throw new Theirs(`pushed to ${branch}, the branch of small part ${piece.n}. ${LEFT_OUT}`);
     await refuseNamed(deps.isolation, own, tip, deps.env);
     deps.still();
     await pushFrom(mirror, tip, { branch, from: null }, deps.env);
   });
   const file = run.log.replace(/\.log$/, `.piece-${piece.n}.md`);
   await writeFile(file, smallBody(piece, piece.repo), { mode: 0o600 });
-  const { title } = piece;
+  const title = closesNone(piece.title, piece.repo);
   const { number, open } = await openPr(on, login, { head: branch, base: own.branch, title, file });
   if (!open) throw new Theirs(`closed small pull request #${number}`);
   return number;
@@ -226,6 +234,8 @@ export interface Taken extends Pick<TicketBranch, "has_work" | "closed"> {
   now: string | null;
   /** The pieces that are in it. */
   has: ReadonlySet<PieceRow>;
+  /** Those whose pull request someone pushed something to that isn't in it. */
+  added: ReadonlySet<PieceRow>;
 }
 
 /** What the user made of the ticket's branch, and of the big pull request from it, when they sent it on. */
@@ -240,21 +250,21 @@ export async function takeBranch(
   const has = new Set<PieceRow>();
   const found = await serial(mirrorOf(deps.isolation, own.repo), async () => {
     const { g, now, defaultBranch } = await branchNow(deps, own);
-    if (!now) return { now, has_work: false };
+    if (!now) return { g, now, has_work: false };
     for (const piece of pieces) if (piece.tip && (await isIn(g, piece.tip, now))) has.add(piece);
     const more = await g("rev-list", "--max-count=1", now, `^refs/heads/${defaultBranch}`);
-    return { now, has_work: more.trim() !== "" };
+    return { g, now, has_work: more.trim() !== "" };
   });
-  const rest = pieces.filter((one) => found.now && one.state !== "landed" && !has.has(one));
-  for (const piece of rest) if (await isMerged(deps.gh, own, piece)) has.add(piece);
-  return { ...found, has, closed };
-}
-
-/** Whether GitHub says that a piece went in: squashed or rebased, it did so by other commits. */
-async function isMerged(gh: Gh, own: TicketBranch, { pr }: PieceRow): Promise<boolean> {
-  if (!pr) return false;
-  const { state, baseRefName } = await viewPr(gh, own.repo, pr);
-  return state === "MERGED" && baseRefName === own.branch;
+  const { g, now, has_work } = found;
+  const added = new Set<PieceRow>();
+  for (const piece of pieces.filter((one) => one.pr && one.state !== "landed")) {
+    const { state, baseRefName, headRefOid } = await viewPr(deps.gh, own.repo, piece.pr as number);
+    // GitHub says that it went in: squashed or rebased, it did so by other commits.
+    if (now && state === "MERGED" && baseRefName === own.branch) has.add(piece);
+    else if (headRefOid !== piece.tip && !(now && (await isIn(g, headRefOid, now))))
+      added.add(piece);
+  }
+  return { now, has_work, has, added, closed };
 }
 
 /** Moves the ticket's branch on to all of its work, or finds it there. */

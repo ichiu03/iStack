@@ -7,13 +7,14 @@ import { spawn } from "node:child_process";
 import { constants } from "node:fs";
 import { chmod, lstat, mkdir, mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import type { Attempt, TicketKey } from "../api.ts";
 import type { Apart, NameCheck } from "../private-names.ts";
-import { claudeTemp, outbox, RUN_TEMP_DIRS, runTemp } from "./claude-worker.ts";
+import { claudeTemp, claudeTemps, outbox, RUN_TEMP_DIRS, runTemp } from "./claude-worker.ts";
 import { checkPaths } from "./commit-paths.ts";
-import { dropTree, isFolder, moveAway } from "./drop-tree.ts";
+import { isFolder, moveAway, orNull, type Place, remove, removeAll, removeTemp } from "./delete.ts";
 import { type LeftOut, onlyCase, Refused, sayable, sortOut, whyRefused } from "./left-out.ts";
+import { findPackages, Tracked, takesAnyCase } from "./packages.ts";
 import { findNewSecret, isSecretFile } from "./secrets.ts";
 import type { Saved, SavePoint } from "./worker.ts";
 
@@ -23,6 +24,8 @@ export interface IsolationPlaces {
   mirrorsDir: string;
   /** `<workDir>/<owner>/<name>/issue-<n>-<a>`: one clone per run (the attempt's `worktree`). */
   workDir: string;
+  /** The runs' logs and what is beside each; `runs/` beside `workDir` when left out. */
+  runsDir?: string;
   /** The repo's URL on GitHub; tests point it at a local repository. */
   remote?: (repo: string) => string;
   /** What of a push to a repo names another that may be private (private-names.ts). */
@@ -76,8 +79,9 @@ export async function git(
   env: NodeJS.ProcessEnv,
   timeoutMs = 120_000,
   signal?: AbortSignal,
+  heard?: (said: string) => void,
 ) {
-  return (await gitBytes(args, env, timeoutMs, undefined, signal)).toString("utf8");
+  return (await gitBytes(args, env, timeoutMs, undefined, signal, heard)).toString("utf8");
 }
 
 /** How a git command failed, by its `last` lines: Refused for what its own check of the objects refuses. */
@@ -89,13 +93,17 @@ function gitFailed(what: string, last: string): Error {
 /** The most git may answer, in bytes. */
 const MOST_SAID = 64 * 1024 * 1024;
 
-/** As git, with `input` on its stdin, answering stdout's bytes. `signal` kills its process group. */
+/**
+ * As git, with `input` on its stdin, answering stdout's bytes. `signal` kills its process group. `heard`
+ * gets what a git that succeeded said beside its answer, such as what it couldn't read and passed over.
+ */
 export function gitBytes(
   args: string[],
   env: NodeJS.ProcessEnv,
   timeoutMs = 120_000,
   input?: string | Buffer,
   signal?: AbortSignal,
+  heard?: (said: string) => void,
 ): Promise<Buffer> {
   signal?.throwIfAborted();
   const what = args.find((arg) => /^[a-z][a-z-]*$/.test(arg) && arg !== "-C") ?? "git";
@@ -126,7 +134,7 @@ export function gitBytes(
       kill();
     });
     child.stderr?.on("data", (chunk: Buffer) => {
-      err = `${err}${chunk}`.slice(-4000);
+      err = `${err}${chunk}`.slice(heard ? -1024 * 1024 : -4000);
     });
     child.once("error", reject);
     child.once("close", (code) => {
@@ -134,8 +142,10 @@ export function gitBytes(
       signal?.removeEventListener("abort", kill);
       const lines = err.split("\n").filter((line) => line.trim() && !line.startsWith("hint:"));
       const last = lines.slice(-3).join(" / ");
-      if (code === 0) resolve(Buffer.concat(out));
-      else reject(gitFailed(what, last));
+      if (code === 0) {
+        heard?.(err);
+        resolve(Buffer.concat(out));
+      } else reject(Object.assign(gitFailed(what, last), { code }));
     });
   });
 }
@@ -253,6 +263,7 @@ export interface Clone {
  * mirror refreshed, then a clone of its default branch over git's own transport (`--no-local`,
  * never the default local clone, which hardlinks objects), on the run's branch, with no remote. A
  * fix run's clone is of its PR's branch, as it is.
+ * What is at its path already isn't touched, and fails it: makeRoom (unsaved.ts) comes first.
  * A clone that shares a file with anything (`find -links +1`) is refused. Then the run's temp
  * folder (runTemp), with a `pnpm` that runs the repo's pinned pnpm through npm. `at` is an earlier commit
  * of that branch to start from: where a run on another machine did; or saved work, whose own start it
@@ -264,27 +275,32 @@ export async function isolatedClone(
   attempt: Attempt,
   env: NodeJS.ProcessEnv,
   at?: string | SavePoint,
-  own?: { landed: string },
+  own?: { landed: string | null },
 ): Promise<Clone> {
   const mirror = mirrorOf(places, attempt.repo);
   const url = (places.remote ?? github)(attempt.repo);
   const dir = attempt.worktree;
   const safe = hardened(env);
-  await removeRunFiles(places, attempt); // what a crashed engine left at its paths
-  const { defaultBranch, baseBranch } = await serial(mirror, async () => {
+  await removeRunTemp(places, attempt); // what a crashed engine left; its copy's path is for makeRoom
+  const { defaultBranch, baseBranch, from } = await serial(mirror, async () => {
     const defaultBranch = await refreshMirror(mirror, url, env);
-    if (own) await asLeft(mirror, attempt.branch, own.landed, safe);
+    if (own?.landed) await asLeft(mirror, attempt.branch, own.landed, safe);
     const baseBranch = attempt.fix_pr || own ? attempt.branch : defaultBranch;
+    const from = own?.landed === null ? defaultBranch : baseBranch; // its own may be gone
     await mkdir(dirname(dir), { recursive: true, mode: 0o700 });
-    const clone = ["clone", "--quiet", "--no-local", "--single-branch", "-b", baseBranch];
+    const clone = ["clone", "--quiet", "--no-local", "--single-branch", "-b", from];
     await git([...SAFE, ...clone, "--config", "core.hooksPath=/dev/null", mirror, dir], safe);
-    return { defaultBranch, baseBranch };
+    // Wherever the branch is by now: the mirror has had this commit since the run began from it.
+    if (from !== baseBranch) {
+      await git(["-C", dir, ...SAFE, "fetch", "--quiet", "--no-tags", mirror, at as string], safe);
+    }
+    return { defaultBranch, baseBranch, from };
   });
   const g = (...args: string[]) => git(["-C", dir, ...SAFE, ...args], safe);
-  if (baseBranch !== attempt.branch) await g("switch", "--quiet", "-c", attempt.branch);
+  if (from !== attempt.branch) await g("switch", "--quiet", "-c", attempt.branch);
   await g("remote", "remove", "origin");
-  const from = typeof at === "object" ? await stillThere(g, at, attempt.fix_pr != null) : at;
-  if (from) await g("reset", "--quiet", "--hard", `${from}^{commit}`);
+  const start = typeof at === "object" ? await stillThere(g, at, attempt.fix_pr != null) : at;
+  if (start) await g("reset", "--quiet", "--hard", `${start}^{commit}`);
   const base = (await g("rev-parse", "HEAD")).trim();
   const shared = await linkedFile(dir);
   if (shared) throw new Error(`its clone shares a file with another (${shared})`);
@@ -440,10 +456,30 @@ async function findAll(dir: string, test: string[]): Promise<string[]> {
       out += chunk;
     });
     find.once("error", reject);
-    find.once("close", () => resolve(out));
+    // It fails for a folder it may not open, too, and has found the rest then.
+    find.once("close", (_, signal) =>
+      signal ? reject(new Error(`find was stopped (${signal})`)) : resolve(out),
+    );
   });
   const paths = found.split("\0").filter(Boolean);
   return paths.map((path) => relative(dir, path));
+}
+
+/** For `git ls-files`, the files the repo tracks in a `node_modules`. */
+export const IN_PACKAGES = ["--", ":(glob)**/node_modules/**"];
+
+/** Leaves these out, for `git add` and `ls-files` after `-- .`. */
+export const but = (paths: string[]) => paths.map((path) => `:(exclude,literal)${path}`);
+
+/** The folders below `dir` that are repositories of their own, but for packages. */
+export async function innerRepos(dir: string, tracked: Tracked): Promise<string[]> {
+  const packages = [...findPackages(dir, tracked), "-prune", "-o"];
+  const found = await findAll(dir, [...packages, "-iname", ".git"]);
+  const own = (path: string) => path === "." || path.startsWith(".git/");
+  return found
+    .map(dirname)
+    .filter((path) => !own(path))
+    .toSorted();
 }
 
 /**
@@ -539,13 +575,18 @@ async function checkCloneGit(clone: Clone): Promise<void> {
   if (!same) throw new Refused("its clone's .git was replaced");
   const config = await readOutboxFile(join(clone.gitDir, "config"), 64 * 1024).catch(() => null);
   if (config !== clone.config) throw new Refused("its clone's git config was changed");
+  await checkGitFiles(clone.gitDir);
+}
+
+/** Refuses a clone's git folder with anything in it that points git elsewhere, or could hang it. */
+export async function checkGitFiles(gitDir: string): Promise<void> {
   for (const name of NEVER_IN_CLONE_GIT) {
-    if (await lstat(join(clone.gitDir, name)).catch(() => null)) {
+    if (await lstat(join(gitDir, name)).catch(() => null)) {
       throw new Refused(`its clone has .git/${name}`);
     }
   }
   // git makes only folders and regular files there; a link or a FIFO could hang or redirect it.
-  const odd = await findFirst(clone.gitDir, [
+  const odd = await findFirst(gitDir, [
     "(",
     "-type",
     "l",
@@ -583,14 +624,25 @@ export async function harvest(
   await checkCloneGit(clone);
   const safe = hardened(env);
   const ref = incomingRef(attempt);
+  await fetchFrom(clone, [`+refs/heads/${attempt.branch}:${ref}`], env, timeoutMs);
+  return (await git(["-C", clone.mirror, "rev-parse", "--verify", `${ref}^{commit}`], safe)).trim();
+}
+
+/** One hardened fetch from a clone's checked git folder into `mirror` (harvest says how). */
+export async function fetchFrom(
+  { mirror, gitDir }: Pick<Clone, "mirror" | "gitDir">,
+  refspecs: string[],
+  env: NodeJS.ProcessEnv,
+  timeoutMs: number,
+  heard?: (said: string) => void,
+): Promise<void> {
+  const safe = hardened(env);
   const fetch = ["fetch", "--quiet", "--no-tags", "--no-recurse-submodules"];
   const quiet = ["--no-write-fetch-head", "--no-auto-maintenance"];
   const pack = `--upload-pack=${await gitUploadPack(safe)} --strict --timeout=60`;
-  const refspec = `+refs/heads/${attempt.branch}:${ref}`;
   const checked = ["-c", "transfer.fsckObjects=true"];
-  const args = ["-C", clone.mirror, ...SAFE, ...checked, ...fetch, ...quiet, pack];
-  await git([...args, clone.gitDir, refspec], safe, timeoutMs);
-  return (await git(["-C", clone.mirror, "rev-parse", "--verify", `${ref}^{commit}`], safe)).trim();
+  const args = ["-C", mirror, ...SAFE, ...checked, ...fetch, ...quiet, pack];
+  await git([...args, gitDir, ...refspecs], safe, timeoutMs, undefined, heard);
 }
 
 /** The ref a run's saved work stands on in the mirror (saveWork). */
@@ -601,23 +653,6 @@ export const savedRef = ({ number, attempt }: TicketKey & { attempt: number }) =
 export const handedRef = ({ number, attempt }: TicketKey & { attempt: number }) =>
   `refs/istack/pieces/${number}-${attempt}`;
 
-/** The runs whose saved work, or what they handed in, the repo's mirror has. */
-export async function savedRuns(
-  places: IsolationPlaces,
-  repo: string,
-  env: NodeJS.ProcessEnv,
-  of: "saved" | "pieces" = "saved",
-): Promise<(TicketKey & { attempt: number })[]> {
-  const mirror = mirrorOf(places, repo);
-  if (!(await lstat(join(mirror, "HEAD")).catch(() => null))) return [];
-  const list = ["for-each-ref", "--format=%(refname:lstrip=3)", `refs/istack/${of}/`];
-  const refs = await git(["-C", mirror, ...SAFE, ...list], hardened(env));
-  const runs = refs.matchAll(/^(\d+)-(\d+)$/gm);
-  return [...runs].map(([, number, attempt]) => ({
-    ...{ repo, number: Number(number), attempt: Number(attempt) },
-  }));
-}
-
 /** Deletes the ref of a run's saved work, or `ref`. */
 export async function dropSavedRef(
   places: IsolationPlaces,
@@ -626,12 +661,9 @@ export async function dropSavedRef(
   ref = savedRef(run),
 ): Promise<void> {
   const mirror = mirrorOf(places, run.repo);
-  if (!(await lstat(join(mirror, "HEAD")).catch(() => null))) return;
-  const drop = ["-C", mirror, ...SAFE, "update-ref", "-d", ref];
-  await serial(mirror, async () => {
-    if (ref === savedRef(run)) await unlockSaved(mirror, run);
-    await git(drop, hardened(env));
-  });
+  if (!(await lstat(join(mirror, "HEAD")).catch(orNull))) return;
+  if (ref === savedRef(run)) await serial(mirror, () => unlockSaved(mirror, run));
+  await unname(mirror, ref, env);
 }
 
 /**
@@ -653,8 +685,46 @@ export const SAVER = Object.fromEntries(
 );
 
 /** Where a run's work is checked before any of it is in the mirror (quarantine). */
-const quarantineOf = (mirror: string, attempt: Attempt) =>
+export const quarantineOf = (mirror: string, attempt: Attempt) =>
   join(mirror, `saving-${attempt.number}-${attempt.attempt}`);
+
+/**
+ * Brings what GitHub has now into a throwaway repo at `dir` (besideMirror), as `refs/github/…`: every
+ * branch, and what these pull requests held, which GitHub keeps once their branches are gone.
+ */
+export async function fetchGithub(
+  dir: string,
+  places: Pick<IsolationPlaces, "remote">,
+  { repo, prs }: { repo: string; prs: number[] },
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
+  const url = (places.remote ?? github)(repo);
+  const checked = ["-c", "transfer.fsckObjects=true"];
+  const fetch = ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", url];
+  const refs = ["heads", ...prs.map((pr) => `pull/${pr}`)];
+  const specs = refs.map((one) => `+refs/${one}/*:refs/github/${one}/*`);
+  const args = ["-C", dir, ...SAFE, ...CREDENTIALS, ...checked, ...fetch, ...specs];
+  await git(args, hardened(env), 600_000);
+}
+
+/** The ids of the tags GitHub has now, each with that of what it is on. */
+export async function githubTags(
+  places: Pick<IsolationPlaces, "remote">,
+  repo: string,
+  env: NodeJS.ProcessEnv,
+): Promise<Set<string>> {
+  const url = (places.remote ?? github)(repo);
+  const args = [...SAFE, ...CREDENTIALS, "ls-remote", "--quiet", "--tags", url];
+  const said = await git(args, hardened(env));
+  return new Set(said.split("\n").map((line) => line.split("\t", 1)[0] ?? ""));
+}
+
+/** Makes a throwaway bare repo at `dir` that reads the mirror's objects and writes only its own. */
+export async function besideMirror(dir: string, mirror: string, env: NodeJS.ProcessEnv) {
+  await git([...SAFE, "init", "--quiet", "--bare", "--template=", dir], hardened(env));
+  await mkdir(join(dir, "objects", "info"), { recursive: true });
+  await writeFile(join(dir, "objects", "info", "alternates"), `${join(mirror, "objects")}\n`);
+}
 
 /**
  * The clone, its `mirror` a throwaway repo that reads the real one's objects and writes only its own:
@@ -662,11 +732,8 @@ const quarantineOf = (mirror: string, attempt: Attempt) =>
  */
 async function quarantine(clone: Clone, attempt: Attempt, env: NodeJS.ProcessEnv): Promise<Clone> {
   const mirror = quarantineOf(clone.mirror, attempt);
-  await rm(mirror, { recursive: true, force: true });
-  await git([...SAFE, "init", "--quiet", "--bare", "--template=", mirror], hardened(env));
-  await mkdir(join(mirror, "objects", "info"), { recursive: true });
-  const objects = `${join(clone.mirror, "objects")}\n`;
-  await writeFile(join(mirror, "objects", "info", "alternates"), objects);
+  await remove(mirror, { in: clone.mirror });
+  await besideMirror(mirror, clone.mirror, env);
   return { ...clone, mirror };
 }
 
@@ -676,13 +743,20 @@ const GIT_READS = /(^|\/)\.git(attributes|modules)$/i;
 /** Rules git reads for a folder's files as it lists them: a pipe there would keep it waiting. */
 const RULES = /(^|\/)\.git(ignore|attributes)$/;
 
+/** For `find`: what is no file, folder or link, such as a pipe. */
+const SPECIAL = ["!", "-type", "f", "!", "-type", "d", "!", "-type", "l"];
+
+/** Whether any rules git reads in a folder would keep it waiting, wherever they are. */
+export const hasOddRules = async (dir: string): Promise<boolean> =>
+  (await findAll(dir, ["-name", ".git*", ...SPECIAL])).some((path) => RULES.test(path));
+
 /**
  * A commit on `tip` of the clone's files as they are, or `tip` when nothing is uncommitted. Made in
  * the quarantine, with an index there, so nothing in the clone's git folder is read and nothing in its
  * files runs; each file as it is, byte for byte, whatever .gitattributes says. Left out, each with why:
  * what a push would be refused for, any link, file with another link to it (it could be one the worker may
  * not read) or special file, and what there is no room for (sortOut); and what the repo ignores,
- * `node_modules` whatever it says, and any repository inside the clone. Of a clash not settled yet, it
+ * any `node_modules` it has no file in, and any repository inside the clone. Of a clash not settled yet, it
  * is a commit of the merge, but for one nobody went on with. Refused as a whole: a tip with a
  * submodule, which git would run in. `without` is for files left out by name.
  */
@@ -714,20 +788,16 @@ async function commitRest(
   if (!(await lstat(dir)).isDirectory()) throw new Refused("its clone was replaced");
   if (/^160000 /m.test(await g("ls-tree", "-r", tip)))
     throw new Refused("its branch has a submodule");
-  const packages = ["-name", "node_modules", "-prune", "-o"];
-  const kinds = ["!", "-type", "f", "!", "-type", "d", "!", "-type", "l"];
-  const special = await findAll(dir, [...packages, ...kinds]);
-  if (special.some((path) => RULES.test(path))) throw new Refused("its ignore rules aren't a file");
-  const found = await findAll(dir, ["-mindepth", "2", ...packages, "-iname", ".git"]);
-  const inner = found.map(dirname);
-  const but = inner.map((path) => `:(exclude,literal)${path}`);
-  const work = ["--", ".", ":(exclude,glob)**/node_modules/**", ...but];
-
   await g("read-tree", tip);
+  const tracked = new Tracked(await files(...IN_PACKAGES), await takesAnyCase(dir));
+  const packages = [...findPackages(dir, tracked), "-prune"];
+  const special = await findAll(dir, [...packages, "-o", ...SPECIAL]);
+  if (special.some((path) => RULES.test(path))) throw new Refused("its ignore rules aren't a file");
+  const inner = await innerRepos(dir, tracked);
+  const work = ["--", ".", ...but([...(await findAll(dir, packages)), ...inner])];
+
   const changed = await files("--others", "--modified", "--exclude-standard", ...work);
-  const kept = await files("--modified", "--deleted", "--", ":(glob)**/node_modules/**");
-  const never = [...inner, ...(kept[0] ? [kept[0]] : [])];
-  const renamed = await newCase(dir, await files("--cached"));
+  const renamed = await newCase(dir, await files("--cached"), packages);
   const old = new Set(renamed.map(({ was }) => was));
   const wanted = old.size ? await fresh() : old;
   const all = [
@@ -763,7 +833,7 @@ async function commitRest(
         return { path: (await names?.(path)) ? null : sayable(path), why };
       }),
     );
-  const out = [...left, ...(await said(refused, "rules")), ...(await said(never, "folder"))];
+  const out = [...left, ...(await said(refused, "rules")), ...(await said(inner, "folder"))];
   const tree = await g("write-tree");
   const none = [await g("rev-parse", `${tip}^{tree}`), ...(tip === base ? [begun] : [])];
   if (none.includes(tree)) return { commit: tip, left: out };
@@ -776,9 +846,13 @@ async function commitRest(
 }
 
 /** The tracked files of `dir` whose names changed in case alone, where the disk still finds them by the old one. */
-async function newCase(dir: string, tracked: string[]): Promise<{ was: string; now: string }[]> {
-  const skip = (name: string) => ["-name", name, "-prune", "-o"];
-  const listed = await findAll(dir, [...skip("node_modules"), ...skip(".git"), "!", "-type", "d"]);
+async function newCase(
+  dir: string,
+  tracked: string[],
+  packages: string[],
+): Promise<{ was: string; now: string }[]> {
+  const git = ["-name", ".git", "-prune", "-o"];
+  const listed = await findAll(dir, [...packages, "-o", ...git, "!", "-type", "d"]);
   const same = onlyCase(tracked, listed);
   const found = await Promise.all(
     same.map(({ was }) =>
@@ -949,7 +1023,7 @@ export async function saveWork(
     if (!(error instanceof Refused)) throw error;
     return { saved: null, lost: error.message, further: false };
   } finally {
-    await rm(apart.mirror, { recursive: true, force: true });
+    await remove(apart.mirror, { in: clone.mirror });
   }
 }
 
@@ -980,7 +1054,7 @@ export async function saveCommits(
       timeoutMs,
     );
   } finally {
-    await rm(apart.mirror, { recursive: true, force: true });
+    await remove(apart.mirror, { in: clone.mirror });
   }
 }
 
@@ -1281,8 +1355,14 @@ async function mergedAt(mirror: string, head: string, commit: string, env: NodeJ
     const own = { ...hardened(env), ...at, GIT_ATTR_SOURCE: head };
     return await gitBytes(ask, own, 120_000, `HEAD ${commit}\n`);
   } finally {
-    await rm(apart, { recursive: true, force: true });
+    await removeTemp(apart);
   }
+}
+
+/** What it leaves: the tree of its files, and git's lines of what clashes, `<mode> <id> <stage>`, a tab and the path. */
+export async function leftByMerge(...of: Parameters<typeof mergedAt>) {
+  const [clean, tree = "", ...rest] = (await mergedAt(...of)).toString("utf8").split("\0");
+  return { tree, clashing: clean === "0" ? rest.slice(0, rest.indexOf("")) : [] };
 }
 
 /**
@@ -1295,11 +1375,10 @@ export async function tryMerge(
   commit: string,
   env: NodeJS.ProcessEnv,
 ): Promise<{ tree: string; files: Unsettled[] }> {
-  const said = await mergedAt(mirror, head, commit, env);
-  const [clean, tree = "", ...rest] = said.toString("utf8").split("\0");
-  if (clean !== "0") return { tree, files: [] };
+  const { tree, clashing } = await leftByMerge(mirror, head, commit, env);
+  if (!clashing.length) return { tree, files: [] };
   const all = new Map<string, Map<string, string>>();
-  for (const line of rest.slice(0, rest.indexOf(""))) {
+  for (const line of clashing) {
     const [, mode, name, stage = "", file = ""] = /^(\d+) (\w+) (\d)\t([\s\S]*)$/.exec(line) ?? [];
     all.set(file, (all.get(file) ?? new Map()).set(stage, `${mode} ${name}`));
   }
@@ -1356,37 +1435,60 @@ export async function pushIncoming(
   await git(args, hardened(env), 300_000);
 }
 
+/** A file in a mirror that says since when it may hold work no ref names any more (pruneMirror). */
+export const UNNAMED = "istack-unnamed";
+
+/** Drops a ref of the mirror; what only it named goes later (pruneMirror). */
+export const unname = (mirror: string, ref: string, env: NodeJS.ProcessEnv) =>
+  serial(mirror, async () => {
+    await writeFile(join(mirror, UNNAMED), "");
+    await git(["-C", mirror, ...SAFE, "update-ref", "-d", ref], hardened(env));
+  });
+
 /**
- * Removes what a run left: its incoming ref and quarantine in the mirror, its clone and its temp folder, by
- * path, and only under the engine's own folders. A failure is answered, not thrown.
+ * Removes what a run left: its incoming ref and quarantine in the mirror, its clone unless `keepCopy`, and
+ * its temp folder, by path, and only under the engine's own folders. A failure is answered, not thrown.
  */
 export async function discard(
   places: IsolationPlaces,
   attempt: Attempt,
   env: NodeJS.ProcessEnv,
+  keepCopy = false,
 ): Promise<string | null> {
   const mirror = mirrorOf(places, attempt.repo);
   try {
     if (await lstat(join(mirror, "HEAD")).catch(() => null)) {
-      const drop = ["-C", mirror, "update-ref", "-d", incomingRef(attempt)];
-      await serial(mirror, () => git(drop, hardened(env)).catch(() => ""));
-      await rm(quarantineOf(mirror, attempt), { recursive: true, force: true });
+      await unname(mirror, incomingRef(attempt), env).catch(() => {});
+      await remove(quarantineOf(mirror, attempt), { in: mirror });
     }
-    await removeRunFiles(places, attempt);
+    // One outside the engine's own folders is refused.
+    if (!keepCopy) await remove(attempt.worktree, { in: places.workDir });
+    await removeRunTemp(places, attempt);
     return null;
   } catch (error) {
     return (error as Error).message;
   }
 }
 
-/** Removes a run's clone and temp folder, by path; a clone outside `workDir` is refused. */
-async function removeRunFiles(places: IsolationPlaces, attempt: Attempt): Promise<void> {
-  const inside = relative(places.workDir, attempt.worktree);
-  if (!inside || inside.startsWith("..") || isAbsolute(inside)) {
-    throw new Error(`its clone ${attempt.worktree} isn't in ${places.workDir}`);
-  }
-  for (const dir of [attempt.worktree, runTemp(attempt.log), claudeTemp(attempt.session)])
-    await dropTree(dir);
+/** The folder of runs' logs, briefs, outboxes and temp folders. */
+export const runsDirOf = ({ workDir, runsDir }: Pick<IsolationPlaces, "workDir" | "runsDir">) =>
+  runsDir ?? join(dirname(workDir), "runs");
+
+/** Where Claude Code's temp folder of a run or a try is (claudeTemp). */
+export const CLAUDE_TEMP: Place = {
+  get in() {
+    return claudeTemps();
+  },
+  named: /^ist-[0-9a-f]{8}$/,
+};
+
+/** Removes a run's temp folders: its own and Claude Code's. */
+export async function removeRunTemp(
+  places: Pick<IsolationPlaces, "workDir" | "runsDir">,
+  attempt: Pick<Attempt, "log" | "session">,
+): Promise<void> {
+  await remove(runTemp(attempt.log), { in: runsDirOf(places) });
+  await remove(claudeTemp(attempt.session), CLAUDE_TEMP);
 }
 
 /** The most the engine reads of the PR the worker asks for. */
@@ -1408,7 +1510,7 @@ export async function takenBox(log: string): Promise<string> {
   if (await isFolder(to)) return to;
   await moveAway(outbox(log), to);
   if (await isFolder(to)) return to;
-  await dropTree(to);
+  await removeAll(to, { in: dirname(log) });
   await mkdir(to, { recursive: true, mode: 0o700 });
   return to;
 }
@@ -1434,7 +1536,9 @@ export async function readUntrusted(path: string, limit: number): Promise<Buffer
     if (!info.isFile()) throw new Error(`${basename(path)} is not a regular file`);
     if (info.nlink !== 1) throw new Error(`${basename(path)} has other links to it`);
     if (info.size > limit) throw new Error(`${basename(path)} is over ${limit} bytes`);
-    const { buffer, bytesRead } = await file.read(Buffer.alloc(limit + 1), 0, limit + 1, 0);
+    const upTo = (most: number) => file.read(Buffer.alloc(most + 1), 0, most + 1, 0);
+    let { buffer, bytesRead } = await upTo(info.size);
+    if (bytesRead > info.size) ({ buffer, bytesRead } = await upTo(limit)); // it has grown since
     if (bytesRead > limit) throw new Error(`${basename(path)} is over ${limit} bytes`);
     return buffer.subarray(0, bytesRead);
   } finally {

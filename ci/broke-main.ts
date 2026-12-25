@@ -19,6 +19,8 @@ export interface Checks<J = Job> {
   todo?: string;
   /** For `red`: every job that failed in those runs. */
   failed: J[];
+  /** GitHub requires no check there, so `check` was judged by itself. */
+  unrequired?: true;
 }
 
 interface Run {
@@ -90,13 +92,25 @@ function judged(jobs: Job[], running: boolean): Omit<Checks, "failed"> {
 /** What to do once GitHub requires no check at all, which says itself that they are off. */
 export const REQUIRE_THEM = "have GitHub require them again";
 
+/** The check that is judged where GitHub requires none: CI's one job that needs all the others. */
+const CHECK = "check";
+const RUN_ONE = `have CI run a job named "${CHECK}" on every push to it`;
+
+/** How GitHub refuses to be asked for what a repo's plan hasn't. */
+export const NO_RULES = "Upgrade to GitHub";
+
+/** What GitHub asks of a branch. For a private repo its free plan has no rules, and refuses to be asked. */
 const rulesOf = (get: Get, branch: string) =>
-  get<Rule[]>(`rules/branches/${encodeURIComponent(branch)}?per_page=100`);
+  get<Rule[]>(`rules/branches/${encodeURIComponent(branch)}?per_page=100`).catch((error) => {
+    const said = String(error);
+    if (/\bHTTP 403\b/.test(said) && said.includes(NO_RULES)) return [];
+    throw error;
+  });
 
 /**
  * The required checks of `branch` on `sha`, from the runs that `event` started there: GitHub also hangs
  * the runs of other PRs' workflows on the default branch's newest commit. A required check that never
- * runs on such a commit, as `test-guard` doesn't on `main`'s, isn't judged.
+ * runs on such a commit, as `test-guard` doesn't on `main`'s, isn't judged. Where GitHub requires none, CHECK is.
  */
 export async function checksOn(
   get: Get,
@@ -107,16 +121,11 @@ export async function checksOn(
     asked,
     get<{ workflow_runs: Run[] }>(`actions/runs?head_sha=${sha}&event=${event}&per_page=100`),
   ]);
-  const required = new Set(
-    rules.flatMap(({ parameters }) =>
-      (parameters?.required_status_checks ?? []).map(({ context }) => context),
-    ),
+  const named = rules.flatMap(({ parameters }) =>
+    (parameters?.required_status_checks ?? []).map(({ context }) => context),
   );
-  if (!required.size)
-    return {
-      ...{ state: "unknown", why: `GitHub requires no checks on ${branch}`, failed: [] },
-      todo: REQUIRE_THEM,
-    };
+  const required = new Set(named.length ? named : [CHECK]);
+  const how = named.length ? {} : { unrequired: true as const };
   const ours = workflow_runs.filter(
     (run) =>
       run.head_sha === sha &&
@@ -125,7 +134,7 @@ export async function checksOn(
   );
   // Of a workflow's runs on it, the last to start counts; a run started again keeps its id.
   const latest = new Map(ours.sort((a, b) => a.id - b.id).map((run) => [run.path, run]));
-  if (!latest.size) return { state: "none", why: "", failed: [] };
+  if (!latest.size) return { state: "none", why: "", failed: [], ...how };
   const runs = [...latest.values()];
   const lists = await Promise.all(
     runs.map((run) =>
@@ -136,9 +145,13 @@ export async function checksOn(
   const counted = jobs.flatMap((list) => counting(list, required));
   const running = runs.some((run) => run.status !== "completed");
   const checks = judged(counted, running);
+  if (!named.length && !counted.length && checks.state === "unknown") {
+    const why = `GitHub requires no checks on ${branch}, and none named "${CHECK}" ran on it`;
+    return { ...how, state: "unknown", why, todo: RUN_ONE, failed: [] };
+  }
   // Every job that failed beside it, since a check that only gathers others prints nothing of use.
   const failed = checks.state === "red" ? jobs.flat().filter(didFail) : [];
-  return { ...checks, failed };
+  return { ...checks, failed, ...how };
 }
 
 /** A commit as GitHub tells of it. */

@@ -34,11 +34,13 @@ export function askAgain(store: TicketStore, ticket: RoutedTicket, why: string, 
 
 function tooMany(store: TicketStore, { repo, number }: RoutedTicket): string | null {
   const after = store.yes(repo, number)?.after ?? 0;
+  const parts = new Set(store.ticketPieces({ repo, number }).map((piece) => piece.attempt));
   const rounds = store
     .attempts(repo, number)
-    .filter((run) => run.attempt > after && run.outcome === "waiting").length;
-  if (rounds < MOST_ROUNDS) return null;
-  return `it has had ${rounds} runs in a row that handed in small parts, the most before you are asked again`;
+    // Also one that failed since: its big pull request couldn't be opened.
+    .filter((run) => run.attempt > after && (run.outcome === "waiting" || parts.has(run.attempt)));
+  if (rounds.length < MOST_ROUNDS) return null;
+  return `it has had ${rounds.length} runs in a row that handed in small parts, the most before you are asked again`;
 }
 
 /**
@@ -86,7 +88,10 @@ export function afterNoPr(
   store.failHanded(run, why, now.toISOString());
   store.setState(repo, number, "running", now);
   const what = `attempt ${run.attempt} failed: ${why}`;
-  return nextTry(store, ticket, { what, before: "retry after ", most, input, now });
+  return nextTry(store, ticket, {
+    ...{ what, before: "retry after ", most, input },
+    ...{ held: tooMany(store, ticket), now },
+  });
 }
 
 /** Notes a ticket's branch as it was found on GitHub: where it is, and what is in it, whoever put it there. */
@@ -95,8 +100,9 @@ export function noteRetaken(
   own: TicketBranch,
   found: Taken & { pieces: readonly PieceRow[] },
 ): void {
-  const { now, pieces, has, has_work, closed } = found;
+  const { now, pieces, has, added, has_work, closed } = found;
   for (const piece of pieces) {
+    store.changePiece(piece, { added: added.has(piece) });
     if (has.has(piece)) store.changePiece(piece, { state: "landed" });
     else if (piece.state === "landed") {
       const reason = "it was taken out of the ticket's branch on GitHub";

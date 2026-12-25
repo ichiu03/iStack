@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { asLeftByADeadEngine, sqlOn } from "../../test-support/one-owner-world.ts";
 import {
+  type Answers,
   closeWorlds,
   OWN,
   type PieceWorld,
@@ -13,6 +14,8 @@ import {
   WHOLE,
 } from "../../test-support/piece-world.ts";
 import { answer, reviewWorld, scripted } from "../../test-support/review-world.ts";
+import { LEFT_OUT } from "../src/conductor/piece-github.ts";
+import { MOST_ROUNDS } from "../src/conductor/piece-next.ts";
 import { NEEDS_USER_LABEL } from "../src/conductor/run.ts";
 import { claimReview } from "../src/conductor/verdict.ts";
 
@@ -197,6 +200,37 @@ describe("a ticket whose small pull requests aren't answered", LONG, () => {
     expect(await after(10)).toBe("awaiting_approval");
   });
 
+  it("counts those of them whose big pull request couldn't be opened, and asks at that too", async () => {
+    const turns = Array.from({ length: MOST_ROUNDS + 1 }, (_, i) => `${part(i + 1)}${WHOLE}`);
+    const w = await ranWorld(turns);
+    w.github.before = (args) => {
+      if (args[1] === "create" && !args.includes("--base")) throw new Error("body is too long");
+    };
+    for (let run = 1; run <= MOST_ROUNDS; run++) {
+      expect(w.state()).toBe("approved");
+      await w.settle();
+      await w.go();
+    }
+    expect(w.state()).toBe("awaiting_approval");
+    expect(w.attempts()).toHaveLength(MOST_ROUNDS);
+  }, 300_000);
+
+  it("counts what each check of a part cost in the day it began", async () => {
+    const answers: Answers = { "Title 1": "block" };
+    const w = await ranWorld([`${part(1)}${WHOLE}`], { answers });
+    const runs = w.attempts().reduce((sum, { usd }) => sum + (usd ?? 0), 0);
+    await w.look(2);
+    expect(w.rows()).toMatchObject([{ state: "open", tries: 1, usd: 1 }]);
+    const before = w.clock.now.toISOString();
+    w.pass(24 * 60 * 60_000);
+    const today = w.clock.now.toISOString();
+    answers["Title 1"] = "ship";
+    await w.look();
+    expect(w.pieces()).toEqual(["1 landed"]);
+    const since = (at: string) => w.read((store) => store.spentSince(at));
+    expect([since(today), since(before) - runs]).toEqual([1, 2]);
+  });
+
   it("asks for a new yes when the ticket changed since the last, and lands nothing meanwhile", async () => {
     const w = await ranWorld([`${TWO}${WHOLE}`]);
     await w.look();
@@ -228,7 +262,7 @@ describe("someone else's hand in it", LONG, () => {
   it("sends the ticket to the user when it is a push to a small pull request", async () => {
     const w = await first();
     w.github.push(pieceOf(1, 1));
-    await users(w, "pushed to small pull request #201");
+    await users(w, `pushed to small pull request #201. ${LEFT_OUT}`);
   });
 
   it("sends the ticket to the user when they closed one", async () => {

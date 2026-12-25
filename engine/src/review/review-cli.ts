@@ -3,12 +3,14 @@
 // GitHub: it marks an older review comment stale, then posts or edits the one review comment, and
 // never when the PR's head moved during the review. `ISTACK_REMOTE_URL` overrides where git fetches
 // the PR from (tests). See docs/plans/reviewer-v1.md.
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+
+import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { settingsPath } from "../api.ts";
 import { runCli } from "../cli-run.ts";
+import { removeTemp } from "../conductor/delete.ts";
 import { storePath } from "../conductor/store.ts";
 import { type Gh, runGh } from "../gh.ts";
 import { everyPlace, othersTemps } from "../kept-places.ts";
@@ -97,7 +99,10 @@ export async function main(argv: string[], any: Gh = runGh()): Promise<string> {
   for (const name of STOPS) process.on(name, stop);
   try {
     const url = process.env.ISTACK_REMOTE_URL; // tests: a local repository standing in for GitHub
-    const request = { gh, repo, pr, dir, url, env: process.env, transcript, budgetFor, signal };
+    const request = {
+      ...{ gh, repo, pr, dir, url, env: process.env, transcript, budgetFor, signal },
+      kinds: [], // nobody keeps them here
+    };
     const input = await gatherInput(request);
     if (values.post) await markStale(gh, repo, pr, input.pr.head);
     const result = await runReview(reviewer, input);
@@ -105,7 +110,7 @@ export async function main(argv: string[], any: Gh = runGh()): Promise<string> {
     const posted = values.post ? await post(gh, input, result) : "Not posted (no --post).";
     return `${JSON.stringify(result, null, 2)}\n${posted}`;
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await removeTemp(dir);
     for (const name of STOPS) process.off(name, stop);
   }
 }

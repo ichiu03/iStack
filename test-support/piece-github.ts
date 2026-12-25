@@ -122,7 +122,8 @@ export class PieceGithub {
   };
 
   async #answer(args: string[]): Promise<string> {
-    if (args[0] === "api" && args[1] !== "user") return this.#api(args[1] as string);
+    if (args[0] === "api" && args[1] !== "user")
+      return this.#api(args.at(args[1] === "--paginate" ? 3 : 1) as string);
     const what = args.slice(0, 2).join(" ");
     const known = this.#commands[what];
     if (known && args.slice(-2).join(" ") !== `-R ${FAKE_REPO}`) {
@@ -212,8 +213,23 @@ export class PieceGithub {
     };
   }
 
+  /** The files a pull request adds: none of a run here changes one that was there. */
+  #files({ base, sha }: FakePr) {
+    const names = this.git("diff", "--name-only", `${base}...${sha}`).split("\n").filter(Boolean);
+    return names.map((filename) => ({
+      filename,
+      status: "added",
+      additions: 1,
+      deletions: 0,
+      changes: 1,
+    }));
+  }
+
   #api(path: string): string {
     if (path === `repos/${FAKE_REPO}`) return "main\n";
+    const [, pr] = /\/pulls\/(\d+)\/files\?/.exec(path) ?? [];
+    if (pr) return JSON.stringify([this.#files(this.#pr(pr))]);
+    if (/\/comments\?/.test(path)) return "[[]]"; // nobody has written anything on them
     if (/\/commits\/\w+\/status$/.test(path)) return JSON.stringify({ statuses: [] });
     throw new Error(`unexpected gh call: api ${path}`);
   }

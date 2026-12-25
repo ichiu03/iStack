@@ -7,11 +7,13 @@ import {
   ALL_IN,
   closeWorlds,
   OWN,
+  type PieceWorld,
   part,
   pieceOf,
   ranWorld,
   WHOLE,
 } from "../../test-support/piece-world.ts";
+import { pushFrom } from "../src/conductor/isolation.ts";
 import { piecesRule } from "../src/conductor/piece-brief.ts";
 import { PIECE_LIMITS, readPiece } from "../src/conductor/piece-take.ts";
 
@@ -48,7 +50,7 @@ describe("a small pull request that may not be public", LONG, () => {
   });
 
   it("holds no secret in its words", async () => {
-    const bad = `${part(2)}sed -i "s/Body 2/$(${inShell})/" "$box/pieces/2.json"\n`;
+    const bad = `${part(2)}sed -i.old "s/Body 2/$(${inShell})/" "$box/pieces/2.json" && rm -f "$box/pieces/2.json.old"\n`;
     const w = await refused(bad, /secret/);
     expect(JSON.stringify(w.rows())).not.toContain(KEY);
   });
@@ -142,21 +144,65 @@ describe("what a small pull request brought", LONG, () => {
       "the engine installed no packages: its PR changes sub/package.json",
     );
   });
+});
 
-  it("is kept in the mirror until its ticket merged", async () => {
+describe("a pull request that got a secret once it was open", LONG, () => {
+  /** Someone puts it in the text of the pull request that was opened last. */
+  const leaks = (w: PieceWorld, isIt: (args: string[]) => boolean) => {
+    w.github.after = (args) => {
+      if (args[1] !== "create" || !isIt(args)) return;
+      const last = w.github.prs.at(-1)?.number ?? 0;
+      w.github.after = () => {};
+      w.github.change(last, { body: KEY });
+    };
+  };
+
+  it("is the user's, and isn't checked or landed, when it is a small one", async () => {
     const w = await opened(`${part(1)}${WHOLE}`);
+    leaks(w, (args) => args.includes("--base"));
     await w.settle();
+    expect(w.state()).toBe("needs_user");
+    expect(w.pieces()).toEqual(["1 no"]);
+    expect(w.route()).toContain("its PR #201 holds what looks like a secret");
+    expect([w.seen, w.subjects(OWN)]).toEqual([[], []]);
+  });
+
+  it("is the user's, and doesn't go to review, when it is the big one", async () => {
+    const w = await opened(`${part(1)}${WHOLE}`);
+    leaks(w, (args) => !args.includes("--base"));
+    await w.settle();
+    expect(w.state()).toBe("needs_user");
+    expect(w.route()).toContain("its PR #202 holds what looks like a secret");
+    expect(w.attempts()).toMatchObject([{ outcome: "waiting", pr: null }]);
+  });
+});
+
+describe("what iStack pushes to the ticket's branch", LONG, () => {
+  it("comes after what is there, or it isn't pushed", async () => {
+    const w = await opened(`${part(1)}${WHOLE}`);
+    await w.look(2);
+    const landed = w.github.at(OWN);
     const mirror = w.file(`mirrors/${FAKE_REPO}.git`);
-    const refs = () =>
-      execFileSync("git", ["-C", mirror, "for-each-ref", "--format=%(refname)", "refs/istack"])
-        .toString()
-        .split("\n")
-        .filter((ref) => ref.startsWith("refs/istack/pieces/"));
-    await w.engine.runner.dropSaves();
-    expect(refs()).toEqual(["refs/istack/pieces/7-1"]);
-    w.read((s) => s.setState(FAKE_REPO, 7, "merged", w.clock.now));
-    await w.engine.runner.dropSaves();
-    expect(refs()).toEqual([]);
+    const other = w.github.at("main");
+    const pushed = pushFrom(mirror, other, { branch: OWN, from: landed }, w.w.env);
+    await expect(pushed).rejects.toThrow(`${other} doesn't come after ${landed}`);
+    expect(w.github.at(OWN)).toBe(landed);
+  });
+});
+
+describe("the words of a small pull request", LONG, () => {
+  it("close no issue, in its title, its text or its checks", async () => {
+    const closing = part(1)
+      .replace("Title 1", "Fixes #5")
+      .replace("Body 1", "Closes #6")
+      .replace("Part 1 works", "It resolves #8");
+    const w = await opened(`${closing}${WHOLE}`);
+    await w.look();
+    const [{ title, body } = { title: "", body: "" }] = w.github.prs;
+    expect(title).toBe("#5");
+    expect(body).toContain("#6");
+    expect(body).toContain("It #8");
+    expect(`${title} ${body}`).not.toMatch(/(?:fixes|closes|resolves) #/i);
   });
 });
 

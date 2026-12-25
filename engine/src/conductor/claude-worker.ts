@@ -149,13 +149,16 @@ export const SHARED_TEMP = ["/tmp", "/private/tmp"].map(
   (dir) => `${dir}/claude-${process.getuid?.()}`,
 );
 
+/** Where the runs' and tries' temp folders for Claude Code are. ISTACK_CLAUDE_TEMP, for tests, names another. */
+export const claudeTemps = () => process.env.ISTACK_CLAUDE_TEMP || "/tmp";
+
 /**
  * The run's own temp folder for Claude Code (`CLAUDE_CODE_TMPDIR`; it adds `claude-<uid>`), so
  * its sandboxed commands' TMPDIR is there, not in SHARED_TEMP. Short on purpose: with a long
  * override Claude Code falls back to the shared folder (probe 10). From the session id, so a
  * restarted engine can remove it.
  */
-export const claudeTemp = (session: string) => `/tmp/ist-${session.slice(0, 8)}`;
+export const claudeTemp = (session: string) => `${claudeTemps()}/ist-${session.slice(0, 8)}`;
 
 /** The one host sandboxed Bash may reach: the npm registry, for `pnpm install`. */
 export const SANDBOX_HOSTS = ["registry.npmjs.org"];

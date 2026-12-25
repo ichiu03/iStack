@@ -19,6 +19,7 @@ import { readFacts } from "../review/facts.ts";
 import { appCopy, type Copy, openApp } from "./app.ts";
 import { lockWords } from "./lock.ts";
 import { type Notes, readNotes } from "./notes.ts";
+import { newTry } from "./owner.ts";
 import { type PageFacts, renderPage } from "./page.ts";
 import { readPictures } from "./pictures.ts";
 import { COMMIT, readPull, type TryPull } from "./pull.ts";
@@ -177,8 +178,8 @@ async function tryApp(
   };
   for (const name of STOPS) process.on(name, stop);
   if (process.connected === false) stop(); // it went before this listened
-  const dir = await mkdtemp(join(tmpdir(), "try-"));
-  const copy = appCopy({ gh, repo, pull, url, env, dir, signal, say, more, web });
+  const { dir, session } = await newTry();
+  const copy = appCopy({ gh, repo, pull, url, env, dir, session, signal, say, more, web });
   let failed: Error | undefined;
   try {
     const { closed, how } = await openBoth(deps, await copy.make(), page, signal, port);

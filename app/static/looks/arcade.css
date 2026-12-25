@@ -1102,6 +1102,18 @@
   height: 40px;
   padding: 0 6px;
 }
+[data-look="arcade"] .left-all {
+  border-top: 2px solid #dcdaea;
+  line-height: 20px;
+}
+[data-look="arcade"] :is(.left-all, .left-copy) small {
+  color: var(--soft-ink);
+  font-size: 14px;
+  line-height: 18px;
+}
+[data-look="arcade"] .left-all input {
+  accent-color: var(--ink);
+}
 /* What each of Claude's roles runs on: its two choices beside its name, what it covers under both. */
 [data-look="arcade"] .arc-roles {
   padding: 8px 0 4px;

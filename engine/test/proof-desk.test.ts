@@ -6,13 +6,16 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, rename, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { outbox, sandboxFor } from "../src/conductor/claude-worker.ts";
 import { PROVE } from "../src/conductor/evidence.ts";
 import { answersDir, Desk, type DeskPlaces, dropDesk } from "../src/conductor/proof-desk.ts";
 import { toolProgram } from "../src/conductor/prove-tool.ts";
 import { askId } from "../src/prove/web-setting.ts";
+import { endLeft } from "../src/try/left.ts";
 import { type LockPlaces, locked, lockProfile } from "../src/try/lock.ts";
+
+vi.mock("../src/try/left.ts", { spy: true });
 
 const TOKEN = "a-made-up-login";
 /** Leaves a proof with its arguments, steps and environment, and prints a line. */
@@ -447,6 +450,22 @@ describe("a web app, in a repo with no tool of its own", SLOW, () => {
     await one?.close();
     expect(await first).toMatchObject({ late: true });
     await dropDesk(join(theirs, "runs", "issue-7-1.log"));
+    expect(await asks(ASK, "two")).toMatchObject({ status: 0 });
+  });
+
+  it("keeps its port while something of it still runs, and has given it back once its desk is gone", async () => {
+    const same = { istack: { port: 5176 } };
+    await openWeb(has, same);
+    vi.mocked(endLeft).mockResolvedValueOnce("Something of it still runs.");
+    await asks(ASK);
+    await desk?.close();
+    const theirs = log;
+    dir = await mkdtemp(join(tmpdir(), "istack-desk-"));
+    log = join(dir, "runs", "issue-8-1.log");
+    await openWeb(has, same, false, { portMs: 100 });
+    expect((await asks(ASK)).said).toContain("another run's app is on port 5176");
+    await dropDesk(theirs);
+    expect(existsSync(theirs.replace(/log$/, "desk"))).toBe(false);
     expect(await asks(ASK, "two")).toMatchObject({ status: 0 });
   });
 

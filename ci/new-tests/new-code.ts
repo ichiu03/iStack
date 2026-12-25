@@ -9,14 +9,14 @@ function newOne(copies: Copies, file: string, { from, name }: Import): string | 
   const path = join(file, "..", from);
   if (isTestSide(path) || !copies.has("head", path)) return null;
   if (!copies.has("base", path)) return path;
-  const [was, is] = (["base", "head"] as const).map((at) => exportsOf(copies.read(at, path)));
+  const [was, is] = (["base", "head"] as const).map((at) => exportsOf(copies.read(at, path), path));
   return name && was && is?.has(name) && !was.has(name) ? `${name} in ${path}` : null;
 }
 
 /** The new code a test file imports, by the name it uses for it there. */
 export function newCode(copies: Copies, file: string, source: string): Map<string, string> {
   const found = new Map<string, string>();
-  for (const one of imports(source)) {
+  for (const one of imports(source, file)) {
     const code = newOne(copies, file, one);
     if (code) found.set(one.local, code);
   }

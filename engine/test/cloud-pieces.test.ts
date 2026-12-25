@@ -14,6 +14,12 @@ afterEach(() => world.close());
 
 const DONE = JSON.stringify({ type: "result", subtype: "success", is_error: false });
 
+/** Its first run hands in a part, and the next one the whole, on top of it. */
+const PART_THEN_WHOLE = `case "$brief" in *"is in the ticket's branch"*) test -e part-1.md && :
+${WHOLE};; *) :
+${part(1)};; esac
+echo '${DONE}'`;
+
 /** Has a piece land as pieces.ts does: on GitHub, in the store, and the ticket let go on. */
 async function land(): Promise<string> {
   const { runner, file, w } = world;
@@ -35,11 +41,7 @@ async function land(): Promise<string> {
 
 describe("in the cloud", { timeout: 60_000 }, () => {
   it("a small pull request comes back, and the next run there goes on from where it landed", async () => {
-    const script = `case "$brief" in *"is in the ticket's branch"*) test -e part-1.md && :
-${WHOLE};; *) :
-${part(1)};; esac
-echo '${DONE}'`;
-    world = await cloudWorld({ script });
+    world = await cloudWorld({ script: PART_THEN_WHOLE });
     await world.approve();
     await world.go();
     expect(world.place()).toMatchObject({ state: "finished" });
@@ -56,4 +58,45 @@ echo '${DONE}'`;
     const parent = execFileSync("git", ["-C", mirror, "rev-parse", `${own?.tip}^`]).toString();
     expect(parent.trim()).toBe(landed);
   });
+
+  it.each(["moved", "deleted"])(
+    "a run's work isn't lost when someone %s the ticket's branch while no engine was there to take it",
+    async (how) => {
+      world = await cloudWorld({ script: PART_THEN_WHOLE });
+      await world.approve();
+      await world.go();
+      const landed = await land();
+      expect(world.engineThat("killed", "before", "/zip")).toBe("SIGKILL");
+      const github = (...args: string[]) =>
+        execFileSync("git", ["-C", world.w.origin, ...args])
+          .toString()
+          .trim();
+      const who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+      const theirs = github(
+        ...who,
+        "commit-tree",
+        `${landed}^{tree}`,
+        "-p",
+        "main",
+        "-m",
+        "Theirs",
+      );
+      github(
+        "update-ref",
+        ...(how === "moved" ? [] : ["-d"]),
+        `refs/heads/${OWN}`,
+        ...(how === "moved" ? [theirs] : []),
+      );
+      await world.recover();
+      expect(world.attempts()[1]).toMatchObject({ outcome: "waiting" });
+      const own = world.read((s) => s.ticketBranch(KEY));
+      expect(own).toMatchObject({ landed, attempt: 2, title: "The whole" });
+      const mirror = `${world.file("mirrors")}/${FAKE_REPO}.git`;
+      const subjects = ["-C", mirror, "log", "--format=%s", `${landed}..${own?.tip}`];
+      expect(execFileSync("git", subjects).toString().trim()).toBe("The rest");
+      expect(github("for-each-ref", "--format=%(objectname)", `refs/heads/${OWN}`)).toBe(
+        how === "moved" ? theirs : "",
+      );
+    },
+  );
 });

@@ -3,6 +3,8 @@
 // (piece-words.ts, `piecesWaiting`) and whose yes still holds: one that is held or stopped lands nothing. Each
 // step is noted before GitHub is asked for it, and looks for what is there already, so an engine that goes on
 // after one that died opens nothing twice and loses nothing. See docs/architecture.md, "Small pull requests".
+
+import { kindsFound } from "../alfred/found-twice.ts";
 import type { RoutedTicket, TicketKey } from "../api.ts";
 import { forRepo } from "../gh.ts";
 import {
@@ -27,6 +29,7 @@ import {
   Held,
   headOfItsOwn,
   isLanded,
+  LEFT_OUT,
   makeBranch,
   moveBranch,
   openPiece,
@@ -369,7 +372,7 @@ export class Pieces extends Watch<PiecesDeps> {
     const what = `small pull request #${pr.number}`;
     if (pr.state !== "OPEN")
       throw new Theirs(`${pr.state === "MERGED" ? "merged" : "closed"} ${what}`);
-    if (pr.headRefOid !== piece.tip) throw new Theirs(`pushed to ${what}`);
+    if (pr.headRefOid !== piece.tip) throw new Theirs(`pushed to ${what}. ${LEFT_OUT}`);
     if (pr.baseRefName !== own.branch) throw new Theirs(`turned ${what} into ${pr.baseRefName}`);
     return pr;
   }
@@ -422,10 +425,11 @@ export class Pieces extends Watch<PiecesDeps> {
       if (this.stopped || !this.#waiting(store, piece, waiting)) return false;
       const busy = store.openReviews().length + piecesInCheck(store) >= settings.concurrency;
       if (usd && (busy || moneyLimit(store, usd, limits, this.#now()))) return false;
+      store.keepCheckCost(piece);
       store.changePiece(piece, {
         ...{ state: "checking", owner_pid: owner.pid, owner_started: owner.started },
         ...{ pid: null, pid_started: null, started_at: this.#now().toISOString() },
-        ...{ usd: piece.usd + usd, charge: usd },
+        ...{ usd, charge: usd },
       });
       return true;
     });
@@ -450,9 +454,10 @@ export class Pieces extends Watch<PiecesDeps> {
   ): Promise<void> {
     const { signal } = how.abort;
     const { repo, number } = piece;
-    const [ticket, approved] = this.#withStore((store) => [
+    const [ticket, approved, kinds] = this.#withStore((store) => [
       store.routedTicket(repo, number) as RoutedTicket,
       store.approvedBody(repo, number)?.text ?? null,
+      kindsFound(store, repo),
     ]);
     const started = (pid: number) => {
       processStart(pid)
@@ -462,7 +467,7 @@ export class Pieces extends Watch<PiecesDeps> {
     const { settings, asked: reviewer } = how;
     const its = piece as PieceRow & { pr: number; tip: string };
     const got = await checkPiece(this.deps.runner.deps, {
-      ...{ ticket, piece: its, approved, settings, reviewer, signal, started },
+      ...{ ticket, piece: its, approved, kinds, settings, reviewer, signal, started },
     }).catch((error) => ({ usd: 0, answer: undefined, error }));
     this.#paid(piece, got.usd);
     if (signal.aborted) return this.#again(piece, piece.tries);
@@ -474,10 +479,10 @@ export class Pieces extends Watch<PiecesDeps> {
   }
 
   /** Puts what a check cost in place of all it might have; null when nobody can tell. */
-  #paid({ usd: before, ...piece }: PieceRow, usd: number | null): void {
+  #paid(piece: PieceRow, usd: number | null): void {
     this.#tx((store) => {
       const now = store.piecesOf(piece).find((one) => one.n === piece.n);
-      if (now) store.changePiece(piece, { charge: 0, usd: usd === null ? now.usd : before + usd });
+      if (now) store.changePiece(piece, { charge: 0, usd: usd ?? now.usd });
     });
   }
 
@@ -613,15 +618,21 @@ export class Pieces extends Watch<PiecesDeps> {
   }
 
   async #close(piece: PieceRow): Promise<void> {
-    const { gh } = this.deps.runner.deps;
     const isNew = this.#now().getTime() - Date.parse(piece.answered_at ?? "") < MERGED_MS;
     const pr = piece.pr ?? (await this.#numberOf(piece));
     if (!pr && isNew) return; // GitHub's list can be a while behind
-    if (pr && (await viewPr(gh, piece.repo, pr)).state === "OPEN") {
-      if (piece.state === "landed" && isNew) return;
-      await closePiece(gh, piece.repo, pr);
-    }
-    this.#tx((store) => store.changePiece(piece, { over: true, pr }));
+    const isMerging = piece.state === "landed" && isNew;
+    const added = pr ? await this.#closePr(piece, pr, isMerging) : false;
+    if (added !== null) this.#tx((store) => store.changePiece(piece, { over: true, pr, added }));
+  }
+
+  /** Closes its pull request; answers whether someone else had pushed to it. Null while GitHub has yet to show it as merged. */
+  async #closePr(piece: PieceRow, pr: number, isMerging: boolean): Promise<boolean | null> {
+    const { gh } = this.deps.runner.deps;
+    const { state, headRefOid } = await viewPr(gh, piece.repo, pr);
+    if (state === "OPEN" && isMerging) return null;
+    if (state === "OPEN") await closePiece(gh, piece.repo, pr);
+    return headRefOid !== piece.tip;
   }
 
   /** The number of a piece's pull request that GitHub never answered; null when it shows none. */
