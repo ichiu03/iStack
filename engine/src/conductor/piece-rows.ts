@@ -1,6 +1,6 @@
 // The store's tables for a ticket's small pull requests (pieces.ts): `pieces`, one row for each piece a run
-// handed in, with the file it came in in `piece_files`; `piece_told`, the noes each one's check was told of; and
-// `ticket_branches`, the branch they land in, which its one big pull request then comes from.
+// handed in, with the file it came in in `piece_files`; `piece_told`, the noes each one's check was told of when
+// it said yes; and `ticket_branches`, the branch they land in, which its one big pull request then comes from.
 // A row is written before GitHub is asked for anything, so an engine that dies in between leaves enough to go
 // on from. `attempts.pr` never holds a small one, so nothing else in iStack takes one for the ticket's work.
 // See docs/architecture.md, "Small pull requests".
@@ -221,12 +221,16 @@ export interface PieceStore {
   /** The files those came in. */
   pieceFiles(run: RunKey): TakenFiles;
   /**
-   * The noes of checks that are still open on a ticket's own branch, or on that of the big pull request `pr`, from
-   * any run: no part whose check was told of them has landed since.
+   * The noes of checks on a ticket's own branch, from any run, that are still open: no part has landed since whose
+   * check was told of them and said yes. On that of the big pull request `pr`, all there were: such a yes may only
+   * have said that what was found isn't in that part, and it can be back in a later one.
    */
   openNoes(of: Pick<TicketBranch, "repo" | "branch"> | { repo: string; pr: number }): PieceRow[];
-  /** Notes that a part's check is told of all that is open on its branch, and answers that: its landing puts it right. */
-  tellCheck(piece: PieceRow): PieceRow[];
+  /**
+   * Notes what a part's check was told of, all that is open on its branch, once it says yes: its landing puts that
+   * right. Until then nothing is noted: a part can get into the branch unanswered, below the whole of its run.
+   */
+  tellCheck(piece: PieceRow): void;
   /** All of a ticket's, oldest first. */
   ticketPieces(key: TicketKey): PieceRow[];
   changePiece(key: RunKey & { n: number }, change: Partial<PieceRow>): void;
@@ -295,7 +299,7 @@ const THE_WHOLE = 0;
 const NAMER = `(SELECT its.n FROM piece_files AS file JOIN pieces AS its USING (repo, number, attempt)
     WHERE ${SAME_RUN} AND file.n = pieces.n AND its.n = file.named_by
       AND its.state IN ('landed', 'folded', ${PENDING.slice(1)})`;
-/** Whether a part has landed whose check was told of this one's no. */
+/** Whether a part has landed whose check was told of this one's no, and said yes. */
 const IS_RIGHTED = `EXISTS (SELECT 1 FROM piece_told AS told JOIN pieces AS its USING (repo, number, attempt, n)
     WHERE its.repo = pieces.repo AND its.number = pieces.number AND its.state = 'landed'
       AND told.no_attempt = pieces.attempt AND told.no_n = pieces.n)`;
@@ -357,8 +361,9 @@ export function pieceStore(db: DatabaseSync, beginDay: BeginDay): PieceStore {
   // One that couldn't be taken has no commit, and no check that found anything in it.
   const openOn = db.prepare(
     `SELECT ${PIECE} FROM pieces JOIN attempts USING (repo, number, attempt)
-      WHERE repo = :repo AND state = 'no' AND tip IS NOT NULL AND NOT ${IS_RIGHTED} AND attempts.branch IN
-        (SELECT branch FROM ticket_branches WHERE repo = :repo AND (branch = :branch OR ticket_branches.pr = :pr))
+      WHERE repo = :repo AND state = 'no' AND tip IS NOT NULL AND (:pr IS NOT NULL OR NOT ${IS_RIGHTED})
+        AND attempts.branch IN (SELECT branch FROM ticket_branches
+          WHERE repo = :repo AND (branch = :branch OR ticket_branches.pr = :pr))
       ORDER BY attempt, n`,
   );
   const tell = db.prepare(
@@ -485,10 +490,8 @@ export function pieceStore(db: DatabaseSync, beginDay: BeginDay): PieceStore {
     openNoes,
     tellCheck(piece) {
       const own = ticketBranch(piece);
-      const noes = own ? openNoes(own) : [];
-      for (const { attempt, n } of noes)
+      for (const { attempt, n } of own ? openNoes(own) : [])
         tell.run({ ...run(piece), n: piece.n, no_attempt: attempt, no_n: n });
-      return noes;
     },
     ticketPieces: (key) => all.all(only(key)).map(asPiece),
     changePiece: (key, to) =>

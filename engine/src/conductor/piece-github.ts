@@ -11,6 +11,7 @@ import {
   git,
   handedRef,
   hardened,
+  type InMirror,
   type IsolationPlaces,
   isIn,
   mirrorOf,
@@ -234,8 +235,17 @@ export interface Taken extends Pick<TicketBranch, "has_work" | "closed"> {
   now: string | null;
   /** The pieces that are in it. */
   has: ReadonlySet<PieceRow>;
+  /** Those of them that the user merged themselves. */
+  merged: ReadonlySet<PieceRow>;
   /** Those whose pull request someone pushed something to that isn't in it. */
   added: ReadonlySet<PieceRow>;
+}
+
+/** Those of `pieces` whose commit is in `other`. */
+async function within(g: InMirror, pieces: readonly PieceRow[], other: string) {
+  const its = new Set<PieceRow>();
+  for (const piece of pieces) if (piece.tip && (await isIn(g, piece.tip, other))) its.add(piece);
+  return its;
 }
 
 /** What the user made of the ticket's branch, and of the big pull request from it, when they sent it on. */
@@ -247,24 +257,31 @@ export async function takeBranch(
 ): Promise<Taken> {
   const big = await findPr(forRepo(deps.gh, own.repo), login, { head: own.branch });
   const closed = big && big.state !== "OPEN" ? big.number : 0;
-  const has = new Set<PieceRow>();
   const found = await serial(mirrorOf(deps.isolation, own.repo), async () => {
     const { g, now, defaultBranch } = await branchNow(deps, own);
-    if (!now) return { g, now, has_work: false };
-    for (const piece of pieces) if (piece.tip && (await isIn(g, piece.tip, now))) has.add(piece);
+    const none = new Set<PieceRow>();
+    if (!now) return { g, now, has_work: false, has: none, had: none };
+    const has = await within(g, pieces, now);
+    // What iStack had in it already, below other work: GitHub may show those as merged by that alone.
+    const had = await within(g, pieces, own.landed);
     const more = await g("rev-list", "--max-count=1", now, `^refs/heads/${defaultBranch}`);
-    return { g, now, has_work: more.trim() !== "" };
+    return { g, now, has_work: more.trim() !== "", has, had };
   });
-  const { g, now, has_work } = found;
+  const { g, now, has_work, has, had } = found;
+  const merged = new Set<PieceRow>();
   const added = new Set<PieceRow>();
   for (const piece of pieces.filter((one) => one.pr && (one.state !== "landed" || one.added))) {
     const { state, baseRefName, headRefOid } = await viewPr(deps.gh, own.repo, piece.pr as number);
     // GitHub says that it went in: squashed or rebased, it did so by other commits.
-    if (now && state === "MERGED" && baseRefName === own.branch) has.add(piece);
+    if (now && state === "MERGED" && baseRefName === own.branch) merged.add(piece);
     else if (headRefOid !== piece.tip && !(now && (await isIn(g, headRefOid, now))))
       added.add(piece);
   }
-  return { now, has_work, has, added, closed };
+  return {
+    ...{ now, has_work, added, closed },
+    has: new Set([...has, ...merged]),
+    merged: new Set([...merged].filter((piece) => !had.has(piece))),
+  };
 }
 
 /** Moves the ticket's branch on to all of its work, or finds it there. */

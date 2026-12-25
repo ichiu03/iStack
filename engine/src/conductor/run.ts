@@ -1416,10 +1416,10 @@ export class Runner {
     return halted === true || !this.#withStore((store) => store.isTasteRun(attempt));
   }
 
-  /** How a run ended, but that one gone quiet as the one before it did, with nothing new to show, failed. */
+  /** How a run ended, but that one gone quiet as the one before it did, with nothing new to show or handed in, failed. */
   #quietAgain(live: Live, end: Verdict, kept: Saved | null): Verdict {
     const { repo, number, attempt } = live.attempt;
-    if (end.outcome !== "quiet" || kept?.further) return end;
+    if (end.outcome !== "quiet" || kept?.further || live.handed) return end;
     const before = this.#withStore((store) => store.attempts(repo, number));
     if (before.findLast((one) => one.attempt < attempt)?.outcome !== "quiet") return end;
     if (live.look) return { outcome: "looked", reason: live.found ?? null };

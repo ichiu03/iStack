@@ -107,10 +107,12 @@ export function noteRetaken(
   own: TicketBranch,
   found: Taken & { pieces: readonly PieceRow[] },
 ): void {
-  const { now, pieces, has, added, has_work, closed } = found;
+  const { now, pieces, has, merged, added, has_work, closed } = found;
   for (const piece of pieces) {
     store.changePiece(piece, { added: added.has(piece) });
-    if (has.has(piece)) store.changePiece(piece, { state: "landed" });
+    // One that got a no may be in it below later work, and that answers nothing: only the user's own merge does.
+    const isIn = piece.state === "no" ? merged.has(piece) : has.has(piece);
+    if (isIn) store.changePiece(piece, { state: "landed" });
     else if (piece.state === "landed") {
       const reason = "it was taken out of the ticket's branch on GitHub";
       store.changePiece(piece, { state: "stopped", reason });

@@ -60,6 +60,9 @@ const MOST_OPEN = 2;
 /** How often one step may come to nothing for a reason that isn't GitHub or the network being away. */
 const MOST_TRIES = 2;
 
+/** Why a piece whose check an engine left has no answer, once its tries are used up (#dropAbandoned). */
+const CUT_OFF = "iStack was cut off as it was checked, and it had been tried before";
+
 const isSame = (one: TicketKey, other: TicketKey) =>
   one.repo === other.repo && one.number === other.number;
 
@@ -240,6 +243,9 @@ export class Pieces extends Watch<PiecesDeps> {
   }
 
   #step(piece: PieceRow, waiting: Waiting): Promise<void> {
+    if (piece.state === "open" && piece.tries >= MOST_TRIES) {
+      return this.#over(waiting, { state: "folded", reason: CUT_OFF });
+    }
     if (piece.state === "open") return this.#follow(piece, waiting);
     if (piece.state === "checking") return Promise.resolve();
     return piece.state === "landing" ? this.#land(piece, waiting) : this.#open(piece, waiting);
@@ -439,6 +445,7 @@ export class Pieces extends Watch<PiecesDeps> {
       await this.#over(waiting, { state: "folded", reason: reviewer });
       return;
     }
+    const own = this.#branchOf(piece);
     const started_at = this.#now().toISOString();
     const noes = this.#tx((store) => {
       if (this.stopped || !this.#may(store, waiting, input)) return null;
@@ -450,7 +457,7 @@ export class Pieces extends Watch<PiecesDeps> {
         ...{ state: "checking", owner_pid: owner.pid, owner_started: owner.started },
         ...{ pid: null, pid_started: null, started_at, usd: 0 },
       });
-      return store.tellCheck(piece);
+      return store.openNoes(own);
     });
     if (!noes) return;
     const abort = new AbortController();
@@ -552,7 +559,9 @@ export class Pieces extends Watch<PiecesDeps> {
     }
     this.#tx((store) => {
       const now = store.piecesOf(piece).find((one) => one.n === piece.n);
-      if (now?.state === "checking") store.changePiece(piece, { state: "landing", tries: 0 });
+      if (now?.state !== "checking") return;
+      store.tellCheck(piece);
+      store.changePiece(piece, { state: "landing", tries: 0 });
     });
     await this.#look(piece);
   }
@@ -641,14 +650,17 @@ export class Pieces extends Watch<PiecesDeps> {
     return !!owner_pid && ownerRuns({ owner_pid, owner_started: owner_started ?? "" });
   }
 
-  /** Has the checks that an engine that is gone left done again; each counts at what was last seen of its cost. */
+  /**
+   * Has the checks that an engine that is gone left done again; each counts at what was last seen of its cost, and
+   * is a try without an answer: it may be what ended that engine. After the last, `#step` sees to the piece.
+   */
   async #dropAbandoned(): Promise<void> {
     // Of any repo, as they all hold the one slot.
     const open = this.#withStore((store) => store.openPieces());
     for (const piece of open.filter(({ state }) => state === "checking")) {
       if (await this.#hasEngine(piece)) continue;
       await stopLeft(piece);
-      this.#again(piece, piece.tries);
+      this.#again(piece, piece.tries + 1);
     }
   }
 

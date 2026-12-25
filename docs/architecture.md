@@ -1707,7 +1707,7 @@ What keeps them apart:
   gives the last one's time (`last_word`, the log's own). After 20 minutes without one the window says so in place of the
   latest line ("No word from it for 22 minutes"). After 40 (`QUIET_STOP`) its work is saved, it is stopped, ends as
   `quiet`, and goes on from there by itself, which is no failed try. Quiet twice in a row is one, unless a commit
-  or a saved file came between. The brief tells the agent so. A single question to claude
+  or a saved file came between, or the second handed in a part. The brief tells the agent so. A single question to claude
   (a check, Alfred) is stopped after 20 minutes without a word (`runGroup`). The time this Mac slept counts for neither
   (`Hearing`, `engine/src/hearing.ts`). One helper that hangs beside others that work
   isn't noticed by itself.
@@ -1959,8 +1959,9 @@ those of a cloud run once it has ended.
   and gives the user the ticket once the run has ended.
 - **Whoever checks what comes next is asked about every no still open** on the ticket's own branch, from any run (`openNoes`), a part's check
   and the big pull request's: each gets the reason as a quote, and a done criterion of iStack's own to answer (`Criterion.own`), that it is put
-  right or isn't in this work. One left unanswered never ships. What a part's check is told is noted as it is claimed (`piece_told`), and its landing puts
-  those right: nothing goes by the clock, or by what the agent says. Until then the reason stays, in the brief of each next run too, which
+  right or isn't in this work. One left unanswered never ships. What a part's check is told is noted once it says yes (`piece_told`), and its landing puts
+  those right for the parts and runs after it: nothing goes by the clock, or by what the agent says. The big pull request's check is asked about every no
+  there was on the branch all the same: such a yes may only have said that the work isn't in that part, and a later one can bring it back. Until then the reason stays, in the brief of each next run too, which
   puts it right first and names nothing, as its numbers start again at 1. A no to a file that couldn't be taken is only told: no check found that.
 - **Kept** in four tables (`piece-rows.ts`, made when missing): `piece_files` and `piece_told` (above); `pieces`, one per piece, with its state, its PR, why it got a no,
   its check's owner, and that check's cost, which counts on the days it was spent ("The daily money limit"; `earlier_piece_checks` keeps those of the checks before it); and `ticket_branches`: the ticket's branch, its
@@ -1976,6 +1977,7 @@ those of a cloud run once it has ended.
 - **Sent back and on again, or its issue closed**, it waits for nothing more (`dropWaiting`): what wasn't answered is closed.
   Its next run takes the ticket's branch as GitHub has it then (`retake`), so also with what the user merged into it, squashed or
   not, or took out (`has_work`, for the brief), and a big pull request that is no longer open isn't the ticket's any more (`closed`).
+  A part that got a no stays one, though its commit may be in that branch below later work, unless the user merged its pull request themselves (`merged`).
   One that was opened but the ticket never went on with (`opened`) is closed with its issue.
 - **`Pieces`** (`pieces.ts`), the watch, takes one step of a ticket at each look, in the order below. It
   notes each step before it asks GitHub, and looks for what is there first (`piece-github.ts`), so an engine that goes on
@@ -1990,7 +1992,7 @@ those of a cloud run once it has ended.
 - **A no** (the agent's `fix`, or red CI) stops it and those above it, whose PRs are closed. The same agent goes on from
   what landed, with the reason quoted in its brief (`piecesNews`), as is any other still open from its earlier runs. It counts as a failed try, but the count starts again
   once something landed. After 10 runs of one yes that handed in parts, however they ended but for a pause, the user is asked again; one that only asked them something isn't counted.
-- **No answer** (no CI after 20 minutes, CI cancelled or without an end after 90, the agent couldn't tell twice, or a step failed twice for a reason other than GitHub or the network being away) is no no:
+- **No answer** (no CI after 20 minutes, CI cancelled or without an end after 90, the agent couldn't tell twice, with a check whose engine died as one such time, or a step failed twice for a reason other than GitHub or the network being away) is no no:
   that piece and those above go into the big one, whose checks are harder.
 - **Someone else's hand in it** (a push to a small PR, closing it, another base, or a push to the ticket's branch) gives the ticket to the user,
   and nothing of theirs is overwritten. What they pushed to a small one isn't in the big one unless they merge it into the ticket's branch:
