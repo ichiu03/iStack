@@ -3,6 +3,7 @@ import { h, type Props, type VNode } from "../window/h.ts";
 import type { Option } from "../window/view.ts";
 
 export { moreRepos } from "./name-form.ts";
+export { repoOf } from "./report-parts.ts";
 
 /** Something to look at only: its picture is in the CSS. */
 export const art = (name: string): VNode =>

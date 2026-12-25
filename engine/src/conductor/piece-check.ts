@@ -5,10 +5,10 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RoutedTicket } from "../api.ts";
-import { gatherInput, type TicketText } from "../review/gather.ts";
+import { type Found, gatherInput, type TicketText } from "../review/gather.ts";
 import { noComment } from "../review/markdown.ts";
 import { type Reviewer, tryReview } from "../review/port.ts";
-import { findings, quoted } from "./brief.ts";
+import { findings, quoted, quotedWords } from "./brief.ts";
 import { removeTemp } from "./delete.ts";
 import { EVERY } from "./piece-github.ts";
 import type { PieceRow } from "./piece-rows.ts";
@@ -17,11 +17,19 @@ import type { RunnerDeps } from "./run.ts";
 /** What a check came to: a yes; a no, with why; or none, with why nobody could tell. */
 export type Answer = { is: "yes" } | { is: "no" | "none"; why: string };
 
-/** The piece as a ticket of its own, whose done criteria are its checks. */
+/** The noes that are open on work's branch, for who checks it (TicketText): nothing that its agent wrote. */
+export const foundIn = (noes: readonly PieceRow[]): Found[] =>
+  noes.map(({ attempt, n, reason }) => ({
+    part: `part ${n} of attempt ${attempt}`,
+    why: quotedWords(reason ?? "no reason given", 12_000),
+  }));
+
+/** The piece as a ticket of its own, whose done criteria are its checks; `noes`, those open on its branch. */
 export function pieceTicket(
   ticket: Pick<RoutedTicket, "number" | "title" | "type" | "size">,
   { title, checks }: Pick<PieceRow, "title" | "checks">,
   approved: string | null,
+  noes: readonly PieceRow[] = [],
 ): TicketText {
   const { number, type, size } = ticket;
   const all = [...checks, ...EVERY].map((one) => `- [ ] ${one}`).join("\n");
@@ -30,6 +38,7 @@ export function pieceTicket(
   // The ticket's own risk is judged on its one big pull request, which this can't merge without.
   return {
     ...{ number, title: ticket.title, type, size, risk: "low" }, // its own title: a rule goes by that
+    found: foundIn(noes),
     body: `### Goal
 One part of ticket #${number}, on its way into that ticket's own branch: ${title}
 
@@ -51,6 +60,8 @@ export interface Check {
   ticket: RoutedTicket;
   piece: PieceRow & { pr: number; tip: string };
   approved: string | null;
+  /** The noes that are open on its branch. */
+  noes: readonly PieceRow[];
   /** The kinds of mistake found in the repo before (kindsFound). */
   kinds: string[];
   reviewer: Reviewer;
@@ -58,6 +69,8 @@ export interface Check {
   started(pid: number): void;
   /** Hears what it has cost so far. */
   spent(usd: number): void;
+  /** Asked right before the agent starts: aborts `signal` when the ticket may no longer go on. */
+  may(): Promise<void>;
 }
 
 /**
@@ -66,17 +79,25 @@ export interface Check {
  */
 export async function checkPiece(
   { gh, env, isolation }: RunnerDeps,
-  { ticket, piece, approved, kinds, reviewer, signal, started, spent }: Check,
+  { ticket, piece, approved, noes, kinds, reviewer, signal, started, spent, may }: Check,
 ): Promise<{ answer: Answer; usd: number | null }> {
   const dir = await mkdtemp(join(tmpdir(), "istack-review-"));
   try {
     const { repo, pr } = piece;
     const input = await gatherInput({
       ...{ gh, repo, pr, dir, env, signal, url: isolation.remote?.(repo) },
-      ...{ ticket: pieceTicket(ticket, piece, approved), transcript: null, kinds },
+      ...{ ticket: pieceTicket(ticket, piece, approved, noes), transcript: null, kinds },
     });
     if (input.pr.head !== piece.tip) throw new Error(`its head moved to ${input.pr.head}`);
-    const { result } = await tryReview(reviewer, { ...input, spent }, { started });
+    const asked: Reviewer = {
+      name: reviewer.name,
+      async review(...its) {
+        await may();
+        signal.throwIfAborted();
+        return reviewer.review(...its);
+      },
+    };
+    const { result } = await tryReview(asked, { ...input, spent }, { started });
     const { verdict, summary, costUsd } = result;
     if (verdict === "ship") return { answer: { is: "yes" }, usd: costUsd };
     if (verdict === "fix") {

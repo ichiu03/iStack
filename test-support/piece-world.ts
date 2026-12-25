@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { BoardTicket } from "../engine/src/api.ts";
 import { sendBack, stopTicket, unapprove } from "../engine/src/conductor/approval.ts";
+import { newKeys } from "../engine/src/conductor/cloud-seal.ts";
 import { launch } from "../engine/src/conductor/launch.ts";
 import type { PieceRow } from "../engine/src/conductor/piece-rows.ts";
 import { Pieces } from "../engine/src/conductor/pieces.ts";
@@ -19,6 +20,8 @@ import { apart } from "../engine/src/private-names.ts";
 import type { Reviewer, ReviewInput } from "../engine/src/review/port.ts";
 import type { ReviewerOutput } from "../engine/src/review/result.ts";
 import { KEY, storeAt } from "./cant-do-world.ts";
+import { type CloudHub, cloudGithub, keyFile, sendsFile } from "./cloud-github.ts";
+import { CLOUD_TIMING } from "./cloud-timing.ts";
 import { FAKE_REPO } from "./github-fake.ts";
 import { sqlOn } from "./one-owner-world.ts";
 import { PieceGithub } from "./piece-github.ts";
@@ -32,9 +35,10 @@ export const pieceOf = (run: number, n: number) => `istack/7/piece/${run}-${n}`;
 /** Shell that commits a file for the piece `n`, and hands it in unless `asked` says otherwise. */
 export function part(
   n: number,
-  { subject = `Part ${n}`, file = `part-${n}.md`, text = "Done." } = {},
+  { subject = `Part ${n}`, file = `part-${n}.md`, text = "Done.", rights = [] as number[] } = {},
 ) {
-  const json = `{"commit": "%s", "title": "Title ${n}", "body": "Body ${n}", "checks": ["Part ${n} works"]}`;
+  const says = rights.length ? `, "rights": ${JSON.stringify(rights)}` : "";
+  const json = `{"commit": "%s", "title": "Title ${n}", "body": "Body ${n}", "checks": ["Part ${n} works"]${says}}`;
   return `mkdir -p "$box/pieces" "$(dirname '${file}')"
 echo '${text}' >> '${file}'
 git add . && git -c user.name=w -c user.email=w@example.com commit -qm '${subject}'
@@ -47,6 +51,9 @@ git add . && git -c user.name=w -c user.email=w@example.com commit -qm 'The rest
 echo 'The whole' > "$box/pr-title.txt"
 printf '## What and why\\nAll of it.\\n' > "$box/pr-body.md"
 `;
+/** Shell that says that the big pull request puts these parts right. */
+export const wholeRights = (...parts: number[]) =>
+  `printf '${JSON.stringify(parts)}' > "$box/pr-rights.json"\n`;
 /** Shell that asks for the big pull request with nothing more. */
 export const ALL_IN = `echo 'The whole' > "$box/pr-title.txt"
 printf '## What and why\\nAll of it.\\n' > "$box/pr-body.md"
@@ -89,11 +96,14 @@ export function enginesOf(
   dir: string,
   env: NodeJS.ProcessEnv,
   github: PieceGithub,
-  how: { reviewer: Reviewer; now: () => Date; minuteMs?: number },
+  how: { reviewer: Reviewer; now: () => Date; minuteMs?: number; partsMs?: number | undefined },
 ) {
   const file = (name: string) => join(dir, name);
+  const hub: CloudHub = { dir: file("hub"), origin: github.origin, agent: file("bin/claude") };
+  const inCloud = existsSync(hub.dir);
+  const gh = inCloud ? cloudGithub(hub, github.gh) : github.gh;
   const runner = new Runner({
-    ...{ storeFile: file("conductor.db"), registryFile: file("agents.yaml"), gh: github.gh, env },
+    ...{ storeFile: file("conductor.db"), registryFile: file("agents.yaml"), gh, env },
     ...{ settingsFile: file("settings"), ledgerFile: file("ledger.jsonl"), sandbox: true },
     ...{ claudeProjects: join(dir, "claude", "projects"), prices: async () => ({}) as never },
     isolation: {
@@ -108,6 +118,8 @@ export function enginesOf(
       graceMs: 300,
       fetchMs: 10_000,
       scanRetryMs: 1,
+      ...(how.partsMs && { partsMs: how.partsMs }),
+      ...(inCloud && { cloud: { ...CLOUD_TIMING, sentMs: 30 } }),
     },
     now: how.now,
   });
@@ -126,10 +138,24 @@ export interface PieceOptions {
   others?: string[];
   /** How long a minute of a run's quiet takes. */
   minuteMs?: number;
+  /** How often a run that works has its hand-ins looked at; without it, about as rarely as for real. */
+  partsMs?: number;
   /** The registry's text changed. */
   registry?: (text: string) => string;
   /** The ticket's text. */
   body?: string;
+  /** Its runs go to the pretend GitHub's machines (cloud-github.ts), which send what is saved this often. */
+  cloud?: { every: number; soon: number };
+}
+
+/** Where that GitHub keeps its runs, with the cloud switched on in the settings. */
+async function openHub(dir: string, sends: PieceOptions["cloud"]): Promise<void> {
+  const hub = { dir: join(dir, "hub") } as CloudHub;
+  await mkdir(hub.dir);
+  const { publicKey, privateKey } = newKeys();
+  await writeFile(keyFile(hub), privateKey);
+  await writeFile(sendsFile(hub), JSON.stringify(sends));
+  await writeFile(join(dir, "settings"), `cloud=on\ncloud_key=${publicKey}\n`);
 }
 
 /** The world, the ticket approved, each of whose runs does the next of `turns` in its clone. */
@@ -163,12 +189,13 @@ exit $code
   await mkdir(file("dying"));
   await writeFile(file("dying/git"), dying, { mode: 0o755 });
   const github = new PieceGithub(w.dir, w.origin, w.prsFile);
+  if (options.cloud) await openHub(w.dir, options.cloud);
   if (options.body) github.issue = { ...github.issue, body: options.body };
   const clock = { now: new Date(2026, 11, 21, 12) };
   const seen: ReviewInput[] = [];
   const answers = options.answers ?? {};
-  const { minuteMs = 60_000 } = options;
-  const how = { reviewer: byTitle(answers, seen), now: () => clock.now, minuteMs };
+  const { minuteMs = 60_000, partsMs } = options;
+  const how = { reviewer: byTitle(answers, seen), now: () => clock.now, minuteMs, partsMs };
   const newEngine = () => enginesOf(w.dir, w.env, github, how);
   const engine = newEngine();
   const store = storeAt(file("conductor.db"));
@@ -277,12 +304,14 @@ exit $code
         .filter(Boolean),
     /**
      * Has an engine in another process look on until all is over, killed right after it did what `pattern`
-     * describes (a git or gh call, or "review"); answers whether it was. Without one, it goes to the end.
+     * describes (a git or gh call, or "review"); answers whether it was. Without one, it goes to the end. With
+     * `works` it starts the ticket's run first, and is its engine.
      */
-    async other(pattern = ""): Promise<boolean> {
+    async other(pattern = "", works = false): Promise<boolean> {
       writeFileSync(file("kill-after"), pattern);
       const cli = join(import.meta.dirname, "piece-engine-cli.ts");
       const args = [cli, w.dir, w.origin, w.prsFile, clock.now.toISOString()];
+      if (works) args.push("works");
       const child = spawn(process.execPath, args, {
         env: w.env,
         stdio: ["ignore", "ignore", "inherit"],

@@ -56,6 +56,8 @@ export interface CiResult {
 export interface Criterion {
   id: string;
   text: string;
+  /** iStack asks it itself (`TicketText.found`): the PR needs no row of proof for it. */
+  own?: true;
 }
 
 export interface ReviewTicket {
@@ -72,6 +74,8 @@ export interface ReviewTicket {
   answered?: string;
   /** The proof the user wants to see; left out for a ticket that doesn't say. */
   wanted?: string;
+  /** What earlier checks found in parts of this work, which it says it puts right. */
+  found?: string;
   /** Its `type:` label, where whoever asks knows it. */
   type?: string | null;
   risk: string | null;
@@ -339,9 +343,16 @@ function namesProof(row: string, proof: ReviewInput["proof"]) {
 /** The criteria whose part the PR leaves for the user's yes, by its own rows: never by the reviewer's word. */
 function forYes({ ticket, pr, proof }: ReviewInput): Set<string> {
   if (isBenchmark(proof.ci)) return new Set();
-  const { claims } = readProof(ticket?.criteria ?? [], pr.body);
+  const asked = (ticket?.criteria ?? []).filter(({ own }) => !own);
+  const { claims } = readProof(asked, pr.body);
   return new Set([...claims].filter(([, row]) => leftForYes(row)).map(([id]) => id));
 }
+
+/** iStack's own question needs no row in the PR, but always an answer: without one it is unproven. */
+const answered = (one: CriterionResult): CriterionResult =>
+  one.status === "not-judged"
+    ? { ...one, status: "unproven", why: "the reviewer didn't say, and must" }
+    : one;
 
 /**
  * The adapter's criteria lined up with the ticket's: one per ticket criterion, in its order; a
@@ -357,17 +368,19 @@ function lineUpCriteria(
 ) {
   const byId = new Map(given.map((one) => [one.id, one]));
   const criteria = ticket?.criteria ?? [];
-  const { claims, problem: section } = readProof(criteria, pr.body);
-  return criteria.map(({ id }): CriterionResult => {
-    const one = byId.get(id) ?? {
-      ...{ id, status: "not-judged", proof: "", why: "the reviewer gave none" },
-    };
+  const asked = criteria.filter(({ own }) => !own);
+  const { claims, problem: section } = readProof(asked, pr.body);
+  const said = (id: string): CriterionResult =>
+    byId.get(id) ?? { id, status: "not-judged", proof: "", why: "the reviewer gave none" };
+  const byRow = (id: string): CriterionResult => {
+    const one = said(id);
     if (left.has(id)) return { ...one, status: "unproven", why: "the PR leaves it for your yes" };
     if (["unmet", "unproven"].includes(one.status) || isBenchmark(proof.ci)) return one;
     const row = claims.get(id) ?? null;
     const problem = rowProblem(row, row !== null && namesProof(row, proof), section);
     return problem ? { ...one, status: "unproven", why: problem.why } : one;
-  });
+  };
+  return criteria.map(({ id, own }) => (own ? answered(said(id)) : byRow(id)));
 }
 
 /**

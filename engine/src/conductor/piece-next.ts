@@ -6,7 +6,7 @@ import type { Attempt, RoutedTicket } from "../api.ts";
 import { changedSinceYes, nextTry } from "./again.ts";
 import type { Taken } from "./piece-github.ts";
 import type { PieceRow, TicketBranch } from "./piece-rows.ts";
-import { piecesReason, piecesWait, theirsWords } from "./piece-words.ts";
+import { piecesReason, piecesWait, theirsWords, unstartedWords } from "./piece-words.ts";
 import { questionWait } from "./questions.ts";
 import { type RoutingInput, toUser } from "./route.ts";
 import type { TicketStore } from "./store.ts";
@@ -68,7 +68,7 @@ export function afterPieces(store: TicketStore, ticket: RoutedTicket, after: Aft
   }
   if (ticket.state !== "running") store.setState(repo, number, "running", now); // where a next try starts from
   const run = store.attempts(repo, number).at(-1) as Attempt;
-  const theirs = theirsWords(store, run);
+  const theirs = theirsWords(store, run) ?? unstartedWords(store, run);
   if (theirs) {
     toUser(store, ticket, theirs, now);
     return true;

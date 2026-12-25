@@ -49,6 +49,10 @@ export type Intent =
   | { do: "openIssue" }
   /** Opens the repository's page on GitHub. */
   | { do: "openRepo" }
+  /** Opens the list of repos in the header, or closes it. */
+  | { do: "listRepos" }
+  /** Picks one from it, by its name. */
+  | { do: "showRepo"; repo: string }
   /** The button of the notice; `other` for its second one. */
   | { do: "notice"; other?: true }
   | { do: "resultsWindow"; window: ReportWindow }
@@ -157,6 +161,8 @@ export interface View {
   look: Look;
   /** The repository iStack works on, "owner/name"; left out until the board has been read. */
   repo?: string;
+  /** What the header has of the other repos; null or left out while there is none, and `repo` stands alone. */
+  repos?: RepoSwitch | null;
   /** One line when the engine isn't simply connected, or GitHub's first check may still bring tickets. */
   status: { state: "connecting" | "lost"; text: string } | null;
   /**
@@ -187,6 +193,31 @@ export interface View {
   call?: CallView | null;
   /** The decision logs of its runs, while their panel is open. */
   decisions?: DecisionsView | null;
+}
+
+/** The repos to pick from: one is on show, and all in the window but its settings and results is about it. */
+export interface RepoSwitch {
+  open: boolean;
+  /** What goes on in the ones that aren't on show; null for nothing. */
+  elsewhere: {
+    /** "Alfred waits in second"; null when he has nothing going on in any. */
+    alfred: string | null;
+    /** "2 wait, trouble elsewhere"; null when nothing waits and nothing is wrong. */
+    count: string | null;
+  } | null;
+  /** iStack's own first. */
+  rows: RepoRow[];
+}
+
+export interface RepoRow {
+  /** "owner/name". */
+  repo: string;
+  shown: boolean;
+  /** "2 wait for you, 1 agent at work". */
+  says: string;
+  /** What is wrong with it, in a sentence; else null. */
+  wrong: string | null;
+  canPick: boolean;
 }
 
 /** It comes by itself and is no panel: it never covers the ticket's buttons or takes focus. */
@@ -611,6 +642,8 @@ export interface BarView {
 }
 
 export interface AlfredView {
+  /** "About octo/demo": which repo he is asked about; left out while there is only one. */
+  about?: string;
   phase: AlfredPhase;
   /** "Alfred is reading the code…", "2 tickets filed: #14, #15"; null when there is nothing to say. */
   status: string | null;
@@ -655,6 +688,8 @@ export interface DraftView {
 }
 
 export interface ResultsView {
+  /** Which repos they are of; left out while there is only one. */
+  of?: string;
   window: ReportWindow;
   windows: Option[];
   /** Null while loading, or when nothing has been recorded: then `empty` says so. */
@@ -696,6 +731,8 @@ export interface AutopilotSettings {
 }
 
 export interface SettingsView {
+  /** Which repos they hold for; left out while there is only one. */
+  of?: string;
   looks: Option[];
   /** Voice mode, merging by itself, the daily money limit and each agent. */
   toggles: { id: string; label: string; hint: string | null; on: boolean; disabled: boolean }[];
@@ -872,6 +909,15 @@ export const IDS = {
   window: "window",
   /** A button with the repository's full name, always in sight; none while the view has no `repo`. */
   repo: "repo",
+  /** With more than one repo, that button opens `repoList`, and holds what waits in the others. */
+  repoElsewhere: "repo-elsewhere",
+  repoList: "repo-list",
+  /** A button in the list, one per repo, with `data-id`, its name, and `aria-current` on the one on show. */
+  repoPick: "repo-pick",
+  /** The list's last: opens the repo on show on GitHub. */
+  repoOpen: "repo-open",
+  /** In a panel: which repo, or that it is all of them, what is in it is about. */
+  repoOf: "repo-of",
   /** In the header while autopilot is on: a button to the settings, and `autopilotOff`. */
   autopilotPill: "autopilot-pill",
   autopilotOff: "autopilot-off",

@@ -253,7 +253,9 @@ describe("no answer to a small pull request", LONG, () => {
     const w = await ranWorld([`${THREE}${WHOLE}`]);
     w.github.ci(PART_2, "unstarted");
     await inTheBig(w);
-    expect(w.read((s) => s.ticketPieces(KEY))[1]?.reason).toBe("GitHub didn't start its checks");
+    expect(w.read((s) => s.ticketPieces(KEY))[1]?.reason).toMatch(
+      /^GitHub didn't start its checks: /,
+    );
   });
 
   it("is the user's then when nothing else is to come of its run, and no other run is paid", async () => {

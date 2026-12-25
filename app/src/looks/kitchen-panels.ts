@@ -19,7 +19,7 @@ import { changing, checklist, field, filedNews, withTickets } from "./alfred-par
 import { autopilotSettings } from "./autopilot-parts.ts";
 import { leftovers } from "./clean-up-parts.ts";
 import { decisionBody } from "./decision-parts.ts";
-import { art, button, choices, icon, moreRepos, part } from "./kitchen-parts.ts";
+import { art, button, choices, icon, moreRepos, part, repoOf } from "./kitchen-parts.ts";
 import { modelRows } from "./model-rows.ts";
 import { nameForm, outsider } from "./name-form.ts";
 import { approvalsLine, makeReport, openReport, reportBody } from "./report-parts.ts";
@@ -86,7 +86,8 @@ function drawAlfredButton(panel: Panel | null, act: Act): VNode {
 
 export function drawPanel(view: View, act: Act): Child {
   const { panel, results, settings, alfred, log } = view;
-  if (panel === "alfred") return frame(panel, "Alfred", drawAlfred(alfred, act), act);
+  if (panel === "alfred")
+    return frame(panel, "Alfred", drawAlfred(alfred, act), act, repoOf(alfred.about));
   if (panel === "results") return frame(panel, "Results", drawResults(results, act), act);
   if (panel === "settings") return frame(panel, "Settings", drawSettings(settings, act), act);
   if (panel === "report") {
@@ -222,6 +223,7 @@ function drawResults(view: ResultsView, act: Act): Child[] {
   const show = (id: string) => act({ do: "resultsWindow", window: id as ReportWindow });
   return [
     choices(IDS.resultsWindow, "Which results", windows, show),
+    repoOf(view.of),
     figures && h("dl", { key: "figures", class: "k-figures" }, figures.map(drawFigure)),
     approvalsLine(view, "k-approvals"),
     empty !== null && h("p", { "data-testid": IDS.resultsEmpty, class: "k-board-note" }, empty),
@@ -247,6 +249,7 @@ function drawSettings(settings: SettingsView, act: Act): Child {
   return h(
     "div",
     { class: "k-settings" },
+    repoOf(settings.of),
     error !== null &&
       h("p", { "data-testid": IDS.settingsError, class: "k-error", role: "alert" }, error),
     h(

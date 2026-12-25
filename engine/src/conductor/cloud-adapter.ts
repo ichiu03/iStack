@@ -57,12 +57,14 @@ import {
   pause,
   type RunState,
   runState,
+  type SeenSave,
   StartRefused,
   StartUnknown,
   startRun,
   takeIn,
   WorkRefused,
 } from "./cloud-run.ts";
+import { type Going, piecesSent, SentSaves, saveSent, type Working } from "./cloud-saves.ts";
 import { newKeys } from "./cloud-seal.ts";
 import { onlyWords } from "./cloud-words.ts";
 import { MOST_BYTES } from "./conversations.ts";
@@ -80,6 +82,7 @@ import {
   saveWork,
   serial,
 } from "./isolation.ts";
+import type { TakenFiles } from "./piece-rows.ts";
 import { piecesDir } from "./piece-take.ts";
 import { PSTACK } from "./playbooks.ts";
 import { lockfileRefusal } from "./preinstall.ts";
@@ -88,6 +91,7 @@ import { questionsFile } from "./question-brief.ts";
 import { makeRoom } from "./unsaved.ts";
 import {
   type CloudPlaces,
+  type GoingHanded,
   NoCloud,
   NothingRan,
   type Saved,
@@ -102,6 +106,8 @@ const message = (error: unknown) => (error as Error).message;
 /** GitHub ends the job after 3.5 hours (cloud-run.yml), so by then a run that was working is over. */
 const GONE_MS = 4 * 60 * 60_000;
 const TIMING = { findMs: 3_000, finds: 20, pollMs: 15_000, againMs: AGAIN_MS, goneMs: GONE_MS };
+/** How often a run that works is asked for what it sent. */
+const SENT_MS = 45_000;
 /** How often the work of a run that is over may not be had before it counts as lost. */
 const TRIES = 4;
 /** How many lines of what a run printed are read before anything else gets a turn. */
@@ -148,6 +154,20 @@ class CloudRun extends ClaudeRun {
   #writing: Promise<void> = Promise.resolve();
   /** Aborted, and made anew, to end a wait at once. */
   #nap = new AbortController();
+  /** The attempt of the run that works on GitHub, by its last look; 0 while none does. */
+  #works = 0;
+  /** What it sent while it works, and the newest of that whose parts were taken in, and whose work was saved. */
+  readonly #sent: SentSaves;
+  #parts?: SeenSave;
+  #saved?: Going;
+  /** Why the last of it couldn't be saved, said once. */
+  #unsaved = "";
+  /** How often a file GitHub has of a run that is over, but can't hand over, is still asked for before an older one is taken. */
+  #patience = TRIES;
+  /** Not before then is its clone made again for what it sent, once that went wrong. */
+  #again = 0;
+  /** Its clone being made again, and got ready. */
+  #making?: Promise<Clone>;
   /** What was last logged of GitHub's troubles, so each is said once. */
   #said = "";
   /** The job's public key, which what it is sent is sealed to. */
@@ -163,6 +183,18 @@ class CloudRun extends ClaudeRun {
     super({ ...context, spent: () => {} });
     this.#places = places;
     this.#count = context.spent;
+    const sentMs = places.timing?.sentMs ?? SENT_MS;
+    this.#sent = new SentSaves(() => this.#working(), sentMs, context.log);
+  }
+
+  /** Where to ask for what it sent, while it works there; null while it doesn't, or its engine goes. */
+  #working(): Working | null {
+    const kept = this.#kept;
+    if (!kept?.run || !this.#works || this.#over || this.#left) return null;
+    const { request, privateKey, run } = kept;
+    const { repo } = this.context.attempt;
+    const its = { id: run, request, privateKey };
+    return { gh: this.#gh, repo, run: its, attempt: this.#works };
   }
 
   /** Sets the dollars the run counts for. */
@@ -455,8 +487,10 @@ class CloudRun extends ClaudeRun {
   async #seen(kept: KeptRun): Promise<RunState["state"]> {
     try {
       if ((kept.asked?.times ?? 0) > 1) await this.#onlyOldest(kept);
-      const { state } = await runState(this.#gh, this.context.attempt.repo, kept.run as number);
+      const { repo } = this.context.attempt;
+      const { state, attempt } = await runState(this.#gh, repo, kept.run as number);
       this.#unseen = null;
+      this.#works = state === "running" ? attempt : 0;
       return state;
     } catch (error) {
       if (error instanceof GithubError && !error.gone) throw error;
@@ -476,16 +510,35 @@ class CloudRun extends ClaudeRun {
     }
     const { request, privateKey } = kept;
     // Before its work is fetched: this may need GitHub too, and what goes wrong after is the work's fault.
-    this.clone ??= await this.#cloneAgain(request.base);
-    if (request.merge && !this.clone.merged) {
-      await bringBase(this.clone, request.merge, toolEnv(this.context.deps.env));
-    }
+    const clone = await this.#ownClone(request);
     const run = { id: kept.run as number, request, privateKey };
-    const result = await fetchResult(this.#gh, attempt.repo, run);
-    await this.#take(this.clone, result).catch((error) => {
+    const [seen, isPatient] = [this.#seenSave(kept), this.#patience > 0];
+    this.#patience -= 1;
+    const result = await fetchResult(this.#gh, attempt.repo, run, seen, isPatient);
+    await this.#take(clone, result).catch((error) => {
       throw new WorkRefused(message(error));
     });
     return "over";
+  }
+
+  /** The newest save this engine or one before it had in hand. */
+  #seenSave({ sent }: KeptRun): SeenSave | undefined {
+    const all = [sent, this.#parts, this.#saved].flatMap((one) => one ?? []);
+    return all.toSorted((a, b) => b.attempt - a.attempt || b.save - a.save)[0];
+  }
+
+  /** Its clone here, with the base it is to merge: made again when the engine that made it is gone. */
+  #ownClone({ base, merge }: CloudRequest): Promise<Clone> {
+    this.#making ??= (async () => {
+      this.clone ??= await this.#cloneAgain(base);
+      if (merge && !this.clone.merged) {
+        await bringBase(this.clone, merge, toolEnv(this.context.deps.env));
+      }
+      return this.clone;
+    })().finally(() => {
+      this.#making = undefined;
+    });
+    return this.#making;
   }
 
   /** What a job asks comes back as it ends, and nothing gets into one that runs. */
@@ -494,6 +547,64 @@ class CloudRun extends ClaudeRun {
   }
   override async answers(): Promise<number | null> {
     return null;
+  }
+  override async pieceNews(): Promise<void> {}
+
+  /** The newest of what it sent, unless `done` is that or a newer one, or there is nothing to do with it. */
+  async #newer(done: SeenSave | undefined): Promise<{ got: Going; clone: Clone } | null> {
+    if (this.onlyLooks) return null;
+    const got = await this.#sent.newest();
+    const kept = this.#kept;
+    if (!got || !kept) return null;
+    const isOld = (one?: SeenSave) => one?.attempt === got.attempt && got.save < one.save;
+    if (isOld(kept.sent) || (done?.attempt === got.attempt && got.save <= done.save)) return null;
+    if (Date.now() < this.#again) return null;
+    const clone = await this.#ownClone(kept.request).catch((error) => {
+      this.#again = Date.now() + SENT_MS; // GitHub's trouble, say
+      throw error;
+    });
+    return this.#over ? null : { got, clone };
+  }
+
+  /** The parts in the newest of what it sent; what doesn't work out is tried with the next one. */
+  override async goingPieces(had: TakenFiles): Promise<GoingHanded | null> {
+    const { attempt, deps } = this.context;
+    const next = attempt.fix_pr ? null : await this.#newer(this.#parts);
+    if (!next) return null;
+    const { got, clone } = next;
+    this.#parts = got;
+    if (!got.pieces) return null;
+    const here = { clone, env: toolEnv(deps.env), fetchMs: deps.fetchMs };
+    return piecesSent(attempt, got, had, here, (text) => asHere(text, clone.dir));
+  }
+
+  /** Saves the newest of what it sent, uncommitted files included, when that is other work than was saved. */
+  override async saveNow(): Promise<Saved | null> {
+    const { attempt, deps } = this.context;
+    const next = await this.#newer(this.#saved);
+    if (!next) return null;
+    const { got, clone } = next;
+    const before = this.#saved;
+    if (got.tip === before?.tip && got.rest === before.rest) {
+      this.#saved = got;
+      return null;
+    }
+    const saved = await saveSent(attempt, got, {
+      ...{ clone, env: toolEnv(deps.env), fetchMs: deps.fetchMs },
+    });
+    if (saved && !saved.saved) {
+      // Not counted as saved: the same is tried again at the next go, should nothing newer have come.
+      const why = `couldn't save what it sent while it works: ${saved.lost}`;
+      if (why !== this.#unsaved) this.context.log(why);
+      this.#unsaved = why;
+      return null;
+    }
+    this.#saved = got;
+    if (saved && this.#kept) {
+      const { attempt, save } = got;
+      await this.#keep(Object.assign(this.#kept, { sent: { attempt, save } }));
+    }
+    return saved;
   }
 
   /** Its clone as the engine that started it made it, which left its own at the path. */
@@ -723,6 +834,7 @@ class CloudRun extends ClaudeRun {
     const { attempt, deps } = this.context;
     const { clone } = this;
     const got = this.#got;
+    if (!got && this.#kept?.sent) return { saved: null, lost: LAST_LOST, further: false };
     if (!clone || !got || this.onlyLooks) return null;
     if (this.#refused) return { saved: null, lost: this.#refused, further: false };
     const env = toolEnv(deps.env);
@@ -759,6 +871,9 @@ class CloudRun extends ClaudeRun {
 
 /** The Runner's words for it (claude-worker.ts, apiFailure): on GitHub it is another login than here. */
 const REFUSED_LOGIN = "cut short by a refused login";
+
+/** Said of a run whose end never came, though some of its work was saved on the way (saveNow). */
+const LAST_LOST = "what it did after that couldn't be fetched from GitHub";
 
 /** GitHub's clear no is a run for the Mac; anything else may pass. */
 function turnedDown(error: unknown): never {

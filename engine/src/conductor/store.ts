@@ -696,9 +696,10 @@ function storeOn(db: DatabaseSync, file: string): TicketStore {
         ...failedRuns(repo, number),
         ...reviews.fixesAskedOf(repo, number),
         ...undos.brokeMain({ repo, number }),
-        ...pieces.refused({ repo, number }),
       ];
-      return new Set(runs.map(({ attempt }) => attempt)).size;
+      // Each no by itself: a run that puts one right and fails after that has failed as often as if each had ended it.
+      const noes = pieces.refused({ repo, number }).length;
+      return new Set(runs.map(({ attempt }) => attempt)).size + noes;
     },
     failedRuns,
     forgetFailures(repo, number) {

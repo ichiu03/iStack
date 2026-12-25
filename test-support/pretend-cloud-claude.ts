@@ -146,12 +146,31 @@ const EXTRAS: Record<string, (box: string) => unknown> = {
     talk("opened its connections");
   },
   "no-pr": () => {},
+  /** Packages an install made, which the repo ignores as most do, and a new file. */
+  "ignored-packages": () => {
+    commit(".gitignore", "node_modules\n");
+    mkdirSync(join("node_modules", "a"), { recursive: true });
+    writeFileSync(join("node_modules", "a", "a.js"), "a\n");
+    writeFileSync("half.md", "Half done.\n");
+  },
+  /** One of those added by force, and not committed. */
+  "forced-package": () => {
+    execFileSync("git", ["add", "-f", "node_modules/a/a.js"]);
+  },
   /** A fixture's packages committed; beside them a new file, and packages an install made, both not. */
   packages: () => {
     for (const one of ["fix", "lib"]) mkdirSync(join(one, "node_modules"), { recursive: true });
     commit("fix/node_modules/a.js", "a\n");
     for (const path of ["fix/node_modules/b.js", "lib/node_modules/c.js"])
       writeFileSync(path, "new\n");
+  },
+  /** A small pull request it goes on writing until the file `enough` is in its home. */
+  part: async (box) => {
+    mkdirSync(join(box, "pieces"));
+    for (let text = "."; !existsSync(join(process.env.HOME ?? "", "enough")); text += ".") {
+      writeFileSync(join(box, "pieces", "1.json"), text);
+      await sleep(50);
+    }
   },
   slow: () => {},
 };

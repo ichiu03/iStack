@@ -979,8 +979,19 @@ async function nameSave(
   env: NodeJS.ProcessEnv,
   timeoutMs: number,
 ): Promise<void> {
-  const ref = savedRef(attempt);
   await unlockSaved(clone.mirror, attempt);
+  await bringIn(clone, apart, savedRef(attempt), commit, env, timeoutMs);
+}
+
+/** Brings a commit from the quarantine into the mirror, as `ref`. */
+async function bringIn(
+  clone: Clone,
+  apart: Clone,
+  ref: string,
+  commit: string,
+  env: NodeJS.ProcessEnv,
+  timeoutMs: number,
+): Promise<void> {
   await git(["-C", apart.mirror, ...SAFE, "update-ref", ref, commit], hardened(env));
   // On the disk before it is said to be saved: the machine may stop at any time.
   const safely = ["-c", "core.fsync=committed"];
@@ -989,6 +1000,9 @@ async function nameSave(
   await git(args, hardened(env), timeoutMs);
 }
 
+/** Puts a run's work in the quarantine by itself, for one whose clone doesn't have it, and answers its commit. */
+export type Bring = (apart: Clone) => Promise<string>;
+
 /**
  * Saves the work of a run that handed in no PR in the mirror (savedRef): its commits and, on top, what
  * it left uncommitted (commitRest), if they pass all a push must (checkIncoming), the secret scan
@@ -996,7 +1010,7 @@ async function nameSave(
  * changes are then uncommitted ones. When what is uncommitted can't be read safely, its commits alone. Null
  * when it did nothing. All of it is read and checked in a quarantine, so the mirror never holds what is
  * refused, and nothing leaves this machine. With `whole`, all of it is committed already, but for what
- * that says of the rest.
+ * that says of the rest; its `bring` then gets it, when it isn't in the clone.
  * Only what is Refused is given up. When anything else goes wrong, a full disk say, it throws, or answers
  * `kept` when its commits are saved all the same: the clone is then still needed, for another go.
  */
@@ -1005,12 +1019,12 @@ export async function saveWork(
   attempt: Attempt,
   env: NodeJS.ProcessEnv,
   timeoutMs = 120_000,
-  whole?: { left: string | null },
+  whole?: { left: string | null; bring?: Bring },
 ): Promise<Saved | null> {
   const apart = await quarantine(clone, attempt, env);
   const keep = (kept: Kept) => keepSave(clone, apart, attempt, kept, env, timeoutMs);
   try {
-    const made = await harvest(apart, attempt, env, timeoutMs);
+    const made = await (whole?.bring?.(apart) ?? harvest(apart, attempt, env, timeoutMs));
     if (whole) return await keep({ commit: made, tip: null, lost: whole.left, left: [] });
     const { tip, left } = await lastGood(apart, made, env);
     const all = async (without?: RegExp) => {
@@ -1060,6 +1074,30 @@ export async function saveCommits(
       env,
       timeoutMs,
     );
+  } finally {
+    await remove(apart.mirror, { in: clone.mirror });
+  }
+}
+
+/**
+ * Does `work` on a snapshot of the branch of a run that still works, in the quarantine: only the commit it answers,
+ * with what that is made of, gets into the mirror, as `ref`. Null for none. `bring`: its work isn't in the clone.
+ */
+export async function takeApart(
+  clone: Clone,
+  attempt: Attempt,
+  ref: string,
+  work: (apart: Clone, made: string) => Promise<string | null>,
+  env: NodeJS.ProcessEnv,
+  timeoutMs = 120_000,
+  bring?: Bring,
+): Promise<void> {
+  const apart = await quarantine(clone, attempt, env);
+  try {
+    const made = await (bring?.(apart) ?? harvest(apart, attempt, env, timeoutMs));
+    if (!bring) await checkCloneGit(clone); // again: the agent works on
+    const commit = await work(apart, made);
+    if (commit) await bringIn(clone, apart, ref, commit, env, timeoutMs);
   } finally {
     await remove(apart.mirror, { in: clone.mirror });
   }

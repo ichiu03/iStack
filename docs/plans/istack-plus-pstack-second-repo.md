@@ -13,7 +13,7 @@ the code again before building. Delete this file when 10.9 ships. Paths start at
 ## 1. Places that assume one repo or this repo
 
 ### A. One repo
-Done but for the window's rows (`app/`), which are piece 4, and the cloud's (`cloud_key`, `inCloud`), which are piece 5: the cloud
+Done, the window's rows (`app/`) in piece 4, but for the cloud's (`cloud_key`, `inCloud`), which are piece 5: the cloud
 stays off for another repo. `docs/architecture.md`, "More than one repo", says how.
 
 | Where | What must change |
@@ -121,7 +121,8 @@ route takes the repo. Autopilot by voice (`autopilot.sh`) is still iStack's own 
 - Pass: with the limit of one review, only one runs across both repos.
 - Pass: the daily limit counts both. Old ledger lines still read as iStack's.
 
-**4. The window and Alfred.** The header switch; board, evidence, try, links and Alfred follow it.
+**4. The window and Alfred.** The header switch; board, evidence, try, links and Alfred follow it. Built, on pretend repos
+(`e2e/repos.spec.ts`, `app/test/repos.test.ts`); `docs/architecture.md`, "More than one repo", says how.
 - Pass: switching shows only that repo's tickets, and PR 5 opens that repo's PR 5.
 - Pass: a ticket agreed with Alfred is filed in the repo shown, and the window names the repo before the yes.
 - Pass: something waiting in the other repo shows on the switch.
