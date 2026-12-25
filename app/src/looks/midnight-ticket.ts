@@ -15,7 +15,7 @@ import { adviceLine, noFoot, noteLine } from "./group-parts.ts";
 import { type Icon, icon } from "./midnight-art.ts";
 import { button, part, segments } from "./midnight-parts.ts";
 import { toDrafts } from "./problem-parts.ts";
-import { askedParts, PART, readingOrder } from "./review-parts.ts";
+import { askedParts, noPstackPart, PART, readingOrder } from "./review-parts.ts";
 import { toRough } from "./rough-parts.ts";
 import { checksBody, doneResults, seeBody } from "./see-parts.ts";
 
@@ -192,6 +192,7 @@ export const ticketPage = (ticket: TicketView, away: boolean, act: Act): VNode =
           written("Reasoning", IDS.reasoning, ticket.reasoning),
           ticket.done.length > 0 &&
             part(PART.done, h("ul", { class: "done" }, ticket.done.map(doneRow))),
+          noPstackPart(ticket, part),
           checkersPart(ticket, part),
           ...askedParts(ticket, part),
           written("Ticket", IDS.text, ticket.text),

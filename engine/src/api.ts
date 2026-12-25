@@ -659,7 +659,9 @@ export interface TryState {
  * ticket is wrong, unclear or impossible, in `reason`, so the ticket is with the user); `outside`
  * (the network, GitHub or Claude's API ended it or kept its work from being handed in); `looked` (the
  * last look after the last failed try, with what it found in `reason`); `planned` (a run that only
- * plans handed in its plan) and `unplanned` (it ended without one the user can read). Only `failed`,
+ * plans handed in its plan) and `unplanned` (it ended without one the user can read); `not_trivial` (it
+ * called its change trivial and iStack doesn't, so nothing was pushed and the same agent does it with
+ * pstack). Only `failed`,
  * and `killed` with no new work saved by anything but a crash, count toward `max_failed_attempts`.
  */
 export const RUN_OUTCOMES = [
@@ -676,6 +678,7 @@ export const RUN_OUTCOMES = [
   "looked",
   "planned",
   "unplanned",
+  "not_trivial",
 ] as const;
 export type RunOutcome = (typeof RUN_OUTCOMES)[number];
 
@@ -759,6 +762,8 @@ export interface PlanView {
    * next run, or the one going on, builds.
    */
   step: "plans" | "waits" | "okayed";
+  /** Its plan is built, or is to be, or was, without the user's okay: autopilot was on; else left out. */
+  skips?: true;
   /** Its last plan, unless the ticket has changed since. */
   words: PlanWords | null;
   /** What the user asked to change in that plan, while another is due or being made. */
@@ -1097,6 +1102,11 @@ export interface BoardTicket extends RoutedTicket {
   last_look?: LastLookView;
   /** For a high-risk ticket that waits, is approved or runs: its plan; else left out. */
   plan?: PlanView;
+  /**
+   * What the user never okayed, in a sentence: the plan its pull request was built by, and once iStack
+   * merged that, the merge. Left out for nothing.
+   */
+  unasked?: string;
   /** The questions of taste behind what its PR holds, once that is in review or merged; else left out. */
   taste?: TasteView[];
   /** With those: its PR ends in commits iStack didn't put there, which a change would go on top of. */
@@ -1105,6 +1115,11 @@ export interface BoardTicket extends RoutedTicket {
   checkers?: CheckersView;
   /** Whether a run of it that ended left a decision log (conductorDecisions); left out before one has. */
   decisions?: TicketDecisions;
+  /**
+   * That what its PR holds was made without pstack, or which part of it, as its agent called it trivial and
+   * iStack agreed, with the agent's reason in quotation marks; else left out.
+   */
+  without_pstack?: string;
   /** The user sent it back, and it waits for what to change, or to be put back; else left out. */
   sent_back?: true;
   /** The rough versions it names, the user's to open; left out for none. */
@@ -1177,7 +1192,62 @@ export interface Board {
   pstack?: PstackView;
   /** The tickets with a saved conversation that iStack should have deleted and couldn't; else left out. */
   left_conversations?: number[];
+  /** As GET autopilot; left out while it can't be read. */
+  autopilot?: AutopilotView;
 }
+
+/** A ticket autopilot covers, or would. */
+export interface AutopilotTicket {
+  number: number;
+  title: string;
+  /** Why it waits for the user even so, as far as is known now, in a few plain words; null when it merges. */
+  waits: string | null;
+  /** It is high risk, so it merges once a whole group of fresh agents has passed it; else left out. */
+  group?: true;
+  /** It is high risk, and its plan is built without the user's okay; else left out. */
+  plans?: true;
+}
+
+/** What turning autopilot on would do: said to the user before their yes, which names its `version`. */
+export interface AutopilotOffer {
+  /** Stands for exactly these tickets as they read now. */
+  version: string;
+  tickets: AutopilotTicket[];
+  /** One plain sentence: which tickets, what merges without the user, and what still waits. */
+  says: string;
+}
+
+/** Autopilot, while it is on. */
+export interface AutopilotOn {
+  /** When it was turned on (ISO). */
+  at: string;
+  /** The user said they're going to bed: the Mac is kept awake until the work ends. */
+  bed: boolean;
+  /** What they said on the call, in their words; null for a press in the window. */
+  words: string | null;
+  /** The tickets it was turned on for; `over` once it no longer covers one, and why. */
+  tickets: (AutopilotTicket & { over: string | null })[];
+  says: string;
+  /** What becomes of the Mac, in plain words; null when they aren't going to bed. */
+  mac: string | null;
+}
+
+/** GET autopilot, and what turning it on or off answers. */
+export interface AutopilotView {
+  on: AutopilotOn | null;
+  /** Null when there is no approved ticket to cover. */
+  offer: AutopilotOffer | null;
+  /** Why nothing would merge all the same, in plain words, such as paused reviews; else null. */
+  held: string | null;
+  /** Only in the answer to turning it off: what goes on all the same, in plain words; left out for nothing. */
+  still?: string;
+}
+
+/**
+ * POST autopilotOn: the user's yes to the offer of that `version`. `bed` is their press in the window;
+ * `words` is what they said on a call, which must name autopilot or say that they're going to bed.
+ */
+export type AutopilotYes = { version: string } & ({ bed: boolean } | { words: string });
 
 export const SHIPPED_SHOWN = 50;
 
@@ -1227,6 +1297,10 @@ export interface CatchUpTicket {
    * there are none. Nothing waits for them, so they never make a ticket one that waits.
    */
   taste?: TasteView[];
+  /** As `BoardTicket.without_pstack`. */
+  without_pstack?: string;
+  /** What the user never okayed, as `BoardTicket.unasked`: only on what waits, is ready or was merged. */
+  unasked?: string;
 }
 
 /** What a merge went by, as it was when the engine merged. */
@@ -1235,6 +1309,8 @@ export interface MergeProof {
   review: { verdict: "ship"; summary: string; findings: { severity: string; title: string }[] };
   /** What the done check would have flagged to the user, such as a criterion without proof. */
   notes: string[];
+  /** What autopilot did without the user's okay: this merge, and building the plan. Left out for neither. */
+  autopilot?: { merge?: true; plan?: true };
   /** How risky it was, by its files and its ticket's label; left out by a merge from before this was kept. */
   risk?: string | null;
 }
@@ -1843,6 +1919,9 @@ export const ROUTES = {
   catchUp: "/catch-up",
   catchUpSeen: "/catch-up/seen",
   names: "/settings/names",
+  autopilot: "/autopilot",
+  autopilotOn: "/autopilot/on",
+  autopilotOff: "/autopilot/off",
   ledgerReport: "/ledger/report",
   ledgerResults: "/ledger/results",
   conductorSync: "/conductor/sync",

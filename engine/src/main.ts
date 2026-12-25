@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { Alfred } from "./alfred/alfred.ts";
 import { rulesPath } from "./alfred/rules.ts";
 import { buildId, enginePort, settingsPath } from "./api.ts";
+import { AutopilotWatch } from "./conductor/autopilot-watch.ts";
 import { Merges } from "./conductor/merges.ts";
 import { Plants } from "./conductor/planted.ts";
 import { ReviewMinutes } from "./conductor/review-minutes.ts";
@@ -109,6 +110,7 @@ try {
   const alfred = new Alfred({ ...asAlfred, rough });
   const problems = new Problems({ ...asAlfred, starts: runs.runner.deps.sandbox === true });
   const tries = new Tries({ env: process.env });
+  const autopilot = new AutopilotWatch({ runner: runs.runner, repo });
   const server = await startEngine({
     port,
     settingsFile,
@@ -120,7 +122,7 @@ try {
     build: await buildId(import.meta.dirname),
     dispatch: runs,
     ...{ alfred, problems, rough },
-    tries,
+    ...{ tries, autopilot },
   });
   // Said once, as it starts: from then on whatever would write to GitHub refuses, saying the same.
   await repos().then(
@@ -158,6 +160,8 @@ try {
   // Likewise: merges by itself what passed everything, while the user's setting is on.
   const merges = new Merges({ runner: runs.runner, repo });
   merges.start();
+  // Likewise: goes on with autopilot, if the user has it on.
+  autopilot.start();
   // Likewise: watches what those merges do to the default branch, and undoes one that breaks it.
   const undos = new Undos({ runner: runs.runner, repo });
   undos.start();
@@ -200,6 +204,7 @@ try {
       const ended = Promise.all([
         starts.stop(),
         merges.stop(),
+        autopilot.stop(),
         undos.stop(),
         minutes.stop(),
         runs.runner.shutdown(20_000),

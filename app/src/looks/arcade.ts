@@ -19,12 +19,13 @@ import {
 import { checkersPart, planPart, tastePart } from "./agent-parts.ts";
 import { alfredFace, box, icon, type Mark, mark, robot } from "./arcade-art.ts";
 import { bar, howChecked, options, panel, press, section } from "./arcade-panels.ts";
+import { autopilotPill } from "./autopilot-parts.ts";
 import { callCard } from "./call-parts.ts";
 import { decisionLine } from "./decision-parts.ts";
 import { adviceLine, groupBox, groupHeading, noteLine, parts } from "./group-parts.ts";
 import { toDrafts } from "./problem-parts.ts";
 import { repoName } from "./repo-name.ts";
-import { askedParts, PART, readingOrder } from "./review-parts.ts";
+import { askedParts, noPstackPart, PART, readingOrder } from "./review-parts.ts";
 import { toRough } from "./rough-parts.ts";
 import { checksBody, doneResults, seeBody } from "./see-parts.ts";
 
@@ -41,6 +42,7 @@ export const arcade: LookModule = {
         { class: "arc-top" },
         h("h1", null, "iStack"),
         repoName(view, act, "arc-repo", icon("away")),
+        autopilotPill(view, act),
       ),
       street(view, act),
       alerts(view, act),
@@ -349,6 +351,7 @@ const text = (ticket: TicketView, act: Act): Child[] => [
   ticket.see && section(PART.see, "arc-see", seeBody(ticket.see)),
   ticket.text && h("p", { class: "arc-text", "data-testid": IDS.text }, ticket.text),
   ...sections(ticket),
+  noPstackPart(ticket, (title, body) => section(title, "arc-tests", body)),
   checkersPart(ticket, (title, body) => section(title, "arc-tests", body)),
   ...askedParts(ticket, (title, body) => section(title, "arc-tests", body)),
   decisionLine(ticket, act, "arc-button arc-small"),

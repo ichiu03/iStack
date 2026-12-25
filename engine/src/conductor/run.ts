@@ -22,8 +22,9 @@ import { readCloud, readCloudKey } from "../settings.ts";
 import { proofsFolder } from "../try/kept-pictures.ts";
 import { afterLastLook, nextTry } from "./again.ts";
 import { agentLine, readPlan } from "./agent-words.ts";
+import type { BranchChange } from "./branch-files.ts";
 import { isOver } from "./clashes.ts";
-import { claudeCode, command, startedAt } from "./claude-adapter.ts";
+import { CLONE_GONE, claudeCode, command, saving, startedAt } from "./claude-adapter.ts";
 import { cloudBeside, forgetOthers } from "./cloud-kept.ts";
 import { endStray } from "./cloud-strays.ts";
 import { type Conversations, conversationsBeside, conversationsIn } from "./conversations.ts";
@@ -35,17 +36,20 @@ import { dropTree } from "./drop-tree.ts";
 import { NOT_SHOWN, showsFix, takenDir, takeShown } from "./evidence.ts";
 import { type Evidence, evidenceOf } from "./evidence-kept.ts";
 import { type Draft, handedText, MOST_DRAFTS, problemText, readDrafts } from "./handed-in.ts";
-import { type IsolationPlaces, mirrorOf, savedRef } from "./isolation.ts";
-import { plainWhy, triesOf } from "./last-try.ts";
+import { dropSavedRef, type IsolationPlaces, mirrorOf, savedRef, savedRuns } from "./isolation.ts";
+import { CALLED_TRIVIAL, plainWhy, triesOf } from "./last-try.ts";
+import { commitsLeft, filesLeft } from "./left-out.ts";
 import { isOutside } from "./outside.ts";
-import { afterPlan, PLANNED } from "./plan.ts";
+import { afterPlan, builtPlan, PLANNED } from "./plan.ts";
 import { routingInput, toUser } from "./route.ts";
 import { secretInPr } from "./secrets.ts";
 import { keyOf, openStore, type TicketStore } from "./store.ts";
 import { afterTaste, keepLeft, leftOf, picksOf, queuedTastes, readTastes } from "./taste.ts";
 import type { Asked } from "./taste-rows.ts";
+import { answered, NotTrivial, trivialWhy, weighTrivial } from "./trivial.ts";
 import { undoneFor } from "./undo-words.ts";
 import {
+  type BuiltPlan,
   type CloudPlaces,
   type Fix,
   type Left,
@@ -111,12 +115,15 @@ export interface RunnerDeps {
     graceMs: number;
     fetchMs?: number;
     scanRetryMs?: number;
+    /** How often what a run has committed is saved while it works. */
+    saveMs?: number;
     cloud?: CloudPlaces["timing"];
   };
 }
 
 const TIMING = {
   ...{ minuteMs: 60_000, tickMs: 5_000, graceMs: 10_000, fetchMs: 120_000, scanRetryMs: 1_000 },
+  saveMs: 5 * 60_000,
 };
 /** How often gh is asked for a run's PR to scan before the run fails for want of it. */
 const SCAN_TRIES = 3;
@@ -143,6 +150,10 @@ interface Live {
   left?: boolean;
   /** Its work is being handed in: too late for the user to stop it. */
   handingIn?: boolean;
+  /** Its latest save while it works, whose outcome the next one waits for. */
+  saving?: Promise<unknown>;
+  /** It is being recorded: its last save is part of that. */
+  ending?: boolean;
   /** Settles once its end is recorded. */
   over: PromiseWithResolvers<void>;
   /** What looks like a secret in its PR, on GitHub already: told however the run ended. */
@@ -175,18 +186,28 @@ interface Live {
   plan?: { before?: PlanAgain };
   /** The plan it handed in, or why there is none to show the user, and that it committed changes too. */
   planned?: { words: PlanWords | null; why?: string; committed: boolean };
-  /** The plan the user okayed, which it builds. */
-  okayed?: PlanWords;
+  /** The plan it builds. */
+  okayed?: BuiltPlan;
   /** What that look found, in its agent's words. */
   found?: string;
   /** It disputes what the check that it answers found; `only` once it handed in nothing else. */
   disputes?: "too" | "only";
+  /** Why it says the whole change is trivial. */
+  trivial?: string;
+  /** iStack took that, so it was made without pstack; false when it isn't heard. */
+  withoutPstack?: boolean;
+  /** Why it has to be done again with pstack (NotTrivial). */
+  refused?: string;
   /** Why a fix run's PR moved on without it (Superseded). */
   superseded?: string;
   /** Other repos' folders, which it may not read. */
   shut: string[];
   started: number;
 }
+
+/** How long a kept clone's work waits after it was tried again in vain: twice as long each time, up to the most. */
+const SAVE_AGAIN_MS = 30_000;
+const MOST_WAIT_MS = 60 * 60_000;
 
 /** How a run ends that its engine's stop cut short. */
 const ENGINE_STOPPED = { outcome: "orphaned", why: "the engine stopped" } as const;
@@ -197,6 +218,11 @@ const YOU_STOPPED = { outcome: "stopped", why: "you stopped it" } as const;
 interface Exit {
   unstarted?: string;
 }
+
+const isOf =
+  ({ repo, number }: TicketKey) =>
+  (one: TicketKey) =>
+    one.repo === repo && one.number === number;
 
 const id = (attempt: Attempt) => `${attempt.repo}#${attempt.number}/${attempt.attempt}`;
 const message = (error: unknown) => (error as Error).message;
@@ -241,6 +267,11 @@ export class Runner {
   #stopping = false;
   #login?: Promise<string | null>;
   #recovering: Promise<number> = Promise.resolve(0);
+  /** The sessions of the runs it took over from an engine that is gone: its own to finish, should that fail. */
+  readonly #taken = new Set<string>();
+  #savingKept: Promise<void> = Promise.resolve();
+  /** How often a kept clone's work was tried again in vain, and when it is due again. */
+  readonly #tried = new Map<string, { times: number; due: number }>();
 
   constructor(deps: RunnerDeps) {
     this.deps = deps;
@@ -380,6 +411,8 @@ export class Runner {
         if (live.disputes) live.disputes = "only";
         return live.disputes === "only";
       },
+      weigh: (read) => this.#weigh(live, read),
+      trivial: this.#withStore((s) => answered(s, attempt)),
       provedOnly: (head) => {
         live.provedAt = head;
       },
@@ -461,7 +494,6 @@ export class Runner {
     if (attempt.fix_pr) {
       live.fix = this.#withStore((s) => changeFor(s, attempt));
     }
-    live.saved = this.#withStore((store) => savedFor(store, attempt));
     live.leftBefore = this.#withStore((store) => leftOf(store, attempt));
     Object.assign(
       live,
@@ -471,6 +503,9 @@ export class Runner {
     let ended: Promise<void> | undefined;
     try {
       await this.#openLog(live);
+      if (this.#withStore((store) => store.keptClones()).some(isOf(attempt)))
+        await this.#saveKept(attempt);
+      live.saved = this.#withStore((store) => savedFor(store, attempt));
       live.hard = (await readRunLimits(this.deps.registryFile)).hard_multiplier;
       live.shut = await this.#shut(attempt);
       await this.#resume(live);
@@ -607,6 +642,9 @@ export class Runner {
         this.#withStore((store) => store.setAttemptUsd(keyOf(live.attempt), saved));
       }
     }, this.#timing.tickMs);
+    const saver = setInterval(() => {
+      if (!live.saving) void this.#saveGoing(live);
+    }, this.#timing.saveMs ?? TIMING.saveMs);
     const noCloud = await ended
       .then(
         () => null,
@@ -615,7 +653,10 @@ export class Runner {
           throw error;
         },
       )
-      .finally(() => clearInterval(ticker));
+      .finally(() => {
+        clearInterval(ticker);
+        clearInterval(saver);
+      });
     if (noCloud) await this.#toMac(live, noCloud.message);
     else await this.#end(live, {});
   }
@@ -648,9 +689,12 @@ export class Runner {
     await this.#close(live);
   }
 
+  readonly #closeLog = (live: Live) =>
+    new Promise((resolve) => (live.log ? live.log.end(resolve) : resolve(null)));
+
   /** Lets go of a run that has nothing more to record. */
   async #close(live: Live): Promise<void> {
-    await new Promise((resolve) => (live.log ? live.log.end(resolve) : resolve(null)));
+    await this.#closeLog(live);
     this.live.delete(id(live.attempt));
     live.over.resolve();
   }
@@ -767,6 +811,8 @@ export class Runner {
 
   async #record(live: Live, exit: Exit): Promise<void> {
     const { attempt, work } = live;
+    live.ending = true;
+    await live.saving;
     await work?.settle();
     const outcome = exit.unstarted || !work ? { denied: [] } : work.outcome();
     await this.#said(live);
@@ -775,17 +821,16 @@ export class Runner {
     const pr = await this.#pr(live, exit, outcome);
     const verdict = withSecret(live, judge(live, exit, outcome, pr));
     const picked = await this.#picksMade(live, pr);
-    const saved = verdict.outcome === "pr" ? null : await this.#save(live);
+    const saved = await this.#keepWork(live, verdict.outcome, pr);
     await this.#keepConversation(live);
-    const left = (await work?.discard()) ?? null;
-    if (left) this.#write(live, `couldn't remove its clone: ${left}`);
+    if (!saved?.kept) await this.#discard(live);
     const cost = await this.#cost(live, outcome);
     const ended_at = this.now().toISOString();
     const end = { ...verdict, pr, usd: cost.usd, ended_at };
     const claimed = this.#withStore((store) =>
       store.transaction(() => {
         if (!store.endAttempt(keyOf(attempt), end)) return false;
-        keepSaid(store, live, { outcome: end.outcome, picked, decisions, saved });
+        keepSaid(store, live, { outcome: end.outcome, picked, decisions });
         if (pr !== null) checkAgain(store, live, end);
         return true;
       }),
@@ -797,7 +842,12 @@ export class Runner {
     }
     const said = verdict.reason ? ` (${verdict.reason})` : "";
     this.#write(live, claimed ? `ended: ${verdict.outcome}${said}` : "ended elsewhere");
-    await new Promise((resolve) => (live.log ? live.log.end(resolve) : resolve(null)));
+    await this.#closeLog(live);
+  }
+
+  async #discard(live: Live): Promise<void> {
+    const left = (await live.work?.discard()) ?? null;
+    if (left) this.#write(live, `couldn't remove its clone: ${left}`);
   }
 
   /**
@@ -807,8 +857,9 @@ export class Runner {
   async #said(live: Live): Promise<void> {
     if (live.look) return this.#looked(live);
     const { worktree } = live.attempt;
-    const said = (await live.work?.said?.()) ?? {};
-    const { problem = null, drafts = null, taste = null, disputed = null }: Partial<Said> = said;
+    const said: Partial<Said> = (await live.work?.said?.()) ?? {};
+    const { problem = null, drafts = null, taste = null, disputed = null, trivial } = said;
+    live.trivial = trivialWhy(trivial, worktree);
     if (disputed !== null && this.#withStore((s) => noteDispute(s, live.attempt, disputed))) {
       live.disputes = "too";
       this.#write(live, "it disputes what the check found");
@@ -902,21 +953,183 @@ export class Runner {
     });
   }
 
-  /** Has its adapter save the work of a run that handed in no PR, before its clone goes. */
-  async #save(live: Live): Promise<Saved | null> {
+  /**
+   * Has its adapter save the work of a run that handed in no PR, before its clone goes. Noted at once, so an
+   * engine that stops right after loses nothing: one that finds the clone gone has what is noted, and one
+   * that finds it there saves it again. Answers `kept` when that failed for something that isn't in the work: its
+   * clone must stay.
+   */
+  async #keepWork(live: Live, outcome: RunOutcome, pr: number | null): Promise<Saved | null> {
     const { attempt, work } = live;
-    // Half of a change of taste is of no use to a later run.
-    if (live.look || live.plan || (live.fix && "picks" in live.fix)) return null;
-    const saved = await Promise.resolve(work?.save?.()).then(
-      (one) => one ?? null,
-      (error): Saved => ({ saved: null, lost: message(error), further: false }),
-    );
-    if (saved?.saved) {
+    // It is on its PR then, however the run ended.
+    const handedIn = outcome === "pr" || (pr !== null && !live.superseded);
+    if (handedIn) return this.#dropSaved(attempt);
+    if (!this.#saves(live)) return null;
+    const got = await saving(work?.save?.());
+    return this.#noteLast(live, got);
+  }
+
+  /** Notes what the last save of a run came to, beside what was saved of it before. */
+  async #noteLast(live: Live, got: Saved | null): Promise<Saved | null> {
+    const { attempt } = live;
+    const before = this.#withStore((store) => store.savedBy(attempt));
+    if (got?.lost === CLONE_GONE) {
+      const { lost } = got;
+      return before?.kept
+        ? this.#noteSaved(live, { ...before, lost, kept: false })
+        : (before ?? null);
+    }
+    if (!got) return this.#dropSaved(attempt);
+    // What was saved while it worked still stands when the last save came to nothing.
+    const stands = !got.saved && !got.point && got.lost !== null && before?.saved;
+    const { lost, kept } = got;
+    return this.#noteSaved(live, stands ? { ...before, lost, kept: kept === true } : got);
+  }
+
+  /**
+   * Tries again to save the work of runs that are over whose clone was kept, as that failed: of all of them, each
+   * after a while that grows with its tries, or at once of the one ticket `of`, whose next run is about to
+   * start. Then the clone goes.
+   */
+  #saveKept(of?: TicketKey): Promise<void> {
+    const now = this.#savingKept.then(async () => {
+      const kept = this.#withStore((store) => store.keptClones());
+      for (const run of kept) {
+        const due = of ? isOf(of)(run) : this.#isDue(run);
+        if (due && (await this.#claimKept(run))) await this.#saveAgain(run);
+      }
+    });
+    this.#savingKept = now.catch(() => {});
+    return now;
+  }
+
+  /** Makes a run whose clone is kept this engine's; false while another engine has it. */
+  async #claimKept(run: Attempt): Promise<boolean> {
+    const owner = await this.owner();
+    if (run.owner_pid === owner.pid && run.owner_started === owner.started) return true;
+    return !(await ownerRuns(run)) && this.#withStore((store) => store.takeKept(run, owner));
+  }
+
+  readonly #isDue = (run: Attempt) => (this.#tried.get(id(run))?.due ?? 0) <= Date.now();
+
+  async #saveAgain(run: Attempt): Promise<void> {
+    const live = this.#newLive(run, "");
+    live.work = this.#work(live, "", true);
+    await this.#openLog(live);
+    try {
+      const got = await saving(live.work.saveAgain?.());
+      await this.#noteLast(live, got);
+      if (!got?.kept) {
+        await this.#discard(live);
+        return;
+      }
+      const times = (this.#tried.get(id(run))?.times ?? 0) + 1;
+      const wait = Math.min(SAVE_AGAIN_MS * 2 ** times, MOST_WAIT_MS);
+      this.#tried.set(id(run), { times, due: Date.now() + wait });
+    } finally {
+      await this.#closeLog(live);
+    }
+  }
+
+  /** Whether a run's work is any use to a later one: half of a change of taste isn't. */
+  #saves({ attempt, look, plan }: Live): boolean {
+    return !look && !plan && !this.#withStore((store) => store.isTasteRun(attempt));
+  }
+
+  #noteSaved(live: Live, saved: Saved): Saved {
+    const { attempt } = live;
+    this.#withStore((store) => store.transaction(() => store.keepSaved(attempt, saved)));
+    if (saved.saved) {
       const mirror = mirrorOf(this.deps.isolation, attempt.repo);
       this.#write(live, `saved its work: git fetch ${mirror} ${savedRef(attempt)}`);
     }
-    if (saved?.lost) this.#write(live, `couldn't save all its work: ${saved.lost}`);
+    const left = [filesLeft(saved.left ?? []), commitsLeft(saved.left ?? [])].filter(Boolean);
+    if (saved.lost) left.push(saved.lost);
+    if (left.length) this.#write(live, `couldn't save all its work: ${left.join("; ")}`);
+    if (saved.kept)
+      this.#write(
+        live,
+        `couldn't save all its work: its clone is kept, and iStack tries again: ${attempt.worktree}`,
+      );
     return saved;
+  }
+
+  /**
+   * Forgets what was saved of a run while it worked: it handed that in, or took it back. The row goes last,
+   * and stays when the ref can't go: dropSaves then has both.
+   */
+  async #dropSaved(attempt: Attempt): Promise<null> {
+    if (!this.#withStore((store) => store.savedBy(attempt))) return null;
+    await dropSavedRef(this.deps.isolation, attempt, this.deps.env).then(
+      () => this.#withStore((store) => store.dropSaved(attempt)),
+      () => {},
+    );
+    return null;
+  }
+
+  /** Saves what a run has committed while it works, after any save of it still going. Never throws. */
+  #saveGoing(live: Live): Promise<void> {
+    const before = live.saving ?? Promise.resolve();
+    const now = before.then(async () => {
+      if (live.ending || !live.worked || !live.work?.saveNow || !this.#saves(live)) return;
+      try {
+        const saved = await live.work.saveNow();
+        if (saved) this.#noteSaved(live, saved);
+      } catch (error) {
+        this.#write(live, `couldn't save its work while it goes on: ${message(error)}`);
+      }
+    });
+    live.saving = now;
+    void now.then(() => {
+      if (live.saving === now) live.saving = undefined;
+    });
+    return now;
+  }
+
+  /**
+   * Saves what the ticket's run has committed so far, now, and answers once that is on the disk and noted:
+   * what is saved of it then, or null when it has nothing, no run goes on, or it can't be saved while it
+   * works, as one in the cloud. What it hasn't committed is saved once it has stopped (`stop`): the agent
+   * may be writing it. For a run that is ending already, it answers with its last save.
+   */
+  async saveNow({ repo, number }: TicketKey): Promise<Saved | null> {
+    const its = ({ attempt }: Live) => attempt.repo === repo && attempt.number === number;
+    const live = [...this.live.values()].find(its);
+    if (!live) return null;
+    await (live.ending ? live.over.promise : this.#saveGoing(live));
+    if (live.ending) await live.over.promise;
+    return this.#withStore((store) => store.savedBy(live.attempt)) ?? null;
+  }
+
+  /**
+   * Deletes the saved work of tickets whose work has merged, also what an engine that died never noted. A
+   * ticket closed without that keeps it: it may be all there is of it.
+   */
+  async dropSaves(): Promise<void> {
+    const over = this.#withStore((store) =>
+      store.tickets().filter((one) => one.state === "merged" && isOver(store, one)),
+    );
+    for (const repo of new Set(over.map((ticket) => ticket.repo))) {
+      const its = new Set(over.flatMap((ticket) => (ticket.repo === repo ? [ticket.number] : [])));
+      await this.#dropSavesOf(repo, its).catch((error) =>
+        console.error(`istack engine: couldn't delete saved work of ${repo}: ${message(error)}`),
+      );
+    }
+  }
+
+  async #dropSavesOf(repo: string, numbers: Set<number>): Promise<void> {
+    const { isolation, env } = this.deps;
+    const kept = this.#withStore((store) => store.keptClones());
+    for (const run of kept.filter((one) => one.repo === repo && numbers.has(one.number))) {
+      if (await this.#claimKept(run)) await this.#work(this.#newLive(run, ""), "", true).discard();
+      else numbers.delete(run.number); // the engine that has it does all this
+    }
+    for (const run of await savedRuns(isolation, repo, env)) {
+      if (numbers.has(run.number)) await dropSavedRef(isolation, run, env);
+    }
+    this.#withStore((store) => {
+      for (const number of numbers) store.dropSaved({ repo, number });
+    });
   }
 
   /**
@@ -941,6 +1154,18 @@ export class Runner {
     // A fix pushed by an engine that is gone isn't this run's to hand in, but it is on GitHub.
     const scanned = pr ?? this.#pushedFix(live);
     return scanned === null || (await this.#isClean(live, scanned)) ? pr : null;
+  }
+
+  /** Answers a run that says its change is trivial, before it pushes (weighTrivial). */
+  async #weigh(live: Live, read: () => Promise<BranchChange>): Promise<void> {
+    if (live.trivial === undefined) return;
+    const withStore = <T>(work: (store: TicketStore) => T) => this.#withStore(work);
+    const took = await weighTrivial(withStore, live.attempt, live.trivial, read);
+    live.withoutPstack = took;
+    const said = took
+      ? "iStack takes it as that"
+      : "that isn't heard: one of it was refused before";
+    this.#write(live, `it says its change is trivial: ${said}`);
   }
 
   /** The PR a taken-over run may have pushed its fix to; null for any other run. */
@@ -989,9 +1214,10 @@ export class Runner {
     const what = fix_pr ? `push to PR #${fix_pr}` : "open its PR";
     const why = moved ? error.message : `couldn't ${what}: ${message(error)}`;
     if (moved) live.superseded = why;
+    else if (error instanceof NotTrivial) live.refused = notTrivial(error.message);
     else live.prError = why;
     live.outside = error instanceof Outside;
-    this.#write(live, why);
+    this.#write(live, live.refused ?? why);
     return moved ? (fix_pr ?? null) : null;
   }
 
@@ -1129,14 +1355,20 @@ export class Runner {
     const still = (one: Attempt) =>
       open.some((now) => now.session === one.session && !this.live.has(id(one)));
     for (const attempt of (noted ?? open).filter(still)) {
-      if (!(await ownerRuns(attempt)) && (await this.#takeBack(attempt))) taken += 1;
+      if (!(await this.#isTheirs(attempt)) && (await this.#takeBack(attempt))) taken += 1;
     }
     await this.#endStrays();
     for (const attempt of this.#withStore(unsettled)) {
-      if (this.live.has(id(attempt)) || (await ownerRuns(attempt))) continue;
+      if (this.live.has(id(attempt)) || (await this.#isTheirs(attempt))) continue;
       await this.#settle(attempt, attempt);
     }
+    await this.#saveKept(); // last: it makes them this engine's
     return taken;
+  }
+
+  /** Whether the engine a run belongs to still works on it: another, or this one unless it took it over. */
+  async #isTheirs(attempt: Attempt): Promise<boolean> {
+    return !this.#taken.has(attempt.session) && (await ownerRuns(attempt));
   }
 
   /** Stops the runs that GitHub listed, or showed again, only after their ticket's run had ended. */
@@ -1148,9 +1380,12 @@ export class Runner {
     }
   }
 
-  /** Takes over one run of an engine that is gone; false when another engine did. */
+  /**
+   * Takes over one run of an engine that is gone; false when another engine did. Claimed before anything of it
+   * is touched: two engines at once would delete what the other is saving.
+   */
   async #takeBack(attempt: Attempt): Promise<boolean> {
-    if (this.#isInCloud(attempt) && !(await this.#takeOver(attempt))) return false;
+    if (!(await this.#takeOver(attempt))) return false;
     const earlier = await this.#earlier(attempt);
     const hard = await readRunLimits(this.deps.registryFile).then(
       (limits) => limits.hard_multiplier,
@@ -1176,11 +1411,13 @@ export class Runner {
     return true;
   }
 
-  /** Makes a run left in the cloud this engine's, if no other was first. */
+  /** Makes a run this engine's, if no other was first. */
   async #takeOver(attempt: Attempt): Promise<boolean> {
     if (this.#stopping) return false;
     const owner = await this.owner();
-    return this.#withStore((store) => store.takeOver(attempt, owner));
+    const took = this.#withStore((store) => store.takeOver(attempt, owner));
+    if (took) this.#taken.add(attempt.session);
+    return took;
   }
 
   /**
@@ -1257,12 +1494,13 @@ function lookFor(store: TicketStore, attempt: Attempt): Live["look"] {
 function asked(store: TicketStore, attempt: Attempt): Pick<Live, "look" | "plan" | "okayed"> {
   const look = lookFor(store, attempt);
   if (look) return { look };
-  const { words, asked: change, okayed, same } = store.plan(attempt.repo, attempt.number) ?? {};
+  const plan = store.plan(attempt.repo, attempt.number);
   if (store.isPlanRun(attempt)) {
-    return { plan: words ? { before: { words, asked: change ?? null } } : {} };
+    return { plan: plan ? { before: { words: plan.words, asked: plan.asked } } : {} };
   }
   if (store.isTasteRun(attempt)) return {};
-  return okayed && same ? { okayed: words } : {};
+  const okayed = builtPlan(plan);
+  return okayed ? { okayed } : {};
 }
 
 /** What a fix run that starts changes its PR for. */
@@ -1274,13 +1512,20 @@ function changeFor(store: TicketStore, attempt: Attempt): Fix | undefined {
 
 /** The saved work the ticket's next run gets, and how the run that left it ended. */
 function savedFor(store: TicketStore, { repo, number }: TicketKey): SavedWork | undefined {
-  const attempt = store.lastSaved(repo, number);
+  const attempt = store.goesOnFrom(repo, number);
   if (attempt === undefined) return undefined;
+  const { point, left, saved } = store.savedBy({ repo, number, attempt }) ?? {};
+  if (!saved) return undefined; // it is back where it began
   const run = store.attempts(repo, number).find((one) => one.attempt === attempt);
   const said = run?.outcome === "ticket_problem" ? "It said the ticket had a problem." : null;
   const why = said ?? plainWhy(run?.reason ?? null) ?? "It ended without a pull request.";
-  return { attempt, why };
+  const more = { ...(run && { log: run.log }), ...(point && { point }), ...(left && { left }) };
+  return { attempt, why, ...more };
 }
+
+/** Why a run whose change isn't trivial goes on, for the user (last-try.ts, `ended`). */
+const notTrivial = (refused: string) =>
+  `${CALLED_TRIVIAL} ${refused}, so it has to be done with pstack whole`;
 
 /** The outcome of a run that didn't end well, by what caused that (WorkerOutcome). */
 const CAUSED = { own: "failed", outside: "outside", budget: "killed", crash: "killed" } as const;
@@ -1312,16 +1557,19 @@ interface Leaves {
   outcome: RunOutcome;
   picked: boolean;
   decisions: KeptLog | null;
-  saved: Saved | null;
 }
+
+const NOT_ASKED: KeptLog = { log: null, note: "It went without pstack, so it kept none." };
 
 /** Keeps what a run handed in besides its work, by how it ended. */
 function keepSaid(store: TicketStore, live: Live, how: Leaves): void {
   const { attempt, drafts, tastes, planned } = live;
-  const { outcome, picked, decisions, saved } = how;
+  const { outcome, picked, decisions } = how;
   if (picked) store.madeTastes(attempt);
-  if (decisions) store.keepDecisions(keyOf(attempt), decisions);
-  if (saved) store.keepSaved(attempt, saved);
+  if (decisions) {
+    const spared = live.withoutPstack && decisions.log === null;
+    store.keepDecisions(keyOf(attempt), spared ? NOT_ASKED : decisions);
+  }
   store.keepSpotted(attempt, drafts);
   if (outcome === "pr") keepLeft(store, attempt, tastes);
   if (outcome === "planned" && planned?.words) {
@@ -1371,6 +1619,7 @@ function builtEnd(
   why: (main: string) => string | null,
 ): Verdict {
   if (failure) return { outcome: CAUSED[cause ?? "own"], reason: why(failure) };
+  if (live.refused) return { outcome: "not_trivial", reason: live.refused };
   if (live.superseded) return { outcome: "superseded", reason: why(live.superseded) };
   return pr === null ? noPr(live, why) : { outcome: "pr", reason: why("") };
 }

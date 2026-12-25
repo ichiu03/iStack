@@ -223,7 +223,7 @@ describe("the work of a run that was cut short", () => {
       `git show saved-work:uncommitted.txt > "$here/seen"\nls > "$here/files"\n${ends()}`,
     );
     expect(await readFile(x.file("seen"), "utf8")).toBe("rest\n");
-    expect(await readFile(x.file("files"), "utf8")).not.toContain("committed.txt"); // its own to take
+    expect(await readFile(x.file("files"), "utf8")).toContain("committed.txt"); // put back in its clone
     const brief = await x.brief();
     expect(brief).toContain("Attempt 1 on this ticket left work it never handed in.");
     expect(brief).toContain("git diff HEAD...saved-work");
@@ -244,22 +244,25 @@ describe("the work of a run that was cut short", () => {
     expect(x.read((store) => store.lastSaved(KEY.repo, 7))).toBeUndefined();
   });
 
-  it("never holds a secret: what is uncommitted is left out, and the user is told", async () => {
+  it("never holds a secret: the file with it is left out, and the user is told", async () => {
     const attempt = await outOfTime(`${WORK}echo 'key = "${TOKEN}"' > .config\n`);
-    expect(x.saved()).toContain("committed.txt");
-    expect(x.saved()).not.toContain("uncommitted.txt");
+    expect(x.saved()).toEqual(expect.arrayContaining(["committed.txt", "uncommitted.txt"]));
+    expect(x.saved()).not.toContain(".config");
     expect((await x.shown()).again?.why).toContain(
-      "What it had committed is saved for the next try. The rest couldn't be saved: it holds something that looks like a password or a key.",
+      "What it had done is saved for the next try, but for .config (it holds something that looks like a password or a key).",
     );
     expect(await readFile(attempt?.log as string, "utf8")).not.toContain(TOKEN);
   });
 
-  it("isn't saved at all when a commit holds a secret, even one a later commit takes out", async () => {
+  it("keeps no commit that holds a secret, even one a later commit takes out: only the files", async () => {
     const secret = `echo 'key = "${TOKEN}"' > a.txt\n${COMMITS}rm a.txt\necho b > b.txt\n${COMMITS}`;
     await outOfTime(secret);
-    expect(x.inMirror("for-each-ref", "refs/istack/saved")).toBe("");
-    expect(x.failures()).toBe(1);
-    expect((await x.shown()).again?.why).toContain("What it had done couldn't be saved: it holds");
+    expect(x.saved()).toContain("b.txt");
+    expect(x.inMirror("log", "-p", "refs/istack/saved/7-1")).not.toContain(TOKEN);
+    expect(x.failures()).toBe(0);
+    expect((await x.shown()).again?.why).toContain(
+      "Its last 2 commits are kept as uncommitted changes: something in them looks like a password or a key.",
+    );
   });
 
   it("leaves out ignored files, packages and repositories inside it", async () => {
@@ -280,8 +283,9 @@ echo '* filter=evil' > .gitattributes
 ln -s "$here/private.txt" link
 `;
     await x.run(`${script}${ends()}`);
-    expect(x.inMirror("ls-tree", "refs/istack/saved/7-1", "link")).toMatch(/^120000 /);
-    expect(x.inMirror("show", "refs/istack/saved/7-1:link")).toBe(x.file("private.txt"));
+    expect(x.saved()).toContain("run.sh");
+    expect(x.saved()).not.toContain("link");
+    expect((await x.shown()).again?.why).toContain("but for link (it is a link)");
     expect(existsSync(x.file("ran"))).toBe(false);
 
     await x.run(`${script}git config filter.evil.clean "$PWD/run.sh"
@@ -294,10 +298,10 @@ ${ends()}`);
   it("isn't taken from a file that is also another file, which it may not be allowed to read", async () => {
     await writeFile(x.file("private.txt"), "not the worker's to read\n");
     await x.run(`${WORK}ln "$here/private.txt" hard.txt\n${ends()}`);
-    expect(x.saved()).toContain("committed.txt");
+    expect(x.saved()).toEqual(expect.arrayContaining(["committed.txt", "uncommitted.txt"]));
     expect(x.saved()).not.toContain("hard.txt");
     expect((await x.shown()).again?.why).toContain(
-      "The rest couldn't be saved: iStack couldn't read it safely.",
+      "but for hard.txt (it is also another file, which may be outside the clone)",
     );
   });
 
