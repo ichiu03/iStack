@@ -118,8 +118,8 @@ describe("a part handed in while its run works", LONG, () => {
     await become(w, ["1 landed", "2 landed"]);
     await goOn(w, "end");
     await w.settle();
-    expect(w.state()).toBe("in_review");
-    expect(w.subjects(OWN)).toEqual(["Part 1", "Part 2", "The rest"]);
+    const its = ["Part 1", "Part 2", "The rest"];
+    expect([w.state(), w.subjects(OWN)]).toEqual(["in_review", its]);
   });
 
   it("isn't taken from a copy whose git would run something, which never runs", async () => {

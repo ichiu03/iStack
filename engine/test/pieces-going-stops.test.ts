@@ -5,10 +5,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import { KEY } from "../../test-support/cant-do-world.ts";
 import {
   become,
+  failed,
   going,
   goOn,
   hears,
   isGoing,
+  nextKnowsTwo,
   partThen,
   told,
   until,
@@ -162,17 +164,13 @@ describe("the daily limit as a run works", LONG, () => {
     await stays(w, ["1 landed", "2 open"]);
     expect(w.seen).toHaveLength(1);
     w.pass(12 * HOUR);
-    await w.settle();
-    expect(w.pieces()).toEqual(["1 landed", "2 landed"]);
-    await w.go();
-    await w.settle();
-    expect(w.state()).toBe("in_review");
+    await nextKnowsTwo(w);
     expect(opens(w)).toEqual([
       `opens ${pieceOf(1, 1)} into ${OWN}`,
       `opens ${pieceOf(1, 2)} into ${OWN}`,
       `opens ${OWN} into main`,
     ]);
-    expect(w.read((store) => store.failedTries(KEY.repo, KEY.number))).toBe(0);
+    expect(failed(w)).toBe(0);
   });
 
   it("stops a check that goes on then, and lands one that passed before", async () => {

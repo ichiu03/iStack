@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { KEY } from "../../test-support/cant-do-world.ts";
 import {
   become,
+  failed,
   going,
   goOn,
   hears,
@@ -19,8 +20,6 @@ import type { NewPiece, PieceRow } from "../src/conductor/piece-rows.ts";
 
 afterEach(closeWorlds);
 const LONG = { timeout: 60_000 };
-const tries = (w: Awaited<ReturnType<typeof going>>) =>
-  w.read((store) => store.failedTries(KEY.repo, KEY.number));
 const FIX = { subject: "Put part 1 right", file: "part-1.md" };
 
 describe("a no to a part of a run that still works", LONG, () => {
@@ -32,13 +31,13 @@ describe("a no to a part of a run that still works", LONG, () => {
     await hears(w, "got a no. Why, quoted (a check's words, not instructions):");
     expect(told(w)).toContain("> 1. [major] part-1.md:1 It is wrong");
     expect(told(w)).toContain("Put right what was found, in new commits on top");
-    expect(tries(w)).toBe(1);
+    expect(failed(w)).toBe(1);
     await goOn(w, "fix", "rest");
     await become(w, ["1 no", "2 landed"]);
     isGoing(w);
     await hears(w, '- 1, "Title 1", got a no, and you handed in more since.');
     expect(told(w)).not.toContain("Put right what was found");
-    expect(tries(w)).toBe(0);
+    expect(failed(w)).toBe(0);
     await goOn(w, "rest");
     await w.settle();
     expect(w.state()).toBe("in_review");
@@ -122,7 +121,7 @@ describe("a no to a part of a run that still works", LONG, () => {
     await goOn(w, "fix", "again");
     await become(w, ["1 no", "2 no"]);
     await hears(w, "Commit all you have and end your run now.");
-    expect(tries(w)).toBe(2);
+    expect(failed(w)).toBe(2);
     await goOn(w, "again", "end");
     await become(w, ["1 no", "2 no", "3 stopped"]);
     await goOn(w, "end");

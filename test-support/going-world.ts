@@ -3,6 +3,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { expect } from "vitest";
 import { newsFile } from "../engine/src/conductor/piece-brief.ts";
+import { KEY } from "./cant-do-world.ts";
 import { wait } from "./limit-world.ts";
 import {
   type PieceOptions,
@@ -65,6 +66,20 @@ export function told(w: PieceWorld, run = 1): string {
 /** Waits until the run is told that. */
 export const hears = (w: PieceWorld, words: string, run = 1) =>
   expect.poll(() => told(w, run), wait).toContain(words);
+
+/** How many of the ticket's tries failed since something landed. */
+export const failed = (w: PieceWorld) => w.read((s) => s.failedTries(KEY.repo, KEY.number));
+
+/** The next run, an hour later, knows that two parts are in. */
+export async function nextKnowsTwo(w: PieceWorld) {
+  await w.settle();
+  expect(w.pieces()).toEqual(["1 landed", "2 landed"]);
+  w.pass(60 * 60_000);
+  await w.go();
+  expect(w.brief(2)).toContain("2 small parts of the work are in it already");
+  await w.settle();
+  expect(w.state()).toBe("in_review");
+}
 
 /** The run's agent works still, undisturbed. */
 export const isGoing = (w: PieceWorld) => {
