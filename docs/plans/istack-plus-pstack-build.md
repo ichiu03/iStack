@@ -845,6 +845,6 @@ change 4.2; those stay as built until their replacement is in.
   reviewer's seat) is open with its eight findings fixed; #187 waits for the fix of the hidden ticket.
 - 2026-12-25, 06:45: 10.13 has begun with what needs nothing from the user: the strict first commit of a new web app repo (row 18 b), on the carrier branch
   `claude/bold-rubin-xrocij`, which is never merged here. Vite, React and an empty page; storage, login and a server are for its first ticket.
-- 2026-12-25, 07:05: #188 is in (5117d0ba): the outside reviewer's seat, off until the user names one. That makes 68 of 75. The strict first commit of a new web app repo
+- 2026-12-25, 06:57: #188 is in (5117d0ba): the outside reviewer's seat, off until the user names one. That makes 68 of 75. The strict first commit of a new web app repo
   is ready on `claude/bold-rubin-xrocij` (acd2ced3, folder `new-repo/`), read by me; its own session ran it from nothing. It still needs the iStack commit it trusts,
   set after #130, and the user's yes to its risk rules and to `as` being an error everywhere. Being built or checked: 10.2, 10.4, 10.6, 10.9, 10.13.
