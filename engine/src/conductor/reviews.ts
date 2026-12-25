@@ -14,7 +14,7 @@ import {
   readRunLimits,
   reviewBudget,
 } from "../registry.ts";
-import { markStale, postReview, renderReview } from "../review/comment.ts";
+import { markStale, postOnce, postReview, renderReview } from "../review/comment.ts";
 import { doneCheck, leftToUser } from "../review/done-check.ts";
 import { readFacts } from "../review/facts.ts";
 import { type PrView, readCi, viewPr } from "../review/gather.ts";
@@ -32,8 +32,9 @@ import { clashWaits, NO_CHECKS, ONLY_GITHUB } from "./clashes.ts";
 import { descendants, signal as signalAll } from "./claude-adapter.ts";
 import { toolEnv } from "./claude-worker.ts";
 import { NEVER_FITS, startLimits } from "./dispatch.ts";
+import { disputeComment, disputeMarker } from "./dispute.ts";
 import { evidenceOf, keptFiles } from "./evidence-kept.ts";
-import { groupFor } from "./group.ts";
+import { groupFor, type Now, stillEnough } from "./group.ts";
 import { defaultTip, mirrorNow } from "./isolation.ts";
 import { testsNote } from "./okayed-tests.ts";
 import { type Head, noteHead, prWaits } from "./pr-waits.ts";
@@ -187,6 +188,11 @@ export function unproven(
   toUser(store, { repo, number }, `PR #${pr} passed its review, but isn't all proven: ${why}`, now);
 }
 
+/** The PR as GitHub has it now, for the group's rules (group.ts). */
+const asNow = (number: number, { headRefOid, baseRefName }: PrView): Now => ({
+  ...{ pr: number, head: headRefOid, base: baseRefName },
+});
+
 /** All a review may cost: of a group, each asked twice, so that it never stops halfway for money. */
 const mayCost = ({ usd }: { usd: number }, group: Pick<Asked, "angles"> | null) =>
   usd * (group ? group.angles.length * ASKS : 1);
@@ -232,6 +238,8 @@ export class Reviews {
   readonly #looked = new Map<string, number>();
   /** The head and base of each PR that GitHub says clash and git merges, since when. */
   readonly #clean = new Map<string, { of: string; since: number }>();
+  /** What was so of a ticket when its `ship` was last found to be enough, or not. */
+  readonly #enough = new Map<string, string>();
   /** The last thing said of each ticket, so a poll that keeps failing says so once. */
   readonly #said = new Map<string, string>();
   /** The ticket whose review ended in `error`, if the last reviewer to end did. */
@@ -421,6 +429,7 @@ export class Reviews {
     // Noted before a fix run can rewrite the description.
     const said = { tickets: [], body: pr.body, files: [] };
     this.#withStore((store) => cantBeUndone(store, { repo, pr: number }, said));
+    await this.#sayDisputes(ticket, number);
     if (ticket.state === "needs_user") return this.#putAway(ticket); // reviewed again only when asked
     const last = await this.#lastReview(ticket, number, head);
     if (ticket.state !== "in_review") return this.#fixWaiting(ticket, last, pr);
@@ -432,11 +441,38 @@ export class Reviews {
 
   /** A PR in review that nothing reviews now: acts on what was said of its head, or has it reviewed. */
   async #inReview(watched: Watched, last: Review | undefined, pr: PrView): Promise<void> {
-    const stands = last?.head === pr.headRefOid && !last.stale && !this.#otherBase(last, pr);
+    const { ticket } = watched;
+    const stands = last?.head === pr.headRefOid && (await this.#stands(ticket, last, pr));
     const moves = stands && last.verdict !== "ship"; // its verdict has the ticket's next step already
     if (!moves && (await this.#clashed(watched, pr))) return;
-    if (stands) return this.#judgedAlready(watched.ticket, last);
+    if (stands) return this.#judgedAlready(ticket, last);
     await this.#begin(watched, pr);
+  }
+
+  /**
+   * Puts what the ticket's builders dispute on the PR, a comment for each, once: when GitHub doesn't take one
+   * the next look tries again, and one it took is never put back, so the user can delete it. Meanwhile the
+   * store has the words, and the group is given those.
+   */
+  async #sayDisputes(ticket: RoutedTicket, pr: number): Promise<void> {
+    const { repo, number } = ticket;
+    const unsaid = this.#withStore((store) => store.unsaidDisputes(repo, number));
+    if (!unsaid.length || !(await this.#enabled())) return;
+    try {
+      for (const one of unsaid) {
+        const comment = disputeComment(ticket, one);
+        await postOnce(this.#gh, repo, pr, { marker: disputeMarker(ticket, one), body: comment });
+        this.#withStore((store) => store.saidDispute(ticket, one.attempt));
+      }
+    } catch (error) {
+      this.#say(`${id(ticket)}'s disputes`, message(error));
+    }
+  }
+
+  /** Whether what a review said of the PR's head still holds; one that no longer does stops counting. */
+  async #stands(ticket: RoutedTicket, last: Review, pr: PrView): Promise<boolean> {
+    if (last.stale || this.#otherBase(last, pr)) return false;
+    return !(await this.#outgrown(ticket, last, pr));
   }
 
   /**
@@ -622,15 +658,44 @@ export class Reviews {
   }
 
   /**
+   * Whether a `ship` isn't enough any more, as the ticket turned high risk after it, say: it then no
+   * longer counts, so that the group is asked. Looked at once for each engine, commit and thing that
+   * may change it; while GitHub can't say, or reviews are off, it stands.
+   */
+  async #outgrown({ risk }: RoutedTicket, last: Review, pr: PrView): Promise<boolean> {
+    if (last.verdict !== "ship" || !(await this.#enabled())) return false;
+    const store = openStore(this.#deps.runner.deps.storeFile);
+    const by = () =>
+      JSON.stringify([
+        last.head,
+        last.started_at,
+        risk,
+        store.raisedRisk(last.repo, last.number),
+        store.disputes(last.repo, last.number).length,
+        store.approvedBody(last.repo, last.number)?.hash,
+      ]);
+    try {
+      if (this.#enough.get(id(last)) === by()) return false;
+      const enough = await stillEnough(store, this.#gh, last, asNow(last.pr, pr));
+      this.#enough.set(id(last), by());
+      if (!enough) store.withdrawReview(last);
+      return !enough;
+    } catch {
+      return false; // asked again at the next poll
+    } finally {
+      store.close();
+    }
+  }
+
+  /**
    * What to ask of the group for the PR as it is; null when one fresh agent will do, or CI's failure
    * stands in for any. Throws when GitHub can't say what it changes.
    */
   async #group(review: NewReview, pr: PrView, ci: Claimed["ci"]): Promise<Asked | null> {
     if (ci === "red") return null;
-    const now = { pr: review.pr, head: review.head, base: pr.baseRefName, body: pr.body };
     const store = openStore(this.#deps.runner.deps.storeFile);
     try {
-      return await groupFor(store, this.#gh, review, now);
+      return await groupFor(store, this.#gh, review, asNow(review.pr, pr));
     } finally {
       store.close();
     }
@@ -748,11 +813,12 @@ export class Reviews {
     const { sha: tip } = JSON.parse(await this.#gh(["api", path])) as { sha: string };
     if (!(await this.#enabled())) return; // again, last: the user may have switched them off since
     if (this.#gaveUp(review, context)) return;
+    const budget = reviewBudget(settings, size);
+    const [usd, first] = [mayCost(budget, group), budget.usd];
     const seen = { head: pr.headRefOid, tip };
     this.#withStore((store) => store.seeTip(repo, watched.pr, pr.baseRefName, seen));
-    const usd = mayCost(reviewBudget(settings, size), group);
     const { daily_cap_usd: cap, hard_multiplier: hard } = await startLimits(this.#deps.runner.deps);
-    const terms = { usd, cap, hard, unpaused: !asked.trial, names };
+    const terms = { usd, first, cap, hard, unpaused: !asked.trial, names };
     this.#claim(
       { ...watched, ...asked, ci, review, settings, context, group },
       green ? terms : FREE,
@@ -903,9 +969,10 @@ export class Reviews {
         .then((at) => at && save(pid, at))
         .catch((error) => this.#say(id(review), message(error)));
     };
+    const running = (usd: number) => this.#withStore((store) => store.setReviewCost(review, usd));
     return judgeReview(
       this.#deps.runner.deps,
-      { ...claimed, approved, dir, signal, started },
+      { ...claimed, approved, dir, signal, started, running },
       bill,
     );
   }

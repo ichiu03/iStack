@@ -1,4 +1,4 @@
-// Several fresh agents on one change, for a high-risk or contested ticket (conductor/group.ts says
+// Several fresh agents on one change, for a high-risk or disputed ticket, or code one failed (conductor/group.ts says
 // which): the same final check (fresh-agent.ts), asked once from each angle, one after the other, and put
 // together by one rule. The steps are pstack's (vendor/pstack/, MIT, Lauren Tan): `interrogate` and
 // `swarm`, and `autopilot-full`'s "Swarm-verify once" and its single verifier after a minor fix.
@@ -38,9 +38,9 @@ const NAMES: Record<AngleId, string> = {
 };
 
 /** What a group is asked for one commit. */
-export interface Asked extends Pick<GroupResult, "why" | "after"> {
+export interface Asked extends Pick<GroupResult, "why" | "after" | "files" | "ticket"> {
   angles: readonly AngleId[];
-  /** Quoted, for the angle `fix`. */
+  /** What a check before this one found, quoted: for the angle `fix`, or with what the builder says against it. */
   earlier?: string;
 }
 
@@ -55,6 +55,12 @@ const APART = [
   "You are one of several fresh agents on this change, each with an angle of its own. You don't see",
   "what the others say, and each one's whole answer counts: do all of the above, then go further on",
   "yours.",
+];
+
+/** For the whole group, when it settles what a builder disputes. */
+const SETTLE = [
+  "A check before you found a problem here, and the builder says that it isn't one. Both are quoted with your",
+  "job. Take neither's word: run what shows who is right, and answer by that.",
 ];
 
 const TOLD: Record<AngleId, Pick<Angle, "checks" | "runs">> = {
@@ -100,8 +106,10 @@ const TOLD: Record<AngleId, Pick<Angle, "checks" | "runs">> = {
 
 function angleOf(id: AngleId, { earlier }: Asked): Angle {
   const { checks, runs } = TOLD[id];
-  if (id === "fix") return { checks, runs, ...(earlier && { earlier }) };
-  return { checks: [...APART, ...checks], runs: [...APART, ...runs] };
+  const told = earlier ? { earlier } : {};
+  if (id === "fix") return { checks, runs, ...told };
+  const settle = earlier ? SETTLE : [];
+  return { checks: [...APART, ...checks], runs: [...APART, ...runs, ...settle], ...told };
 }
 
 const firstLine = (text: string, max: number = LIMITS.title) =>
@@ -218,7 +226,10 @@ function worstSafety(given: ReviewResult[]) {
  * The group's one answer from those of its checkers: the worst verdict of all, with every problem any of
  * them proved. One that was to be asked and has no answer counts as an error.
  */
-export function together(answers: Answer[], { angles, why, after }: Asked): ReviewResult {
+export function together(
+  answers: Answer[],
+  { angles, why, after, files, ticket }: Asked,
+): ReviewResult {
   const results = answers.map(({ result }) => result);
   const [first] = results;
   if (!first) throw new Error("no fresh agent was asked");
@@ -234,7 +245,10 @@ export function together(answers: Answer[], { angles, why, after }: Asked): Revi
     criteria: worstLines(given.length ? given : [first]),
     ...(safety && { safety }),
     ...(ran.length && { ran: allRan(ran) }),
-    group: { why: firstLine(why, 500), checkers, ...(after && { after }) },
+    group: {
+      ...{ why: firstLine(why, 500), checkers },
+      ...{ ...(after && { after }), ...(files && { files }), ...(ticket && { ticket }) },
+    },
     summary: shortSummary(summaryOf(verdict, checkers, given)),
     ...{ reviewedHead: first.reviewedHead, adapter: first.adapter },
     model: results.find(({ model }) => model !== null)?.model ?? null,
@@ -246,17 +260,19 @@ export function together(answers: Answer[], { angles, why, after }: Asked): Revi
  * Asks each of the group in turn, one that gave no answer once more, and answers what they come to.
  * `usd` is what it cost, with the whole budget for each that never said. `broken` is that claude can't
  * review at all for now, asked twice: then nobody else is asked, and only a problem already proven counts.
+ * `running` hears, as each starts, what it will have cost by then at most.
  */
 export async function askGroup(
   reviewer: Reviewer,
   input: ReviewInput,
   asked: Asked,
-  started?: (pid: number) => void,
+  { started, running }: { started?: (pid: number) => void; running?: (usd: number) => void } = {},
 ): Promise<Tried & { usd: number }> {
   const answers: Answer[] = [];
   const costs: (number | null)[] = [];
   const spent = () => total(costs.map((cost) => cost ?? input.budget.usd));
   const ask = async (angle: AngleId) => {
+    running?.(spent() + input.budget.usd);
     const told = { ...input, angle: angleOf(angle, asked) };
     const tried = await tryReview(reviewer, told, { started });
     costs.push(tried.result.costUsd);

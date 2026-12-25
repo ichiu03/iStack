@@ -86,6 +86,7 @@ export interface CloudResult {
   ticketProblem?: string | null;
   drafts?: string | null;
   taste?: string | null;
+  disputed?: string | null;
   /** The edit it drafted of the skill that proves a change (skillEditFile). */
   skill?: string | null;
   looked?: string | null;
@@ -237,6 +238,7 @@ const RESULT: Record<keyof CloudResult, Check> = {
   ticketProblem: optional(text(PR_LIMITS.body)),
   drafts: optional(text(PR_LIMITS.body)),
   taste: optional(text(PR_LIMITS.body)),
+  disputed: optional(text(PR_LIMITS.body)),
   skill: optional(text(PR_LIMITS.body)),
   looked: optional(text(PR_LIMITS.body)),
   plan: optional(text(PR_LIMITS.body)),
