@@ -172,10 +172,12 @@ async function world() {
   const clock = { ahead: 0 };
   const now = () => new Date(Date.now() + clock.ahead);
   const github = await pretendGithub(alfred, now);
-  const engine = await engineOver({
-    ...{ dir: w.dir, gh: github.gh, env: w.env, remote: () => w.origin, now },
-    reviewers: [reviewer],
-  });
+  const start = () =>
+    engineOver({
+      ...{ dir: w.dir, gh: github.gh, env: w.env, remote: () => w.origin, now },
+      reviewers: [reviewer],
+    });
+  let engine = await start();
   close = async () => {
     for (const yes of asked.values()) yes();
     await engine.stop();
@@ -203,6 +205,11 @@ async function world() {
     /** Waits until the check of the pull request with this title is asked for, which then waits for `yes`. */
     checks: (title: string) => expect.poll(() => [...asked.keys()], STEP).toContain(title),
     yes: (title: string) => asked.get(title)?.(),
+    /** iStack is quit, and opened again on the same files. */
+    async reopen() {
+      await engine.stop();
+      engine = await start();
+    },
     /** The builder goes on from where it waits. */
     goOn: (name: string) => writeFile(file(name), ""),
   };
@@ -258,7 +265,8 @@ it(
     expect(onBranch()).toEqual(["Part 1", "Part 2"]);
     expect(await w.shown()).toMatchObject({ state: "running", category: "working", pr: null });
 
-    // The run ends, and all its work is one big pull request, which gets its final check once CI is green.
+    // The run ends, and all its work is one big pull request, which gets its final check once CI is green,
+    // though iStack was quit and opened again while that ran.
     github.ci("pending");
     await w.goOn("rest");
     await expect.poll(async () => (await w.shown())?.state, STEP).toBe("in_review");
@@ -266,6 +274,7 @@ it(
     expect(github.prs()).toEqual([...landed, "The whole into main: OPEN"]);
     expect(onBranch()).toEqual(["Part 1", "Part 2", "The rest"]);
     await looks(Reviews);
+    await w.reopen();
     github.ci("green");
     await w.checks("The whole");
     await looks(Merges);
