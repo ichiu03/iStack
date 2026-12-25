@@ -523,7 +523,7 @@ describe("what autopilot merges", FLOW, () => {
   it.each(["low", "high"])(
     "is nothing of %s risk that ends in a commit someone else pushed",
     async (risk) => {
-      await ready({ risk }, 2);
+      await ready({ risk }, 3);
       await turnOn();
       await m.w.push({ "mine.md": "By hand.\n" });
       await m.w.review();
@@ -537,6 +537,15 @@ describe("what autopilot merges", FLOW, () => {
       expect(waits[0]?.recommended?.pick).toBe(
         risk === "low" ? "Merge it." : "Try it, then merge it.",
       );
+      if (risk === "high") {
+        await m.set("on"); // which is no yes to that: only autopilot lets high risk in
+        const head = await m.w.push({ "more.md": "By hand too.\n" });
+        await m.w.review();
+        await look();
+        const why = "you pushed to it, so merging waits for your yes";
+        expect(m.row()).toMatchObject({ head, why, held: true });
+        waiting();
+      }
       await m.night.poll();
       expect(await m.isOn()).toBe(false);
       if (risk !== "low") return;

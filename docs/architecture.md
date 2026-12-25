@@ -2824,7 +2824,7 @@ merging by itself is set to. How to work through a night is pstack's (`autonomou
   checked again as what it is, once for each commit and risk (`riskStep`), and is the user's after that.
 - **Turns** ("One at a time") count only PRs that iStack may merge as things are set (`takesTurns`): while merging
   by itself is off, one that autopilot doesn't cover holds up no covered one. A covered one behind another
-  covered one keeps autopilot on.
+  covered one keeps autopilot on for as long as that one has its turn.
 - **Whose commit it is.** A PR whose
   newest commit isn't iStack's own (`isOurs`: an agent's run pushed it, or GitHub did as iStack asked it to update
   the branch) waits for the user too, whatever its risk, when only autopilot would let it in (`whyNot`): for low and medium risk
@@ -2851,10 +2851,15 @@ merging by itself is set to. How to work through a night is pstack's (`autonomou
 - **It ends** (`AutopilotWatch`, every 2 s) when nothing is left that goes on by itself (`standing`,
   `autopilot-work.ts`), or when the user turns it off. Not left are tickets that are merged or back with
   the user, PRs that wait for them, reviews that are off or paused, a start no day's money limit has
-  room for, and tickets that only wait for such a one, judged by what the store has now. A ticket that hangs
+  room for, and tickets that only wait for such a one, judged by what the store has now. A covered PR waits
+  for the turn of another only while that one isn't held: a held one has no turn, so the next goes in. A ticket
+  or PR that waits for one autopilot doesn't cover goes on while iStack works on that one and is to merge
+  it (`behind`): merging by itself is on, and it isn't high risk, the user's, or behind such a one. Why a PR is the
+  user's is read from the sentence kept with it (`isYours`); `autopilot-work.test.ts` takes each from the
+  code that writes it, so one that is reworded fails there. A ticket that hangs
   in review or on GitHub counts for 3 hours since its last run or finished review, so checks that hang, or a
-  review that fails again and again, don't keep it on. Waits for tomorrow's money, another ticket or a free
-  reviewer don't count, and a review that runs when the time is up may finish. Then the catch-up
+  review that fails again and again, don't keep it on. So does one that waits for a ticket autopilot doesn't cover.
+  Waits for tomorrow's money, a covered ticket or a free reviewer don't count, and a review that runs when the time is up may finish. Then the catch-up
   report is made (`night_end`), once: a night whose engine died before that gets it from the next engine.
 - **The Mac.** From "going to bed", and never for the switch, the engine runs `caffeinate -i -w <its own
   pid>` (`awake.ts`), so it can't outlive the engine, and stops it by the process id it kept. It runs until
@@ -3340,6 +3345,15 @@ A mistake the user corrects is kept, and the second of its kind is offered as a 
   the most of one ticket and of one answer). Its draft is the engine's own, made anew from the list, never his text; what the user takes
   out of the list is dropped, and with an empty list the request ends. Cancel leaves them waiting: unasked,
   iStack offers only rows it hasn't offered before (`offered`), once there are ten of those.
+- A kind of mistake the final check found on two tickets gets the same ticket (`found-twice.ts`), offered after the user's
+  next request is filed and asked about once per kind (`kinds_asked`), whatever they say. Only a serious problem that a fresh agent showed by running the change
+  counts, not one the builder disputed (a dispute that is lost has it found again), then or in a later review of the ticket, a dodge, a planted one or iStack's own words. The kind is the finding's `category`: a checker is told those found
+  in the repo before, by name only (40 at most, 5 of one review), so that the same kind gets the same name. The user sees both cases and says whether
+  they are the same. From then on both are kept like corrections, and go in the log with the check. Known gaps: a dispute doesn't say which finding it is
+  over, so none of the kinds in that review count; two names for one kind aren't seen as one, and a kind that comes back after its check is in isn't offered again.
+- What the check is to be has an order, the strongest first (`STOPS`, `work-skills.ts`): code that leaves no way to
+  make the mistake, types, a lint rule or a hook, a test. Its pull request says why each before the one it took can't
+  work, and shows the real mistake refused. The same order is in every worker's brief, for what must stay true.
 - A second of its kind has one ticket, for its check, which also adds those of the two rows that wait, with
   its own number as their check, and puts that in the row that is logged. Either ticket waits for every open
   one of both kinds, so one at a time writes at the end of the file. One closed without merging puts the

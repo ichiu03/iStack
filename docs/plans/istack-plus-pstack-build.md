@@ -794,3 +794,16 @@ change 4.2; those stay as built until their replacement is in.
   run couldn't reach its own temp folder, as a Mac's `/tmp` is a link and the link was shut too. Fixed, with a test; its fresh check is under way.
   The clean-up's (#164) last check found one way to lose work: commits an agent took back and gave up went unasked once any other commit on GitHub
   had the same files. That and an amended commit that had dropped a file go back to its builder.
+- 2026-12-25, towards morning: Going on from the save (#172), the steadier contrast check (#178) and autopilot's five points (#180) are in; still 63 of 75, as
+  10.4 has more steps. Autopilot now stays on while any work is left, and ends when only the user is. #178 was needed at once: the same window test failed on
+  #177 and #180 with another text each time, measured while the page still faded in.
+  Two repos that never mix (#179): its fresh check found ten points, all fixed, with a test each that was seen to fail. The one that mattered: work that named
+  the other repo was refused, saved with the name in it, and so refused again for good. Now a save leaves out what names it.
+  Why `bench-container` failed once is found, and it was no shaky test (#181): the end of one benchmark run killed the other's Claude, which looks for an
+  instant into every folder it is told to stay out of, and the harness took that for the agent's own failure. Checks and other runs could be hit the same way.
+  Benchmark results from before may hold such failures.
+  Started: the product question that waits for the user (10.6), the outside reviewer's seat (10.10), and big tickets in the benchmark (10.11). Not started: 10.13.
+- 2026-12-25, 03:35: The trivial path (10.5, #177) is in: 64 of 75. Row 18's two parts are in as #173, which closes #170 and #171. The clean-up (#164) has its last
+  check's points fixed: work an agent took back, and a file an amend took out, are asked about before their copy goes; it waits for GitHub's tests, as do
+  #169, #179 and #181.
+- 2026-12-25, 03:40: 10.9's first part, each repo by its own rules, is ready as #182 and gets its fresh check. 10.4's second step joins what came in since.
