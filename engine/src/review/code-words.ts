@@ -71,31 +71,24 @@ class Reading {
   #unended = { line: 0, times: 0 };
   #at = 0;
 
-  /** All of it; or, `inside` a template, up to the `}` that closes its `${`. */
-  constructor(source: string, inside: boolean) {
+  constructor(source: string) {
     this.#source = source;
     for (;;) {
       this.#line += lines(this.#take(SPACE));
       const next = source[this.#at];
-      if (next === undefined || (inside && this.#closes(next) && !this.#inner().template)) break;
-      this.#one(next);
+      if (next === undefined) break;
+      const { template, all } = this.#inner();
+      if (next === "`")
+        this.#template({ at: this.#at, line: this.#line, token: this.tokens.length });
+      else if (next === "}" && template && !all.length) {
+        this.#within.pop();
+        this.#template(template);
+      } else this.#put(...this.#next(next));
     }
     if (this.#within.length > 1) throw new Unreadable("a template that never ends");
   }
 
   #inner = () => this.#within.at(-1) as Open;
-
-  /** Whether what comes next is a `}` that no bracket here opened. */
-  #closes = (next: string) => next === "}" && !this.#inner().all.length;
-
-  #one(next: string): void {
-    const { template } = this.#inner();
-    if (next === "`") this.#template({ at: this.#at, line: this.#line, token: this.tokens.length });
-    else if (template && this.#closes(next)) {
-      this.#within.pop();
-      this.#template(template);
-    } else this.#put(...this.#next(next));
-  }
 
   /** What `pattern` finds here, now read. */
   #take(pattern: RegExp): string {
@@ -173,5 +166,4 @@ class Reading {
 }
 
 /** Throws (`Unreadable`) for a file with a template that never ends, to this reader at least. */
-export const tokensOf = (source: string, inside = false): Token[] =>
-  new Reading(source, inside).tokens;
+export const tokensOf = (source: string): Token[] => new Reading(source).tokens;

@@ -162,8 +162,8 @@ function logDraft(mistakes: readonly Correction[], after: number[]): Draft {
         `Each is a row at the end of the table, word for word:\n${mistakes.map((one) => rowLine(rowOf(one))).join("\n")}`,
       ].join("\n\n"),
       "Done criteria": `- [ ] \`${MISTAKES_FILE}\` ends with the rows under Why, word for word, and nothing else changes. Check: the PR's diff.`,
+      "Proof wanted": "The PR's diff, with those rows in it.",
       ...{ Risk: "low", "Risk reason": "Docs only. Can be undone.", "Depends on": waitsFor(after) },
-      ...{ Size: "S", Complexity: "low" },
     }),
   };
 }
@@ -237,14 +237,17 @@ const checkDraft = (kind: string, cases: string, about: OfCheck, after: number[]
         Why: [
           "The user corrected it twice, so it gets a check, not another line of advice.",
           cases,
-          "Out of scope: the words of `AGENTS.md`, `CLAUDE.md`, a skill or a playbook, and everything in `vendor/pstack`. If one should change too, list it as a draft ticket.",
         ].join("\n\n"),
         "Done criteria": [
           "- [ ] A lint rule, a hook or a test catches this kind of mistake. Check: the PR names it, and CI or the hook runs it.",
           "- [ ] It fails on the real mistake, as it was made in case 2, and passes once that is put right. Check: both outputs, under Evidence in the PR.",
         ].join("\n"),
+        "Proof wanted":
+          "The real output of the check, failing on case 2 and passing once that is put right.",
+        Limits:
+          "Out of scope: the words of `AGENTS.md`, `CLAUDE.md`, a skill or a playbook, and everything in `vendor/pstack`. If one should change too, list it as a draft ticket.",
         ...{ Risk: "medium", "Risk reason": "Any test change is medium. Can be undone." },
-        ...{ "Depends on": waitsFor(after), Size: "S", Complexity: "medium" },
+        "Depends on": waitsFor(after),
       }),
     },
     about,

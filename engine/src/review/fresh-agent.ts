@@ -14,7 +14,7 @@ import { type Checked, type CheckPlace, type OpenPlace, onThisMachine } from "./
 import { commandOf, provenAnswer, type Witness } from "./check-proof.ts";
 import { checkBrief, checkSystem, planBrief, planSystem } from "./check-words.ts";
 import { quotable } from "./ci-log.ts";
-import { type ClaudeOptions, REVIEW_EFFORT, REVIEW_MODEL, ticketText } from "./claude.ts";
+import { type Runs, termsOf, ticketText } from "./claude.ts";
 import { safePath } from "./comment.ts";
 import { skippedTests } from "./dodges.ts";
 import { hidden, isProgram, withoutEncoded, withoutTraces } from "./own-checks.ts";
@@ -156,11 +156,12 @@ const saysRefactor = ({ ticket }: ReviewInput) =>
 async function judged(
   input: ReviewInput,
   { answer, ran, changed }: Checked,
-  rest: Pick<Witness, "plan" | "command" | "clean">,
+  rest: Pick<Witness, "plan" | "command" | "clean" | "missing">,
   work: string,
 ) {
   const { raw, model, costUsd } = answer;
-  const problem = answerProblem(raw);
+  const wanted = input.ticket?.wanted;
+  const problem = answerProblem(raw, Boolean(wanted));
   if (problem !== null) {
     const why = `the fresh agent's answer can't be used: ${problem}`;
     throw new ReviewFailure(why, model, costUsd, true);
@@ -168,7 +169,7 @@ async function judged(
   const lines = (input.ticket?.criteria ?? []).map(({ id }) => id);
   const { sure, asks } = await skippedTests(input);
   const skipped = { sure: sure.slice(0, MOST_SKIPPED), asks: asks.slice(0, MOST_SKIPPED) };
-  const seen = { lines, ran, changed, skipped, refactor: saysRefactor(input) };
+  const seen = { lines, wanted, ran, changed, skipped, refactor: saysRefactor(input) };
   const theirs = await theirRuns(ran, {
     work,
     before: input.pr.before,
@@ -222,16 +223,21 @@ async function bothSteps(input: ReviewInput, place: CheckPlace): Promise<Adapter
     };
     spent = planned.costUsd;
     const packages = await place.bring(plan);
+    const { shown } = input.proof;
     const checked = await place.check({
-      ...{ system: checkSystem(input), brief: checkBrief(input, plan, { ...place, packages }) },
+      ...{
+        system: checkSystem(input),
+        brief: checkBrief(input, plan, { ...place, packages, shown }),
+      },
       usd: usd - (spent ?? usd * PLAN_SHARE),
     });
     const command: Witness["command"] = (check, version) => commandOf(check, version, place);
     const clean = outgoing(place, secret);
-    const rest = { plan, command, clean };
-    const { output, ran } = await judged(input, checked, rest, dirname(place.before));
+    const rest = { plan, command, clean, missing: shown?.missing };
+    const { output, ...found } = await judged(input, checked, rest, dirname(place.before));
     const { model, costUsd } = checked.answer;
-    return { raw: output, model, costUsd: plus(spent, costUsd), ran, pictures: checked.pictures };
+    const { pictures } = checked;
+    return { raw: output, model, costUsd: plus(spent, costUsd), pictures, ...found };
   } catch (error) {
     throw failed(error, spent, hide);
   }
@@ -252,7 +258,8 @@ function unchecked({ ticket }: ReviewInput, why: string): AdapterAnswer {
   return { raw, model: null, costUsd: 0, ran: { commands: 0, dropped: 0 } };
 }
 
-export interface FreshAgentOptions extends Pick<ClaudeOptions, "model" | "effort" | "command"> {
+export interface FreshAgentOptions extends Runs {
+  command?: string;
   env?: NodeJS.ProcessEnv;
   engineFiles?: string[];
   /** Where its rooms are made (check-place.ts): the engine's own home. */
@@ -262,12 +269,12 @@ export interface FreshAgentOptions extends Pick<ClaudeOptions, "model" | "effort
 }
 
 export function freshAgent({ place, ...options }: FreshAgentOptions): Reviewer {
-  const open =
-    place ??
-    onThisMachine({
-      ...{ model: REVIEW_MODEL, effort: REVIEW_EFFORT, command: "claude", env: process.env },
-      ...{ engineFiles: [], ...given(options), checksDir: options.checksDir },
-    });
+  const here: OpenPlace = async (input, started) => {
+    const { command = "claude", env = process.env, engineFiles = [], checksDir } = options;
+    const terms = await termsOf(options);
+    return onThisMachine({ ...terms, command, env, engineFiles, checksDir })(input, started);
+  };
+  const open = place ?? here;
   return {
     name: "fresh-agent",
     replaces: "claude",
@@ -284,7 +291,3 @@ export function freshAgent({ place, ...options }: FreshAgentOptions): Reviewer {
     },
   };
 }
-
-/** The options that are set: one given as undefined, as by a command line, takes the default. */
-const given = <T extends object>(options: T) =>
-  Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined));

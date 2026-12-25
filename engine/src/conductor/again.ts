@@ -6,7 +6,14 @@
 import { randomUUID } from "node:crypto";
 import type { Attempt, Route, RoutedTicket, RunOutcome, TicketKey } from "../api.ts";
 import { CLASH } from "../review/result.ts";
-import { decideRoute, type RoutingInput, toUser } from "./route.ts";
+import {
+  budgetSaid,
+  decideRoute,
+  pickedFor,
+  type RoutingInput,
+  termsNow,
+  toUser,
+} from "./route.ts";
 import { CRASHED, type TicketStore } from "./store.ts";
 
 /** How often a ticket goes on by itself after what is no failed try: work cut short, or a clash. */
@@ -54,10 +61,6 @@ export function isAgain(store: TicketStore, key: TicketKey): boolean {
   return yes !== undefined && (lastOf(store, key)?.attempt ?? 0) > yes.after;
 }
 
-/** Whether the registry still lists the agent's model. */
-const listed = ({ table }: RoutingInput, { agent, model }: Pick<Attempt, "agent" | "model">) =>
-  Object.values(table.models[agent] ?? {}).includes(model);
-
 /**
  * Why a run the yes covers can't go on as the user said yes to it, in plain words; null when it can.
  * Asked as the next try is queued, and again with GitHub's newest facts as it is claimed.
@@ -76,7 +79,8 @@ export function changedSinceYes(
   }
   if (!last) return null;
   if (input.unavailable.has(last.agent)) return "its agent is off";
-  return listed(input, last) ? null : "its agent's model is no longer listed";
+  const { model } = termsNow(ticket, last.agent, input);
+  return model ? null : "its agent's model is no longer listed";
 }
 
 /** Why nothing more of the ticket's work may start by itself, in plain words; null when it may. */
@@ -99,6 +103,8 @@ function cutShortTooOften(store: TicketStore, ticket: TicketKey): string | null 
 }
 
 /** What a ticket's next try starts from. */
+type Decided = Omit<Route, "routed_at">;
+
 export interface Next {
   /** What the last one came to, for the route's reason, and what that begins with for a retry. */
   what: string;
@@ -130,12 +136,20 @@ function queue(store: TicketStore, ticket: RoutedTicket, last: Attempt | undefin
 }
 
 /** Queues the last look: read-only, by the same agent, in LAST_LOOK's budget. */
-function queueLastLook(store: TicketStore, ticket: RoutedTicket, why: string, now: Date): void {
+function queueLastLook(
+  store: TicketStore,
+  ticket: RoutedTicket,
+  { why, input, now }: { why: string; input: RoutingInput; now: Date },
+): void {
   const { repo, number } = ticket;
   const last = lastOf(store, ticket) as Attempt;
-  const { agent, model, effort } = last;
-  const routed_at = now.toISOString();
-  store.setRoute(repo, number, { agent, model, effort, ...LAST_LOOK, reason: why, routed_at });
+  const { agent } = last;
+  const { said } = pickedFor(ticket.route, agent);
+  // `why` can quote the run: with the budget after it, none of that reads as the user's own pick.
+  const quoted = pickedFor({ reason: why }, agent).said;
+  const reason = said || quoted ? `${why}${budgetSaid(LAST_LOOK)}${said}` : why;
+  const terms = { ...termsNow(ticket, agent, input), ...LAST_LOOK };
+  store.setRoute(repo, number, { agent, ...terms, reason, routed_at: now.toISOString() });
   queue(store, ticket, last, now);
   store.keepLastLook(ticket, why);
 }
@@ -149,22 +163,33 @@ function lastLookOrUser(
 ): boolean {
   const why = `${tries} failed attempts, the most before it comes back to you; ${what}`;
   const looks = !stops && noYes(store, ticket, input) === null;
-  if (looks) queueLastLook(store, ticket, why, now);
+  if (looks) queueLastLook(store, ticket, { why, input, now });
   else toUser(store, ticket, why, now);
   return !looks;
 }
 
 /**
- * The terms of the run before, which the yes was for: the same agent, model and budget. A run that only
+ * The terms of the run before, which the yes was for: the same agent and budget. A run that only
  * planned had a budget of its own, so the ticket's is still its route's.
  */
 function sameTerms(store: TicketStore, { route }: RoutedTicket, last: Attempt) {
-  const { agent, model, minutes, usd_budget: usd } = last;
+  const { agent, minutes, usd_budget: usd } = last;
   const planned = store.isPlanRun(last) && route;
-  return { agent, model, ...(planned ? pickBudget(planned) : { minutes, usd }) };
+  return { agent, ...(planned ? pickBudget(planned) : { minutes, usd }) };
 }
 
 const pickBudget = ({ minutes, usd }: Route) => ({ minutes, usd });
+
+/**
+ * `next` with what the ticket's agent runs on now: what the user picked for this ticket holds for its next
+ * tries too, unless that model is gone.
+ */
+function asPicked(ticket: RoutedTicket, next: Decided, input: RoutingInput): Decided {
+  if (!next.agent) return next;
+  const terms = termsNow(ticket, next.agent, input);
+  if (!terms.model) return next;
+  return { ...next, ...terms, reason: `${next.reason}${pickedFor(ticket.route, next.agent).said}` };
+}
 
 /**
  * Moves on a ticket whose try came to nothing yet, still `running` or `in_review`: the same agent
@@ -179,17 +204,11 @@ export function nextTry(store: TicketStore, ticket: RoutedTicket, next: Next): b
   const waits =
     next.stops ?? noYes(store, ticket, input) ?? held ?? cutShortTooOften(store, ticket);
   const last = store.lastAttempt(repo, number);
-  // Harder after a try that failed.
-  const { route, state } = decideRoute(ticket, input, tries > 0, last?.effort);
+  const { route, state } = decideRoute(ticket, input);
   const goes = !waits && last !== undefined && state === "awaiting_approval";
-  const reason = `${before}${what}; ${route.reason}`;
-  const terms = {
-    ...route,
-    ...(goes && sameTerms(store, ticket, last)),
-    reason,
-    routed_at: now.toISOString(),
-  };
-  store.setRoute(repo, number, terms);
+  const same = { ...route, ...(goes && sameTerms(store, ticket, last)) };
+  const terms = asPicked(ticket, { ...same, reason: `${before}${what}; ${route.reason}` }, input);
+  store.setRoute(repo, number, { ...terms, routed_at: now.toISOString() });
   if (goes) {
     queue(store, ticket, last, now);
     return false;
@@ -228,7 +247,7 @@ export function afterLastLook(
   const run = lastOf(store, ticket) as Attempt;
   const stays = noYes(store, ticket, input) ?? cutShortTooOften(store, ticket);
   if (wasCutShort(store, run) && !stays) {
-    queueLastLook(store, ticket, why, now);
+    queueLastLook(store, ticket, { why, input, now });
     return false;
   }
   toUser(store, ticket, why, now);

@@ -71,11 +71,11 @@ import {
   workWords,
 } from "./last-try.ts";
 import { firstSentences, lastWords } from "./last-words.ts";
-import type { CodePlace } from "./latest.ts";
 import { type LiveReads, liveReads } from "./live-reads.ts";
 import type { MergeRow } from "./merge-rows.ts";
 import {
   autoMergeSetting,
+  GOING_IN,
   goesElsewhere,
   MISSED,
   type Readiness,
@@ -87,6 +87,7 @@ import {
 } from "./merges.ts";
 import { LABEL_WHY } from "./pr-waits.ts";
 import { noHome, noPaths } from "./review-words.ts";
+import { riskyWords } from "./risky.ts";
 import { type RoutingInput, routingInput } from "./route.ts";
 import { findSecret } from "./secrets.ts";
 import { openStore, type TicketStore } from "./store.ts";
@@ -102,8 +103,6 @@ export interface CatchUpDeps {
   registryFile: string;
   settingsFile: string;
   now: () => Date;
-  /** Where the engine has the repo's git objects. */
-  place?: CodePlace;
   /** How long to wait for GitHub in all; GITHUB_MS by default. */
   githubMs?: number;
   /** Where what GitHub showed is kept, for the page to go by too. */
@@ -352,14 +351,22 @@ function stuck(reading: Reading, ticket: BoardTicket, row: MergeRow | undefined)
   const now = reading.live.get(ticket.number);
   // What came of asking GitHub is told as that, not as why it wasn't asked.
   const kept = row?.claimed_at ? null : row?.why;
-  const why = andChecks(reading, now ? now.why : (withdrawn(ticket.github) ?? kept ?? null));
+  // Of that one GitHub shows nothing.
+  const going = kept === GOING_IN ? kept : null;
+  const live = now ? (now.why ?? going) : (withdrawn(ticket.github) ?? kept ?? null);
+  const why = andChecks(reading, live);
   if (why) return `Not merged: ${why}.`;
   return asked(row) ?? (now ? NEXT : "iStack hasn't checked it on GitHub yet.");
 }
 
-/** What the user should know before they merge a PR themselves: more risk than its ticket says. */
+/** What the user should know before they merge a PR themselves: more risk than its ticket says, or newer code. */
 function warnings(live: Readiness | undefined, one_way = live?.one_way): string[] {
-  const all = [one_way && `it can't be undone (${one_way})`, live?.risk.raised].filter(Boolean);
+  const { moved } = live?.latest ?? {};
+  const all = [
+    one_way && `it can't be undone (${one_way})`,
+    live?.risk.raised,
+    moved && `since it was checked, ${moved}`,
+  ].filter(Boolean);
   return all.length ? [`Look closely: ${all.join("; ")}.`] : [];
 }
 
@@ -549,14 +556,15 @@ function toCheck(reading: Reading, ticket: BoardTicket): CatchUpWaiting | CatchU
     return { ...about(reading.store, ticket), risk, why: passed, next, notes };
   }
   const kind = label ? ("label" as const) : ("check" as const);
+  const asking = reading.asking.has(ticket.number);
   const entry = {
     ...{ ...entryOf(reading, ticket), for: kind, what: WHAT[kind], risk },
     ...{ notes, not_merged, todo: todoFor(kind, ticket.github) },
+    risky: riskyWords({ now, risk, one_way, asking }),
   };
   if (!label) {
     const first = mergesFirst(reading, now);
     const off = merges(reading) ? checksOff(reading.store, reading.board.repo) : null;
-    const asking = reading.asking.has(ticket.number);
     const recommended = checkPick({
       ...{ now, passed, one_way, merges: merges(reading), first, off, asking },
     });
@@ -1008,7 +1016,7 @@ function reviewedOn(store: TicketStore, { repo, number, state }: RoutedTicket): 
  */
 export async function look(
   store: TicketStore,
-  { repo, gh, place, now }: Pick<CatchUpDeps, "repo" | "gh" | "place" | "now">,
+  { repo, gh, now }: Pick<CatchUpDeps, "repo" | "gh" | "now">,
   ms: number,
   all: TicketKey[] = finishedOn(store, repo),
 ) {
@@ -1025,7 +1033,7 @@ export async function look(
   for (const { number } of all) {
     if (late) break;
     const pr = prOf(store, { repo, number }) as number;
-    const read = await inTime(readiness(store, gh, { repo, number }, pr, { place, now }), up);
+    const read = await inTime(readiness(store, gh, { repo, number }, pr, { now }), up);
     if (read) live.set(number, read);
   }
   clearTimeout(timer);
@@ -1045,7 +1053,15 @@ function roughs({ store, board, since, until }: Pick<Lately, "store" | "board" |
 }
 
 type Since = { since: string | null };
-type Parts = Now & Pick<CatchUp, "merged" | "shipped" | "rough" | "planted_missed">;
+type Parts = Now & Pick<CatchUp, "merged" | "shipped" | "rough" | "planted_missed" | "pstack">;
+
+/** The newer pstack that runs work by since the period, if the user wasn't asked about it. */
+function newPstack(store: TicketStore, since: string | null, until: string) {
+  const row = store.tookUpdate(since, until);
+  if (!row) return undefined;
+  const { id, version, changed, ended_at } = row;
+  return { id, version, changed, at: ended_at ?? until };
+}
 
 /** What happened in a report's period besides what its lists show. */
 interface Period {
@@ -1089,6 +1105,12 @@ function roughWords(all: CatchUpRough[]): string[] {
   ];
 }
 
+/** What changed in how iStack itself works. */
+const changedWords = ({ pstack }: Parts, paused: boolean): string[] => [
+  ...(paused ? ["automatic reviews paused"] : []),
+  ...(pstack ? ["pstack updated"] : []),
+];
+
 /** The report's one line, after what is wrong with main. */
 const summed = (parts: Parts, usd: number, period: Period) =>
   [period.main, counted(parts, usd, period)].filter(Boolean).join(" ");
@@ -1113,7 +1135,7 @@ function counted(parts: Parts, usd: number, { empty, first, paused }: Period) {
     ...count(parts.stuck.length, "got stuck", "got stuck"),
     ...count(parts.sent_back.length, "sent back for fixes", "sent back for fixes"),
     ...roughWords(parts.rough ?? []),
-    ...(paused ? ["automatic reviews paused"] : []),
+    ...changedWords(parts, paused),
   ];
   const news = happened.length || waits.length ? happened : ["nothing shipped or got stuck"];
   const opens = waits.length ? waits : ["Nothing waits for you"];
@@ -1148,7 +1170,8 @@ function quiet(now: Lately, last: Made | undefined): boolean {
     ended({ ...now, since }).length +
     store.moves(board.repo, since, until).length +
     roughs({ ...now, since }).length +
-    store.missesBetween(board.repo, since, until).length;
+    store.missesBetween(board.repo, since, until).length +
+    (newPstack(store, since, until) ? 1 : 0);
   return spent < CENT && !news;
 }
 
@@ -1284,10 +1307,12 @@ export async function makeCatchUp(
   deps.seen?.keep(board.tickets, live, deps.now());
   const missed = store.missesBetween(repo, since, until);
   const made_for = roughs(reading);
+  const pstack = newPstack(store, since, until);
   const parts: Parts = {
     ...{ ...standing(reading), ...shipped(reading) },
     ...(missed.length && { planted_missed: missed }),
     ...(made_for.length && { rough: made_for }),
+    ...(pstack && { pstack }),
   };
   const basis: Basis = { payers: store.payers(repo), stood: stands(reading) };
   const spent = spentSince(basis.payers, costs, last);
@@ -1330,14 +1355,13 @@ export interface CatchUpSource {
   settingsFile: string;
   gh: Gh;
   now?: () => Date;
-  place?: CodePlace;
   /** The agents this engine can run; all it has an adapter for, if not said. */
   agents?: readonly string[];
 }
 
 /** What a report names agents and models by: none of the registry's when it can't be read. */
 const NO_ROUTING: RoutingInput = {
-  table: { models: {}, strengths: {}, fallbackOnly: [], budgets: {}, rules: [] },
+  table: { models: {}, efforts: {}, strengths: {}, fallbackOnly: [], budgets: {}, rules: [] },
   unavailable: new Map(),
 };
 

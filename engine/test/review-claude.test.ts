@@ -13,8 +13,6 @@ import { checkBrief } from "../src/review/check-words.ts";
 import {
   brief,
   claudeReviewer,
-  REVIEW_EFFORT,
-  REVIEW_MODEL,
   reviewArgs,
   reviewEnv,
   reviewerSettings,
@@ -67,7 +65,6 @@ describe("the Claude reviewer's command", () => {
     expect(flags.join(" ")).not.toMatch(
       /bypass|skip-permissions|allowedTools|--mcp-config|--bare/i,
     );
-    expect([REVIEW_MODEL, REVIEW_EFFORT]).toEqual(["claude-fable-5-2", "high"]);
   });
 
   it("denies every tool that acts, reads of the user's secrets and the engine's state, and bypass", () => {

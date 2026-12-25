@@ -14,6 +14,7 @@ import { errorResult, type Reviewer, type ReviewInput, tryReview } from "../revi
 import { LIMITS, type ReviewResult } from "../review/result.ts";
 import { clashesSettled, type Settled } from "./clash-run.ts";
 import { toolEnv } from "./claude-worker.ts";
+import { evidenceOf, keptFiles } from "./evidence-kept.ts";
 import { mirrorNow } from "./isolation.ts";
 import type { NewReview } from "./review-rows.ts";
 import type { RunnerDeps } from "./run.ts";
@@ -117,6 +118,7 @@ export async function judgeReview(deps: RunnerDeps, job: Job, bill: Bill): Promi
   const input = await gatherInput({
     ...{ gh: deps.gh, repo: review.repo, pr: review.pr, dir: job.dir, env: deps.env, signal },
     ...{ url: deps.isolation.remote?.(review.repo), ticket: approved, transcript },
+    kept: await keptFiles(evidenceOf(deps), review),
     budgetFor: (size) => reviewBudget(settings, size),
   });
   const settled = await settledIn(deps, review, input.pr.body);

@@ -159,7 +159,7 @@ describe("a finished PR that clashes with what merged since", { timeout: 60_000 
     await w.look();
     expect(w.state(7)).toBe("approved");
     await w.push(SHARED, "one\ntwo\nthree\n", "Take it back");
-    await w.looks(2);
+    await w.looks(3); // it is checked again, on what main is now, before it goes in
     expect(w.runs(7)).toHaveLength(1);
     expect(w.state(7)).toBe("merged");
     // No agent had judged that commit wrong, so one is enough: nobody's word stands against another's.
@@ -248,20 +248,19 @@ describe("the clash of a finished PR", { timeout: 60_000 }, () => {
 
   it("has the checks on the newest main counted anew once it is settled", async () => {
     const before = await clashing({ "7/2": SETTLES });
+    const tip = w.github.of(7).git("merge-base", "main", before);
     w.read((store) => {
       const at = w.clock.now.toISOString();
-      const kept = { repo: FAKE_REPO, number: 7, pr: 107, attempt: 1, theirs: false, at };
+      const kept = { repo: FAKE_REPO, number: 7, pr: 107, attempt: 1, at };
       const heads = [before, "1".repeat(40), "2".repeat(40)];
-      for (const head of heads) store.keepRetest({ ...kept, head, tip: before, why: "more" });
+      for (const head of heads) store.keepRetest({ ...kept, head, tip, why: "main gained more" });
     });
     await w.look();
     await w.run();
     expect(w.runs(7)).toHaveLength(2);
     await w.push("setup.js", "// reaches everything\n", "Set it up (#56)");
     await w.look();
-    expect(w.github.calls.filter((args) => args.join(" ").includes("/update-branch"))).toHaveLength(
-      1,
-    );
+    expect(w.updates()).toEqual([107]);
     await w.looks(2);
     expect(w.state(7)).toBe("merged");
   });
@@ -344,6 +343,9 @@ describe("the clash of a finished PR", { timeout: 60_000 }, () => {
     expect(await reported()).toEqual([1, []]);
     await w.look();
     expect([w.state(7), w.runs(7).length]).toEqual(["in_review", 1]);
+    // Meanwhile it can't have the turn to go in, which would hold up all others.
+    const row = w.read((store) => store.merge(FAKE_REPO, 107));
+    expect(row).toMatchObject({ held: true, ready: false });
     const yours = [0, [["clash", "Update its branch on GitHub."]]];
     expect(await reported()).toEqual(yours);
     // Another commit on main is another chance for it.
@@ -509,12 +511,35 @@ describe("PRs that would redo each other's work", { timeout: 60_000 }, () => {
     expect(w.brief(8, 2)).toMatch(/Changed on main by PR #107 and PR #55\./);
   });
 
+  it("hold up no other, and go in only once checked on what the others brought", async () => {
+    w = await clashWorld({ "7/2": SETTLES, "8/1": `echo eight > eight.md\n${LEAVES_IT}` });
+    await w.finish(7, 8);
+    await w.push(SHARED, "one\ntwo of someone\nthree\n", "Say it better (#55)");
+    await w.look();
+    // #8 is brought up to date first, though #7 was opened before it.
+    expect(w.state(7)).toBe("approved");
+    expect(w.updates()).toEqual([108]);
+    for (let looks = 0; looks < 6 && w.state(8) !== "merged"; looks++) {
+      expect(w.state(7)).not.toBe("merged");
+      await w.look();
+    }
+    expect([w.state(7), w.state(8)]).toEqual(["in_review", "merged"]);
+    const git = (...args: string[]) => w.github.of(7).git(...args);
+    const main = git("rev-parse", "main");
+    await w.looks(3);
+    expect([w.state(7), w.updates()]).toEqual(["merged", [108, 107]]);
+    const last = w.seen.filter(({ pr }) => pr.number === 107).at(-1)?.pr.head ?? "";
+    expect(git("rev-parse", "main^2")).toBe(last);
+    expect(git("merge-base", main, last)).toBe(main);
+    expect(git("show", `${last}:eight.md`)).toBe("eight");
+  });
+
   it("doesn't start a run for one that is only behind", async () => {
     const elsewhere = `echo eight > eight.md\n${LEAVES_IT}`;
     w = await clashWorld({ "7/2": SETTLES, "8/1": elsewhere });
     await w.finish(7, 8);
     await w.push(SHARED, "one\ntwo of someone\nthree\n", "Say it better (#55)");
-    await w.looks(4);
+    await w.looks(6);
     expect([w.runs(7).length, w.runs(8)]).toEqual([2, [["pr", null]]]);
     expect([w.state(7), w.state(8)]).toEqual(["merged", "merged"]);
   });

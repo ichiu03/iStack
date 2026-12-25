@@ -137,6 +137,11 @@ export interface WorkerContext {
    */
   pushing?(commit: string): void;
   /**
+   * Says that the run handed in proof alone, as its review asked for nothing else (asksOnlyProof), so its
+   * PR is still at this commit, which is then reviewed again.
+   */
+  provedOnly?(head: string): void;
+  /**
    * The last look after the ticket's last failed try: read-only, nothing of it is pushed or saved, and
    * its answer is `looked`. How each try went, oldest first.
    */
@@ -163,6 +168,11 @@ export interface WorkerContext {
    * answers its brief's part on them; "" for none. They never leave this Mac.
    */
   rough?(dir: string): Promise<string>;
+  /**
+   * The folder of the pstack the run works by (pstack/newest.ts); the one iStack ships when left out. For one
+   * that goes on with a conversation, the one that began with, the commit `began`, while runs may work by it.
+   */
+  pstack?(began?: string): Promise<string>;
   /** The engine's own files a worker may neither read nor write. */
   engineFiles: string[];
   /** The engine's places, tools and environment (see RunnerDeps). */

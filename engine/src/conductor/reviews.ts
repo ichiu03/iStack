@@ -1,6 +1,6 @@
 // The review watch: while a ticket is `in_review`, polls gh for its PR's head and CI's run on it, has
-// the reviewer `review.adapter` names judge each head once (review-judge.ts), acts on the verdict
-// (verdict.ts), and posts the one review comment. Also notices a PR merged or closed while its
+// the reviewer `review.adapter` names judge each head once, and again when a run hands in proof alone
+// (review-judge.ts), acts on the verdict (verdict.ts), and posts the one review comment. Also notices a PR merged or closed while its
 // ticket waits on it. Everything that reaches GitHub is this file's plain code; the reviewer only
 // answers. See docs/architecture.md, "Reviewer".
 import { mkdtemp, rm } from "node:fs/promises";
@@ -32,10 +32,11 @@ import { clashWaits, NO_CHECKS, ONLY_GITHUB } from "./clashes.ts";
 import { descendants, signal as signalAll } from "./claude-adapter.ts";
 import { toolEnv } from "./claude-worker.ts";
 import { NEVER_FITS, startLimits } from "./dispatch.ts";
+import { evidenceOf, keptFiles } from "./evidence-kept.ts";
 import { groupFor } from "./group.ts";
 import { defaultTip, mirrorNow } from "./isolation.ts";
 import { testsNote } from "./okayed-tests.ts";
-import { noteHead, prWaits } from "./pr-waits.ts";
+import { type Head, noteHead, prWaits } from "./pr-waits.ts";
 import { type Bill, failedReview, type Judged, judgeReview } from "./review-judge.ts";
 import type { Discard, NewReview, Review } from "./review-rows.ts";
 import { cantBeUndone } from "./risk.ts";
@@ -154,8 +155,13 @@ export async function evidence(
     ticket && typeof body === "string"
       ? { number: ticket.number, title: ticket.title, body }
       : undefined;
-  const facts = await readFacts(gh, repo, pr, approved);
-  const page = doneCheck(facts, review?.pr === pr ? review.result : null);
+  const at = { storeFile: store.file };
+  const [facts, kept] = await Promise.all([
+    readFacts(gh, repo, pr, approved),
+    ticket && keptFiles(evidenceOf(at), ticket),
+  ]);
+  const judged = review?.pr === pr ? review.result : null;
+  const page = doneCheck({ ...facts, ...(kept && { kept }) }, judged);
   return ticket ? { ...page, flags: [...page.flags, ...dodgesFound(store, ticket)] } : page;
 }
 
@@ -419,7 +425,7 @@ export class Reviews {
     const last = await this.#lastReview(ticket, number, head);
     if (ticket.state !== "in_review") return this.#fixWaiting(ticket, last, pr);
     if (running) return;
-    await this.#noteHead(ticket, head, last);
+    await this.#noteHead(ticket, pr, last);
     await this.#noteCi(ticket, number, head);
     await this.#inReview(watched, last, pr);
   }
@@ -631,11 +637,11 @@ export class Reviews {
   }
 
   /** Settles whose commit the PR's head is: before its verdict counts as a try, and for the window. */
-  async #noteHead(ticket: TicketKey, head: string, last: Review | undefined): Promise<void> {
-    if (last?.head === head) return;
+  async #noteHead(ticket: TicketKey, pr: Head, last: Review | undefined): Promise<void> {
+    if (last?.head === pr.headRefOid) return;
     const store = openStore(this.#deps.runner.deps.storeFile);
     try {
-      await noteHead(store, this.#gh, ticket, head);
+      await noteHead(store, this.#gh, ticket, pr);
     } finally {
       store.close();
     }
@@ -737,9 +743,12 @@ export class Reviews {
     this.#checkLater(review);
     const group = await this.#group(review, pr, ci);
     if (await this.#secret(watched)) return;
+    // Not GitHub's `baseRefOid`, which stays where the PR's branch began.
+    const path = `repos/${repo}/commits/${encodeURIComponent(pr.baseRefName)}`;
+    const { sha: tip } = JSON.parse(await this.#gh(["api", path])) as { sha: string };
     if (!(await this.#enabled())) return; // again, last: the user may have switched them off since
     if (this.#gaveUp(review, context)) return;
-    const seen = { head: pr.headRefOid, tip: pr.baseRefOid };
+    const seen = { head: pr.headRefOid, tip };
     this.#withStore((store) => store.seeTip(repo, watched.pr, pr.baseRefName, seen));
     const usd = mayCost(reviewBudget(settings, size), group);
     const { daily_cap_usd: cap, hard_multiplier: hard } = await startLimits(this.#deps.runner.deps);

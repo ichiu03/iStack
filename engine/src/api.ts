@@ -26,6 +26,35 @@ export interface Settings {
 export const EFFORTS = ["low", "medium", "high"] as const;
 export type Effort = (typeof EFFORTS)[number];
 
+/**
+ * The parts Claude plays: the builder of a ticket, also of its next tries and fixes; the final check,
+ * whoever does it, and the changes planted to test it, which it must not be able to tell apart; Alfred;
+ * his drafts of what agents report; and his rough versions.
+ */
+export const ROLES = ["builder", "checker", "alfred", "drafts", "rough"] as const;
+export type Role = (typeof ROLES)[number];
+
+/** What a role runs on: a model's id, and how hard it thinks. */
+export interface RoleTerms {
+  model: string;
+  effort: Effort;
+}
+
+export interface RoleSetting extends RoleTerms {
+  role: Role;
+  /** While it isn't the usual: "not the usual Opus 5.6, medium effort". */
+  not_usual?: string;
+}
+
+/** What each role's next run runs on (engine/src/roles.ts). */
+export interface RolesSetting {
+  /** What a role runs on that the user hasn't changed. */
+  usual: RoleTerms;
+  roles: RoleSetting[];
+  /** The models a role may run on: those with a price in `.istack/prices.yaml`. */
+  models: { id: string; name: string }[];
+}
+
 /** How the one-page window looks: one app, three skins. Midnight when nothing valid is saved. */
 export const LOOKS = ["arcade", "kitchen", "midnight"] as const;
 export type Look = (typeof LOOKS)[number];
@@ -57,6 +86,29 @@ export interface PlantedMiss {
   said: string;
   /** When (ISO). */
   at: string;
+}
+
+/** The pstack every run works by, and a newer one that waits for the user (pstack/newest.ts). */
+export interface PstackView {
+  /** The update it came by, for the user to go back from; null for the copy iStack ships. */
+  id: number | null;
+  version: string;
+  commit: string;
+  /** What was new in it, in the words of the agent that read it; null for the copy iStack ships. */
+  changed: string | null;
+  waiting: PstackWaiting | null;
+}
+
+export interface PstackWaiting {
+  /** 0 for none: no look for a newer one has worked for a week, as `why` says. */
+  id: number;
+  /** "" when it couldn't be read as far as that. */
+  version: string;
+  /** False when runs couldn't work by it: then there is nothing to choose. */
+  usable: boolean;
+  changed: string;
+  /** What is odd in it, or why runs couldn't work by it, each in a sentence. */
+  why: string[];
 }
 
 /**
@@ -167,6 +219,40 @@ export interface Results {
   current: ResultNumbers;
   /** The window of the same length before it; null for `all`. */
   previous: ResultNumbers | null;
+  /** What the user approved in the window; left out while they approved nothing in it. */
+  approvals?: Approvals;
+}
+
+/** The changes the user approved: how long they looked first, and which went wrong later. */
+export interface Approvals {
+  approved: number;
+  /** How many of them they looked at in the window, and the mean minutes of those; null for none. */
+  looked: number;
+  minutes: number | null;
+  /** Those undone or fixed within 30 days, first approved first. */
+  wrong: ApprovedWrong[];
+  /** The code's history couldn't be read: only what the ticket store and the ledger know is in `wrong`. */
+  no_history?: true;
+}
+
+/** A change the user approved that was undone or fixed later (docs/architecture.md says what counts). */
+export interface ApprovedWrong {
+  /** The ticket's number. */
+  number: number;
+  how: "undone" | "fixed";
+  /** The ticket or pull request that did it; null when none is known. */
+  by: number | null;
+}
+
+/** One visit of the user's to a ticket's page while it waits for their yes, as long as it is by now. */
+export interface LookedAt {
+  /** Names the visit: a name never used before. */
+  visit: string;
+  /** The pull request the page showed. */
+  pr: number;
+  /** What the page waited for: their merge, or their label. */
+  waits: "check" | "label";
+  ms: number;
 }
 
 /**
@@ -233,7 +319,7 @@ export interface Route {
   /** The soft budget, from `budgets` by the ticket's size. */
   minutes: number | null;
   usd: number | null;
-  /** The matched rule, the facts behind it, the fallback, the effort and the budget, in words. */
+  /** The matched rule, the facts behind it, the fallback, the budget and what the user changed, in words. */
   reason: string;
   routed_at: string;
 }
@@ -319,7 +405,10 @@ export interface DoneItem {
  */
 export interface TicketBrief {
   goal: string | null;
+  /** Its `### Why`, then what is already known and its limits, when it has those. */
   reasoning: string | null;
+  /** The proof the user wants to see (`### Proof wanted`); left out for a ticket that doesn't say. */
+  proof_wanted?: string;
   /** Empty when the ticket lists none. An id here names the same criterion in EvidencePage. */
   done: DoneItem[];
   /** The body's own text, for a ticket that lacks any of the three; null for one with all, or no body. */
@@ -379,8 +468,11 @@ export interface RunShown {
 
 /** What a PR names as proof of a done criterion, and whether GitHub bears it out. */
 export interface Proof {
-  /** A test file at the head, a CI job or step, or a screenshot in CI's `e2e-results`. */
-  kind: "test" | "ci" | "screenshot";
+  /**
+   * A test file at the head, a CI job or step, a screenshot in CI's `e2e-results`, or a file iStack kept of
+   * what a run showed, for a ticket that says what proof the user wants.
+   */
+  kind: "test" | "ci" | "screenshot" | "shown";
   name: string;
   ok: boolean;
   /** What was checked, in words: "at the head; `Run pnpm test` passed". */
@@ -918,7 +1010,7 @@ export function plainName(id: string): string {
   return named.join(" ");
 }
 
-/** A model id as the window says it: "claude-opus-5-5" is "Opus 5.5"; any other id in words. */
+/** A model id as the window says it: "claude-opus-5-6" is "Opus 5.6"; any other id in words. */
 export const modelName = (id: string): string => plainName(id.replace(/^claude-(?=[a-z])/, ""));
 
 /**
@@ -982,8 +1074,10 @@ export interface BoardTicket extends RoutedTicket {
    * issue has no such line. Plain, length-capped text.
    */
   tests?: NamedTest[] | null;
-  /** The route's model in plain words ("Opus 5.5"); null for a ticket with none. */
+  /** The route's model in plain words ("Opus 5.6"); null for a ticket with none. */
   model: string | null;
+  /** While its run, or its next one, isn't on the usual: "not the usual Opus 5.6, medium effort". */
+  not_usual?: string;
   /** The route's reason with plain names: for `needs_user`, why it stopped. */
   reason: string | null;
   /** While it waits for approval: what approving sends back, and why this model (WaitingTicket). */
@@ -1074,6 +1168,8 @@ export interface Board {
   checks_off?: ChecksOff;
   /** As GET planted; left out while it can't be read. */
   planted?: PlantedSetting;
+  /** As GET pstack; left out while it can't be read. */
+  pstack?: PstackView;
   /** The tickets with a saved conversation that iStack should have deleted and couldn't; else left out. */
   left_conversations?: number[];
 }
@@ -1206,6 +1302,8 @@ export interface CatchUpWaiting extends CatchUpTicket {
   notes: string[];
   /** For `check` and `label`: why the engine hasn't merged it; else null. */
   not_merged: string | null;
+  /** For `check` and `label`: what makes merging it risky, a sentence each; empty when nothing does. */
+  risky?: string[];
 }
 
 /** A PR that passed everything, which iStack merges by itself: to try, with nothing to decide. */
@@ -1259,6 +1357,15 @@ export interface CatchUpRough extends Pick<RoughWork, "id" | "kind" | "title" | 
   at: string;
 }
 
+/** A newer pstack that every run works by since, taken without the user's word (pstack/newest.ts). */
+export interface CatchUpPstack {
+  id: number;
+  version: string;
+  /** What the agent that read it said is new. */
+  changed: string;
+  at: string;
+}
+
 export interface CatchUp {
   id: string;
   reason: CatchUpReason;
@@ -1284,6 +1391,8 @@ export interface CatchUp {
   planted_missed?: PlantedMiss[];
   /** The rough versions and measurements that ended in the period, unheard of; left out for none. */
   rough?: CatchUpRough[];
+  /** The last one in the period; left out for none. */
+  pstack?: CatchUpPstack;
   spent: CatchUpSpent;
   auto_merge: AutoMergeSetting;
   /**
@@ -1349,6 +1458,8 @@ export interface AlfredDraft {
   title: string;
   goal: string;
   reasoning: string;
+  /** As TicketBrief's. */
+  proof_wanted?: string;
   done: DoneItem[];
   /** As BoardTicket's `tests`. */
   tests?: NamedTest[] | null;
@@ -1585,6 +1696,11 @@ export interface RoughView {
  * - GET planted: PlantedSetting. PUT planted {planted: "on" | "off"}: PlantedSetting. Off, one that is
  *   running is stopped at the engine's next look. POST plantedSeen {id}: PlantedSetting. The user has seen
  *   that miss; 404 for an unknown one
+ * - GET pstack: PstackView. POST pstackAnswer {id, use}: PstackView. The user's word on the one that waits: with
+ *   `use` runs work by it from the next one on, else it is left; 404 when that one doesn't wait, or can't be used.
+ *   Without it for the one in use, runs go back to the one before until there is a newer one
+ * - GET roles: RolesSetting. PUT roles {role, model} or {role, effort}: RolesSetting, holding from that
+ *   role's next run; 400 for a model with no price
  * - GET catchUp: CatchUpAnswer, the last report made, also after a restart, and whether it is
  *   `behind`. POST catchUp {reason?}: CatchUpAnswer. Makes one, `requested` unless `session_end`, which waits less long for GitHub.
  *   As a session ends, one the user hasn't seen stays, and is answered, if nothing happened since.
@@ -1596,11 +1712,12 @@ export interface RoughView {
  *   or Alfred. An empty list puts the starting names back
  * - GET `${ledgerReport}?window=7d|30d|all`: LedgerReport; 500 with the reader's error, naming
  *   the line, when the ledger can't be read
- * - GET `${ledgerResults}?window=7d|30d|all`: Results, the same ledger's; errors as ledgerReport's
+ * - GET `${ledgerResults}?window=7d|30d|all`: Results, the same ledger's, with what became of the
+ *   changes the user approved; errors as ledgerReport's
  * - POST conductorSync {}: SyncResult. Pulls open `status:triage` issues through `gh` into the
  *   ticket store; 500 saying in plain words why gh failed (gh-words.ts), leaving the store unchanged
  * - POST conductorRoute {}: RouteResult. Routes the repo's `new` tickets whose issue is open, by
- *   `.istack/agents.yaml` and the user's switches, its effort by its complexity
+ *   `.istack/agents.yaml`, the user's switches and what the builder runs on (roles)
  * - GET conductorQueue: ApprovalQueue, for the repo the conductor works on
  * - GET conductorBoard: Board, what the one-page window shows of that repo
  * - The user's decisions on one ticket, each {repo, number, ...}: RoutedTicket. Each reads and
@@ -1647,6 +1764,9 @@ export interface RoughView {
  *     pushed, no failure counted, and nothing starts it again but another approval. A second one waits
  *     for the same end. A run already handing in its work ends as it would have. 409 when no run is
  *     going, or another engine has it
+ *   - POST conductorLooked {repo, number, ...LookedAt}: how long the user's visit to a finished ticket's
+ *     page is by now; told again as it goes on, and the longest it was told counts. 400 unless `pr` is
+ *     one of the ticket's
  *   - POST conductorReviewAgain {repo, number}: a `needs_user` ticket back to `in_review`, its
  *     earlier reviews no longer counted; 409 unless its PR is open and reviews are on
  * - POST conductorResumeReviews {}: ReviewsState. Ends a pause of automatic reviews
@@ -1708,6 +1828,9 @@ export const ROUTES = {
   dailyLimit: "/settings/daily-limit",
   planted: "/settings/planted",
   plantedSeen: "/settings/planted/seen",
+  pstack: "/pstack",
+  pstackAnswer: "/pstack/answer",
+  roles: "/settings/roles",
   catchUp: "/catch-up",
   catchUpSeen: "/catch-up/seen",
   names: "/settings/names",
@@ -1730,6 +1853,7 @@ export const ROUTES = {
   conductorUnapprove: "/conductor/unapprove",
   conductorDispatch: "/conductor/dispatch",
   conductorStop: "/conductor/stop",
+  conductorLooked: "/conductor/looked",
   conductorRuns: "/conductor/runs",
   evidence: "/evidence",
   tryStart: "/try/start",

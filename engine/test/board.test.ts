@@ -132,19 +132,19 @@ describe(`GET ${ROUTES.conductorBoard}`, () => {
       [6, "needs_user", "needs_yes"],
     ]);
     expect(tickets[5]?.reason).toBe("size L: too big: split it");
-    expect(tickets[2]?.run).toMatchObject({ model: "Opus 5.5", attempt: { number: 3 }, ci: null });
+    expect(tickets[2]?.run).toMatchObject({ model: "Opus 5.6", attempt: { number: 3 }, ci: null });
   });
 
   it("names models and agents in plain words, and never an id", async () => {
     const w = await withIssues(ticket(7, BODY), ticket(8, BODY, ["status:triage", "size:M"]));
     const { tickets, choices } = await w.board();
     expect(choices.map(({ id, name }) => [id, name])).toEqual([
-      ["claude-opus-5-5", "Opus 5.5"],
+      ["claude-opus-5-6", "Opus 5.6"],
       ["claude-fable-5-2", "Fable 5.2"],
     ]);
-    expect(tickets[0]?.model).toBe("Opus 5.5");
+    expect(tickets[0]?.model).toBe("Opus 5.6");
     expect(tickets[0]?.waiting?.why).toBe(
-      "A docs ticket → Opus 5.5, by rule default; docs is one of Claude Code's strengths." +
+      "A docs ticket → Opus 5.6, by rule default; docs is one of Claude Code's strengths." +
         " Not Codex: Codex is off in the registry. Not Devin: Devin is off in the registry.",
     );
     for (const { waiting, reason } of tickets) {

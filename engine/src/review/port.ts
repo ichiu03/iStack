@@ -20,6 +20,7 @@ import {
   type SafetyFact,
   type Verdict,
 } from "./result.ts";
+import { isKept, type ShownFacts, shownNames } from "./shown-files.ts";
 
 export interface CiStep {
   number: number;
@@ -64,6 +65,10 @@ export interface ReviewTicket {
   scope: string;
   /** What the user already decided, so the reviewer doesn't ask for it to be otherwise; often none. */
   decisions?: string;
+  /** What else is known: the user's words, their decisions and Alfred's guesses, each marked as what it is. */
+  known?: string;
+  /** The proof the user wants to see; left out for a ticket that doesn't say. */
+  wanted?: string;
   /** Its `type:` label, where whoever asks knows it. */
   type?: string | null;
   risk: string | null;
@@ -101,6 +106,11 @@ export interface ReviewInput {
     testGuard: string | null;
     /** The PR body's sections, as the worker's claims. */
     claims: { criteria: string | null; testChanges: string | null };
+    /**
+     * The evidence files, for a ticket that says what proof the user wants; left out where nobody can say what
+     * was kept, as in `pnpm review`.
+     */
+    shown?: ShownFacts;
   };
   /** The worker's transcript tail, untrusted; adapters may ignore it. */
   transcript: string | null;
@@ -129,6 +139,8 @@ export interface AdapterAnswer {
   costUsd: number | null;
   /** From one that ran the change (fresh-agent.ts). */
   ran?: RanChange;
+  /** Why no agent could make the proof the user wants, and what was handed in instead: theirs to weigh. */
+  cant?: string;
   /** What that one pictured of the lines it checked, for this Mac alone: the result has none. */
   pictures?: LinePicture[];
 }
@@ -201,11 +213,14 @@ function inWords(open: { id: string; at: number }[]): string {
   return names.length ? `${names.join(", ")} and ${last}` : last;
 }
 
+const NO_AGENT = "No agent could make the proof you want";
+
 /**
  * What a review couldn't prove, for the user it then waits for, in one line that names every part: the
- * safety fact, then the criteria, those with one reason together. The reasons share the room left.
+ * proof no agent could make (`cant`), then the safety fact, then the criteria, those with one reason
+ * together. The reasons share the room left.
  */
-function notProven(criteria: CriterionResult[], safety?: SafetyFact): string {
+function notProven(criteria: CriterionResult[], safety?: SafetyFact, cant?: string): string {
   const lead = "It waits for you, as not all of it is proven. ";
   const open = criteria.flatMap((one, at) => (one.status === "unproven" ? [{ ...one, at }] : []));
   const isOpen = (some: typeof open) =>
@@ -215,12 +230,14 @@ function notProven(criteria: CriterionResult[], safety?: SafetyFact): string {
   }));
   if (safety?.status === "unproven")
     parts.unshift({ what: "what makes it safe is unproven", why: safety.why });
+  if (cant) parts.unshift({ what: NO_AGENT, why: cant });
   const taken = parts.reduce((sum, { what }) => sum + what.length + ": ; ".length, lead.length);
   const each = Math.floor((LINE - taken) / Math.max(parts.length, 1));
   if (each >= 20)
     return lead + parts.map(({ what, why }) => `${what}: ${plain(why, each)}`).join("; ");
   const safe = safety?.status === "unproven" ? "What makes it safe is unproven; " : "";
-  return `${lead}${safe}${isOpen(open)}. The review's comment on the PR says why.`;
+  const theirs = cant ? `${NO_AGENT}; ` : "";
+  return `${lead}${theirs}${safe}${isOpen(open)}. The review's comment on the PR says why.`;
 }
 
 const notJudged = (criteria: Criterion[], why: string): CriterionResult[] =>
@@ -292,9 +309,15 @@ export function ciRedResult(input: ReviewInput): ReviewResult {
   };
 }
 
-/** Whether a proof row names a test file, a screenshot, or a job or step of this CI run. */
-function namesProof(row: string, { jobs }: CiResult): boolean {
+/**
+ * Whether a proof row names a test file, a screenshot, or a job or step of this CI run; or, for a ticket that
+ * says what proof the user wants, a file kept of what its runs showed.
+ */
+function namesProof(row: string, proof: ReviewInput["proof"]) {
   const { tests, screenshots, spans } = proofRefs(row);
+  const { jobs } = proof.ci;
+  const kept = proof.shown?.kept ?? [];
+  if (shownNames(row).some((name) => isKept(name, kept))) return true;
   const inCi = (span: string) =>
     jobs.some((job) => job.name === span || job.steps.some((step) => runs(step, span)));
   return tests.length > 0 || screenshots.length > 0 || spans.some(inCi);
@@ -329,7 +352,7 @@ function lineUpCriteria(
     if (left.has(id)) return { ...one, status: "unproven", why: "the PR leaves it for your yes" };
     if (["unmet", "unproven"].includes(one.status) || isBenchmark(proof.ci)) return one;
     const row = claims.get(id) ?? null;
-    const problem = rowProblem(row, row !== null && namesProof(row, proof.ci), section);
+    const problem = rowProblem(row, row !== null && namesProof(row, proof), section);
     return problem ? { ...one, status: "unproven", why: problem.why } : one;
   });
 }
@@ -356,6 +379,13 @@ function markInDiff(findings: ReviewerOutput["findings"], diff: string): Finding
   }));
 }
 
+/** The summary of an answer that already says why it waits, or what to fix; a block says `cant` too. */
+function withCant({ verdict, summary }: ReviewerOutput, cant?: string): string {
+  if (!cant || verdict !== "block") return summary;
+  const [first = "", ...rest] = summary.split("\n");
+  return shortSummary([first, `${NO_AGENT}: ${cant}`, ...rest].join("\n"));
+}
+
 /** The adapter's answer as a ReviewResult, or the reason it isn't one. */
 function judge(
   input: ReviewInput,
@@ -377,11 +407,14 @@ function judge(
     : criteria;
   // Never a way to ship: such a criterion is unproven, so what is left out here is the user's to read.
   const toFix = findings.filter(({ criterion }) => !criterion || !left.has(criterion));
-  const verdict = verdictByRule(output.verdict, toFix, counted, safety);
+  const { cant } = answer;
+  const ruled = verdictByRule(output.verdict, toFix, counted, safety);
+  // Never a way to ship, nor a builder's to fix: a proof no agent could make is the user's to weigh.
+  const verdict = cant && ruled === "ship" ? "block" : ruled;
   const held = verdict === "block" && output.verdict !== "block";
   const summary = held
-    ? shortSummary(`${notProven(counted, safety)}\n${output.summary}`)
-    : output.summary;
+    ? shortSummary(`${notProven(counted, safety, cant)}\n${output.summary}`)
+    : withCant(output, cant);
   const result: ReviewResult = {
     ...{ verdict, findings, criteria, ...(safety && { safety }) },
     ...(answer.ran && { ran: answer.ran }),

@@ -1,6 +1,6 @@
 // Clashes between iStack's own open PRs, by the files each really changed: of two that changed the
 // same file, the one opened later waits for the first, and is then checked again with its changes
-// (latest.ts), so they go in one at a time.
+// (turns.ts).
 // See docs/architecture.md, "Merging by itself".
 import type { Ticket, TicketKey, TicketState } from "../api.ts";
 import { forRepo, type Gh, listed } from "../gh.ts";
@@ -11,8 +11,8 @@ import { lacksRoom } from "./clash-turns.ts";
 import { type ChangedFile, MOST_FILES, pathsOf } from "./risk.ts";
 import type { TicketStore } from "./store.ts";
 
-const FIRST = "so it waits for that one to merge";
-const AGAIN = "so iStack updates its branch and checks it again";
+export const FIRST = "so it waits for that one to merge";
+export const AGAIN = "so iStack updates its branch and checks it again";
 
 /** Whether what is said of why a PR isn't merged is a clash, which the user has nothing to do about. */
 export const settlesItself = (said: string) => said.includes(FIRST) || said.includes(AGAIN);
@@ -34,58 +34,6 @@ const LEFT = "though nobody works on it any more, so close or merge it first";
 const LEFT_OPEN = new RegExp(
   `^PR #(\\d+) \\(ticket #(\\d+)\\) is still open and changes (.+), ${LEFT}$`,
 );
-
-/** How often a run's work is checked again by itself, however often the default branch moves. */
-const MOST_RETESTS = 3;
-/** From this many on it goes before all others, so that merges can't keep it from going in. */
-const RETESTS_TO_GO_FIRST = 2;
-/** For how long it does, so that one whose check never ends holds nothing up for good. */
-const FIRST_MS = 2 * 60 * 60_000;
-
-/** Why a PR whose verdict no longer stands isn't merged, and whether iStack has it checked again itself. */
-export interface Recheck {
-  why: string;
-  again: boolean;
-}
-
-/**
- * What to do about a PR at `head`, since `base` gained what could affect it (`moved`). Its branch is brought
- * up to date only on top of a commit of iStack's: on one the user pushed, the next step is theirs.
- */
-export function recheckOf(
-  store: TicketStore,
-  { repo, number, pr, head, attempt }: TicketKey & { pr: number; head: string; attempt: number },
-  { base, moved }: { base: string; moved: string },
-): Recheck {
-  const what = `since it was checked, ${base} gained ${moved}`;
-  if (!store.isOwnCommit({ repo, number }, head)) {
-    const why = `${what}, and you pushed to its branch, which iStack then leaves alone. Update it on GitHub to have it checked again, so it waits for you`;
-    return { why, again: false };
-  }
-  const had = store.retests(repo, pr).filter((one) => one.attempt === attempt);
-  // One GitHub was asked for and hasn't made yet is asked for again: it is no new round.
-  if (had.length < MOST_RETESTS || had.some((one) => one.head === head))
-    return { why: `${what}, ${AGAIN}`, again: true };
-  const why = `${what}, and iStack has checked it again ${MOST_RETESTS} times already. Update its branch on GitHub to have it checked once more, so it waits for you`;
-  return { why, again: false };
-}
-
-/**
- * Why another PR goes in before this one: `main` kept moving under it. Null when none does, or when going
- * first won't help it: it waits for the user, or for another, which would wait for it in turn (`held`).
- */
-export function goesFirst(store: TicketStore, repo: string, pr: number, now: Date): string | null {
-  const since = new Date(now.getTime() - FIRST_MS).toISOString();
-  const first = store.lastRetests(repo, since).find((one) => {
-    const times = store.retests(repo, one.pr).filter(({ attempt }) => attempt === one.attempt);
-    if (one.theirs || times.length < RETESTS_TO_GO_FIRST) return false;
-    const ticket = store.ticket(repo, one.number);
-    const goes = ticket?.state === "in_review" && ticket.github === "open";
-    return goes && !store.merge(repo, one.pr)?.held;
-  });
-  if (!first || first.pr === pr) return null;
-  return `PR #${first.pr} (ticket #${first.number}) had to be checked again more than once because others went in before it, ${FIRST}`;
-}
 
 /** The PR that a finished one waits for though nobody works on it, by why it isn't merged; or null. */
 export function leftOpenBy(why: string | null) {
@@ -127,7 +75,7 @@ export const leftBefore = (store: TicketStore, ticket: TicketKey, pr: number) =>
   before(store, ticket, pr, false);
 
 /** The first path of `files` that `others` changed too, or null. */
-function shared(files: ChangedFile[], others: ChangedFile[]): string | null {
+export function shared(files: ChangedFile[], others: ChangedFile[]): string | null {
   const theirs = new Set(others.flatMap(pathsOf));
   return files.flatMap(pathsOf).find((path) => theirs.has(path)) ?? null;
 }

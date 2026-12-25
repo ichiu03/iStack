@@ -46,10 +46,19 @@ export const FOR_LABEL = "so it waits for your tests-approved label";
 /** Why a PR waits for the label when all that is known is that the guard asks for it. */
 export const LABEL_WHY = `the test-change guard asks for your yes, ${FOR_LABEL}`;
 
-/** Notes whether the PR's newest commit, `head`, is one iStack didn't put there. Throws as `noteUpdate`. */
-export async function noteHead(store: TicketStore, gh: Gh, key: TicketKey, head: string) {
-  await noteUpdate(store, gh, key, head);
-  store.setOthers(key, !store.isOwnCommit(key, head));
+/** Who makes the commits that GitHub makes itself. */
+const GITHUB = "web-flow";
+
+/** A PR's newest commit, and the branch it goes into. */
+export interface Head {
+  headRefOid: string;
+  baseRefName: string;
+}
+
+/** Notes whether the PR's newest commit is one iStack didn't put there. Throws as `noteUpdate`. */
+export async function noteHead(store: TicketStore, gh: Gh, key: TicketKey, now: Head) {
+  await noteUpdate(store, gh, key, now);
+  store.setOthers(key, !store.isOwnCommit(key, now.headRefOid));
 }
 
 /** What `alwaysAsks` goes by. */
@@ -100,20 +109,41 @@ export function alwaysAsks(store: TicketStore, asked: Asked): AlwaysAsks {
   return { why: label ? label_why : final, label, label_why, one_way, final };
 }
 
+/** Whether a PR's newest commit is GitHub's update of its branch on top of one of `before`: a merge that GitHub
+ * made, not the user, of the base branch into it, not of anything else that they have. */
+export async function isUpdate(
+  gh: Gh,
+  repo: string,
+  { headRefOid, baseRefName }: Head,
+  before: string[],
+) {
+  const ask = async (path: string) => JSON.parse(await gh(["api", `repos/${repo}/${path}`]));
+  const { parents, committer } = (await ask(`commits/${headRefOid}`)) as {
+    parents: { sha: string }[];
+    committer: { login: string } | null;
+  };
+  const [first, second] = parents;
+  if (
+    committer?.login !== GITHUB ||
+    parents.length !== 2 ||
+    !first ||
+    !second ||
+    !before.includes(first.sha)
+  )
+    return false;
+  const path = `compare/${second.sha}...${encodeURIComponent(baseRefName)}`;
+  return ((await ask(path)) as { behind_by: number }).behind_by === 0;
+}
+
 /**
- * Notes the PR's commit `head` as iStack's own when it is GitHub's update of the branch that iStack asked
+ * Notes the PR's newest commit as iStack's own when it is GitHub's update of the branch that iStack asked
  * for on top of a commit of its own (merges.ts). Throws when GitHub can't be read: nobody knows then.
  */
-export async function noteUpdate(store: TicketStore, gh: Gh, key: TicketKey, head: string) {
+export async function noteUpdate(store: TicketStore, gh: Gh, key: TicketKey, now: Head) {
+  const head = now.headRefOid;
   const asked = store.updatedCommits(key);
   if (!asked.length || store.isOwnCommit(key, head)) return;
-  const { parents } = JSON.parse(await gh(["api", `repos/${key.repo}/commits/${head}`])) as {
-    parents: { sha: string }[];
-  };
-  const [before] = parents;
-  if (parents.length === 2 && before && asked.includes(before.sha)) {
-    store.keepOwnCommit(key, head, null);
-  }
+  if (await isUpdate(gh, key.repo, now, asked)) store.keepOwnCommit(key, head, null);
 }
 
 /** What a PR of the ticket's changes and how risky that is, read from GitHub now; high is noted. */

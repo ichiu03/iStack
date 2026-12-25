@@ -36,10 +36,11 @@ const disputes = (body: string) =>
 /**
  * Why the ticket's check is contested, kept from then on; null when it isn't. By what the engine has:
  * the builder disputes a finding, or a commit a fresh agent failed is to be checked again as it is, so
- * that one agent's word would stand against another's.
+ * that one agent's word would stand against another's. Not one handed in again with the proof it lacked.
  */
 function contested(store: TicketStore, key: TicketKey, now: Now): string | null {
-  const had = store.review({ ...key, head: now.head });
+  const at = { ...key, head: now.head };
+  const had = store.handedInProof(at) ? undefined : store.review(at);
   const failed =
     had?.verdict === "fix" && had.base === now.base && !["ci", CLASH].includes(had.adapter);
   if (disputes(now.body)) store.contest(key, "its builder says a problem a check found isn't one");

@@ -413,7 +413,7 @@ The decisions are at the top of `istack-plus-pstack.md`. These pieces replace 1.
 change 4.2; those stay as built until their replacement is in.
 **You can try:** give Alfred one big ticket for your journaling app, and get one PR to approve.
 
-**10.1 Opus 5.6 at medium effort for every role**
+**10.1 Opus 5.6 at medium effort for every role** (in, #160)
 - Passes when: (a) builders, checkers, Alfred and the group all run `claude-opus-5-6` at medium effort, whatever a ticket's labels or its earlier tries; (b) each role's model and effort can be changed in settings and hold for the next run; (c) its price is in `prices.yaml`, from Anthropic's page.
 - Proof: a test for each role, and a window test of the settings.
 - Risk: medium. Waits for: nothing. Reviewer: no. Lock: yes.
@@ -423,7 +423,7 @@ change 4.2; those stay as built until their replacement is in.
 - Proof: tests with several runs at once on the Mac and in the cloud, a restart while paused, and midnight passing.
 - Risk: high, it removes limits. Waits for: 10.1, 10.12 (goes quiet has to see helpers) and the open pieces. Reviewer: yes. Lock: yes.
 
-**10.3 Bigger tickets, with the proof you want**
+**10.3 Bigger tickets, with the proof you want** (in, #159)
 - Passes when: (a) Alfred files one ticket for each result that could ship by itself, and never splits it into steps; (b) a ticket holds the goal, checks that pass or fail, the proof you want, what you know and real limits, plus risk and "waits for", and nothing on how to build it; (c) he asks what proof you want; (d) old tickets, with size and complexity, still open and run.
 - Proof: tests from filing to brief to check on an old and a new ticket, and sample requests run for real.
 - Risk: medium, several parts read this format. Waits for: nothing. Reviewer: yes. Lock: yes.
@@ -443,7 +443,7 @@ change 4.2; those stay as built until their replacement is in.
 - Proof: a test with a pretend worker that asks one while two other pieces go on.
 - Risk: medium. Waits for: 10.4. Reviewer: yes. Lock: likely.
 
-**10.7 The review page times you**
+**10.7 The review page times you** (in, #162)
 - Passes when: (a) one page for each ticket shows what was built, how to try it, the proof for each check and the risky parts; (b) the minutes you look at it reach the ledger, and a page left open doesn't count; (c) approvals later fixed or undone are counted and shown.
 - Proof: window tests, and ledger tests with a clock.
 - Risk: medium. Waits for: nothing. Reviewer: no. Lock: likely.
@@ -468,7 +468,7 @@ change 4.2; those stay as built until their replacement is in.
 - Proof: a run with a pretend Claude, and the graders shown to fail on wrong work.
 - Risk: low. Waits for: 10.4. Reviewer: no. Lock: yes.
 
-**10.12 pstack whole, in every worker** (built in another session, `claude/pstack-in-workers`)
+**10.12 pstack whole, in every worker** (in, #161 and #166)
 - Passes when: (a) every worker starts with pstack's Claude Code build loaded and picks its own playbook; (b) helpers write code, and one that takes over ten minutes isn't cut off; (c) iStack's one page of rules wins; (d) a new pstack is taken only after a fresh agent has read what changed and its smoke test passes, else the last good one stays; no run fetches it.
 - Proof: its own, then the usual fresh check here.
 - Risk: high, text from outside steers every agent. Waits for: nothing. Reviewer: yes. Lock: yes.
@@ -705,3 +705,27 @@ change 4.2; those stay as built until their replacement is in.
   app behind #152's lock, and films it. My changes: a worker may write a real Playwright script, run behind that same lock; a missing
   browser never fails a run, its proof is inconclusive then. It found that on a Mac the fresh agent can't open any app today, and fixes
   that. "Try it" for a web app follows as a second pull request of 10.8.
+- 2026-12-24: The clean-up (5.6, 9.5) is with two fresh checkers. The newest pstack (the last part of 10.12) is built in the other
+  session as #163: iStack looks once a day, a fresh agent reads what changed, a clean one is used from the next run, an odd one waits
+  for the user. It gets its own fresh check.
+- 2026-12-24: The review page (#162) went back for one thing its tests found: in the Arcade look, why a ticket waits was out of sight. That
+  line now comes first on the page.
+- 2026-12-24: Opus 5.6 at medium effort for every role is in (10.1, #160): 53 of 75. The Mac jobs never got a machine; the rest passed.
+- 2026-12-24: The clean-up is up as #164. The first of its two fresh checkers found a blocker: what somebody put inside a copy's `.git`
+  folder by hand went unasked. New rule for it: a copy goes unasked only when everything in it was read and recognised. Bigger tickets
+  (#159) came back with all eleven points fixed and are being joined.
+- 2026-12-24: The review page is in (10.7, #162): 54 of 75. CI's unit tests are shared over three machines (#165), as one machine took up to 15
+  minutes and was cut off there; the same tests run. The clean-up's second checker found no way to delete outside the
+  folder, but tests that can't pass on a Mac and a guard without a test. GitHub's run lost a copy with an open question once; its session
+  finds out how before anything else.
+- 2026-12-24: The newest pstack (#163) was checked and goes back: a version could be used though its reader never saw one of its lines, one
+  fetch that was cut off ended all updates, and the limits missed names in another case. Decided: allow a list of files instead of forbidding
+  names, and the catch-up says when a clean version came in, with one button to go back.
+- 2026-12-24: Bigger tickets are in (10.3, #159): 55 of 75. GitHub called its branch clashing although git merged it cleanly: with two merge bases
+  GitHub takes one, so a branch that was joined in both directions needs one more join. The check against the newest code (#153) had its
+  last fresh check: the design held, ten small points. Decided there: a pass stands only when `main` has nothing at all that the change
+  lacks, so an empty commit costs one more check.
+- 2026-12-24: The newest pstack is in (#166, in place of #163, the same files under his name): the last part of 10.12. Counted again, piece by
+  piece: 57 of 75 are in. The count was two too low since #152 and #143 (0.5, 6.1, 6.4 and 8.4 are four pieces, not two), and 10.12 was counted
+  with #161. Being built or checked: 5.6, 7.5, 8.2, 8.6, 9.3, 9.5, 10.8. Not started: 8.1, 10.2, 10.4, 10.5, 10.6, 10.9, 10.10, 10.11, 10.13.
+  Waiting for the user: 0.2, and 0.4's second machine. The group (#150) came back with its four simpler rules and is with one fresh checker.

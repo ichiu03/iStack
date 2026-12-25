@@ -9,7 +9,7 @@ import { changedSinceYes, isAgain } from "./again.ts";
 import { settledFirst, settles } from "./clash-turns.ts";
 import { fullUsd } from "./cloud-kept.ts";
 import { nextBudget, planStep } from "./plan.ts";
-import { macNeed, type RoutingInput, toUser } from "./route.ts";
+import { macNeed, type RoutingInput, refreshTerms, toUser } from "./route.ts";
 import { type NewAttempt, onTicket, Refusal, type TicketStore } from "./store.ts";
 import { changeOf, queuedTastes } from "./taste.ts";
 import { judgeWaits } from "./waits.ts";
@@ -489,7 +489,8 @@ export function claimRun(store: TicketStore, key: TicketKey, run: ClaimInput, no
       return;
     }
     checkLimits(store, ticket, run, now);
-    noteRun(store, ticket, nextAttempt(store, ticket, run, now), run);
+    const set = refreshTerms(store, ticket, run.input);
+    noteRun(store, set, nextAttempt(store, set, run, now), run);
     store.setState(repo, number, "running", now);
     claim = { attempt: store.attempts(repo, number).at(-1) as Attempt };
   });

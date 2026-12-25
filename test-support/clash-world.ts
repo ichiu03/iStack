@@ -96,7 +96,7 @@ class ClashGithub {
   #commit(title: string, head: string, ...parents: string[]): string {
     const tree = this.#merged(head);
     if (!tree) throw new Error("GraphQL: Pull request has merge conflicts");
-    const who = ["-c", "user.name=GitHub", "-c", "user.email=noreply@example.com"];
+    const who = ["-c", "user.name=web-flow", "-c", "user.email=noreply@example.com"];
     const from = parents.flatMap((one) => ["-p", one]);
     return this.#git(...who, "commit-tree", tree, "-m", title, ...from);
   }
@@ -138,13 +138,6 @@ class ClashGithub {
 
   #has = (pr: ReviewGithub) => this.#git("for-each-ref", `refs/heads/${pr.branch}`) !== "";
 
-  /** `main` against a commit, as GitHub compares them. */
-  #compare(from: string) {
-    const ahead_by = Number(this.#git("rev-list", "--count", `${from}..main`));
-    const merge_base_commit = { sha: this.#git("merge-base", from, "main") };
-    return JSON.stringify({ ahead_by, merge_base_commit });
-  }
-
   readonly gh: Gh = async (args) => {
     this.calls.push(args);
     const command = args.slice(0, 2).join(" ");
@@ -161,9 +154,6 @@ class ClashGithub {
       this.merge(pr.number - 100);
       return "";
     }
-    const compared = /\/compare\/([0-9a-f]{40})\.\.\.main$/.exec(args.at(-1) ?? "")?.[1];
-    if (compared) return this.#compare(compared);
-    if (args[1]?.endsWith("/commits/main")) return this.#git("rev-parse", "main");
     if (args.some((arg) => arg.endsWith("/update-branch"))) {
       const made = this.#commit("Merge branch 'main'", pr.head, pr.head, "main");
       this.#git("update-ref", `refs/heads/${pr.branch}`, made);
@@ -321,6 +311,11 @@ esac
       const path = file(`briefs/${number}-${attempt}.md`);
       return existsSync(path) ? readFileSync(path, "utf8") : null;
     },
+    /** The PRs whose branch GitHub was asked to bring up to date, in that order. */
+    updates: () =>
+      github.calls.flatMap(
+        (args) => /\/pulls\/(\d+)\/update-branch/.exec(args.join(" "))?.slice(1).map(Number) ?? [],
+      ),
     /** A file on main now. */
     onMain: (name: string) => github.of(tickets[0] as number).git("show", `main:${name}`),
     async close() {

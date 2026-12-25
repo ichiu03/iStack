@@ -16,6 +16,8 @@ import {
   type Look,
   plainName,
   type ReportWindow,
+  type Role,
+  type RoleTerms,
   type TicketKey,
   type Voice,
 } from "../../engine/src/api.ts";
@@ -25,6 +27,7 @@ import { filesLinks, isRepoPage, pullLinks, reportLinks, runsLinks } from "./evi
 import { isIssueUrl } from "./issue-link.ts";
 import { keep, keptPath, readKept } from "./kept.ts";
 import { launchMode } from "./launch-mode.ts";
+import { presence } from "./present.ts";
 import { logPaths, readRunLog } from "./run-log.ts";
 import { sessionEnd } from "./session-end.ts";
 
@@ -107,9 +110,16 @@ handle("auto-merge:set", async (on: Voice) =>
 );
 handle("cloud:get", async () => engine.getCloud(await url()));
 handle("cloud:set", async (on: Voice) => engine.putCloud(await url(), on));
+handle("roles:get", async () => engine.getRoles(await url()));
+handle("roles:set", async (role: Role, change: Partial<RoleTerms>) =>
+  engine.putRole(await url(), role, change),
+);
 
 handle("daily-limit:set", async (on: Voice) => engine.putDailyLimit(await url(), on));
 handle("planted:set", async (on: Voice) => engine.putPlanted(await url(), on));
+handle("pstack:answer", async (id: number, use: boolean) =>
+  engine.answerPstack(await url(), id, use),
+);
 handle("planted:seen", async (id: number) => engine.seePlanted(await url(), id));
 
 /** The last report of what the user missed that the window was given: its pull requests may open. */
@@ -189,6 +199,13 @@ ipcMain.handle("alfred:dictate" satisfies Channel, ({ sender }) => {
   sender.focus();
   Menu.sendActionToFirstResponder("startDictation:");
   return true;
+});
+
+/** Whether the user has the window in front of them (present.ts); asked for once the app is ready. */
+let isPresent: ReturnType<typeof presence> | null = null;
+ipcMain.handle("window:present" satisfies Channel, ({ sender }) => {
+  isPresent ??= presence(powerMonitor);
+  return isPresent(BrowserWindow.fromWebContents(sender));
 });
 
 /** The pages the window may open in the user's browser, and nothing else. */

@@ -3,6 +3,7 @@
 // GitHub (test-support/undo-world.ts).
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MINUTE } from "../../test-support/merge-world.ts";
+import { answer } from "../../test-support/review-world.ts";
 import { TASTE } from "../../test-support/taste-file.ts";
 import { type Check, type UndoWorld, undoWorld } from "../../test-support/undo-world.ts";
 import { pickTaste } from "../src/conductor/taste.ts";
@@ -119,8 +120,8 @@ describe("who broke it", FLOW, () => {
 
   it("waits while a check runs or hasn't started, on it or on the commit before it", async () => {
     u = await undoWorld();
-    const before = u.tip();
     const commit = await u.merge107("none");
+    const before = u.git("rev-parse", `${commit}^1`);
     await u.look();
     u.github.main.set(commit, "running");
     await u.look();
@@ -193,13 +194,14 @@ describe("while it is broken", FLOW, () => {
     await u.look(4);
     expect(asked()).toBe(1); // the undo
     expect(await u.held()).toBeNull();
-    await merges.poll();
+    await u.catchesUp(merges);
     expect(asked()).toBe(2);
     expect(u.state()).toBe("merged");
   });
 
   it("nor is work changed to an answer the user picked, though they just asked for that", async () => {
-    u = await undoWorld();
+    // Its run's work, what the pick changed, and that again on the main that was undone.
+    u = await undoWorld({ answers: ["ship", "ship", "ship"].map(() => answer("ship")) });
     await u.w.review();
     u.merged(9, { "nine.txt": "9" });
     u.github.onUndo = "running";
@@ -221,7 +223,7 @@ describe("while it is broken", FLOW, () => {
 
     u.github.onUndo = "success";
     await u.look(4);
-    await merges.poll();
+    await u.catchesUp(merges);
     expect(u.state()).toBe("merged");
   });
 
@@ -333,8 +335,8 @@ describe("once main passed with the merge still in, and fails for something newe
 describe("the undo", FLOW, () => {
   it("is a PR of its own, merged once its checks pass, and the ticket goes on", async () => {
     u = await undoWorld();
-    const before = u.files();
     const commit = await u.merge107();
+    const before = u.files(`${commit}^1`);
     expect(u.files()).not.toEqual(before);
     u.github.onUndo = "running";
     await u.look(4);

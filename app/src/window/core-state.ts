@@ -11,6 +11,7 @@ import type {
   NamesSetting,
   ReportWindow,
   Results,
+  RolesSetting,
   RunDecisions,
   TicketKey,
   VoiceSetting,
@@ -86,6 +87,8 @@ export interface State {
   whyOpen: boolean;
   /** The mistake the check passed that the user has open (core-planted.ts), by its id. */
   miss: number | null;
+  /** The user has what is said of a newer pstack open (core-pstack.ts). */
+  pstackOpen: boolean;
   /** By `idOf`. */
   held: Map<string, Held>;
   /** Tickets with a write on its way. */
@@ -106,6 +109,8 @@ export interface State {
   autoMerge: AutoMergeSetting | null;
   /** Whether tickets run in the cloud; the settings leave its switch out until it is read. */
   cloud: CloudSetting | null;
+  /** What each of Claude's roles runs on; the settings leave them out until it is read. */
+  roles: RolesSetting | null;
   report: ReportState;
   /** The names agents go by, once read; what the user is typing beside them, and what went wrong. */
   names: NamesSetting | null;
@@ -120,6 +125,7 @@ export interface State {
 
 export const firstState = (): State => ({
   ...{ look: "midnight", board: null, selected: null, panel: null, whyOpen: false, miss: null },
+  pstackOpen: false,
   ...{ chatUnder: false, arriving: null, order: [], touched: 0, acted: false },
   status: { state: "connecting", text: "Connecting to the engine…" },
   ...{
@@ -133,7 +139,7 @@ export const firstState = (): State => ({
   },
   results: { window: "30d", read: null, error: null },
   ...{ voice: null, agents: [], saving: false, settingsError: null },
-  ...{ autoMerge: null, cloud: null, names: null, nameText: "", namesError: null },
+  ...{ autoMerge: null, cloud: null, roles: null, names: null, nameText: "", namesError: null },
   sync: { at: null, running: false, error: null },
   report: { last: null, read: false, making: false, error: null, left: null },
   ...{ log: "Loading…", decisions: NOT_READ, noAlfred: null },

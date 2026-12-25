@@ -86,8 +86,9 @@ const PROTECTED = [
   /^\.istack\/(agents|prices|risk)\.yaml$/,
   /^AGENTS\.md$/,
   /^engine\/src\/registry\.ts$/,
-  /^engine\/src\/conductor\/(affects(?:-[^/]*)?|clashes|claude-worker|cloud-[^/]*|check-lines|dispatch|evidence[^/]*|group|isolation|latest|main-checks|merges|named-tests|okayed-tests|planted[^/]*|pr-waits|proof-(?:brief|desk)|review-judge|review-rows|reviews|risk|secrets|settled|skill-edit|switched-off(?:-rows)?|undo|undo-git|undo-words|verdict)\.ts$/,
+  /^engine\/src\/conductor\/(clashes|claude-worker|cloud-[^/]*|check-lines|dispatch|evidence[^/]*|group|isolation|latest|main-checks|merge-rows|merges|named-tests|okayed-tests|planted[^/]*|pr-waits|proof-(?:brief|desk)|retest-rows|review-judge|review-rows|reviews|risk|secrets|settled|skill-edit|switched-off(?:-rows)?|turns|undo|undo-git|undo-words|verdict|wanted-proof)\.ts$/,
   /^engine\/src\/review\//,
+  /^engine\/src\/pstack\//,
   /^engine\/src\/try\/lock\.ts$/,
   ...ALWAYS,
 ];
