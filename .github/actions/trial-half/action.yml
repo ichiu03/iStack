@@ -1,5 +1,0 @@
-name: Trial
-description: A trial with made-up data, taken out again.
-runs:
-  using: node24
-  main: half.mjs
