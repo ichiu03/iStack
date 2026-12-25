@@ -11,7 +11,15 @@ import { section, ticketBrief } from "../review/markdown.ts";
 import { BLOCK, plain } from "../review/plain.ts";
 import { type Schema, schemaErrors } from "../review/result.ts";
 import type { RoughAsk } from "../rough/rows.ts";
-import { inert, MOST_ROWS, namesPath, type Past, type SaidMistake } from "./mistakes.ts";
+import {
+  IN_REPO,
+  inert,
+  MOST_ROWS,
+  namesPath,
+  type Past,
+  type SaidMistake,
+  visible,
+} from "./mistakes.ts";
 import type { AlfredRequest, Draft } from "./rows.ts";
 
 /** The longest each may be, in characters. GitHub takes a body of 65,536. */
@@ -136,15 +144,11 @@ export interface AnswerTerms {
 }
 
 /**
- * Untrusted text as plain text without what a reader can't see (`\p{Cf}`: zero-width and tag
- * characters could carry words to the worker who gets the ticket that the user never saw), and
- * without this run's folders or the user's home folder.
+ * Untrusted text as plain text without what a reader can't see (`visible`), and without this run's folders or
+ * the user's home folder.
  */
 export function clean(raw: string, max: number, folders: string[], block = false): string {
-  let kept = raw
-    .replace(/\r\n?/g, "\n")
-    .replace(/\t/g, "  ")
-    .replace(/\p{Cf}/gu, "");
+  let kept = visible(raw).replace(/\r\n?/g, "\n").replace(/\t/g, "  ");
   for (const folder of folders) kept = kept.replaceAll(`${folder}/`, "").replaceAll(folder, "");
   return plain(kept.replaceAll(homedir(), "~"), max, block).trim();
 }
@@ -188,9 +192,6 @@ export function checkProblem({ body }: Draft): string | null {
   if (shown) return null;
   return "the rows the engine adds under ### Why of ticket 1 aren't shown whole: use fewer words there, and leave no comment or code block open";
 }
-
-/** A path from the repo's root, with nothing in it that could end the code mark it goes in. */
-const IN_REPO = /^(?!.*\.\.)[\w.@-]+(\/[\w.@-]+)*\/?$/;
 
 /** One correction made fit for a public file, or what is wrong with it. */
 function mistakeOf(
