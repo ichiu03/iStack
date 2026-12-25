@@ -468,7 +468,7 @@ change 4.2; those stay as built until their replacement is in.
 - Proof: a run with a pretend Claude, and the graders shown to fail on wrong work.
 - Risk: low. Waits for: 10.4. Reviewer: no. Lock: yes.
 
-**10.12 pstack whole, in every worker** (built in another session, `claude/pstack-in-workers`)
+**10.12 pstack whole, in every worker** (in, #161 and #166)
 - Passes when: (a) every worker starts with pstack's Claude Code build loaded and picks its own playbook; (b) helpers write code, and one that takes over ten minutes isn't cut off; (c) iStack's one page of rules wins; (d) a new pstack is taken only after a fresh agent has read what changed and its smoke test passes, else the last good one stays; no run fetches it.
 - Proof: its own, then the usual fresh check here.
 - Risk: high, text from outside steers every agent. Waits for: nothing. Reviewer: yes. Lock: yes.
@@ -725,3 +725,7 @@ change 4.2; those stay as built until their replacement is in.
   GitHub takes one, so a branch that was joined in both directions needs one more join. The check against the newest code (#153) had its
   last fresh check: the design held, ten small points. Decided there: a pass stands only when `main` has nothing at all that the change
   lacks, so an empty commit costs one more check.
+- 2026-12-24: The newest pstack is in (#166, in place of #163, the same files under his name): the last part of 10.12. Counted again, piece by
+  piece: 57 of 75 are in. The count was two too low since #152 and #143 (0.5, 6.1, 6.4 and 8.4 are four pieces, not two), and 10.12 was counted
+  with #161. Being built or checked: 5.6, 7.5, 8.2, 8.6, 9.3, 9.5, 10.8. Not started: 8.1, 10.2, 10.4, 10.5, 10.6, 10.9, 10.10, 10.11, 10.13.
+  Waiting for the user: 0.2, and 0.4's second machine. The group (#150) came back with its four simpler rules and is with one fresh checker.

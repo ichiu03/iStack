@@ -175,6 +175,15 @@ describe("a ticket whose PR has merged", RUNS, () => {
     expect(roughs()).toEqual([true, true, true, true, true]);
   });
 
+  it("leaves the pstacks iStack took, which it tidies as it takes the next", async () => {
+    await w.twoRuns();
+    const pstacks = await w.pstacks();
+    merged7();
+    await look();
+    expect(w.left()).not.toContain("issue-7-1");
+    expect(pstacks()).toEqual([true, true, true, true]);
+  });
+
   it("leaves what a run showed until the ticket is over, and then what is kept of it", async () => {
     await w.twoRuns();
     const [waiting, kept] = [await w.waitingProofs(1), await w.keptProofs()];

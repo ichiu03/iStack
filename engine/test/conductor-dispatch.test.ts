@@ -281,7 +281,14 @@ describe(`POST ${ROUTES.conductorDispatch}`, RUNS, () => {
     const settings = JSON.parse(call?.args[call.args.indexOf("--settings") + 1] ?? "");
     // The settings themselves are pinned in "the worker's sandbox"; here, the run's own paths.
     const db = file("conductor.db");
-    const engine = [file("mirrors"), db, `${db}-wal`, `${db}-shm`, file("ledger.jsonl")];
+    const engine = [
+      file("mirrors"),
+      file("pstack"),
+      db,
+      `${db}-wal`,
+      `${db}-shm`,
+      file("ledger.jsonl"),
+    ];
     engine.push(file("settings"), file("checks"), file("proofs"));
     engine.push(file("conversations"), file("evidence"), file("cloud"));
     const tmp = join(file("runs"), "owner", "repo", "issue-7-1.tmp");

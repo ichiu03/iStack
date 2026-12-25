@@ -99,6 +99,16 @@ function alerts({ status, notice }: View, act: Act): VNode | null {
             },
             notice.action,
           ),
+        notice.other &&
+          h(
+            "button",
+            {
+              ...press(act, { do: "notice", other: true }),
+              class: "arc-button arc-small",
+              "data-testid": IDS.noticeOther,
+            },
+            notice.other,
+          ),
       ),
   );
 }

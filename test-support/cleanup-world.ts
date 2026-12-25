@@ -68,6 +68,11 @@ export async function cleanupWorld() {
         join(claudeTemp(randomUUID()), "file.txt"),
       ]);
     },
+    /** The pstacks iStack took (pstack/newest.ts), one of them half made and one half replaced; answers what is there. */
+    pstacks() {
+      const names = ["", ".making", ".old"].map((end) => `${"a".repeat(40)}${end}/skills/SKILL.md`);
+      return oldFiles([...names, "no-look.json"].map((name) => x.file(`pstack/${name}`)));
+    },
     /**
      * What a run showed (evidence.ts): in its outbox, as the engine took that, half deleted there, and in
      * the answers of the app opened for it (proof-desk.ts). Answers what is there of them.

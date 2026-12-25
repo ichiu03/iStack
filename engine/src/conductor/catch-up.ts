@@ -1036,7 +1036,15 @@ function roughs({ store, board, since, until }: Pick<Lately, "store" | "board" |
 }
 
 type Since = { since: string | null };
-type Parts = Now & Pick<CatchUp, "merged" | "shipped" | "rough" | "planted_missed">;
+type Parts = Now & Pick<CatchUp, "merged" | "shipped" | "rough" | "planted_missed" | "pstack">;
+
+/** The newer pstack that runs work by since the period, if the user wasn't asked about it. */
+function newPstack(store: TicketStore, since: string | null, until: string) {
+  const row = store.tookUpdate(since, until);
+  if (!row) return undefined;
+  const { id, version, changed, ended_at } = row;
+  return { id, version, changed, at: ended_at ?? until };
+}
 
 /** What happened in a report's period besides what its lists show. */
 interface Period {
@@ -1081,6 +1089,12 @@ function roughWords(all: CatchUpRough[]): string[] {
   ];
 }
 
+/** What changed in how iStack itself works. */
+const changedWords = ({ pstack }: Parts, paused: boolean): string[] => [
+  ...(paused ? ["automatic reviews paused"] : []),
+  ...(pstack ? ["pstack updated"] : []),
+];
+
 /** The report's one line, after what is wrong with main. */
 const summed = (parts: Parts, usd: number, period: Period) =>
   [period.main, counted(parts, usd, period)].filter(Boolean).join(" ");
@@ -1105,7 +1119,7 @@ function counted(parts: Parts, usd: number, { empty, first, paused }: Period) {
     ...count(parts.stuck.length, "got stuck", "got stuck"),
     ...count(parts.sent_back.length, "sent back for fixes", "sent back for fixes"),
     ...roughWords(parts.rough ?? []),
-    ...(paused ? ["automatic reviews paused"] : []),
+    ...changedWords(parts, paused),
   ];
   const news = happened.length || waits.length ? happened : ["nothing shipped or got stuck"];
   const opens = waits.length ? waits : ["Nothing waits for you"];
@@ -1142,7 +1156,8 @@ function quiet(now: Lately, last: Made | undefined): boolean {
     ended({ ...now, since }).length +
     store.moves(board.repo, since, until).length +
     roughs({ ...now, since }).length +
-    store.missesBetween(board.repo, since, until).length;
+    store.missesBetween(board.repo, since, until).length +
+    (newPstack(store, since, until) ? 1 : 0);
   return spent < CENT && !news;
 }
 
@@ -1278,10 +1293,12 @@ export async function makeCatchUp(
   deps.seen?.keep(board.tickets, live, deps.now());
   const missed = store.missesBetween(repo, since, until);
   const made_for = roughs(reading);
+  const pstack = newPstack(store, since, until);
   const parts: Parts = {
     ...{ ...standing(reading), ...shipped(reading) },
     ...(missed.length && { planted_missed: missed }),
     ...(made_for.length && { rough: made_for }),
+    ...(pstack && { pstack }),
   };
   const basis: Basis = { payers: store.payers(repo), stood: stands(reading) };
   const spent = spentSince(basis.payers, costs, last);

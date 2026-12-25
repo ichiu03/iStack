@@ -12,8 +12,10 @@ import {
   filesUnder,
   type OneOwnerWorld,
 } from "../../test-support/one-owner-world.ts";
+import { takeNewer } from "../../test-support/pstack-world.ts";
 import { MOST_BYTES } from "../src/conductor/conversations.ts";
 import { decisionsFile } from "../src/conductor/decision-log.ts";
+import { inStore } from "../src/conductor/store.ts";
 
 let w: OneOwnerWorld;
 const start = async (...plan: Act[]) => {
@@ -68,6 +70,36 @@ describe("the next run of a ticket", { timeout: 60_000 }, () => {
     const last = (await w.calls()).at(-1);
     expect(last?.args).toContain("--resume");
     expect(last?.brief).toContain("Another thing altogether.");
+  });
+
+  it("works by the pstack its conversation began with, though a newer one came since", async () => {
+    await start("nothing", "pr");
+    const store = w.file("conductor.db");
+    await takeNewer(store, "The first line.");
+    await w.go();
+    await takeNewer(store, "The second line.");
+    await w.go();
+    const [first, second] = await w.calls();
+    expect(first?.brief).toContain("The first line.");
+    expect(second?.args).toContain("--resume");
+    expect(second?.brief).not.toContain("poteto mode"); // it has that already
+    const works = /works by pstack .*/.exec(await w.log(1))?.[0];
+    expect(works).toBeDefined();
+    expect(await w.log(2)).toContain(works);
+  });
+
+  it("is told so, with the new router, when the one it began with may be used no more", async () => {
+    await start("nothing", "pr");
+    const store = w.file("conductor.db");
+    await takeNewer(store, "The first line.");
+    await w.go();
+    inStore(store, (all) => all.answerUpdate(1, "left"));
+    await w.go();
+    const [, second] = await w.calls();
+    expect(second?.args).toContain("--resume");
+    expect(second?.brief).toMatch(/^You work in pstack's poteto mode\./);
+    expect(second?.brief).not.toContain("The first line.");
+    expect(second?.brief).toContain("It has changed since: go by the skill above");
   });
 
   const whole = (brief = "") => {
