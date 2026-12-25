@@ -77,8 +77,8 @@ it.skip("later", () => render(<p>'</p>));
   it("aren't guessed at where a type or a sum may be an element", () => {
     // A later text ends the type's name as an element's.
     for (const page of [
-      "let a: <P>(p: P) => void;",
-      "interface A { <P>(p: P): P }",
+      "let a: <P>(p: { a: P }) => void;",
+      "class A { a() {} <P>(p: P): P }",
       "if (a) <P>/*",
     ])
       expect(() => testsOf({ page: `${page}${AFTER}it("</P>", () => {}); /* */` })).toThrow();
@@ -119,6 +119,8 @@ describe("a change to a page's tests", { timeout: 60_000 }, () => {
     // In plain TypeScript the same sign is a type's.
     const cast = `const a = <any>b;\nit.skip("casts", () => {});\n`;
     expect(await found({ "src/a.test.ts": cast })).toEqual([['Dodge: "casts" never runs'], []]);
+    const plain = off.replace("Don't", "`");
+    expect(await found({ "src/a.test.js": plain })).toEqual([['Dodge: "greets" never runs'], []]);
   });
 });
 
@@ -146,8 +148,11 @@ describe("a page's test as proof", () => {
     ]);
   });
 
-  it("counts when the step that runs it passed, but not in iStack, whose Vitest runs none", async () => {
-    expect((await criterion("src/App.test.tsx"))?.proof).toMatchObject([{ ok: false }]);
+  it("counts when the step that runs it passed, but in iStack only where its tests are looked for", async () => {
+    for (const test of ["src/App.test.tsx", "src/a.test.ts", "src/e2e/a.spec.tsx"])
+      expect((await criterion(test))?.proof).toMatchObject([{ ok: false }]);
+    for (const test of ["engine/test/a/b.test.ts", "e2e/a.spec.tsx"])
+      expect((await criterion(test))?.proof).toMatchObject([{ ok: true }]);
     vi.stubEnv("ISTACK_OWN_REPO", "octo/istack");
     for (const test of ["src/App.test.tsx", "e2e/open.spec.tsx"])
       expect((await criterion(test))?.proof).toMatchObject([{ kind: "test", ok: true }]);

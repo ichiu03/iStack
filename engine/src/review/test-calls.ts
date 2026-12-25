@@ -1,6 +1,7 @@
 // What a test file asks of its tests, call by call, whatever they are called there, for test-syntax.ts: the
 // steps of `it.skip.each(rows)(...)`, and what is sure of the names and texts among them.
-import { type Token, tokensOf } from "./code-words.ts";
+import { type Token, tokensOf, Unreadable } from "./code-words.ts";
+import { hidesTests } from "./hidden-tests.ts";
 import { Names } from "./test-names.ts";
 
 export const TESTS = ["it", "test", "describe", "suite", "context", "specify"];
@@ -43,7 +44,10 @@ export class TestCalls {
   readonly names: Names;
 
   constructor(source: Source, roots: string[], unlessKnown: string[]) {
-    this.tokens = typeof source === "string" ? tokensOf(source) : tokensOf(source.page, true);
+    const [text, isPage] = typeof source === "string" ? [source, false] : [source.page, true];
+    this.tokens = tokensOf(text, isPage);
+    if (hidesTests(text, this.tokens, isPage))
+      throw new Unreadable("a test that may be off where this can't see it");
     this.names = new Names(this.tokens);
     const own = unlessKnown.filter((name) => !this.names.isKnown(name));
     for (const root of [...roots, ...own]) this.#tests.set(root, { root, links: [] });

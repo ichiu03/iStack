@@ -1,6 +1,7 @@
 // A repo that isn't iStack's goes by its own rules: what rates its changes, what guards its tests, and what
 // tells that its main broke. Here the pretend GitHub's one repo is it, as iStack's is said to be another.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { protectedChanges } from "../../ci/test-guard.ts";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { changed, type GroupWorld, groupWorld } from "../../test-support/group-world.ts";
 import { type MergeWorld, MINUTE, mergeWorld } from "../../test-support/merge-world.ts";
@@ -14,6 +15,7 @@ import { type ChangedFile, changeRisk, rulesOf } from "../src/conductor/risk.ts"
 import { openStore } from "../src/conductor/store.ts";
 import { weighTrivial } from "../src/conductor/trivial.ts";
 import type { Gh } from "../src/gh.ts";
+import { isOwnRepo } from "../src/registry.ts";
 
 const FLOW = { timeout: 60_000 };
 const SECOND = "octo/second";
@@ -76,6 +78,19 @@ describe("the rules that rate a change", () => {
         raised: UNREADABLE,
       });
   });
+});
+
+it("iStack's own repo is known however its name's letters are cased", async () => {
+  vi.stubEnv("ISTACK_OWN_REPO", "octo/iStack");
+  const all = ["Octo/istack", "octo/iStack", SECOND].map(isOwnRepo);
+  expect(await Promise.all(all)).toEqual([true, true, false]);
+});
+
+it("what reads a repo's rules is high risk to change, and needs the label", async () => {
+  for (const path of ["engine/src/lines.ts", "engine/src/gh.ts"]) {
+    expect((await changeRisk("low", [{ ...added(path), status: "modified" }])).level).toBe("high");
+    expect(protectedChanges(`M\0${path}\0`)).toHaveLength(1);
+  }
 });
 
 describe("a change in another repo", FLOW, () => {

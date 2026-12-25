@@ -113,6 +113,33 @@ describe("the guard in a private repo", { timeout: 60_000 }, () => {
     expect(held.log).not.toContain("App.tsx");
   });
 
+  it("goes by whose repo it is when the workflow runs it", async () => {
+    const head = await pushed({ "src/App.tsx": "a();\n" });
+    const repo = { full_name: SECOND };
+    const answers = {
+      "/actions/runs/1": {
+        ...{ head_sha: head, event: "pull_request", path: TRIGGER_WORKFLOW, head_repository: repo },
+      },
+      "/pulls": [
+        { number: 7, state: "open", base: { ref: "main" }, head: { sha: head, ref: "work", repo } },
+      ],
+    };
+    const fetches = `const answers = Object.entries(${JSON.stringify(answers)});
+globalThis.fetch = async (url) => Response.json(answers.find(([path]) => url.includes(path))?.[1] ?? []);`;
+    await writeFile(at("github.mjs"), fetches);
+    own("runner", "remote", "set-url", "origin", at("octo/second"));
+    const script = join(import.meta.dirname, "../run-test-guard.ts");
+    const log = execFileSync(process.execPath, ["--import", at("github.mjs"), script], {
+      ...{ cwd: at("runner"), encoding: "utf8" },
+      env: {
+        ...{ ...process.env, GITHUB_API_URL: "https://api.github.com", GITHUB_TOKEN: TOKEN },
+        ...{ GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: SECOND, RUN_ID: "1" },
+      },
+    });
+    // In iStack no check reads a page, so adding one waits for the label.
+    expect(log).toContain("No existing");
+  });
+
   it("sends the token once, for a fetch alone, and tells it to nobody", async () => {
     const head = await pushed({ "src/b.ts": "b();\n" });
     const key = `http.${site.server}/.extraheader`;

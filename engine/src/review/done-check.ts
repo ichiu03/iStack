@@ -5,6 +5,7 @@
 // user's `tests-approved` label still reaches the user, flagged. The verdict is read, never trusted
 // for CI, the guard or the proof: those come from GitHub's own records.
 
+import { isCollected } from "../../../ci/check-files.ts";
 import { BOT, type Job, MARKER, type Step } from "../../../ci/proof-comment.ts";
 import type { CriterionEvidence, EvidencePage, Gate, Proof } from "../api.ts";
 import type { PrFacts } from "./facts.ts";
@@ -140,9 +141,9 @@ function findStep(jobs: Job[], command: string) {
 
 const passed = (conclusion: string | null) => conclusion === "success";
 
-/** The command that runs a test file. iStack's own Vitest runs no tests of pages: it has none (`vitest.config.ts`). */
+/** The command that runs a test file; in iStack itself, only one of those its commands look for. */
 function runnerOf(path: string, { is_own }: PrFacts): string | undefined {
-  if (is_own && path.endsWith(".test.tsx")) return undefined;
+  if (is_own && !isCollected(path)) return undefined;
   return RUNNERS.find((runner) => runner.files.test(path))?.command;
 }
 

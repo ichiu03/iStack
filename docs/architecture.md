@@ -373,7 +373,8 @@ process calls the engine.
   tests (`.test` and `.spec` files in TypeScript or JavaScript, `.tsx` too, `__snapshots__/` folders, `e2e/`, `test/` folders, `test-*.sh`, `test-support/`) and what judges them
   (test config, `package.json`, `ci/`), and the rules
   agents work under (`.istack/` `agents.yaml`, `prices.yaml` and `risk.yaml`, `AGENTS.md`,
-  `engine/src/registry.ts`, `engine/src/review/`, `engine/src/pstack/` and, in
+  `engine/src/registry.ts`, `engine/src/lines.ts` and `engine/src/gh.ts` (they read the rules that rate a change),
+  `engine/src/review/`, `engine/src/pstack/` and, in
   `engine/src/conductor/`, `dispatch.ts`, `merges.ts`, `clashes.ts`, `settled.ts`, `latest.ts`, `turns.ts`, `merge-rows.ts`,
   `retest-rows.ts`, `undo.ts`, `undo-git.ts`,
   `undo-words.ts`, `main-checks.ts`, `pr-waits.ts`, `named-tests.ts`, `okayed-tests.ts`, `check-lines.ts`,
@@ -579,7 +580,7 @@ process calls the engine.
     order, if there are as many as the criteria. A row's proof: a named test file at the head
     whose CI step passed (`pnpm test` for `*.test.ts`, `*.test.tsx` and `test-*.sh`, `pnpm e2e` for
     `*.spec.ts` and `*.spec.tsx` in an `e2e/` folder; a `.spec` anywhere else proves nothing, and the row says that no
-    step is known to run it, as does a `.test.tsx` in iStack, whose Vitest runs none; each of which is `check`'s step for every part; job-level until plan phase 4), a code span naming a CI job or step that passed,
+    step is known to run it, as does, in iStack itself, a file its commands don't look for (`isCollected`); each of which is `check`'s step for every part; job-level until plan phase 4), a code span naming a CI job or step that passed,
     or a screenshot in CI's `e2e-results` (downloaded with `gh run download` only then). Every
     named proof must check out. Words of doubt anywhere in a row (`doubt`: inconclusive,
     unproven, couldn't prove, not tested, a result of fail) keep its criterion from being proven, and
