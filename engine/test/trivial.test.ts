@@ -152,6 +152,12 @@ describe("a change its agent calls trivial", FLOW, () => {
       { "page.bin": BINARY },
       "iStack can't read all of what it changes",
     ],
+    [
+      "git can't list what changed, as a file became a link",
+      { "package.json": "-> AGENTS.md" },
+      "iStack can't read all of what it changes",
+    ],
+    ["it brings in a link", { "notes.md": "-> AGENTS.md" }, "it brings in a link at notes.md"],
   ])("is refused when %s", async (_, files, why) => {
     w = await oneOwnerWorld(trivial(files), "pr");
     await w.merges("a.test.ts", "Add a test");

@@ -3,7 +3,14 @@
 // after it, and `total_cost_usd` is the cost of the whole conversation, earlier runs included. It calls
 // no model. What each call does is the next word in FAKE_PLAN's file; each call is noted in FAKE_CALLS.
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { PLAN_FILE } from "./plan-file.ts";
 import { TASTE_FILE } from "./taste-file.ts";
@@ -38,7 +45,7 @@ export type Act =
 
 /** A call that changes files of its own, commits them and asks for its PR. */
 export interface Change {
-  /** By path, each with its text; null deletes it. */
+  /** By path, each with its text; null deletes it, and "-> x" is a link to x. */
   files: Record<string, string | null>;
   /** What it writes in its file on a trivial change; no such file when left out. */
   trivial?: string;
@@ -59,7 +66,9 @@ function put([path, text]: [string, string | null]) {
   rmSync(path, { force: true });
   if (text === null) return;
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, text);
+  const [, to] = /^-> (.+)/.exec(text) ?? [];
+  if (to) symlinkSync(to, path);
+  else writeFileSync(path, text);
 }
 
 /** Commits all there is, and asks for its PR. */
