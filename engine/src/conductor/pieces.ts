@@ -12,11 +12,11 @@ import type { Holds } from "../repos.ts";
 import { type PrView, readCi, viewPr } from "../review/gather.ts";
 import type { CiResult, Reviewer } from "../review/port.ts";
 import { reviewerNamed } from "../review/reviewers.ts";
+import { isOutsideOn } from "../wrong-with.ts";
 import { NO_DAY, noDayFor, untilLimit } from "./check-limit.ts";
 import { toolEnv } from "./claude-worker.ts";
 import { moneyLimit, startLimits } from "./dispatch.ts";
 import { NOT_SHOWN } from "./evidence.ts";
-import { isOutside } from "./outside.ts";
 import { type Answer, checkPiece } from "./piece-check.ts";
 import {
   branchOf,
@@ -248,13 +248,14 @@ export class Pieces extends Watch<PiecesDeps> {
    */
   async #failed(waiting: Waiting, error: unknown): Promise<void> {
     const { run, piece } = waiting;
+    const { gh } = this.deps.runner.deps;
     const why = message(error);
     if (error instanceof Theirs) {
       if (piece) await this.#over(waiting, { state: "theirs", reason: why });
       else await this.#toUser(waiting, `attempt ${run.attempt} waiting: someone else ${why}`);
       return;
     }
-    if (isOutside(error)) return;
+    if (await isOutsideOn(gh, run.repo, error)) return;
     if (piece) {
       const tries = piece.tries + 1;
       this.#tx((store) => store.changePiece(piece, { tries }));
@@ -492,7 +493,7 @@ export class Pieces extends Watch<PiecesDeps> {
     if (signal.aborted) return this.#again(piece, piece.tries);
     if (!got.answer) {
       this.#say(`#${number}`, message(got.error));
-      if (isOutside(got.error)) return this.#again(piece, piece.tries);
+      if (await isOutsideOn(deps.gh, repo, got.error)) return this.#again(piece, piece.tries);
     }
     await this.#answered(piece, waiting, got.answer ?? { is: "none", why: message(got.error) });
   }

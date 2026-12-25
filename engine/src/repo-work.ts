@@ -51,6 +51,8 @@ export class RepoWork {
   readonly tries: Tries | undefined;
   readonly #runs: Workers;
   readonly #pollMs: number | undefined;
+  /** iStack's own repo. */
+  readonly #own: string | undefined;
   readonly #off: { holds?: Holds };
   #loops: Record<string, { stop(): Promise<void> }> = {};
 
@@ -59,6 +61,7 @@ export class RepoWork {
     this.noRun = noRun;
     this.#runs = runs;
     this.#pollMs = pollMs;
+    this.#own = asAlfred.own;
     this.#off = off ? { holds: off } : {};
     const deps = { ...asAlfred, ...this.#off, repo, ...(remote && { url: remote(repo) }) };
     const sandbox = runs.runner.deps.sandbox === true;
@@ -76,7 +79,7 @@ export class RepoWork {
     const watched = { runner, repo: this.repo, ...this.#off };
     // One list for both, so that a planted change is checked as any other.
     const checked = { ...watched, reviewers };
-    const pollMs = this.#pollMs;
+    const [pollMs, own] = [this.#pollMs, this.#own];
     // By what each is called when the engine can't wait for it any longer.
     const watches = {
       // First, so that `stop` ends it first: from then on it claims no run.
@@ -97,7 +100,7 @@ export class RepoWork {
       merges: new Merges({ ...watched, ...(pollMs && { pollMs }) }), // what passed everything, while the user's setting is on
       autopilot: this.autopilot,
       "undoing merges": new Undos(watched), // what those merges do to the default branch
-      "the review minutes": new ReviewMinutes(watched), // the time the user looked at a change, once they have answered
+      "the review minutes": new ReviewMinutes({ ...watched, ...(own && { own }) }), // the time the user looked at a change, once they have answered
       "the drafts": this.problems, // drafts of what agents report
       "the rough versions": this.rough, // the rough versions that were asked for
     };

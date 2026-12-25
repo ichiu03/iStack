@@ -21,6 +21,7 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/whose.sh"
 came_to() { perl -MJSON::PP -0777 -e 'binmode STDOUT, ":utf8"; my ($one) = grep { $_->{id} eq $ARGV[0] } @{ decode_json(<STDIN>)->{drafts} };
   print $one->{state} // "gone", " ", $one->{note} // ""' "$1"; }
 
+about="$(whose)"
 [ $# -eq 0 ] || [[ "${2:-}" =~ ^[0-9a-f-]{36}$ ]] || usage
 case "${1:-}" in
   "") file="$(call_file agent-drafts.md)"

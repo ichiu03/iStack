@@ -21,6 +21,7 @@ import { roughHome } from "../rough/kept.ts";
 import { forRun, namedIn } from "../rough/on-ticket.ts";
 import { readCloud, readCloudKey } from "../settings.ts";
 import { proofsFolder } from "../try/kept-pictures.ts";
+import { isOutsideOn } from "../wrong-with.ts";
 import { afterLastLook, nextTry } from "./again.ts";
 import { agentLine, readPlan } from "./agent-words.ts";
 import { type BranchChange, NotTrivial } from "./branch-files.ts";
@@ -41,7 +42,6 @@ import { type Draft, handedText, MOST_DRAFTS, problemText, readDrafts } from "./
 import { dropSavedRef, type IsolationPlaces, mirrorOf, savedRef } from "./isolation.ts";
 import { CALLED_TRIVIAL, plainWhy, triesOf } from "./last-try.ts";
 import { commitsLeft, filesLeft } from "./left-out.ts";
-import { isOutside } from "./outside.ts";
 import {
   atLimit,
   type Halt,
@@ -1510,15 +1510,15 @@ export class Runner {
    * Notes why the adapter couldn't open the run's PR or push its fix. Answers null, or the PR of a
    * fix run that moved on without it (Superseded), which goes back to review.
    */
-  #noPr(live: Live, error: unknown): number | null {
-    const { fix_pr } = live.attempt;
+  async #noPr(live: Live, error: unknown): Promise<number | null> {
+    const { fix_pr, repo } = live.attempt;
     const moved = error instanceof Superseded;
     const what = fix_pr ? `push to PR #${fix_pr}` : "open its PR";
     const why = moved ? error.message : `couldn't ${what}: ${message(error)}`;
     if (moved) live.superseded = why;
     else if (error instanceof NotTrivial) live.refused = notTrivial(error.message);
     else live.prError = why;
-    live.outside = error instanceof Outside;
+    live.outside = error instanceof Outside || (await isOutsideOn(this.deps.gh, repo, error));
     this.#write(live, live.refused ?? why);
     return moved ? (fix_pr ?? null) : null;
   }
@@ -1542,7 +1542,7 @@ export class Runner {
         return false;
       } catch (error) {
         if (tries >= SCAN_TRIES) {
-          live.outside = isOutside(error);
+          live.outside = await isOutsideOn(this.deps.gh, live.attempt.repo, error);
           live.prError = `couldn't check its PR #${pr} for secrets: ${message(error)}`;
           this.#write(live, live.prError);
           return false;

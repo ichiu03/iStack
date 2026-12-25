@@ -9,12 +9,12 @@ import { routeTickets, routingInput } from "./conductor/route.ts";
 import { inStore, openStore } from "./conductor/store.ts";
 import { syncTickets } from "./conductor/sync.ts";
 import { Watch } from "./conductor/watch.ts";
-import type { Gh } from "./gh.ts";
 import { errorWords } from "./gh-words.ts";
 import { RepoWork, type Shared } from "./repo-work.ts";
 import { type Holds, type Repos, sameRepo } from "./repos.ts";
 import { plain } from "./review/plain.ts";
 import type { Reviewer } from "./review/port.ts";
+import { wrongWith } from "./wrong-with.ts";
 
 /** How often the settings are read for a repo turned on or off. */
 const POLL_MS = 2_000;
@@ -22,47 +22,6 @@ const POLL_MS = 2_000;
 const SYNC_MS = 2 * 60_000;
 /** The same while something is wrong with the repo, as the user is likely putting it right. */
 const WRONG_MS = 30_000;
-
-/** Whether gh's failure is GitHub's own answer with one of these, and not the network's. */
-const answered = (error: unknown, ...codes: number[]): boolean =>
-  codes.some((code) => (error as Error).message.includes(`HTTP ${code}`));
-
-/**
- * What is wrong with a repo that iStack can't work on, a sentence with no end stop; null for one it can.
- * Throws when GitHub can't be asked, which says nothing of the repo.
- */
-export async function wrongWith(gh: Gh, repo: string): Promise<string | null> {
-  const ask = (path: string) => gh(["api", `repos/${repo}${path}`]);
-  const unless =
-    (words: string, ...codes: number[]) =>
-    (error: unknown) => {
-      if (answered(error, ...codes)) return words;
-      throw error;
-    };
-  const seen = await ask("").then(
-    (text) =>
-      (JSON.parse(text) as { permissions?: { push?: boolean } }).permissions?.push === false
-        ? `GitHub lets this Mac's login read ${repo} but not change it`
-        : null,
-    unless(
-      `GitHub doesn't show ${repo} to this Mac's login: check its name in the settings file, and that the login may open it`,
-      ...[403, 404, 451],
-    ),
-  );
-  if (seen) return seen;
-  const empty = await ask("/commits?per_page=1").then(
-    () => null,
-    unless(`${repo} is empty: it needs a first commit before iStack can work on it`, 409),
-  );
-  if (empty) return empty;
-  return ask("/contents/pnpm-lock.yaml").then(
-    () => null,
-    unless(
-      `${repo} has no pnpm-lock.yaml at its top, which iStack installs its packages from: add one first`,
-      404,
-    ),
-  );
-}
 
 /** What the server is told of one of these repos. */
 export interface OtherRepo {
@@ -132,11 +91,17 @@ class Other {
     this.#due = Number.POSITIVE_INFINITY; // one at a time
     this.#look = this.#sync()
       .then(
-        () => this.#say(this.wrong ?? ""),
-        (error: Error) => this.#say(errorWords(error.message)),
+        () => {
+          this.#say(this.wrong ?? "");
+          return this.wrong ? WRONG_MS : SYNC_MS;
+        },
+        (error: Error) => {
+          this.#say(errorWords(error.message));
+          return SYNC_MS; // whatever was wrong before: GitHub may be limiting how often it is asked
+        },
       )
-      .finally(() => {
-        this.#due = this.#now() + (this.wrong ? WRONG_MS : SYNC_MS);
+      .then((wait) => {
+        this.#due = this.#now() + wait;
       });
     return this.#look;
   }

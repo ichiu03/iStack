@@ -737,7 +737,7 @@ const getAutoMerge: Handler = (_req, res, options) =>
 async function saveAutoMerge(file: string, on: Voice, options: EngineOptions) {
   if (on === "off") {
     await withStore(options.ticketsFile, async (store) => {
-      for (const repo of everyRepo(options)) store.stopAutopilotMerges(repo);
+      for (const repo of everyRepo(store, options)) store.stopAutopilotMerges(repo);
     });
   }
   await writeAutoMerge(file, on);
@@ -861,7 +861,7 @@ const putRoles: Handler = async (req, res, options, url) => {
     const input = await routing(options);
     await withStore(options.ticketsFile, async (store) =>
       store.transaction(() => {
-        for (const repo of everyRepo(options)) refreshWaiting(store, repo, input);
+        for (const repo of everyRepo(store, options)) refreshWaiting(store, repo, input);
       }),
     );
   }

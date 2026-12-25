@@ -2,7 +2,7 @@
 // one that names none is about iStack's own, as it always was. What the server then works with is that repo's
 // own set (repo-work.ts). See docs/architecture.md, "More than one repo".
 import type { ReposView, RepoView } from "./api.ts";
-import { inStore, Refusal } from "./conductor/store.ts";
+import { inStore, Refusal, type TicketStore } from "./conductor/store.ts";
 import type { OtherRepo, OtherRepos } from "./other-repos.ts";
 import { sameRepo } from "./repos.ts";
 import type { EngineOptions } from "./server.ts";
@@ -14,10 +14,12 @@ export type Others = Pick<OtherRepos, "named" | "all" | "whyOff" | "poll" | "sai
 export const isAnother = ({ own, repo }: EngineOptions): boolean =>
   own !== undefined && !sameRepo(own, repo);
 
-/** iStack's own repo and each other one it has a set for, on or off, whichever of them the options are for. */
-export const everyRepo = ({ own, repo, others }: EngineOptions): string[] => [
-  own ?? repo,
-  ...(others?.all() ?? []).map(({ work }) => work.repo),
+/**
+ * iStack's own repo and each other one with a ticket, whichever of them the options are for: one whose line can't be
+ * read since the engine started has no set, though its tickets, and autopilot there, are as they were.
+ */
+export const everyRepo = (store: TicketStore, { own, repo }: EngineOptions): string[] => [
+  ...new Set([own ?? repo, ...store.tickets().map((one) => one.repo)]),
 ];
 
 /** The other repo of that name, one that was turned on just now too. */
@@ -61,7 +63,7 @@ export async function reposView(
   options: EngineOptions,
   waiting: (options: EngineOptions) => Promise<number>,
 ): Promise<ReposView> {
-  const { repo: own, others, ticketsFile } = options;
+  const { own = options.repo, others, ticketsFile } = options;
   const running = inStore(ticketsFile, (store) =>
     store.tickets().filter(({ state }) => state === "running"),
   );
