@@ -840,3 +840,6 @@ change 4.2; those stay as built until their replacement is in.
 - 2026-12-25, 06:25: the fresh check of 10.6 found that an agent's question could hide the user's answer from the checkers with an HTML comment, or put another answer
   under it. The same trick hides the whole ticket from the checker of a small pull request (#187); its own check had missed that. Both get one helper for it. Eight
   more points on 10.6 are with its session: a run could end with nothing done by asking, a late answer counted as heard, and a double click could answer twice.
+- 2026-12-25, 06:45: the fresh check of #186 got a made-up token past the scan: in a file that already shows an auth line with a variable in quotes, a real value in its
+  place compared as unchanged. Its session closes that, and makes the scan look at each commit's files once (it took 28 s at 58 commits). #188 (10.10, the outside
+  reviewer's seat) is open with its eight findings fixed; #187 waits for the fix of the hidden ticket.
