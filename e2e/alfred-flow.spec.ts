@@ -209,8 +209,8 @@ for (const look of LOOKS) {
     await page.keyboard.press("Shift+Enter");
     await page.keyboard.type("Search first.");
     await expect(input).toHaveValue("Two things.\nSearch first.");
+    await expect.poll(tall).toBeGreaterThan(one + 15); // it grows a moment after the click
     const two = await tall();
-    expect(two).toBeGreaterThan(one + 15);
     await input.fill(DUMP.join(" "));
     const six = await tall();
     expect(six).toBeGreaterThan(two + 60);
@@ -340,7 +340,7 @@ for (const look of LOOKS) {
     for (const away of [false, true]) {
       const type = async () => {
         await input.fill(WORDS);
-        expect(await tall()).toBeGreaterThan(one + 80);
+        await expect.poll(tall).toBeGreaterThan(one + 80);
         if (away) await turnAway(WORDS);
       };
       await type();
