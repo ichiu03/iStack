@@ -38,6 +38,12 @@ describe.each(LOOKS)("a question of taste, in %s", (look) => {
     expect(note).toBe("");
   });
 
+  it("says so when the user was asked it, and that merging the work keeps the answer it has", () => {
+    const { text, able } = drawn(look, "in_review", { asked: true });
+    expect(text(IDS.tasteSays)[0]).toMatch(/^You were asked this\. Merge its pull request to keep/);
+    expect(able).toEqual(["Green", "Red"]);
+  });
+
   it("says that a pick is on its way, takes another while it waits, and none while it is made", () => {
     const more = { category: "working" };
     const waits = drawn(look, "approved", picked("queued"), { ...more, start });

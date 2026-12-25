@@ -433,6 +433,7 @@ describe("a fix of red CI", FLOW, () => {
       ...{ gh, repo: REPO, pr: 7, dir: join(root, "copy"), url: origin.url, env: process.env },
       ...{ transcript: null, signal: new AbortController().signal },
       budgetFor: () => ({ minutes: 20, usd: 5 }),
+      kinds: [],
     });
     expect(calls.flat().filter((arg) => arg.includes("jobs/6"))).toEqual([]);
     const review = await runReview(fakeReviewer(), input);

@@ -4,6 +4,7 @@
 // say, nothing merges by itself (merges.ts). iStack only reads: switching a check back on is the user's.
 // See docs/architecture.md, "Switched-off checks".
 import { CI_WORKFLOW } from "../../../ci/proof-comment.ts";
+import { isPieceBranch } from "../../../ci/small-pr.ts";
 import { CONTEXT, TRIGGER_WORKFLOW } from "../../../ci/test-guard.ts";
 import type { ChecksOff } from "../api.ts";
 import { type Gh, listed } from "../gh.ts";
@@ -95,9 +96,11 @@ interface PullRun {
 }
 
 /** The newest commit of each of the repo's branches in `runs`, which are newest first, and whether all its
- * runs have ended. */
+ * runs have ended. Not of a ticket's small pull requests, which the guard leaves to the big one. */
 function headsOf(runs: PullRun[], repo: string): { sha: string; ended: boolean }[] {
-  const ours = runs.filter((run) => run.head_repository?.full_name === repo);
+  const ours = runs.filter(
+    (run) => run.head_repository?.full_name === repo && !isPieceBranch(run.head_branch ?? ""),
+  );
   return [...Map.groupBy(ours, (run) => run.head_branch).values()].map((ofBranch) => {
     const sha = ofBranch[0]?.head_sha ?? "";
     const onIt = ofBranch.filter((run) => run.head_sha === sha);

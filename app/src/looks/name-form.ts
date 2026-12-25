@@ -68,7 +68,10 @@ export const outsider = (
   view
     ? h(
         "section",
-        { class: classes.section, "aria-label": "Outside reviewer", "data-testid": IDS.outsider },
+        {
+          ...{ key: "outsider", class: classes.section },
+          ...{ "aria-label": "Outside reviewer", "data-testid": IDS.outsider },
+        },
         h("p", null, h("b", null, "Outside reviewer")),
         h("p", { class: classes.hint, "data-testid": IDS.outsiderHint }, view.hint),
         fieldForm(

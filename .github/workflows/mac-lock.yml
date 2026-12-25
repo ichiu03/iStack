@@ -30,6 +30,8 @@ permissions:
 
 jobs:
   mac-lock:
+    # Not for a ticket's small pull requests (ci/small-pr.ts): it runs on the big one they add up to.
+    if: "!(startsWith(github.head_ref, 'istack/') && contains(github.head_ref, '/piece/') && startsWith(github.base_ref, 'istack/'))"
     # The rules belong to the system's version: the newest, and the one before it.
     strategy:
       fail-fast: false

@@ -59,7 +59,7 @@ import {
   lookAtChecks,
 } from "./switched-off.ts";
 import { fetchIssue, TRIAGE_LABEL } from "./sync.ts";
-import { missedPick } from "./taste.ts";
+import { isUnanswered, missedPick } from "./taste.ts";
 import {
   afterWhy,
   type Finished,
@@ -171,6 +171,10 @@ export const EDITED =
 
 /** Why a PR isn't merged with an answer that the user turned down. */
 export const MISSED = "the answer you picked couldn't be made, so pick again or keep it as it is";
+
+/** Why a PR isn't merged that stands on an answer its agent gave to a question of the user's. */
+export const UNANSWERED =
+  "its agent went on with its own answer to a question it asked you, so it waits for you";
 
 /** Why a PR isn't merged that only the user can get any further. */
 export const DRAFT = "it is a draft";
@@ -357,6 +361,7 @@ export async function readiness(
   const agreed = store.approvedBody(repo, number)?.text;
   const others = { earlier: earlierThan(store, ticket, pr), left: leftBefore(store, ticket, pr) };
   const missed = missedPick(store, ticket);
+  const unanswered = isUnanswered(store, ticket);
   const checked = await evidence(store, gh, repo, pr);
   const filesOf = (of: number) => changedFiles(gh, repo, of);
   const [named, files] = await Promise.all([
@@ -391,6 +396,7 @@ export async function readiness(
     unreviewed(shipped, view.headRefOid, base),
     inDispute(store, ticket, shipped),
     [missed, MISSED],
+    [unanswered, UNANSWERED],
     [files.length >= MOST_FILES, TOO_MANY],
     waits,
     left,
@@ -564,10 +570,10 @@ function stillMay(
 /**
  * Claims a PR's merge in one write transaction, so two engines never both ask GitHub: its ticket is
  * open and still in review with that PR, whose head a finished review shipped as a change to `base`,
- * reviews aren't paused, the default branch isn't broken, no pick of the user's is left unmade, no merge
- * of it was ever asked for that GitHub hasn't answered, no other PR's turn has begun, and no merge of
- * another was asked for since its verdict was compared with that branch; and `stillMay`. So they go in one
- * at a time. Says why when it is for another PR, which is soon over.
+ * reviews aren't paused, the default branch isn't broken, no pick of the user's is left unmade, the user was
+ * asked nothing they haven't answered, no merge of it was ever asked for that GitHub hasn't answered, no other
+ * PR's turn has begun, and no merge of another was asked for since its verdict was compared with that branch;
+ * and `stillMay`. So they go in one at a time. Says why when it is for another PR, which is soon over.
  */
 function claim(
   store: TicketStore,
@@ -580,6 +586,7 @@ function claim(
     const ticket = store.ticket(repo, number);
     const inReview = ticket?.state === "in_review" && ticket.github === "open";
     if (!inReview || prOf(store, of) !== pr || missedPick(store, of)) return false;
+    if (isUnanswered(store, of)) return false;
     if (!stillMay(store, { ...of, head }, ready)) return false;
     const judged = unreviewed(shipReview(store, of, pr), head, base) === null;
     return judged && store.reviewPause(repo) === undefined && mainHolds(store, repo, now) === null;

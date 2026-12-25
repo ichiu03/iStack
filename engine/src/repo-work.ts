@@ -1,5 +1,5 @@
 // All that iStack does for one repo: Alfred, his drafts and rough versions, the starts of approved tickets,
-// their reviews, planted checks, merges and undos, autopilot's watch, the user's minutes and what they try. The engine has one
+// their small pull requests, reviews, planted checks, merges and undos, autopilot's watch, the user's minutes and what they try. The engine has one
 // such set for its own repo, and one beside it for every other repo in the settings (other-repos.ts). What
 // there is one of in the engine, the store, the Runner and so the daily limit, is handed to each. See
 // docs/architecture.md, "More than one repo".
@@ -7,6 +7,7 @@ import { Alfred, type AlfredDeps } from "./alfred/alfred.ts";
 import { AutopilotWatch } from "./conductor/autopilot-watch.ts";
 import type { Workers } from "./conductor/launch.ts";
 import { Merges } from "./conductor/merges.ts";
+import { Pieces } from "./conductor/pieces.ts";
 import { Plants } from "./conductor/planted.ts";
 import { ReviewMinutes } from "./conductor/review-minutes.ts";
 import { Reviews } from "./conductor/reviews.ts";
@@ -81,6 +82,7 @@ export class RepoWork {
       new Starts({ ...this.#runs, repo: this.repo, ...(this.noRun && { holds: this.noRun }) }),
       new Reviews({ ...checked, ...(pollMs && { timing: { pollMs, recheckMs: 0 } }) }),
       new Plants({ ...checked, ...(pollMs && { timing: { pollMs, againMs: 0 } }) }), // now and then a change that is wrong on purpose, to see whether they catch it
+      new Pieces({ ...checked, ...(pollMs && { pollMs }) }), // the small pull requests that runs hand in, then the big one
       new Merges({ ...watched, ...(pollMs && { pollMs }) }), // what passed everything, while the user's setting is on
       this.autopilot,
       new Undos(watched), // what those merges do to the default branch

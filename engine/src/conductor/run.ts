@@ -22,7 +22,7 @@ import { readCloud, readCloudKey } from "../settings.ts";
 import { proofsFolder } from "../try/kept-pictures.ts";
 import { afterLastLook, nextTry } from "./again.ts";
 import { agentLine, readPlan } from "./agent-words.ts";
-import type { BranchChange } from "./branch-files.ts";
+import { type BranchChange, NotTrivial } from "./branch-files.ts";
 import { isOver } from "./clashes.ts";
 import { CLONE_GONE, claudeCode, command, saving, startedAt } from "./claude-adapter.ts";
 import { toolEnv } from "./claude-worker.ts";
@@ -41,13 +41,27 @@ import { dropSavedRef, type IsolationPlaces, mirrorOf, savedRef } from "./isolat
 import { CALLED_TRIVIAL, plainWhy, triesOf } from "./last-try.ts";
 import { commitsLeft, filesLeft } from "./left-out.ts";
 import { isOutside } from "./outside.ts";
+import { takeBranch } from "./piece-github.ts";
+import { afterPieces, noteRetaken } from "./piece-next.ts";
+import { savedOnLanded } from "./piece-take.ts";
+import { piecesNews, piecesOn } from "./piece-words.ts";
 import { afterPlan, builtPlan, PLANNED } from "./plan.ts";
+import { questionsNews } from "./question-brief.ts";
+import type { Refused } from "./question-rows.ts";
+import {
+  endQuestions,
+  endsAsking,
+  hearAnswers,
+  mayAsk,
+  standing,
+  takeQuestions,
+} from "./questions.ts";
 import { routingInput, toUser } from "./route.ts";
 import { secretInPr } from "./secrets.ts";
 import { keyOf, openStore, type TicketStore } from "./store.ts";
 import { afterTaste, keepLeft, leftOf, picksOf, queuedTastes, readTastes } from "./taste.ts";
 import type { Asked } from "./taste-rows.ts";
-import { answered, NotTrivial, trivialWhy, weighTrivial } from "./trivial.ts";
+import { answered, trivialWhy, weighTrivial } from "./trivial.ts";
 import { undoneFor } from "./undo-words.ts";
 import { type Held, makeRoom, removeHeld, unsavedIn, unsavedInMirror } from "./unsaved.ts";
 import {
@@ -174,8 +188,22 @@ interface Live {
   drafts: Draft[];
   /** Questions of taste it answered itself. */
   tastes: Asked[];
+  /** What of its file of questions was last read, and what it was last told of them, while it works. */
+  heard?: { file: string | null; told: string; going?: Promise<void> | undefined };
+  /** It ended waiting for its small pull requests, or for the user's answer. */
+  waits?: boolean;
+  /** Its ticket waits for the user, and whether the rest is under way (endsAsking). */
+  asks?: ReturnType<typeof endsAsking>;
   /** The work an earlier try left, for this one. */
   saved?: SavedWork;
+  /** Its ticket's own branch, once small pull requests go there (WorkerContext.own). */
+  own?: WorkerContext["own"];
+  /** It handed in work for that branch, which is noted (WorkerRun.pieces). */
+  handed?: boolean;
+  /** What it asked that wasn't for the user, as last read. */
+  notAsked: Refused[];
+  /** When it last wrote its pull request's text (WorkerRun.wrote). */
+  wrote?: number | null;
   /** The questions of taste already left on what its ticket's PR holds. */
   leftBefore?: Left[];
   /** What it changes its PR for, for a fix run. */
@@ -391,6 +419,7 @@ export class Runner {
       over,
       drafts: [],
       tastes: [],
+      notAsked: [],
       shut: [],
     };
   }
@@ -425,6 +454,10 @@ export class Runner {
       fix: live.fix,
       saved: live.saved,
       left: live.leftBefore,
+      asks: this.#withStore((s) => mayAsk(s, attempt) && !s.isCovered(attempt)),
+      asked: this.#withStore((s) =>
+        questionsNews(standing(s, attempt), mayAsk(s, attempt) ? s.refusedBefore(attempt) : []),
+      ),
       resume: live.resume,
       resumed: (yes) => this.#withStore((s) => s.setResumed(attempt, yes)),
       pushing: (commit) =>
@@ -439,6 +472,7 @@ export class Runner {
         live.provedAt = head;
       },
       look: live.look,
+      own: live.own,
       undone: this.#withStore((s) => undoneFor(s, attempt)),
       plan: live.plan,
       okayed: live.okayed,
@@ -516,6 +550,7 @@ export class Runner {
     if (attempt.fix_pr) {
       live.fix = this.#withStore((s) => changeFor(s, attempt));
     }
+    live.own = this.#withStore((store) => ownBranch(store, attempt));
     live.leftBefore = this.#withStore((store) => leftOf(store, attempt));
     Object.assign(
       live,
@@ -547,11 +582,42 @@ export class Runner {
       await this.#saveKept(live.attempt);
     live.saved = this.#withStore((store) => savedFor(store, live.attempt));
     live.hard = (await readRunLimits(this.deps.registryFile)).hard_multiplier;
+    await this.#retake(live);
+    await this.#ontoLanded(live);
     live.shut = await this.#shut(live.attempt);
     await this.#resume(live);
     // Before there is any work, whose clone could be deleted: its path may hold someone's.
-    const older = await makeRoom(this.deps.isolation, live.attempt, toolEnv(this.deps.env));
+    const its = { ...live.attempt, small: live.own?.small };
+    const older = await makeRoom(this.deps.isolation, its, toolEnv(this.deps.env));
     if (older) this.#write(live, older);
+  }
+
+  /** Takes its ticket's own branch as GitHub has it, for the first run since the user sent the ticket on. */
+  async #retake(live: Live): Promise<void> {
+    const { attempt, own } = live;
+    if (!own?.retake) return;
+    const pieces = this.#withStore((store) => piecesOn(store, own));
+    const login = await this.login();
+    if (!login) throw new Error("gh doesn't say whose login it has");
+    const found = await takeBranch(this.deps, login, own, pieces);
+    this.#withStore((store) =>
+      store.transaction(() => noteRetaken(store, own, { ...found, pieces })),
+    );
+    live.own = this.#withStore((store) => ownBranch(store, attempt));
+  }
+
+  /** Brings the work it goes on from onto what has landed in its ticket's branch (savedOnLanded). */
+  async #ontoLanded(live: Live): Promise<void> {
+    const { attempt, saved, own } = live;
+    if (!saved || !own?.on_github) return;
+    const run = { repo: attempt.repo, number: attempt.number, attempt: saved.attempt };
+    const before = this.#withStore((store) => store.savedBy(run));
+    if (!before) return;
+    const { isolation, env } = this.deps;
+    const now = await savedOnLanded(isolation, run, own, before, env);
+    if (!now) return;
+    this.#withStore((store) => store.transaction(() => store.keepSaved(run, now)));
+    live.saved = this.#withStore((store) => savedFor(store, attempt));
   }
 
   /** The folders that other repos' work is in, too. */
@@ -672,6 +738,7 @@ export class Runner {
         this.#withStore((store) => store.setAttemptUsd(keyOf(live.attempt), saved));
       }
     }, this.#timing.tickMs);
+    const asker = setInterval(() => void this.#hear(live), this.#timing.tickMs);
     const saver = setInterval(() => {
       if (!live.saving) void this.#saveGoing(live);
     }, this.#timing.saveMs ?? TIMING.saveMs);
@@ -685,6 +752,7 @@ export class Runner {
       )
       .finally(() => {
         clearInterval(ticker);
+        clearInterval(asker);
         clearInterval(saver);
       });
     if (noCloud) await this.#toMac(live, noCloud.message);
@@ -718,6 +786,50 @@ export class Runner {
     if (stopped) return this.#end(live, { unstarted: why });
     await live.work?.forget?.();
     await this.#close(live);
+  }
+
+  /** Reads what a run that works asks the user, and tells it what became of that. One look at a time. */
+  #hear(live: Live): Promise<void> {
+    live.heard ??= { file: null, told: "" };
+    const { heard, work } = live;
+    if (heard.going || live.ending || !work?.asking || !work.answers) return Promise.resolve();
+    const look = async () => {
+      const file = (await work.asking?.()) ?? null;
+      // As the last look read it, it is no longer being written.
+      const { refused } = this.#takeQuestions(live, file, file === heard.file);
+      heard.file = file;
+      const asked = this.#withStore((store) => standing(store, live.attempt));
+      const news = questionsNews(asked, refused);
+      if (news === heard.told || !news) return;
+      const at = (await work.answers?.(news)) ?? null;
+      if (at === null) return;
+      heard.told = news;
+      this.#withStore((store) => hearAnswers(store, live.attempt, asked, at));
+    };
+    heard.going = look()
+      .catch((error) => this.#write(live, `couldn't look at its questions: ${message(error)}`))
+      .finally(() => {
+        heard.going = undefined;
+      });
+    return heard.going;
+  }
+
+  /** Keeps the questions for the user in the run's file, once each, and says in its log what became of new ones. */
+  #takeQuestions(live: Live, file: string | null | undefined, whole: boolean) {
+    const { attempt } = live;
+    const got = this.#withStore((store) =>
+      store.transaction(() =>
+        mayAsk(store, attempt)
+          ? takeQuestions(store, attempt, file, this.now(), whole)
+          : { took: [], refused: [] },
+      ),
+    );
+    for (const _ of got.took) this.#write(live, "it asked you a question");
+    const isNew = JSON.stringify(got.refused) !== JSON.stringify(live.notAsked);
+    for (const { why } of isNew ? got.refused : [])
+      this.#write(live, `a question it asked wasn't taken: ${why}`);
+    live.notAsked = got.refused;
+    return got;
   }
 
   readonly #closeLog = (live: Live) =>
@@ -844,15 +956,20 @@ export class Runner {
     const { attempt, work } = live;
     live.ending = true;
     await live.saving;
+    await live.heard?.going;
     await work?.settle();
     const outcome = exit.unstarted || !work ? { denied: [] } : work.outcome();
     await this.#said(live);
     const decisions = await this.#decisions(live, exit);
     await this.#keepShown(live);
     const pr = await this.#pr(live, exit, outcome);
-    const verdict = withSecret(live, judge(live, exit, outcome, pr));
+    live.wrote = (await work?.wrote?.()) ?? null;
     const picked = await this.#picksMade(live, pr);
-    const saved = await this.#keepWork(live, verdict.outcome, pr);
+    const saved = await this.#keepWork(live, pr);
+    // Only now: what it may wait with is the work that is saved.
+    live.asks = this.#withStore((store) => endsAsking(store, attempt));
+    const verdict = withSecret(live, judge(live, exit, outcome, pr));
+    live.waits = verdict.outcome === "waiting";
     await this.#keepConversation(live);
     const holds = saved?.kept ? null : await this.#clear(live);
     const cost = await this.#cost(live, outcome);
@@ -861,7 +978,9 @@ export class Runner {
     const claimed = this.#withStore((store) =>
       store.transaction(() => {
         if (!store.endAttempt(keyOf(attempt), end)) return false;
-        keepSaid(store, live, { outcome: end.outcome, picked, decisions, holds });
+        const well = !live.stopped && !outcome.failure;
+        const how = { outcome: end.outcome, pr: pr !== null, well, picked, decisions, holds };
+        keepSaid(store, live, { ...how, now: ended_at });
         if (pr !== null) checkAgain(store, live, end);
         return true;
       }),
@@ -886,6 +1005,7 @@ export class Runner {
     const said: Partial<Said> = (await live.work?.said?.()) ?? {};
     const { problem = null, drafts = null, taste = null, disputed = null, trivial } = said;
     live.trivial = trivialWhy(trivial, worktree);
+    this.#takeQuestions(live, said.questions, true);
     if (disputed !== null && this.#withStore((s) => noteDispute(s, live.attempt, disputed))) {
       live.disputes = "too";
       this.#write(live, "it disputes what the check found");
@@ -946,8 +1066,13 @@ export class Runner {
   #check({ repo, number }: TicketKey) {
     const { isolation: places, env } = this.deps;
     const { fetchMs: timeoutMs = TIMING.fetchMs } = this.#timing;
-    const runs = this.#withStore((store) => store.attempts(repo, number));
-    const prs = runs.flatMap(({ pr, fix_pr }) => [pr, fix_pr]).filter((one) => one != null);
+    const key = { repo, number };
+    const [runs, pieces] = this.#withStore((store) => [
+      store.attempts(repo, number),
+      store.ticketPieces(key),
+    ]);
+    const all = [...runs.flatMap(({ pr, fix_pr }) => [pr, fix_pr]), ...pieces.map(({ pr }) => pr)];
+    const prs = all.filter((one) => one != null);
     return { places, env: toolEnv(env), prs: [...new Set(prs)], timeoutMs };
   }
 
@@ -1050,11 +1175,10 @@ export class Runner {
    * that finds it there saves it again. Answers `kept` when that failed for something that isn't in the work: its
    * clone must stay.
    */
-  async #keepWork(live: Live, outcome: RunOutcome, pr: number | null): Promise<Saved | null> {
+  async #keepWork(live: Live, pr: number | null): Promise<Saved | null> {
     const { attempt, work } = live;
     // It is on its PR then, however the run ended.
-    const handedIn = outcome === "pr" || (pr !== null && !live.superseded);
-    if (handedIn) return this.#dropSaved(attempt);
+    if (pr !== null && !live.superseded) return this.#dropSaved(attempt);
     if (!this.#saves(live)) return null;
     const got = await saving(work?.save?.());
     return this.#noteLast(live, got);
@@ -1205,8 +1329,7 @@ export class Runner {
     let pr: number | null;
     live.handingIn = true;
     try {
-      const well = !live.stopped && !outcome.failure && live.problem === undefined;
-      pr = await live.work.pr(well, live.unshown);
+      pr = await this.#handedPr(live, live.work, outcome);
     } catch (error) {
       return this.#noPr(live, error);
     }
@@ -1217,9 +1340,39 @@ export class Runner {
     return scanned === null || (await this.#isClean(live, scanned)) ? pr : null;
   }
 
+  /** The PR the adapter has for the run; null too when it handed in small ones, whose PR comes later. */
+  async #handedPr(live: Live, work: WorkerRun, { failure }: WorkerOutcome) {
+    const well = !live.stopped && !failure && live.problem === undefined;
+    return (await this.#handsIn(live, well)) ? null : work.pr(well, live.unshown);
+  }
+
+  /**
+   * Takes what a run hands in for its ticket's own branch (WorkerRun.pieces); answers whether it did. Noted
+   * at once, so an engine that stops before the run's end is recorded loses none: what is noted stands. Not
+   * of a run the user stopped, or one whose ticket has a problem.
+   */
+  async #handsIn(live: Live, well: boolean): Promise<boolean> {
+    const { attempt, work } = live;
+    if (live.stopped?.outcome === "stopped" || live.problem !== undefined) return false;
+    live.handed = this.#withStore((store) => hasHandedIn(store, attempt));
+    if (live.handed) return true;
+    const got = (await work?.pieces?.(well, live.unshown)) ?? null;
+    if (!got) return false;
+    const { base, pieces, whole, problem } = got;
+    const from = { branch: attempt.branch, base };
+    const at = this.now().toISOString();
+    this.#withStore((s) =>
+      s.transaction(() => s.takePieces(attempt, from, pieces, whole, at, problem)),
+    );
+    if (problem) this.#write(live, `couldn't take the whole: ${problem}`);
+    this.#write(live, `handed in ${pieces.length} small part(s)${whole ? " and the whole" : ""}`);
+    live.handed = true;
+    return true;
+  }
+
   /** Answers a run that says its change is trivial, before it pushes (weighTrivial). */
-  async #weigh(live: Live, read: () => Promise<BranchChange>): Promise<void> {
-    if (live.trivial === undefined) return;
+  async #weigh(live: Live, read: () => Promise<BranchChange>): Promise<boolean> {
+    if (live.trivial === undefined) return false;
     const withStore = <T>(work: (store: TicketStore) => T) => this.#withStore(work);
     const took = await weighTrivial(withStore, this.deps.gh, live.attempt, live.trivial, read);
     live.withoutPstack = took;
@@ -1227,6 +1380,7 @@ export class Runner {
       ? "iStack takes it as that"
       : "that isn't heard: one of it was refused before";
     this.#write(live, `it says its change is trivial: ${said}`);
+    return took;
   }
 
   /** The PR a taken-over run may have pushed its fix to; null for any other run. */
@@ -1359,7 +1513,7 @@ export class Runner {
         started_at: attempt.started_at,
         ended_at: ended.toISOString(),
         wall_clock_s: (ended.getTime() - Date.parse(attempt.started_at)) / 1000,
-        outcome: pr ? "open" : "failed",
+        outcome: pr || live.handed || live.waits ? "open" : "failed",
         review_minutes: null,
         sessions: used.sessions,
       };
@@ -1460,6 +1614,7 @@ export class Runner {
       stopped: { outcome: "orphaned", why: "the engine stopped or restarted mid-run" },
       ...this.#withStore((store) => asked(store, attempt)),
       resume: typeof earlier === "string" ? undefined : earlier,
+      own: this.#withStore((store) => ownBranch(store, attempt)),
     };
     const work = this.#work(live, "", true);
     if (work.pickUp) {
@@ -1536,12 +1691,19 @@ const SECRET_IN_PR = /^its PR #\d+ holds what looks like a secret/m;
 const SECRET_STOPS =
   "its pull request on GitHub holds something that looks like a password or a key, so replace that one and close the pull request first";
 
+/** What asLeft (isolation.ts) says of a ticket's own branch that isn't as iStack left it. */
+const BRANCH_MOVED = /its branch \S+ is (?:at [0-9a-f]{40}|gone) on GitHub, not at /;
+
 /** Why the next try waits for the user at once, by how the last one ended: another would go no better. */
 const STOPS: [RegExp, string][] = [
   [SECRET_IN_PR, SECRET_STOPS],
   [
     /^cut short on GitHub by a refused login/,
     "the login on GitHub's machines has to be renewed first",
+  ],
+  [
+    BRANCH_MOVED,
+    "someone else changed or deleted its own branch on GitHub. Send the ticket back and then on again, to go on from the branch as it is now",
   ],
 ];
 
@@ -1563,6 +1725,20 @@ function asked(store: TicketStore, attempt: Attempt): Pick<Live, "look" | "plan"
   const okayed = builtPlan(plan);
   return okayed ? { okayed } : {};
 }
+
+/** Its ticket's own branch, for a run that goes on there. */
+function ownBranch(store: TicketStore, attempt: Attempt): Live["own"] {
+  const branch = store.ticketBranch(attempt);
+  if (!branch || attempt.fix_pr || branch.branch !== attempt.branch) return undefined;
+  const pieces = piecesOn(store, branch);
+  const some = pieces.some(({ state }) => state === "landed") || branch.has_work;
+  const small = pieces.flatMap(({ pr }) => pr ?? []);
+  return { ...branch, some, small, news: piecesNews(store, attempt, attempt.attempt) };
+}
+
+/** Whether what a run handed in for its ticket's own branch is noted already. */
+const hasHandedIn = (store: TicketStore, attempt: Attempt) =>
+  store.piecesOf(attempt).length > 0 || store.ticketBranch(attempt)?.attempt === attempt.attempt;
 
 /** What a fix run that starts changes its PR for. */
 function changeFor(store: TicketStore, attempt: Attempt): Fix | undefined {
@@ -1596,9 +1772,16 @@ function noPr(live: Live, why: (main: string) => string | null) {
   const { attempt, secret, prError, outside, drafts } = live;
   if (secret) return { outcome: CAUSED.own, reason: why("") };
   if (prError) return { outcome: CAUSED[outside ? "outside" : "own"], reason: why(prError) };
+  if (live.asks === "waits") return { outcome: "waiting" as const, reason: why("") };
   const asked = attempt.fix_pr ? "its fixes to be pushed" : "a PR";
   const listed = drafts.length ? `, but listed ${problems(drafts.length)}` : "";
-  return { outcome: CAUSED.own, reason: why(`it ended without asking for ${asked}${listed}`) };
+  const [no] = live.notAsked;
+  const not = no ? `, and its question wasn't one for the user: ${no.why}` : "";
+  const idle = live.asks ? ", and did nothing of what doesn't wait for the user's answer" : "";
+  return {
+    outcome: CAUSED.own,
+    reason: why(`it ended without asking for ${asked}${listed}${not}${idle}`),
+  };
 }
 
 /** How a last look ended: cut short, to be done again, or with what it found, if it said so. */
@@ -1616,17 +1799,32 @@ function lookEnd(
 /** How a run ended, for what it leaves: whether it made the user's picks, and its log and unfinished work. */
 interface Leaves {
   outcome: RunOutcome;
+  /** It has a pull request, however it ended. */
+  pr: boolean;
+  /** It ended by itself, and didn't fail. */
+  well: boolean;
   picked: boolean;
   decisions: KeptLog | null;
+  now: string;
   /** What its copy, which stays, holds. */
   holds: Held | null;
 }
 
 const NOT_ASKED: KeptLog = { log: null, note: "It went without pstack, so it kept none." };
 
+/** Keeps the questions a run left on what it handed in: of taste, and those for the user that are over. */
+function keepAsked(store: TicketStore, live: Live, how: Leaves): void {
+  const { attempt, tastes, handed, wrote = null } = live;
+  store.keepRefused(attempt, live.notAsked);
+  const done = how.outcome === "pr" || how.outcome === "waiting";
+  if (!done && !how.pr) return;
+  const own = endQuestions(store, attempt, { ...how, handed: handed === true, wrote });
+  keepLeft(store, attempt, done ? [...own, ...tastes] : own);
+}
+
 /** Keeps what a run handed in besides its work, by how it ended. */
 function keepSaid(store: TicketStore, live: Live, how: Leaves): void {
-  const { attempt, drafts, tastes, planned } = live;
+  const { attempt, drafts, planned } = live;
   const { outcome, picked, decisions, holds } = how;
   if (picked) store.madeTastes(attempt);
   if (decisions) {
@@ -1635,7 +1833,7 @@ function keepSaid(store: TicketStore, live: Live, how: Leaves): void {
   }
   if (holds) store.askAboutCopy(attempt, holds);
   store.keepSpotted(attempt, drafts);
-  if (outcome === "pr") keepLeft(store, attempt, tastes);
+  keepAsked(store, live, how);
   if (outcome === "planned" && planned?.words) {
     store.keepPlan(attempt, planned.words, planned.committed);
   }
@@ -1671,6 +1869,9 @@ function judge(live: Live, exit: Exit, outcome: WorkerOutcome, pr: number | null
   if (live.look) return lookEnd(live, outcome, why);
   if (live.problem !== undefined) return { outcome: "ticket_problem", reason: live.problem };
   if (live.plan) return planEnd(live, outcome, why);
+  if (live.handed) {
+    return { outcome: "waiting", reason: why(live.stopped?.why ?? outcome.failure ?? "") };
+  }
   if (live.stopped) return { outcome: live.stopped.outcome, reason: why(live.stopped.why) };
   return builtEnd(live, outcome, pr, why);
 }
@@ -1755,7 +1956,11 @@ function tasteSettles(
 }
 
 /** Has the ticket's reason say that its bug was never shown, or, once it was, no longer. */
-function noteUnshown(store: TicketStore, { repo, number, route }: RoutedTicket, unshown: boolean) {
+export function noteUnshown(
+  store: TicketStore,
+  { repo, number, route }: RoutedTicket,
+  unshown: boolean,
+) {
   if (!route || (!unshown && !route.reason.includes(NOT_SHOWN))) return;
   const own = route.reason.replaceAll(`; ${NOT_SHOWN}`, "");
   store.setRoute(repo, number, { ...route, reason: unshown ? `${own}; ${NOT_SHOWN}` : own });
@@ -1769,6 +1974,15 @@ const cameToAnEnd = (store: TicketStore, attempt: Attempt, end: Verdict & { pr: 
   end.pr !== null ||
   (!SECRET_IN_PR.test(end.reason ?? "") && (end.outcome === "failed" || store.hasPushed(attempt)));
 
+/** Why a run that just ended leaves its ticket with the user, whatever else it did; null when it doesn't. */
+function endsWithUser(store: TicketStore, attempt: Attempt, end: Verdict & { pr: number | null }) {
+  if (end.outcome === "ticket_problem") {
+    const says = `attempt ${attempt.attempt} says the ticket is wrong, unclear or impossible`;
+    return `${says}: ${end.reason}`;
+  }
+  return cameToAnEnd(store, attempt, end) ? usersToSettle(store, attempt) : null;
+}
+
 /** Moves a ticket whose run just ended; answers whether the issue needs the needs-user label. */
 function nextState(
   store: TicketStore,
@@ -1779,15 +1993,13 @@ function nextState(
 ): boolean {
   const { repo, number } = ticket;
   if (tasteSettles(store, ticket, attempt, end, { input, now })) return false;
-  if (end.outcome === "ticket_problem") {
-    const says = `attempt ${attempt.attempt} says the ticket is wrong, unclear or impossible`;
-    toUser(store, ticket, `${says}: ${end.reason}`, now);
+  const users = endsWithUser(store, attempt, end);
+  if (users !== null) {
+    toUser(store, ticket, users, now);
     return true;
   }
-  const disputed = cameToAnEnd(store, attempt, end) ? usersToSettle(store, attempt) : null;
-  if (disputed !== null) {
-    toUser(store, ticket, disputed, now);
-    return true;
+  if (end.outcome === "waiting") {
+    return afterPieces(store, ticket, { most: limits.max_failed_attempts, input, now });
   }
   if (end.outcome === "pr" || end.pr !== null) {
     // A PR is there to review, however the run ended.

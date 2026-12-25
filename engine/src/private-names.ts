@@ -3,7 +3,7 @@
 // catches the name, `owner/name` however it is written, and not code or words copied without it: what keeps
 // those apart is that no agent on one repo can read another's folders (kept-places.ts).
 import { readFile } from "node:fs/promises";
-import { asShown } from "./conductor/secrets.ts";
+import { asShown, type Had } from "./conductor/secrets.ts";
 import type { Gh } from "./gh.ts";
 import { type Repos, sameRepo } from "./repos.ts";
 
@@ -11,7 +11,7 @@ import { type Repos, sameRepo } from "./repos.ts";
 export const NAMED = "another of your repos, one that GitHub doesn't show as public";
 
 /** What of a text may not go out, as NAMED, but for a name that `had`, the same file as it is there already, holds. */
-export type NameCheck = (text: string, had?: string | null) => Promise<string | null>;
+export type NameCheck = (text: string, had?: Had) => Promise<string | null>;
 
 /** The check of what goes to `repo`; null when there is no other repo it could name. Throws for odd settings. */
 export type Apart = (repo: string) => Promise<NameCheck | null>;
@@ -65,8 +65,9 @@ export function apart(gh: Gh, repos: () => Promise<Repos>): Apart {
       return said;
     };
     return async (text, had = null) => {
+      const there = [had ?? []].flat();
       for (const { repo, named } of looks) {
-        if (named(text) && !named(had ?? "") && !(await open(repo))) return NAMED;
+        if (named(text) && !there.some(named) && !(await open(repo))) return NAMED;
       }
       return null;
     };

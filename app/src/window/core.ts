@@ -38,6 +38,7 @@ import { planPart, planUndone } from "./core-plan.ts";
 import { missCards, missOf } from "./core-planted.ts";
 import { problemsPart } from "./core-problems.ts";
 import { PSTACK_CARD, pstackAnswer, pstackCards } from "./core-pstack.ts";
+import { questionPart } from "./core-question.ts";
 import { reportPart } from "./core-report.ts";
 import { roughPart } from "./core-rough.ts";
 import { stand, waitsFor } from "./core-stand.ts";
@@ -764,6 +765,15 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     },
   });
 
+  const questions = questionPart({
+    ...{ state, changed: draw, ticket: () => selectedTicket(state) },
+    isUnread: () => Date.now() - swapped < UNREAD_MS,
+    send: (ticket, which, said) => {
+      turnedTo(idOf(ticket));
+      return write(ticket, "answer", () => bridge.answerQuestion(ticket, { ...which, ...said }));
+    },
+  });
+
   const taste = tastePart({
     ...{ state, ticket: () => selectedTicket(state) },
     ask: async (ticket, pick) => {
@@ -912,7 +922,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     },
     setLook: ({ look }) => setLook(look),
     toggle: ({ id }) => toggle(id),
-    ...{ ...names, ...leftovers, ...plan, ...taste },
+    ...{ ...names, ...leftovers, ...plan, ...questions, ...taste },
     copy: ({ attempt, choice }) => copy(attempt, choice),
     roleModel: ({ role, model }) => setRole(role, { model }),
     roleEffort: ({ role, effort }) => setRole(role, { effort }),
@@ -1001,6 +1011,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   const ONCE = [
     ...[IDS.action, IDS.noticeAction, IDS.tastePick, IDS.reportButton],
     ...[IDS.autopilotAction, IDS.autopilotOff, IDS.copyChoice, IDS.cleanLeftovers],
+    ...[IDS.questionPick, IDS.questionSend],
   ];
   /** The click before this one was on one of those. */
   let pressedOnce = false;

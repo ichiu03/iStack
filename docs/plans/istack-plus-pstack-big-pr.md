@@ -20,13 +20,13 @@ it differs. Delete this file when 10.4 ships.
 4. **Save, every 5 minutes.**
    - *Mac:* new commits go to `savedRef`. Uncommitted files stay on disk and are saved once the worker stops.
    - *Cloud:* the job's sealed file is uploaded if changed, and at each hand-in.
-5. **Scan.** The commit must be on the run's branch, after the last landed one. `checkIncoming` covers everything since, `findSecret` the words. `withoutMentions` always starts from the run's first commit, so ids hold, and saves keep the rewritten commits.
-6. **Open.** For the lowest unlanded piece only, the engine pushes `istack/42/piece/3` and opens a PR into the ticket's branch: "Part of #42".
+5. **Scan.** The commit must be on the run's branch, after the last landed one. `checkIncoming` covers everything since, `findSecret` the words. `withoutMentions` always starts from the run's first commit, so ids hold; a save keeps the agent's commits, and is brought onto what landed as the next run starts (`savedOnLanded`).
+6. **Open.** For the lowest unlanded piece only, the engine pushes `istack/42/piece/<run>-3` (a run's numbers start at 1 again) and opens a PR into the ticket's branch: "Part of #42".
 7. **Check.** After green CI, `tryReview` runs the fresh agent. Its criteria are the piece's checks plus two of the engine's: it does what its title says, and nothing that worked stops. It sees the ticket's locked criteria too.
 8. **Answer.**
    - *Yes:* if the PR is still open at that head and base, and the ticket isn't held or stopped, the engine moves the ticket's branch to exactly that commit, with a lease on the old one.
-   - *No, or red CI:* the reason goes to `news.md` in the run's read-only playbooks folder. The lead fixes on top and hands in again, with the pieces above folded in. In the cloud, the next run hears it.
-   - *No answer* (no CI run after 20 minutes, no packages, checker failed twice): the engine closes the small PR, and the rest goes into the big one.
+   - *No, or red CI:* the reason goes to `news.md` in the run's read-only playbooks folder. The lead fixes on top and hands in again, with the pieces above folded in. In the cloud, and everywhere until step 3, the next run hears it in its brief.
+   - *No answer* (no CI run after 20 minutes, or one that was cancelled or has no end after 90, checker failed twice): the engine closes the small PR, and the rest goes into the big one.
 9. **Wait.** A run that ends with pieces unanswered is `waiting`: ticket `approved`, start held, nothing running. A no, or all landed without a final hand-in, resumes the conversation. Ending with nothing pending and no PR fails as today.
 10. **Big PR.** Once `pr-title.txt` and `pr-body.md` are in and nothing is pending, the engine pushes the last stretch and opens the PR to `main`. The rest is as built.
 
@@ -65,10 +65,11 @@ Rows are written before GitHub is asked; then GitHub decides.
 |---|---|
 | Agent or engine, Mac | Clone saved, next run goes on |
 | Engine or machine, cloud | `pickUp`, newest upload |
-| Before a PR opens | Found by branch and base, open only, else opened |
+| Before a PR opens | Found by branch and base, closed ones too, so that one someone closed isn't opened again; else opened |
 | During a check | Checked again |
 | After landing | Landed if the branch contains it |
-| Someone else pushed, or closed a small PR | Ticket goes to the user |
+| Someone else pushed, or closed a small PR | Ticket goes to the user; sent on again, it goes on from its branch as GitHub has it |
+| The big PR can't be opened, twice | A failed try: the next run hears why |
 
 ## Each existing part
 | Part | Small PR | Big PR |
@@ -89,7 +90,7 @@ Rows are written before GitHub is asked; then GitHub decides.
 ## Files
 - **New:** `conductor/pieces.ts` (a `Watch`), `piece-rows.ts`, `.github/actions/send-saves/`.
 - **Conductor:** `run`, `worker`, `claude-adapter`, `isolation`, `dispatch`, `store`, `starts`, `waits`, `again`, `brief*`, `cloud-*`; `reviews` only to share its check slot.
-- **CI:** `cloud-run.yml`; `branches-ignore: ["istack/**"]` on the guard trigger, new-tests and the path-filtered workflows; `post-proof.ts` skips small PRs.
+- **CI:** `cloud-run.yml`; an `if` on each job of the guard trigger, new-tests and the path-filtered workflows, since `branches-ignore` goes by the base and would unguard any PR into such a branch; `ci/small-pr.ts` has the guard and the proof comment skip small PRs too.
 - **`risk.yaml` and the guard's list:** add `piece*.ts`.
 
 ## CI in bounds
@@ -101,7 +102,7 @@ One small PR in CI per ticket, two in all: 10 jobs. B measured 44 machine-minute
 - A save's changed `package.json` is never installed outside the sandbox.
 - A secret is never saved.
 
-**2. Small PRs after the run ends, with waiting** (Mac and cloud)
+**2. Small PRs after the run ends, with waiting** (Mac and cloud; built: "Small pull requests" in `docs/architecture.md`)
 - Three land in order, each after green CI and a yes, one with an @mention in its commit.
 - A no stops those above; no answer sends the rest on.
 - No head is shared; PRs into `build/pstack` stay guarded.

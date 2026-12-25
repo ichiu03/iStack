@@ -42,18 +42,6 @@ const PATTERNS: [string, RegExp][] = [
 ];
 
 /**
- * What looks like a secret in the PR's diff or body, as GitHub has them now, or null. Throws when gh
- * can't show them, so a PR nobody could look over never counts as clean. `gh` is bound to its repo.
- */
-export async function secretInPr(gh: Gh, pr: number): Promise<string | null> {
-  const [diff, body] = await Promise.all([
-    gh(["pr", "diff", String(pr)]),
-    gh(["pr", "view", String(pr), "--json", "body", "--jq", ".body"]),
-  ]);
-  return findSecret(`${body}\n${diff}`);
-}
-
-/**
  * What captured output can put inside a token without showing: colour codes (as they are, or
  * escaped, as JSON and source write them), NUL bytes (text in UTF-16) and characters of no width.
  * Those are here twice: as text, and as their UTF-8 bytes, since a blob is read a byte a character.
@@ -89,11 +77,51 @@ const EVERY = PATTERNS.map(([what, { source, flags }]) => [what, source, `${flag
 const MOST_COMPARED = 1000;
 const KEY_BYTES = 16_384;
 
-/** What follows a match and is part of it: patterns see only enough of a token to know it. */
-function restOf(what: string, text: string, from: number): string {
-  const rest = text.slice(from, from + KEY_BYTES);
-  const end = what === "a private key" ? /^[\s\S]*?-----END/ : /^[^\s"'`]*/;
-  return end.exec(rest)?.[0] ?? rest;
+/** A line without the comment at its end, by how most languages begin one. */
+const code = (line: string) => line.replace(/(?:\/\/|\/\*|#).*$/, "").trimEnd();
+/** Whether a line goes on in the next: it is a comment or ends with an operator, or the next begins with one. */
+const goesOn = (line: string, next: string) =>
+  [line, code(line) || "+"].some((one) => /[+(\\|&?]/.test(one.slice(-1))) ||
+  /^(?:[+?:]|\|\||&&)/.test(next);
+const holdsValue = (line: string) => /[a-z0-9]/i.test(code(line));
+/** What is left of a line of Markdown that only names the setting, in backticks, and a next line that may have its value. */
+const [ONLY_NAMED, QUOTED] = [/^`[.,;:)]{0,3}$/, /^`|"|(?<![a-z0-9])'/i];
+
+/**
+ * An npm auth token's value, from its first character. That may be a quote or a backslash before the token, and
+ * the token may be on a line after it, so it is all up to the end of the first line that has a letter or a digit
+ * outside a comment, and of those the code goes on in. Blank lines don't count.
+ */
+function authValue(rest: string): string {
+  const [first = "", ...more] = rest.split(/[\r\n]+/).flatMap((line) => line.trim() || []);
+  const value = [first];
+  let holds = holdsValue(first);
+  for (const next of more) {
+    const other = holds || (ONLY_NAMED.test(first) && !QUOTED.test(next));
+    if (other && !goesOn(value.at(-1) ?? "", next)) break;
+    value.push(next);
+    holds ||= holdsValue(next);
+  }
+  return value.join("\n");
+}
+
+/**
+ * How each goes on from the last character that its pattern saw, for those that may hold a space or a quote: a
+ * key to its end, and a password to the last `@` of its address.
+ */
+const WHOLE: Record<string, (rest: string) => string | undefined> = {
+  "a private key": (rest) => /^[\s\S]*?-----END/.exec(rest)?.[0],
+  "a password in a URL": (rest) => /^(?:[^\s/]*@)?[^\s"'`]*/.exec(rest)?.[0],
+  "an npm auth token": authValue,
+};
+/** How any other does: a token has neither in it. */
+const token = (rest: string) => /^[^\s"'`]*/.exec(rest)?.[0];
+
+/** The whole of what a pattern found in `text`, which it sees only enough of to know it. */
+function wholeOf(what: string, text: string, { 0: found, index }: RegExpExecArray): string {
+  const last = index + found.length - 1;
+  const rest = text.slice(last, last + KEY_BYTES);
+  return found.slice(0, -1) + ((WHOLE[what] ?? token)(rest) ?? rest);
 }
 
 /** All secret-shaped things in `text`, each whole, with what doesn't show (UNSEEN) and without it. */
@@ -102,30 +130,132 @@ function* wholes(text: string): Generator<{ what: string; whole: string }> {
   const forms = shown.length < text.length ? [text, shown] : [text];
   const looks = forms.flatMap((form) => EVERY.map((pattern) => [form, ...pattern] as const));
   for (const [form, what, source, flags] of looks) {
-    for (const { 0: found, index } of form.matchAll(new RegExp(source, flags))) {
-      yield { what, whole: found + restOf(what, form, index + found.length) };
+    for (const found of form.matchAll(new RegExp(source, flags))) {
+      yield { what, whole: wholeOf(what, form, found) };
     }
   }
 }
+
+/** Those of a file that a newer version of it may hold too. */
+function toCompare(text: string): string[] {
+  const all = new Set<string>();
+  for (const { whole } of wholes(text)) {
+    if (all.size >= MOST_COMPARED) break;
+    all.add(whole);
+  }
+  return [...all];
+}
+
+/** A file as it is on GitHub already, in one commit or in more; null for a text that is in none. */
+export type Had = string | readonly string[] | null;
 
 /**
  * The first secret-shaped thing in a file's `text` that `had`, the same file as it is on GitHub already,
  * doesn't hold word for word; null for none. With no `had`, any one counts.
  */
-export function findNewSecret(text: string, had: string | null): string | null {
+export function findNewSecret(text: string, had: Had): string | null {
   const first = findSecret(text);
   if (first === null || had === null) return first;
-  const old = new Set<string>();
-  for (const { whole } of wholes(had)) {
-    if (old.size >= MOST_COMPARED) break;
-    old.add(whole);
-  }
+  const old = new Set([had].flat().flatMap(toCompare));
   let compared = 0;
   for (const { what, whole } of wholes(text)) {
     compared += 1;
     if (compared > MOST_COMPARED || !old.has(whole)) return what;
   }
   return null;
+}
+
+/** A file of a diff, as far as that shows it: its lines before the change and after it. */
+interface Shown {
+  was: string[];
+  now: string[];
+  /** Git says it is a copy, so what it held before is another file's. */
+  copied: boolean;
+}
+
+/** A hunk's header: how many lines there were and are, 1 when it doesn't say, and the old line git names it by. */
+const HUNK = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@([\s\S]*)$/;
+const NO_NEWLINE = "\\ No newline at end of file";
+/** How many lines, of the old file and of the new, one with this mark is. */
+const MARKS: Record<string, readonly [number, number]> = { " ": [1, 1], "-": [1, 0], "+": [0, 1] };
+
+/** Where the hunk ends whose first line is `at`: by its counts, so no text of a file is taken for a header. */
+function hunkEnd(lines: string[], at: number, was: number, now: number): number {
+  let [end, old, next] = [at, was, now];
+  for (; old > 0 || next > 0; end += 1) {
+    if (lines[end] === NO_NEWLINE) continue;
+    const mark = MARKS[lines[end]?.[0] ?? ""];
+    if (!mark) throw new Error("a hunk is cut off");
+    old -= mark[0];
+    next -= mark[1];
+  }
+  if (old < 0 || next < 0) throw new Error("a hunk isn't as long as it says");
+  return end;
+}
+
+/** Notes a line that is in no hunk: a file's header, or what git says of one it shows no lines of. */
+function readHeader(files: Shown[], line: string): void {
+  const file = files.at(-1);
+  if (line.startsWith("diff --git ")) files.push({ was: [], now: [], copied: false });
+  else if (file?.now.length && line !== NO_NEWLINE) throw new Error("a file without its header");
+  else if (file && line.startsWith("copy from ")) file.copied = true;
+}
+
+/** A diff's files, and the text that is in none of their hunks. Throws when any of it isn't as git writes one. */
+function readDiff(diff: string): { files: Shown[]; rest: string[] } {
+  const lines = diff.split("\n");
+  if (lines.pop() !== "") throw new Error("a line is cut off");
+  const [files, rest]: [Shown[], string[]] = [[], []];
+  for (let at = 0; at < lines.length; ) {
+    const line = lines[at] ?? "";
+    const hunk = HUNK.exec(line);
+    at += 1;
+    if (!hunk) {
+      rest.push(line);
+      readHeader(files, line);
+      continue;
+    }
+    const file = files.at(-1);
+    if (!file) throw new Error("a hunk of no file");
+    const [, was = "1", now = "1", near = ""] = hunk;
+    const end = hunkEnd(lines, at, Number(was), Number(now));
+    const shown = lines.slice(at, end).filter((one) => one !== NO_NEWLINE);
+    const without = (mark: string) =>
+      shown.filter((one) => one[0] !== mark).map((one) => one.slice(1));
+    file.was.push(near, ...without("+"));
+    file.now.push(near, ...without("-"));
+    at = end;
+  }
+  return { files, rest };
+}
+
+/** The first secret in a diff that its files, as they were, don't show too. */
+function secretInDiff(diff: string): string | null {
+  let read: ReturnType<typeof readDiff>;
+  try {
+    read = readDiff(diff);
+  } catch {
+    return findSecret(diff);
+  }
+  const { files, rest } = read;
+  const found = files.map(({ was, now, copied }) =>
+    findNewSecret(now.join("\n"), copied ? null : was.join("\n")),
+  );
+  return findSecret(rest.join("\n")) ?? found.find((one) => one !== null) ?? null;
+}
+
+/**
+ * What looks like a secret in the PR's diff or body, as GitHub has them now, or null. Throws when gh
+ * can't show them, so a PR nobody could look over never counts as clean. `gh` is bound to its repo. What
+ * a file's lines before the change show is on GitHub already, so the same after it isn't the PR's
+ * (findNewSecret). The body, the files' names and a diff that can't be read as one are compared with nothing.
+ */
+export async function secretInPr(gh: Gh, pr: number): Promise<string | null> {
+  const [diff, body] = await Promise.all([
+    gh(["pr", "diff", String(pr)]),
+    gh(["pr", "view", String(pr), "--json", "body", "--jq", ".body"]),
+  ]);
+  return findSecret(body) ?? secretInDiff(diff);
 }
 
 /**

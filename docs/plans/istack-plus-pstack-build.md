@@ -438,7 +438,7 @@ change 4.2; those stay as built until their replacement is in.
 - Proof: a test for each refusal, and one real trivial merge.
 - Risk: high, it merges without you. Waits for: 8.1, 10.12. Reviewer: yes. Lock: yes.
 
-**10.6 A product question comes to you**
+**10.6 A product question comes to you** (in, #189)
 - Passes when: (a) a real product question pauses only that piece, and Alfred asks you; (b) your answer reaches the running work; (c) on autopilot it works as built (5.5).
 - Proof: a test with a pretend worker that asks one while two other pieces go on.
 - Risk: medium. Waits for: 10.4. Reviewer: yes. Lock: likely.
@@ -853,3 +853,37 @@ change 4.2; those stay as built until their replacement is in.
   tests pass here; it opens once #187 is in and it has joined that and #188.
 - 2026-12-25, 07:21: 10.4 step 5 (a part that adds a package is checked with its packages, inside the sandbox) has begun, before step 3: that one changes the run loop
   that #185 and 10.6 are changing now, and 10.13 needs step 5 first.
+- 2026-12-25, 07:36: 10.4 step 2 (#187) failed one job on GitHub: a test in `pstack-newest` that makes about 100 git calls ran past Vitest's 5 seconds. It does
+  less now and names its own limit, as other tests that run real git do (79a46ddf). Several more come to 4.5 s or more there; one that goes over is mended the same way.
+- 2026-12-25, 07:36: 10.2's fixes (331e9567) read: right. The window that once didn't close wasn't found again in 74 closes; the engine no longer waits for ever for
+  a request without an answer, and a slow close says what it waits for. 10.2 and 10.6 each join #187's branch now, before it is merged.
+- 2026-12-25, 07:36: the secret scan's fix (1a048f93, #186) read and tried with 16 made-up npm tokens: 15 are refused, 13 of them passed before. One that begins with
+  `${` was never seen by the pattern, and stays so.
+- 2026-12-25, 07:40: #186 (the secret scan's false alarm) is in (e511fd90), so work on `docs/architecture.md` goes through again. Joined into #187 (5d538fb8), whose
+  second look before a push still compared with nothing: a part that changed a file naming another repo on GitHub already was refused. Mended, with a test seen to fail first.
+- 2026-12-25, 08:09: #187's next run (5d538fb8) failed one window test, by a real fault from #188: in the settings, a part that loaded a moment late took another part's place on
+  the page, so what was typed in the outside reviewer's field was lost. Each part has a key now (57e1925b), shown on the window's own drawing code in all three looks.
+- 2026-12-25, 08:09: #185's run (331e9567) was cut off at 15 minutes in `units (1)` with nothing failed. Three machines for the unit tests came to 11 to 13 minutes each
+  before it; there are five now (a1df8ff0, on #187's branch). `clash.test.ts` alone takes 6 to 8 minutes there: worth splitting if it grows.
+- 2026-12-25, 08:10: 10.4 step 5 (a part's new packages, installed only inside the sandbox) is built in its session, on top of #187; not pushed or checked by a fresh agent yet,
+  and not tried on a Mac. The benchmark's registry lock is shared for it, since "Try it" leaves the network open. The big pull request gets the same: one that changed packages
+  always waited for the user before. Known: a hostile package can use 10 minutes and 12 GB, send the code to the registry's host, and lie to a small part's tests.
+- 2026-12-25, 08:14: 10.6 (product questions) is joined with #187 (7e68a21b) and open as the draft #189. Added in the join: a whole handed in while its question is still open is checked
+  but doesn't merge by itself; the user merges it to keep the agent's answer, or picks another ("Let it decide" and autopilot hold nothing). That is decided in `taste.ts` and
+  `question-rows.ts`, which aren't in the guard's list or `risk.yaml`: the user's call. #185 joins it next, as it is ready second.
+- 2026-12-25, 08:21: #187's run at a1df8ff0 passed all five unit parts (none cut off) and four of five window parts. The fifth: `alfred-flow.spec.ts` measured the bar once right after a
+  click, though it grows a moment later on purpose (nothing may move under a held press). The two checks that did so wait for it now; the window is unchanged.
+- 2026-12-25, 08:23: #185's join of #187 (437ae1cc, pushed as 3462a20e) read: a small pull request's check has no budget of its own, counts as it goes, waits for room, and is redone after a
+  stop at the limit with no try used; two days in a row make it the user's; what passed lands at the limit too; a paused run's parts go on, and its pause is no round. #189 joins next.
+- 2026-12-25, 08:29: the bar's test race is confirmed on a real window in the cloud: with the page's timers 300 ms late the old test fails as on GitHub in all three looks, the new one passes,
+  and it still fails when the bar never grows. Found with it: a late release of one press can end the next one while it is held, and the bar moves under it; being fixed on its own.
+- 2026-12-25, 09:06: 10.6 (product questions) is in with #189 (2b6419cd): 69 of 75. It was built on #187, so 10.4's second step (small pull requests) went in with it, and #187 is closed; 10.4
+  stays open, with steps 3, 4 and 5 to come. #187's own last run had failed on time limits alone: three tests and a hook that run a real engine and real git went over Vitest's own 5 and 10 seconds, though
+  the same code passed in #189's run. #190 gives the unit tests one limit of 30 seconds, and brings #187's last test fix and the held press that a late release ended. #189's "New tests" was red for one
+  file it couldn't judge (`ci/test/small-pr.test.ts`), and its Mac job never got a machine. #185's join of product questions (55c3c4f4) is read, with nothing to redo: a pause keeps open questions, an
+  answer starts nothing over the limit, and the two waits are told apart. Step 5 (new packages in a part) may push now.
+- 2026-12-25, 09:26: #190 (the unit tests' time limit, the held press) is in (b57a7a87); its "New tests" was red for one test that pins what didn't change. 10.4's step 5, new packages in a part, is up as
+  the draft #191: what an agent's part brings is installed behind a lock that reaches only the package registry, and only `node_modules` folders come out. Read by me, and its lock tests pass on this Mac
+  behind the real lock, a hard link to a file outside included. Three of its tests failed on a Mac for the test's own sake (there every install has a lock, so none could say it ran outside one) and
+  tell by another mark now. The lock's files are protected and high risk now too. One fresh check of it runs. #185 (10.2) holds all of this but #191, has its text, and waits for GitHub; whichever of
+  the two is second joins the other, as a check's budget, which #191 measures an install by, is gone in #185.
