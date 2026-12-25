@@ -837,3 +837,6 @@ change 4.2; those stay as built until their replacement is in.
   that in its join, with tests that look while a part waits.
 - 2026-12-25, 06:11: #186 (the secret scan's false alarm, before a push and on the pull request) and #187 (10.4's second step, small pull requests) are open as drafts. All
   ten findings on #187 are fixed and read, with the clean-up joined; its session looks at that join once more. A fresh agent tries to get a made-up secret past #186.
+- 2026-12-25, 06:25: the fresh check of 10.6 found that an agent's question could hide the user's answer from the checkers with an HTML comment, or put another answer
+  under it. The same trick hides the whole ticket from the checker of a small pull request (#187); its own check had missed that. Both get one helper for it. Eight
+  more points on 10.6 are with its session: a run could end with nothing done by asking, a late answer counted as heard, and a double click could answer twice.
