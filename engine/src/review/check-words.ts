@@ -1,9 +1,10 @@
 // What the fresh agent is told (fresh-agent.ts), a step at a time. The steps are pstack's: its shipping
 // playbook's verifier (one per pull request, who didn't write it, runs parent against head and answers
 // PASS, PASS+NOTES or FAIL) and `principle-prove-it-works` (vendor/pstack/, MIT, Lauren Tan).
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { PROVING_SKILL } from "../work-skills.ts";
+import { opensApp } from "../conductor/prove-tool.ts";
+import { provingSkill } from "../work-skills.ts";
 import type { CheckPlan } from "./check-answer.ts";
 import { commandOf } from "./check-proof.ts";
 import { clashNote } from "./claude.ts";
@@ -53,6 +54,7 @@ export const planSystem = (input: ReviewInput) =>
     "version's own node_modules. If the repo has a skill for running its app, use its scripts. A",
     "check may read another of `files`.",
     "",
+    ...webWords([input.pr.before], "Its guide is web-app.md, in your folder."),
     "Nothing carries over from one run to the next: each finds the folders for a program's data,",
     "settings, state, cache and temporary files (`XDG_DATA_HOME` and the like, `TMPDIR`) and the folder it",
     "runs in empty, and they are gone when it ends. A version's own folder isn't: it keeps what earlier",
@@ -100,8 +102,8 @@ const HUNT = [
 ];
 
 /** For a repo with that skill: a change that breaks a step of it hands in its edit (skill-edit.ts). */
-const SKILL = [
-  `This repo's \`${PROVING_SKILL}\` proves a change by using the app, and its pages say, step by step,`,
+const skillWords = (skill: string) => [
+  `This repo's \`${skill}\` proves a change by using the app, and its pages say, step by step,`,
   "what to click, type and see. They are part of what you check. If the change renames, moves or",
   "removes anything a step names, that step must be edited in this change too: follow each step it",
   "touches on `after`, as `after` words it. A step that no longer works there, edited or left as it",
@@ -112,11 +114,35 @@ const SKILL = [
 ];
 
 /** Whether either version has it, so a change that takes the skill away is seen too. */
-const hasSkill = ({ pr: { before, clone } }: ReviewInput) =>
-  [before, clone].some((dir) => dir && existsSync(join(dir, PROVING_SKILL, "SKILL.md")));
+function skillIn({ pr: { before, clone } }: ReviewInput): string | undefined {
+  const skills = ".claude/skills";
+  const found = [before, clone].flatMap((dir) => {
+    // The change may have put a file there, or a link that leads nowhere.
+    if (!dir || !statSync(join(dir, skills), { throwIfNoEntry: false })?.isDirectory()) return [];
+    const pages = readdirSync(join(dir, skills)).map((name) => `${skills}/${name}/SKILL.md`);
+    return provingSkill(pages.filter((page) => existsSync(join(dir, page)))) ?? [];
+  });
+  return found[0];
+}
 
-export const checkSystem = (input: ReviewInput) =>
-  [
+/** How a web app is opened, when one of `versions` has one iStack's own tool opens (engine/src/prove). */
+const webWords = (versions: (string | null | undefined)[], guide: string) =>
+  !versions.some((dir) => dir && opensApp(dir))
+    ? []
+    : [
+        "A web app's pages are used through iStack's own tool, never a browser of yours, which can't start here:",
+        '`node "$PROVE_TOOL" --dir "<the version\'s folder>" <name> "<steps file>"`. It starts that version\'s app,',
+        "does the steps, short lines or a Playwright script, in a real browser, and closes it. It exits 0 when all",
+        "held, 1 when one didn't, 125 when the app never came up, and 126 when it couldn't show it either way,",
+        "which is no fault of the change's: a check that uses it ends with that same exit code. An app that comes up on",
+        "neither version is no fault of the change's either. Give a command that uses it a timeout of 10 minutes. Pictures are in `$EVIDENCE/<name>/`: copy the one",
+        `that shows the line to \`PICTURES\`. ${guide}`,
+        "",
+      ];
+
+export function checkSystem(input: ReviewInput): string {
+  const skill = skillIn(input);
+  return [
     "You are iStack's fresh agent: you didn't write this change, and you are the last check before",
     "it merges. Run it, the version before and the version after, the way a user would. Never judge",
     "it by reading alone, by what its author says, or by CI, which passed before you were asked.",
@@ -138,7 +164,11 @@ export const checkSystem = (input: ReviewInput) =>
     "the change could break elsewhere, too. For each thing you find, ask whether it was so before.",
     ...HUNT,
     "",
-    ...(hasSkill(input) ? SKILL : []),
+    ...webWords(
+      [input.pr.before, input.pr.clone],
+      "Its guide is `prove/README.md`, in the folder with ticket.md.",
+    ),
+    ...(skill ? skillWords(skill) : []),
     "Answer PASS (all of it holds), PASS+NOTES (it holds, and there are small things to say) or FAIL.",
     "One proven problem is enough to FAIL. Answer for every criterion: met, unmet or unproven. A line",
     "you leave out, or whose check only a package that isn't installed here made fail, is unproven,",
@@ -166,6 +196,7 @@ export const checkSystem = (input: ReviewInput) =>
     "",
     ...rules(input),
   ].join("\n");
+}
 
 const wantedProof = [
   "ticket.md says what proof the user wants to see. Say in `proof` whether pr.md hands in that kind, by",

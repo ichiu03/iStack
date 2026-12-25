@@ -2,9 +2,9 @@
 // steps clicks it: for the tests of a skill's edit (engine/src/conductor/skill-edit.ts).
 import { chmod, mkdir, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { PROVING_SKILL } from "../engine/src/work-skills.ts";
 import { commitFiles, gitIn } from "./run-clone.ts";
 
+const PROVING_SKILL = ".claude/skills/verify-istack";
 export const SKILL_PAGE = `${PROVING_SKILL}/features/tea.md`;
 /** The step that names the button. */
 export const TEA = '# Tea\n\n- `click "Make tea"`, then `see cup`: there is tea.\n';

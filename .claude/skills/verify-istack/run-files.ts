@@ -1,10 +1,10 @@
 // What every script here shares: where a practice run keeps its things, and the checks that keep all
 // of them away from the user's own iStack (~/.istack, and the engine on its usual port).
-import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { DEFAULT_PORT } from "../../../engine/src/api.ts";
+import { commandsIn, said, stop } from "../../../engine/src/prove/proof.ts";
 
 /** The checkout this skill is in: the one whose app is launched. */
 export const ROOT = resolve(import.meta.dirname, "../../..");
@@ -25,10 +25,7 @@ export interface Run {
   host: number;
 }
 
-export function stop(why: string): never {
-  console.error(why);
-  process.exit(1);
-}
+export { commandsIn, said, stop };
 
 const within = (path: string, folder: string) => path === folder || path.startsWith(folder + sep);
 const real = (path: string): string =>
@@ -68,24 +65,6 @@ export function isBuilt(): boolean {
   const built = join(ROOT, "dist");
   const sources = ["engine/src", "app/src"].map((folder) => newest(join(ROOT, folder)));
   return existsSync(built) && newest(built) >= Math.max(...sources);
-}
-
-/** The commands in a text, one a line: "quotes" keep words together, # starts a note. */
-export const commandsIn = (text: string): string[][] =>
-  text
-    .split("\n")
-    .filter((line) => line.trim() && !line.trim().startsWith("#"))
-    .map((line) =>
-      [...line.matchAll(/"([^"]*)"|(\S+)/g)].map(([, quoted, bare]) => quoted ?? bare ?? ""),
-    );
-
-/** What a command prints, or "" when it fails, as lsof and ps do when they find nothing. */
-export function said(command: string, ...args: string[]): string {
-  try {
-    return execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-  } catch {
-    return "";
-  }
 }
 
 /** The pid listening on a port, when it has the run's own store open; else null. */
