@@ -1,19 +1,140 @@
 {
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
-  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+  "vcs": {
+    "enabled": true,
+    "clientKind": "git",
+    "useIgnoreFile": true
+  },
   "files": {
     "includes": ["engine/**", "app/**", "ci/**", "e2e/**", "test-support/**", "*.json", "*.ts"]
   },
-  "formatter": { "indentStyle": "space", "lineWidth": 100 },
+  "formatter": {
+    "indentStyle": "space",
+    "lineWidth": 100
+  },
   "linter": {
     "rules": {
       "preset": "recommended",
       "complexity": {
         "noExcessiveCognitiveComplexity": {
           "level": "error",
-          "options": { "maxAllowedComplexity": 10 }
+          "options": {
+            "maxAllowedComplexity": 10
+          }
         }
       }
     }
-  }
+  },
+  "overrides": [
+    {
+      "includes": ["engine/src/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**", "!node:*", "!node:*/**", "!./**", "!../**"],
+                    "message": "The engine runs on Node's own modules alone: the packaged app holds no others. Use a node: one."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["engine/src/prove/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**",
+                      "!node:*",
+                      "!node:*/**",
+                      "!./**",
+                      "!../api.ts",
+                      "!@playwright/test"
+                    ],
+                    "message": "This folder is copied whole into a run, where nothing outside it is. Move what it needs in here."
+                  },
+                  {
+                    "group": ["../api.ts", "@playwright/test"],
+                    "importNamePattern": "[A-Z][A-Za-z0-9]*[a-z][A-Za-z0-9]*",
+                    "invertImportNamePattern": true,
+                    "message": "This folder is copied whole into a run, where this file isn't. Take only types from it, with `import type`."
+                  }
+                ]
+              }
+            },
+            "useImportType": "error"
+          }
+        }
+      }
+    },
+    {
+      "includes": ["app/src/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**/engine/**", "!**/engine/src/api.ts"],
+                    "message": "The app takes only engine/src/api.ts from the engine. Ask the engine for the rest over HTTP (app/src/engine-client.ts)."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": [
+        "app/src/window/**",
+        "app/src/looks/**",
+        "app/src/renderer.ts",
+        "app/src/which.ts"
+      ],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**/engine/**", "!**/engine/src/api.ts"],
+                    "message": "The app takes only engine/src/api.ts from the engine. Ask the engine for the rest over HTTP (app/src/engine-client.ts)."
+                  },
+                  {
+                    "group": ["**/engine/src/api.ts"],
+                    "importNamePattern": "[A-Z][A-Za-z0-9]*[a-z][A-Za-z0-9]*",
+                    "invertImportNamePattern": true,
+                    "message": "The window has no Node, and api.ts needs it to load. Take only types from it, with `import type`; let the engine send the rest."
+                  },
+                  {
+                    "group": ["**", "!./**", "!../**"],
+                    "message": "The window has no Node and no packages. Ask the main process through window.istack (app/src/bridge.ts)."
+                  }
+                ]
+              }
+            },
+            "useImportType": "error"
+          }
+        }
+      }
+    }
+  ]
 }
