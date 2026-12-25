@@ -101,6 +101,11 @@ export interface LockPlaces {
   mark?: string;
   /** It reaches only this Mac's own ports: not the network, nor what looks up addresses there. */
   local?: boolean;
+  /**
+   * Of this Mac's own ports it reaches and opens only this one, so no other program's server, such as
+   * another run's app: `local`, and less.
+   */
+  only?: number;
 }
 
 /**
@@ -145,13 +150,25 @@ const LOCAL_ONLY = [
   '(deny network-outbound (remote ip "*:*"))',
   '(allow network-outbound (remote ip "localhost:*"))',
 ];
+/**
+ * The same for one port, on every address of this Mac's, with the sockets in its own folders. The port is in the
+ * denial: one allowed after a denial of all, as above, stays shut for about one port in six
+ * (lock-port.test.ts).
+ */
+const onlyPort = (port: number, own: string[]) => [
+  '(deny mach-lookup (global-name "com.apple.dnssd.service"))',
+  `(deny network-outbound (require-not (remote ip "localhost:${port}")))`,
+  `(allow network-outbound ${under(own)})`,
+  `(deny network-bind (require-not (local ip "localhost:${port}")))`,
+  `(allow network-bind ${under(own)})`,
+];
 
 /**
  * The sandbox-exec profile; later rules win over earlier ones. The one socket allowed outside its own
  * folders is how a Mac looks up addresses, and `local` shuts it: a name can carry data out.
  */
 export function lockProfile(places: LockPlaces): string {
-  const { env, own, read = [], fixed = [], mark, local } = places;
+  const { env, own, read = [], fixed = [], mark, local, only } = places;
   const port = enginePort(env);
   const kept = [...SHARED, ...homes(env), ...engineFiles(env)];
   const readable = [...programs(places), ...read];
@@ -169,7 +186,7 @@ export function lockProfile(places: LockPlaces): string {
     mark ? `(allow file-write-data (literal ${quote(real(mark))}))` : "",
     "(deny network-outbound (remote unix-socket))",
     `(allow network-outbound ${local ? "" : `${LOOKUP} `}${under(own)})`,
-    ...(local ? LOCAL_ONLY : []),
+    ...(only ? onlyPort(only, own) : local ? LOCAL_ONLY : []),
     // Any address: this Mac answers to more than "localhost", as ::ffff:127.0.0.1.
     port > 0 ? `(deny network-outbound (remote ip "*:${port}"))` : "",
     port > 0 ? `(deny network-bind (local ip "*:${port}"))` : "",

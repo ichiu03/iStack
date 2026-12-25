@@ -736,3 +736,9 @@ change 4.2; those stay as built until their replacement is in.
   until 2099, which the new rule takes for a wrong clock. 8.1 starts in the session of #149: the rule is mostly there, so it proves it end to
   end and builds only what is missing. The browser (#167) passed its fresh check: no way to a login or a faked proof. Three small things are
   left there, one of them a message that depended on which of two programs was faster.
+- 2026-12-24: Playwright for every worker is in (10.8, #167): 59 of 75. "Try it" for web apps follows as its second pull request. The one test
+  that failed on macOS 26 was a race in the tool. GitHub had no free Mac for the last run, so the start-up code ran on this Mac instead,
+  old against new, 24 tries each where something is left running: the old one gave the short message 13 times, the new one never. The rest of the web tests ran on both Macs before
+  that fix. 8.1 is up as #168 with one fresh checker on it. Most of the rule was there; it closes two gaps: with two risk labels the first
+  counted, and a skipped `check` job counted as passed. To decide with 10.4: a button for the one yes a high-risk ticket needs, as
+  today that yes is merging it on GitHub.

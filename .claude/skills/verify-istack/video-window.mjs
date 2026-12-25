@@ -7,5 +7,5 @@ if (process.platform === "darwin") app.setActivationPolicy("accessory");
 app.whenReady().then(() => {
   const webPreferences = { backgroundThrottling: false };
   const hidden = new BrowserWindow({ show: false, webPreferences });
-  return hidden.loadFile(join(import.meta.dirname, "video-page.html"));
+  return hidden.loadFile(join(import.meta.dirname, "../../../engine/src/prove/video-page.html"));
 });
