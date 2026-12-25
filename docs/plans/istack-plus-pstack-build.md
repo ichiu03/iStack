@@ -829,3 +829,9 @@ change 4.2; those stay as built until their replacement is in.
   request and no lost work of the user's, but four things to fix first: a closed big pull request taken for a run's own, which drops its saved work; the limit of
   ten runs per yes missed when the big one can't be opened; a finished cloud run lost when the branch moved during a restart; and a test that can't pass on a Mac.
   All ten of its points are with its session, which also joins the clean-up.
+- 2026-12-25, 05:33: the fresh check of 10.2 (#185) found the pause itself sound: an engine killed at five moments of it lost no work and used no try. To fix first: a
+  price list or settings file that can't be read left runs going with no limit at all, paused work didn't go before work that never began, the ticket said nothing
+  was lost when a file had been left out of the save, and one new test couldn't fail. All twelve points are with its session, with the join of #164 and #182.
+- 2026-12-25, 05:45: 10.6 (product questions) is on `claude/jolly-edison-0h39mm` and its fresh check runs. Its session found that the clean-up (#164) would delete
+  small pull requests' work that hasn't landed yet, once both are in: `inMirror` in `traces.ts` takes `refs/istack/pieces/` for leftovers. 10.4's second step fixes
+  that in its join, with tests that look while a part waits.
