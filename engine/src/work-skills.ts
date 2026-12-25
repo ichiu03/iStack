@@ -3,7 +3,7 @@
 // pays for these words. The worker has pstack whole as well (conductor/playbooks.ts).
 //
 // Credits, all MIT (the licence is at the end of this file):
-// - Lauren Tan's pstack: `principle-prove-it-works`, `interrogate` and `blast-radius`
+// - Lauren Tan's pstack: `principle-prove-it-works`, `interrogate`, `blast-radius` and `correct`
 //   https://github.com/cursor/plugins/tree/main/harness/pstack/claude-code/skills
 // - Matt Pocock's skills: `pr`, `diagnosing-bugs` and `code-review`
 //   https://github.com/mattpocock/skills/tree/main/skills/engineering
@@ -23,6 +23,19 @@ export function provingSkill(paths: string[]): string | null {
 }
 
 /**
+ * What can keep a mistake from being made again, the strongest first, as pstack's `correct` has it: the code
+ * itself is what the next agent goes by, and nothing fails when it skips a line of advice.
+ */
+const STOPS = [
+  "code that leaves no way to make it",
+  "types that refuse it",
+  "a lint rule or a hook whose message names the fix",
+  "a test",
+];
+/** The same as one line, for whoever has to pick. */
+export const STOPS_IN_ORDER = STOPS.map((one, i) => `${i + 1}. ${one}`).join("; ");
+
+/**
  * The worker's rules, in its brief: the user's own, what wins over pstack here (it is copied word for
  * word: playbooks.ts), and the PR body.
  */
@@ -35,6 +48,9 @@ The ticket and \`AGENTS.md\` win where they differ.
 - Delete what the change replaces.
 - When it touches data, running it twice does no harm.
 - Test what a user would notice, not how the code is built.
+- What must stay true belongs in the code, not in words. Keep the next agent from breaking it by the first of these
+  that works: ${STOPS_IN_ORDER}. A comment or a document is only for what takes judgement. One that
+  reaches past this ticket, such as a lint rule for the whole repo, goes in the list of other problems.
 - If a choice can be undone, make it and write down why in the PR.
 
 **Prove it works.** Check the real thing directly: run the feature, read the actual value, inspect the

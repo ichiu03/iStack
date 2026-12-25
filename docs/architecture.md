@@ -3074,6 +3074,9 @@ A mistake the user corrects is kept, and the second of its kind is offered as a 
   the most of one ticket and of one answer). Its draft is the engine's own, made anew from the list, never his text; what the user takes
   out of the list is dropped, and with an empty list the request ends. Cancel leaves them waiting: unasked,
   iStack offers only rows it hasn't offered before (`offered`), once there are ten of those.
+- What the check is to be has an order, the strongest first (`STOPS`, `work-skills.ts`): code that leaves no way to
+  make the mistake, types, a lint rule or a hook, a test. Its pull request says why each before the one it took can't
+  work, and shows the real mistake refused. The same order is in every worker's brief, for what must stay true.
 - A second of its kind has one ticket, for its check, which also adds those of the two rows that wait, with
   its own number as their check, and puts that in the row that is logged. Either ticket waits for every open
   one of both kinds, so one at a time writes at the end of the file. One closed without merging puts the

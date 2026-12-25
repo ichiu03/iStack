@@ -136,6 +136,16 @@ describe("a check's ticket that he changes", () => {
     return filed({ mistakes: [said(null, "Second.", 1)] });
   };
 
+  it("asks for the strongest thing that stops the mistake, and to see the mistake refused", async () => {
+    const { drafts: made } = await offered();
+    const [first, second] = made[0]?.done.map(({ text, check }) => `${text} ${check}`) ?? [];
+    expect(first).toMatch(
+      /first of these that works: 1\. code .*2\. types .*3\. a lint .*4\. a test/,
+    );
+    expect(first).toContain("for each before it, why that can't work");
+    expect(second).toContain("the compiler, lint or a test refuses that");
+  });
+
   it("has its row and the log's criteria back, and is said to hold no more than it does", async () => {
     await offered();
     const now = await says(lint(), true);
