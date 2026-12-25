@@ -2,7 +2,7 @@
 // presses Stop, the agent ends or changes its copy, or the daily limit is reached, while a git or gh call is under way.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { KEY } from "../../test-support/cant-do-world.ts";
 import {
   become,
@@ -20,7 +20,10 @@ import { closeWorlds, OWN, type PieceWorld } from "../../test-support/piece-worl
 import type { Attempt } from "../src/api.ts";
 import { dayStart } from "../src/conductor/day-spend.ts";
 
-afterEach(closeWorlds);
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await closeWorlds();
+});
 const LONG = { timeout: 60_000 };
 /** The run's commits on their way into the quarantine, for a part or for a save. */
 const FETCH = "saving-7-1 .* fetch ";
@@ -105,17 +108,23 @@ it("a check that fits in no day gives the user no ticket whose run works still",
   w.read((store) => store.limitReview({ ...KEY, head }, day(1), day(2)));
   // The run is paused for the limit too, but only once its work is saved.
   const { held, letGo } = holdGit(w, FETCH);
+  let isStopped = false;
+  const said = vi.spyOn(console, "error");
   w.reviewer.review = async ({ signal }) => {
     others(w, 200);
     await new Promise((done) => signal.addEventListener("abort", done, { once: true }));
+    isStopped = true;
     throw new Error("stopped");
   };
   w.github.ci("Part 1", "green");
   await w.look();
   await held();
-  expect([w.state(), w.pieces()]).toEqual(["running", ["1 open"]]);
+  await expect.poll(() => [isStopped, w.pieces()], wait).toEqual([true, ["1 open"]]);
+  expect(w.state()).toBe("running");
   letGo();
   await w.engine.runner.idle();
   expect(w.attempts()).toMatchObject([{ outcome: "paused" }]);
   expect(w.subjects(OWN)).toEqual([]);
+  // The state's own rules would refuse it too, and the step would end in an error.
+  expect(said.mock.calls.flat().join("\n")).not.toContain("can't move");
 });
