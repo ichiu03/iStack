@@ -17,6 +17,8 @@ export interface TryOptions {
   env: NodeJS.ProcessEnv;
   /** What is run with `--pr <n> --head <commit>`, when it isn't COMMAND. */
   command?: string;
+  /** The repo whose pull requests these are, when that isn't iStack's own. */
+  repo?: string;
 }
 
 /** Of what the command prints, what says how far it is. The rest is for a terminal. */
@@ -37,9 +39,12 @@ class Try {
 
   constructor(
     { pr, head, web }: { pr: number; head: string; web?: boolean },
-    { env, command = COMMAND }: TryOptions,
+    { env, command = COMMAND, repo }: TryOptions,
   ) {
-    const told = web === undefined ? [] : ["--repo-is", web ? "web" : "istack"];
+    const told = [
+      ...(repo === undefined ? [] : ["--repo", repo]),
+      ...(web === undefined ? [] : ["--repo-is", web ? "web" : "istack"]),
+    ];
     this.state = { pr, phase: "preparing", says: "Asking GitHub about its pull request …" };
     // Under Electron this keeps the engine's own ELECTRON_RUN_AS_NODE, which makes it a node. By the
     // channel it hears that this engine is gone, however it went, and closes what it opened.
@@ -90,7 +95,7 @@ class Try {
   }
 }
 
-/** The pull request being tried from the window, if any. */
+/** The pull request of one repo being tried from the window, if any. */
 export class Tries {
   readonly #options: TryOptions;
   #last: Try | null = null;
@@ -128,11 +133,16 @@ export class Tries {
     return this.#last.state;
   }
 
-  /** As the engine ends: closes what is open, and waits until its copy is gone. */
-  async close(): Promise<void> {
-    this.#closed = true;
+  /** Closes what is open, and waits until its copy is gone. */
+  async end(): Promise<void> {
     if (!this.#last || this.#last.over) return;
     this.#last.stop();
     await this.#last.ended;
+  }
+
+  /** The same as the engine ends: nothing is tried after. */
+  async close(): Promise<void> {
+    this.#closed = true;
+    await this.end();
   }
 }

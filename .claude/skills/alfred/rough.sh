@@ -60,10 +60,15 @@ not_theirs() {
 }
 # When iStack comes to it: nothing when that is at once.
 waits() {
-  local on
-  on="$(curl -sS --noproxy '*' --max-time 2 "$engine/rough" 2>/dev/null)" || {
-    echo "iStack isn't open, so this waits until it is."; return; }
-  on="$(perl -MJSON::PP -0777 -ne 'print eval { decode_json($_)->{repo} } // ""' <<< "$on")"
+  local on of asked
+  of="$(whose)" || return 1
+  # Of this call's own repo first; one that iStack isn't on gets no answer, and then it says which it is on.
+  for asked in ${of:+"?repo=$of"} ""; do
+    on="$(curl -sS --noproxy '*' --max-time 2 "$engine/rough$asked" 2>/dev/null)" || {
+      echo "iStack isn't open, so this waits until it is."; return; }
+    on="$(perl -MJSON::PP -0777 -ne 'print eval { decode_json($_)->{repo} } // ""' <<< "$on")"
+    [ -z "$on" ] || break
+  done
   [ -z "$on" ] || is_of "$on" ||
     echo "iStack is on $on and this is about another repo, so it waits until iStack is on that one."
 }

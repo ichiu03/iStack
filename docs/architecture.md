@@ -150,7 +150,8 @@ process calls the engine.
   while he writes them), `words.ts` (failures in plain words), `requests.ts` (how a request begins, one
   that opens at drafts the engine made included), `mistakes.ts` (the tickets made of the user's
   corrections), `correction-rows.ts` (the store's table of those). See "Alfred" and "Corrections" below.
-- `engine/src/repos.ts` (which repos are on), `kept-places.ts` (what no agent, or no run on another repo, may
+- `engine/src/repos.ts` (which repos are on), `repo-work.ts` (all that is done for one repo), `other-repos.ts`
+  (those beside iStack's own), `which-repo.ts` (which one a request is about), `kept-places.ts` (what no agent, or no run on another repo, may
   read) and `private-names.ts` (the last guard on what goes to GitHub). See "More than one repo" below.
 - `engine/src/mistakes.ts`: `docs/mistakes.md` as text: its rows read and written, and those on some files.
 - `engine/src/calls/`: what calls with Alfred in Claude Code have saved, for the window. `calls.ts` (the
@@ -941,8 +942,41 @@ even a line nothing reads now, like the `effort=` an older version saved.
 ## More than one repo
 iStack's own repo is the `repo:` line of `.istack/agents.yaml`. Any other is a line of the settings, which stay
 on this Mac: this repo is public, so no other repo's name is ever written in it. `readRepos`
-(`engine/src/repos.ts`) is the one place that reads them. The engine works on its own repo only, so far; what
-is here keeps the others apart from it once it works on them too.
+(`engine/src/repos.ts`) is the one place that reads them.
+- **One engine works on them all.** It has one store, one Runner, and so one daily limit and one limit on reviews
+  at once. All else there is one of per repo, in a set (`RepoWork`, `repo-work.ts`): Alfred, his drafts and rough
+  versions, starts, reviews, planted checks, merges, undos, autopilot's watch, the user's minutes and "Try it".
+  A new watch that acts on a repo goes in there. iStack's own set is made as the engine starts; `OtherRepos`
+  (`other-repos.ts`) reads the settings every two seconds and makes one for each repo they turn on. The window
+  asks GitHub only about the repo it shows, so `OtherRepos` keeps the others' tickets up to date, every two minutes.
+- **Turned off** (`off`), a repo keeps its set. What runs there goes on to its end: runs, reviews, planted checks,
+  what is being filed, a merge GitHub was already asked for, and an undo. Nothing new starts, what was approved
+  waits, autopilot there is over, and an app open to be tried is closed. A line in the settings that can't be read
+  counts as off. Each part asks for itself, just before it starts something (`holds`); iStack's own has nothing to ask.
+- **Keep the line, and write `=off`.** A repo whose line is deleted is as off only until the engine starts again. From
+  then on it has no set: nothing settles a merge or an undo that was under way there, and the last guard, which goes by
+  the settings, no longer looks for its name in what goes to another repo.
+- **A repo iStack can't work on** (`wrongWith`): one GitHub refuses to this Mac's login or lets it only read, one
+  with no commit, or one with no `pnpm-lock.yaml` at its top. Its runs wait with that sentence and lose no try, and
+  it is looked at again every 30 seconds. A step that fails there asks the same first (`isOutsideOn`, `wrong-with.ts`), and
+  counts as stopped from outside, so a run or a small pull request that is under way loses none either. GitHub's limit
+  on asking says nothing of the repo. It holds up nothing in another repo but planted checks, while a change of its waits for a check.
+- **Which repo a request is about** (`which-repo.ts`): a read says `?repo=`, a write `repo` in its body, and with
+  neither it is iStack's own. One that isn't on is refused, whatever the route. The daily limit, the names, the
+  roles and the other settings are for all repos at once. `GET /repos` lists the repos, with what waits for the
+  user and what runs in each, and what is wrong with it.
+- **Small pull requests** ("Small pull requests") have a watch per repo, and the most that may be open at once is
+  counted per repo, so that those of one that is off, or that GitHub refuses, take no place of another's. Their checks
+  share the one slot of all reviews. While a repo is off, a check that runs there ends, and nothing is opened or lands.
+- **The clean-up** ("Cleaning up") is one for all repos, as the folders are one: a copy, a log or a branch says which
+  repo's run it is of, and only that repo's ticket decides on it. It goes on for a repo that is off. The user is
+  asked on that repo's board; the list of old leftovers is of all repos, and says whose a copy is when it isn't iStack's own.
+- **On the command line,** `--repo <owner>/<name>` names a repo that is on: `pnpm conductor sync|route`, `pnpm review`,
+  the done check (`done-cli.ts`) and "Try it" (`try/cli.ts`). The ledger's rows say it by themselves.
+- **No cloud there yet:** the cloud key, workflow and machine are iStack's own, so another repo's runs are always on
+  this Mac, and its cloud setting says so (`NO_CLOUD`, `server.ts`).
+
+What keeps them apart:
 - **An odd line** (`repo.` with no repo's name, or neither on nor off) may be a private repo's. So until it is
   put right no run starts, no call's script prints anything of a ticket or draft and nothing is written to GitHub, an
   undo's branch neither, each saying which line it is. So it is for a file that can't be read at all. The engine says
@@ -950,7 +984,8 @@ is here keeps the others apart from it once it works on them too.
   line breaks counts as stopped from outside, not as a failed try.
 - **At once.** Each repo has watches of its own on the one store. A review or a planted check is ended only by
   its own repo's; the limit on reviews at once counts all repos' (`isTaken`, `conductor/verdict.ts`), and one
-  planted check runs at a time over all of them.
+  planted check runs at a time over all of them. It gives way to a change that waits for its check in any repo that is
+  on, as both install packages on the one Mac.
 - **Money.** There is one daily limit for all repos: `spentSince` (`conductor/day-spend.ts`) counts the runs, checks,
   planted checks and Alfred's answers of each, and at the limit what is going in any of them is paused. Only the
   ledger keeps their numbers apart.
@@ -969,7 +1004,7 @@ is here keeps the others apart from it once it works on them too.
   the folder the call is in (the skill's `whose.sh`), and say nothing in a copy of two of the repos. What a call
   about another repo asked for stays, and iStack's own file says only that something does. Autopilot covers
   iStack's own tickets, so such a call can turn it off and no more; agents' questions are read out, and answered, only on a
-  call about their own repo.
+  call about their own repo. What those scripts ask of iStack names the repo of the call (`about`, the skill's `engine.sh`).
 - **The last guard** (`private-names.ts`), beside the secret scan. A push (its files, their names, its
   messages), a pull request, an issue, a comment or a label to one repo that names another in the settings, on
   or off, is refused with the reason, unless GitHub says that anyone can read that one; when GitHub can't be
@@ -1271,6 +1306,8 @@ is here keeps the others apart from it once it works on them too.
     `agents.yaml` that can't be read, or a limit in it that isn't a number, nothing new starts either, and what is going goes by the last
     limit that could be read (`goingLimit`), or is paused when there is none. The ticket, the run's log and a line on
     every page (`limits_wrong` on the board) say what is wrong. Switched off, only the wrong registry holds up work.
+  - What is going is stopped only when two looks in a row say so: the limit is read before the day's cost, and may be
+    raised or switched off in between.
   - Spent (`day-spend.ts`): the dollars of all that costs money, each in its own row, as they grow. They count on
     the day they were spent: `day_starts` keeps what each row had cost as a midnight found it at work, so the new day
     counts only the rest. A day begins at the first new dollars after midnight (`beginDay`), whoever writes them, so
@@ -2545,8 +2582,8 @@ skips nothing else: CI, the fresh agent, the newest code and the high-risk list 
   so it counts for neither.
 
 ## Reviewer
-- `pnpm review --pr <n> [--adapter fake|fresh-agent] [--post] [--model] [--effort] [--transcript]`
-  reviews one PR of the registry's repo and prints the `ReviewResult` as JSON, by hand. Stopped (Ctrl-C, a
+- `pnpm review --pr <n> [--repo <owner>/<name>] [--adapter fake|fresh-agent] [--post] [--model] [--effort] [--transcript]`
+  reviews one PR of iStack's own repo, or of another that is on, and prints the `ReviewResult` as JSON, by hand. Stopped (Ctrl-C, a
   `kill`, the terminal closed), it stops its claude too, waits for that, and posts nothing.
 - In the conductor (`Reviews`, `conductor/reviews.ts`): the engine polls gh at start and every 30 s
   for each `in_review` ticket's PR, and runs the adapter `review.adapter` names (`review:` in
@@ -2953,7 +2990,7 @@ skips nothing else: CI, the fresh agent, the newest code and the high-risk list 
   are too strict on a sound change.
 
 ## Trying a pull request
-- `node engine/src/try/cli.ts --pr <n> [--head <commit>] [--page-only] [--notes <file.json>] [--debug-port <port>] [--repo-is web|istack]`
+- `node engine/src/try/cli.ts --pr <n> [--repo <owner>/<name>] [--head <commit>] [--page-only] [--notes <file.json>] [--debug-port <port>] [--repo-is web|istack]`
   opens that pull request's version of the app on sample data, and one page about it. It only reads
   GitHub. `.claude/skills/try-it/SKILL.md` is how an agent hands work over with it.
 - Refused before anything is fetched: a fork's PR, or one the user's own gh login didn't open.
@@ -3004,7 +3041,7 @@ skips nothing else: CI, the fresh agent, the newest code and the high-risk list 
   criteria) it says.
 - The window's "Try it" button runs that same command: `POST /try/start {pr, head}` has the engine start
   it on the commit the window shows (`--head`), and a PR that changed since isn't run. The engine runs it
-  (`Tries` in `runner.ts`), one at a time, and `POST /try/stop` ends it as Ctrl-C does. `trying` on
+  (`Tries` in `runner.ts`), one at a time per repo, and `POST /try/stop` ends it as Ctrl-C does. `trying` on
   the board says how far it is, read from the lines the command prints (`OPENED` and `CLOSING` are
   its own constants). A failure shows the command's own words. The engine stopping closes it too.
 - What there is to see (`see` in `POST /evidence`'s answer, `toSee`) comes from the PR body's
@@ -3983,7 +4020,8 @@ never talks to it and can't tell whether one is on: it reads the drafts folders 
 (`.alfred/drafts/<date>-<slug>/`) each time the window asks, every second.
 - **Which folder.** The engine works from its own mirrors, and the packaged app has no copy of the repo,
   so it can't know the user's. Every run of the skill's `typed-answers.sh`, the first as a call opens,
-  notes the copy it is in: one line in `~/.istack/call-checkout`, beside the settings file. The engine
+  notes the copy it is in: one line in `~/.istack/call-checkout`, beside the settings file, or for another repo
+  that is on in its folder for calls (`callFile`). The engine
   only reads that. It uses the copy when a remote of it is the engine's repo, with the worktrees git
   has noted in it (`.git/worktrees/*/gitdir`; it runs no git there), and otherwise the window says why
   not. One copy is noted: calls in two separate clones show the last one's. The script covers the same
@@ -4073,7 +4111,7 @@ call that ends changes nothing.
   and `rough.md` say so until iStack is on that one, by its name only when it isn't in the settings. The script refuses what is too long to keep whole
   (20,000 characters), and more than 20 waiting. The engine reads and removes only plain files there, and
   nothing when the folder is a link. In the window Alfred asks beside
-  his question (`rough` in his answer). Either way it is a row in `rough_work`, made one at a time.
+  his question (`rough` in his answer). Either way it is a row in `rough_work`, made one at a time per repo.
 - **Making.** One run of claude in a scratch folder, on pstack's own prototype playbook, whole, with what
   differs here said first. It has a worker's sandbox with no network host at all, no web tools, no login but
   Claude's own, and a copy of the default branch beside it that it can't write. It runs only `node`. With

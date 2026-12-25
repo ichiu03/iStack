@@ -10,6 +10,7 @@ import {
   type Board,
   CATCH_UP_REASONS,
   type CatchUpAnswer,
+  type CloudSetting,
   EFFORTS,
   type Effort,
   ENGINE_NAME,
@@ -81,6 +82,7 @@ import { cleanNames, faultOf } from "./names.ts";
 import type { Problems } from "./problems/problems.ts";
 import { NO_LOOK, noteLook, pstackHome, pstackView } from "./pstack/in-use.ts";
 import { readRegistry, readRepo } from "./registry.ts";
+import { type Holds, sameRepo } from "./repos.ts";
 import { viewPr } from "./review/gather.ts";
 import { outsiderNamed } from "./review/outside-login.ts";
 import { rolesSetting } from "./roles.ts";
@@ -109,6 +111,7 @@ import {
 import { finishedPage } from "./try/finished.ts";
 import { COMMIT } from "./try/pull.ts";
 import type { Tries } from "./try/runner.ts";
+import { everyRepo, forNamed, isAnother, type Others, reposView } from "./which-repo.ts";
 
 export interface EngineOptions {
   port: number;
@@ -121,8 +124,14 @@ export interface EngineOptions {
   ticketsFile: string;
   /** How the conductor reaches GitHub. */
   gh: Gh;
-  /** The GitHub repo the conductor works on, `owner/name`; see readRepo. */
+  /** iStack's own GitHub repo, `owner/name`, see readRepo; or the one a request is about (which-repo.ts). */
   repo: string;
+  /** iStack's own when `repo` is another; else left out. */
+  own?: string;
+  /** The other repos this engine works on. */
+  others?: Others;
+  /** What keeps a run from starting on `repo`; nothing when left out. */
+  holds?: Holds | undefined;
   /** Reported on /health; see buildId in api.ts. */
   build: string;
   /** What runs workers; without it, dispatch answers 503. */
@@ -134,7 +143,7 @@ export interface EngineOptions {
   /** The rough versions Alfred makes; without them there are none, and their writes answer 503. */
   rough?: Rough;
   /** What opens a PR's version to try; without it, that answers 503. */
-  tries?: Tries;
+  tries?: Tries | undefined;
   /** What keeps the Mac awake for autopilot and ends it; without it autopilot can't be turned on. */
   autopilot?: AutopilotWatch;
 }
@@ -161,14 +170,38 @@ export function isLocalHost(req: IncomingMessage): boolean {
   return LOCAL_NAMES.has(name);
 }
 
+/** The body of each write, read once: the repo it names is looked at before its handler has it. */
+const bodies = new WeakMap<IncomingMessage, Promise<string>>();
+
+function textOf(req: IncomingMessage): Promise<string> {
+  const reading = async () => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    return body;
+  };
+  const text = bodies.get(req) ?? reading();
+  bodies.set(req, text);
+  return text;
+}
+
+/** What a write's body names as its repo; undefined too for a body the handler is to refuse. */
+async function repoIn(req: IncomingMessage): Promise<unknown> {
+  if (req.method === "GET" || !req.headers["content-type"]?.startsWith("application/json")) return;
+  const text = await textOf(req);
+  try {
+    return (JSON.parse(text) as { repo?: unknown } | null)?.repo;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The JSON object a write sends (null counts as {}), or undefined once an error has been sent. */
 export async function readJson(req: IncomingMessage, res: ServerResponse) {
   // Browsers can't send application/json cross-origin without a CORS preflight, which we never grant.
   if (!req.headers["content-type"]?.startsWith("application/json")) {
     return send(res, 415, { error: "expected application/json" });
   }
-  let body = "";
-  for await (const chunk of req) body += chunk;
+  const body = await textOf(req);
   let parsed: unknown;
   try {
     parsed = JSON.parse(body) ?? {};
@@ -411,8 +444,8 @@ function ticketKey({ repo, number }: Record<string, unknown>, engineRepo: string
   if (typeof repo !== "string" || !Number.isInteger(number)) {
     return "repo must be owner/name and number an issue number";
   }
-  if (repo !== engineRepo) return `this engine works on ${engineRepo}, not ${repo}`;
-  return { repo, number } as TicketKey;
+  if (!sameRepo(repo, engineRepo)) return `this engine works on ${engineRepo}, not ${repo}`;
+  return { repo: engineRepo, number } as TicketKey;
 }
 
 /**
@@ -659,7 +692,8 @@ async function postEvidence(req: IncomingMessage, res: ServerResponse, options: 
 
 const NO_TRIES = "this engine can't open a pull request's version";
 
-async function postTryStart(req: IncomingMessage, res: ServerResponse, { tries }: EngineOptions) {
+async function postTryStart(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
+  const { tries } = options;
   const named: { pr: number; head?: unknown } | undefined = await namedPr(req, res);
   if (!named) return;
   const { pr, head } = named;
@@ -670,7 +704,8 @@ async function postTryStart(req: IncomingMessage, res: ServerResponse, { tries }
   await orRefuse(res, async () => send(res, 200, tries.start(pr, head)));
 }
 
-async function postTryStop(req: IncomingMessage, res: ServerResponse, { tries }: EngineOptions) {
+async function postTryStop(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
+  const { tries } = options;
   if (!(await readJson(req, res))) return;
   if (!tries) return send(res, 503, { error: NO_TRIES });
   await orRefuse(res, async () => send(res, 200, tries.stop()));
@@ -698,10 +733,12 @@ const getAutoMerge: Handler = (_req, res, options) =>
     send(res, 200, await autoMergeSetting(store, options.repo, options, clock(options)));
   });
 
-/** Turning it off also keeps autopilot from merging, if that is on: the user wants no merges now. */
-async function saveAutoMerge(file: string, on: Voice, { ticketsFile, repo }: EngineOptions) {
+/** Turning it off also keeps autopilot from merging, on whichever repo that is on: the user wants no merges now. */
+async function saveAutoMerge(file: string, on: Voice, options: EngineOptions) {
   if (on === "off") {
-    await withStore(ticketsFile, async (store) => store.stopAutopilotMerges(repo));
+    await withStore(options.ticketsFile, async (store) => {
+      for (const repo of everyRepo(store, options)) store.stopAutopilotMerges(repo);
+    });
   }
   await writeAutoMerge(file, on);
 }
@@ -757,8 +794,26 @@ const postAutopilotOff: Handler = async (req, res, options) => {
   );
 };
 
-const getCloud: Handler = async (_req, res, { settingsFile }) =>
-  send(res, 200, await readCloud(settingsFile));
+const NO_CLOUD =
+  "only iStack's own repo can use the cloud so far, so this one's work runs on this Mac";
+
+const getCloud: Handler = async (_req, res, options) => {
+  const saved = await readCloud(options.settingsFile);
+  const off = { ...saved, cloud: "off", why: NO_CLOUD } as const;
+  send(res, 200, (isAnother(options) ? off : saved) satisfies CloudSetting);
+};
+
+const saveCloud = putOneOf("cloud", ["on", "off"], writeCloud, getCloud);
+const putCloud: Handler = async (req, res, options, url) => {
+  if (isAnother(options)) return send(res, 409, { error: NO_CLOUD });
+  await saveCloud(req, res, options, url);
+};
+
+/** The repos there are, with how much waits for the user on each one's board. */
+const getRepos: Handler = async (_req, res, options) => {
+  const waiting = async (one: EngineOptions) => (await readPage(catchUpSource(one))).waiting.length;
+  send(res, 200, await reposView(options, waiting));
+};
 
 /** What a report is made from, as this engine has it. */
 const catchUpSource = (options: EngineOptions): CatchUpSource => ({
@@ -805,7 +860,9 @@ const putRoles: Handler = async (req, res, options, url) => {
   if (role === "builder") {
     const input = await routing(options);
     await withStore(options.ticketsFile, async (store) =>
-      store.transaction(() => refreshWaiting(store, options.repo, input)),
+      store.transaction(() => {
+        for (const repo of everyRepo(store, options)) refreshWaiting(store, repo, input);
+      }),
     );
   }
   await getRoles(req, res, options, url);
@@ -955,6 +1012,7 @@ const HANDLERS: Record<string, Handler> = {
   [`GET ${ROUTES.health}`]: async (_req, res, options) => {
     send(res, 200, { name: ENGINE_NAME, pid: process.pid, build: options.build } satisfies Health);
   },
+  [`GET ${ROUTES.repos}`]: plainly("say which repos it is on", getRepos),
   [`GET ${ROUTES.settings}`]: async (_req, res, { settingsFile }) => {
     send(res, 200, { voice: await readVoice(settingsFile) } satisfies Settings);
   },
@@ -973,10 +1031,7 @@ const HANDLERS: Record<string, Handler> = {
   [`POST ${ROUTES.autopilotOn}`]: plainly("turn autopilot on", postAutopilotOn),
   [`POST ${ROUTES.autopilotOff}`]: plainly("turn autopilot off", postAutopilotOff),
   [`GET ${ROUTES.cloud}`]: plainly("read that setting", getCloud),
-  [`PUT ${ROUTES.cloud}`]: plainly(
-    "save that setting",
-    putOneOf("cloud", ["on", "off"], writeCloud, getCloud),
-  ),
+  [`PUT ${ROUTES.cloud}`]: plainly("save that setting", putCloud),
   [`GET ${ROUTES.dailyLimit}`]: plainly("read that setting", getDailyLimit),
   [`PUT ${ROUTES.dailyLimit}`]: plainly(
     "save that setting",
@@ -1080,7 +1135,10 @@ async function route(req: IncomingMessage, res: ServerResponse, options: EngineO
   const path = url.pathname.startsWith(AGENT_PATH) ? AGENT_PATH : url.pathname;
   const handler = HANDLERS[`${req.method} ${path}`];
   if (!handler) return send(res, 404, { error: "not found" });
-  await handler(req, res, options, url);
+  await orRefuse(res, async () => {
+    const named = { inUrl: url.searchParams.get("repo"), inBody: await repoIn(req) };
+    await handler(req, res, await forNamed(options, named), url);
+  });
 }
 
 /** Starts the engine on 127.0.0.1 only; resolves once it is listening. */

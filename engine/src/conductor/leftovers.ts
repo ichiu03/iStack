@@ -9,7 +9,15 @@ import { readdir, stat, statfs } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
-import type { Attempt, CleanedLeftovers, LeftoverItem, Leftovers, Simulator } from "../api.ts";
+import type {
+  Attempt,
+  CleanedLeftovers,
+  LeftoverItem,
+  Leftovers,
+  Simulator,
+  TicketKey,
+} from "../api.ts";
+import { isOwnRepo } from "../repos.ts";
 import { plain } from "../review/plain.ts";
 import { deadTries, removeTry } from "../try/owner.ts";
 import { isDone } from "./cleanup.ts";
@@ -51,8 +59,11 @@ interface Candidate {
   delete: (still: Still) => Promise<unknown>;
 }
 
-const ofRun = ({ number, attempt }: { number: number; attempt: number }) =>
-  `Ticket #${number}, try ${attempt}`;
+/** The list is of all repos at once, so what is of another than iStack's own says which. */
+async function ofRun({ repo, number, attempt }: TicketKey & { attempt: number }): Promise<string> {
+  const whose = (await isOwnRepo(repo)) ? "" : ` of ${repo}`;
+  return `Ticket #${number}${whose}, try ${attempt}`;
+}
 
 const isOld = async (path: string, now: Date) => {
   const { mtimeMs } = await stat(path);
@@ -110,7 +121,7 @@ class Scan {
     const place: Place = { in: this.#places.workDir };
     if (!run) return []; // not a name iStack gives
     const about = { path, delete: () => remove(path, place) };
-    if (gone) return [{ ...about, what: `${ofRun(run)}: what is left of its copy` }];
+    if (gone) return [{ ...about, what: `${await ofRun(run)}: what is left of its copy` }];
     const { known, inUse } = this.#run(run);
     // One that was moved out of a later run's way isn't that run's.
     if (!aside && (inUse || !(await this.#isOver(known, path)))) return [];
@@ -123,7 +134,7 @@ class Scan {
     return [
       {
         path,
-        what: `${ofRun(run)}: ${aside ? "an older" : "its"} copy of the project`,
+        what: `${await ofRun(run)}: ${aside ? "an older" : "its"} copy of the project`,
         holds: (at) => runner.holds({ ...(known ?? (run as Attempt)), worktree: at }, true),
         kept: asked?.some((one) => one.attempt === run.attempt && one.choice === "keep") ?? false,
         async delete(still) {

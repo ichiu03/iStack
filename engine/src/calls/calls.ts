@@ -8,7 +8,7 @@ import { CALL_ANSWER_LENGTH, type CallsView } from "../api.ts";
 import { Refusal } from "../conductor/store.ts";
 import { plain } from "../review/plain.ts";
 import { keep, waiting } from "./answers.ts";
-import { checkouts } from "./checkouts.ts";
+import { type CallsOf, checkouts } from "./checkouts.ts";
 import { errorCode, isShut, kindOf, SHUT } from "./files.ts";
 import { nameOf, readFolder } from "./record.ts";
 
@@ -65,14 +65,8 @@ async function foldersIn(checkout: string): Promise<Found> {
   return found;
 }
 
-export interface CallsDeps {
-  settingsFile: string;
-  /** The GitHub repo the engine works on. */
-  repo: string;
-}
-
-async function findFolders({ settingsFile, repo }: CallsDeps): Promise<Found> {
-  const { dirs, problem } = await checkouts(settingsFile, repo);
+async function findFolders(of: CallsOf): Promise<Found> {
+  const { dirs, problem } = await checkouts(of);
   const found = together(
     await Promise.all(
       dirs.map((dir) =>
@@ -84,7 +78,7 @@ async function findFolders({ settingsFile, repo }: CallsDeps): Promise<Found> {
 }
 
 /** Everything calls have left unfinished, as saved this moment. */
-export async function readCalls(deps: CallsDeps): Promise<CallsView> {
+export async function readCalls(deps: CallsOf): Promise<CallsView> {
   const found = await findFolders(deps);
   const read = await Promise.all(
     found.folders.map(async (folder) => {
@@ -130,7 +124,7 @@ let writes: Promise<unknown> = Promise.resolve();
  * call has reworded or settled that question meanwhile: the call decides what to make of it.
  */
 export function answerCall(
-  deps: CallsDeps,
+  deps: CallsOf,
   body: Record<string, unknown>,
   now: Date,
 ): Promise<CallsView> {

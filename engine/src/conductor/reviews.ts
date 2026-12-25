@@ -9,6 +9,7 @@ import { join } from "node:path";
 import type { Attempt, EvidencePage, RoutedTicket, TicketKey } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
 import { type ReviewSettings, readReviewSettings, readRunLimits } from "../registry.ts";
+import type { Holds } from "../repos.ts";
 import {
   markStale,
   orShort,
@@ -87,6 +88,8 @@ export interface ReviewsDeps {
   repo: string;
   /** The reviewers this engine can run, one adapter each (review/reviewers.ts). */
   reviewers: readonly Reviewer[];
+  /** What keeps new checks from that repo, though one that runs goes on to its end; nothing when left out. */
+  holds?: Holds;
   /** Shorter in tests: between polls, and between done checks of a PR that isn't done. */
   timing?: { pollMs: number; recheckMs: number };
 }
@@ -317,9 +320,14 @@ export class Reviews {
     return (await readReviewSettings(this.#deps.runner.deps.registryFile)).enabled;
   }
 
+  /** Whether a check may start: they are switched on, and nothing keeps new work from the repo. */
+  async #mayStart(): Promise<boolean> {
+    return (await this.#enabled()) && !(await this.#deps.holds?.());
+  }
+
   /** Whether the repo's reviews go by themselves now: on, and not paused. */
   async #reviewing(repo: string): Promise<boolean> {
-    if (!(await this.#enabled())) return false;
+    if (!(await this.#mayStart())) return false;
     return this.#withStore((store) => store.reviewPause(repo) === undefined);
   }
 
@@ -342,7 +350,8 @@ export class Reviews {
       await this.#dropAbandoned();
       // Settings that can't be read, as while they are being edited, stop no review that is running.
       if (!(await this.#enabled().catch(() => true))) this.#abortAll();
-      for (const watched of this.#withStore((store) => this.#watched(store))) {
+      const held = await this.#deps.holds?.();
+      for (const watched of held ? [] : this.#withStore((store) => this.#watched(store))) {
         if (this.#stop.signal.aborted) return;
         await this.#look(watched).then(
           () => this.#waits(watched.ticket, null),
@@ -917,7 +926,7 @@ export class Reviews {
     // Not GitHub's `baseRefOid`, which stays where the PR's branch began.
     const path = `repos/${repo}/commits/${encodeURIComponent(pr.baseRefName)}`;
     const { sha: tip } = JSON.parse(await this.#gh(["api", path])) as { sha: string };
-    if (!(await this.#enabled())) return; // again, last: the user may have switched them off since
+    if (!(await this.#mayStart())) return; // again, last: the user may have switched them off since
     if (this.#gaveUp(review, context)) return;
     const seen = { head: pr.headRefOid, tip };
     this.#withStore((store) => store.seeTip(repo, watched.pr, pr.baseRefName, seen));

@@ -902,3 +902,14 @@ change 4.2; those stay as built until their replacement is in.
   repo on a call about the second one, a repo GitHub refuses mid-run loses tries, a planted check runs beside the other repo's real one, and "merge by itself" off misses a repo with no set yet; five small ones. All
   ten went to its session, each with a test. Kept apart, one daily limit, off and on, and privacy held. Decided: a planted check waits for every repo's work, as this Mac has 8 GB. 10.4 step 4 (the same from a
   running cloud job) started, with a trial of the upload on GitHub before any engine code.
+- 2026-12-25, 11:15: `mac-lock (macos-15)`, asked for again after #191, found a real fault: when a run's code can't be put back after an install and the clean-up fails too, the clean-up's error took the place of the one
+  that keeps the run from starting. Fixed in #192, with a test that fails on this Mac too. 10.9 part 3 is up as #193: its ten findings fixed by its session; reading the fixes I found one more (a refusal that names a file
+  like `timeout.yml` counted as a network failure, so no failed try and another paid run), fixed with a test, and put its four files on the guard's and the risk list. No second fresh check: the fixes are small and
+  each has a test. 10.4 step 3 (3cebc7be): the fresh check says fix first, two blockers: a no counted as put right by any file written after it, read or not, and a paid check could start after Stop. All nine went to
+  its session. Decided: a part names the noes it puts right and its check is told them, in place of comparing times. 10.4 step 4 is being built on it; its trial on GitHub said uploads beside a working step do work.
+- 2026-12-25, 11:23: `units (2)` on #192 went red in "pauses nothing while it is switched off", which #192 didn't touch. Not a slow machine: a look reads the limit first and the day's cost after it, so a limit
+  switched off in between still paused the run (and stopped a check). Reproduced here with the gap made wide, the same numbers. Fixed in #192 rather than asked for again: a limit that looks reached is read once more
+  before anything stops, with a test for runs and one for checks, each seen failing without it.
+- 2026-12-25, 11:40: #192 (035184b0) and #193 (aa04c41c) are in, `check` green on both. `mac-lock (macos-15)` passed on #192; it was red on #193 for the fault #192 fixes, and `macos-26` there got no machine. "New tests
+  prove something" was still running on #193. #193 was joined with #192 here first: types, lint, duplicates and 64 related tests pass, and what landed is that very tree. 10.9 has one piece left, the window's switch
+  between repos (piece 4), briefed to the session that built piece 3. Still 70 of 75.

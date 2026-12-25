@@ -72,6 +72,8 @@ export interface CloudSetting {
   cloud: Voice;
   /** The most runs there at once: `cloud_at_once` in the settings file. The Mac's have their own. */
   at_once: number;
+  /** Why it is off for a repo that can't have it, whatever is saved; left out for iStack's own. */
+  why?: string;
 }
 
 /** A change that was wrong on purpose, which the final check passed (conductor/planted.ts). */
@@ -1261,7 +1263,30 @@ export interface MainView {
   says: string;
 }
 
-/** Everything the one-page window shows of the conductor's repo, read at once. */
+/** One of the repos iStack works on, or worked on. */
+export interface RepoView {
+  repo: string;
+  /** iStack's own, which is always on. */
+  own: boolean;
+  /** Off, what is under way there ends and nothing new starts; every other route refuses it. */
+  on: boolean;
+  /** What waits for the user there: as many as its board's `waiting`; 0 while it is off. */
+  waiting: number;
+  /** How many runs go on there now. */
+  running: number;
+  /** Why iStack can't work on it, in plain words: GitHub refuses it, it is empty, or has no lockfile. */
+  wrong: string | null;
+}
+
+/** GET repos. */
+export interface ReposView {
+  /** iStack's own first. */
+  repos: RepoView[];
+  /** Why the settings can't be read, so that no other repo gets new work; else null. */
+  problem: string | null;
+}
+
+/** Everything the one-page window shows of one repo, read at once. */
 export interface Board {
   repo: string;
   /**
@@ -1928,13 +1953,17 @@ export interface RoughView {
 /**
  * The engine's routes. Answers are JSON; a write needs `content-type: application/json` and
  * answers 400 for a value it won't store, leaving the file unchanged.
+ * Whatever is about one repo is about the one the request names, a read as `?repo=owner/name` and a write as
+ * `repo` in its body, or about iStack's own when it names none: 400 for one that isn't in the settings, 409 for
+ * one that is off there.
+ * - GET repos: ReposView, for the switch between them
  * - GET health: Health
  * - GET settings: Settings. PUT settings {voice: "on" | "off"}: Settings
  * - GET agents: AgentSwitches. PUT `${agents}/<name>` {enabled: boolean}: AgentSwitches; 404
  *   for a name not in the registry
  * - GET look: LookSetting. PUT look {look}: LookSetting
  * - GET cloud: CloudSetting. PUT cloud {cloud: "on" | "off"}: CloudSetting. It holds for runs that start
- *   from then on
+ *   from then on. For another repo than iStack's own it is off, with why, and a PUT answers 409
  * - GET autoMerge: AutoMergeSetting. PUT autoMerge {auto_merge: "on" | "off"}: AutoMergeSetting. Once
  *   turning it off has answered, no merge starts; one already with GitHub still ends
  * - GET dailyLimit: DailyLimitSetting. PUT dailyLimit {daily_limit: "on" | "off"}: DailyLimitSetting.
@@ -2078,6 +2107,7 @@ export interface RoughView {
  */
 export const ROUTES = {
   health: "/health",
+  repos: "/repos",
   settings: "/settings",
   agents: "/settings/agents",
   look: "/settings/look",

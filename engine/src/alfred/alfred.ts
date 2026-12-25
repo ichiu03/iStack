@@ -22,6 +22,7 @@ import { ownerRuns, processStart } from "../conductor/run.ts";
 import { findSecret } from "../conductor/secrets.ts";
 import { inStore, Refusal, type TicketStore } from "../conductor/store.ts";
 import { type Gh, ghPath } from "../gh.ts";
+import type { Holds } from "../repos.ts";
 import { type Ask, askClaude } from "../review/claude.ts";
 import { copyBranch, tipOf } from "../review/clone.ts";
 import { ReviewFailure } from "../review/port.ts";
@@ -121,6 +122,8 @@ export interface AlfredDeps {
   owner: () => Promise<Owner>;
   /** The agents this engine can run (Runner.agents), for routing what is filed. */
   agents: readonly string[];
+  /** What keeps his work by himself (by-itself.ts) from the repo; nothing when left out. */
+  holds?: Holds;
   /** What work is priced by: while it can't be read he starts nothing that the daily limit counts. */
   prices?: () => Promise<unknown>;
   /** What makes a rough version for him; without it he can't have one made. */

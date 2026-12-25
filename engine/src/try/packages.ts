@@ -154,6 +154,7 @@ export async function installApart(
   const apart = join(tmp, APART);
   const [given, made] = [join(apart, "given"), join(apart, "made")];
   await mkdir(apart, { mode: 0o700 });
+  let said: string;
   try {
     await rename(dir, given);
     const mode = constants.COPYFILE_FICLONE;
@@ -174,8 +175,12 @@ export async function installApart(
       });
     if (done.status === "rejected") throw done.reason;
     await take(folders, made, dir);
-    return done.value;
-  } finally {
-    await remove(apart, { in: tmp });
+    said = done.value;
+  } catch (error) {
+    // Whether the tree can be used is in this one, so one of the clean-up never takes its place.
+    await remove(apart, { in: tmp }).catch(() => {});
+    throw error;
   }
+  await remove(apart, { in: tmp });
+  return said;
 }
