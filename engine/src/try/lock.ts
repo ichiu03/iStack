@@ -65,9 +65,19 @@ const SHARED = ["/Users", "/Volumes", "/private/var/folders", "/private/tmp", "/
 const above = (path: string): string[] =>
   dirname(path) === path ? [] : [dirname(path), ...above(dirname(path))];
 
-/** The first program of this name on PATH, or null. */
-function onPath(name: string, env: NodeJS.ProcessEnv): string | null {
+/** Whether a path is one of these folders or in one, as it is written or by where its links lead. */
+const isIn = (path: string, folders: string[]) =>
+  [path, real(path)].some((one) =>
+    folders.some((folder) => [folder, real(folder)].some((own) => `${one}/`.startsWith(`${own}/`))),
+  );
+
+/**
+ * The first program of this name on PATH, or null. None in the code's `own` folders: the code could put a link
+ * there by the name of one, and the folder that leads to would be opened to it.
+ */
+function onPath(name: string, { env, own }: LockPlaces): string | null {
   const found = (env.PATH ?? "").split(delimiter).find((folder) => {
+    if (isIn(folder, own)) return false;
     try {
       accessSync(join(folder, name), constants.X_OK);
       return folder !== "";
@@ -82,8 +92,9 @@ function onPath(name: string, env: NodeJS.ProcessEnv): string | null {
  * Where node and npm are, for those that are in a home folder: the folders of the programs and npm's
  * own files, never a folder that holds a home.
  */
-function programs({ env, node = process.execPath }: LockPlaces): string[] {
-  const found = [node, onPath("node", env), onPath("npm", env)].filter((one) => !!one);
+function programs(places: LockPlaces): string[] {
+  const { env, node = process.execPath } = places;
+  const found = [node, onPath("node", places), onPath("npm", places)].filter((one) => !!one);
   const bins = (found as string[]).flatMap((one) => [dirname(one), dirname(real(one))]);
   const folders = bins.flatMap((bin) => [bin, join(dirname(bin), "lib/node_modules")]);
   const theirs = homes(env).flatMap((home) => [real(home), ...above(real(home))]);
