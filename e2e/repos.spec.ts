@@ -106,10 +106,11 @@ for (const look of LOOKS) {
       await expect(s.by(IDS.repoList)).toHaveCount(0);
       await expect(s.by(IDS.input)).toBeFocused();
 
-      // Nothing of the one's page is used again for the other's, not even for a ticket with the same number.
-      await s.by(IDS.ticket).evaluate((ticket) => ticket.classList.add("of-the-first"));
+      // Nothing of the one's page is used again for the other's: not a field either, with what undo brings back.
+      await s.by(IDS.input).evaluate((field) => field.setAttribute("data-first", ""));
       await pick(SECOND);
-      await expect(s.page.locator(".of-the-first")).toHaveCount(0);
+      await expect(s.by(IDS.input)).toBeVisible();
+      await expect(s.page.locator("[data-first]")).toHaveCount(0);
       await expect(s.by(IDS.ticketTitle)).toContainText("Sort the list by date");
       await expect(s.by(IDS.repoElsewhere)).toHaveText("1 waits elsewhere", ENGINE);
       await fits(s, "repos-second");
@@ -167,6 +168,10 @@ for (const look of LOOKS) {
       await expectOnly(s, LONG);
       await expect(s.by(IDS.repoElsewhere)).toContainText("rouble elsewhere", ENGINE);
       await expect(s.by(IDS.repo)).toContainText(LONG);
+      // Where there isn't room for all of it, the repo's own name is what stays whole.
+      const named = s.by(IDS.repo).getByText(LONG.slice(LONG.indexOf("/") + 1));
+      await expect(named).toBeInViewport({ ratio: 0.99 });
+      expect(await named.evaluate((one) => one.scrollWidth <= one.clientWidth)).toBe(true);
       await fits(s, "repos-long");
       await s.by(IDS.repo).click();
       await expect(s.option(IDS.repoPick, SECOND)).toContainText("Something is wrong: GitHub");
