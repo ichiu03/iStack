@@ -56,7 +56,7 @@ import { readHistory } from "./conductor/history.ts";
 import { canRun, launch, type Workers } from "./conductor/launch.ts";
 import { liveReads } from "./conductor/live-reads.ts";
 import { autoMergeSetting } from "./conductor/merges.ts";
-import { askAgain, goWithout } from "./conductor/outside-review.ts";
+import { askAgain, goWithout, outsiderOf } from "./conductor/outside-review.ts";
 import { readPage } from "./conductor/page.ts";
 import { plantedSetting } from "./conductor/planted.ts";
 import { noteHead } from "./conductor/pr-waits.ts";
@@ -588,7 +588,7 @@ async function postEvidence(req: IncomingMessage, res: ServerResponse, options: 
   await withStore(ticketsFile, async (store) => {
     const shipped = store.ticketOfPr(repo, pr)?.state === "merged";
     // One that is merged waits for nobody any more.
-    const outside = shipped ? "" : await readOutsideReviewer(options.settingsFile);
+    const outside = shipped ? "" : await outsiderOf(options, repo);
     const read = () => evidenceShown(store, gh, repo, pr, outside);
     const page = await finishedPage({ ticketsFile, gh, repo, pr, shipped, read });
     tries?.tell(pr, page.see);

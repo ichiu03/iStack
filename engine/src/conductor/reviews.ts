@@ -31,7 +31,7 @@ import { plain } from "../review/plain.ts";
 import type { Reviewer } from "../review/port.ts";
 import { CLASH, OUTSIDE, type ReviewResult } from "../review/result.ts";
 import { reviewerNamed } from "../review/reviewers.ts";
-import { readNames, readOutsideReviewer } from "../settings.ts";
+import { readNames } from "../settings.ts";
 import { keepPictures } from "../try/kept-pictures.ts";
 import { readChecksChanged } from "./check-lines.ts";
 import { clashResult, KEPT, prClash } from "./clash-run.ts";
@@ -48,6 +48,8 @@ import { testsNote } from "./okayed-tests.ts";
 import {
   askFor,
   noteAnswer,
+  noteRefused,
+  outsiderOf,
   type Seat,
   saysSo,
   seatOf,
@@ -780,7 +782,7 @@ export class Reviews {
 
   /** The outside reviewer's login; "" while the user has named none. */
   #outsider(): Promise<string> {
-    return readOutsideReviewer(this.#deps.runner.deps.settingsFile);
+    return outsiderOf(this.#deps.runner.deps, this.#deps.repo);
   }
 
   /**
@@ -801,8 +803,8 @@ export class Reviews {
           ? null
           : seat;
       if (word.says === "passes") return seat;
-      const wait = waitFor(store, review, login, this.#now());
-      if (wait === "ask") await this.#ask(review, login);
+      const wait = waitFor(store, review, { login, words: word.words }, this.#now());
+      if (wait === "ask") await this.#ask(store, review, login);
       return wait === "over" ? null : seat;
     } finally {
       store.close();
@@ -834,11 +836,12 @@ export class Reviews {
     return kept;
   }
 
-  /** Asks the outside reviewer for its review, once: when GitHub doesn't take that, the wait goes on without. */
-  async #ask(review: NewReview, login: string): Promise<void> {
-    await askFor(this.#gh, review, login).catch((error) =>
-      this.#say(`${id(review)}, by ${login}`, `couldn't ask for it: ${message(error)}`),
-    );
+  /** Asks the outside reviewer for its review, once. When GitHub doesn't take that, the wait goes on, and the ticket says so. */
+  async #ask(store: TicketStore, review: NewReview, login: string): Promise<void> {
+    await askFor(this.#gh, review, login).catch((error) => {
+      this.#say(`${id(review)}, by ${login}`, `couldn't ask for it: ${message(error)}`);
+      noteRefused(store, review, login);
+    });
   }
 
   /** Whether CI passed on a commit: null while it hasn't finished. */

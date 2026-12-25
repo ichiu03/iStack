@@ -27,7 +27,7 @@ describe("the outside reviewer in the settings", () => {
     expect(hint("greptile-apps[bot]")).toContain("autoApprove");
     expect(hint("chatgpt-codex-connector[bot]")).toContain("never approves");
     expect(hint("mary")).toMatch(
-      /^A pull request waits for mary’s own review .* it comes to you\.$/,
+      /^A pull request waits for mary to approve its newest commit .* it comes to you\.$/,
     );
   });
 
@@ -60,6 +60,18 @@ describe("a ticket the outside reviewer kept waiting", () => {
   it("goes on without it, or asks it again", () => {
     expect(offers(true, "on")).toEqual(["Merge without it", "Ask it again", "Open pull request"]);
     expect(offers(true, "off")[0]).toBe("Go on without it");
+  });
+
+  it("says whether it left words, or nothing at all", () => {
+    const tag = (wrote?: true) => {
+      const outside = { login: "mary", silent: true, ...(wrote && { wrote }) };
+      const ticket = {
+        ...{ repo: "me/it", number: 7, state: "needs_user", category: "stopped" },
+        ...{ github: "open", pr: 107, reason: "why", outside, run: null },
+      } as unknown as BoardTicket;
+      return stand(ticket, named("mary"), 0).tag;
+    };
+    expect([tag(), tag(true)]).toEqual(["No outside review", "No outside approval"]);
   });
 
   it("goes on without it too when it still asked for changes after the last round", () => {

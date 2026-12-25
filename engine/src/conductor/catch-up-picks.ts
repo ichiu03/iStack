@@ -215,8 +215,15 @@ const STUCK = pick(
 );
 
 /** One whose PR the outside reviewer never answered on (outside-review.ts). */
-const UNANSWERED = / hasn't reviewed the newest commit of PR #\d+ in \d+ hours, so you decide: /;
-export const isUnanswered = (reason: string | null): boolean => UNANSWERED.test(reason ?? "");
+const UNANSWERED =
+  /^\S+ hasn't reviewed the newest commit of PR #\d+ in \d+ hours, so you decide: /;
+/** One whose PR it left words on, with neither an approval nor a change it asks for. */
+const WORDS_ONLY =
+  /^\S+ reviewed PR #\d+ without approving it or asking for a change, so you decide: /;
+export function outsideOf(reason: string | null): "unanswered" | "words_only" | null {
+  if (UNANSWERED.test(reason ?? "")) return "unanswered";
+  return WORDS_ONLY.test(reason ?? "") ? "words_only" : null;
+}
 
 /** What the engine writes on a ticket it gives to the user, and what helps; first match wins. */
 const STOPPED: [RegExp, CatchUpPick][] = [
@@ -225,6 +232,13 @@ const STOPPED: [RegExp, CatchUpPick][] = [
     pick(
       "Let it go on without that review.",
       "iStack's own check has passed it, and every other rule still holds before it is merged.",
+    ),
+  ],
+  [
+    WORDS_ONLY,
+    pick(
+      "Read that review on its pull request.",
+      "It may name a problem: iStack goes only by an approval, or by a change it asks for.",
     ),
   ],
   [
@@ -467,7 +481,10 @@ const PRESS: [RegExp, Press][] = [
   [/^Correct what its issue says/, "change"],
   [/^Ask for another review\./, "review_again"],
   [/^Let it go on without that review\./, "without_outside"],
-  [/^(?:Look at what isn't proven|Check the pull request for|Update its branch on)/, "open_pr"],
+  [
+    /^(?:Look at what isn't proven|Read that review on|Check the pull request for|Update its branch on)/,
+    "open_pr",
+  ],
   [/^Close or merge #/, "open_first"],
   [/^Raise or switch off the daily limit/, "settings"],
   [/^Try it, /, "try"],
@@ -490,7 +507,7 @@ export function pressFor({
 type Closer =
   | "clash_stuck"
   | ("again" | "problem" | "corrected" | "foreign" | "limit_undo" | "limit_again")
-  | ("clash_late" | "clash_left" | "plan" | "pick" | "missed" | "unanswered");
+  | ("clash_late" | "clash_left" | "plan" | "pick" | "missed" | "unanswered" | "words_only");
 
 /** What the user can do about each thing that waits. */
 const TODO: Record<CatchUpWaiting["for"] | Closer, string> = {
@@ -504,6 +521,7 @@ const TODO: Record<CatchUpWaiting["for"] | Closer, string> = {
   corrected: "Say yes to Alfred's corrected ticket, or change it yourself, then try again.",
   unproven: "Look at its pull request on GitHub, or ask for another review.",
   unanswered: "Let it go on without that review, or ask for it again.",
+  words_only: "Read that review. Then let it go on without an approval, or ask for another review.",
   check: "Try it, then merge its pull request on GitHub.",
   label: "Look at the test changes, then add the tests-approved label on GitHub.",
   foreign: "File it again yourself, if you want it done.",
@@ -530,7 +548,7 @@ export function todoFor(what: keyof typeof TODO, github: GithubStatus): string {
 export const WHAT: Record<
   | CatchUpWaiting["for"]
   | ("again" | "saved" | "fix" | "problem" | "corrected" | "limit_review")
-  | ("clash_late" | "clash_left" | "plan" | "pick" | "missed" | "unanswered"),
+  | ("clash_late" | "clash_left" | "plan" | "pick" | "missed" | "unanswered" | "words_only"),
   string
 > = {
   yes: "It is ready to start and needs your yes.",
@@ -544,6 +562,8 @@ export const WHAT: Record<
   fix: "Its pull request was sent back for fixes, and making them needs your yes.",
   stopped: "Work on it stopped, and it came back to you.",
   unanswered: "iStack's own check passed it, but the outside reviewer never answered.",
+  words_only:
+    "iStack's own check passed it, but the outside reviewer neither approved it nor asked for a change.",
   check: "It is finished, and waits for you to try and merge it.",
   label: "It is finished, but the test-change guard asks for your yes to what it changes.",
   resume: "It is built, but its review waits until you resume automatic reviews.",

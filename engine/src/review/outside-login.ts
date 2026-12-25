@@ -1,6 +1,7 @@
 // Whether a login may be the outside reviewer: GitHub knows it, to the letter, and its review could count.
 // See docs/architecture.md, "An outside reviewer".
 import type { Gh } from "../gh.ts";
+import { plain } from "./plain.ts";
 
 /** A login as GitHub has them; an app's ends in `[bot]`. */
 const LOGIN = /^[a-z\d](?:[a-z\d]|-(?=[a-z\d])){0,38}(?:\[bot\])?$/i;
@@ -39,8 +40,13 @@ async function account(gh: Gh, login: string): Promise<Account | null> {
   }
 }
 
-/** Why an account GitHub knows can't be it, or null. */
-function unfit({ login, type }: Account, own: string): string | null {
+/** Why an account GitHub knows can't be it, or null; `typed` is what it was asked for by. */
+function unfit({ login, type }: Account, typed: string, own: string): string | null {
+  // Some apps' accounts go by another name than their reviews do, which are looked for by the login kept.
+  if (login.toLowerCase() !== typed.toLowerCase())
+    return `GitHub answers with another login, ${plain(login, 60)}, so iStack can't tell which name its reviews carry.`;
+  if (type === "Bot" && !login.endsWith("[bot]"))
+    return `${login} is an app, and those write reviews by a login that ends in [bot].`;
   if (login.toLowerCase() === own.toLowerCase())
     return "That is you: GitHub lets nobody approve their own pull request.";
   if (login === ANY_WORKFLOW)
@@ -62,7 +68,7 @@ export async function outsiderNamed(gh: Gh, typed: string): Promise<Named> {
       gh(["api", "user", "--jq", ".login"]),
     ]);
     if (!found) return refused(`GitHub knows nobody by the login ${login}.`);
-    const why = unfit(found, own.trim());
+    const why = unfit(found, login, own.trim());
     return why ? refused(why) : { login: found.login };
   } catch (error) {
     console.error("istack engine: asking GitHub for a login:", error);

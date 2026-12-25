@@ -16,7 +16,7 @@ import type {
 import { forRepo, type Gh } from "../gh.ts";
 import { leftToUser } from "../review/done-check.ts";
 import { plain } from "../review/plain.ts";
-import { readAutoMerge, readOutsideReviewer, withLock } from "../settings.ts";
+import { readAutoMerge, withLock } from "../settings.ts";
 import { prOf } from "./approval.ts";
 import { autopilotMerges, unasked } from "./autopilot.ts";
 import { checksChanged } from "./check-lines.ts";
@@ -26,7 +26,7 @@ import { groupPassed, inDispute, riskWaits } from "./group.ts";
 import { type Standing, stillStands } from "./latest.ts";
 import type { MergeRow } from "./merge-rows.ts";
 import { changedFiles } from "./okayed-tests.ts";
-import { seatOf, seatWhy, withSeat } from "./outside-review.ts";
+import { outsiderOf, seatOf, seatWhy, withSeat } from "./outside-review.ts";
 import {
   type AlwaysAsks,
   alwaysAsks,
@@ -751,7 +751,7 @@ export class Merges extends Watch<MergesDeps> {
     const store = openStore(this.#with.storeFile);
     try {
       const { runner, riskFile } = this.deps;
-      const outside = await readOutsideReviewer(this.#with.settingsFile);
+      const outside = await outsiderOf(this.#with, candidate.repo);
       const terms = { now: () => runner.now(), riskFile, setting: by === "setting", outside };
       const now = await readiness(store, this.#with.gh, candidate, candidate.pr, terms);
       if (!now.covered && (await this.#may(candidate)) !== "setting") {
@@ -904,7 +904,7 @@ export class Merges extends Watch<MergesDeps> {
   ): Promise<T | null> {
     return withLock(this.#with.settingsFile, async () => {
       const by = await this.#may(candidate);
-      const outsider = await readOutsideReviewer(this.#with.settingsFile);
+      const outsider = await outsiderOf(this.#with, candidate.repo);
       return by && !this.stopped ? start(by, outsider) : null;
     });
   }

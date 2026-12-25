@@ -6,21 +6,21 @@ import type { State } from "./core-state.ts";
 import { type Handlers, IDS, type OutsiderView } from "./view.ts";
 
 const NOBODY =
-  "Nobody. Name a login on GitHub, such as coderabbitai[bot], and a pull request also waits for its review before iStack merges it.";
+  "Nobody. Name a login on GitHub, such as coderabbitai[bot], and a pull request also waits for its approval before iStack merges it.";
 
 /** What the known ones need, by their own docs (docs/architecture.md, "An outside reviewer"). */
 const NEEDS: Record<string, string> = {
   "coderabbitai[bot]":
-    "Switch its automatic approvals on (reviews.auto_approvals in .coderabbit.yaml): without them it writes no review of a change it finds nothing in.",
+    "Switch its automatic approvals on (reviews.auto_approvals in .coderabbit.yaml): without them it never approves, so each pull request it finds nothing in comes to you.",
   "greptile-apps[bot]":
-    "Switch its approvals on (autoApprove in greptile.json): without them it writes only a comment on a change it finds nothing in.",
+    "Switch its approvals on (autoApprove in greptile.json): without them it never approves, so each pull request it finds nothing in comes to you.",
   "chatgpt-codex-connector[bot]":
-    "It writes only a comment on a change it finds nothing in, and never approves, so each such pull request comes to you.",
+    "It never approves, so each pull request it finds nothing in comes to you.",
 };
 
 function hint(login: string): string {
   if (!login) return NOBODY;
-  const waits = `A pull request waits for ${login}’s own review of its newest commit before iStack merges it. After 2 hours without one, it comes to you.`;
+  const waits = `A pull request waits for ${login} to approve its newest commit before iStack merges it. After 2 hours without a review, or once it leaves only words, it comes to you.`;
   return [waits, NEEDS[login.toLowerCase()]].filter(Boolean).join(" ");
 }
 

@@ -177,8 +177,10 @@ export interface OutsideSetting {
 /** What the user can settle of the outside reviewer's seat, on a ticket that came to them. */
 export interface OutsideView {
   login: string;
-  /** It never answered, so it can be asked again too; false when it still asked for changes. */
+  /** It gave neither a yes nor a no, so it can be asked again too; false when it still asked for changes. */
   silent: boolean;
+  /** It left words then, which only the user can judge. */
+  wrote?: true;
 }
 
 export interface NamesSetting {

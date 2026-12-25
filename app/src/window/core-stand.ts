@@ -227,14 +227,16 @@ function whyStopped(ticket: BoardTicket, state: State): string {
 const mayMerge = (state: State, { number }: BoardTicket) =>
   state.autoMerge?.auto_merge === "on" || onAutopilot(state, number);
 
-/** Its pull request waited too long for the outside reviewer: the user says whether it goes on without. */
-const unanswered = (ticket: BoardTicket, state: State): Said =>
-  said("No outside review", {
-    ...{ tag: "No outside review", tone: "problem", because: whyStopped(ticket, state) },
+/** Its pull request got neither a yes nor a no from the outside reviewer: the user says whether it goes on without. */
+function unanswered(ticket: BoardTicket, state: State): Said {
+  const tag = ticket.outside?.wrote ? "No outside approval" : "No outside review";
+  return said(tag, {
+    ...{ tag, tone: "problem", because: whyStopped(ticket, state) },
     actions: ["withoutOutside", "askOutside", ...openPr(ticket)],
     ...(mayMerge(state, ticket) && { mainLabel: "Merge without it" }),
     hasLog: ticket.last_try !== undefined,
   });
+}
 
 function stopped(ticket: BoardTicket, state: State, now: number): Said {
   if (ticket.sent_back && ticket.github === "open") return sentBack(ticket, state, now);

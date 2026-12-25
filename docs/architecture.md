@@ -2816,7 +2816,7 @@ skips nothing else: CI, the fresh agent, the newest code and the high-risk list 
 
 ## An outside reviewer
 The user can name one more reviewer, a login on GitHub (`outside_reviewer` in the settings file, nobody by
-default). iStack then merges a PR only once that login's own review of its newest commit lets it, on top of
+default). iStack then merges a PR only once that login has approved its newest commit, on top of
 everything in "Merging by itself". It takes no check away: iStack's own fresh agent still runs the change first.
 With nobody named GitHub isn't asked for reviews at all.
 
@@ -2834,43 +2834,53 @@ seen on a real PR of iStack's.
   missing reviews and review commands. Greptile: www.greptile.com/docs, on triggering a review and the
   `greptile.json` reference. Codex: developers.openai.com/codex and learn.chatgpt.com/docs, on GitHub. That
   Codex's clean pass is only a comment was seen on public PRs.
-- So with their defaults none of them gives a clean change a review. The safe reading: a comment, a status, a
-  check run or an emoji never lets a PR go on. It waits, and then it is the user's. The settings say what to switch on.
+- So with their defaults none of them approves a clean change. The safe reading: only an approval lets a PR go on.
+  A comment, a status, a check run, an emoji or a review that only has words never does: CodeRabbit's reviews on
+  public PRs hold real findings in their words alone ("Inline review comments failed to post", duplicate comments,
+  those outside the diff). The PR waits, and then it is the user's. The settings say what to switch on: each one's
+  automatic approvals, which Codex doesn't have.
 
 **What counts** (`wordOf`, `review/outside.ts`), read in one GraphQL question each time and never kept as a yes:
 - Only reviews and comments on lines whose author is that login to the letter. An app's has `[bot]`, which GitHub
   shows as the author's kind, so a person called `coderabbitai` isn't CodeRabbit.
-- Only of the PR's newest commit. It has spoken once it approved it, asked for changes, or left a review with words
-  or a comment on a line. An answer in a conversation is no review.
-- It asks for changes while its last deciding review does, while a comment it left on a line is neither resolved nor
-  outdated and it hasn't approved since, or when its review says something is outside the diff range. Words can only
-  hold a PR so, never let it go on.
-- A review with words and none of those is one with nothing to change; the ticket quotes the words.
+- *It passes* only by its approval of the PR's newest commit, while that stands and it wrote no review with words
+  after it.
+- *It asks for changes*, once it has reviewed the newest commit, while its last deciding review does, or while a
+  comment it left on a line is neither resolved nor outdated and it hasn't approved since. What it then says is
+  outside the diff range goes along. An answer in a conversation is no review.
+- *Only words* on the newest commit, and none of those: no code can tell praise from a problem, so they are the user's
+  to judge. The ticket quotes them.
 - It is judged by what stands now: a dismissed review says nothing, an edited one says what it says now.
-- A PR that doesn't go into the default branch never waits for it.
+- A PR that doesn't go into the default branch never waits for it. While GitHub doesn't say which branch that is, it waits.
 
 **The seat** (`conductor/outside-review.ts`). `readiness` asks it last, so with the setting, on autopilot and for a
 trivial change alike, no merge goes past it. `#merge` reads the setting once more under its lock, and lets go when the
 user has named somebody else since. The exact undo of a merge that broke main ("When main breaks") doesn't wait for
 it: it brings back code that was there, and main stays broken meanwhile. The review watch acts on it, once iStack's own check has passed the commit:
 - *It waits.* The ticket isn't ready, and says for whom and since when (`outside_waits`). After 10 minutes iStack asks
-  once, by the comment above or, for a person, by requesting their review. After 2 hours the ticket goes to the user:
+  once, by the comment above or, for a person, by requesting their review; when GitHub doesn't take that, the ticket
+  says so. 2 hours after it asked, never before it did, the ticket goes to the user, as it does at once when there are only words:
   "Merge without it" ("Go on without it" while iStack merges nothing by itself) or "Ask it again". Two hours is room
   for services that answer in minutes and limit reviews by the hour, and as long as a turn lasts, so its silence holds
   no other PR for longer.
 - *Without it* (`outside_skips`) holds for that commit and iStack's own updates of its branch on top. Everything else
   still holds the PR.
+- *Asked again*, words the user has had are no answer any more; it has 2 hours anew.
 - *It asks for changes.* A `fix` by adapter `outside` takes the place of iStack's pass: the same agent, within the same
   rounds and tries as a finding of iStack's own, then the user, who can have it go on without. The builder's dispute of
-  it is the user's to settle, not the group's. It isn't counted among what iStack's own reviewers found. Taken back
+  it is the user's to settle, not the group's, so once they have it go on without, one check looks and no group does
+  (`inDoubt`, `group.ts`). It isn't counted among what iStack's own reviewers found. Taken back
   before the agent starts, the ticket goes back to review.
 - Its words reach the agent as quoted data, and the window as text. iStack's comment on the PR has none of them.
 
 **The setting** (`GET`/`PUT /settings/outside-reviewer`, `review/outside-login.ts`; in every look's settings) is saved
 only once GitHub knows the login, as GitHub writes it. Refused, saying why: an unknown one, an organization, the user
 themselves (GitHub lets nobody approve their own PR), `github-actions[bot]` (any workflow writes as it, the PR's own
-too), and a service's nickname, which someone else may go by. One login is for every repo iStack works on, so on one it
-isn't set up for each PR waits its 2 hours.
+too), and a service's nickname, which someone else may go by. A login that GitHub answers with another one is
+refused too: its reviews may carry either.
+
+It is for iStack's own repo only (`outsiderOf`): another repo's PRs wait for nobody, so nothing of one repo reaches
+who the user named for the other. A line of its own for another repo can come once the engine works on those.
 
 ## Autopilot
 While autopilot is on, the user's yes to a merge isn't asked for on the tickets it covers, whatever

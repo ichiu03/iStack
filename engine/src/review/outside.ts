@@ -55,11 +55,19 @@ export interface GivenReviews {
 
 /** What the outside reviewer says of the PR's newest commit. */
 export type Word =
-  /** Nothing to change; `note` is what it wrote with a review that neither approves nor asks for changes. */
-  | { says: "passes"; note: string | null }
+  | { says: "passes" }
   | { says: "changes"; findings: Finding[] }
-  /** Nothing yet; `stands` when it asked for changes on an older commit and hasn't taken that back. */
-  | { says: "waits"; stands: boolean };
+  /**
+   * No yes yet; `stands` when it asked for changes on an older commit and hasn't taken that back, and `words`
+   * what it wrote in a review of this one that neither approves nor asks for changes: the user's to judge.
+   */
+  | { says: "waits"; stands: boolean; words: Wrote | null };
+
+/** The words of one of its reviews. */
+export interface Wrote {
+  id: string;
+  body: string;
+}
 
 const QUERY = `query($owner: String!, $name: String!, $pr: Int!, $reviews: String, $threads: String) {
   repository(owner: $owner, name: $name) {
@@ -103,6 +111,9 @@ interface Answer {
   };
 }
 
+/** One whose repo's default branch GitHub doesn't say counts as big, and waits. */
+const isBig = (into: string, main: { name: string } | null) => !main || into === main.name;
+
 /** Every review and conversation of a PR, as GitHub has them now. */
 export async function givenReviews(gh: Gh, repo: string, pr: number): Promise<GivenReviews> {
   const [owner, name] = repo.split("/");
@@ -119,7 +130,7 @@ export async function givenReviews(gh: Gh, repo: string, pr: number): Promise<Gi
     read.threads.push(...reviewThreads.nodes);
     const pages = { reviews: reviews.pageInfo, threads: reviewThreads.pageInfo };
     if (!Object.values(pages).some(({ hasNextPage }) => hasNextPage))
-      return { ...read, head: headRefOid, big: baseRefName === defaultBranchRef?.name };
+      return { ...read, head: headRefOid, big: isBig(baseRefName, defaultBranchRef) };
     for (const [list, { endCursor }] of Object.entries(pages))
       if (endCursor) after.set(list, endCursor);
   }
@@ -132,7 +143,7 @@ const isBy = (author: Author | null, login: string) => {
 };
 
 const DECIDES = ["APPROVED", "CHANGES_REQUESTED"];
-/** What CodeRabbit writes in a review for what it couldn't put on a line. */
+/** What CodeRabbit writes in a review for what it couldn't put on a line: the agent is given that too. */
 const OFF_LINE = /outside (?:the |of the )?diff range/i;
 
 const isBlank = (text: string) => !/[^\s\p{C}]/u.test(text);
@@ -152,43 +163,58 @@ const found = (body: string, at: Partial<Pick<Thread, "path" | "line">> = {}): F
 
 /**
  * What `login` says of the PR's newest commit, by what stands on GitHub now. A review it dismissed, or that
- * was dismissed, says nothing. It has spoken once it has reviewed that very commit: with a state that
- * decides, words, or a comment on a line; a mere answer in a conversation is no review. Then it asks for
- * changes while its last deciding review does and is of that commit, or while a comment it left on a line
- * is neither settled nor out of date, unless it approved after that.
+ * was dismissed, says nothing. Only its approval of that very commit lets the PR go on, and only while it has
+ * written no review with words after it: no code can tell praise from a problem it couldn't put on a line. It
+ * asks for changes once it has reviewed that commit, while its last deciding review does and is of that commit,
+ * or while a comment it left on a line is neither settled nor out of date, unless it approved after that.
  */
 export function wordOf({ head, big, reviews, threads }: GivenReviews, login: string): Word {
-  if (!big) return { says: "passes", note: null };
+  if (!big) return { says: "passes" };
   const own = reviews
     .filter(({ author, state }) => isBy(author, login) && !["DISMISSED", "PENDING"].includes(state))
     .sort((a, b) => (a.submittedAt ?? "").localeCompare(b.submittedAt ?? ""));
   const last = own.findLast(({ state }) => DECIDES.includes(state));
-  const since = last?.state === "APPROVED" ? own.indexOf(last) : 0;
-  const left = new Set(own.slice(since).map(({ id }) => id));
-  const began = (thread: Thread, from: Set<string>) => {
-    const [one] = thread.comments.nodes;
-    return isBy(one?.author ?? null, login) && from.has(one?.pullRequestReview?.id ?? "");
-  };
-  const here = own.filter(({ commit }) => commit?.oid === head);
-  const says = here.filter(
-    ({ id, state, body }) =>
-      DECIDES.includes(state) || !isBlank(body) || threads.some((one) => began(one, new Set([id]))),
-  );
-  const refuses = last?.state === "CHANGES_REQUESTED";
-  if (!says.length) return { says: "waits", stands: refuses };
-  const open = threads.filter((one) => !one.isResolved && !one.isOutdated && began(one, left));
-  const words = says.filter((one) => one === last && refuses);
-  const offLine = says.filter(
-    (one) => left.has(one.id) && !words.includes(one) && OFF_LINE.test(one.body),
-  );
-  const findings = [
-    ...open.map((one) => found(one.comments.nodes[0]?.body ?? "", one)),
-    ...[...words, ...offLine].map(({ body }) => found(body)),
-  ];
+  const approves = last?.state === "APPROVED";
+  const left = own.slice(approves ? own.indexOf(last) : 0);
+  const here = left.filter(({ commit }) => commit?.oid === head);
+  const findings = asked({ here, left, threads, last }, login);
   if (findings.length) return { says: "changes", findings: findings.slice(0, LIMITS.findings) };
-  if (refuses) return { says: "waits", stands: true };
-  const note = says.findLast(({ state, body }) => state === "COMMENTED" && !isBlank(body));
-  return { says: "passes", note: note?.body ?? null };
+  const wrote = here.findLast(({ state, body }) => state === "COMMENTED" && !isBlank(body));
+  if (last && approves && here.includes(last) && !wrote) return { says: "passes" };
+  const words = wrote ? { id: wrote.id, body: wrote.body } : null;
+  return { says: "waits", stands: last?.state === "CHANGES_REQUESTED", words };
+}
+
+/** Its reviews since what it last approved: of the newest commit, and all of them; `last` is the last that decides. */
+interface Since extends Pick<GivenReviews, "threads"> {
+  here: GivenReview[];
+  left: GivenReview[];
+  last: GivenReview | undefined;
+}
+
+/** What it asks to change; nothing before it has reviewed the newest commit. */
+function asked({ here, left, threads, last }: Since, login: string): Finding[] {
+  const began = (thread: Thread, from: GivenReview[]) => {
+    const [one] = thread.comments.nodes;
+    const id = one?.pullRequestReview?.id;
+    return isBy(one?.author ?? null, login) && from.some((review) => review.id === id);
+  };
+  // A mere answer in a conversation makes a review too, with no words of its own: that is none.
+  const reviewed = here.some(
+    (one) =>
+      DECIDES.includes(one.state) ||
+      !isBlank(one.body) ||
+      threads.some((thread) => began(thread, [one])),
+  );
+  if (!reviewed) return [];
+  const open = threads.filter((one) => !one.isResolved && !one.isOutdated && began(one, left));
+  const refusal = here.filter((one) => one === last && one.state === "CHANGES_REQUESTED");
+  if (!open.length && !refusal.length) return [];
+  const offLine = here.filter((one) => !refusal.includes(one) && OFF_LINE.test(one.body));
+  return [
+    ...open.map((one) => found(one.comments.nodes[0]?.body ?? "", one)),
+    ...[...refusal, ...offLine].map(({ body }) => found(body)),
+  ];
 }
 
 /** What it asks to change as a `fix`, which no agent of iStack's reviewed for. */

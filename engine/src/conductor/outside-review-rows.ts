@@ -13,6 +13,8 @@ export const OUTSIDE_TABLES = `CREATE TABLE IF NOT EXISTS outside_waits (
     since TEXT NOT NULL,
     ask_at TEXT NOT NULL,
     asked INTEGER NOT NULL DEFAULT 0,
+    refused INTEGER NOT NULL DEFAULT 0,
+    heard TEXT NOT NULL DEFAULT '',
     over INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (repo, pr),
     FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
@@ -33,10 +35,14 @@ export interface OutsideWait extends TicketKey {
   pr: number;
   login: string;
   head: string;
-  /** Since when (ISO), and when iStack asks for it by itself. */
+  /** Since when (ISO), and when iStack asks for it by itself; once it has (`asked`), when it did. */
   since: string;
   ask_at: string;
   asked: boolean;
+  /** GitHub didn't take that. */
+  refused?: boolean;
+  /** The review whose words sent the ticket to the user: asked again since, they are no answer any more. */
+  heard?: string;
   /** It ended: with an answer, or as it took too long and the ticket went to the user. */
   over: boolean;
 }
@@ -62,8 +68,8 @@ export interface OutsideStore {
 export function outsideStore(db: DatabaseSync): OutsideStore {
   const wait = db.prepare("SELECT * FROM outside_waits WHERE repo = :repo AND pr = :pr");
   const put = db.prepare(
-    `INSERT OR REPLACE INTO outside_waits (repo, number, pr, login, head, since, ask_at, asked, over)
-      VALUES (:repo, :number, :pr, :login, :head, :since, :ask_at, :asked, :over)`,
+    `INSERT OR REPLACE INTO outside_waits (repo, number, pr, login, head, since, ask_at, asked, refused, heard, over)
+      VALUES (:repo, :number, :pr, :login, :head, :since, :ask_at, :asked, :refused, :heard, :over)`,
   );
   const drop = db.prepare("DELETE FROM outside_waits WHERE repo = :repo AND pr = :pr");
   const skip = db.prepare("SELECT * FROM outside_skips WHERE repo = :repo AND pr = :pr");
@@ -74,10 +80,14 @@ export function outsideStore(db: DatabaseSync): OutsideStore {
   return {
     outsideWait(repo, pr) {
       const row = wait.get({ repo, pr }) as (OutsideWait & { asked: unknown }) | undefined;
-      return row && { ...row, asked: Boolean(row.asked), over: Boolean(row.over) };
+      const flags = { asked: !!row?.asked, refused: !!row?.refused, over: !!row?.over };
+      return row && { ...row, ...flags };
     },
-    putOutsideWait: ({ asked, over, ...row }) =>
-      put.run({ ...row, asked: Number(asked), over: Number(over) }),
+    putOutsideWait: ({ asked, refused = false, heard = "", over, ...row }) =>
+      put.run({
+        ...{ ...row, heard, asked: Number(asked) },
+        ...{ refused: Number(refused), over: Number(over) },
+      }),
     dropOutsideWait: (repo, pr) => drop.run({ repo, pr }),
     outsideSkip: (repo, pr) => skip.get({ repo, pr }) as unknown as OutsideSkip | undefined,
     putOutsideSkip: (row) => putSkip.run({ ...row }),

@@ -32,7 +32,7 @@ import { readCostKinds } from "../registry.ts";
 import { ciFailed, staysUndone } from "../review/done-check.ts";
 import { BLOCK, plain } from "../review/plain.ts";
 import { CLASH } from "../review/result.ts";
-import { readAutoMerge, readOutsideReviewer } from "../settings.ts";
+import { readAutoMerge } from "../settings.ts";
 import { prOf } from "./approval.ts";
 import { autopilotMerges, unaskedWords } from "./autopilot.ts";
 import { type BoardTickets, plainNames, readBoard } from "./board.ts";
@@ -42,12 +42,12 @@ import {
   closeFirst,
   hasPick,
   isForeign,
-  isUnanswered,
   isUnproven,
   type Known,
   labelPick,
   MERGE,
   mainPick,
+  outsideOf,
   pickOf,
   planWaits,
   resumePick,
@@ -92,6 +92,7 @@ import {
   whyNot,
   withdrawn,
 } from "./merges.ts";
+import { outsiderOf } from "./outside-review.ts";
 import { LABEL_WHY } from "./pr-waits.ts";
 import { noHome, noPaths } from "./review-words.ts";
 import { riskyWords } from "./risky.ts";
@@ -725,7 +726,8 @@ function toStart(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
 function stoppedFor({ sent_back, last_try }: BoardTicket, known: Known) {
   if (sent_back) return null;
   if (isForeign(known.reason)) return "foreign";
-  if (isUnanswered(known.reason)) return "unanswered";
+  const outside = outsideOf(known.reason);
+  if (outside) return outside;
   if (last_try?.outcome === "ticket_problem") {
     if (last_try.changed) return null;
     return known.corrected ? "corrected" : "problem";
@@ -734,6 +736,11 @@ function stoppedFor({ sent_back, last_try }: BoardTicket, known: Known) {
   return isUnproven(known.reason) ? "unproven" : null;
 }
 
+/** The ones of those that are said to be so, and not only that work on it stopped. */
+const OWN = ["problem", "corrected", "unanswered", "words_only"] as const;
+const isOwn = (more: string | null): more is (typeof OWN)[number] =>
+  OWN.some((one) => one === more);
+
 /** A ticket that is with the user: it stopped, or they sent it back. */
 function withUser(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
   const kind = ticket.sent_back ? "sent_back" : "stopped";
@@ -741,8 +748,7 @@ function withUser(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
   const live = reading.live.get(ticket.number);
   const by = known(reading, ticket, run);
   const more = stoppedFor(ticket, by);
-  const own = more === "problem" || more === "corrected" || more === "unanswered";
-  const what = WHAT[own ? more : kind];
+  const what = WHAT[isOwn(more) ? more : kind];
   return {
     ...{ ...entryOf(reading, ticket), for: kind, at: cameAt(reading, ticket) },
     ...{ what, todo: todoFor(more ?? kind, ticket.github) },
@@ -1054,7 +1060,13 @@ function reviewedOn(store: TicketStore, { repo, number, state }: RoutedTicket): 
  */
 export async function look(
   store: TicketStore,
-  { repo, gh, now, settingsFile }: Pick<CatchUpDeps, "repo" | "gh" | "now" | "settingsFile">,
+  {
+    repo,
+    gh,
+    now,
+    settingsFile,
+    registryFile,
+  }: Pick<CatchUpDeps, "repo" | "gh" | "now" | "settingsFile" | "registryFile">,
   ms: number,
   all: TicketKey[] = finishedOn(store, repo),
 ) {
@@ -1069,7 +1081,7 @@ export async function look(
     over();
   }, ms);
   const setting = (await readAutoMerge(settingsFile)) === "on";
-  const terms = { now, setting, outside: await readOutsideReviewer(settingsFile) };
+  const terms = { now, setting, outside: await outsiderOf({ settingsFile, registryFile }, repo) };
   for (const { number } of all) {
     if (late) break;
     const pr = prOf(store, { repo, number }) as number;

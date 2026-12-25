@@ -4,10 +4,10 @@ import type { Attempt, RoutedTicket, TicketKey } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
 import { type PrView, readCi, viewPr } from "../review/gather.ts";
 import { CLASH, OUTSIDE } from "../review/result.ts";
-import { readNames, readOutsideReviewer } from "../settings.ts";
+import { readNames } from "../settings.ts";
 import { isAgain } from "./again.ts";
 import { claimRun, type FixedPr, type RunPlaces, startLimits } from "./dispatch.ts";
-import { stillAsks } from "./outside-review.ts";
+import { outsiderOf, stillAsks } from "./outside-review.ts";
 import { prWaits } from "./pr-waits.ts";
 import { routingInput } from "./route.ts";
 import type { Runner } from "./run.ts";
@@ -146,7 +146,7 @@ export async function launch(
   const trusted = [repo.split("/")[0] as string, ...(login ? [login] : [])];
   const bodyHash = bodyFacts(issue.body).hash;
   // A fix runs on its PR's branch: only while GitHub has the PR open at the commit reviewed.
-  const outsider = () => readOutsideReviewer(deps.settingsFile);
+  const outsider = () => outsiderOf(deps, key.repo);
   const pr = await changedPr(store, deps.gh, key, { now: runner.now(), outsider });
   await askAwaited(store, deps.gh, key, asking);
   const limits = await startLimits(deps); // last: the user may have switched the daily limit on since
