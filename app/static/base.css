@@ -641,3 +641,109 @@ button {
   flex-wrap: wrap;
   gap: 8px;
 }
+
+/* With more than one repo (repo-name.ts): the name of the one on show, with what goes on in the others beside
+   it, opens the list of them. The looks give it their colours, and say where the two parts go. */
+.repo-switch {
+  position: relative;
+  min-width: 0;
+}
+[data-look] .repo-button {
+  max-width: 100%;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+[data-look] .repo-button.repo-shown {
+  display: flex;
+  min-width: 0;
+  padding: 0;
+}
+.repo-whole {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+}
+/* The mark that it opens something. */
+.repo-whole::after {
+  content: "";
+  flex: none;
+  align-self: center;
+  width: 7px;
+  height: 7px;
+  margin: 0 2px 4px 8px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.repo-shown[aria-expanded="true"] .repo-whole::after {
+  margin-bottom: -4px;
+  transform: rotate(225deg);
+}
+/* One line high, with its last line in it: where the whole name doesn't fit on one, the owner's part goes under
+   it, out of sight, and what is left is the repo's own. */
+.repo-fits {
+  display: flex;
+  flex-wrap: wrap-reverse;
+  align-content: flex-end;
+  min-width: 0;
+  height: 1lh;
+  overflow: hidden;
+}
+.repo-part {
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.repo-elsewhere {
+  display: flex;
+  min-width: 0;
+}
+/* What waits keeps its room before what Alfred is at. */
+.repo-elsewhere .repo-part:last-child {
+  flex: none;
+}
+.repo-elsewhere .repo-part + .repo-part::before {
+  content: "·";
+  margin: 0 6px;
+}
+.repo-list {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 8px);
+  left: 0;
+  width: 380px;
+  max-height: calc(100 * var(--vh) - 180px);
+  overflow: hidden auto;
+  padding: 6px;
+  font-size: 15px;
+  line-height: 20px;
+  text-shadow: none;
+}
+[data-look] .repo-entry {
+  display: block;
+  width: 100%;
+  padding: 9px 12px;
+  font: inherit;
+}
+[data-look] .repo-entry.repo-pick {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 1px 12px;
+}
+[data-look] .repo-entry:disabled {
+  cursor: default;
+}
+.repo-named {
+  font-weight: 700;
+}
+:is(.repo-named, .repo-wrong, .repo-open) {
+  overflow-wrap: anywhere;
+}
+:is(.repo-says, .repo-wrong) {
+  grid-column: 1 / -1;
+}

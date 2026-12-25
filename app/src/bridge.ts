@@ -27,6 +27,7 @@ import type {
   PstackView,
   QuestionAnswer,
   ReportWindow,
+  ReposView,
   Results,
   ReviewsState,
   Role,
@@ -178,9 +179,28 @@ export interface IstackBridge extends AlfredBridge {
   keepTicket(id: string): Promise<void>;
 }
 
-/** IPC channels between preload and main, one per bridge method but for the ticket decisions. */
-export type Channel =
+/** The window's whole bridge: iStack's own repo's, and the way to every other's. */
+export interface IstackWindow extends IstackBridge {
+  /** Every repo iStack is on or has been, with what waits in each. */
+  repos(): Promise<ReposView>;
+  /** The same bridge for another repo, "owner/name": nothing it asks can be about any but that one. */
+  of(repo: string): IstackBridge;
+  /** The repo the user last picked, "owner/name"; empty for iStack's own. */
+  shownRepo(): Promise<string>;
+  keepShownRepo(repo: string): Promise<void>;
+}
+
+/** What the window asks of the app itself, or of the engine about no repo. */
+export type AppChannel =
   | "engine:connection"
+  | "alfred:dictate"
+  | "window:present"
+  | "repos:get"
+  | "shown:get"
+  | "shown:keep";
+
+/** What it asks about one repo: these go out with the repo's name and no other way (preload.cts). */
+export type RepoChannel =
   | "settings:get"
   | "planted:set"
   | "planted:seen"
@@ -226,8 +246,6 @@ export type Channel =
   | "try:stop"
   | "alfred:get"
   | "alfred:write"
-  | "alfred:dictate"
-  | "window:present"
   | "unsent:get"
   | "unsent:keep"
   | "ticket:last"

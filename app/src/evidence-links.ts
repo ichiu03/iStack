@@ -3,12 +3,10 @@
 // each only if it is one of the repo's GitHub pages. The main process keeps them and opens nothing
 // else, so the window can't add a link.
 import type { Board, CatchUp } from "../../engine/src/api.ts";
+import { REPO } from "./which.ts";
 
 const PAGE =
   /^(?:issues\/[1-9][0-9]*|pull\/[1-9][0-9]*(?:#issuecomment-[1-9][0-9]*)?|actions\/runs\/[1-9][0-9]*(?:\/job\/[1-9][0-9]*(?:#step:[1-9][0-9]*:1)?|\/artifacts\/[1-9][0-9]*)?|blob\/[0-9a-f]{40}(?:\/[A-Za-z0-9%._~-]+)+)$/;
-
-/** A repo as the board names it: "owner/name". */
-const REPO = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
 
 /** The URL parser reads it back unchanged, which also refuses dot segments, encoded or not. */
 const isPlain = (url: string) => URL.canParse(url) && new URL(url).href === url;

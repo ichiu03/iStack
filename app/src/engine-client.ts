@@ -25,6 +25,7 @@ import {
   type PlantedSetting,
   type PstackView,
   type ReportWindow,
+  type ReposView,
   type Results,
   type ReviewsState,
   ROUTES,
@@ -169,6 +170,14 @@ export async function ensureEngine(options: EnsureOptions): Promise<EngineConnec
   }
 }
 
+/** `path` at the engine, about the repo that `url` names (`aboutRepo`, which.ts), or iStack's own. */
+function addressOf(url: string, path: string): URL {
+  const address = new URL(path, url);
+  const repo = new URL(url).searchParams.get("repo");
+  if (repo !== null) address.searchParams.set("repo", repo);
+  return address;
+}
+
 /** A GET, or a PUT (or `method`) when there is a body; a non-2xx answer throws with the reply. */
 async function call<T>(url: string, path: string, body?: object, method = "PUT"): Promise<T> {
   const init = body && {
@@ -176,10 +185,13 @@ async function call<T>(url: string, path: string, body?: object, method = "PUT")
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   };
-  const res = await fetch(`${url}${path}`, init);
+  const res = await fetch(addressOf(url, path).href, init);
   if (!res.ok) throw new Error(`Engine answered ${res.status}: ${await res.text()}`);
   return (await res.json()) as T;
 }
+
+/** Every repo iStack is on or has been, with what waits in each. */
+export const getRepos = (url: string) => call<ReposView>(url, ROUTES.repos);
 
 export const getSettings = (url: string) => call<Settings>(url, ROUTES.settings);
 

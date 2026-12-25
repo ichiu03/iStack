@@ -15,6 +15,7 @@ import { startEngine } from "../engine/src/server.ts";
 import type { ClaudeTurn } from "./alfred-claude-cli.ts";
 import type { GhIssue, GhWorld } from "./alfred-gh-cli.ts";
 import { storeAt } from "./starts-world.ts";
+import { ticketBody } from "./ticket-body.ts";
 import { REGISTRY, type RunWorld, runWorld } from "./worker-fake.ts";
 
 // Each of these tests starts dozens of processes (git, bash, the fake gh and claude): 2 to 3 s alone,
@@ -22,6 +23,7 @@ import { REGISTRY, type RunWorld, runWorld } from "./worker-fake.ts";
 // clock, so one that hangs still fails.
 vi.setConfig({ testTimeout: 20_000 });
 
+export { ticketBody };
 export const REPO = "owner/repo";
 const LABELS = [
   ...[
@@ -35,19 +37,6 @@ const LABELS = [
   ],
   ...["complexity:low", "complexity:medium", "size:S", "size:M"],
 ];
-
-/** A ticket body that passes the script's checks, with what the test changes in it. */
-export function ticketBody(over: Partial<Record<string, string>> = {}): string {
-  const sections = {
-    ...{ Type: "docs", Goal: "The README says how to start.", Why: "New users get stuck." },
-    ...{ "Done criteria": "- [ ] README has a Start section. Check: `grep Start README.md`" },
-    ...{ "Files likely touched": "`README.md`", Risk: "low", Complexity: "low", Size: "S" },
-    ...over,
-  };
-  return Object.entries(sections)
-    .map(([name, text]) => `### ${name}\n${text}`)
-    .join("\n\n");
-}
 
 export const drafts = (...titles: string[]) => ({
   ...{ say: "Here is what I drafted.", question: null },

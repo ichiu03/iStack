@@ -62,6 +62,8 @@ export interface AlfredBridge {
 
 export interface AlfredHost {
   bridge: AlfredBridge;
+  /** Whether what he is asked about is on the page; it is when not said (frame.ts). */
+  shown?(): boolean;
   /** Something of this part's changed: the core draws again. */
   changed(): void;
   /** Opens or closes Alfred's panel; one that waits under another panel goes too. */
@@ -118,6 +120,7 @@ export function alfredPart(window: AlfredHost): AlfredPart {
       words.goTo(beingChanged(now), typedFor(now), !active(now.state) && asksSoon());
       window.changed();
       const speaking = Boolean(now.state?.speaking);
+      if (window.shown?.() === false) return; // the chat on the page is another repo's
       if (speaking || held) holdReading(speaking);
       held = speaking;
     },

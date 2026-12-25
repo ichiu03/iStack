@@ -87,7 +87,7 @@ export interface State {
   selected: string | null;
   /** Where each ticket is on show, part by part (core-order.ts). */
   order: string[];
-  /** When the user last touched the window. */
+  /** When the user last touched the window: what they look at or point at stays where it is (core-order.ts). */
   touched: number;
   /** They just did something to a ticket, so the next board may put the list in order at once. */
   acted: boolean;
@@ -143,10 +143,41 @@ export interface State {
   decisions: DecisionsRead;
 }
 
-export const firstState = (): State => ({
-  ...{ look: "midnight", board: null, selected: null, panel: null, whyOpen: false, miss: null },
+/** What is the user's own and the same whichever repo is on show. */
+export type Shared = Pick<
+  State,
+  | "touched"
+  | ("look" | "voice" | "agents" | "roles" | "leftovers" | "saving" | "settingsError")
+  | ("names" | "nameText" | "namesError" | "outsiderText" | "outsiderError")
+>;
+
+export const sharedState = (): Shared => ({
+  ...{ look: "midnight", touched: 0 },
+  ...{ voice: null, agents: [], roles: null, saving: false, settingsError: null },
+  ...{ names: null, nameText: "", namesError: null, outsiderText: null, outsiderError: null },
+  leftovers: { found: null, doing: null, error: null, said: null, ticked: new Set() },
+});
+
+/** `own` with what is in `shared` read from there and written there, so that every repo's state has the same. */
+function sharing(own: Omit<State, keyof Shared>, shared: Shared): State {
+  const state = { ...own, ...shared };
+  for (const name of Object.keys(shared) as (keyof Shared)[]) {
+    Object.defineProperty(state, name, {
+      enumerable: true,
+      get: () => shared[name],
+      set: (value) => Object.assign(shared, { [name]: value }),
+    });
+  }
+  return state;
+}
+
+/** One repo's state at the start, on what it shares with the others'. */
+export const firstState = (shared = sharedState()): State => sharing(ownState(), shared);
+
+const ownState = (): Omit<State, keyof Shared> => ({
+  ...{ board: null, selected: null, panel: null, whyOpen: false, miss: null },
   pstackOpen: false,
-  ...{ chatUnder: false, arriving: null, order: [], touched: 0, acted: false },
+  ...{ chatUnder: false, arriving: null, order: [], acted: false },
   status: { state: "connecting", text: "Connecting to the engine…" },
   ...{
     held: new Map(),
@@ -160,13 +191,10 @@ export const firstState = (): State => ({
     proofs: new Map(),
   },
   results: { window: "30d", read: null, error: null },
-  ...{ voice: null, agents: [], saving: false, settingsError: null },
-  ...{ autoMerge: null, cloud: null, roles: null, names: null, nameText: "", namesError: null },
-  ...{ outsiderText: null, outsiderError: null },
+  ...{ autoMerge: null, cloud: null },
   sync: { at: null, running: false, error: null },
   report: { last: null, read: false, making: false, error: null, left: null },
-  leftovers: { found: null, doing: null, error: null, said: null, ticked: new Set() },
-  ...{ log: "Loading…", decisions: NOT_READ, noAlfred: null },
+  ...{ log: "Loading…", decisions: NOT_READ },
 });
 
 export const hasTicket = (board: Board, id: string) =>
@@ -231,6 +259,10 @@ export function problem(error: unknown): string {
     return plain;
   }
 }
+
+/** Why the engine takes nothing for that repo, or not any more (which-repo.ts there); null for any other error. */
+export const noSuchRepo = (error: unknown): string | null =>
+  /Engine answered 40[09]:/.test((error as Error).message) ? problem(error) : null;
 
 /** The engine's own words when it answered with an error; null when it didn't answer at all. */
 export const refusal = (error: unknown): string | null =>

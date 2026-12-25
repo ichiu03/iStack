@@ -1,12 +1,25 @@
 // What the window keeps over a restart, each in a small file beside the settings that only the user can
-// read: what they typed to Alfred and didn't send, and the ticket they last turned to. It goes nowhere
-// else, not into the repo or a log.
+// read: what they typed to Alfred and didn't send, and the ticket they last turned to, each per repo, and
+// which repo they picked. It goes nowhere else, not into the repo or a log. What names another repo than
+// iStack's own is in `calls/`, which no agent may read (engine/src/kept-places.ts).
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { settingsPath } from "../../engine/src/api.ts";
+import { OWN, type Which } from "./which.ts";
 
-export const keptPath = (env: NodeJS.ProcessEnv, name: "unsent-words" | "last-ticket"): string =>
-  join(dirname(settingsPath(env)), name);
+export function keptPath(
+  env: NodeJS.ProcessEnv,
+  name: "unsent-words" | "last-ticket",
+  which: Which = OWN,
+): string {
+  const home = dirname(settingsPath(env));
+  if (which === OWN) return join(home, name);
+  return join(home, "calls", ...which.toLowerCase().split("/"), name);
+}
+
+/** The file with the name of the repo the user picked; none while that is iStack's own. */
+export const shownPath = (env: NodeJS.ProcessEnv): string =>
+  join(dirname(settingsPath(env)), "calls", "shown-repo");
 
 /** "" when there is none, or it can't be read; one that is there is then set aside, not written over. */
 export function readKept(file: string): string {

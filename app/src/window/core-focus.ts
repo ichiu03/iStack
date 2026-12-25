@@ -194,26 +194,30 @@ export function keepFocus(): Focus {
 /** Whether a key pressed here is text or belongs to a control, never a shortcut. */
 function typing(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
-  const kept = [byTestId(IDS.panel), byTestId(IDS.call)];
+  const kept = [byTestId(IDS.panel), byTestId(IDS.call), byTestId(IDS.repoList)];
   return target.closest(["input, textarea, select, [contenteditable]", ...kept].join()) !== null;
 }
 
 export type Shortcut = "j" | "k" | "a" | "s" | "z";
 
 /**
- * Calls `press` for J, K, A, S and Z, and `leave` for Escape anywhere. Every other key pressed outside
- * a field is first put to `held`, which says whether it is to do nothing.
+ * Calls `press` for J, K, A, S and Z, and `leave` for Escape anywhere, while its repo is on show. Every other
+ * key pressed outside a field is first put to `held`, which says whether it is to do nothing.
  */
 export function listenForKeys(
   press: (key: Shortcut) => void,
   leave: () => void,
   held: () => boolean,
+  shown: () => boolean,
 ): void {
-  document.addEventListener("keydown", (event) => {
+  const pressed = (event: KeyboardEvent) => {
     if (event.key === "Escape") return leave();
     if (typing(event.target) || held()) return;
     const key = event.key.toLowerCase();
     if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
     if (/^[jkasz]$/.test(key)) press(key as Shortcut);
+  };
+  document.addEventListener("keydown", (event) => {
+    if (shown()) pressed(event);
   });
 }
