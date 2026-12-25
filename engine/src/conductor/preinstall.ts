@@ -80,7 +80,13 @@ function watchDisk(dir: string, most: number, full: () => void): () => void {
   return () => clearInterval(timer);
 }
 
-/** Runs `command` in `dir` with `env` until it ends; `signal`, or a limit, kills it and everything it started. */
+/** How long what a command said last is waited for once it has ended. */
+const HEARD_MS = 2000;
+
+/**
+ * Runs `command` in `dir` with `env` until it ends; `signal`, or a limit, kills it and all of its process group,
+ * and what of that is left as it ends goes too. What left the group is for whoever runs such a thing to end.
+ */
 export function runIn(
   dir: string,
   command: string[],
@@ -109,6 +115,12 @@ export function runIn(
         // It has just ended by itself.
       }
     };
+    // What it left behind may hold its output open for as long as it likes, so nobody waits for that.
+    let heard: NodeJS.Timeout | undefined;
+    child.once("exit", () => {
+      kill();
+      heard = setTimeout(() => child.stderr?.destroy(), HEARD_MS);
+    });
     const stop = (why: string) => () => {
       past ??= why;
       kill();
@@ -126,6 +138,7 @@ export function runIn(
     if (signal?.aborted) kill();
     const over = () => {
       clearTimeout(timer);
+      clearTimeout(heard);
       calm?.();
       signal?.removeEventListener("abort", kill);
     };

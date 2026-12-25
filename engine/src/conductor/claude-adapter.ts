@@ -21,7 +21,7 @@ import {
 import { costSoFar, costUsd } from "../ledger/prices.ts";
 import { OF_PR, refuseNames } from "../private-names.ts";
 import { CLASH } from "../review/result.ts";
-import { installApart, StillRuns } from "../try/packages.ts";
+import { installApart, NotTheTree } from "../try/packages.ts";
 import { atWork, claudesAtWork } from "./at-work.ts";
 import { branchChange, NotTrivial } from "./branch-files.ts";
 import { type BriefInput, buildBrief, clashOf } from "./brief.ts";
@@ -503,7 +503,7 @@ export class ClaudeRun implements WorkerRun {
       const electron = await installApart(clone, env, this.install.signal);
       return `${INSTALLED} from pnpm-lock.yaml before you started, in a sandbox that reaches only the package registry, as ${unsafe} (no scripts, no pnpmfile).${electron}`;
     } catch (error) {
-      if (error instanceof StillRuns) throw error;
+      if (error instanceof NotTheTree) throw error;
       const [why] = message(error).split("\n");
       return `the engine couldn't install the packages in a sandbox, where they have to be as ${unsafe}: ${why}.`;
     }

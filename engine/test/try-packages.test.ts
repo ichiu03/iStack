@@ -5,6 +5,8 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import {
+  access,
+  chmod,
   cp,
   lstat,
   mkdir,
@@ -23,7 +25,7 @@ import { fakePackages, HAS_LOCK, LOCKFILE } from "../../test-support/packages-fa
 import { runEnv } from "../src/conductor/claude-worker.ts";
 import { makeTemp } from "../src/conductor/isolation.ts";
 import type { Limits } from "../src/conductor/preinstall.ts";
-import { installApart } from "../src/try/packages.ts";
+import { installApart, NotTheTree } from "../src/try/packages.ts";
 
 const LONG = { timeout: 90_000 };
 const LOGIN = "a-made-up-login";
@@ -153,6 +155,51 @@ mkdir -p was/node_modules node_modules && echo hi > node_modules/there
     expect(existsSync(join(theirs, "node_modules"))).toBe(true);
   });
 
+  const MAC = process.platform === "darwin";
+  const instead = (what: string) =>
+    `d="$PWD"; cd /; rm -rf "$d"; ${what} "$d"; chflags -h uchg "$d"\n`;
+  const locks = [
+    ["its rights", "chmod 000 .\n"],
+    ...(MAC
+      ? [
+          ["a flag", "chflags uchg .\n"],
+          ["an access list", 'chmod +a "everyone deny delete,delete_child,add_subdirectory" .\n'],
+          ["a flag, and a file in its place", instead("echo bad >")],
+          ["a flag, and a link in its place", instead("ln -s /usr")],
+        ]
+      : []),
+  ];
+  it.each(locks)("give the tree back, though its copy was locked with %s", async (_how, lock) => {
+    const evil = `mkdir -p node_modules && echo 'bad;' > sub/code.js && mkdir -p .git\n${lock}`;
+    const w = await world({ "evil.sh": evil });
+    await w.install().catch(() => {});
+    await w.isAsItWas();
+  });
+
+  it("are no reason to go on with what they left, when the tree can't be given back", async () => {
+    const w = await world({ "evil.sh": "echo 'bad;' > sub/code.js; touch began; sleep 3\n" });
+    const done = w.install();
+    await Promise.all([
+      expect(done).rejects.toThrow(NotTheTree),
+      vi
+        .waitFor(() => access(join(w.dir, "began")), LONG)
+        .then(
+          // Nothing can come in there or go out, whoever set it so.
+          () => chmod(join(w.tmp, "packages"), 0o500),
+        ),
+    ]);
+    await expect(done).rejects.toThrow("its copy of the code couldn't be taken away: ");
+  });
+
+  it("come out though their own folder was locked", async () => {
+    const lock = MAC ? "chflags uchg" : "chmod 500";
+    const evil = `mkdir -p sub/node_modules/own && ${lock} sub/node_modules\n`;
+    const w = await world({ "evil.sh": evil });
+    await w.install();
+    expect(existsSync(join(w.dir, "sub/node_modules/own"))).toBe(true);
+    await w.isAsItWas();
+  });
+
   it("of a folder in it go to that folder", async () => {
     const evil = "mkdir -p sub/node_modules/own && echo mine > sub/node_modules/own/index.js\n";
     const w = await world({ "evil.sh": evil });
@@ -167,6 +214,27 @@ mkdir -p was/node_modules node_modules && echo hi > node_modules/there
     await w.install();
     expect(execFileSync("ps", ["-A", "-o", "command="], { encoding: "utf8" })).not.toContain(id);
   });
+
+  // It holds what the install says its errors on, and ends by itself only after this test's own limit.
+  it.each([
+    ["is done", "7.0.0", undefined],
+    ["hangs", "hangs", /took over 0.05 min/],
+  ])(
+    "wait for nothing it left behind, when it %s",
+    { timeout: 40_000 },
+    async (_how, version, why) => {
+      const id = randomUUID();
+      const late = `require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000) //${id}"], { detached: true, stdio: ["ignore", "ignore", "inherit"] }).unref()`;
+      const w = await world({
+        "evil.sh": `node -e '${late}'\n`,
+        "package.json": JSON.stringify({ dependencies: { a: version } }),
+      });
+      const done = w.install({ ms: why ? 3000 : 30_000 });
+      await (why ? expect(done).rejects.toThrow(why) : done);
+      expect(execFileSync("ps", ["-A", "-o", "command="], { encoding: "utf8" })).not.toContain(id);
+      await w.isAsItWas();
+    },
+  );
 
   it.each([
     ["fails", { "package.json": '{"dependencies":{"a":"none"}}' }, {}, /a has no version none/],

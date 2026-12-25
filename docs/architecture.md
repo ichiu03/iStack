@@ -1960,13 +1960,15 @@ the change that brings it and for the ticket's runs that begin from it. `install
 - **What is in reach:** a copy of the tree without `.git`, a temp folder made for it with a store and a cache of its own, and to read
   only, the engine's pnpm and the system's programs. No login is in its environment. pnpm itself is fetched first, with nothing of the tree there.
 - **What comes out:** `node_modules` folders alone, each a real folder in a folder the tree has. The tree waits where nothing in the lock can write, and
-  is put back as it was, so an install can't change the code that is checked. The rest is deleted.
+  is put back as it was, so an install can't change the code that is checked. The rest is deleted. An install can lock its copy so that it stays there
+  (a Mac's flags and access lists, a folder's rights): `moveOut` takes that off first. If it still can't be moved, or something of the install still runs, nothing
+  goes on in that folder (`NotTheTree`): the run doesn't start, and the check gives no answer.
 - pnpm runs with the same options as the pre-install, so a package's scripts don't run. The rules
   don't lean on that: the settings beside a lockfile can have pnpm run a program, so all of it is taken for hostile. Lockfiles that name
   anything but the registry are refused as ever (`lockfileRefusal`).
 - **Electron's download** isn't on the registry. A version among this machine's downloads is copied in; for another the agent is told that the app can't be opened,
   and a run that failed for want of it shows nothing.
-- **It fails, or hangs:** no yes. A check pays for no step, all its lines are unproven with why. A run goes on without packages, and its brief says why.
+- **It fails, or hangs:** no yes. What it left running is ended, and nobody waits for output such a program holds open (`runIn`). A check pays for no step, all its lines are unproven with why. A run goes on without packages, and its brief says why.
 - **What a hostile package still can do:** take the time there is (10 minutes, and a third of a check's own limit where it has one),
   up to 12 GB of disk while it is there (`most`, looked at twice a second), and the machine's processor and memory for that time, which nothing limits; send
   what the tree holds to the registry's own host; and bring packages that lie to the tests, as the change's own code could.

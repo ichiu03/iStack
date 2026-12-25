@@ -5,12 +5,14 @@
 //
 // Nothing of it is trusted once it is over, so of all it leaves only the folders of packages are taken, each put
 // in the untouched tree at the place it was made for. The tree waits elsewhere meanwhile, out of its reach.
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { cp, lstat, mkdir, readdir, realpath, rename, writeFile } from "node:fs/promises";
+import { chmod, cp, lstat, mkdir, readdir, realpath, rename, writeFile } from "node:fs/promises";
 import { join, sep } from "node:path";
+import { promisify } from "node:util";
 import { RUN_TEMP_DIRS, runEnv } from "../conductor/claude-worker.ts";
-import { remove } from "../conductor/delete.ts";
+import { isFolder, moveAway, remove } from "../conductor/delete.ts";
 import { ELECTRON, electronVars } from "../conductor/electron.ts";
 import { readUntrusted } from "../conductor/isolation.ts";
 import {
@@ -31,8 +33,11 @@ const MOST = 12e9;
 /** How big a lockfile may be. */
 const MOST_LOCKFILE = 32 * 1024 * 1024;
 
-/** Something of an install is still running, which could change the tree: nothing may be run or read there. */
-export class StillRuns extends Error {}
+/**
+ * What is at the tree's place can't be trusted: something of an install still runs, or the copy it had there
+ * couldn't be taken away. Nothing may be run or read there.
+ */
+export class NotTheTree extends Error {}
 
 export interface ApartPlaces {
   /** The tree, whose packages go in it. */
@@ -52,6 +57,21 @@ async function foldersOf(dir: string): Promise<string[]> {
   return ["", ...paths.filter(({ one }) => one.isDirectory()).map(({ path }) => path)];
 }
 
+/**
+ * Moves what the install made, whatever it set on that to have it stay. `moveAway` sees to a folder's flags and
+ * access list on a Mac; left are its owner's rights, without which it can't come into another folder, and
+ * the flags of a file or a link in its place. Only once nothing of it runs, which could put a link there.
+ */
+async function moveOut(from: string, to: string): Promise<void> {
+  await moveAway(from, to).catch(async (error) => {
+    if (await isFolder(from)) await chmod(from, 0o700);
+    else if (process.platform === "darwin")
+      await promisify(execFile)("/usr/bin/chflags", ["-h", "nouchg,nouappnd", from]);
+    else throw error;
+    await rename(from, to);
+  });
+}
+
 /** Puts each folder of packages made in `from` in the same place in `dir`, and nothing else of it. */
 async function take(folders: string[], from: string, dir: string): Promise<void> {
   if (!(await lstat(from)).isDirectory()) throw new Error("its folder was replaced");
@@ -61,7 +81,7 @@ async function take(folders: string[], from: string, dir: string): Promise<void>
     // A folder swapped for a link would have us take one of the user's.
     if (there !== join(root, path)) continue;
     const made = await lstat(join(there, PACKAGES)).catch(() => null);
-    if (made?.isDirectory()) await rename(join(there, PACKAGES), join(dir, path, PACKAGES));
+    if (made?.isDirectory()) await moveOut(join(there, PACKAGES), join(dir, path, PACKAGES));
   }
 }
 
@@ -118,7 +138,7 @@ async function install(
 /**
  * Installs the packages that the lockfile of `dir` pins, by the rules of the engine's own install (preinstall)
  * and behind the lock. Answers what to say of Electron: "" when it is there or isn't used. Throws why there are
- * no packages, with the tree as it was; and StillRuns when something of it couldn't be ended.
+ * no packages, with the tree as it was; and NotTheTree when that can't be had.
  */
 export async function installApart(
   places: ApartPlaces,
@@ -145,9 +165,13 @@ export async function installApart(
     ]);
     // On Linux all of it is gone with its sandbox (SETTLE in registry-lock.ts).
     const left = process.platform === "darwin" ? await endLeft(join(apart, "mark")) : null;
-    await rename(dir, made).catch(() => {});
-    await rename(given, dir);
-    if (left) throw new StillRuns(left);
+    if (left) throw new NotTheTree(left);
+    // Whatever it did to its copy to have that stay (`moveOut`): the engine goes on with what is there.
+    await moveOut(dir, made)
+      .then(() => rename(given, dir))
+      .catch((error: Error) => {
+        throw new NotTheTree(`its copy of the code couldn't be taken away: ${error.message}`);
+      });
     if (done.status === "rejected") throw done.reason;
     await take(folders, made, dir);
     return done.value;

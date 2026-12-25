@@ -1,7 +1,9 @@
 // A small pull request that brings a package, once it is in the ticket's branch: the ticket's next run has the
 // packages, installed in a sandbox alone. And one that got no answer says so, and why, on its ticket.
-import { readFileSync } from "node:fs";
-import { afterEach, describe, expect, it } from "vitest";
+import { existsSync, readFileSync } from "node:fs";
+import { access, chmod } from "node:fs/promises";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   fakePackages,
   HAS_LOCK,
@@ -87,6 +89,27 @@ describe("the run after a part that brought a package", LONG, () => {
     expect(w.told(2)).toContain(ASKED.pick);
     await w.hasIt();
   });
+
+  it.runIf(HAS_LOCK)(
+    "never begins, when its code can't be put back after the install",
+    async () => {
+      const also = file("evil.sh", "touch began; sleep 3");
+      const w = await broughtIn((runs) => ranWorld(runs), "2.0.0", [WHOLE], also);
+      const going = w.go();
+      await vi.waitFor(async () => {
+        const { worktree, log } = w.attempts()[1] ?? {};
+        await access(join(String(worktree), "began"));
+        // Nothing can come in there or go out, whoever set it so.
+        await chmod(join(String(log).replace(/\.log$/, ".tmp"), "packages"), 0o500);
+      }, LONG);
+      await going;
+      expect(w.attempts()[1]).toMatchObject({
+        outcome: "unstarted",
+        reason: expect.stringContaining("its copy of the code couldn't be taken away"),
+      });
+      expect(existsSync(w.file("turns/brief-2.md"))).toBe(false);
+    },
+  );
 
   it("goes on without it, and is told why, when that fails", async () => {
     const w = await brought("none", WHOLE);
