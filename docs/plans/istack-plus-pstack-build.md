@@ -942,3 +942,7 @@ change 4.2; those stay as built until their replacement is in.
 - 2026-12-25, 13:11: #196 turned red in units (1) and (3), not by its own doing: three tests fail each day from 18:00 to midnight by the machine's clock, as iStack keeps the Mac awake when midnight is under six hours off.
   GitHub runs in UTC, so every pull request would be red from 1 pm here. Fixed in #197: the world they share starts at noon. A cloud session runs all unit tests at five times of day to find others.
   10.4 step 4's trial on GitHub: a sender that fails at its start doesn't stop the agent's step; an upload killed as it began left its name free, against what issue 839 says of one that fails at the end, so its session tries more places.
+- 2026-12-25, 13:15: #194's five findings are fixed (483d44ad), read by me and found right: each check, of a part or of the whole, is told of every no still open on the ticket's branch, from any run (`openNoes`, `piece_told`).
+  No second full check for that rule: it is part of the integration review. Joined with build/pstack and #197 (f1b601e4), text updated, GitHub tests it. #196 is joined with #197 too (7902a52e).
+  #195's fresh check (ba1a24c5): fix first. No request can reach a wrong repo, but when the shown repo goes off, the window goes to iStack's own by itself while the user types or presses, and that goes on there. Sent back with eight smaller
+  points: with one repo it asks for the list every 15 s, not 2; "File it" is held after a switch; four rules get the tests they lack.
