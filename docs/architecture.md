@@ -2723,7 +2723,7 @@ merging by itself is set to. How to work through a night is pstack's (`autonomou
   checked again as what it is, once for each commit and risk (`riskStep`), and is the user's after that.
 - **Turns** ("One at a time") count only PRs that iStack may merge as things are set (`takesTurns`): while merging
   by itself is off, one that autopilot doesn't cover holds up no covered one. A covered one behind another
-  covered one keeps autopilot on.
+  covered one keeps autopilot on for as long as that one has its turn.
 - **Whose commit it is.** A PR whose
   newest commit isn't iStack's own (`isOurs`: an agent's run pushed it, or GitHub did as iStack asked it to update
   the branch) waits for the user too, whatever its risk, when only autopilot would let it in (`whyNot`): for low and medium risk
@@ -2750,10 +2750,15 @@ merging by itself is set to. How to work through a night is pstack's (`autonomou
 - **It ends** (`AutopilotWatch`, every 2 s) when nothing is left that goes on by itself (`standing`,
   `autopilot-work.ts`), or when the user turns it off. Not left are tickets that are merged or back with
   the user, PRs that wait for them, reviews that are off or paused, a start no day's money limit has
-  room for, and tickets that only wait for such a one, judged by what the store has now. A ticket that hangs
+  room for, and tickets that only wait for such a one, judged by what the store has now. A covered PR waits
+  for the turn of another only while that one isn't held: a held one has no turn, so the next goes in. A ticket
+  or PR that waits for one autopilot doesn't cover goes on while iStack works on that one and is to merge
+  it (`behind`): merging by itself is on, and it isn't high risk, the user's, or behind such a one. Why a PR is the
+  user's is read from the sentence kept with it (`isYours`); `autopilot-work.test.ts` takes each from the
+  code that writes it, so one that is reworded fails there. A ticket that hangs
   in review or on GitHub counts for 3 hours since its last run or finished review, so checks that hang, or a
-  review that fails again and again, don't keep it on. Waits for tomorrow's money, another ticket or a free
-  reviewer don't count, and a review that runs when the time is up may finish. Then the catch-up
+  review that fails again and again, don't keep it on. So does one that waits for a ticket autopilot doesn't cover.
+  Waits for tomorrow's money, a covered ticket or a free reviewer don't count, and a review that runs when the time is up may finish. Then the catch-up
   report is made (`night_end`), once: a night whose engine died before that gets it from the next engine.
 - **The Mac.** From "going to bed", and never for the switch, the engine runs `caffeinate -i -w <its own
   pid>` (`awake.ts`), so it can't outlive the engine, and stops it by the process id it kept. It runs until
