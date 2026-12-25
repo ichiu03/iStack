@@ -84,6 +84,8 @@ export interface RequestData {
   copy?: string | null;
   /** The corrections made in it, and in a ticket for the log or a check those that waited, with their id; missing in older rows. */
   mistakes?: (Correction & { id?: number })[];
+  /** The repo keeps a log of its mistakes, by what was read of it for the drafts. */
+  logs?: boolean;
   /** It is only the log's ticket, whose draft the engine makes from `mistakes`. */
   log?: boolean;
   /** The user asked for a log's ticket beside its own drafts: it comes once these are filed. */

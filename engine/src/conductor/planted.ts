@@ -9,6 +9,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { kindsFound } from "../alfred/found-twice.ts";
 import type { PlantedSetting } from "../api.ts";
 import { readReviewSettings, reviewBudget } from "../registry.ts";
 import { plain } from "../review/plain.ts";
@@ -230,7 +231,8 @@ export class Plants {
   #make({ reviewer, budget }: Due, dir: string, signal: AbortSignal) {
     const { runner, repo, changes = PLANTED_CHANGES } = this.#deps;
     const { gh, env, isolation } = runner.deps;
-    const { kinds, like, numbers } = this.#withStore((store) => ({
+    const { kinds, found, like, numbers } = this.#withStore((store) => ({
+      found: kindsFound(store, repo),
       ...{ kinds: store.plantedKinds(repo), like: store.lastPassed(repo, reviewer.name) },
       numbers: nextNumbers(store, repo),
     }));
@@ -238,7 +240,7 @@ export class Plants {
     const ago = ({ cheat }: PlantedChange) => (kinds.includes(cheat) ? kinds.indexOf(cheat) : 1e6);
     return gatherPlant({
       ...{ gh, repo, url: isolation.remote?.(repo), dir, env, like, ...numbers, budget, signal },
-      changes: changes.toSorted((a, b) => ago(b) - ago(a)),
+      ...{ kinds: found, changes: changes.toSorted((a, b) => ago(b) - ago(a)) },
     });
   }
 
