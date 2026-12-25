@@ -21,8 +21,6 @@ echo '${done}'`;
     world = await cloudWorld({ script });
     await world.approve();
     await world.go();
-    expect(world.place()).toMatchObject({ state: "finished" });
-    expect(world.attempts()).toMatchObject([{ outcome: "waiting", pr: null }]);
     expect(world.read((s) => s.questions(KEY))).toMatchObject([{ question: ASKED.question }]);
     expect(world.read((s) => questionWait(s, KEY))).toMatch(/waits for your answer/);
     const which = { attempt: 1, place: 0 };

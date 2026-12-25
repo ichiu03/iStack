@@ -2835,7 +2835,8 @@ merging by itself is set to. How to work through a night is pstack's (`autonomou
   the user, PRs that wait for them, reviews that are off or paused, a start no day's money limit has
   room for, and tickets that only wait for such a one, judged by what the store has now. A ticket that hangs
   in review or on GitHub counts for 3 hours since its last run or finished review, so checks that hang, or a
-  review that fails again and again, don't keep it on. Waits for tomorrow's money, another ticket or a free
+  review that fails again and again, don't keep it on. A ticket whose small pull requests are out
+  counts anew with each that is answered (`onPieces`). Waits for tomorrow's money, another ticket or a free
   reviewer don't count, and a review that runs when the time is up may finish. Then the catch-up
   report is made (`night_end`), once: a night whose engine died before that gets it from the next engine.
 - **The Mac.** From "going to bed", and never for the switch, the engine runs `caffeinate -i -w <its own
