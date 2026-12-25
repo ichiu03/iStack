@@ -153,6 +153,10 @@ function unreviewed(review: Review | null, head: string, base: string): string |
 /** Why a PR isn't merged with an answer that the user turned down. */
 export const MISSED = "the answer you picked couldn't be made, so pick again or keep it as it is";
 
+const elsewhere = (into: string) => `it goes into ${plain(into, 80)}, not `;
+/** Whether a reason a PR wasn't merged is that it goes into another branch than the default one. */
+export const goesElsewhere = (why: string) => why.startsWith("it goes into ");
+
 /** Whether a reason a PR wasn't merged is that it waits for the label. */
 export const waitsForLabel = (why: string) => why.endsWith(FOR_LABEL);
 
@@ -282,7 +286,7 @@ export async function readiness(
       view.isCrossRepository || view.headRefName !== branch,
       "its branch isn't the one iStack's run opened it from",
     ],
-    [view.baseRefName !== base, `it goes into ${plain(view.baseRefName, 80)}, not ${base}`],
+    [view.baseRefName !== base, `${elsewhere(view.baseRefName)}${base}`],
     [view.headRefOid !== page.pr.head, "new commits arrived while it was checked"],
     withdrawn(stored) ?? withdrawn(facts.github),
     unreviewed(shipped, view.headRefOid, base),
@@ -453,8 +457,12 @@ function claim(
   });
 }
 
-/** Has the ticket go to the user when no wait will settle what its open PR leaves unproven (leftToUser). */
+/**
+ * Has the ticket go to the user when no wait will settle what its open PR leaves unproven (leftToUser). Not
+ * while that clashes: its agent settles the clash first (reviews.ts), and it is all judged anew then.
+ */
 function settleUnproven(store: TicketStore, candidate: Candidate, now: Readiness, at: Date): void {
+  if (now.why === CONFLICTS) return;
   const open = now.state === "OPEN" && now.page.pr.head === candidate.head;
   const left = open ? leftToUser(now.page) : null;
   if (left !== null) store.transaction(() => unproven(store, candidate, left, at));
