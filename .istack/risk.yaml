@@ -1,5 +1,5 @@
 # Risk levels for this project (docs/plans/layer-goals.md, Layer 3). Owned and edited by the user.
-# Status: the high-risk paths, plan_approval and merge were agreed by the user on 2026-12-23.
+# Status: the high-risk paths were agreed by the user on 2026-12-23.
 # Highest match wins; when unsure, go up a level. Risk is estimated at the ticket stage and
 # recalculated from the actual diff. A model only breaks ties.
 version: 1
@@ -99,8 +99,5 @@ levels:
     areas: [docs, copy, config values, small isolated cleanups]
     paths: []
 
-# What each level means downstream.
-review_tier: {low: light, medium: standard, high: strong}
-plan_approval: {low: false, medium: false, high: true}
-# With autopilot on, high merges once the group of fresh agents passes it.
-merge: {low: merges once the fresh agent passes it, medium: merges once the fresh agent passes it, high: walkthrough}
+# What each level means is fixed in the engine: high risk waits for the user's yes to its plan and to its merge
+# (on autopilot a group of fresh agents gives them); low and medium merge once a fresh agent passes them.

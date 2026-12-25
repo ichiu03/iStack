@@ -387,7 +387,7 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
 - Risk: medium, it's your taste, so you see pictures first. Waits for: 4.5, 6.6. Reviewer: no. Lock: yes.
 
 **9.2 The catch-up**
-- Passes when: (a) it says in plain words what changed, then lists each thing waiting on you with a recommended pick and its risk; (b) you can ask for it as a short video.
+- Passes when: (a) it says in plain words what changed, then lists each thing waiting on you with a recommended pick and its risk; (b) you can ask for it as a short video. **Left out:** (b) isn't built; iStack ships pstack's own skill for it, and nothing leads there yet.
 - Proof: one from a real night's work, checked against what happened.
 - Risk: low. Waits for: 8.5. Reviewer: no. Lock: likely.
 

@@ -15,7 +15,7 @@ say otherwise.
 
 - **pstack does the work (1, 2, 13).** Every worker starts with the whole of pstack loaded and picks its own
   playbook. The lead hands code to helpers the way pstack does; helpers that write at the same time each get
-  their own copy. One page of iStack rules wins where they clash. Always the newest pstack; an update that fails
+  their own copy (as built, one writes at a time, so none needs one yet). One page of iStack rules wins where they clash. Always the newest pstack; an update that fails
   a smoke test isn't taken.
 - **Money (3).** The daily limit is the only one. No time or money limit per ticket or per check. At the limit,
   running work is saved and paused, and goes on when there is room. An agent that goes quiet is still noticed.
