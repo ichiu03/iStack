@@ -8,8 +8,10 @@ import { KEY } from "../../test-support/cant-do-world.ts";
 import type { HubRun } from "../../test-support/cloud-github.ts";
 import { type CloudWorld, cloudWorld } from "../../test-support/cloud-world.ts";
 import { MARKER } from "../../test-support/fake-resuming-claude.ts";
+import { takeNewer } from "../../test-support/pstack-world.ts";
 import { REGISTRY } from "../../test-support/worker-fake.ts";
 import { runDecisions } from "../src/conductor/decision-log.ts";
+import { readVendored } from "../src/conductor/playbooks.ts";
 
 const SLOW = 60_000;
 let world: CloudWorld;
@@ -44,6 +46,22 @@ function savedFiles(one: CloudWorld): string[] | null {
 }
 
 describe("a ticket's run in the cloud", () => {
+  it(
+    "works by the pstack iStack ships, which GitHub's machine has, also when runs here work by a newer one",
+    async () => {
+      world = await cloudWorld({ plan: ["pr"] });
+      await takeNewer(world.file("conductor.db"), "Only on this Mac.");
+      await world.approve();
+      await world.go();
+      const [call] = await world.calls();
+      expect(call?.brief).toMatch(/^You work in pstack's poteto mode\./);
+      expect(call?.brief).not.toContain("Only on this Mac.");
+      const { version, commit } = await readVendored();
+      expect(await world.log(1)).toContain(`works by pstack ${version} (${commit.slice(0, 8)})`);
+    },
+    SLOW,
+  );
+
   it(
     "ends in a PR the engine opens, with nothing of the ticket readable in public",
     async () => {

@@ -100,6 +100,7 @@ export interface PstackView {
 }
 
 export interface PstackWaiting {
+  /** 0 for none: no look for a newer one has worked for a week, as `why` says. */
   id: number;
   /** "" when it couldn't be read as far as that. */
   version: string;

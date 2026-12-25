@@ -1750,12 +1750,14 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
 pstack's text steers every agent, so a run works by the newest version, but never by one nobody has looked at.
 - **When** (`Newest`): once a day, and as an engine starts. An hour later when GitHub couldn't be read or the day's money
   limit has no room. An engine on a store of its own (`ISTACK_DB`: a test's, a sample's) looks only where
-  `ISTACK_PSTACK_URL` says.
+  `ISTACK_PSTACK_URL` says. Once no look has worked for a week (`noteLook`), the user is told on the card one that is
+  `broken` has.
 - **Getting it** (`fetch.ts`): the newest commit of `cursor/plugins`, in a repo of its own for each look, deleted after: one
   git was stopped in would refuse the next. Only the list of files comes, then the files a run gets, and it stops at
   32 MB. No login goes along, no redirect is followed. Only `harness/pstack/claude-code` counts, less what
-  `vendor/pstack/` leaves out: nothing more happens while those files are the ones in use. A run never gets anything from
-  GitHub itself.
+  `vendor/pstack/` leaves out: a version is known by a hash of the files a run gets (`tree`), so a change of anything
+  else is no newer one, and nothing brings back one the user went back from. Each file that comes must have the id git
+  named it by. A run never gets anything from GitHub itself.
 - **Whether runs would work by it** (`copy.ts`: `fileWrong`, `wrongWith`), which asks no model and comes before Claude Code sees it.
   It may hold only what it holds today: `.claude-plugin/plugin.json`, three files at its root, `agents/*.md`,
   `skills/**` and `docs/**`, in that very case and plain text, as Claude Code runs or loads files of other names by itself. All
@@ -1775,12 +1777,16 @@ pstack's text steers every agent, so a run works by the newest version, but neve
   "What you missed" says so in a line, with a button that goes back to the one before until there is a newer one.
   One with something odd is `waiting`: a card under "Needs you" with Use it and Keep the old one (`POST /pstack/answer`), and
   runs go on with the one before. One the user left isn't asked about again; a later one is compared with the one in use.
-  When pstack's makers go back to a version runs worked by before, so do runs, with nothing to read again.
+  When pstack's makers go back to a version runs worked by before, so do runs, with nothing to read again; and one that
+  waits is asked about no more once they took it back.
 - **A conversation keeps the pstack it began with** (`StartNote.pstack`), while runs may work by it. Else its next run gets the
   new router, and is told that pstack has changed.
-- Each is kept in `~/.istack/pstack/<git's id of it>/`, a month at least, and is used only while every file still has the id it
+- Each is kept in `~/.istack/pstack/<tree>/`, for a month from the day it was taken, the last two for longer, and is used only while every file still has the id it
   was checked with. Otherwise runs work by `vendor/pstack/`, as they do until one is taken, and the next look gets the same
   one again. An iStack that ships another copy starts over.
+- Known gaps: the agent can miss something, and what it says is only its word: the run's sandbox and denials are what hold.
+  A run on GitHub's machines works by the copy iStack ships. Rough versions use the shipped prototype playbook. No real
+  model has judged an update yet.
 
 ## High risk: a plan first
 - A ticket is high risk by its `risk:high` label, or by what a pull request of it changed (`raisedRisk`,

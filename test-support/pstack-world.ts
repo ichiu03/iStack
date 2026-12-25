@@ -4,12 +4,13 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import type { RoleTerms } from "../engine/src/api.ts";
 import { PSTACK, readPlaybooks, readVendored } from "../engine/src/conductor/playbooks.ts";
 import type { RunnerDeps } from "../engine/src/conductor/run.ts";
 import { inStore } from "../engine/src/conductor/store.ts";
 import { type Copy, keep } from "../engine/src/pstack/copy.ts";
+import { commitAt } from "../engine/src/pstack/fetch.ts";
 import { pstackHome, pstackInUse, pstackView } from "../engine/src/pstack/in-use.ts";
 import type { Judged, JudgeInput } from "../engine/src/pstack/judge.ts";
 import { Newest, type NewestDeps } from "../engine/src/pstack/newest.ts";
@@ -26,24 +27,36 @@ const clean = (changed = "The agents write shorter replies"): Judged => ({
 export async function pstackWorld(over: Partial<NewestDeps> = {}) {
   const dir = await mkdtemp(join(tmpdir(), "pstack-world-"));
   const [repo, state] = [join(dir, "upstream"), join(dir, "state")];
-  const at = (path: string) => join(repo, BUILD, path);
-  const git = (...args: string[]) =>
-    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
-      cwd: repo,
-      encoding: "utf8",
-    }).trim();
+  const who = [
+    "-c",
+    "user.name=t",
+    "-c",
+    "user.email=t@example.com",
+    "-c",
+    "core.ignorecase=false",
+  ];
+  const gitWith = (input: string | Buffer | undefined, ...args: string[]) =>
+    execFileSync("git", [...who, ...args], { cwd: repo, encoding: "utf8", input });
+  const git = (...args: string[]) => gitWith(undefined, ...args).trim();
   await mkdir(state, { recursive: true });
   await cp(PSTACK, join(repo, BUILD), { recursive: true });
-  await rm(at("vendored.json"));
+  await rm(join(repo, BUILD, "vendored.json"));
   git("init", "-q", "-b", "main");
   // As GitHub does.
   for (const what of ["allowFilter", "allowAnySHA1InWant"])
     git("config", `uploadpack.${what}`, "true");
-  const push = () => {
-    git("add", "-A");
-    git("commit", "-q", "-m", "x");
-  };
+  git("add", "-A");
+  const push = () => git("commit", "-q", "--allow-empty", "-m", "x");
   push();
+  /** Puts files in the next commit, or takes them out: not by this disk, which may take two names for one. */
+  const put = (lines: string[]) => gitWith(lines.join(""), "update-index", "--add", "--index-info");
+  const ids = new Map<string | Buffer, string>();
+  const idOf = (text: string | Buffer) => {
+    const id =
+      ids.get(text) ?? gitWith(text, "hash-object", "-w", "--no-filters", "--stdin").trim();
+    ids.set(text, id);
+    return id;
+  };
 
   const world = {
     now: new Date("2026-12-24T12:00:00Z"),
@@ -83,14 +96,17 @@ export async function pstackWorld(over: Partial<NewestDeps> = {}) {
   const engine = newest();
   return {
     ...{ dir, state, storeFile, settingsFile, world, newest, git },
-    /** Has the engine's git be a script, which gets the look's repo in $repo when it is to fetch: null for the real one. */
-    async fetches(by: string | null) {
+    /**
+     * Has the engine's git run `by` before it does what is asked, whenever one of its words is `when`: a line of
+     * sh, which gets the look's repo in $repo. Null for git as it is.
+     */
+    async gitRuns(when: string, by: string | null) {
       const bin = join(dir, "bin");
       await mkdir(bin, { recursive: true });
       const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
       const script = `#!/bin/sh
-for one; do case "$one" in --git-dir=*) repo="\${one#--git-dir=}";; fetch) fetches=1;; esac; done
-[ -z "$fetches" ] || { ${by ?? ":"}
+for one; do case "$one" in --git-dir=*) repo="\${one#--git-dir=}";; ${when}) now=1;; esac; done
+[ -z "$now" ] || { ${by ?? ":"}
 }
 exec ${real} "$@"
 `;
@@ -99,19 +115,28 @@ exec ${real} "$@"
     },
     /** Upstream goes back to what it was that many commits ago, as a commit of its own. */
     undo(commits = 1) {
-      git("read-tree", "-u", "--reset", `HEAD~${commits}`);
+      git("read-tree", `HEAD~${commits}`);
       push();
     },
     /** Changes files of upstream's pstack (null: takes one away), as a commit of its own. */
     async change(files: Record<string, string | Buffer | null | ((was: string) => string)>) {
-      for (const [path, to] of Object.entries(files)) {
-        await mkdir(dirname(at(path)), { recursive: true });
-        if (to === null) await rm(at(path));
-        else {
-          const text = typeof to === "function" ? to(await readFile(at(path), "utf8")) : to;
-          await writeFile(at(path), text);
-        }
-      }
+      const lines = Object.entries(files).map(([name, to]) => {
+        const path = `${BUILD}/${name}`;
+        if (to === null) return `0 ${"0".repeat(40)}\t${path}\n`;
+        const text = typeof to === "function" ? to(gitWith(undefined, "show", `HEAD:${path}`)) : to;
+        return `100644 ${idOf(text)}\t${path}\n`;
+      });
+      put(lines);
+      push();
+    },
+    /** What names upstream's version of now, and its folder. */
+    async tree() {
+      const look = { dir: await mkdtemp(join(tmpdir(), "look-")), url: repo, env: process.env };
+      return (await commitAt({ ...look, signal: new AbortController().signal })).tree;
+    },
+    /** Puts a link there instead. */
+    link(name: string, to: string) {
+      put([`120000 ${idOf(to)}\t${BUILD}/${name}\n`]);
       push();
     },
     /** One look, a day after the last. */

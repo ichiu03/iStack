@@ -973,7 +973,9 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   /** A button may swap for another under the pointer, so a double-click must not press both. */
   function dropSecondClick(event: Event): void {
     const again = (event as MouseEvent).detail > 1;
-    const pressed = [IDS.action, IDS.noticeAction, IDS.tastePick].map((id) => byTestId(id)).join();
+    const pressed = [IDS.action, IDS.noticeAction, IDS.tastePick, IDS.reportButton]
+      .map((id) => byTestId(id))
+      .join();
     if (again && (event.target as Element).closest(pressed)) event.stopPropagation();
   }
 

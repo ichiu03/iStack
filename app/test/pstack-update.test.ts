@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CatchUp, PstackView, PstackWaiting } from "../../engine/src/api.ts";
 import { inStore } from "../../engine/src/conductor/store.ts";
+import { noteLook, pstackHome } from "../../engine/src/pstack/in-use.ts";
 import { startEngine } from "../../engine/src/server.ts";
 import { closeCore, coreWindow, idOf, wait } from "../../test-support/core-window.ts";
 import { ghUnused } from "../../test-support/github-fake.ts";
@@ -135,6 +136,21 @@ describe("a newer pstack that iStack took by itself", () => {
   });
 });
 
+it("says when no look for a newer one has worked for a week, which the user only puts away", async () => {
+  const why = ["iStack couldn't look for a newer pstack since December 17"];
+  const none = { id: 0, version: "", usable: false, changed: "", why };
+  const { given, open, press, view } = await windowWith(none);
+  expect(view().groups[0]?.cards[0]?.title).toBe("iStack can't look for a newer pstack");
+  await open();
+  expect(view().notice).toMatchObject({
+    ...{ action: "Got it", other: null },
+    text: `${why[0]}. Your agents go on with the one they have.`,
+  });
+  await press({ do: "notice" });
+  await wait(100);
+  expect(given.said).toEqual([[0, false]]);
+});
+
 it("shows no card while nothing waits", async () => {
   expect((await windowWith(null)).cards()).toEqual([idOf(10)]);
 });
@@ -158,6 +174,12 @@ it("the choice goes through the app's own call to the engine, and runs work by i
     expect(view).toMatchObject({ waiting: null, changed: "It adds a step" });
     expect((await w.using()).router).toContain("Answer in one line.");
     await expect(answerPstack(url, id, true)).rejects.toThrow(/Engine answered 404/);
+    // That no look works is put away too, and there is nothing to use.
+    const [first, last] = [new Date(0), new Date(8 * 24 * 3_600_000)];
+    for (const at of [first, last]) await noteLook(pstackHome(w.storeFile), at);
+    expect((await w.view()).waiting?.id).toBe(0);
+    await expect(answerPstack(url, 0, true)).rejects.toThrow(/Engine answered 404/);
+    expect((await answerPstack(url, 0, false)).waiting).toBeNull();
   } finally {
     await new Promise((done) => server.close(done));
   }

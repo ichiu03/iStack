@@ -13,9 +13,18 @@ import { ownerRuns, processStart, type Runner } from "../conductor/run.ts";
 import { inStore, type TicketStore } from "../conductor/store.ts";
 import { Watch } from "../conductor/watch.ts";
 import { roleTerms } from "../roles.ts";
-import { type Copy, doubts, folderOf, isSame, keep, Unfit, wrongWith } from "./copy.ts";
+import {
+  type Copy,
+  doubts,
+  folderOf,
+  isSame,
+  keep,
+  Unfit,
+  type Version,
+  wrongWith,
+} from "./copy.ts";
 import { changes, commitAt, readCopy, type Source } from "./fetch.ts";
-import { damaged, pstackHome, pstackInUse, rowsIn } from "./in-use.ts";
+import { damaged, noteLook, pstackHome, pstackInUse, rowsIn } from "./in-use.ts";
 import { JUDGE_USD, type Judged, type JudgeInput, judge, MOST_READ } from "./judge.ts";
 import { loadWrong } from "./load.ts";
 import type { NewUpdate, Update, UpdateEnd } from "./rows.ts";
@@ -65,10 +74,13 @@ export class Newest extends Watch<NewestDeps> {
     try {
       await this.#dropAbandoned();
       const looked = await this.#look();
+      await noteLook(this.#home, null);
       this.#next = this.#now().getTime() + (looked ? EVERY.look : EVERY.again);
     } catch (error) {
       this.#next = this.#now().getTime() + EVERY.again;
-      if (!this.stopped) this.#say(message(error));
+      if (this.stopped) return;
+      this.#say(message(error));
+      await noteLook(this.#home, this.#now()).catch(() => {}); // its folder can't be written to
     }
   }
 
@@ -118,6 +130,7 @@ export class Newest extends Watch<NewestDeps> {
     const rows = await rowsIn(this.deps.runner.deps.storeFile);
     const known = rows.find(({ tree }) => tree === at.tree);
     const todo = this.#todo(rows, known);
+    if (todo === "nothing") await this.#letGo(at);
     if (todo === "nothing" || todo === "later") return todo === "nothing";
     const update = await this.#updateOf(at);
     try {
@@ -145,7 +158,15 @@ export class Newest extends Watch<NewestDeps> {
     return isTaken(known) && known !== rows.find(isTaken) ? "again" : "nothing";
   }
 
-  async #updateOf({ tree, commit }: Pick<Copy, "tree" | "commit">): Promise<NewUpdate> {
+  /** Asks the user no more about one that waits for them, when it isn't the newest any more. */
+  async #letGo({ tree }: Version): Promise<void> {
+    const [last] = await rowsIn(this.deps.runner.deps.storeFile);
+    const isAsked = last?.outcome === "waiting" || last?.outcome === "broken";
+    if (isAsked && last.tree !== tree)
+      this.#withStore((store) => store.answerUpdate(last.id, "left"));
+  }
+
+  async #updateOf({ tree, commit }: Version): Promise<NewUpdate> {
     const { commit: shipped } = await readVendored();
     const { pid, started } = await this.deps.runner.owner();
     return {
@@ -171,7 +192,10 @@ export class Newest extends Watch<NewestDeps> {
   /** Has a new one checked, and writes down what became of it; false when the day has no room for that. */
   async #consider(source: Source, copy: Copy, update: NewUpdate): Promise<boolean> {
     const using = await pstackInUse(this.deps.runner.deps.storeFile);
-    if (await isSame(copy, using)) return true;
+    if (await isSame(copy, using)) {
+      await this.#letGo(copy);
+      return true;
+    }
     Object.assign(update, await keep(this.#home, copy));
     const dir = join(source.dir, "read");
     const [before, after] = [join(dir, "old"), join(dir, "new")];
@@ -265,7 +289,7 @@ export class Newest extends Watch<NewestDeps> {
     ];
     const trees = new Set(wanted.map(({ tree }) => tree));
     for (const name of await readdir(this.#home)) {
-      if (!/^[0-9a-f]{40,64}(?:\.making)?$/.test(name) || trees.has(name)) continue;
+      if (!/^[0-9a-f]{40,64}(?:\.making|\.old)?$/.test(name) || trees.has(name)) continue;
       await rm(join(this.#home, name), { recursive: true, force: true });
     }
   }

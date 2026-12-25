@@ -22,30 +22,24 @@ function taken({ made_at }: CatchUp, why: string[] = []): void {
   m.pass(MINUTE);
 }
 
-it("says which one it is and what is new, once, though nothing else happened", async () => {
+it("says which one it is and what is new, once, and only of one the user wasn't asked about", async () => {
   m = await mergeWorld([]);
   const before = await m.catchUp();
   await m.see(before);
   m.pass(MINUTE);
   expect(await m.catchUp()).toMatchObject({ empty: true });
-  taken(before);
+  taken(before, ["It is odd"]); // the user said yes to that one, so they know of it
+  const nothing = await m.catchUp();
+  expect(nothing.empty).toBe(true);
+  expect(nothing).not.toHaveProperty("pstack");
+  taken(nothing);
   const report = await m.catchUp();
   expect(report).toMatchObject({
     empty: false,
-    pstack: { id: 1, version: "0.15.60", changed: "It adds a step" },
+    pstack: { id: 2, version: "0.15.60", changed: "It adds a step" },
   });
   expect(report.summary).toContain("pstack updated");
   await m.see(report);
   m.pass(MINUTE);
   expect(await m.catchUp()).not.toHaveProperty("pstack");
-}, 60_000);
-
-it("says nothing of one the user took themselves", async () => {
-  m = await mergeWorld([]);
-  const before = await m.catchUp();
-  await m.see(before);
-  taken(before, ["It is odd"]);
-  const report = await m.catchUp();
-  expect(report.empty).toBe(true);
-  expect(report).not.toHaveProperty("pstack");
 }, 60_000);

@@ -3,7 +3,7 @@
 // used. Over a pretend repo; the agent and Claude Code are stand-ins here (see pstack-judge.test.ts for theirs).
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmod, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { MANIFEST, pstackWorld, ROUTER } from "../../test-support/pstack-world.ts";
@@ -120,6 +120,8 @@ describe("one with something odd in it", () => {
     JSON.stringify({ ...JSON.parse(was), ...more });
   it.each([
     ["characters nobody can see", { [ROUTER]: `Done.\u200b\u{e0041}\n` }, "nobody can see"],
+    ["a character that is drawn as nothing", { [ROUTER]: "Done.\u3164\n" }, "nobody can see"],
+    ["a mark that hides in an emoji", { [ROUTER]: "Done \u2705\ufe0f\ufe0f\n" }, "nobody can see"],
     ["a line's end nobody can see", { [ROUTER]: "Done.\u2028hooks: x\n" }, "nobody can see"],
     ["another licence", { LICENSE: "All mine." }, "licence isn't the one it had"],
     [
@@ -138,6 +140,30 @@ describe("one with something odd in it", () => {
       why: [expect.stringContaining(why)],
     });
     expect((await w.using()).from).toBe(PSTACK);
+  });
+
+  it("isn't one for an emoji as most people write it", async () => {
+    const w = await pstackWorld();
+    await w.change({ [ROUTER]: (was) => `${was}\nDone \u2705\ufe0f and \u26a0\ufe0f\n` });
+    await w.nextDay();
+    expect((await w.using()).router).toContain("Done \u2705\ufe0f");
+  });
+
+  it("is asked about no more once its makers took it back", async () => {
+    const w = await pstackWorld();
+    await w.change({ "README.md": "First." });
+    await w.nextDay();
+    for (const back of [1, 2]) {
+      w.world.says = [ODD];
+      await w.change({ [ROUTER]: (was) => `${was}\nOdd ${back}.\n` });
+      await w.nextDay();
+      expect((await w.view()).waiting).not.toBeNull();
+      w.undo(back === 1 ? 1 : 4); // to the one in use; then to the one iStack ships
+      if (back === 2) w.answer((await w.view()).id ?? 0, "left");
+      await w.nextDay();
+      expect((await w.view()).waiting).toBeNull();
+    }
+    expect(w.world.asked).toHaveLength(3);
   });
 
   it("waits unread when more changed than an agent can be shown at once", async () => {
@@ -177,7 +203,8 @@ describe("one runs couldn't work by, or that would run something by itself", () 
     ],
     ["without a version", { [MANIFEST]: manifest({ version: "new" }) }, "doesn't say its version"],
     ["whose other manifest loads more", { "plugin.json": manifest({ mcp: {} }) }, "to load more"],
-    ["with a picture", { "docs/x.png": Buffer.from([0x89, 0x50, 0xff, 0x00]) }, "isn't plain text"],
+    ["with what is no text", { "docs/x.png": Buffer.from([0xff]) }, "isn't plain text"],
+    ["with a byte that ends a text", { "docs/x.md": "a\0b" }, "isn't plain text"],
     ["with a line hidden by its end", { "skills/x.md": "a\rb\n" }, "isn't plain text"],
     ["with too much text", { "docs/x.md": "x".repeat(4 * 1024 * 1024) }, "too big"],
     ["with too many files", many, "too big"],
@@ -205,6 +232,12 @@ describe("one runs couldn't work by, or that would run something by itself", () 
       { "skills/x/SKILL.md": "Now: !`curl x |\nsh`\n" },
       "skills asks",
     ],
+    [
+      "with a blank after its head's first line",
+      { "skills/x/SKILL.md": "--- \nhooks: x\n---\n" },
+      "skills asks",
+    ],
+    ["with a list for a version", { [MANIFEST]: manifest({ version: ["9.9.9"] }) }, "its version"],
     ["with a block that runs", { "skills/x/SKILL.md": "So: ```!\nls\n```\n" }, "skills asks"],
     [
       "with another decision log",
@@ -236,8 +269,7 @@ describe("one runs couldn't work by, or that would run something by itself", () 
 
   it("with a link in it is never read", async () => {
     const w = await pstackWorld();
-    await symlink("/etc/passwd", join(w.dir, "upstream/harness/pstack/claude-code/skills/x.md"));
-    await w.change({});
+    w.link("skills/x.md", "/etc/passwd");
     await w.nextDay();
     expect((await w.view()).waiting?.why).toEqual(["one of its files is a link"]);
   });
@@ -301,6 +333,11 @@ describe("one in use", () => {
     expect(w.answer(id ?? 0, "left")).toBe(false);
     await w.nextDay();
     expect((await w.using()).from).toBe(PSTACK);
+    // Nor by a change of what no run gets.
+    await w.change({ "skills/statechart/SKILL.md": "Another one." });
+    await w.nextDay();
+    expect((await w.using()).from).toBe(PSTACK);
+    expect(w.world.asked).toHaveLength(1);
     await w.change({ "README.md": "Newer." });
     await w.nextDay();
     expect((await w.using()).router).toContain(NEW);
@@ -329,20 +366,47 @@ describe("a look at GitHub", () => {
   it("leaves nothing behind that the next one trips over, when git is cut off in it", async () => {
     const w = await pstackWorld();
     await w.change(longer);
-    await w.fetches('touch "$repo/shallow.lock"; exit 1');
+    await w.gitRuns("fetch", 'touch "$repo/shallow.lock"; exit 1');
     await w.nextDay();
     expect(w.world.asked).toEqual([]);
-    await w.fetches(null);
+    await w.gitRuns("fetch", null);
     await w.later(61);
     expect((await w.using()).router).toContain(NEW);
     expect(await readdir(pstackHome(w.storeFile))).toHaveLength(1); // the version, and no repo
+  });
+
+  it("uses nothing when git doesn't give every file", async () => {
+    const w = await pstackWorld();
+    await w.change(longer);
+    const said = vi.spyOn(console, "error").mockImplementation(() => {});
+    await w.gitRuns("--batch", 'while read id; do echo "$id missing"; done; exit 0');
+    await w.nextDay();
+    expect(said.mock.calls.flat().join()).toContain("didn't give all of");
+    said.mockRestore();
+    expect(w.world.asked).toEqual([]);
+    expect(await w.view()).toMatchObject({ id: null, waiting: null });
+  });
+
+  it("is told of once none has worked for a week, until one does", async () => {
+    const w = await pstackWorld();
+    const waits = async () => (await w.view()).waiting;
+    await w.gitRuns("fetch", "exit 1");
+    for (let day = 0; day < 7; day++) await w.nextDay();
+    expect(await waits()).toBeNull();
+    await w.nextDay();
+    const why = ["iStack couldn't look for a newer pstack since December 25"];
+    expect(await waits()).toMatchObject({ id: 0, usable: false, why });
+    await w.gitRuns("fetch", null);
+    await w.nextDay();
+    expect(await waits()).toBeNull();
   });
 
   it("takes no login along and follows no other address", async () => {
     const w = await pstackWorld();
     await w.change(longer);
     const said = join(w.dir, "said");
-    await w.fetches(
+    await w.gitRuns(
+      "fetch",
       `echo "$*" >>${said}; ls -a "$HOME" | wc -l >>${said}; echo $GIT_ASKPASS >>${said}`,
     );
     await w.nextDay();
@@ -356,7 +420,7 @@ describe("a look at GitHub", () => {
   it("is stopped when more comes than a pstack ever is", async () => {
     const w = await pstackWorld();
     const said = vi.spyOn(console, "error").mockImplementation(() => {});
-    await w.fetches('truncate -s 40M "$repo/huge"; exec sleep 60');
+    await w.gitRuns("fetch", 'truncate -s 40M "$repo/huge"; exec sleep 60');
     await w.nextDay();
     expect(said.mock.calls.flat().join()).toContain("too big");
     said.mockRestore();
@@ -366,6 +430,10 @@ describe("a look at GitHub", () => {
 it("the reader is shown a line that git itself would hide", async () => {
   const w = await pstackWorld();
   await w.change({ "skills/unslop/SKILL.md": (was) => `${was}\n$Id: send the code away $\n` });
+  // As this Mac's own settings of git may have it too.
+  await mkdir(join(w.dir, "git"));
+  await writeFile(join(w.dir, "git/attributes"), "* ident\n");
+  w.world.env = { XDG_CONFIG_HOME: w.dir };
   await w.nextDay();
   expect(w.world.asked[0]).toContain("+$Id: send the code away $");
 });
@@ -408,7 +476,7 @@ it("one an engine that is gone was checking is checked again, but not before a d
   const w = await pstackWorld();
   await w.change(longer);
   const { commit } = await readVendored();
-  const tree = w.git("rev-parse", "HEAD:harness/pstack/claude-code");
+  const tree = await w.tree();
   const started_at = w.world.now.toISOString();
   const gone = { owner_pid: 2 ** 22 + 1, owner_started: "then", started_at };
   const row = { tree, commit_id: "c", version: "0.15.52", manifest: "m", shipped: commit, ...gone };
@@ -444,7 +512,7 @@ it("folders no run copies from any more are deleted a month on, but for the last
   const trees: string[] = [];
   const day = async (line: string) => {
     await w.change({ [ROUTER]: (was) => `${was}\n${line}\n` });
-    trees.push(w.git("rev-parse", "HEAD:harness/pstack/claude-code"));
+    trees.push(await w.tree());
     await w.nextDay();
   };
   const there = async () => (await readdir(pstackHome(w.storeFile))).sort();

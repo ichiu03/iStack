@@ -1,10 +1,11 @@
 // Getting pstack from GitHub, and showing what changed in it. Each look has a repo of its own, deleted after:
 // one that git was stopped in the middle of would refuse the next look. No login goes along, no other address
 // is followed, and only pstack's own files come.
+import { createHash } from "node:crypto";
 import { mkdir, readdir, stat } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { git, gitBytes, hardened, SAFE } from "../conductor/isolation.ts";
-import { BUILD, type Copy, fileWrong, isLeftOut, Unfit } from "./copy.ts";
+import { BUILD, blobOf, type Copy, fileWrong, isLeftOut, Unfit, type Version } from "./copy.ts";
 
 /** Where one look at GitHub works. */
 export interface Source {
@@ -74,35 +75,44 @@ async function fetching(source: Source, what: string[], input?: string): Promise
   }
 }
 
-/** The repo's newest commit, or the one asked for, and its pstack; none of its files have come yet. */
-export async function commitAt(
-  source: Source,
-  commit = "HEAD",
-): Promise<Pick<Copy, "commit" | "tree">> {
-  await mkdir(join(source.dir, "nobody"), { recursive: true, mode: 0o700 });
-  await git([...SAFE, "init", "-q", "--bare", repoOf(source)], envOf(source), 30_000);
-  await fetching(source, [`+${commit}:refs/newest`]);
-  const ids = await inRepo(source, ["rev-parse", "refs/newest", `refs/newest:${BUILD}`]);
-  const [found = "", tree = ""] = ids.toString("utf8").trim().split("\n");
-  return { commit: found, tree };
-}
-
 /** A file of the build as git lists it: its mode, kind, id and path. */
 const LISTED = /^(\d+) \w+ ([0-9a-f]+)\t(.+)$/s;
 
-/** The files a run gets, by path, each with its id; Unfit when one isn't a plain file, or may not be there. */
-function wantedOf(listed: string): Map<string, string> {
-  const wanted = new Map<string, string>();
-  for (const line of listed.split("\0").filter(Boolean)) {
+interface Listed {
+  mode: string;
+  blob: string;
+  path: string;
+}
+
+/** The files of the build at that commit that a run gets, in git's order. */
+async function listed(source: Source, commit: string): Promise<Listed[]> {
+  const all = await inRepo(source, ["ls-tree", "-r", "-z", `${commit}:${BUILD}`]);
+  const lines = all.toString("utf8").split("\0").filter(Boolean);
+  const files = lines.map((line) => {
     const [, mode = "", blob = "", path = ""] = LISTED.exec(line) ?? [];
-    if (isLeftOut(path)) continue;
-    if (!mode.startsWith("100")) throw new Unfit("one of its files is a link", path);
-    wanted.set(path, blob);
-  }
-  const wrong = fileWrong([...wanted.keys()]);
+    return { mode, blob, path };
+  });
+  return files.filter(({ path }) => !isLeftOut(path));
+}
+
+/** The repo's newest commit, or the one asked for, and its pstack; none of its files have come yet. */
+export async function commitAt(source: Source, commit = "HEAD"): Promise<Version> {
+  await mkdir(join(source.dir, "nobody"), { recursive: true, mode: 0o700 });
+  await git([...SAFE, "init", "-q", "--bare", repoOf(source)], envOf(source), 30_000);
+  await fetching(source, [`+${commit}:refs/newest`]);
+  const found = (await inRepo(source, ["rev-parse", "refs/newest"])).toString("utf8").trim();
+  const files = JSON.stringify(await listed(source, found));
+  return { commit: found, tree: createHash("sha256").update(files).digest("hex") };
+}
+
+/** The same files, by path, each with its id; Unfit when one isn't a plain file, or may not be there. */
+function wantedOf(files: Listed[]): Map<string, string> {
+  const link = files.find(({ mode }) => !mode.startsWith("100"));
+  if (link) throw new Unfit("one of its files is a link", link.path);
+  const wrong = fileWrong(files.map(({ path }) => path));
   if (wrong) throw wrong;
-  if (wanted.size > MOST.files) throw new Unfit(TOO_BIG);
-  return wanted;
+  if (files.length > MOST.files) throw new Unfit(TOO_BIG);
+  return new Map(files.map(({ path, blob }) => [path, blob]));
 }
 
 /** Whether they are too big together, as git has them: told before any is read. */
@@ -114,9 +124,8 @@ async function areTooBig(source: Source, ids: string): Promise<boolean> {
 }
 
 /** Reads that version, but for what a run doesn't get; Unfit when it isn't all plain text files. */
-export async function readCopy(source: Source, at: Pick<Copy, "commit" | "tree">): Promise<Copy> {
-  const listed = await inRepo(source, ["ls-tree", "-r", "-z", at.tree]);
-  const wanted = wantedOf(listed.toString("utf8"));
+export async function readCopy(source: Source, at: Version): Promise<Copy> {
+  const wanted = wantedOf(await listed(source, at.commit));
   const ids = [...wanted.values()].map((blob) => `${blob}\n`).join("");
   await fetching(source, ["--stdin"], ids);
   if (await areTooBig(source, ids)) throw new Unfit(TOO_BIG);
@@ -126,8 +135,10 @@ export async function readCopy(source: Source, at: Pick<Copy, "commit" | "tree">
   for (const [path, blob] of wanted) {
     const start = rest.indexOf(10) + 1;
     const end = start + Number(rest.toString("latin1", 0, start).trim().split(" ").at(-1));
-    const text = rest.toString("utf8", start, end);
-    const isText = Buffer.from(text).equals(rest.subarray(start, end)) && !/[\0\r]/.test(text);
+    const bytes = rest.subarray(start, end);
+    if (blobOf(bytes) !== blob) throw new Error(`git didn't give all of ${path}`);
+    const text = bytes.toString("utf8");
+    const isText = Buffer.from(text).equals(bytes) && !/[\0\r]/.test(text);
     if (!isText) throw new Unfit("one of its files isn't plain text", path);
     files.set(path, { blob, text });
     rest = rest.subarray(end + 1);

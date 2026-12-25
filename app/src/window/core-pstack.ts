@@ -9,13 +9,21 @@ export const PSTACK_CARD = "pstack-update";
 
 const waiting = ({ board }: State): PstackWaiting | null => board?.pstack?.waiting ?? null;
 
+/** Whether nothing is known of a newer one: no look for it has worked for long. */
+const isUnseen = ({ id }: PstackWaiting) => id === 0;
+
+function headOf(one: PstackWaiting): [title: string, line: string] {
+  if (one.usable) return ["pstack has an update for you to look at", `New: ${one.changed}`];
+  return isUnseen(one)
+    ? ["iStack can't look for a newer pstack", "Your agents go on with the one they have"]
+    : ["pstack's newest version doesn't work here", "Your agents go on with the one before"];
+}
+
 /** Its card, which stands above the tickets; none while nothing waits. */
 export function pstackCards(state: State): Card[] {
   const one = waiting(state);
   if (!one) return [];
-  const [title, line] = one.usable
-    ? ["pstack has an update for you to look at", `New: ${one.changed}`]
-    : ["pstack's newest version doesn't work here", "Your agents go on with the one before"];
+  const [title, line] = headOf(one);
   return [
     {
       ...{ id: PSTACK_CARD, number: "pstack", title, line, selected: false, tag: null },
@@ -31,9 +39,12 @@ export function pstackNotice(state: State) {
   const named = `pstack${one.version && ` ${one.version}`}`;
   const [first = "", ...rest] = one.why;
   // Short, as a look shows four lines of a notice.
+  const cant = isUnseen(one)
+    ? `${first}. Your agents go on with the one they have.`
+    : `Your agents can't use ${named}: ${first}. They go on with the one before.`;
   const text = one.usable
     ? `${first}.${rest.length ? ` And ${rest.length} more.` : ""} So your agents don't use ${named} yet.`
-    : `Your agents can't use ${named}: ${first}. They go on with the one before.`;
+    : cant;
   const [action, other] = one.usable ? ["Use it", "Keep the old one"] : ["Got it", null];
   return { kind: "pstack" as const, notice: { text, tone: "error" as const, action, other } };
 }

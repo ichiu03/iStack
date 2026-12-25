@@ -59,7 +59,10 @@ const HEADS = new Map([
 /** What a skill's text runs as Claude Code loads the skill starts so, by Claude Code's own two patterns. */
 const COMMAND = /(?:^|\s)!`|```!/;
 /** Characters nobody sees: a reader of the text wouldn't know that they are there. */
-const HIDDEN = /[\p{Cf}\p{Co}\p{Cn}\p{Zl}\p{Zp}]|(?![\t\n])\p{Cc}/u;
+const HIDDEN = /[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Co}\p{Cn}\p{Zl}\p{Zp}]|(?![\t\n])\p{Cc}/u;
+/** An emoji is often written so: the second part only says to draw it in colour. */
+const EMOJI = /(\p{Extended_Pictographic})\uFE0F/gu;
+const hides = (text: string) => HIDDEN.test(text.replace(EMOJI, "$1"));
 
 /** What is wrong with a version itself, in words for the user, and with which file: another look won't help. */
 export class Unfit extends Error {
@@ -73,10 +76,13 @@ export class Unfit extends Error {
 /** One version of it, as read from GitHub. */
 export interface Copy {
   commit: string;
-  /** git's id of the whole build at that commit: two commits with the same one have the same pstack. */
+  /** A hash of the files a run gets, by name and content: two commits with the same one are the same to every run. */
   tree: string;
   files: Map<string, { blob: string; text: string }>;
 }
+
+/** What tells one version from another before any of its files has come. */
+export type Version = Pick<Copy, "commit" | "tree">;
 
 /** What is wrong with a version's list of files; null for nothing. */
 export function fileWrong(paths: string[]): Unfit | null {
@@ -128,7 +134,9 @@ function manifestWrong(text: string): string | null {
   try {
     const manifest = JSON.parse(text);
     if (manifest?.name !== "pstack") return "it isn't called pstack any more";
-    if (!/^\d+\.\d+\.\d+$/.test(manifest.version)) return "it doesn't say its version";
+    const { version: said } = manifest;
+    if (typeof said !== "string" || !/^\d+\.\d+\.\d+$/.test(said))
+      return "it doesn't say its version";
     const more = Object.keys(manifest).find((key) => !MANIFEST.has(key));
     return more ? "it asks Claude Code to load more than skills and agents" : null;
   } catch {
@@ -164,13 +172,14 @@ const licenceOf = (file: string, text = "{}"): unknown =>
 export async function doubts(copy: Copy, using: string): Promise<{ file: string; why: string }[]> {
   const old = new Map(await readPlaybooks(using));
   const changed = [...copy.files].filter(([file, { text }]) => old.get(file) !== text);
-  const hides = changed.filter(([, { text }]) => HIDDEN.test(text));
   const licensed = changed.filter(
     ([file, { text }]) => licenceOf(file, text) !== licenceOf(file, old.get(file)),
   );
   const { version: before } = await readVendored(using);
   return [
-    ...hides.map(([file]) => ({ file, why: "It holds characters that nobody can see" })),
+    ...changed
+      .filter(([, { text }]) => hides(text))
+      .map(([file]) => ({ file, why: "It holds characters that nobody can see" })),
     ...licensed.slice(0, 1).map(([file]) => ({ file, why: "Its licence isn't the one it had" })),
     ...(isLower(version(copy), before)
       ? [{ file: MANIFEST_FILE, why: "Its number is lower than that of the one in use" }]
@@ -195,8 +204,8 @@ export async function keep(
   copy: Copy,
 ): Promise<{ manifest: string; version: string }> {
   const dir = folderOf(home, copy.tree);
-  const making = `${dir}.making`;
-  for (const old of [dir, making]) await rm(old, { recursive: true, force: true });
+  const [making, old] = [`${dir}.making`, `${dir}.old`];
+  for (const left of [making, old]) await rm(left, { recursive: true, force: true });
   const files = Object.fromEntries([...copy.files].map(([path, { blob }]) => [path, blob]));
   const source = `${PSTACK_URL}/tree/${copy.commit}/${BUILD}`;
   const said: Vendored = { source, version: version(copy), commit: copy.commit, files };
@@ -209,11 +218,15 @@ export async function keep(
     await mkdir(dirname(join(making, path)), { recursive: true, mode: 0o700 });
     await writeFile(join(making, path), text, { mode: 0o400 });
   }
+  // Swapped in one step, as a run may be copying from the one there.
+  await rename(dir, old).catch(() => {}); // there is none
   await rename(making, dir);
+  await rm(old, { recursive: true, force: true });
   return { manifest: manifestOf(list), version: said.version };
 }
 
-const blobOf = (bytes: Buffer) =>
+/** git's id of a file with these bytes. */
+export const blobOf = (bytes: Buffer) =>
   createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
 
 /** Whether what is kept is still, byte for byte, what was checked. */

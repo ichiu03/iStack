@@ -69,7 +69,7 @@ import { type LedgerLine, readLedger } from "./ledger/ledger.ts";
 import { buildReport, results } from "./ledger/report.ts";
 import { cleanNames, faultOf } from "./names.ts";
 import type { Problems } from "./problems/problems.ts";
-import { pstackView } from "./pstack/in-use.ts";
+import { NO_LOOK, noteLook, pstackHome, pstackView } from "./pstack/in-use.ts";
 import { readRegistry } from "./registry.ts";
 import { viewPr } from "./review/gather.ts";
 import { rolesSetting } from "./roles.ts";
@@ -677,10 +677,13 @@ const postPstackAnswer: Handler = async (req, res, options) => {
   const { id, use } = body;
   if (!Number.isInteger(id) || typeof use !== "boolean")
     return send(res, 400, { error: "say which one, by id, and whether to use it" });
-  const known = inStore(options.ticketsFile, (store) =>
+  const { ticketsFile } = options;
+  if (id === NO_LOOK && !use) await noteLook(pstackHome(ticketsFile), null);
+  const known = inStore(ticketsFile, (store) =>
     store.answerUpdate(id as number, use ? "taken" : "left"),
   );
-  if (!known) return send(res, 404, { error: "that version of pstack doesn't wait for you" });
+  if (!known && (id !== NO_LOOK || use))
+    return send(res, 404, { error: "that version of pstack doesn't wait for you" });
   await getPstack(req, res, options, new URL("http://engine"));
 };
 

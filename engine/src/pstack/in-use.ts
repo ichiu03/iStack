@@ -1,7 +1,8 @@
 // Which pstack runs work by: the newest one that was taken (newest.ts), or the copy iStack ships. And what
 // the user is told of it.
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { PstackView } from "../api.ts";
+import type { PstackView, PstackWaiting } from "../api.ts";
 import { PSTACK, readVendored } from "../conductor/playbooks.ts";
 import { inStore } from "../conductor/store.ts";
 import { folderOf, isWhole } from "./copy.ts";
@@ -48,6 +49,34 @@ export async function damaged(storeFile: string): Promise<Update | null> {
   return row && !(await wholeOf(pstackHome(storeFile), row)) ? row : null;
 }
 
+/** Where it is kept since when no look at GitHub has worked; there is no such file while they do. */
+const looksFile = (home: string) => join(home, "no-look.json");
+/** How long none may work before the user is told. */
+const SILENT_MS = 7 * 24 * 60 * 60_000;
+/** What the user is told of that has for an id: no update's. */
+export const NO_LOOK = 0;
+
+const noLook = (home: string): Promise<{ since: string; last: string } | null> =>
+  readFile(looksFile(home), "utf8").then(JSON.parse, () => null);
+
+/** Notes that a look failed at `failed`, or, for null, that one worked or that the user has read that none does. */
+export async function noteLook(home: string, failed: Date | null): Promise<void> {
+  if (!failed) return rm(looksFile(home), { force: true });
+  const last = failed.toISOString();
+  const since = (await noLook(home))?.since ?? last;
+  await mkdir(home, { recursive: true, mode: 0o700 });
+  await writeFile(looksFile(home), JSON.stringify({ since, last }), { mode: 0o600 });
+}
+
+/** What to tell the user once no look has worked for long: runs may work by an old pstack. */
+async function silence(home: string): Promise<PstackWaiting | null> {
+  const none = await noLook(home);
+  if (!none || Date.parse(none.last) - Date.parse(none.since) < SILENT_MS) return null;
+  const day = new Date(none.since).toLocaleDateString("en-US", { month: "long", day: "numeric" });
+  const why = [`iStack couldn't look for a newer pstack since ${day}`];
+  return { id: NO_LOOK, version: "", usable: false, changed: "", why };
+}
+
 /** What the user is shown of it. */
 export async function pstackView(storeFile: string): Promise<PstackView> {
   const rows = await rowsIn(storeFile);
@@ -56,11 +85,12 @@ export async function pstackView(storeFile: string): Promise<PstackView> {
   const { version, commit } = await readVendored(dir ?? PSTACK);
   const [last] = rows;
   const asks = last?.outcome === "waiting" || last?.outcome === "broken" ? last : null;
+  const waiting = asks && {
+    ...{ id: asks.id, version: asks.version, usable: asks.outcome === "waiting" },
+    ...{ changed: asks.changed, why: asks.why },
+  };
   return {
     ...{ id: used?.id ?? null, version, commit, changed: used?.changed ?? null },
-    waiting: asks && {
-      ...{ id: asks.id, version: asks.version, usable: asks.outcome === "waiting" },
-      ...{ changed: asks.changed, why: asks.why },
-    },
+    waiting: waiting ?? (await silence(pstackHome(storeFile))),
   };
 }
