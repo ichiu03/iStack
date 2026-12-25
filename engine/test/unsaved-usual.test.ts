@@ -34,6 +34,7 @@ const HANDS_IN = `${ASKS}${ends()}`;
 const helper = (name: string, does = "") =>
   `git worktree add -q -b "${name}" "trees/${name}"\n(cd "trees/${name}"\n${does}:)\n`;
 
+const REWORDS = `${AS} commit -q --amend -m 'Other words'\n`;
 const AMENDED = `echo two >> done.txt\n${AS} commit -qa --amend -m 'Its work, and more'\n`;
 const SMALL = `${writes("a.txt", "b.txt")}${COMMITS}git reset -q --soft HEAD~1\ngit reset -q
 git add a.txt\n${AS} commit -qm 'A'\ngit add b.txt\n${AS} commit -qm 'B'\n`;
@@ -55,7 +56,7 @@ describe("the copy of a run that handed in its work", () => {
       "was built by Expo, Swift and Astro",
       writes("app/.expo/x", ".build/debug/x", ".astro/x.d.ts"),
     ],
-    ["reworded its commit", `${AS} commit -q --amend -m 'Other words'\n`],
+    ["reworded its commit", REWORDS],
     ["amended its commit", AMENDED],
     ["amended it twice", `${AMENDED}${AMENDED}`],
     ["made one commit into small ones", SMALL],
@@ -87,6 +88,21 @@ describe("the copy of a run that handed in its work", () => {
       "gave up commits that end in one that takes them back",
       `${writes("a.txt")}${COMMITS}${AS} revert --no-edit HEAD >&2\ngit reset -q --hard HEAD~2\n`,
       "2 commits",
+    ],
+    [
+      "gave up commits that end in one that takes them back, and reworded the one before",
+      `${writes("a.txt")}${COMMITS}${AS} revert --no-edit HEAD >&2\ngit reset -q --hard HEAD~2\n${REWORDS}`,
+      "2 commits",
+    ],
+    [
+      "took a file out of its commit by an amend",
+      `${writes("plan.md", "more.txt")}${COMMITS}git rm -q plan.md\n${REWORDS}`,
+      "1 commit",
+    ],
+    [
+      "had a helper whose work tree was moved out of it, with a link to that",
+      `${helper("one")}mv trees/one ../moved\nln -s "$PWD/../moved" trees/one\n`,
+      `${file("trees/one")} and 1 work tree inside it, which is deleted with it (trees/one)`,
     ],
     [
       "had a helper with an unsaved file",

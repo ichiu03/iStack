@@ -40,6 +40,15 @@ import { endLeft } from "../src/try/left.ts";
 vi.mock("../src/try/left.ts", { spy: true });
 
 const RUNS = { timeout: 60_000 };
+/** How git makes a merge commit as GitHub does. */
+const AS_GITHUB = {
+  encoding: "utf8" as const,
+  env: {
+    ...process.env,
+    ...{ GIT_AUTHOR_NAME: "web-flow", GIT_AUTHOR_EMAIL: "noreply@example.com" },
+    ...{ GIT_COMMITTER_NAME: "web-flow", GIT_COMMITTER_EMAIL: "noreply@example.com" },
+  },
+};
 /** All of what waitingProofs and keptProofs made is there. */
 const [WAITING, KEPT] = [Array(4).fill(true), Array(5).fill(true)];
 let w: CleanupWorld;
@@ -112,6 +121,21 @@ describe("a ticket whose PR has merged", RUNS, () => {
     await x.run(`echo done > done.txt\n${mentions}${ASKS}${ends()}`);
     expect(x.attempts()).toMatchObject([{ outcome: "pr" }]);
     expect([existsSync(w.copyOf()), w.kept()]).toEqual([false, []]);
+  });
+
+  it("still has the copy it asked about, when GitHub's merge has the files its commits went back to", async () => {
+    const as = "git -c user.name=w -c user.email=w@example.com";
+    const tried = `echo x > tried.md\n${COMMITS}${as} revert --no-edit HEAD >&2\ngit reset -q --hard HEAD~2\n`;
+    await x.run(`echo done > done.txt\n${COMMITS}${tried}${ASKS}${ends()}`);
+    const asked = w.kept();
+    expect(asked).toMatchObject([{ what: "2 commits", choice: null }]);
+    const git = (...args: string[]) => execFileSync("git", ["-C", x.w.origin, ...args], AS_GITHUB);
+    const [main, head] = ["refs/heads/main", `refs/heads/${x.attempts()[0]?.branch}`];
+    const merge = ["commit-tree", `${head}^{tree}`, "-p", main, "-p", head, "-m", "Merge it"];
+    git("update-ref", main, git(...merge).trim());
+    merged7();
+    await look();
+    expect([w.kept(), existsSync(w.copyOf())]).toEqual([asked, true]);
   });
 
   it("loses nothing before that: not its saved work, nor its logs", async () => {

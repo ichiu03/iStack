@@ -277,17 +277,37 @@ class Aside {
   };
 }
 
+/** Whether a commit's files were just so in one it goes on from: it takes back what came between. */
+async function takesBack(aside: Aside, [id, tree]: readonly [string, string]): Promise<boolean> {
+  const show = ["rev-list", "--no-commit-header", "--format=%T", "--stdin"];
+  const [, ...before] = await aside.fed(show, [id]);
+  return before.includes(tree);
+}
+
+/** Whether a commit that was amended lost a file by that: the file may be in no other. */
+async function lostFile(aside: Aside, [was, now]: readonly [string, string]): Promise<boolean> {
+  const gone = ["diff-tree", "-r", "--diff-filter=D", "--name-only", was, now];
+  return (await aside.git(gone)) !== "";
+}
+
+/** Those for which `is` says no. */
+async function without<T>(all: T[], is: (one: T) => Promise<boolean>): Promise<T[]> {
+  const said = await Promise.all(all.map(is));
+  return all.filter((_, i) => !said[i]);
+}
+
 /**
  * Of the `lost` commits that only a log names (`steps`), those whose work went on to what is known
  * (Aside.known): the commit, one that goes on from it, or one it was amended to is there, or has the very
- * same files as one there. But not as one it goes on from itself: that is work undone, and in no other place.
- * With these go only their messages, and what was changed again on the way.
+ * same files as one there. But not when it has the files of one it goes on from too (takesBack): that is work
+ * undone, whatever else has those files. Nor by an amend that took a file out (lostFile). With these go
+ * only their messages, and what was changed again on the way.
  */
 async function wentOn(
   aside: Aside,
   steps: string[],
   lost: Set<string>,
-  { logged, amends }: Own,
+  own: Own,
 ): Promise<Set<string>> {
   const show = ["rev-list", "--no-commit-header", "--stdin"];
   const said = await aside.fed([...show, "--no-walk", "--format=%H %T %P"], steps);
@@ -298,12 +318,17 @@ async function wentOn(
   ][];
   const others = [...(await aside.known()), ...steps.map((one) => `^${one}`)];
   const trees = new Set(await aside.fed([...show, "--format=%T"], others));
-  const isKept = (id: string) => logged.includes(id) && !lost.has(id);
+  const isKept = (id: string) => own.logged.includes(id) && !lost.has(id);
+  const from = new Map(all.map(([id, , ...parents]) => [id, parents]));
+  const amends = await without(
+    own.amends.filter(([was, now]) => from.has(was) && (from.has(now) || isKept(now))),
+    (one) => lostFile(aside, one),
+  );
+  const same = all.flatMap(([id, tree]) => (trees.has(tree) ? [[id, tree] as const] : []));
   const ends = [
-    ...all.flatMap(([id, tree]) => (trees.has(tree) ? [id] : [])),
+    ...(await without(same, (one) => takesBack(aside, one))).map(([id]) => id),
     ...amends.flatMap(([was, now]) => (isKept(now) ? [was] : [])),
   ];
-  const from = new Map(all.map(([id, , ...parents]) => [id, parents]));
   const found = new Set<string>();
   for (let one = ends.pop(); one !== undefined; one = ends.pop()) {
     const parents = from.get(one);

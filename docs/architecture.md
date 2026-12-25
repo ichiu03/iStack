@@ -1731,8 +1731,11 @@ The rule: when iStack can't tell whether something would be missed, it keeps it 
     A commit that only a log still names, as after a reword, an amend or a rebase, isn't asked about when its
     work went on to what GitHub has (`wentOn`): it, one that goes on from it, or one it was amended to is
     there, or has the very same files as a commit there. Only the older messages and the steps on the way go
-    with it. A line of commits that never ended in what GitHub has is asked about, also one that ends in a
-    commit that takes it back, or that was moved onto newer code and so has other files.
+    with it. An amend that took a file out counts for nothing, as that file may be nowhere else: the commit
+    from before it is asked about. A line of commits that never ended in what GitHub has is asked about too,
+    such as one that was moved onto newer code and so has other files. So is one that ends in a commit that
+    takes it back, whatever else on GitHub has the files it went back to (a merge commit, a reword): the same
+    files as a commit it goes on from itself count for nothing.
   - A copy goes unasked only when all of it was read and each part is known to be harmless. An error, a name
     nobody knows or a part that wasn't looked at counts as something. That holds for its git folder too
     (`git-folder.ts`): with any file there that git doesn't make (a hook that isn't a sample, a work tree, a
