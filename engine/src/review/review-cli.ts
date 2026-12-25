@@ -7,12 +7,15 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
+import { settingsPath } from "../api.ts";
 import { runCli } from "../cli-run.ts";
-import { conversationsBeside } from "../conductor/conversations.ts";
-import { evidenceBeside } from "../conductor/evidence-kept.ts";
 import { storePath } from "../conductor/store.ts";
 import { type Gh, runGh } from "../gh.ts";
+import { everyPlace } from "../kept-places.ts";
+import { ledgerPath } from "../ledger/ledger.ts";
+import { apart, guarded } from "../private-names.ts";
 import { readRepo, readReviewSettings, registryPath, reviewBudget } from "../registry.ts";
+import { readRepos } from "../repos.ts";
 import { linkablePaths, markStale, postReview, renderReview } from "./comment.ts";
 import { fakeReviewer } from "./fake.ts";
 import { gatherInput, viewPr } from "./gather.ts";
@@ -26,12 +29,15 @@ const USAGE =
 /** How a user stops it: Ctrl-C, a `kill`, or the terminal closed. */
 const STOPS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
-/** The engine's state files that ISTACK_* moves out of `~/.istack`, denied to the reviewer. */
-const engineFiles = (env: NodeJS.ProcessEnv) => [
-  ...["ISTACK_SETTINGS", "ISTACK_LEDGER", "ISTACK_DB"].flatMap((name) => env[name] ?? []),
-  conversationsBeside(storePath(env)),
-  evidenceBeside(storePath(env)),
-];
+/** All the engine keeps, wherever ISTACK_* puts it, denied to the reviewer. */
+const engineFiles = (env: NodeJS.ProcessEnv) =>
+  everyPlace({
+    ...{
+      ticketsFile: storePath(env),
+      settingsFile: settingsPath(env),
+      ledgerFile: ledgerPath(env),
+    },
+  });
 
 function adapter(name: string, model?: string, effort?: string): Reviewer {
   if (name === "fake") return fakeReviewer();
@@ -57,7 +63,7 @@ async function post(gh: Gh, input: ReviewInput, result: ReviewResult) {
   return `Review comment ${action} (id ${id}).`;
 }
 
-export async function main(argv: string[], gh: Gh = runGh()): Promise<string> {
+export async function main(argv: string[], any: Gh = runGh()): Promise<string> {
   const { values } = parseArgs({
     options: {
       pr: { type: "string" },
@@ -74,6 +80,10 @@ export async function main(argv: string[], gh: Gh = runGh()): Promise<string> {
   const reviewer = adapter(values.adapter, values.model, values.effort);
   const registry = registryPath(import.meta.dirname);
   const [repo, settings] = await Promise.all([readRepo(registry), readReviewSettings(registry)]);
+  const gh = guarded(
+    any,
+    apart(any, () => readRepos(settingsPath(process.env), repo)),
+  );
   const budgetFor = (size: string | null) => reviewBudget(settings, size);
   const transcript = values.transcript ? await readFile(values.transcript, "utf8") : null;
   const dir = await mkdtemp(join(tmpdir(), "istack-review-"));

@@ -46,15 +46,19 @@ describe("the repos iStack works on", () => {
     ["repo.octo/a b=on", "names no GitHub repo"],
     ["repo.-octo/second=on", "names no GitHub repo"],
     ["repo.https://github.com/octo/second=on", "names no GitHub repo"],
-    ["repo.octo/second=yes", "turns it neither on nor off"],
-    ["repo.octo/second", "turns it neither on nor off"],
+    ["repo.octo/second=yes", "turns its repo neither on nor off"],
+    ["repo.octo/second", "turns its repo neither on nor off"],
     ["Repo.octo/second=on", "names no GitHub repo"],
     [" repo.octo/second=on", "names no GitHub repo"],
-  ])("are refused whole for the odd line %j, saying why and what one looks like", async (line, why) => {
-    const asked = read("repo.octo/third=on", line);
-    await expect(asked).rejects.toThrow(`${JSON.stringify(line)} ${why}`);
-    await expect(asked).rejects.toThrow("reads repo.<owner>/<name>=on, or =off");
-  });
+  ])(
+    "are refused whole for the odd line %j, saying which, why, what one looks like, and no name",
+    async (line, why) => {
+      const asked = read("repo.octo/third=on", line);
+      await expect(asked).rejects.toThrow(`line 3 of the settings file ${why}`);
+      await expect(asked).rejects.toThrow("reads repo.<owner>/<name>=on, or =off");
+      await expect(asked).rejects.not.toThrow(/octo|second/);
+    },
+  );
 
   it("go with iStack's own as the registry names it, and stay as other settings are written", async () => {
     const registry = join(await tempDir(), "agents.yaml");

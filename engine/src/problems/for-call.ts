@@ -1,11 +1,7 @@
 // The drafts for the next call with Alfred, in a file beside the settings that his skill prints
 // (agent-drafts.sh), so he opens with them even while iStack is closed. An agent's words and a draft's
 // text are quoted, line by line, so nothing in them reads as the file's own.
-import { dirname, join } from "node:path";
 import type { AgentDraft, AgentDrafts } from "../api.ts";
-
-export const callFilePath = (settingsFile: string) =>
-  join(dirname(settingsFile), "agent-drafts.md");
 
 const quoted = (text: string) => text.split("\n").map((line) => `> ${line}`.trimEnd());
 

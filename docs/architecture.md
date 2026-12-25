@@ -135,6 +135,8 @@ process calls the engine.
   while he writes them), `words.ts` (failures in plain words), `requests.ts` (how a request begins, one
   that opens at drafts the engine made included), `mistakes.ts` (the tickets made of the user's
   corrections), `correction-rows.ts` (the store's table of those). See "Alfred" and "Corrections" below.
+- `engine/src/repos.ts` (which repos are on), `kept-places.ts` (what no agent, or no run on another repo, may
+  read) and `private-names.ts` (the last guard on what goes to GitHub). See "More than one repo" below.
 - `engine/src/mistakes.ts`: `docs/mistakes.md` as text: its rows read and written, and those on some files.
 - `engine/src/calls/`: what calls with Alfred in Claude Code have saved, for the window. `calls.ts` (the
   two routes' work), `checkouts.ts` (which folders on this Mac), `record.ts` (one drafts folder, as
@@ -886,6 +888,39 @@ even a line nothing reads now, like the `effort=` an older version saved.
 - `agent.<name>=on|off`: the user's switch for a registry agent (`<name>` is its key in
   `.istack/agents.yaml`, e.g. `agent.codex=off`). Missing means the registry's `enabled`. The app
   never writes the registry: it is the project's shared default.
+- `repo.<owner>/<name>=on|off`: another repo iStack works on, by hand only ("More than one repo"). An odd
+  one is refused, never skipped.
+
+## More than one repo
+iStack's own repo is the `repo:` line of `.istack/agents.yaml`. Any other is a line of the settings, which stay
+on this Mac: this repo is public, so no other repo's name is ever written in it. `readRepos`
+(`engine/src/repos.ts`) is the one place that reads them. The engine works on its own repo only, so far; what
+is here keeps the others apart from it once it works on them too.
+- **An odd line** (`repo.` with no repo's name, or neither on nor off) may be a private repo's. So until it is
+  put right no run starts, no call's script prints anything and nothing is written to GitHub, each saying which
+  line it is. The engine says it as it starts too.
+- **At once.** Each repo has watches of its own on the one store. A review or a planted check is ended only by
+  its own repo's; the limit on reviews at once counts all repos' (`isTaken`, `conductor/verdict.ts`), and one
+  planted check runs at a time over all of them.
+- **Folders** (`kept-places.ts`). Alfred, his drafts and rough versions and every checking agent are denied all
+  the engine keeps (`everyPlace`): each works on a copy in a temp folder. A run can't be denied `work/` and
+  `runs/` whole, as its own clone and log are there, so it is denied every other repo's by name, and all there
+  is for calls (`othersPlaces`): those there are and those the settings name. That is on top of the rule that
+  hides the whole home folder. Other work's temp folders in `/tmp` aren't in these lists, and a repo turned on
+  after a run began is covered for it by that rule alone.
+- **For calls.** `agent-drafts.md` and `rough.md` are one set per repo (`callFile`, `alfred/call-file.ts`):
+  iStack's own beside the settings, any other's in `calls/<owner>/<name>/`. The scripts pick by the remotes of
+  the folder the call is in (the skill's `whose.sh`), and say nothing in a copy of two of the repos. What a call
+  about another repo asked for stays, and iStack's own file says only that something does.
+- **The last guard** (`private-names.ts`), beside the secret scan. A push (its files, their names, its
+  messages), a pull request, an issue, a comment or a label to one repo that names another in the settings, on
+  or off, is refused with the reason, unless GitHub says that anyone can read that one; when GitHub can't be
+  asked, it counts as private. Pushes are looked over in `pushIncoming`, every `gh` call that writes in
+  `guarded`, and drafts filed on a call in `whose.sh`. The reason never says the name, for a run's next agent
+  is told it.
+- **What the guard doesn't do:** it catches the name, `owner/name` in any case and as addresses, JSON and HTML
+  write it. It doesn't catch the name without its owner, nor code or words copied without it: what keeps those
+  apart is that no agent on one repo can read another's.
 
 ## Name tags
 - Each coding run and each AI review is given a name from the user's list as it starts, in the
@@ -918,7 +953,9 @@ even a line nothing reads now, like the `effort=` an older version saved.
     with no PR), `review_minutes` (or
     null; "Review time and approvals" below), `sessions` (transcript session ids).
   - `outcome`: `recorded_at`, `pr`, `outcome`. A later fact, such as a revert.
-- Folding: the latest attempt line per PR, with its outcome set by the latest line about that PR.
+  - Either has `repo` when it is of another repo than iStack's own, in lower case. None means iStack's own, as
+    in every line from before there was another. `pnpm ledger record` and `mark` take `--repo <owner>/<name>`.
+- Folding: the latest attempt line per repo and PR, with its outcome set by the latest line about that PR.
   Rows with no PR are never merged: each is its own attempt.
 - Numbers, labels and ids only, never transcript text. A malformed line or an unknown schema
   version makes reading fail, naming the line; nothing skips or rewrites lines.
@@ -1394,7 +1431,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
   (`denyWrite`, which wins over any allowance). Reads: `blockReadsOutsideWorkingDirectories`
   hides the home folder and other users' folders except the working folders Claude Code opens
   (the clone, the outbox, its session temp, parts of `~/.claude`). `denyRead` and `denyWrite` also
-  name the engine's mirrors, ticket store (with its `-wal` and `-shm`), ledger and settings, and
+  name the engine's mirrors, ticket store (with its `-wal` and `-shm`), ledger and settings, other repos'
+  clones and logs and all that is for calls ("More than one repo"), and
   Claude Code's shared temp folder (`/tmp/claude-<uid>`, `/private/tmp/claude-<uid>`:
   `SHARED_TEMP`, the user's own sessions' files), and `denyRead` the usual credential files
   (`~/.gitconfig`, `~/.ssh`, `~/.aws`, `~/.npmrc`, `~/.config/gh`, `~/.git-credentials`,
@@ -3284,7 +3322,7 @@ through Alfred on its ticket, or on GitHub once it is filed.
   was cut short finds what it had filed.
 - **On screen** they stand in the card of what the calls saved, which is called "From your agents" without
   a call, and the ticket's page has a button there. A draft that changed in the last second takes no yes.
-- **On a call.** The engine writes them to `agent-drafts.md` beside the settings file, so the skill's
+- **On a call.** The engine writes them to its repo's `agent-drafts.md` ("More than one repo"), so the skill's
   `agent-drafts.sh` prints them with iStack closed. What the user says to one goes through the engine's
   routes, so it is done in one place.
 
@@ -3295,7 +3333,7 @@ call that ends changes nothing.
 - **Asking.** On a call `rough.sh` leaves one small file in `~/.istack/rough-asked/` and is done; the engine
   takes it at its next look, a second apart, or when iStack is next opened. The file says which repos the
   call's copy is of, by its remotes. One for another repo than iStack is on stays, and the script, the window
-  and `rough.md` say so until iStack is on that one. The script refuses what is too long to keep whole
+  and `rough.md` say so until iStack is on that one, by its name only when it isn't in the settings. The script refuses what is too long to keep whole
   (20,000 characters), and more than 20 waiting. The engine reads and removes only plain files there, and
   nothing when the folder is a link. In the window Alfred asks beside
   his question (`rough` in his answer). Either way it is a row in `rough_work`, made one at a time.

@@ -1,10 +1,12 @@
 // A draft on its way to GitHub, after the user's yes to it: a new ticket through the skill's own script, or
 // its ticket's new text, which that yes also approves. Any step can be run again: nothing is written twice.
+import type { AlfredDeps } from "../alfred/alfred.ts";
 import {
   alreadyFiled,
   type FilingRun,
   labelsAfter,
   readFiled,
+  refuseDrafts,
   runScript,
 } from "../alfred/filing.ts";
 import { changeIssue, type RouteDeps, routeFiled } from "../alfred/issues.ts";
@@ -23,7 +25,7 @@ import type { Problem } from "./rows.ts";
 const AGAIN = "Press File it again: nothing is filed twice";
 const FIRST = "01";
 
-export interface FileDeps extends RouteDeps {
+export interface FileDeps extends RouteDeps, Pick<AlfredDeps, "apart"> {
   /** Whether this engine can start the work. */
   starts: boolean;
 }
@@ -123,6 +125,7 @@ export async function fileDraft(
   const { draft, base, number, repo } = problem;
   const secret = findSecret(`${draft?.title}\n${draft?.body}`);
   if (secret) throw new Shown(`Nothing was filed: the draft holds what looks like ${secret}.`);
+  await refuseDrafts(deps.apart, { repo, drafts: draft ? [draft] : [] });
   if (!base) {
     const filed = problem.filed ?? (await fileNew(problem, run));
     made(filed);

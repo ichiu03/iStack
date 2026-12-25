@@ -5,6 +5,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { TRIAGE_LABEL } from "../conductor/sync.ts";
 import { forRepo, type Gh, ghPath } from "../gh.ts";
+import { type Apart, refuseNames } from "../private-names.ts";
 import { runGroup } from "../review/claude.ts";
 import { section } from "../review/markdown.ts";
 import { clean, filedBody, mark, place } from "./answer.ts";
@@ -24,6 +25,19 @@ export interface FilingRun {
   env: NodeJS.ProcessEnv;
   signal: AbortSignal;
   started?: (pid: number) => void;
+}
+
+/** Throws, in words for the user, when a draft names another repo that its issue may not (private-names.ts). */
+export async function refuseDrafts(
+  apart: Apart | undefined,
+  { repo, drafts }: Pick<AlfredRequest, "repo" | "drafts">,
+): Promise<void> {
+  const text = drafts.map(({ title, body }) => `${title}\n${body}`).join("\n");
+  try {
+    await refuseNames((await apart?.(repo)) ?? null, "A draft", text);
+  } catch (error) {
+    throw new Shown(`Nothing was filed. ${(error as Error).message}.`);
+  }
 }
 
 /** Issue text as compared: GitHub's web editor writes CRLF, and a last line break says nothing. */
@@ -79,6 +93,7 @@ export async function runScript(
     env: {
       ...env,
       ...{ PATH: ghPath(env.PATH), GH_REPO: request.repo, GH_PROMPT_DISABLED: "1" },
+      ISTACK_NAMES_CHECKED: "1", // refuseDrafts, before anything is filed
       TMPDIR: dir,
     },
   });

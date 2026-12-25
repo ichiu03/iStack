@@ -10,10 +10,12 @@ import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promi
 import { rowOf } from "../alfred/correction-rows.ts";
 import type { Attempt, PlanWords, RoutedTicket, RunOutcome, TicketKey } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
+import { othersPlaces } from "../kept-places.ts";
 import { type AttemptRow, appendRow, rowRepo, SCHEMA_VERSION } from "../ledger/ledger.ts";
 import type { PriceTable } from "../ledger/prices.ts";
 import { pstackHome, pstackInUse } from "../pstack/in-use.ts";
 import { type RunLimits, readRepo, readRunLimits } from "../registry.ts";
+import { reposOf } from "../repos.ts";
 import { roughHome } from "../rough/kept.ts";
 import { forRun, namedIn } from "../rough/on-ticket.ts";
 import { readCloud, readCloudKey } from "../settings.ts";
@@ -181,6 +183,8 @@ interface Live {
   disputes?: "too" | "only";
   /** Why a fix run's PR moved on without it (Superseded). */
   superseded?: string;
+  /** Other repos' folders, which it may not read. */
+  others: string[];
   started: number;
 }
 
@@ -334,6 +338,7 @@ export class Runner {
       over,
       drafts: [],
       tastes: [],
+      others: [],
     };
   }
 
@@ -407,6 +412,7 @@ export class Runner {
         this.conversations.folder,
         this.evidence.folder,
         this.#cloudFolder,
+        ...live.others,
       ],
       deps: {
         gh: deps.gh,
@@ -466,6 +472,7 @@ export class Runner {
     try {
       await this.#openLog(live);
       live.hard = (await readRunLimits(this.deps.registryFile)).hard_multiplier;
+      live.others = await this.#others(attempt);
       await this.#resume(live);
       if (!live.stopped) {
         const work = this.#work(live, body);
@@ -480,6 +487,12 @@ export class Runner {
     }
     if (!ended) return this.#end(live, {}); // stopped before it had a worker: it never gets one
     this.#track(this.#watch(live, ended));
+  }
+
+  /** What a run may not read of other repos'. */
+  async #others(attempt: Attempt): Promise<string[]> {
+    const { settingsFile, registryFile } = this.deps;
+    return othersPlaces(attempt, settingsFile, await reposOf(settingsFile, registryFile));
   }
 
   /**

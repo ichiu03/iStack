@@ -62,7 +62,7 @@ export async function roughWorld(turns: Turn[] = [{}], deps: Partial<RoughDeps> 
     return one.look().rough;
   };
   return {
-    ...{ ...x, claude, engine, rough, call, script, say, ask, look },
+    ...{ ...x, claude, engine, rough, call, script, say, ask, look, problemsOf: x.engine },
     row: (id: string) => store((s) => s.rough(id)),
     /** Has the clock go on. */
     later: (ms: number) => {

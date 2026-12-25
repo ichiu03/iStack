@@ -19,6 +19,7 @@ import {
   Totals,
 } from "../ledger/claude-code.ts";
 import { costUsd } from "../ledger/prices.ts";
+import { OF_PR, refuseNames } from "../private-names.ts";
 import { CLASH } from "../review/result.ts";
 import { type LockPlaces, locked } from "../try/lock.ts";
 import { type BriefInput, buildBrief, clashOf } from "./brief.ts";
@@ -1150,6 +1151,7 @@ export class ClaudeRun implements WorkerRun {
     const title = (await readHanded(attempt.log, files.title, PR_LIMITS.title)) ?? "";
     const secret = findSecret(`${title}\n${body}`);
     if (secret) throw new Error(`its PR's title or body holds what looks like a secret: ${secret}`);
+    await refuseNames((await this.clone?.apart?.()) ?? null, OF_PR, `${title}\n${body}`);
     const dir = this.clone?.dir ?? "";
     return { title: publicText(title, dir), body: publicText(body, dir) };
   }

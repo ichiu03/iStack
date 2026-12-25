@@ -17,27 +17,30 @@ const NAME = /^[a-z0-9][a-z0-9_-]{0,38}\/(?!\.{1,2}$)[\w.-]{1,100}$/i;
 /** Whether two names are one repo: GitHub tells no difference by case. */
 export const sameRepo = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
-/** What a `repo.` line of the settings says; throws, in plain words, when it is no repo or no on or off. */
-function readLine(line: string): { repo: string; on: boolean } {
+/** What a `repo.` line says, or what is wrong with it, for `line N of the settings file …`. */
+function readLine(line: string): { repo: string; on: boolean } | string {
   const [, repo = "", value = ""] = /^repo\.([^=]*)=?(.*)$/.exec(line) ?? [];
-  const isRepo = NAME.test(repo) && !/\.git$/i.test(repo);
-  if (isRepo && (value === "on" || value === "off")) return { repo, on: value === "on" };
-  const fault = isRepo ? "turns it neither on nor off" : "names no GitHub repo";
-  throw new Error(
-    `the settings' line ${JSON.stringify(line)} ${fault}: one for another repo reads repo.<owner>/<name>=on, or =off`,
-  );
+  if (!NAME.test(repo) || /\.git$/i.test(repo)) return "names no GitHub repo";
+  if (value !== "on" && value !== "off") return "turns its repo neither on nor off";
+  return { repo, on: value === "on" };
 }
 
 /**
  * The repos the settings and iStack's own name come to; of two lines for one repo the last counts, and one
  * for iStack's own is nothing. Throws for an odd line, so that nothing goes on as if it weren't there: it may
- * be the private repo that everything else is kept from.
+ * be the private repo that everything else is kept from. It says which line, and not what is in it: a run's
+ * reason tells its next agent, whose repo may be a public one.
  */
 export async function readRepos(settingsFile: string, own: string): Promise<Repos> {
   const others = new Map<string, { repo: string; on: boolean }>();
-  for (const raw of await readLines(settingsFile)) {
+  for (const [index, raw] of (await readLines(settingsFile)).entries()) {
     if (!/^\s*repo\./i.test(raw)) continue;
     const line = readLine(raw.trimEnd());
+    if (typeof line === "string") {
+      throw new Error(
+        `line ${index + 1} of the settings file ${line}: one for another repo reads repo.<owner>/<name>=on, or =off`,
+      );
+    }
     if (!sameRepo(line.repo, own)) others.set(line.repo.toLowerCase(), line);
   }
   return { own, others: [...others.values()] };
