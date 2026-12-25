@@ -567,11 +567,10 @@ function stillMay(
 /**
  * Claims a PR's merge in one write transaction, so two engines never both ask GitHub: its ticket is
  * open and still in review with that PR, whose head a finished review shipped as a change to `base`,
- * reviews aren't paused, the default branch isn't broken, no pick of the user's is left unmade and no question
- * of theirs unanswered, no merge
- * of it was ever asked for that GitHub hasn't answered, no other PR's turn has begun, and no merge of
- * another was asked for since its verdict was compared with that branch; and `stillMay`. So they go in one
- * at a time. Says why when it is for another PR, which is soon over.
+ * reviews aren't paused, the default branch isn't broken, no pick of the user's is left unmade, the user was
+ * asked nothing they haven't answered, no merge of it was ever asked for that GitHub hasn't answered, no other
+ * PR's turn has begun, and no merge of another was asked for since its verdict was compared with that branch;
+ * and `stillMay`. So they go in one at a time. Says why when it is for another PR, which is soon over.
  */
 function claim(
   store: TicketStore,

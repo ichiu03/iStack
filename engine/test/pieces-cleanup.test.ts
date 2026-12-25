@@ -93,6 +93,7 @@ describe("the clean-up leaves alone", LONG, () => {
       await w.engine.runner.dropConversations();
       expect(kept(w)).toEqual(expect.arrayContaining([HANDED, "refs/istack/saved/7-1"]));
       expect(existsSync(copy)).toBe(true);
+      expect(asked(w)).toBeUndefined();
       expect(await conversations.tickets()).toEqual([KEY]);
     };
     w.pass(7 * DAY_MS);

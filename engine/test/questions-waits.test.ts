@@ -110,13 +110,14 @@ describe("a question and the outside reviewer, whom the user is asked about too"
 
 describe("the big pull request of a ticket with a question open", LONG, () => {
   it("isn't opened, while the parts that don't wait go in as usual", async () => {
-    const w = await askedWorld(`${asks(C2)}${hears("Not answered yet")}${part(1)}${part(2)}`);
+    const first = `${asks(C2)}${hears("Not answered yet")}${part(1)}${part(2)}`;
+    const w = await askedWorld(first, WHOLE); // what a run that starts over the open question would do
     await w.settle();
     await w.go();
     await w.settle();
     expect(w.pieces()).toEqual(["1 landed", "2 landed"]);
     expect(w.github.prs.map(({ base }) => base)).toEqual([OWN, OWN]);
-    expect(w.state()).toBe("approved");
+    expect([w.state(), w.attempts().length]).toEqual(["approved", 1]);
   });
 
   it("hears an answer given while its parts wait to go in, in the next run", async () => {
@@ -166,6 +167,25 @@ describe("finished work whose agent went on without the user's answer", LONG, ()
     expect((await catchUp()).waiting).toMatchObject([
       { number: 7, for: "check", not_merged: `Not merged: ${UNANSWERED}.` },
     ]);
+  });
+
+  it("isn't merged either when that shows only while its merge is being decided", async () => {
+    m = await mergeWorld();
+    const { w, github, merges, state } = m;
+    await m.set("on");
+    const key = w.inStore((store) => {
+      store.keepTastes({ ...KEY, attempt: 1 }, [QUESTION]);
+      return asked(store);
+    });
+    await w.review();
+    let shows = 0;
+    github.before = async (args) => {
+      if (!args.some((arg) => arg.includes("/files"))) return;
+      shows += 1;
+      w.inStore((store) => passed(store, key));
+    };
+    await merges.poll();
+    expect([shows > 0, state(), m.asked()]).toEqual([true, "in_review", []]);
   });
 
   it("merges by itself when the user had its agent decide", async () => {
