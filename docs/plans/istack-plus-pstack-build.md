@@ -946,3 +946,7 @@ change 4.2; those stay as built until their replacement is in.
   No second full check for that rule: it is part of the integration review. Joined with build/pstack and #197 (f1b601e4), text updated, GitHub tests it. #196 is joined with #197 too (7902a52e).
   #195's fresh check (ba1a24c5): fix first. No request can reach a wrong repo, but when the shown repo goes off, the window goes to iStack's own by itself while the user types or presses, and that goes on there. Sent back with eight smaller
   points: with one repo it asks for the list every 15 s, not 2; "File it" is held after a switch; four rules get the tests they lack.
+- 2026-12-25, 13:28: #197's first version broke two tests in `switched-off.test.ts` on GitHub: the world starts at noon, but the pretend GitHub's checks still went by the real clock, so how far apart they were went by the hour.
+  They go by the world's clock now (61ff6d38), and the same is joined into #194 (62b1d6a7) and #196 (fd1a7a3e). The session that runs every unit test at five times of day looks for the same mix elsewhere.
+  New: #198, tests on a Mac fetch no browser any more: two test files asked for it 84 times before, none of eleven does now, and a test run has a store of its own.
+  #195's nine findings are fixed (0619c8eb), read by me and right, each with a test. Its session's hand-over is still to come; then it is joined with #197 and tested once more. GitHub's machines are all busy, so nothing is merged yet.
