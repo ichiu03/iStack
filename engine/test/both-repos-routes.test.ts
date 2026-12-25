@@ -30,7 +30,7 @@ const WRITES = [
   ...[ROUTES.conductorPlanChange, ROUTES.conductorTaste, ROUTES.conductorReassign],
   ...[ROUTES.conductorEffort, ROUTES.conductorSendBack, ROUTES.conductorUnapprove],
   ...[ROUTES.conductorDispatch, ROUTES.conductorStop, ROUTES.conductorLooked, ROUTES.evidence],
-  ...[ROUTES.conductorCopy],
+  ...[ROUTES.conductorCopy, ROUTES.conductorWithoutOutside, ROUTES.conductorAskOutside],
   ...[ROUTES.autopilotOn, ROUTES.autopilotOff, ROUTES.catchUp, ROUTES.catchUpSeen],
   ...[ROUTES.plantedSeen, ROUTES.tryStart, ROUTES.tryStop, ROUTES.callAnswer],
   ...[ROUTES.draftFile, ROUTES.draftDrop, ROUTES.draftRetry, ROUTES.draftSeen],
