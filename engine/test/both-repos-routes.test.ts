@@ -31,6 +31,7 @@ const WRITES = [
   ...[ROUTES.conductorEffort, ROUTES.conductorSendBack, ROUTES.conductorUnapprove],
   ...[ROUTES.conductorDispatch, ROUTES.conductorStop, ROUTES.conductorLooked, ROUTES.evidence],
   ...[ROUTES.conductorCopy, ROUTES.conductorWithoutOutside, ROUTES.conductorAskOutside],
+  ...[ROUTES.conductorAnswer],
   ...[ROUTES.autopilotOn, ROUTES.autopilotOff, ROUTES.catchUp, ROUTES.catchUpSeen],
   ...[ROUTES.plantedSeen, ROUTES.tryStart, ROUTES.tryStop, ROUTES.callAnswer],
   ...[ROUTES.draftFile, ROUTES.draftDrop, ROUTES.draftRetry, ROUTES.draftSeen],
@@ -46,6 +47,7 @@ const READS = [
     ROUTES.conductorRuns,
   ],
   ...[ROUTES.autopilot, ROUTES.catchUp, ROUTES.planted, ROUTES.cloud, ROUTES.calls],
+  ...[ROUTES.conductorQuestions],
   ...[ROUTES.drafts, ROUTES.rough, ROUTES.alfred],
 ];
 
