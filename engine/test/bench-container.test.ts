@@ -278,7 +278,9 @@ console.log((process.argv[2] ?? "later") + ": " + existsSync(".git/commondir"));
         expect(ended.length, limited.out).toBeGreaterThan(1);
         for (const line of ended) {
           expect(line.usd).toBeGreaterThan(0);
-          expect(line.harness_error, limited.out).toMatch(/claude was cut off by a usage limit/);
+          // The whole line, and what the run said: a line without a harness_error must show both.
+          const cutOff = expect.stringMatching(/claude was cut off by a usage limit/);
+          expect(line, limited.out).toMatchObject({ harness_error: cutOff });
         }
       } finally {
         await limited.close();
