@@ -815,3 +815,9 @@ change 4.2; those stay as built until their replacement is in.
   10.4's second step is joined, read and with a fresh checker, and so is the outside reviewer's seat (10.10). The daily limit as the only limit (10.2) is read
   and joins #179 before its check: at the limit every run on the Mac is saved, paused and goes on by itself with no try used; a run in the cloud keeps fixed
   limits until 10.4's fourth step. Started: 10.9's third part, iStack at work on two repos at once.
+- 2026-12-25, 04:55: #183 is in: the tool that proves a repo's work runs behind the lock its default branch asks for, not the one an agent's copy asks for. Its Mac
+  lock job got no machine on GitHub, so those 81 tests ran on the user's Mac. #164's red tests showed a real bug: the clean-up would never have deleted the
+  benchmark's temp folders; fixed, with GitHub's tests. #184, big tickets in the benchmark (10.11), passed its first runs in real containers. #182's seven points
+  are fixed. The daily limit as the only limit (10.2) is up as #185 with a fresh checker. The outside reviewer's seat (10.10) was held back by its check: a review
+  that only left comments counted as a yes, though that is where such services put findings; from now only an approval counts. Found on the way: the secret scan
+  refuses any run that edits `docs/architecture.md`, as that file names a kind of key; it gets its own small fix.

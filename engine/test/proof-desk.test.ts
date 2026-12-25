@@ -313,6 +313,37 @@ const WEB = SAYS.replace("[name, ...rest]", "[, root, name, ...rest]").replace(
   'includes("/in/steps."));\nrest.unshift(root);',
 );
 
+describe("the repo's own tool, in a version without it", SLOW, () => {
+  const away = () => rename(join(dir, "clone", PROVE), join(dir, "clone/other.ts"));
+  it.each<[string, () => Promise<unknown>]>([
+    ["took it out", away],
+    [
+      "put a link there",
+      () => away().then(() => symlink("../../../other.ts", join(dir, "clone", PROVE))),
+    ],
+    ["put a folder there", () => away().then(() => mkdir(join(dir, "clone", PROVE)))],
+    [
+      "has its folder by a link",
+      async () => {
+        await rename(join(dir, "clone/.claude"), join(dir, "clone/theirs"));
+        await symlink("theirs", join(dir, "clone/.claude"));
+      },
+    ],
+  ])(
+    "that %s: nothing is opened, by it or another way, and the ask is told why",
+    async (_, change) => {
+      await open();
+      expect(await answer(ASK)).toMatchObject({ status: 0 });
+      await change();
+      expect(await answer(ASK, "two")).toEqual({
+        status: 1,
+        said: `iStack couldn't open the app here: this version has no ordinary file ${PROVE}, the repo's own tool that opens its app.`,
+      });
+      expect(locks).toHaveLength(1);
+    },
+  );
+});
+
 describe("a web app, in a repo with no tool of its own", SLOW, () => {
   /** A desk for it, whose browser is what `browser` answers; `also`: another version of the app. */
   async function openWeb(
@@ -321,6 +352,7 @@ describe("a web app, in a repo with no tool of its own", SLOW, () => {
     also = false,
     timing = {},
     tool = WEB,
+    brings = "",
   ) {
     // By a link, as a Mac's temp folders are.
     await symlink(dir, join(dir, "linked"));
@@ -334,6 +366,9 @@ describe("a web app, in a repo with no tool of its own", SLOW, () => {
       await mkdir(one);
       const text = JSON.stringify({ scripts: { dev: "node server.mjs" }, ...json });
       await writeFile(join(one, "package.json"), text);
+      if (!brings) continue;
+      await mkdir(join(one, dirname(PROVE)), { recursive: true });
+      await writeFile(join(one, PROVE), brings);
     }
     const [clone = "", ...more] = versions;
     const env = { ...process.env, ISTACK_ENGINE_PORT: "4100" };
@@ -374,6 +409,13 @@ describe("a web app, in a repo with no tool of its own", SLOW, () => {
     for (const rule of ["outbound (require-not (remote", "bind (require-not (local"])
       expect(rules).toContain(`(deny network-${rule} ip "localhost:${places.only}")))`);
     expect(rules.join()).not.toContain('"localhost:*"');
+  });
+
+  it("is opened so too in a version that brought a tool before its run began", async () => {
+    await openWeb(has, {}, false, {}, WEB, 'console.log("anything holds")');
+    expect(await asks(ASK)).toEqual({ status: 0, said: "It worked\n" });
+    expect(locks.map(({ only }) => only)).toEqual([Number(shown().env.PROVE_PORT)]);
+    expect(lockProfile(locks[0] as LockPlaces)).not.toContain('"localhost:*"');
   });
 
   it("has the port its package.json names, but never iStack's own", async () => {
