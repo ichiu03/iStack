@@ -14,7 +14,7 @@ import { reportedList } from "./problem-parts.ts";
 import { madeList } from "./rough-parts.ts";
 
 const NEXT = "Alfred reads it before he asks anything else, on this call or the next.";
-const YES = "To file these, say yes to each on the call. A yes button here comes later.";
+const YES = "To file these, say yes to each on the call.";
 
 /** It, or nothing; `look` is the class of its buttons. */
 export const callCard = (call: CallView | null | undefined, act: Act, look: string): Child =>

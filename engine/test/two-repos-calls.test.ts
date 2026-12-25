@@ -109,7 +109,7 @@ it("takes nothing asked in a copy of both repos for iStack's own", SCRIPTS, asyn
 });
 
 it(
-  "hears nothing of autopilot in another repo's copy, or a doubtful one, and can still turn it off",
+  "hears nothing of iStack's own autopilot in another repo's copy, or a doubtful one, which can still turn it off",
   SCRIPTS,
   async () => {
     const w = await approvalsWorld();
@@ -124,28 +124,27 @@ it(
       expect(ours).toContain("Say this back, and wait for their yes:");
       const version = /^Version: (\w+)$/m.exec(String(ours))?.[1] ?? "";
       x.call.copy = theirs;
-      const others = [
-        ["is about another of your repos", `repo.${SECOND}=on\n`],
-        ["line 1 of the settings file", "repo.octo=on\n"],
-      ] as const;
-      for (const [why, settings] of others) {
-        await writeFile(x.file("settings"), settings);
-        for (const args of [[], ["--on", version, "I'm going to bed"]]) {
+      const refused = async (why: string, ...calls: string[][]) => {
+        for (const args of calls) {
           const [code, said] = await autopilot(...args);
           expect([code, said]).toEqual([1, expect.stringContaining(why)]);
           expect(said).not.toMatch(/#7|Autopilot is o/);
         }
-        expect((await w.view()).on).toBeNull();
-        await w.turnOn({ bed: false });
-        expect(await autopilot("--off")).toEqual([
-          0,
-          expect.stringMatching(/^Autopilot is off\.$/m),
-        ]);
-        expect((await w.view()).on).toBeNull();
-      }
-      await w.start(7); // it goes on once autopilot is off, which only iStack's own calls hear
+      };
+      const asks = [[], ["--on", version, "I'm going to bed"]];
+      // This engine knows no second repo, and never takes what is asked for that one as asked for its own.
       await w.turnOn({ bed: false });
-      expect((await autopilot("--off"))[1]).not.toContain("#7");
+      await refused(`this engine works on ${REPO}, not ${SECOND}`, ...asks, ["--off"]);
+      expect((await w.view()).on).toMatchObject({ bed: false });
+      await writeFile(x.file("settings"), "repo.octo=on\n");
+      await refused("line 1 of the settings file", ...asks);
+      expect((await w.view()).on).toMatchObject({ bed: false });
+      await w.start(7); // it goes on once autopilot is off, which only a call known to be iStack's own hears
+      const [code, said] = await autopilot("--off");
+      expect([code, said]).toEqual([0, expect.stringMatching(/^Autopilot is off\.$/m)]);
+      expect(said).toContain("That is for iStack's own tickets alone.");
+      expect(said).not.toContain("#7");
+      expect((await w.view()).on).toBeNull();
     } finally {
       await w.close();
     }
