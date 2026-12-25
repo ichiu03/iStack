@@ -286,7 +286,8 @@ test("its film, picture and output are kept, and found by name when a pull reque
 });
 
 test("takes a script that leaves its server running for one that never came up", () => {
-  setting({ scripts: { dev: "node server.mjs &" } });
+  // It ends at once, a second before its server answers, whatever the machine.
+  setting({ scripts: { dev: "{ sleep 1; exec node server.mjs; } &" } });
   const { status, stdout } = prove("left", ADD);
   expect(status).toBe(125);
   expect(stdout).toContain("it ended with 0 and left what it started running");

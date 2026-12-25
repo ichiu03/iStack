@@ -9,8 +9,8 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { mkdir, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { storePath } from "./store.ts";
 
@@ -120,11 +120,15 @@ export async function install(
 export const browserDir = (env: NodeJS.ProcessEnv) =>
   join(dirname(storePath(env)), "browser", `${PLAYWRIGHT.version}-${CHROMIUM}`);
 
-/** Whether a folder there is of no use now: not one that another engine is filling (install). */
-function isOver(name: string): boolean {
-  const filling = /\.part-(\d+)$/.exec(name)?.[1];
+/** An older one goes once nobody has asked for it this long: another engine may still open apps in it. */
+const UNASKED_MS = 7 * 24 * 60 * 60_000;
+
+/** Whether a folder there is of no use now: not one another engine asks for, nor one it is filling (install). */
+async function isOver(folder: string): Promise<boolean> {
+  const filling = /\.part-(\d+)$/.exec(folder)?.[1];
   try {
-    return !filling || !process.kill(Number(filling), 0);
+    if (filling) return !process.kill(Number(filling), 0);
+    return (await stat(folder)).mtimeMs < Date.now() - UNASKED_MS;
   } catch {
     return true;
   }
@@ -140,9 +144,13 @@ export function getBrowser(env: NodeJS.ProcessEnv, get?: Get): Promise<string> {
     going.get(dir) ??
     (async () => {
       if (!existsSync(dir)) await install(dir, get);
-      const others = (await readdir(dirname(dir))).filter((name) => name !== basename(dir));
-      for (const old of others.filter(isOver))
-        await rm(join(dirname(dir), old), { recursive: true, force: true }).catch(() => {}); // next time
+      const now = new Date();
+      await utimes(dir, now, now).catch(() => {}); // when it was last asked for
+      for (const name of await readdir(dirname(dir))) {
+        const old = join(dirname(dir), name);
+        if (old !== dir && (await isOver(old)))
+          await rm(old, { recursive: true, force: true }).catch(() => {}); // next time
+      }
       return dir;
     })().finally(() => going.delete(dir));
   going.set(dir, got);

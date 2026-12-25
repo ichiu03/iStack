@@ -1772,7 +1772,8 @@ in Playwright's headless Chromium, does the steps, films them and ends the app's
   A port is one app's at a time, for all runs of the engine: another run waits a minute for it, then is told to ask again.
 - Playwright and Chromium are iStack's (`browser.ts`): two files pinned by version and hash, downloaded by the engine
   the first time a repo needs them, to `browser/<versions>` beside the store: 231 MB on a
-  Mac (a download of about 105 MB). An older one goes once the new one is in.
+  Mac (a download of about 105 MB). An older one goes once the new one is in and nobody
+  has asked for it for a week, as another engine may still use it.
   The tests keep the pins equal to the Playwright this repo's own tests run with. On a GitHub machine the cloud-machine
   action puts them in `/opt/istack/browser`, as root.
 - What it can't reach, on a Mac: as iStack's own app, but of this Mac's ports only its own (`only` in

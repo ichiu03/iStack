@@ -95,19 +95,27 @@ class Server {
     return new NotUp(`the app didn't come up: ${why}. ${also}`, this.#last);
   }
 
+  /** Why it isn't up once its script has ended, and what it started may not have; null while it runs. */
+  get #over(): NotUp | null {
+    if (!this.#ended) return null;
+    return this.notUp(
+      `${this.#ended}${this.#signal(0) ? " and left what it started running" : ""}`,
+    );
+  }
+
   /** Waits until it answers on its port. */
   async up(port: number): Promise<void> {
     const until = Date.now() + UP_MS;
     while (!(await answers(port))) {
-      if (this.#ended) throw this.notUp(this.#ended);
+      const over = this.#over;
+      if (over) throw over;
       if (Date.now() > until)
         throw this.notUp(`nothing answered on port ${port}, which it was told as PORT`);
       await sleep(100);
     }
-    if (!this.#ended) return;
+    const over = this.#over;
     // It is the script's own doing when what it started is still there; else what answers isn't this app.
-    if (this.#signal(0)) throw this.notUp(`${this.#ended} and left what it started running`);
-    throw taken(port);
+    if (over) throw this.#signal(0) ? over : taken(port);
   }
 
   #signal(name: NodeJS.Signals | 0): boolean {

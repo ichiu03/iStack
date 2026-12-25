@@ -77,10 +77,19 @@ a fresh agent runs the change again before it merges, and that run is what count
 ## The app
 
 It is started with its `dev` script, else `start`, in a copy of the repo with its packages, on the port it is
-given as `PORT`. An app that needs another script, or always uses one port, says so in `package.json`:
+given as `PORT`. An app that needs another script says so in `package.json`: `"istack": { "script": "preview" }`.
+
+**Vite** doesn't read `PORT`, so an ordinary Vite app doesn't come up at first. Have its `vite.config` read it. That
+also lets several runs open the app at once, each on a port of its own:
+
+```ts
+server: { port: Number(process.env.PORT) || 5173, strictPort: true },
+```
+
+Only where an app's port can't be changed, name the one it always uses. Then one run at a time can open it:
 
 ```json
-"istack": { "script": "preview", "port": 4173 }
+"istack": { "port": 5173 }
 ```
 
 When it doesn't come up, the proof has the last it printed (`output.txt`). What the app and its page can't have:

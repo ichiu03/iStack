@@ -4,7 +4,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -136,13 +136,31 @@ describe("what an engine has for its runs", () => {
     return folder;
   };
 
-  it("is kept beside its tickets, got once, and takes the place of an older one", async () => {
+  /** That it was last asked for so many days ago. */
+  const asked = (folder: string, days: number) => {
+    const at = new Date(Date.now() - days * 24 * 60 * 60_000);
+    return utimes(folder, at, at);
+  };
+
+  it("is kept beside its tickets, got once, and takes the place of one nobody asked for in a week", async () => {
     const old = await has("1.0.0-1.0");
+    await asked(old, 8);
     const now = await has(basename(browserDir(env)));
     const never: Get = () => Promise.reject(new Error("asked again"));
     expect(await getBrowser(env, never)).toBe(now);
     expect(dirname(now)).toBe(join(dir, "browser"));
     expect([existsSync(old), existsSync(now)]).toEqual([false, true]);
+  });
+
+  it("leaves an older one that another engine still asks for", async () => {
+    const mine = await has(basename(browserDir(env)));
+    const theirs = await has("1.0.0-1.0");
+    await asked(theirs, 6);
+    await asked(mine, 30);
+    expect(await getBrowser(env)).toBe(mine);
+    expect(existsSync(theirs)).toBe(true);
+    // Asked for now, so the other engine leaves this one too.
+    expect((await stat(mine)).mtimeMs).toBeGreaterThan(Date.now() - 60_000);
   });
 
   it("leaves alone what another engine is filling", async () => {
@@ -155,15 +173,16 @@ describe("what an engine has for its runs", () => {
 
   it("leaves an older one there until the new one is in, and is asked for again the next time", async () => {
     const old = await has("1.0.0-1.0");
-    let asked = 0;
+    await asked(old, 8);
+    let tries = 0;
     const offline: Get = async () => {
-      asked += 1;
+      tries += 1;
       throw new Error("offline");
     };
     const both = await Promise.allSettled([getBrowser(env, offline), getBrowser(env, offline)]);
     expect(both.map(({ status }) => status)).toEqual(["rejected", "rejected"]);
-    expect([asked, existsSync(old)]).toEqual([1, true]);
+    expect([tries, existsSync(old)]).toEqual([1, true]);
     await expect(getBrowser(env, offline)).rejects.toThrow("offline");
-    expect(asked).toBe(2);
+    expect(tries).toBe(2);
   });
 });
