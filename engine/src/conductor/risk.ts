@@ -357,8 +357,9 @@ function newAct(part: string): string | null {
 /** What a file's change does that can't be undone, or null. */
 function finalAct({ filename, patch }: ChangedFile): string | null {
   if (!patch || harmless(filename)) return null;
+  // Never by `^` with `m`: to that, a carriage return in the middle of an added line ends it.
   const found = patch
-    .split(/^@@.*$/m)
+    .split(/(?:^|\n)@@[^\n]*/)
     .map(newAct)
     .find(Boolean);
   return found ? `${named(filename)} ${found}` : null;
