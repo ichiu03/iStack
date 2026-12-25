@@ -245,6 +245,7 @@ export async function openJudge(options: JudgeOptions): Promise<OpenJudge> {
         transcript: null,
         rules: copy.rules,
         budget: budget(golden),
+        kinds: [],
         signal,
       };
       const one = reviewer({
