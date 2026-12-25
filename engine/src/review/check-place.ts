@@ -11,9 +11,10 @@
 //   work/     the second's: `before/` and `after/`, the two versions, with their packages, which
 //             nothing that runs there can write (check-packages.ts)
 //   run.given/ what it is handed, which its shell can't write: the change's data, its own checks and
-//             what runs each of them alone (check-alone.ts)
+//             what runs each of them alone (check-alone.ts); in it `prove/`, what opens a web app
 //   run.out/  its scratch folder; in it `own/`, for the programs it writes as it goes, which only its
 //             file tools can write, so nothing the change's code does can alter them
+//   run.desk/ on a Mac, where the engine opens either version's app for it (conductor/proof-desk.ts)
 //   run.tmp/  its temp folder, caches and package store
 //   owner     when the engine that made it started (dropLeft)
 import { randomUUID } from "node:crypto";
@@ -21,6 +22,7 @@ import { constants, existsSync } from "node:fs";
 import { cp, mkdir, readdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { browserHere, getBrowser } from "../conductor/browser.ts";
 import { preinstall, preinstallEnv, sweep, toItsEnd } from "../conductor/claude-adapter.ts";
 import {
   claudeArgs,
@@ -35,7 +37,10 @@ import {
   workerScripts,
 } from "../conductor/claude-worker.ts";
 import { dropTree, goneName } from "../conductor/drop-tree.ts";
+import { evidenceDir } from "../conductor/evidence.ts";
 import { makeTemp, packageJson, readUntrusted } from "../conductor/isolation.ts";
+import { answersDir, asksDir, Desk, dropDesk } from "../conductor/proof-desk.ts";
+import { opensApp, placeTool, readGuide, toolProgram } from "../conductor/prove-tool.ts";
 import { ownerRuns, processStart } from "../conductor/run.ts";
 import { ALONE, ALONE_CODE } from "./check-alone.ts";
 import { CHECK_SCHEMA, type CheckPlan, PLAN_SCHEMA } from "./check-answer.ts";
@@ -130,6 +135,9 @@ const drop = (dir: string) =>
 
 /** Removes a room and its temp folder. That first: only the room's name leads to it at the next start. */
 async function dropRoom(room: string, session: string): Promise<void> {
+  // An app opened for it that can't be ended keeps its files, so nothing it could put there is followed.
+  const open = await dropDesk(join(room, "run.log")).catch(({ message }: Error) => message);
+  if (open) return console.error(`checks: left ${room} as it is: ${open}`);
   if (await drop(claudeTemp(session))) await drop(room);
 }
 
@@ -332,6 +340,7 @@ class Room implements CheckPlace {
   readonly scratch: string;
   readonly #after: string;
   #packages?: LockedPackages;
+  #desk?: Desk;
   #checks: CheckPlan["checks"] = [];
   /** The versions with no packages at all. */
   #bare: Version[] = [];
@@ -390,6 +399,11 @@ class Room implements CheckPlace {
     return {
       ...{ ...env, ISTACK_NO_FOCUS: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" },
       PICTURES: this.#pictures,
+      // What opens a web app of either version (engine/src/prove), and where it keeps what it saw.
+      ...{ PROVE_TOOL: toolProgram(this.given), EVIDENCE: evidenceDir(this.#log) },
+      ...(this.#desk
+        ? { PROVE_DESK: answersDir(this.#log), PROVE_ASKS: asksDir(this.#log) }
+        : browserHere(this.#options.env)),
     };
   }
 
@@ -405,7 +419,9 @@ class Room implements CheckPlace {
     for (const dir of [plan, this.#work, this.scratch, this.#own, this.#pictures])
       await mkdir(dir, { mode: 0o700 });
     await cp(before, this.before, WITH_LINKS);
-    await writeFile(join(this.#dir, "plan", "ticket.md"), ticketText(this.#input));
+    await writeFile(join(plan, "ticket.md"), ticketText(this.#input));
+    // What its checks may open a web app with, which they are written for before it is there.
+    if (opensApp(before)) await writeFile(join(plan, "web-app.md"), await readGuide());
     await makeTemp({ log: this.#log, session: this.#session }, this.before, "");
     // Before a step is paid for.
     this.#noPackages = await this.#install();
@@ -433,6 +449,9 @@ class Room implements CheckPlace {
     await writeReviewFolder(this.given, { ...this.#input, transcript: null });
     for (const { name, text } of files) await writeFile(join(checks, name), text, { mode: 0o400 });
     await writeFile(join(this.given, ALONE), ALONE_CODE, { mode: 0o400 });
+    await placeTool(this.given);
+    const opens = [this.before, this.#after].some(opensApp);
+    if (process.platform === "darwin" && opens) await this.#openDesk();
     const said = this.#noPackages ?? (await this.#share());
     // Before that puts an empty folder where a version has none.
     const versions: Version[] = ["before", "after"];
@@ -495,13 +514,27 @@ class Room implements CheckPlace {
     return "Both versions have their packages installed.";
   }
 
+  /** Has either version's app opened for it, where its own sandbox can't: on a Mac (conductor/proof-desk.ts). */
+  async #openDesk(): Promise<void> {
+    const { env } = this.#options;
+    const browser = () => getBrowser(env);
+    const web = { playbooks: this.given, tmp: this.#tmp, browser };
+    const places = { log: this.#log, clone: this.before, more: [this.#after], web };
+    const say = (line: string) => console.log(`checks: ${line}`);
+    this.#desk = new Desk({ ...places, session: this.#session, env, say });
+    await this.#desk.open();
+    // Meanwhile, so that it is there once the agent asks; why it isn't is said then.
+    browser().catch((error: Error) => say(`no browser yet: ${error.message}`));
+  }
+
   async check({ system, brief, usd }: Step): Promise<Checked> {
     const { model, effort, command, engineFiles, confine } = this.#options;
     const heard = new Heard(this.wrote);
     const run = { model, effort: effort as never, session: this.#session, log: this.#log };
     const { allowWrite = [], denyWrite = [] } = this.#packages ?? {};
     const own = [this.given, this.#own, ...denyWrite];
-    const worker = sandboxFor(this.#work, this.#tmp, engineFiles, own);
+    const answers = this.#desk ? [answersDir(this.#log)] : [];
+    const worker = sandboxFor(this.#work, this.#tmp, engineFiles, own, answers);
     const sandbox = { ...worker, allowWrite: [...worker.allowWrite, ...allowWrite] };
     const args = [
       ...claudeArgs(run, usd, await this.#scripts(), confine?.(sandbox, this.#work) ?? sandbox, {
@@ -579,6 +612,7 @@ class Room implements CheckPlace {
   }
 
   async close(): Promise<void> {
+    await this.#desk?.close();
     await dropRoom(this.#dir, this.#session);
   }
 }
