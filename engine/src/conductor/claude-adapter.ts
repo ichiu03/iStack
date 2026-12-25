@@ -23,7 +23,7 @@ import { OF_PR, refuseNames } from "../private-names.ts";
 import { CLASH } from "../review/result.ts";
 import { type LockPlaces, locked } from "../try/lock.ts";
 import { atWork, claudesAtWork } from "./at-work.ts";
-import { branchChange } from "./branch-files.ts";
+import { branchChange, NotTrivial } from "./branch-files.ts";
 import { type BriefInput, buildBrief, clashOf } from "./brief.ts";
 import { lookBrief, type News, newPlace, resumedBrief } from "./brief-again.ts";
 import { planBrief } from "./brief-plan.ts";
@@ -68,6 +68,7 @@ import {
   discard,
   GithubFiles,
   git,
+  handedAt,
   hardened,
   harvest,
   isIn,
@@ -78,6 +79,7 @@ import {
   packageJson,
   pushIncoming,
   readHanded,
+  readOutboxFile,
   runsDirOf,
   SAFE,
   saveCommits,
@@ -85,9 +87,14 @@ import {
   serial,
   unsafePackages,
   unsafeToInstall,
+  writtenAt,
 } from "./isolation.ts";
+import { Refused } from "./left-out.ts";
 import { isOutside } from "./outside.ts";
 import { mistakesSection, readMistakes } from "./past-mistakes.ts";
+import { piecesRule } from "./piece-brief.ts";
+import type { Whole } from "./piece-rows.ts";
+import { type Asked, checkPieces, keepHanded, readPieces } from "./piece-take.ts";
 import {
   PSTACK,
   placePlaybooks,
@@ -96,18 +103,21 @@ import {
   pstackSection,
   readVendored,
 } from "./playbooks.ts";
+import { writePrivate } from "./private-file.ts";
 import { type ProofInput, proofAgain, proofSection, toolFor } from "./proof-brief.ts";
 import { answersDir, Desk, dropDesk } from "./proof-desk.ts";
 import { defaultTool, opensApp, placeTool } from "./prove-tool.ts";
 import { pstackSteps, stepsAgain } from "./pstack-steps.ts";
 import { closingOnly, publicText } from "./public-text.ts";
 import { cantGoOn, putBack } from "./put-back.ts";
+import { answersFile, askProduct, questionsFile } from "./question-brief.ts";
 import { findSecret } from "./secrets.ts";
 import { checkSettled } from "./settled.ts";
 import { type SkillEdit, skillOf, skillRule, withSkillEdit, withSkillNote } from "./skill-edit.ts";
 import { asksOnlyProof } from "./wanted-proof.ts";
 import {
   type Fix,
+  type Handed,
   Outside,
   type Planned,
   type Said,
@@ -495,6 +505,10 @@ export const saving = (work: Promise<Saved | null> | undefined): Promise<Saved |
     (error): Saved => ({ saved: null, lost: message(error), further: false, kept: true }),
   );
 
+/** Why a change its agent calls trivial can't come as small pull requests alone. */
+const NO_PARTS =
+  "it called its change trivial, which has no small parts: such a change is one pull request, asked for by its title and body";
+
 /** One run of headless Claude Code in its private clone. */
 export class ClaudeRun implements WorkerRun {
   protected readonly context: WorkerContext;
@@ -646,10 +660,16 @@ export class ClaudeRun implements WorkerRun {
   /** Makes its private clone, where the work it goes on from began, if there is any. */
   protected async ownClone(tools: NodeJS.ProcessEnv, from?: SavePoint): Promise<Clone> {
     const { deps, attempt } = this.context;
-    const made = await isolatedClone(deps.isolation, attempt, tools, from);
+    const made = await isolatedClone(deps.isolation, attempt, tools, from, this.onItsBranch);
     this.clone = { ...made, ticket: this.#ticketHash() };
     this.#ownTool = await defaultTool(this.clone, tools);
     return this.clone;
+  }
+
+  /** Its ticket's own branch, for a clone of it, once it is on GitHub. */
+  protected get onItsBranch(): { landed: string } | undefined {
+    const { own } = this.context;
+    return own?.on_github ? own : undefined;
   }
 
   /** The saved work it goes on from; undefined when there is none, or it can only be given as a tag. */
@@ -762,6 +782,8 @@ export class ClaudeRun implements WorkerRun {
       pstack: this.onlyLooks ? pstackReading(playbooks) : pstackSection({ dir: playbooks, type }),
       steps: `${pstackSteps({ dir: playbooks, log: seen.log, base: scopeOf(clone), trivial })}\n${proofSection(proof)}`,
       ...(skill && { skill: skillRule(seen.log, skill) }),
+      ...(!fix && { pieces: `${this.context.own?.news ?? ""}${piecesRule(seen.log)}` }),
+      questions: `${this.context.asks ? `${askProduct(seen.log)}\n` : ""}${this.context.asked ?? ""}`,
     };
     const news = await this.#news(clone, seen, playbooks, proof);
     const brief = async (told?: News) => {
@@ -1180,20 +1202,37 @@ export class ClaudeRun implements WorkerRun {
 
   /** What it wrote in its outbox (saidFiles); a file that can't be read says why in its place. */
   async said(): Promise<Said> {
-    const files = saidFiles(this.context.attempt.log);
+    const { log } = this.context.attempt;
+    const files = saidFiles(log);
     const read = (path: string, what: string) =>
-      readHanded(this.context.attempt.log, path, PR_LIMITS.body).then(
+      readHanded(log, path, PR_LIMITS.body).then(
         (text) => text?.trim() || null, // an emptied file takes it back
         (error) => `${what} iStack couldn't read: ${message(error)}`,
       );
     const problem = await read(files.problem, "It gave a reason");
     const disputed = await read(files.disputed, "It disputes what the check found, in words");
-    const taste = await readHanded(this.context.attempt.log, files.taste, PR_LIMITS.body).catch(
-      () => null,
-    );
+    const taste = await readHanded(log, files.taste, PR_LIMITS.body).catch(() => null);
+    const questions = await readHanded(log, questionsFile(log), PR_LIMITS.body).catch(() => null);
     const trivial = await read(files.trivial, "It gave a reason");
     const drafts = await read(files.drafts, "It listed problems");
-    return { problem, disputed, trivial, drafts, taste };
+    return { problem, disputed, trivial, drafts, taste, questions };
+  }
+
+  async asking(): Promise<string | null> {
+    return readOutboxFile(questionsFile(this.context.attempt.log), PR_LIMITS.body).catch(
+      () => null,
+    );
+  }
+
+  async answers(text: string): Promise<number | null> {
+    const { log } = this.context.attempt;
+    await writePrivate(playbooksDir(log), answersFile(log), text);
+    return writtenAt(answersFile(log));
+  }
+
+  async wrote(): Promise<number | null> {
+    const { log } = this.context.attempt;
+    return handedAt(log, prFiles(log).body);
   }
 
   async looked(): Promise<string | null> {
@@ -1276,7 +1315,8 @@ export class ClaudeRun implements WorkerRun {
     if (this.onlyLooks) return null; // whatever its outbox holds
     // Its PR is already there, so only a push makes it this run's.
     if (fix_pr) return opened ? this.#pushFix(fix_pr, note) : null;
-    const found = await this.#findPr();
+    // One from its ticket's own branch is an earlier run's, maybe closed: pieces.ts finds or opens that.
+    const found = this.context.own ? null : await this.#findPr();
     if (found !== null || !opened) return found;
     return this.#openPr(note);
   }
@@ -1300,9 +1340,100 @@ export class ClaudeRun implements WorkerRun {
     return login ? (ours?.number ?? null) : null;
   }
 
-  /** Whether this run may hand in with no commit: a fix run whose review asked for nothing but proof. */
+  /** What it hands in for its ticket's own branch (WorkerRun.pieces). */
+  async pieces(well: boolean, note?: string): Promise<Handed | null> {
+    const { attempt, own } = this.context;
+    const clone = this.clone;
+    if (this.onlyLooks || attempt.fix_pr || !clone) return null;
+    const asked = await readPieces(attempt.log, clone.dir);
+    if (!asked.length && !(well && own)) return null;
+    const taken = serial(clone.mirror, () => this.#handed(clone, asked, well, note));
+    // A full disk, say, is no fault of the work: the ticket goes on from what is saved of it.
+    return taken.catch((error) => {
+      const { message: why } = error as Error;
+      if (error instanceof NotTrivial) throw error;
+      const its = error instanceof Refused || /couldn't find remote ref/.test(why); // it renamed its branch
+      throw its ? error : new Outside(why);
+    });
+  }
+
+  /** Checks what it hands in and keeps it, for `pieces`; null for nothing. */
+  async #handed(clone: Clone, asked: Asked[], well: boolean, note?: string) {
+    const { attempt, deps } = this.context;
+    const env = toolEnv(deps.env);
+    const made = await harvest(clone, attempt, env, deps.fetchMs);
+    const pieces = await checkPieces(clone, made, asked, env, (error) => this.#noGithub(error));
+    const bad = pieces.find((one) => one.problem !== undefined)?.problem;
+    const { whole, problem = bad } =
+      well && !bad ? await this.#wholeOf(clone, made, pieces.length > 0, note) : { whole: null };
+    const tip = whole?.tip ?? pieces.findLast((one) => one.tip !== null)?.tip;
+    if (tip && (await this.#isTrivial(clone, tip)))
+      return this.#straight(clone, whole, well, problem);
+    if (tip) await keepHanded(clone, attempt, tip, env);
+    const handed = { base: clone.base, pieces, whole, ...(!bad && problem && { problem }) };
+    return pieces.length || whole ? handed : null;
+  }
+
+  /**
+   * A change taken as trivial goes straight through, with no small pull request: as the whole of its ticket's
+   * branch, or, before there is one, as any other run's (`pr`).
+   */
+  async #straight(clone: Clone, whole: Whole | null, well: boolean, problem?: string) {
+    const { attempt, deps, own } = this.context;
+    if (well && !whole && !problem) throw new Refused(NO_PARTS);
+    if (!own) return null;
+    if (problem) throw new Refused(problem);
+    if (!whole) return null;
+    await keepHanded(clone, attempt, whole.tip, toolEnv(deps.env));
+    return { base: clone.base, pieces: [], whole };
+  }
+
+  /** Whether the run says that all up to `tip` is trivial, and iStack takes it as that (`weigh`). */
+  async #isTrivial(clone: Clone, tip: string): Promise<boolean> {
+    const { deps, weigh } = this.context;
+    if (tip === clone.base || !weigh) return false;
+    return weigh(() => branchChange(clone, tip, toolEnv(deps.env)));
+  }
+
+  /** Has a change that is called trivial and holds something in `.github/` answered: it isn't (`weigh`). */
+  async #noGithub(error: unknown): Promise<void> {
+    if (error instanceof GithubFiles) await this.context.weigh?.(() => Promise.reject(error));
+  }
+
+  /** The whole, or why it can't be taken: that loses none of the pieces below it. Without any, it throws. */
+  async #wholeOf(clone: Clone, made: string, hasPieces: boolean, note?: string) {
+    try {
+      return { whole: await this.#whole(clone, made, note) };
+    } catch (error) {
+      await this.#noGithub(error);
+      if (!hasPieces || !(error instanceof Refused)) throw error;
+      return { whole: null, problem: error.message };
+    }
+  }
+
+  /** The big pull request its ticket's branch is to be, if it asked for one. */
+  async #whole(clone: Clone, made: string, note?: string): Promise<Whole | null> {
+    const words = await this.#words().catch((error) => {
+      if (error instanceof Outside) throw error;
+      throw new Refused((error as Error).message); // it is what its agent wrote
+    });
+    if (words === null) return null;
+    const skill = await this.#toPush(clone, made, { body: words.body, before: "" });
+    const body = await readFile(await this.#toSend(words.body, note, skill), "utf8");
+    return { title: this.#titleOf(words.title), body, tip: skill.tip };
+  }
+
+  #titleOf(title: string): string {
+    return (title.split("\n")[0]?.trim() || this.context.title).slice(0, 256);
+  }
+
+  /**
+   * Whether this run may hand in with no commit: a fix run whose review asked for nothing but proof, or one
+   * whose ticket's work is all in its branch already.
+   */
   get #mayOnlyProve(): boolean {
-    const { fix } = this.context;
+    const { fix, own } = this.context;
+    if (own?.some) return true;
     return fix !== undefined && "review" in fix && asksOnlyProof(fix.review);
   }
 
@@ -1351,7 +1482,7 @@ export class ClaudeRun implements WorkerRun {
       const { weigh } = this.context;
       const skill = await this.#toPush(clone, made, { body: words.body, before }).catch(
         async (error) => {
-          if (error instanceof GithubFiles) await weigh?.(() => Promise.reject(error));
+          await this.#noGithub(error);
           throw error;
         },
       );
@@ -1410,7 +1541,7 @@ export class ClaudeRun implements WorkerRun {
     const asked = await this.#pushAsked(note);
     if (!asked) return null;
     const { attempt, deps, log } = this.context;
-    const title = (asked.title.split("\n")[0]?.trim() || this.context.title).slice(0, 256);
+    const title = this.#titleOf(asked.title);
     const gh = forRepo(deps.gh, attempt.repo);
     const body = ["--body-file", asked.sent];
     await github(gh(["pr", "create", "--head", attempt.branch, "--title", title, ...body]));

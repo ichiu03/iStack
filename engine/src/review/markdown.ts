@@ -45,6 +45,10 @@ export function withoutComments(text: string): string {
   }
 }
 
+/** Text whose author can't open or close an HTML comment with it, which would hide what stands after it. */
+export const noComment = (text: string): string =>
+  text.replace(/<!--/g, "< !--").replace(/-->/g, "-- >");
+
 /** Whether each line is in a fenced code block, its marks included (``` or ~~~, closed by a fence of the same kind and length or more). */
 function inFences(all: string[]): boolean[] {
   let fence: string | null = null;

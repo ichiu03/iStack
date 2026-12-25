@@ -185,6 +185,7 @@ export class AutopilotWatch {
       ...{ limits, cloud, now, reviews: held === null },
       main: mainFor(store, repo, now, setting === "on"),
       reviewUsd: (one: RoutedTicket) => nextCost(store, one, reviewBudget(review, one.size)),
+      pieceUsd: (one: RoutedTicket) => reviewBudget(review, one.size).usd,
       undoes: setting === "on",
       merges: on.merges || setting === "on",
     };

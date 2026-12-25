@@ -83,6 +83,9 @@ export type TicketText = Pick<ReviewTicket, "number" | "title" | "type" | "risk"
   body: string;
 };
 
+/** The section of a ticket's text that holds what the user answered while it was built. */
+export const ANSWERED = "Answered since";
+
 /** The ticket as a review is given it: its body's sections, its done criteria numbered. */
 export function reviewTicket({ body, ...facts }: TicketText): ReviewTicket {
   const parts = sections(body, "###");
@@ -93,6 +96,7 @@ export function reviewTicket({ body, ...facts }: TicketText): ReviewTicket {
     scope: parts.get("Scope") ?? parts.get("Limits") ?? "",
     decisions: parts.get("Decisions already made"),
     known: saidUnder(body, "Already known") ?? undefined,
+    answered: parts.get(ANSWERED),
     wanted: saidUnder(body, "Proof wanted") ?? undefined,
     criteria: parseCriteria(parts.get("Done criteria") ?? ""),
   };
@@ -182,8 +186,8 @@ export interface GatherRequest {
   ticket?: TicketText;
   /** The files kept of what the ticket's runs showed (keptFiles); left out when that isn't known. */
   kept?: string[];
-  /** The kinds of mistake found in the repo before; left out where nobody kept them, as in `pnpm review`. */
-  kinds?: string[];
+  /** The kinds of mistake found in the repo before; none where nobody kept them, as in `pnpm review`. */
+  kinds: string[];
   /** The review's budget for a ticket of this size (null: no ticket, or no `size:` label). */
   budgetFor: (size: string | null) => ReviewInput["budget"];
   signal: AbortSignal;
@@ -237,7 +241,7 @@ export async function gatherInput(request: GatherRequest): Promise<ReviewInput> 
     transcript: request.transcript,
     rules: copy.rules,
     budget: request.budgetFor(ticket?.size ?? null),
-    kinds: request.kinds ?? [],
+    kinds: request.kinds,
     signal: request.signal,
   };
 }

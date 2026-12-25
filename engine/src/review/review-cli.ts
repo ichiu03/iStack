@@ -99,7 +99,10 @@ export async function main(argv: string[], any: Gh = runGh()): Promise<string> {
   for (const name of STOPS) process.on(name, stop);
   try {
     const url = process.env.ISTACK_REMOTE_URL; // tests: a local repository standing in for GitHub
-    const request = { gh, repo, pr, dir, url, env: process.env, transcript, budgetFor, signal };
+    const request = {
+      ...{ gh, repo, pr, dir, url, env: process.env, transcript, budgetFor, signal },
+      kinds: [], // nobody keeps them here
+    };
     const input = await gatherInput(request);
     if (values.post) await markStale(gh, repo, pr, input.pr.head);
     const result = await runReview(reviewer, input);

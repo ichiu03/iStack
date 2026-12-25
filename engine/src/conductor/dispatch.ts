@@ -9,7 +9,9 @@ import { changedSinceYes, isAgain } from "./again.ts";
 import { settledFirst, settles } from "./clash-turns.ts";
 import { fullUsd } from "./cloud-kept.ts";
 import { nextBudget, planStep } from "./plan.ts";
+import { ownWait, settleQuestions } from "./questions.ts";
 import { macNeed, type RoutingInput, refreshTerms, toUser } from "./route.ts";
+import type { StartWait } from "./start-rows.ts";
 import { type NewAttempt, onTicket, Refusal, type TicketStore } from "./store.ts";
 import { changeOf, queuedTastes } from "./taste.ts";
 import { judgeWaits } from "./waits.ts";
@@ -269,7 +271,10 @@ function nextAttempt(
     minutes,
     usd_budget: usd,
     // AGENTS.md's branch convention; the ledger joins on it. A fix run works on its PR's branch.
-    branch: fix?.branch ?? `istack/${number}/${agent}/${attempt}`,
+    branch:
+      fix?.branch ??
+      store.ticketBranch(ticket)?.branch ?? // where its small pull requests go
+      `istack/${number}/${agent}/${attempt}`,
     fix_pr: fix?.pr ?? null,
     // The run's private clone (the column keeps its first name).
     worktree: join(places.workDir, repo, slug),
@@ -365,12 +370,21 @@ function giveToUser(store: TicketStore, ticket: RoutedTicket, why: string, now: 
   return { back: why, to: "needs_user" };
 }
 
-/** Leaves a ticket waiting for others, with a start that goes by itself, also when Run asked. */
-function hold(store: TicketStore, { repo, number }: TicketKey, why: string, now: Date): Claim {
+/**
+ * Leaves a ticket waiting for others, for its own small pull requests or for the user's answer, with a start
+ * that goes by itself, also when Run asked.
+ */
+function hold(
+  store: TicketStore,
+  { repo, number }: TicketKey,
+  why: string,
+  now: Date,
+  wait: StartWait["wait"] = "ticket",
+): Claim {
   const queued = store.start(repo, number);
   const id = queued?.id ?? randomUUID();
   if (!queued) store.queueStart({ repo, number, id, due_at: now.toISOString() });
-  store.setStartWait(id, { wait: "ticket", why });
+  store.setStartWait(id, { wait, why });
   return { back: why, to: "approved" };
 }
 
@@ -435,6 +449,13 @@ function keptBack(
   if (planStep(store, ticket) === "okay") {
     return waitAgain(store, ticket, "its plan waits for your okay", now);
   }
+  return heldBack(store, ticket, now);
+}
+
+/** Holds a ticket that waits for something of its own or for another ticket; null when it needn't. */
+function heldBack(store: TicketStore, ticket: RoutedTicket, now: Date): Claim | null {
+  const own = ownWait(store, ticket);
+  if (own) return hold(store, ticket, own.why, now, own.wait);
   const waits = judgeWaits(store, ticket);
   if (waits) return (waits.stuck ? giveToUser : hold)(store, ticket, waits.why, now);
   const turn = waitsItsTurn(store, ticket);
@@ -456,7 +477,10 @@ function sameAgent(store: TicketStore, ticket: RoutedTicket): Attempt | undefine
 function noteRun(store: TicketStore, ticket: RoutedTicket, next: NewAttempt, run: ClaimInput) {
   const plans = planStep(store, ticket) === "plan";
   const before = sameAgent(store, ticket);
+  // Autopilot asks for no answer: its agent's own stands from here on.
+  if (store.isCovered(ticket)) settleQuestions(store, ticket, new Date(next.started_at));
   store.startAttempt(next);
+  if (!store.lastLook(next.repo, next.number)) store.tellAnswers(next);
   if (plans) store.startPlan(next);
   if (queuedTastes(store, ticket).length) store.noteTasteRun(next);
   if (inCloud(store, ticket, run.cloud)) {

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { type AlfredWorld, alfredWorld, drafts, REPO } from "../../test-support/alfred-world.ts";
 import { type MergeWorld, mergeWorld } from "../../test-support/merge-world.ts";
 import { pushLog } from "../../test-support/mistakes-log.ts";
+import { part, pieceWorld } from "../../test-support/piece-world.ts";
 import { onPlant, plantedWorld } from "../../test-support/planted-world.ts";
 import { seededReview, seedInReview } from "../../test-support/review-seed.ts";
 import { answer } from "../../test-support/review-world.ts";
@@ -247,6 +248,15 @@ describe("a kind of mistake the final check found on two tickets", () => {
     expect(kinds()).toHaveLength(40);
     expect(kinds().at(-1)).toBe("k-159");
   });
+
+  it("is told of to the one who checks a small pull request too", async () => {
+    const w = await opened(pieceWorld([part(1)]));
+    await w.go();
+    const back = { repo: REPO, dir: w.file("gone"), number: 21 };
+    w.read((store) => sentBack(store, back, [mistake("The day is wrong.")]));
+    await w.look(2);
+    expect(w.seen.map(({ kinds }) => kinds)).toEqual([[KIND]]);
+  }, 60_000);
 
   it("is told of a planted change as well, or that would show it is one", async () => {
     const before = async ({ w }: MergeWorld) => {

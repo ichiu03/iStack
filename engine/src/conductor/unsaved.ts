@@ -241,11 +241,13 @@ class Aside {
     return this.#refs;
   }
 
-  /** The refs of the ticket's saved work in the mirror, asked once a look. */
+  /** The refs of the ticket's saved work in the mirror, and of its small pull requests, asked once a look. */
   saved(): Promise<Ref[]> {
     this.#saved ??= (async () => {
       if (!(await isThere(join(this.mirror, "HEAD")))) return [];
-      return this.#refsOf(this.mirror, `refs/istack/saved/${this.check.attempt.number}-*`);
+      const { number } = this.check.attempt;
+      const its = ["saved", "pieces"].map((of) => `refs/istack/${of}/${number}-*`);
+      return this.#refsOf(this.mirror, ...its);
     })();
     return this.#saved;
   }
@@ -926,7 +928,7 @@ async function unlisted(
   };
 }
 
-/** What the ticket's tries saved in the mirror (saveWork) that isn't on GitHub; throws as unsavedIn does. */
+/** What the ticket's tries saved in the mirror (saveWork), or handed in as small pull requests, that isn't on GitHub; throws as unsavedIn does. */
 export async function unsavedInMirror(
   check: Omit<CopyCheck, "attempt" | "saved"> & { attempt: Pick<Attempt, "repo" | "number"> },
 ): Promise<Held | null> {
@@ -944,22 +946,22 @@ export async function unsavedInMirror(
 /**
  * Clears a new run's path of what is there, such as from a store that was put back: a copy that holds
  * nothing goes, and any other is given another name (ASIDE), under which "Clean up old leftovers" lists
- * it. Answers what it did with that one, for the run's log; null when there was none. With `again` it is
+ * it. `small`: the ticket's small pull requests, whose work GitHub has. Answers what it did with that one, for the run's log; null when there was none. With `again` it is
  * the run's own, of an engine that is gone, whose agent works on another machine: then it throws while
  * that can't be told, as it is tried again.
  */
 export async function makeRoom(
   places: IsolationPlaces,
-  run: Pick<Attempt, "repo" | "number" | "attempt" | "worktree" | "fix_pr">,
+  run: Pick<Attempt, "repo" | "number" | "attempt" | "worktree" | "fix_pr"> & { small?: number[] },
   env: NodeJS.ProcessEnv,
   again = false,
 ): Promise<string | null> {
-  const { worktree, fix_pr } = run;
+  const { worktree, fix_pr, small = [] } = run;
   if (!(await isCopy(worktree))) {
     await remove(worktree, { in: places.workDir });
     return null;
   }
-  const check = { places, prs: fix_pr ? [fix_pr] : [], env, saved: false };
+  const check = { places, prs: [...(fix_pr ? [fix_pr] : []), ...small], env, saved: false };
   const own = again && { elsewhere: true, begun: false };
   const holds = (at: string) => unsavedIn({ ...check, attempt: { ...run, worktree: at }, ...own });
   const what = await holds(worktree).then(

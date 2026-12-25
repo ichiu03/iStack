@@ -18,6 +18,7 @@ import { onAutopilot } from "./core-autopilot.ts";
 import { modelLine, plainText, quoted } from "./core-names.ts";
 import { partOf, waitsOf } from "./core-order.ts";
 import { aboutToStart, planning, planningWords } from "./core-plan.ts";
+import { asksUser } from "./core-question.ts";
 import { tryActions } from "./core-see.ts";
 import { idOf, proofOf, type State } from "./core-state.ts";
 import { missed, queued } from "./core-taste.ts";
@@ -91,6 +92,7 @@ const TIMES = ["Didn't finish", "Failed once", "Failed twice"];
 /** The mark of a ticket whose last run opened no pull request. */
 function triedMark({ outcome, failures, saved }: LastTry): string {
   if (outcome === "stopped") return "You stopped it";
+  if (outcome === "waiting") return "Handed in small parts";
   // None of these counts as a failed run (RUN_OUTCOMES).
   if (["orphaned", "unstarted", "outside", "not_trivial"].includes(outcome)) return "Didn't finish";
   if (outcome === "killed" && saved) return "Didn't finish";
@@ -266,6 +268,8 @@ const HELD: Record<Exclude<StartView["state"], "undo" | "starting">, string> = {
   daily_limit: "At the daily limit",
   retrying: "Trying again",
   ticket: "Waiting for a ticket",
+  piece: "Checking its small parts",
+  question: "Waiting for your answer",
 };
 
 const sentence = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
@@ -286,7 +290,8 @@ const STARTING: Record<string, string> = {
 
 function approved(ticket: BoardTicket, _state: State, now: number): Said {
   const { start, again } = ticket;
-  if (start && again) return startsAgain(ticket, start);
+  if (start && (again || start.state === "piece" || start.state === "question"))
+    return startsAgain(ticket, start);
   if (!start) {
     const because = "It is approved, but nothing has started it.";
     return said("Approved", { because, actions: ["run", "undo"] });
@@ -381,6 +386,7 @@ function running(ticket: BoardTicket, state: State, now: number): Said {
     ...(planning(ticket) && { tag: "Planning", because: planningWords(ticket), calm: true }),
     ...(queued(ticket) && { tag: "Your pick", because: TO_PICK, calm: true }),
     ...goesOn(ticket),
+    ...(asksUser(ticket) && { tag: "Asks you something" }),
     actions: run?.cloud?.stopping ? [] : ["stop"], // it is pressed
     ...(stopping && { mainLabel: "Stopping…" }),
   });

@@ -39,6 +39,7 @@ levels:
       - "engine/src/conductor/switched-off-rows.ts"   # keeps which checks are off
       - "engine/src/conductor/reviews.ts"        # runs the check that judges every change
       - "engine/src/conductor/review-judge.ts"   # runs its judges
+      - "engine/src/conductor/questions.ts"      # gives them what the user answered an agent
       - "engine/src/conductor/review-rows.ts"    # keeps what each review said
       - "engine/src/conductor/undo.ts"       # undoes a merge that broke main
       - "engine/src/conductor/undo-git.ts"   # says whether an undo is exact
@@ -46,6 +47,7 @@ levels:
       - "engine/src/conductor/main-checks.ts"     # says whether main is broken
       - "engine/src/conductor/verdict.ts"    # turns a check's verdict into the next step
       - "engine/src/conductor/dispute.ts"    # whether a builder disputes what a check found
+      - "engine/src/conductor/piece*.ts"     # opens, checks and lands a ticket's small pull requests
       - "engine/src/conductor/planted*.ts"   # tests the check that judges every change
       - "engine/src/conductor/risk.ts"       # judges a finished change's risk
       - "engine/src/conductor/trivial.ts"    # says whether a change may go without pstack
