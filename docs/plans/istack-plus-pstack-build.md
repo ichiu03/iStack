@@ -963,3 +963,6 @@ change 4.2; those stay as built until their replacement is in.
   What holds, by their reading and runs: risk is worked out from the real files at every look, a yes belongs to one commit, undo takes back exactly one merge, and an agent's own words decide nothing.
   Chosen without the user: groups A to E go to one session each, F to the one that knows the guard, G (a new package on the Mac) after step 4, H by me. One reader with fresh eyes looks at A, B and D at the end, as they change how things merge.
   For the user: whether a yes on a call should also start the ticket (12), whether his six lines under "How to work" can go (5), which GitHub plan he has (32), a field for the daily amount (29), one writer at a time for now (4 and 34), the catch-up as a video, which was never built (33).
+- 2026-12-25, 14:21: groups A to F are with their sessions, on `claude/check-merge`, `-parts`, `-alfred`, `-second-repo`, `-words` and `-lists`. Group H is #199: the dropped limits are out of AGENTS.md, and four settings no code read are gone.
+  AGENTS.md keeps its long list of protected files: a test holds it to the guard's own, and making it shorter belongs with that list (group F).
+  The second project's prepared first commit skips a ticket's small pull requests in its two slow checks, as iStack does (`new-repo-start`, 18b5e21e).
