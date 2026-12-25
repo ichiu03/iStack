@@ -3,7 +3,7 @@
 // rest, with the buttons under it. Each look draws the parts; their order is here.
 import { type Child, h, type VNode } from "../window/h.ts";
 import { type Act, IDS, type TicketView } from "../window/view.ts";
-import { CHECKERS, NO_PSTACK } from "./agent-parts.ts";
+import { CHECKERS } from "./agent-parts.ts";
 import { CHECKS, checksBody, SEE } from "./see-parts.ts";
 import { TESTS, testsPart } from "./tests-part.ts";
 import { askedParts, WANTED } from "./wanted-part.ts";
@@ -14,7 +14,7 @@ export { askedParts }; // parts of the page as well
 export const PART = {
   ...{ built: "What was done", see: SEE, done: "Definition of done", wanted: WANTED },
   ...{ checkers: CHECKERS, checks: CHECKS, tests: TESTS },
-  ...{ noPstack: NO_PSTACK, because: "because" },
+  ...{ noPstack: "Without pstack", because: "because" },
 };
 const RISKY = "The risky parts";
 
@@ -62,3 +62,12 @@ const riskyBody = ({ because, review, tests, checks }: TicketView, act: Act): VN
       !checks &&
       h("p", null, `iStack found nothing ${because ? "else " : ""}risky in it.`),
   );
+
+/** That it went without pstack, and why, in the look's own `section`; null for work made with it. */
+export const noPstackPart = (
+  { withoutPstack }: TicketView,
+  section: (heading: string, body: VNode) => VNode,
+): VNode | null =>
+  withoutPstack
+    ? section(PART.noPstack, h("p", { "data-testid": IDS.withoutPstack }, withoutPstack))
+    : null;

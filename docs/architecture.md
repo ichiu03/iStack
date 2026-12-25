@@ -64,7 +64,8 @@ process calls the engine.
   loop), `board.ts` (the one-page window's data), `merges.ts` (`Merges`: the watch that merges by
   itself, and `readiness`, whether a PR may be), `merge-rows.ts` (its `merges` and `merge_facts` tables),
   `risk.ts` (a finished change's risk by its files, and whether it can be undone), `one-way-rows.ts`
-  (its `one_ways` table), `named-tests.ts` (the existing tests a ticket says change, which the
+  (its `one_ways` table), `trivial.ts` (whether a change may go without pstack), `trivial-rows.ts` (its
+  `trivial_claims` table), `branch-files.ts` (what a branch changes, before it is pushed), `named-tests.ts` (the existing tests a ticket says change, which the
   user's yes covers: read, and told to the worker), `wanted-proof.ts` (the proof the user wants to see, told to the worker),
   `okayed-tests.ts` (a finished PR compared with them),
   `check-lines.ts` (what a change does to the tests and checks, line by line),
@@ -366,7 +367,7 @@ process calls the engine.
   `retest-rows.ts`, `undo.ts`, `undo-git.ts`,
   `undo-words.ts`, `main-checks.ts`, `pr-waits.ts`, `named-tests.ts`, `okayed-tests.ts`, `check-lines.ts`,
   `switched-off.ts`, `switched-off-rows.ts`, `risk.ts`, `reviews.ts`, `review-judge.ts`, `review-rows.ts`,
-  `verdict.ts`, `skill-edit.ts`, `proof-brief.ts`, `wanted-proof.ts`, `proof-desk.ts`, `prove-tool.ts`, `browser.ts`, `claude-worker.ts`, `secrets.ts`,
+  `trivial.ts`, `trivial-rows.ts`, `branch-files.ts`, `verdict.ts`, `skill-edit.ts`, `proof-brief.ts`, `wanted-proof.ts`, `proof-desk.ts`, `prove-tool.ts`, `browser.ts`, `claude-worker.ts`, `secrets.ts`,
   `isolation.ts` (it runs the secret scan) and every `planted*.ts`, `evidence*.ts` and `cloud-*.ts`; `engine/src/prove/`, what
   proves a change in a web app; and `engine/src/try/lock.ts`, the sandbox a pull request is
   tried in on the user's Mac), listed as `PROTECTED` in the script. `judged-lists.test.ts` ties these,
@@ -1315,14 +1316,14 @@ even a line nothing reads now, like the `effort=` an older version saved.
     `playbooks.test.ts` checks.
   - `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0` (`runEnv`): by default Claude Code stops helpers 10 minutes
     after the lead goes quiet, and pstack's lead waits while they work. The run's time limit still ends them.
-  - A change the agent finds trivial skips pstack. Its checks are the same, and the PR says so.
+  - A change the agent finds trivial skips pstack, if iStack agrees ("A trivial change").
   - Read-only: `--add-dir` opens the folder to Claude Code's file tools, and to its shell for writing
     too, whatever the files' modes. So the folder is in the sandbox's `denyWrite` (without it a
     script run with `node` rewrote the copy, on Linux and on a Mac; an `Edit` denial alone doesn't
     stop that), and `Edit` and `Write` rules deny it to the file tools.
 - Comment step: the brief (`pstack-steps.ts`) has the worker follow pstack's `no-comments`, unedited, from
   its copy, before it hands in, with Comment Sicko as a subagent. That spawn is required, whatever the
-  ticket's size, unless the change is trivial. The scope is the run's
+  ticket's size, unless the change is trivial ("A trivial change"). The scope is the run's
   diff (`git diff <the commit it started from>`), and pstack's rules alone say what stays in it, by the
   user's choice (`docs/plans/istack-plus-pstack.md`): what an outside system forces, a public API's docs,
   licences, lint notes and links to an issue. A comment on a surprise in our own code goes, even one on a lock or a race, unless it is one
@@ -1464,7 +1465,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
   - Known gaps: whether an agent notices that it broke a step is up to it and to the fresh agent, as nothing
     runs the steps by itself. A new page for a new feature still goes in `drafts.md`.
 - What else a run may hand in there, as files the brief names (`saidFiles`), read like the PR's when it
-  ends, however it ended: `plan.md` and `taste.json` ("High risk: a plan first", "Questions of taste"), `ticket-problem.md`, why the ticket is wrong, unclear or impossible, `disputed.md` ("The group"), and
+  ends, however it ended: `plan.md` and `taste.json` ("High risk: a plan first", "Questions of taste"), `ticket-problem.md`, why the ticket is wrong, unclear or impossible, `disputed.md` ("The group"), `trivial.md` ("A trivial change"), and
   `drafts.md`, other problems it spotted, one per `## ` heading (at most 50 are kept). Both are untrusted text:
   made plain, with no path of this Mac, and left out whole if they hold what looks like a secret
   (`handedText`). A run with a ticket problem opens no PR, even if it asked for one; its work is saved.
@@ -1889,6 +1890,37 @@ pstack's text steers every agent, so a run works by the newest version, but neve
 - When its merge is undone ("When main breaks") the questions stay with the ticket, on its next PR too
   (`tastesNow`). An answer picked but not made in that work, such as one picked after the merge, becomes the
   answer the next run builds (`keepPicks`). A draft Alfred already holds for it stays, for the user to drop.
+
+## A trivial change
+A change its agent finds trivial goes without pstack: no playbook, helper, decision log or comment step. It
+skips nothing else: CI, the fresh agent, the newest code and the high-risk list are as for any change.
+
+- The agent says so in `trivial.md` in its outbox, with why in a line or two (`saidFiles`); a cloud run
+  hands it back too. Nothing else counts, the PR's text included. What is trivial is the agent's call: there
+  is no limit on size.
+- iStack answers as the run hands in, before anything is pushed (`weighTrivial`, `conductor/trivial.ts`,
+  called by the adapter once every other check of the commits passed). It goes by the whole branch, read from the
+  mirror since it left the default branch (`branchChange`, `branch-files.ts`, put as GitHub lists a PR's files so
+  that the same rules read it), never by the agent's words. It refuses when:
+  - the ticket is high risk, by its label, by what its files were found to be before, or by the files now
+    (`changeRisk`);
+  - an existing test or a check that judges tests changed, or anything else the test-change guard would ask
+    the label for (`guardedFiles`);
+  - anything in `.github/` changed;
+  - it can't be undone, by the list iStack goes by everywhere (`whyFinal`, `risk.ts`), without the PR's text;
+  - it can't read all of what changed. A picture or a font counts as read, as for a risk.
+- The answer is kept in `trivial_claims` before the run goes on, so an engine that takes over finds it.
+- A refused run pushes nothing and ends as `not_trivial`. That is no failed try and isn't counted as cut
+  short; its cost counts. Its work and its conversation are kept, and the ticket's next run starts by itself
+  as after a failed try (`again.ts`), so the engine may stop at any moment in between: the same agent, in the same
+  conversation, is told why in one sentence and does all of it with pstack.
+- That happens once a ticket. After it no brief offers the way round pstack, and a second `trivial.md`
+  isn't heard: that change goes in as any other.
+- What the briefs spare goes by iStack's answer (`answered`): a run that changes the PR of a change taken as trivial
+  is told so, and says it again if all of the change still is; else it does its part with pstack.
+- The ticket, its review page and the catch-up say that the work went without pstack, with the agent's reason
+  in quotation marks that only iStack closes (`withoutPstack`). When other runs pushed to the same PR without
+  that, they say that only its first version, or a part, did.
 
 ## Reviewer
 - `pnpm review --pr <n> [--adapter fake|fresh-agent] [--post] [--model] [--effort] [--transcript]`

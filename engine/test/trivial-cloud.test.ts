@@ -23,10 +23,10 @@ describe("a change called trivial in the cloud", { timeout: 60_000 }, () => {
     await world.go();
     expect(ranThere()).toEqual([true]);
     expect(world.attempts()).toMatchObject([{ outcome: "pr", pr: 107 }]);
-    expect(claims()).toMatchObject([{ attempt: 1, refused: null }]);
     expect((await world.shown()).without_pstack).toContain(
       'The agent\'s reason: “The page in page.md says "the" twice.”',
     );
+    expect(claims()).toMatchObject([{ attempt: 1, refused: null }]);
   });
 
   it("is done again there with pstack when iStack doesn't, with nothing of it pushed", async () => {

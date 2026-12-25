@@ -4,7 +4,6 @@
 // and, once it ends, its branch snapshotted into the engine's mirror, checked, pushed and the PR
 // it asked for opened by the engine. A stop reaches its whole process tree: Claude Code starts
 // its Bash commands in process groups of their own. See docs/architecture.md, "Runs".
-
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";

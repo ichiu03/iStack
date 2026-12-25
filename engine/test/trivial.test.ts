@@ -2,6 +2,8 @@
 // changes and before anything is pushed. One it doesn't agree with is done again by the same agent with
 // pstack whole, once a ticket, whatever the engine does in between. Real engine, real git, pretend Claude and GitHub.
 import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { KEY } from "../../test-support/cant-do-world.ts";
 import type { Change } from "../../test-support/fake-resuming-claude.ts";
@@ -81,8 +83,6 @@ describe("a change its agent calls trivial", FLOW, () => {
     await start(trivial(PAGE));
     await w.go();
     expect(outcomes()).toEqual(["pr"]);
-    expect(claims()).toMatchObject([{ attempt: 1, refused: null }]);
-    expect(pushed()).toEqual(["istack/7/claude-code/1"]);
     const shown = await w.shown();
     expect(shown).toMatchObject({ state: "in_review", risk: "low" });
     expect(shown.without_pstack).toBe(
@@ -91,11 +91,14 @@ describe("a change its agent calls trivial", FLOW, () => {
     expect(shown.decisions).toEqual({
       ...{ kept: false, note: "It went without pstack, so it kept none." },
     });
+    expect(claims()).toMatchObject([{ attempt: 1, refused: null }]);
+    expect(pushed()).toEqual(["istack/7/claude-code/1"]);
   });
 
   it("counts only when its file says so, not the text of the pull request", async () => {
     await start({ files: PAGE, body: "## What and why\nI took it as trivial: one word.\n" });
     await w.go();
+    expect(await told(1)).toContain("Nothing you write elsewhere says so");
     expect(outcomes()).toEqual(["pr"]);
     expect(claims()).toEqual([]);
     const shown = await w.shown();
@@ -106,6 +109,7 @@ describe("a change its agent calls trivial", FLOW, () => {
   it("isn't said by a file with nothing in it", async () => {
     await start(trivial(RISKY, { trivial: " \n\u200b" }));
     await w.go();
+    expect(await told(1)).toContain("any text in that file does");
     expect(outcomes()).toEqual(["pr"]);
     expect(claims()).toEqual([]);
   });
@@ -289,6 +293,35 @@ describe("a run that changes a pull request already there", FLOW, () => {
     expect((await w.shown()).without_pstack).toContain("“Still a word.”"); // of all it changes now
   });
 
+  const LATER =
+    "Its first version went without pstack: its agent found the change trivial. What came later was made with it. Its checks are the same as any other's. The agent's reason: “";
+
+  it.each<[string, ("pr" | Change)[], string]>([
+    ["only its first version, when a later run did its part with it", ["pr"], LATER],
+    [
+      "the same, when a later run was refused and did it all with it",
+      [trivial(RISKY), "pr"],
+      LATER,
+    ],
+  ])("says of its work without pstack: %s", async (_, later, said) => {
+    await start(trivial(PAGE), ...later);
+    await w.go();
+    await sentBack();
+    await w.go(later.length);
+    expect(w.attempts().at(-1)).toMatchObject({ attempt: later.length + 1, outcome: "pr" });
+    expect((await w.shown()).without_pstack).toMatch(new RegExp(`^${said}`));
+  });
+
+  it("says that only part of its work went without pstack when an earlier run made its own with it", async () => {
+    await start("pr", trivial({ "page.md": "The page.\n" }));
+    await w.go();
+    await sentBack();
+    await w.go();
+    expect((await w.shown()).without_pstack).toMatch(
+      /^Part of it went without pstack: its agent found the change trivial. The rest was made with it\. /,
+    );
+  });
+
   it("pushes nothing that isn't trivial, and does it with pstack by itself", async () => {
     await start("pr", trivial(RISKY), "pr");
     await w.go();
@@ -302,6 +335,52 @@ describe("a run that changes a pull request already there", FLOW, () => {
     expect(w.attempts()[2]).toMatchObject({ outcome: "pr", pr: PR, fix_pr: PR });
     expect(await told(3)).toContain(refusal(HIGH));
     expect(w.github.head).not.toBe(head);
+  });
+
+  it.each<[string, () => void, string, "plans"[]]>([
+    [
+      "its files made its ticket high risk before",
+      () => w.read((s) => s.raiseRisk(KEY, "it changed a.ts, which is high risk")),
+      "it changed a.ts, which is high risk",
+      ["plans"], // as high risk, its next run plans first
+    ],
+    [
+      "its pull request was found to be for good before",
+      () => w.read((s) => s.setOneWay(KEY.repo, PR, "clean.sh deletes data")),
+      "it can't be undone (clean.sh deletes data)",
+      [],
+    ],
+  ])("isn't trivial once %s, whatever it changes now", async (_, found, why, plans) => {
+    await start("pr", ...plans, trivial(PAGE));
+    await w.go();
+    await sentBack();
+    found();
+    for (const _ of plans) {
+      await w.go();
+      await w.approve();
+    }
+    await w.go();
+    expect(w.attempts().at(-1)).toMatchObject({ outcome: "not_trivial", pr: null });
+    expect(claims()).toMatchObject([{ refused: why }]);
+  });
+
+  it("isn't trivial when someone else's commit on it changes something in .github", async () => {
+    await start("pr", trivial(PAGE));
+    await w.go();
+    const { git } = w;
+    const branch = w.attempts()[0]?.branch;
+    git("fetch", "-q", "origin");
+    git("checkout", "-q", "-B", "theirs", `origin/${branch}`);
+    mkdirSync(join(w.w.checkout, ".github"));
+    writeFileSync(join(w.w.checkout, ".github", "ticket.md"), "Theirs.\n");
+    git("add", ".");
+    git("commit", "-qm", "Their own change");
+    git("push", "-q", "origin", `HEAD:refs/heads/${branch}`);
+    await sentBack();
+    await w.go();
+    const why = "it changes .github/ticket.md, and what is in .github is only yours to change";
+    expect(w.attempts()[1]).toMatchObject({ outcome: "not_trivial", pr: null });
+    expect(claims()).toMatchObject([{ attempt: 2, refused: why }]);
   });
 
   it("is judged by all the branch changes, and still waits for the user where any fix does", async () => {

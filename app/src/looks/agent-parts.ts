@@ -180,15 +180,3 @@ export const checkersPart = (
         ),
       )
     : null;
-
-/** The heading over why finished work went without pstack. */
-export const NO_PSTACK = "Without pstack";
-
-/** That, in the look's own `section`; null for work that was made with pstack. */
-export const noPstackPart = (
-  { withoutPstack }: TicketView,
-  section: (heading: string, body: VNode) => VNode,
-): VNode | null =>
-  withoutPstack
-    ? section(NO_PSTACK, h("p", { "data-testid": IDS.withoutPstack }, withoutPstack))
-    : null;

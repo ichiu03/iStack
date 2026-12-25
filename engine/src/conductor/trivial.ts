@@ -120,25 +120,50 @@ const refusal = (store: TicketStore, { repo, number }: TicketKey) =>
 export function answered(store: TicketStore, attempt: Attempt): TrivialAnswer | undefined {
   const refused = refusal(store, attempt)?.refused;
   if (refused) return { refused };
-  return attempt.fix_pr && taken(store, attempt, attempt.fix_pr) ? { taken: true } : undefined;
+  return attempt.fix_pr && taken(store, attempt, attempt.fix_pr).length
+    ? { taken: true }
+    : undefined;
 }
 
-/** The claim iStack took of a run whose work the pull request `pr` holds. */
+/** The claims iStack took of runs whose work the pull request `pr` holds, in order. */
 function taken(store: TicketStore, { repo, number }: TicketKey, pr: number) {
   const runs = store.attempts(repo, number).filter((run) => run.pr === pr);
   const mine = new Set(runs.map(({ attempt }) => attempt));
-  return store.trivials(repo, number).findLast((one) => !one.refused && mine.has(one.attempt));
+  return store.trivials(repo, number).filter((one) => !one.refused && mine.has(one.attempt));
 }
 
-/** What the user reads of finished work that went without pstack; none for any other. */
+/** What of the pull request's work went without pstack, by which of the runs that pushed to it claimed that. */
+function whatWent(store: TicketStore, { repo, number }: TicketKey, pr: number, claimed: number[]) {
+  const pushed = store
+    .attempts(repo, number)
+    .filter((run) => (run.pr === pr || run.fix_pr === pr) && store.hasPushed(run))
+    .map(({ attempt }) => attempt);
+  const withIt = pushed.filter((attempt) => !claimed.includes(attempt));
+  const found = "its agent found the change trivial.";
+  if (!withIt.length) return `It went without pstack: ${found}`;
+  if (withIt.every((attempt) => attempt > Math.max(...claimed))) {
+    return `Its first version went without pstack: ${found} What came later was made with it.`;
+  }
+  return `Part of it went without pstack: ${found} The rest was made with it.`;
+}
+
+/** What the user reads of finished work that went without pstack, or partly; none for any other. */
 export function withoutPstack(
   store: TicketStore,
   ticket: TicketKey,
   pr: number | null,
 ): { without_pstack?: string } {
-  const claim = pr !== null && !refusal(store, ticket) && taken(store, ticket, pr);
-  if (!claim) return {};
+  if (pr === null) return {};
+  const claims = taken(store, ticket, pr);
+  const last = claims.at(-1);
+  if (!last) return {};
+  const what = whatWent(
+    store,
+    ticket,
+    pr,
+    claims.map(({ attempt }) => attempt),
+  );
   return {
-    without_pstack: `It went without pstack: its agent found the change trivial. Its checks are the same as any other's. The agent's reason: ${inQuotes(claim.why)}`,
+    without_pstack: `${what} Its checks are the same as any other's. The agent's reason: ${inQuotes(last.why)}`,
   };
 }

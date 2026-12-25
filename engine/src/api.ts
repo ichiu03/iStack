@@ -1109,8 +1109,8 @@ export interface BoardTicket extends RoutedTicket {
   /** Whether a run of it that ended left a decision log (conductorDecisions); left out before one has. */
   decisions?: TicketDecisions;
   /**
-   * That what its PR holds was made without pstack, as its agent called it trivial and iStack agreed, with
-   * the agent's reason in quotation marks; else left out.
+   * That what its PR holds was made without pstack, or which part of it, as its agent called it trivial and
+   * iStack agreed, with the agent's reason in quotation marks; else left out.
    */
   without_pstack?: string;
   /** The user sent it back, and it waits for what to change, or to be put back; else left out. */

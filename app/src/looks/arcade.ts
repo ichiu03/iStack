@@ -16,7 +16,7 @@ import {
   type View,
   type WhyView,
 } from "../window/view.ts";
-import { checkersPart, noPstackPart, planPart, tastePart } from "./agent-parts.ts";
+import { checkersPart, planPart, tastePart } from "./agent-parts.ts";
 import { alfredFace, box, icon, type Mark, mark, robot } from "./arcade-art.ts";
 import { bar, howChecked, options, panel, press, section } from "./arcade-panels.ts";
 import { callCard } from "./call-parts.ts";
@@ -24,7 +24,7 @@ import { decisionLine } from "./decision-parts.ts";
 import { adviceLine, groupBox, groupHeading, noteLine, parts } from "./group-parts.ts";
 import { toDrafts } from "./problem-parts.ts";
 import { repoName } from "./repo-name.ts";
-import { askedParts, PART, readingOrder } from "./review-parts.ts";
+import { askedParts, noPstackPart, PART, readingOrder } from "./review-parts.ts";
 import { toRough } from "./rough-parts.ts";
 import { checksBody, doneResults, seeBody } from "./see-parts.ts";
 

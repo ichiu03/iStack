@@ -3,14 +3,14 @@
 import { issue } from "../test-support/github-fake.ts";
 import { HEAD } from "../test-support/pr-fake.ts";
 import { seedReady, seedShipped } from "../test-support/window-seed.ts";
-import { DOCS_TICKET } from "../test-support/worker-fake.ts";
 import { FITS, legible, misfits } from "./checks.ts";
 import { BODY, expect, IDS, LOOKS, REPO, type Setup, test } from "./window.ts";
 
 const REASON = `One word in the readme, in ${"a_very_long_name_".repeat(6)}`;
 const SAID = `It went without pstack: its agent found the change trivial. Its checks are the same as any other's. The agent's reason: “${REASON}”`;
 
-const issues = [33, 34, 35].map((number) => ({ ...issue(number, DOCS_TICKET), body: BODY }));
+const LABELS = ["type:docs", "risk:low", "complexity:low", "size:S"];
+const issues = [33, 34, 35].map((number) => ({ ...issue(number, LABELS), body: BODY }));
 const seed: Setup["seed"] = (store, dir) => {
   seedReady(REPO, 33, HEAD, "Say Settings, not Setings")(store, dir);
   seedReady(REPO, 34, HEAD, "Show the date on each item")(store, dir);
@@ -30,7 +30,8 @@ for (const look of LOOKS) {
     await expect(s.by(IDS.withoutPstack)).toHaveCount(0);
     for (const number of [35, 33]) {
       await s.select(number);
-      // Its proof can't be read here: wait until the window says so, or it moves meanwhile.
+      // What GitHub has of it comes after the first board, and its proof can't be read here: with both said, nothing moves.
+      await expect(s.by(IDS.ticketTitle)).toHaveText(`Issue ${number}`);
       await expect(s.by(IDS.notice)).toContainText(`the proof of #${number}`);
       const said = s.by(IDS.withoutPstack);
       await expect(said).toHaveText(SAID);
