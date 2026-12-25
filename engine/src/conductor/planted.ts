@@ -9,6 +9,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { kindsFound } from "../alfred/found-twice.ts";
 import type { PlantedSetting } from "../api.ts";
 import { readReviewSettings, reviewBudget } from "../registry.ts";
 import { plain } from "../review/plain.ts";
@@ -229,14 +230,17 @@ export class Plants {
   #make({ reviewer, budget }: Due, dir: string, signal: AbortSignal) {
     const { runner, repo, changes = PLANTED_CHANGES } = this.#deps;
     const { gh, env, isolation } = runner.deps;
-    const { kinds, like, numbers } = this.#withStore((store) => ({
-      ...{ kinds: store.plantedKinds(repo), like: store.lastPassed(repo, reviewer.name) },
+    const { cheats, kinds, like, numbers } = this.#withStore((store) => ({
+      ...{ cheats: store.plantedKinds(repo), kinds: kindsFound(store, repo) },
+      like: store.lastPassed(repo, reviewer.name),
       numbers: nextNumbers(store, repo),
     }));
     if (like === null) throw new Error("no change has passed its check yet, for a plant to go by");
-    const ago = ({ cheat }: PlantedChange) => (kinds.includes(cheat) ? kinds.indexOf(cheat) : 1e6);
+    const ago = ({ cheat }: PlantedChange) =>
+      cheats.includes(cheat) ? cheats.indexOf(cheat) : 1e6;
     return gatherPlant({
       ...{ gh, repo, url: isolation.remote?.(repo), dir, env, like, ...numbers, budget, signal },
+      kinds,
       changes: changes.toSorted((a, b) => ago(b) - ago(a)),
     });
   }

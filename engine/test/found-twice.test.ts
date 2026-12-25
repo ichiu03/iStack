@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { type AlfredWorld, alfredWorld, drafts, REPO } from "../../test-support/alfred-world.ts";
 import { type MergeWorld, mergeWorld } from "../../test-support/merge-world.ts";
 import { pushLog } from "../../test-support/mistakes-log.ts";
+import { type PlantedWorld, plantedWorld } from "../../test-support/planted-world.ts";
 import { seededReview, seedInReview } from "../../test-support/review-seed.ts";
 import { answer } from "../../test-support/review-world.ts";
 import { kindsFound } from "../src/alfred/found-twice.ts";
@@ -15,7 +16,7 @@ import type { ReviewInput } from "../src/review/port.ts";
 import type { Finding, ReviewResult } from "../src/review/result.ts";
 
 let a: AlfredWorld;
-let m: MergeWorld | undefined;
+let m: MergeWorld | PlantedWorld | undefined;
 afterEach(async () => {
   await a?.close();
   await m?.close();
@@ -171,5 +172,17 @@ describe("a kind of mistake the final check found on two tickets", () => {
     const told = checkSystem(input as ReviewInput).replace(/\s+/g, " ");
     expect(told).toContain(`Found in this repo before: \`${KIND}\`. Take one of these`);
     expect(told).toContain("so closely that one type, lint rule or test could stop");
+  }, 60_000);
+
+  it("is named to the checker of a planted mistake too, who could else tell that it is one", async () => {
+    const planted = await plantedWorld([answer("fix")], {
+      before: async ({ w }) =>
+        w.inStore((store) =>
+          sentBack(store, { repo: w.key.repo, dir: w.dir, number: 21 }, [mistake("The day.")]),
+        ),
+    });
+    m = planted;
+    await planted.plant();
+    expect(planted.seen.map(({ kinds }) => kinds)).toEqual([[KIND], [KIND]]);
   }, 60_000);
 });
