@@ -227,6 +227,8 @@ export const prFiles = (log: string) => ({
   title: `${outbox(log)}/pr-title.txt`,
   body: `${outbox(log)}/pr-body.md`,
 });
+/** Where it says which of its small parts' noes that PR puts right (piece-take.ts). */
+export const rightsFile = (log: string) => `${outbox(log)}/pr-rights.json`;
 /** What else it may hand in there: why its ticket can't be done, other problems, questions of taste, disputes, and why its change is trivial. */
 export const saidFiles = (log: string) => ({
   problem: `${outbox(log)}/ticket-problem.md`,

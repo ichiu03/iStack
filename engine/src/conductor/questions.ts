@@ -19,7 +19,8 @@ import { agentLine, namesPath } from "./agent-words.ts";
 import { quotedWords } from "./brief.ts";
 import type { MoneyLimit } from "./dispatch.ts";
 import { MOST_HANDED } from "./piece-brief.ts";
-import { isNo, piecesWait } from "./piece-words.ts";
+import type { PieceRow } from "./piece-rows.ts";
+import { isNo, isPending, piecesWait } from "./piece-words.ts";
 import {
   isLate,
   LONG,
@@ -212,6 +213,16 @@ function hasWork(store: TicketStore, { repo, number }: TicketKey): boolean {
   });
 }
 
+/** How long before its end a run may have decided to end: what was answered since, it may not have heard of. */
+const ENDS_MS = 2 * 60_000;
+
+/** The parts of a run that it ended without the answer to, or with one still to be put right. */
+const unheard = (store: TicketStore, run: Attempt, now: string): PieceRow[] =>
+  store.piecesOf(run).filter((piece) => {
+    const isNew = Date.parse(now) - Date.parse(piece.answered_at ?? "") < ENDS_MS;
+    return isPending(piece) || isNo(piece) || isNew;
+  });
+
 /** How a run ended, as far as its ticket's questions go. */
 interface Ended {
   pr: boolean;
@@ -235,7 +246,7 @@ export function endQuestions(
   { pr, well, handed, wrote, now }: Ended,
 ): Asked[] {
   const own = store.ticketBranch(run);
-  const more = store.piecesOf(run).length >= MOST_HANDED || (handed && own?.problem);
+  const more = unheard(store, run, now).length >= MOST_HANDED || (handed && own?.problem);
   const whole = pr || own?.attempt === run.attempt;
   if (whole) {
     settleQuestions(store, run, new Date(now), true);

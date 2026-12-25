@@ -97,7 +97,7 @@ process calls the engine.
   wrote, as the user may read it), `planted.ts` (`Plants`: the final check tested with a change that is
   wrong on purpose), `planted-rows.ts` (its `planted_checks` table), `pieces.ts` (`Pieces`: the watch that opens, checks and
   lands a ticket's small pull requests, then opens its big one), `piece-rows.ts` (their tables), `piece-take.ts` (what a run
-  handed in, taken and checked), `piece-github.ts` (their branches and pull requests), `piece-check.ts` (the fresh agent's
+  handed in, taken and checked), `piece-going.ts` (the same while it works), `piece-news.ts` (what it hears of it), `piece-github.ts` (their branches and pull requests), `piece-check.ts` (the fresh agent's
   look at one), `piece-next.ts` (what the ticket does after them), `piece-words.ts` and `piece-brief.ts` (what the user and the agent are told), `look-rows.ts` (how long the user
   looked at a finished ticket: the `looks` table), `review-minutes.ts` (`ReviewMinutes`: puts that in the
   ledger), `approvals.ts` (which of the changes they approved went wrong later), `history.ts` (whose
@@ -1955,25 +1955,47 @@ still commented out. No other job in that file takes a dispatch, so none hands a
 ## Small pull requests
 A ticket's work may reach GitHub in parts: a run hands in small pull requests, the engine lands each in the
 ticket's own branch once CI and a fresh agent passed it, and then opens the one big pull request they add up to.
-Design: `docs/plans/istack-plus-pstack-big-pr.md`; this is its step 2, so they land after the run has ended.
+Design: `docs/plans/istack-plus-pstack-big-pr.md`; this is its step 3: on the Mac they land while the run works on, and
+those of a cloud run once it has ended.
 - **Handed in.** For each part the worker writes `<outbox>/pieces/<n>.json` (`commit`, `title`, `body`, 1 to 20
   `checks`), and never pushes, opens, stacks or lands anything itself (`piece-brief.ts`). A run may hand in 20. In the
   cloud they come back in the sealed result (`pieces`). A trivial change, or one part, hands in none, and
   then all is as in "Runs".
-- **Taken** (`piece-take.ts`), as the run ends: each commit is on the run's branch and after the one below it, all it brings
+- **Taken** (`piece-take.ts`), as the run ends or while it works: each commit is on the run's branch and after the one below it, all it brings
   is checked as every push is (`checkIncoming`: secrets, `.github/`), and so are its words, which can open no HTML comment (`noComment`), as that would hide the ticket from who checks the piece. Mentions
   come out of the commit messages from where the run began, so each piece still descends from the one that landed. The first
   that fails is a no, and those above it aren't looked at. What passed stands on
   `refs/istack/pieces/<n>-<attempt>` in the mirror until the ticket is over ("Cleaning up"). When only the whole on top of them is refused,
-  they go in all the same, and the next run is told why (`problem`). Only what is `Refused` is a no: when the
+  they go in all the same, and the user and the next run are told why (`problem`), also when they went in earlier, while the run worked. The whole must
+  hold the newest taken part as well (`holdsTaken`). Only what is `Refused` is a no: when the
   look itself fails, as on a full disk, the run ends `outside`, no failed try, and the ticket goes on from what is saved of it.
-- **Kept** in two tables (`piece-rows.ts`, made when missing): `pieces`, one per piece, with its state, its PR, why it got a no,
+- **While the run works** (`piece-going.ts`; `#goingParts` in `run.ts`), the engine looks at that folder every 5 seconds. A file counts
+  once two looks read it the same. The run's commits go into a quarantine first, as a save's do ("Runs"), are checked there as
+  above, and only the newest part's, with what is below it, go on into the mirror: the engine never runs git in the clone. What can't be taken (half
+  written, on another line, a secret, or `.github/`) isn't a no yet: the run is told, and may write the file again. A taken file stands
+  whatever becomes of it (`piece_files` has its hash, and the commit as the agent made it, which the next must come after). Nothing is taken while the run says that its change
+  is trivial or its ticket has a problem, once it is being stopped, or while it hands in. What is left is taken as it ends.
+- **The run hears of it in `news.md`** (`piece-news.ts`), beside `answers.md` in its playbooks folder, which it can only read: what became
+  of each part, with a no's reason as a quote until what puts it right is in, and what to do about a file that wasn't taken. It reads
+  that before each part, and again right before it writes a part's file, the big pull request's text, or ends, and never waits for it.
+- **A no while it works** is put right in the same run, by what says so: a part names the noes it puts right (`"rights": [1]` in its
+  file), the big pull request in `pr-rights.json`. That is only the sign that the agent had heard of it before it handed in (`piece_files.named_by`,
+  `isOpenNo`): until then a part that doesn't name it is `stopped`, which is no failed try, and a whole that doesn't isn't taken. When the part that named it
+  gets a no too, both have to be named again; when nobody could answer that part, the whole needn't. A number that names no such part of this run is passed over. Each no is a failed try, as if it had ended the run, so
+  at the most of them (`max_failed_attempts`, read only once there is a no) nothing more of the run counts (`shutFor`); one that then fails another way too is one more. Someone else's hand, or a secret on GitHub, does the same,
+  and gives the user the ticket once the run has ended.
+- **Whoever checks what comes next is asked about every no still open** on the ticket's own branch, from any run (`openNoes`), a part's check
+  and the big pull request's: each gets the reason as a quote, and a done criterion of iStack's own to answer (`Criterion.own`), that it is put
+  right or isn't in this work. One left unanswered never ships. What a part's check is told is noted as it is claimed (`piece_told`), and its landing puts
+  those right: nothing goes by the clock, or by what the agent says. Until then the reason stays, in the brief of each next run too, which
+  puts it right first and names nothing, as its numbers start again at 1. A no to a file that couldn't be taken is only told: no check found that.
+- **Kept** in four tables (`piece-rows.ts`, made when missing): `piece_files` and `piece_told` (above); `pieces`, one per piece, with its state, its PR, why it got a no,
   its check's owner, and that check's cost, which counts on the days it was spent ("The daily money limit"; `earlier_piece_checks` keeps those of the checks before it); and `ticket_branches`: the ticket's branch, its
   `landed` commit, whether it is `on_github`, and the title, text and commit of the whole once a run asked for the big PR. `attempts.pr` holds only that one,
   so nothing else in iStack sees a small one.
-- **The run's outcome is `waiting`.** Its ticket is `approved` with the next start held as `piece`: nothing runs, and the ticket
+- **The outcome of a run that ends before they are all answered is `waiting`.** Its ticket is `approved` with the next start held as `piece`: nothing runs, and the ticket
   says which part it waits for. An undone yes, a Stop, or a ticket that changed since its yes lands nothing: that is asked
-  again right before each push and each pull request (`GithubDeps.still`); only one GitHub has been sent already goes through.
+  again right before each push and each pull request (`GithubDeps.still`), as a check is claimed, and right before its agent starts; only one GitHub has been sent already goes through.
   A new yes goes on where it was. One that is held takes none of the two places in CI.
 - **A run stopped to go on later** (`paused` at the daily limit, or `quiet`; `pause.ts`) keeps that outcome, and the parts it had handed in are
   seen to like any other's (`handedParts`): its next run waits for them, then goes on in the same conversation from what
@@ -1993,7 +2015,7 @@ Design: `docs/plans/istack-plus-pstack-big-pr.md`; this is its step 2, so they l
   3. A yes moves the ticket's branch to that very commit, with a lease on where iStack left it, if the PR still has that head and base
      and the ticket still waits. GitHub then shows it as merged; one it doesn't is closed after 2 minutes.
 - **A no** (the agent's `fix`, or red CI) stops it and those above it, whose PRs are closed. The same agent goes on from
-  what landed, with the reason quoted in its brief (`piecesNews`). It counts as a failed try, but the count starts again
+  what landed, with the reason quoted in its brief (`piecesNews`), as is any other still open from its earlier runs. It counts as a failed try, but the count starts again
   once something landed. After 10 runs of one yes that handed in parts, however they ended but for a pause, the user is asked again; one that only asked them something isn't counted.
 - **No answer** (no CI after 20 minutes, CI cancelled or without an end after 90, the agent couldn't tell twice, or a step failed twice for a reason other than GitHub or the network being away) is no no:
   that piece and those above go into the big one, whose checks are harder.
@@ -2012,7 +2034,7 @@ Design: `docs/plans/istack-plus-pstack-big-pr.md`; this is its step 2, so they l
   so a PR into `build/…` stays guarded, and so does one from a piece's branch into anything but its ticket's.
 - **A piece that brings packages** is checked with them, and so are those after it ("New packages"). When they can't be
   installed that is no answer, not a no. The ticket names a piece that went into the big one, and why (`unchecked_part`, `foldedWords`).
-- Known limits: the small PRs' branches stay on GitHub; the ledger's row of a run that waits is written as it ends, so it is `open` with no PR,
+- Known limits: a run in the cloud hears of a no only in its next run's brief, whose checks are asked about it all the same; the small PRs' branches stay on GitHub; the ledger's row of a run that waits is written as it ends, so it is `open` with no PR,
   also once the big one is there.
 
 ## New packages

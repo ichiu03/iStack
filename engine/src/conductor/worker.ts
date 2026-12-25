@@ -13,7 +13,8 @@ import type { BranchChange } from "./branch-files.ts";
 import type { PrClash } from "./clash-run.ts";
 import type { IsolationPlaces } from "./isolation.ts";
 import type { LeftOut } from "./left-out.ts";
-import type { NewPiece, TicketBranch, Whole } from "./piece-rows.ts";
+import type { NotTaken } from "./piece-going.ts";
+import type { NewPiece, TakenFiles, TicketBranch, Whole } from "./piece-rows.ts";
 import type { TrivialAnswer } from "./trivial.ts";
 import type { Undone } from "./undo-words.ts";
 
@@ -384,9 +385,17 @@ export interface WorkerRun {
    * What it hands in for its ticket's own branch: the small pull requests it wrote, however it ended, and, if
    * it ended well (`well`), the whole they add up to. Nothing of it is pushed: every commit is checked as `pr`
    * checks one, and kept in the mirror. Null for a run that hands in none, whose work goes the way of `pr`.
-   * Read once, before `pr`; absent when its agent can't.
+   * Read once, before `pr`; absent when its agent can't. `had` are those `goingPieces` took: only what is on
+   * top of them is answered.
    */
-  pieces?(well: boolean, note?: string): Promise<Handed | null>;
+  pieces?(well: boolean, note?: string, had?: TakenFiles): Promise<Handed | null>;
+  /**
+   * The small pull requests it has written on top of `had` while it works on, checked and kept as `pieces` does, and
+   * which of its files weren't taken. Null when nothing can be taken now, as of a run in the cloud.
+   */
+  goingPieces?(had: TakenFiles): Promise<GoingHanded | null>;
+  /** Tells it what became of them. */
+  pieceNews?(text: string): Promise<void>;
   /** What it said besides its PR. Read once, before `pr`; absent when its agent can't say any. */
   said?(): Promise<Said>;
   /**
@@ -433,6 +442,13 @@ export interface Handed {
   whole: Whole | null;
   /** Why the whole it asked for can't be taken, though its pieces can. */
   problem?: string;
+}
+
+/** What a run handed in while it works on. */
+export interface GoingHanded {
+  base: string;
+  pieces: NewPiece[];
+  refused: NotTaken[];
 }
 
 /** An agent the conductor can run: the one thing to add, beside its registry entry. */

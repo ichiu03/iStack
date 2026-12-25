@@ -262,6 +262,36 @@ describe("runReview: a completed review", () => {
     expect(reviewResultErrors(result)).toEqual([]);
   });
 
+  it.each([
+    ["it is met", [{ id: "C3", status: "met", proof: "a.ts", why: "gone" }], "ship", "met"],
+    ["it isn't", [{ id: "C3", status: "unmet", proof: "a.ts", why: "still so" }], "fix", "unmet"],
+    [
+      "it wasn't judged",
+      [{ id: "C3", status: "not-judged", proof: "", why: "" }],
+      "block",
+      "unproven",
+    ],
+    ["nothing at all", [], "block", "unproven"],
+  ])(
+    "asks for no row of a question of iStack's own, but for an answer: %s",
+    async (_, said, verdict, status) => {
+      const input = await reviewInput();
+      const own = { id: "C3", text: "What was found in part 1 is put right.", own: true as const };
+      if (input.ticket) input.ticket.criteria.push(own);
+      const raw = answer({ criteria: [...answer().criteria, ...said] });
+      const result = await runReview(
+        fakeReviewer(() => raw),
+        input,
+      );
+      expect(result.verdict).toBe(verdict);
+      expect(result.criteria).toMatchObject([
+        { status: "met" },
+        { status: "met" },
+        { id: "C3", status },
+      ]);
+    },
+  );
+
   it("reads changed lines only from each file's header and hunks", () => {
     expect(changedLines(DIFF)).toEqual(
       new Map([
