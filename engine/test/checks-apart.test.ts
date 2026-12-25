@@ -200,21 +200,21 @@ process.exit(ran.status === 0 ? 0 : 1);
   );
 
   it.each([
-    ["an install that failed", offline],
-    ["a lockfile the change changed", undefined],
+    ["an install that failed", true, NONE_HERE],
+    ["a lockfile the change changed", false, "The packages of this change couldn't be installed"],
   ])(
     "make no failure the change's, though it doesn't say what it lacked: %s",
-    async (_how, npm) => {
+    async (_how, same, said) => {
       const plan = planOf("quiet.mjs", QUIET);
       const acts = [...both("K1", "quiet.mjs"), ...both("K2", "quiet.mjs")];
       // The old version lists none, so there is something to run all the same.
-      const before = npm ? await lock() : {};
+      const before = same ? await lock() : {};
       const after = { ...(await lock()), ...LISTS, ...NEEDS };
-      const given = npm && { env: await npm() };
+      const given = { env: await offline() };
       const { result } = await changed({ plan, acts, answer: UNMET }, before, after, given);
       expect(result.verdict).toBe("block");
       for (const { status, why } of result.criteria)
-        expect([status, why]).toEqual(["unproven", expect.stringContaining(NONE_HERE)]);
+        expect([status, why]).toEqual(["unproven", expect.stringContaining(said)]);
     },
   );
 

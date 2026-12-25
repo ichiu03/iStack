@@ -270,6 +270,22 @@ const wentHow = (store: TicketStore, run: Attempt): string => {
     .join(" ");
 };
 
+/**
+ * That a small part got no answer, so that it is checked only with the rest, and why: for the ticket, as long as it
+ * is what its last run with parts came to. The why is a line of whoever looked, so in quotation marks.
+ */
+export function foldedWords(store: TicketStore, key: TicketKey): { unchecked_part?: string } {
+  const all = store.ticketPieces(key);
+  const last = all.at(-1)?.attempt;
+  const first = all.find(({ attempt, state }) => attempt === last && state === "folded");
+  if (!first) return {};
+  const [why] = (first.reason ?? "").split("\n");
+  const said = why ? ` Why: ${inQuotes(why)}` : "";
+  return {
+    unchecked_part: `Its small part ${inQuotes(first.title)} couldn't be checked by itself, so it goes in with the one big pull request, with any part after it.${said}`,
+  };
+}
+
 /** Whether the issue's body isn't the one approved, which the last run was given. */
 function issueChanged(store: TicketStore, { repo, number }: TicketKey): boolean {
   const body = store.body(repo, number);

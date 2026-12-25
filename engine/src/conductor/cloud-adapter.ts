@@ -17,7 +17,7 @@ import { gunzip } from "node:zlib";
 import { messageIds } from "../ledger/claude-code.ts";
 import { costUsd } from "../ledger/prices.ts";
 import { addsTo, bringBase } from "./clash-run.ts";
-import { ClaudeRun, lockfileRefusal } from "./claude-adapter.ts";
+import { ClaudeRun } from "./claude-adapter.ts";
 import {
   lookFile,
   outbox,
@@ -83,6 +83,7 @@ import {
 } from "./isolation.ts";
 import { piecesDir } from "./piece-take.ts";
 import { PSTACK } from "./playbooks.ts";
+import { lockfileRefusal } from "./preinstall.ts";
 import { writePrivate } from "./private-file.ts";
 import { makeRoom } from "./unsaved.ts";
 import {

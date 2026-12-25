@@ -362,6 +362,8 @@ export interface TicketView {
   checkers?: CheckersView;
   /** That its work was made without pstack, with its agent's reason; left out for any other. */
   withoutPstack?: string;
+  /** That a small part of it got no answer by itself, and why; left out for any other. */
+  uncheckedPart?: string;
   /** Once a run has ended: the button for its decision log (`openDecisions`), or that there is none. */
   decisions?: { kept: boolean; text: string } | null;
   /** Its buttons in order, one of them the main one at most; empty while there is nothing to press. */
@@ -924,6 +926,7 @@ export const IDS = {
   checkers: "checkers",
   checker: "checker",
   withoutPstack: "without-pstack",
+  uncheckedPart: "unchecked-part",
   openIssue: "open-issue",
   /** One per action, with `data-action`. */
   action: "ticket-action",

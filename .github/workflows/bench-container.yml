@@ -2,7 +2,7 @@ name: Benchmark container
 
 # Builds the benchmark's container and proves it, on changes to what runs in it: what it can reach,
 # the real Claude Code in its sandbox (against a stand-in for the API: no model, no login), grading's
-# sandbox, and the golden set. No secrets; the job reads the repo and nothing else.
+# sandbox, the packages nobody vouches for in the same one, and the golden set. No secrets; the job reads the repo and nothing else.
 
 on:
   pull_request:
@@ -11,9 +11,13 @@ on:
       - engine/src/bench/**
       - engine/src/conductor/claude-*.ts
       - engine/src/conductor/isolation.ts
+      - engine/src/try/packages.ts
+      - engine/src/try/registry-lock.ts
       - package.json
       - pnpm-lock.yaml
       - engine/test/bench-*.ts
+      - engine/test/check-new-packages.test.ts
+      - engine/test/try-packages.test.ts
       - test-support/**
       - .github/workflows/bench-container.yml
 
@@ -69,7 +73,7 @@ jobs:
             serve(43117, "127.0.0.1"); serve(43119, "0.0.0.0")' &
           until curl -s 127.0.0.1:43117 > /dev/null && curl -s 127.0.0.1:43119 > /dev/null; do sleep 0.2; done
           bench/container/run.sh exec env BENCH_HOST_PORT=43117 BENCH_HOST_OPEN_PORT=43119 bash -c \
-            "$IN_TREE --reporter verbose engine/test/bench-container.test.ts engine/test/bench-harness.test.ts engine/test/bench-reasons.test.ts"
+            "$IN_TREE --reporter verbose engine/test/bench-container.test.ts engine/test/bench-harness.test.ts engine/test/bench-reasons.test.ts engine/test/try-packages.test.ts engine/test/check-new-packages.test.ts"
       # The command a real run uses, with a `claude` that fails at once: no model, no real token.
       - name: A run's records reach the host, and its report blames the harness
         run: |

@@ -33,7 +33,14 @@ import { AS_RISKY } from "./clashes.ts";
 import { clockTime } from "./clock-time.ts";
 import { ticketDecisions } from "./decision-log.ts";
 import { checkersView } from "./group.ts";
-import { againView, lastLookView, lastTry, notStarted, reasonWords } from "./last-try.ts";
+import {
+  againView,
+  foldedWords,
+  lastLookView,
+  lastTry,
+  notStarted,
+  reasonWords,
+} from "./last-try.ts";
 import { brokeMain, whyMerged } from "./merged-words.ts";
 import type { AgentWork } from "./name-rows.ts";
 import { shownTests } from "./named-tests.ts";
@@ -300,6 +307,7 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
     ...ticketDecisions(store, ticket),
     ...checkersView(store, ticket),
     ...withoutPstack(store, ticket, prOf(store, ticket)),
+    ...foldedWords(store, ticket),
     ...unaskedOf(store, ticket),
     ...outsideView(store, ticket),
     ...roughOn(store, ticket, body),

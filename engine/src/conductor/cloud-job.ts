@@ -28,7 +28,6 @@ import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import { linuxSandbox } from "../bench/container.ts";
 import { addsTo, NEWEST_TAG, startMerge } from "./clash-run.ts";
-import { INSTALL, lockfileRefusal, preinstallEnv } from "./claude-adapter.ts";
 import {
   apiFailure,
   claudeArgs,
@@ -84,6 +83,7 @@ import {
 import { findPackages, Tracked } from "./packages.ts";
 import { piecesDir } from "./piece-take.ts";
 import { readPlaybooks } from "./playbooks.ts";
+import { INSTALL, lockfileRefusal, preinstallEnv } from "./preinstall.ts";
 import { readTool } from "./prove-tool.ts";
 
 const TOOLS = {
@@ -708,7 +708,7 @@ async function furnish({ conversation, saved }: Partial<Parcel>): Promise<void> 
 }
 
 /**
- * Installs the repo's packages as the Mac's engine does (preinstall in claude-adapter.ts), but as the
+ * Installs the repo's packages as the Mac's engine does (preinstall.ts), but as the
  * agent. Answers what to tell it when they aren't there; "" when they are, or there are none.
  */
 async function install(): Promise<string> {

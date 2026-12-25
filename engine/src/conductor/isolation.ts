@@ -387,7 +387,7 @@ export async function changedSince(
 }
 
 /** Files pnpm reads its packages, settings and code from, in any folder. */
-const PACKAGE_FILE = /^(package\.(json5?|yaml)|pnpm-[^/]*|\.npmrc|\.pnpmfile\.[^/]*)$/i;
+export const PACKAGE_FILE = /^(package\.(json5?|yaml)|pnpm-[^/]*|\.npmrc|\.pnpmfile\.[^/]*)$/i;
 
 /**
  * Why the engine mustn't run pnpm, outside any sandbox, in a run's clone; null when it may.
