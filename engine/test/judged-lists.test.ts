@@ -33,13 +33,19 @@ const NAMED = [
 /** Told of as every one whose name begins so. */
 const FAMILIES = ["cloud-", "evidence", "planted"];
 const ELSEWHERE = ["engine/src/registry.ts", "engine/src/try/lock.ts"];
+/** Which text from outside steers every agent: all of the folder. */
+const PSTACK = "engine/src/pstack/";
 
 /** Each of them there is, by its path. */
 async function judges(): Promise<string[]> {
   const all = await readdir(new URL(`../../${FOLDER}`, import.meta.url));
   const ours = FAMILIES.map((name) => all.filter((file) => file.startsWith(name)));
   for (const found of ours) expect(found).not.toEqual([]);
-  return [...[...NAMED, ...ours.flat()].map((name) => `${FOLDER}${name}`), ...ELSEWHERE];
+  const pstack = await readdir(new URL(`../../${PSTACK}`, import.meta.url));
+  return [
+    ...[...NAMED, ...ours.flat()].map((name) => `${FOLDER}${name}`),
+    ...[...ELSEWHERE, ...pstack.map((name) => `${PSTACK}${name}`)],
+  ];
 }
 
 it("a change to any of them is high risk and needs the label", async () => {
@@ -53,7 +59,7 @@ it("a change to any of them is high risk and needs the label", async () => {
 });
 
 it("each is told of as such to agents and in the architecture", async () => {
-  const names = [...NAMED, ...ELSEWHERE, ...FAMILIES.map((name) => `${name}*.ts`)];
+  const names = [...NAMED, ...ELSEWHERE, PSTACK, ...FAMILIES.map((name) => `${name}*.ts`)];
   const architecture = await read("docs/architecture.md");
   const [list = ""] = /Protected:[\s\S]*?listed as\s+`PROTECTED`/.exec(architecture) ?? [];
   for (const text of [await read("AGENTS.md"), list]) {

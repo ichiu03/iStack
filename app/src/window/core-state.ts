@@ -87,6 +87,8 @@ export interface State {
   whyOpen: boolean;
   /** The mistake the check passed that the user has open (core-planted.ts), by its id. */
   miss: number | null;
+  /** The user has what is said of a newer pstack open (core-pstack.ts). */
+  pstackOpen: boolean;
   /** By `idOf`. */
   held: Map<string, Held>;
   /** Tickets with a write on its way. */
@@ -123,6 +125,7 @@ export interface State {
 
 export const firstState = (): State => ({
   ...{ look: "midnight", board: null, selected: null, panel: null, whyOpen: false, miss: null },
+  pstackOpen: false,
   ...{ chatUnder: false, arriving: null, order: [], touched: 0, acted: false },
   status: { state: "connecting", text: "Connecting to the engine…" },
   ...{

@@ -65,11 +65,16 @@ function drawRail(view: View, act: Act): Child[] {
         {
           ...{ key: "notice", "data-testid": IDS.notice, class: "k-notice" },
           ...{ "data-tone": notice.tone, "data-long": notice.text.length > 90 },
+          "data-choice": Boolean(notice.other),
         },
         h("p", { role: "status", title: notice.text }, h("span", { class: "k-clip" }, notice.text)),
         notice.action !== null &&
           button(IDS.noticeAction, notice.action, () => act({ do: "notice" }), {
             ...{ key: notice.action, class: "k-notice-act" },
+          }),
+        notice.other &&
+          button(IDS.noticeOther, notice.other, () => act({ do: "notice", other: true }), {
+            ...{ key: notice.other, class: "k-notice-act" },
           }),
       ),
   ];

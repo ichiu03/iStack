@@ -80,6 +80,7 @@ import {
   saveWork,
   serial,
 } from "./isolation.ts";
+import { PSTACK } from "./playbooks.ts";
 import { writePrivate } from "./private-file.ts";
 import {
   type CloudPlaces,
@@ -140,6 +141,11 @@ class CloudRun extends ClaudeRun {
   #said = "";
   /** The job's public key, which what it is sent is sealed to. */
   #jobKey?: string;
+
+  /** The one iStack ships: GitHub's machine has that copy, from the default branch (cloud-job.ts). */
+  protected override async pstackFor(): Promise<string> {
+    return PSTACK;
+  }
 
   constructor(context: WorkerContext, places: CloudPlaces) {
     // What its output says it cost is only an estimate, and never what it counts for.

@@ -88,6 +88,7 @@ const PROTECTED = [
   /^engine\/src\/registry\.ts$/,
   /^engine\/src\/conductor\/(browser|clashes|claude-worker|cloud-[^/]*|check-lines|dispatch|evidence[^/]*|group|isolation|main-checks|merges|named-tests|okayed-tests|planted[^/]*|pr-waits|proof-(?:brief|desk)|prove-tool|review-judge|review-rows|reviews|risk|secrets|skill-edit|switched-off(?:-rows)?|undo|undo-git|undo-words|verdict|wanted-proof)\.ts$/,
   /^engine\/src\/review\//,
+  /^engine\/src\/pstack\//,
   /^engine\/src\/try\/lock\.ts$/,
   /^engine\/src\/prove\//,
   ...ALWAYS,

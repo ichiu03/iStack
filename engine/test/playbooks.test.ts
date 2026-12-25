@@ -1,7 +1,8 @@
 // pstack (vendor/pstack/): the copy is unedited, a run's Claude Code loads its own copy as a plugin and
 // its brief starts with pstack's router, and that copy is one its worker can read but not change.
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import * as runs from "../../test-support/worker-fake.ts";
@@ -20,6 +21,10 @@ const ALL = [
   ...["runtime-forensics", "session-pickup", "shipping", "trace-forensics", "visual-parity"],
   "worktree-cleanup",
 ];
+
+/** pstack's files with what proves a change to a web app (prove-tool.ts): every run gets that beside them. */
+const withTool = async (files: string[]) =>
+  [...files, ...(await readTool()).map(([path]) => path)].sort();
 
 /** Every file under `dir`, relative to it, sorted. */
 async function filesIn(dir: string): Promise<string[]> {
@@ -143,7 +148,6 @@ describe("the brief", () => {
 /** A run of the real adapter in this world, on a ticket whose issue `gh` answers for. */
 const runIn = (w: runs.RunWorld, gh: Gh, more: Partial<WorkerContext> = {}) =>
   claudeCode.run({
-    ...more,
     attempt: {
       ...{ ...attempt, model: "m", session: randomUUID(), fix_pr: null },
       ...{
@@ -161,6 +165,7 @@ const runIn = (w: runs.RunWorld, gh: Gh, more: Partial<WorkerContext> = {}) =>
       },
     },
     ...{ login: async () => null, prices: async () => ({}) as never },
+    ...more,
   });
 
 it("a stop while GitHub is asked for the ticket's type ends the wait, and claude never starts", async () => {
@@ -220,6 +225,24 @@ it.each([
   30_000,
 );
 
+it("a run works by the newer pstack it is given, whole, and its log says which", async () => {
+  const from = await mkdtemp(join(tmpdir(), "newer-pstack-"));
+  await cp(PSTACK, from, { recursive: true });
+  const [file, list] = [join(from, "skills/poteto-mode/SKILL.md"), join(from, "vendored.json")];
+  for (const path of [file, list]) await chmod(path, 0o600);
+  await writeFile(file, `${await readFile(file, "utf8")}\nAnswer in one line.\n`);
+  const said = { ...(await readVendored()), version: "0.15.52", commit: "abcdef0123" };
+  await writeFile(list, JSON.stringify(said));
+  const logged: string[] = [];
+  const { brief, there } = await told({
+    pstack: async () => from,
+    log: (...lines: string[]) => logged.push(...lines),
+  });
+  expect(brief).toContain("Answer in one line.");
+  expect(there).toEqual(await withTool(Object.keys(said.files)));
+  expect(logged).toContain("works by pstack 0.15.52 (abcdef01)");
+}, 30_000);
+
 describe("a run's own copy", () => {
   it("is all of it, there while the worker runs, readable but never writable, then removed", async () => {
     const w = await runs.runWorld();
@@ -235,9 +258,7 @@ describe("a run's own copy", () => {
     await (await run.start()).ended;
 
     const { files } = await readVendored();
-    // With what proves a change to a web app (prove-tool.ts), as this repo has no tool for that.
-    const tool = (await readTool()).map(([path]) => path);
-    expect(await filesIn(copy)).toEqual([...Object.keys(files), ...tool].sort());
+    expect(await filesIn(copy)).toEqual(await withTool(Object.keys(files)));
     for (const path of Object.keys(files)) {
       const [ours, theirs] = [join(copy, path), join(PSTACK, path)];
       expect((await readFile(ours)).equals(await readFile(theirs)), path).toBe(true);

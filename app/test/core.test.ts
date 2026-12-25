@@ -379,7 +379,7 @@ test("Send back puts the cursor in the bar only when the bar is about that ticke
   expect(focused).toContain(IDS.card);
 });
 
-test("the second click of a double-click presses no ticket or notice button", async () => {
+test("the second click of a double-click presses no button of a ticket, notice or report", async () => {
   await open(10);
   const click = (detail: number, id: string) => {
     const stopPropagation = vi.fn();
@@ -387,7 +387,8 @@ test("the second click of a double-click presses no ticket or notice button", as
     clicked({ detail, target: { closest }, stopPropagation });
     return stopPropagation.mock.calls.length;
   };
-  expect([IDS.action, IDS.noticeAction, IDS.card].map((id) => click(2, id))).toEqual([1, 1, 0]);
+  const presses = [IDS.action, IDS.noticeAction, IDS.reportButton, IDS.card];
+  expect(presses.map((id) => click(2, id))).toEqual([1, 1, 1, 0]);
   expect([0, 1].map((detail) => click(detail, IDS.action))).toEqual([0, 0]); // a key, a click
 });
 
