@@ -49,7 +49,7 @@ whole, get the answers too, as part of what was asked for: else they would judge
 |---|---|
 | Autopilot covers the ticket, or is turned on with one open | The agent's pick stands, the work goes on, and the question joins those of taste (5.5): shown with the finished work, and he can still pick another |
 | "Let it decide" | The same |
-| The whole ticket is handed in with one open | The same: it was built on the pick |
+| The whole ticket is handed in with one open | It was built on the pick, and is checked, but doesn't merge by itself: he merges it to keep that, or picks another |
 | He closes the ticket, or sends it back | Nothing is shown or run for it. A changed ticket drops what is open: it may answer it |
 | He never answers | It waits, for nothing |
 | He answers twice | The first stands. The same again is fine; another is refused, saying which one stands |

@@ -20,6 +20,7 @@ import { quotedWords } from "./brief.ts";
 import { MOST_HANDED } from "./piece-brief.ts";
 import { isNo, piecesWait } from "./piece-words.ts";
 import {
+  isLate,
   LONG,
   MOST_ANSWERS,
   MOST_QUESTIONS,
@@ -122,11 +123,16 @@ export function standing(store: TicketStore, key: TicketKey): Question[] {
 export const openQuestions = (store: TicketStore, key: TicketKey): Question[] =>
   standing(store, key).filter(({ by }) => by === null);
 
-/** Has the agent's own answer stand on every question still open: nobody will answer it. */
-export function settleQuestions(store: TicketStore, key: TicketKey, now: Date): void {
+/** Has the agent's own answer stand on every question still open: nobody will answer it, or it `passed` them. */
+export function settleQuestions(
+  store: TicketStore,
+  key: TicketKey,
+  now: Date,
+  passed = false,
+): void {
   const { repo, number } = key;
   for (const { attempt, place } of openQuestions(store, key)) {
-    store.settleQuestion({ repo, number, attempt, place }, now.toISOString());
+    store.settleQuestion({ repo, number, attempt, place }, now.toISOString(), passed);
   }
 }
 
@@ -205,10 +211,6 @@ function hasWork(store: TicketStore, { repo, number }: TicketKey): boolean {
   });
 }
 
-/** An answer that is in no run's work: given as the one that built it ended, and not what that went on with. */
-const isLate = ({ by, answer, options, told, heard }: Question) =>
-  by === "user" && told === null && heard === null && answer !== options[0];
-
 /** How a run ended, as far as its ticket's questions go. */
 interface Ended {
   pr: boolean;
@@ -235,7 +237,7 @@ export function endQuestions(
   const more = store.piecesOf(run).length >= MOST_HANDED || (handed && own?.problem);
   const whole = pr || own?.attempt === run.attempt;
   if (whole) {
-    settleQuestions(store, run, new Date(now));
+    settleQuestions(store, run, new Date(now), true);
     store.unhearAnswers(run, wrote);
   } else if (well && !more) store.restOnQuestions(run);
   return store.questions(run).flatMap((one) => {

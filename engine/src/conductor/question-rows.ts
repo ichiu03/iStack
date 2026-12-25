@@ -8,7 +8,8 @@ import type { AttemptKey } from "./store.ts";
  * `body` is the ticket's text, as a hash, that the question was asked of. `by` is who answered: the user, or
  * the agent, whose own answer (the first option) then stands. `told` is the first run that started knowing the
  * answer, `heard` the one that was told it while it worked, at `heard_at` by the clock of its files, and `rested`
- * the last that ended with nothing left to do but what waits for it. Made when missing as a store is opened.
+ * the last that ended with nothing left to do but what waits for it. `passed` is one whose agent handed in the
+ * whole without the user's answer. Made when missing as a store is opened.
  */
 export const QUESTIONS_TABLE = `CREATE TABLE IF NOT EXISTS questions (
     repo TEXT NOT NULL,
@@ -28,6 +29,7 @@ export const QUESTIONS_TABLE = `CREATE TABLE IF NOT EXISTS questions (
     heard INTEGER,
     heard_at REAL,
     rested INTEGER,
+    passed INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (repo, number, attempt, place),
     FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
   ) STRICT;
@@ -72,7 +74,12 @@ export interface Question extends NewQuestion {
   told: number | null;
   heard: number | null;
   rested: number | null;
+  passed: number;
 }
+
+/** An answer that is in no run's work: given as the one that built it ended, and not what that went on with. */
+export const isLate = ({ by, answer, options, told, heard }: Question) =>
+  by === "user" && told === null && heard === null && answer !== options[0];
 
 export type QuestionKey = AttemptKey & { place: number };
 
@@ -82,8 +89,8 @@ export interface QuestionStore {
   askUser(run: AttemptKey, one: NewQuestion, body: string, at: string): void;
   /** Keeps the answer of one that has none. */
   answerQuestion(key: QuestionKey, answer: string, at: string): void;
-  /** Has the agent's own answer stand on one that has none. */
-  settleQuestion(key: QuestionKey, at: string): void;
+  /** Has the agent's own answer stand on one that has none; `passed`: only as it handed in the whole without one. */
+  settleQuestion(key: QuestionKey, at: string, passed?: boolean): void;
   /** Notes that a run starts knowing every answer there is. */
   tellAnswers(run: AttemptKey): void;
   /** Notes that a run that works was told the answer, and when. */
@@ -105,7 +112,7 @@ export function questionStore(db: DatabaseSync): QuestionStore {
   const ticket = "repo = :repo AND number = :number";
   const one = `${ticket} AND attempt = :attempt AND place = :place AND by IS NULL`;
   const all = db.prepare(
-    `SELECT attempt, place, question, options, why, waits, body, asked_at, answer, by, told, heard, heard_at, rested
+    `SELECT attempt, place, question, options, why, waits, body, asked_at, answer, by, told, heard, heard_at, rested, passed
       FROM questions WHERE ${ticket} ORDER BY attempt, place`,
   );
   const add = db.prepare(
@@ -116,7 +123,9 @@ export function questionStore(db: DatabaseSync): QuestionStore {
   const answer = db.prepare(
     `UPDATE questions SET answer = :answer, by = 'user', answered_at = :at WHERE ${one}`,
   );
-  const settle = db.prepare(`UPDATE questions SET by = 'agent', answered_at = :at WHERE ${one}`);
+  const settle = db.prepare(
+    `UPDATE questions SET by = 'agent', answered_at = :at, passed = :passed WHERE ${one}`,
+  );
   const tell = db.prepare(
     `UPDATE questions SET told = :attempt WHERE ${ticket} AND by IS NOT NULL AND told IS NULL`,
   );
@@ -151,7 +160,8 @@ export function questionStore(db: DatabaseSync): QuestionStore {
       }),
     answerQuestion: (key, said, at) =>
       answer.run({ ...run(key), place: key.place, answer: said, at }),
-    settleQuestion: (key, at) => settle.run({ ...run(key), place: key.place, at }),
+    settleQuestion: (key, at, passed = false) =>
+      settle.run({ ...run(key), place: key.place, at, passed: Number(passed) }),
     tellAnswers: (key) => tell.run(run(key)),
     hearAnswer: (key, by_run, at) => hear.run({ ...run(key), place: key.place, by_run, at }),
     unhearAnswers: (key, at) => unhear.run({ ...run(key), at: at ?? 0 }),

@@ -2354,6 +2354,14 @@ pstack's text steers every agent, so a run works by the newest version, but neve
 - `settleQuestions` has the agent's own pick stand: when autopilot covers the ticket (as one is asked, at each
   tick and as a run is claimed), when the whole is handed in, and on "Let it decide". Those join the questions of
   taste. A question asked of a text of the ticket that has changed since is over.
+- With the whole handed in, the row is `passed`: the user was asked and hasn't said. The work is reviewed, but doesn't
+  merge by itself (`isUnanswered`, `UNANSWERED` in `merges.ts`, asked again in the claim): the user merges it to keep
+  its agent's answer, or picks another. "Let it decide" and autopilot wait for nothing. An answer that is still to be
+  made holds the merge as well.
+- The outside reviewer's seat ("An outside reviewer") is another wait of the user's: a question shows only on a
+  ticket that is approved or running, that one only on one that is `needs_user`, and neither answer touches the
+  other. An answer that came late waits until the ticket is back in review, and the changed commit needs that
+  reviewer's word anew.
 - Kept in `questions` (`question-rows.ts`). The next engine reads the same file and keeps none twice.
 - The user sees it under "Needs you", also while the run goes on (`core-question.ts`, `looks/question-part.ts`), in
   the catch-up (`for: "question"`), and on a call through the skill's `agent-questions.sh`.
@@ -2362,7 +2370,7 @@ pstack's text steers every agent, so a run works by the newest version, but neve
 - An agent that meets a question of looks or taste answers it itself, finishes, and hands in `taste.json`:
   each question, its pick and the others (`readTastes`, at most `MOST_TASTE`; made plain as a plan is). They
   are kept with the attempt (`tastes`) once its work is on a PR. Nothing reads them to decide anything: not
-  the review, the done check or merging.
+  the review, the done check or merging, but for one the user was asked ("Product questions").
 - `POST /conductor/taste` is the user's pick of another answer. GitHub is asked first whether the PR has
   merged, as the store may not have heard.
   - Open: the ticket goes to `approved`, its start queued with the time to undo, for the same agent to change

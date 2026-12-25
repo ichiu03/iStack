@@ -251,15 +251,8 @@ exit $code
     /** Another ticket, as this one is, whose small pull request is open; GitHub can't be asked about it. */
     another(number: number) {
       const db = file("conductor.db");
-      const copied = COPIED.map((table) => {
-        const columns = columnsOf(db, table).filter((name) => name !== "number");
-        const values = columns.map((name) =>
-          table === "ticket_branches" && name === "branch" ? `branch || ${number}` : name,
-        );
-        return `INSERT INTO ${table} (number, ${columns}) SELECT ${number}, ${values} FROM ${table} WHERE number = 7;`;
-      });
       const open = `UPDATE pieces SET state = 'open', over = 0, pr = ${number} WHERE number = ${number} AND n = 1;`;
-      sqlOn(db, `PRAGMA foreign_keys = OFF; ${copied.join(" ")} ${open}`);
+      sqlOn(db, `${asSeven(db, number)} ${open}`);
       const { before } = github;
       github.before = (args) => {
         before(args);
@@ -299,6 +292,18 @@ exit $code
 
 /** The tables that hold what a ticket waits with. */
 const COPIED = ["tickets", "routes", "yeses", "bodies", "attempts", "pieces", "ticket_branches"];
+
+/** SQL that adds a ticket `number` which is as #7 is. */
+export function asSeven(db: string, number: number): string {
+  const copied = COPIED.map((table) => {
+    const columns = columnsOf(db, table).filter((name) => name !== "number");
+    const values = columns.map((name) =>
+      table === "ticket_branches" && name === "branch" ? `branch || ${number}` : name,
+    );
+    return `INSERT INTO ${table} (number, ${columns}) SELECT ${number}, ${values} FROM ${table} WHERE number = 7;`;
+  });
+  return `PRAGMA foreign_keys = OFF; ${copied.join(" ")}`;
+}
 
 function columnsOf(path: string, table: string): string[] {
   const db = new DatabaseSync(path);

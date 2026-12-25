@@ -14,8 +14,10 @@ import {
   type TicketKey,
   UNDO_MS,
 } from "../api.ts";
+import { noComment } from "../review/markdown.ts";
 import { goesOn } from "./again.ts";
 import { agentLine } from "./agent-words.ts";
+import { isLate } from "./question-rows.ts";
 import type { RoutingInput } from "./route.ts";
 import { findSecret } from "./secrets.ts";
 import { onTicket, Refusal, type TicketStore } from "./store.ts";
@@ -119,6 +121,24 @@ export function keepLeft(store: TicketStore, run: Attempt, asked: readonly Asked
   );
 }
 
+/**
+ * Which of them the user was asked about the product and hasn't said (questions.ts): its agent handed in the whole
+ * without them, or their answer isn't made yet. Autopilot waits for no answer.
+ */
+function unanswered(store: TicketStore, key: TicketKey): (one: Taste) => boolean {
+  const body = store.approvedBody(key.repo, key.number)?.hash;
+  const asked = store
+    .questions(key)
+    .filter((one) => (one.passed || isLate(one)) && one.body === body)
+    .map(({ question }) => same(question));
+  return ({ question, current, picked }) =>
+    current === 0 && picked === null && asked.includes(same(question)) && !store.isCovered(key);
+}
+
+/** Whether finished work stands on such an answer of its agent's: the user merges it to keep that, or picks another. */
+export const isUnanswered = (store: TicketStore, key: TicketKey): boolean =>
+  tastesNow(store, key).some(unanswered(store, key));
+
 /** Whether an answer the user picked couldn't be made, and they haven't said what then. */
 export const missedPick = (store: TicketStore, key: TicketKey): boolean =>
   tastesNow(store, key).some(({ went }) => went === "missed");
@@ -132,6 +152,7 @@ export function tasteView(
 ): { taste?: TasteView[]; others_commits?: true } {
   const { repo, number, state } = ticket;
   if (!SHOWN.includes(state) && !queuedTastes(store, ticket).length) return {};
+  const isAsked = unanswered(store, ticket);
   const taste = tastesNow(store, ticket).map((one): TasteView => {
     const { attempt, place, question, options, current, picked, went, why } = one;
     const by = store.agentName({ repo, number, attempt });
@@ -141,6 +162,7 @@ export function tasteView(
       ...(went && { went }),
       ...(went === "missed" && why && { why }),
       ...(by && { by }),
+      ...(isAsked(one) && { asked: true as const }),
     };
   });
   if (!taste.length) return {};
@@ -229,9 +251,10 @@ function tasteDraft(
   choice: number,
 ): Draft {
   const { number, risk, oneWay, pr } = from;
-  const [now, wanted] = [one.options[one.current], one.options[choice]];
+  const words = (which: number) => noComment(one.options[which] ?? "");
+  const [now, wanted] = [words(one.current), words(choice)];
   const body = `### Goal
-Where it is now "${now}", it is "${wanted}". The question it answers: ${one.question}
+Where it is now "${now}", it is "${wanted}". The question it answers: ${noComment(one.question)}
 
 ### Why
 #${number} left this question of taste to its agent, and pull request #${pr} merged with its answer.
