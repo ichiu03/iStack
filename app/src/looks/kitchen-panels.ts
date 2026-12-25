@@ -301,7 +301,7 @@ function drawStaff(view: NamesView, act: Act): VNode {
     );
   return h(
     "div",
-    { class: "k-setting-block" },
+    { key: "names", class: "k-setting-block" },
     h("h3", null, "Names for your agents"),
     nameForm(view, act, { form: "k-staff-add", button: "k-soft" }),
     error !== null &&

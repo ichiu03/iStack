@@ -1,9 +1,13 @@
 // The outside reviewer in the window: the settings' field, and what a ticket it kept waiting offers.
 import { describe, expect, it, vi } from "vitest";
-import type { Board, BoardTicket } from "../../engine/src/api.ts";
+import { type Board, type BoardTicket, LOOKS } from "../../engine/src/api.ts";
+import { lookViews } from "../../test-support/look-views.ts";
+import { looks } from "../src/looks/index.ts";
 import { outsiderPart, outsiderView } from "../src/window/core-outsider.ts";
 import { buttons, stand } from "../src/window/core-stand.ts";
 import { firstState, type State } from "../src/window/core-state.ts";
+import type { VNode } from "../src/window/h.ts";
+import { IDS } from "../src/window/view.ts";
 
 const named = (login: string, more: Partial<State> = {}): State => ({
   ...{ ...firstState(), ...more },
@@ -44,6 +48,31 @@ describe("the outside reviewer in the settings", () => {
     state.outsiderText = "mary"; // no change
     await part.saveOutsider();
     expect(save).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe.each(LOOKS)("the settings in %s", (look) => {
+  /** The parts of the settings beside the outside reviewer's. */
+  const parts = (node: VNode): VNode[] => {
+    const nodes = node.children.filter((child) => typeof child !== "string");
+    const has = nodes.some(({ props }) => props["data-testid"] === IDS.outsider);
+    return has ? nodes : nodes.flatMap(parts);
+  };
+
+  it("keep each field's place on the page, and what is typed in it, as a part that loads later comes", () => {
+    const { names: view } = lookViews(look);
+    if (!view) throw new Error("no view of the names");
+    const outsider = outsiderView(named("mary"));
+    const models = { hint: "", rows: [] } as unknown as typeof view.settings.models;
+    const all = { ...view, settings: { ...view.settings, outsider, models } };
+    // A redraw takes the first on the page with the same tag and key for a part (window/h.ts).
+    const sections = parts(looks[look].render(all, () => {})).filter(
+      ({ tag }) => tag === "section",
+    );
+    const keys = sections.map(({ key }) => key);
+    expect(keys).toEqual(expect.arrayContaining(["models", "outsider", "leftovers"]));
+    expect(keys).not.toContain(null);
+    expect(new Set(keys).size).toBe(keys.length);
   });
 });
 

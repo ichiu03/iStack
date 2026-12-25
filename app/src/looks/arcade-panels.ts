@@ -244,7 +244,7 @@ function settings(view: SettingsView, act: Act): VNode {
 const crew = (view: NamesView, act: Act): VNode =>
   h(
     "section",
-    { class: "arc-crew", "aria-label": "Agents’ name tags" },
+    { key: "names", class: "arc-crew", "aria-label": "Agents’ name tags" },
     h("p", null, h("b", null, "Name tags"), h("span", { class: "arc-hint" }, "For your agents")),
     nameForm(view, act, { input: "arc-field", button: "arc-button arc-small" }),
     view.error &&
