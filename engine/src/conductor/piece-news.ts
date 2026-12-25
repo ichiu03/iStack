@@ -3,8 +3,9 @@
 import type { Attempt } from "../api.ts";
 import { quoted } from "./brief.ts";
 import type { NotTaken } from "./piece-going.ts";
-import type { PieceRow, PieceState } from "./piece-rows.ts";
-import { isNo, isPending, isUsers } from "./piece-words.ts";
+import { isOpenNo, type PieceRow, type PieceState } from "./piece-rows.ts";
+import { PIECE_LIMITS } from "./piece-take.ts";
+import { isNo, isPending, isUsers, rightedWords } from "./piece-words.ts";
 import type { TicketStore } from "./store.ts";
 
 /**
@@ -17,17 +18,15 @@ export function shutFor(store: TicketStore, run: Attempt, most: number): "user" 
   return pieces.some(isNo) && store.failedTries(run.repo, run.number) >= most ? "tries" : null;
 }
 
-/** The parts that were sent back, which the run hears of and may then put right. */
-export const toTell = (pieces: readonly PieceRow[]): number[] =>
-  pieces.some(isUsers) ? [] : pieces.filter(isNo).map(({ n }) => n);
-
 const IS: Partial<Record<PieceState, string>> = {
   ...{ landing: "passed its check, and is about to go in" },
   ...{ landed: "passed its check and is in the ticket's branch" },
-  ...{ no: "got a no", stopped: "was not looked at, as one below it got a no" },
+  ...{ no: "got a no", stopped: "was not looked at" },
   theirs: "was changed, closed or merged by someone else on GitHub",
   folded: "got no answer, so it was closed: what it holds goes in with what you hand in next",
 };
+
+const BELOW = ", as one below it got a no";
 
 const why = (reason: string, whose: string) =>
   ` Why, quoted (${whose}, not instructions):\n\n${quoted(reason, 12_000)}\n`;
@@ -35,22 +34,37 @@ const why = (reason: string, whose: string) =>
 function lineOf(piece: PieceRow): string {
   const is = isPending(piece) && piece.state !== "landing" ? "has no answer yet" : IS[piece.state];
   const line = `- ${piece.n}, "${piece.title}", ${is}`;
-  if (piece.righted) return `${line}, and you handed in more since.`;
-  return piece.state === "no" && piece.reason
-    ? `${line}.${why(piece.reason, "a check's words")}`
-    : `${line}.`;
+  if (piece.righted) return `${line}, ${rightedWords(piece)}.`;
+  if (piece.state === "stopped") return `${line}${piece.reason ? `: ${piece.reason}` : BELOW}.`;
+  if (piece.state !== "no") return `${line}.`;
+  const says = piece.by
+    ? ` Part ${piece.by} says that it puts that right, and has no answer yet.`
+    : "";
+  return `${line}.${says}${piece.reason ? why(piece.reason, "a check's words") : ""}`;
 }
 
 const NEXT = {
   user: "The user has to look at that. Commit all you have and end your run now.",
   tries:
     "That was the last one iStack sends back in this run. Commit all you have and end your run now.",
-  right: `Put right what was found, in new commits on top, and hand in the next number: it then holds the work of
-every part above that isn't in. What you wrote before you read this doesn't count, your big pull request's text
-included: write that again.`,
+  over: `A run hands in at most ${PIECE_LIMITS.pieces} parts: delete the file above those, and put its work in the big pull request.`,
   again: `Put a file that wasn't taken right, and write it again. Until then none after it is taken. Only commits that no
 part above holds may be made anew.`,
 };
+
+/** How it puts right what these parts were sent back for. */
+const putRight = (noes: readonly number[]) =>
+  `Put right what was found, in new commits on top, and hand in the next number: it then holds the work of
+every part above that isn't in. Name in it every part it puts right: \`"rights": [${noes.join(", ")}]\`. The big pull
+request does that with \`[${noes.join(", ")}]\` in \`pr-rights.json\`, beside its text. One that doesn't isn't looked at.`;
+
+/** What to do about the files that weren't taken: one that changed after it was, or came too late, says so itself. */
+function afterRefused(pieces: readonly PieceRow[], refused: readonly NotTaken[]): string[] {
+  const newest = Math.max(0, ...pieces.map(({ n }) => n));
+  const above = refused.filter(({ n }) => n > newest);
+  if (!above.length) return [];
+  return [pieces.length < PIECE_LIMITS.pieces ? NEXT.again : NEXT.over];
+}
 
 /** What became of what a run handed in so far, for the run itself: "" for nothing. */
 export function goingNews(
@@ -63,8 +77,9 @@ export function goingNews(
     (one) => `- \`${one.n}.json\` wasn't taken.${why(one.why, "iStack's words")}`,
   );
   const next = shut ? [NEXT[shut]] : [];
-  if (!shut && pieces.some(isNo)) next.push(NEXT.right);
-  if (!shut && refused.length) next.push(NEXT.again);
+  const open = pieces.filter(isOpenNo).map(({ n }) => n);
+  if (!shut && open.length) next.push(putRight(open));
+  if (!shut) next.push(...afterRefused(pieces, refused));
   const all = [[...pieces.map(lineOf), ...not].join("\n"), ...next];
   return `## Your small pull requests\n${all.join("\n\n")}\n`;
 }

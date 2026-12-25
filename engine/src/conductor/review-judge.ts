@@ -9,7 +9,7 @@ import { tail } from "../lines.ts";
 import type { ReviewSettings } from "../registry.ts";
 import type { LinePicture } from "../review/check-pictures.ts";
 import { linkablePaths, renderReview } from "../review/comment.ts";
-import { gatherInput, type TicketText, viewPr } from "../review/gather.ts";
+import { type Found, gatherInput, type TicketText, viewPr } from "../review/gather.ts";
 import { type Asked, askGroup } from "../review/group.ts";
 import { errorResult, type Reviewer, type ReviewInput, tryReview } from "../review/port.ts";
 import { LIMITS, type ReviewResult } from "../review/result.ts";
@@ -30,6 +30,8 @@ export interface Job {
   /** The run that opened or last fixed the PR. */
   attempt: Attempt;
   approved: ApprovedBody | undefined;
+  /** What was found in its parts, which it says it puts right (TicketText). */
+  found: readonly Found[];
   review: NewReview;
   settings: ReviewSettings;
   /** CI's result when it was claimed. */
@@ -66,7 +68,7 @@ export type Judged =
  */
 async function approvedTicket(deps: RunnerDeps, job: Job): Promise<TicketText | string> {
   const { repo, number, title, type, risk, size } = job.ticket;
-  const ticket = { number, title, type, risk, size };
+  const ticket = { number, title, type, risk, size, found: job.found };
   if (typeof job.approved?.text === "string") return { ...ticket, body: job.approved.text };
   const { body } = await fetchIssue(forRepo(deps.gh, repo), repo, number);
   if (bodyFacts(body).hash === job.approved?.hash) return { ...ticket, body };

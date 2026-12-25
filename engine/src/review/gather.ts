@@ -81,14 +81,30 @@ interface IssueView {
 /** A ticket's facts with the body to judge it by. */
 export type TicketText = Pick<ReviewTicket, "number" | "title" | "type" | "risk" | "size"> & {
   body: string;
+  /** What an earlier check found in a part of this work, which it says it puts right, each quoted already. */
+  found?: readonly Found[];
 };
+
+export interface Found {
+  /** The part's number in its run. */
+  part: number;
+  why: string;
+}
+
+/** What iStack asks of each: a line of its own, so that the answer has to say. */
+const isRight = ({ part }: Found) =>
+  `Everything an earlier check found in part ${part}, quoted under "Found before", is put right.`;
 
 /** The section of a ticket's text that holds what the user answered while it was built. */
 export const ANSWERED = "Answered since";
 
 /** The ticket as a review is given it: its body's sections, its done criteria numbered. */
-export function reviewTicket({ body, ...facts }: TicketText): ReviewTicket {
+export function reviewTicket({ body, found = [], ...facts }: TicketText): ReviewTicket {
   const parts = sections(body, "###");
+  const asked = parseCriteria(parts.get("Done criteria") ?? "");
+  const own = found.map((one, i) => {
+    return { id: `C${asked.length + i + 1}`, text: isRight(one), own: true as const };
+  });
   return {
     ...facts,
     goal: parts.get("Goal") ?? "",
@@ -98,7 +114,10 @@ export function reviewTicket({ body, ...facts }: TicketText): ReviewTicket {
     known: saidUnder(body, "Already known") ?? undefined,
     answered: parts.get(ANSWERED),
     wanted: saidUnder(body, "Proof wanted") ?? undefined,
-    criteria: parseCriteria(parts.get("Done criteria") ?? ""),
+    ...(found.length && {
+      found: found.map(({ part, why }) => `In part ${part}:\n\n${why}`).join("\n\n"),
+    }),
+    criteria: [...asked, ...own],
   };
 }
 

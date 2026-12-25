@@ -327,18 +327,15 @@ export function triesOf(store: TicketStore, { repo, number }: TicketKey): string
   const sentBack = store
     .fixesAskedOf(repo, number)
     .map(({ attempt, result }) => ({ attempt, how: askedFor(result, prOf(attempt)) }));
-  const partBack = (attempt: number) => ({ attempt, how: "One of its small parts was sent back." });
-  const parts = store.refused({ repo, number });
-  const refused = parts.map(({ attempt }) => partBack(attempt));
-  const more = parts.flatMap(({ attempt, times }) => Array(times - 1).fill(partBack(attempt)));
+  const parts = store
+    .refused({ repo, number })
+    .map(({ attempt }) => ({ attempt, how: "One of its small parts was sent back." }));
   const broke = store
     .brokeMain({ repo, number })
     .map(({ attempt, pr }) => ({ attempt, how: undoneWords({ pr }) }));
-  // One try a run, said by the last thing that went wrong with it, beside those it put right as it worked.
-  const byRun = new Map(
-    [...sentBack, ...refused, ...failed, ...broke].map((one) => [one.attempt, one]),
-  );
-  const all = [...more, ...byRun.values()].sort((a, b) => a.attempt - b.attempt);
+  // Each no to a part, and one try a run that failed another way, said by the last thing that went wrong with it.
+  const byRun = new Map([...sentBack, ...failed, ...broke].map((one) => [one.attempt, one]));
+  const all = [...parts, ...byRun.values()].sort((a, b) => a.attempt - b.attempt);
   return all.map(({ how }) => how);
 }
 

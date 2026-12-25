@@ -35,9 +35,10 @@ export const pieceOf = (run: number, n: number) => `istack/7/piece/${run}-${n}`;
 /** Shell that commits a file for the piece `n`, and hands it in unless `asked` says otherwise. */
 export function part(
   n: number,
-  { subject = `Part ${n}`, file = `part-${n}.md`, text = "Done." } = {},
+  { subject = `Part ${n}`, file = `part-${n}.md`, text = "Done.", rights = [] as number[] } = {},
 ) {
-  const json = `{"commit": "%s", "title": "Title ${n}", "body": "Body ${n}", "checks": ["Part ${n} works"]}`;
+  const says = rights.length ? `, "rights": ${JSON.stringify(rights)}` : "";
+  const json = `{"commit": "%s", "title": "Title ${n}", "body": "Body ${n}", "checks": ["Part ${n} works"]${says}}`;
   return `mkdir -p "$box/pieces" "$(dirname '${file}')"
 echo '${text}' >> '${file}'
 git add . && git -c user.name=w -c user.email=w@example.com commit -qm '${subject}'
@@ -50,6 +51,9 @@ git add . && git -c user.name=w -c user.email=w@example.com commit -qm 'The rest
 echo 'The whole' > "$box/pr-title.txt"
 printf '## What and why\\nAll of it.\\n' > "$box/pr-body.md"
 `;
+/** Shell that says that the big pull request puts these parts right. */
+export const wholeRights = (...parts: number[]) =>
+  `printf '${JSON.stringify(parts)}' > "$box/pr-rights.json"\n`;
 /** Shell that asks for the big pull request with nothing more. */
 export const ALL_IN = `echo 'The whole' > "$box/pr-title.txt"
 printf '## What and why\\nAll of it.\\n' > "$box/pr-body.md"

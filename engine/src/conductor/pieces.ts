@@ -39,7 +39,7 @@ import type { PieceRow, TicketBranch } from "./piece-rows.ts";
 import { isPending, piecesInCheck, piecesWaiting, type Waiting } from "./piece-words.ts";
 import { withAnswers } from "./questions.ts";
 import { stopLeft } from "./reviews.ts";
-import { routingInput, toUser } from "./route.ts";
+import { type RoutingInput, routingInput, toUser } from "./route.ts";
 import { NEEDS_USER_LABEL, noteUnshown, ownerRuns, processStart, type Runner } from "./run.ts";
 import { secretInPr } from "./secrets.ts";
 import { inStore, type TicketStore } from "./store.ts";
@@ -164,13 +164,9 @@ export class Pieces extends Watch<PiecesDeps> {
   async #github(waiting: Waiting): Promise<GithubDeps> {
     const { gh, isolation, env } = this.deps.runner.deps;
     const input = await this.#input();
-    const { repo, number } = waiting.run;
+    const { number } = waiting.run;
     const still = () => {
-      const may = this.#withStore((store) => {
-        const ticket = store.routedTicket(repo, number);
-        if (!ticket || !this.#waiting(store, ticket, waiting)) return false;
-        return piecesHeld(store, ticket, input) === null;
-      });
+      const may = this.#withStore((store) => this.#may(store, waiting, input));
       if (!may || this.stopped) throw new Held(`#${number} may not go on now`);
     };
     return { gh, isolation, env: toolEnv(env), still };
@@ -202,6 +198,13 @@ export class Pieces extends Watch<PiecesDeps> {
       now.piece?.n === was.piece?.n &&
       now.piece?.state === was.piece?.state;
     return same ? now : undefined;
+  }
+
+  /** Whether the ticket still waits for that, and has a yes for it as it is now: also after its user pressed Stop. */
+  #may(store: TicketStore, waiting: Waiting, input: RoutingInput): boolean {
+    const ticket = store.routedTicket(waiting.run.repo, waiting.run.number);
+    if (!ticket || !this.#waiting(store, ticket, waiting)) return false;
+    return piecesHeld(store, ticket, input) === null;
   }
 
   /** One ticket, one at a time, so that no step is taken twice: a check that ends looks at its own too. */
@@ -425,10 +428,11 @@ export class Pieces extends Watch<PiecesDeps> {
   /** Claims a check of the piece and starts it, once the checks' slot is free and the day has room. */
   async #check(piece: PieceRow, waiting: Waiting, ci: "green" | "red"): Promise<void> {
     const { runner } = this.deps;
-    const [settings, limits, owner] = await Promise.all([
+    const [settings, limits, owner, input] = await Promise.all([
       readReviewSettings(runner.deps.registryFile),
       startLimits(runner.deps),
       runner.owner(),
+      this.#input(),
     ]);
     const reviewer = this.#reviewer(settings);
     if (typeof reviewer === "string" && ci === "green") {
@@ -437,7 +441,7 @@ export class Pieces extends Watch<PiecesDeps> {
     }
     const started_at = this.#now().toISOString();
     const claimed = this.#tx((store) => {
-      if (this.stopped || !this.#waiting(store, piece, waiting)) return false;
+      if (this.stopped || !this.#may(store, waiting, input)) return false;
       const busy = store.openReviews().length + piecesInCheck(store) >= settings.concurrency;
       // With CI red no agent runs: that takes no slot and costs nothing.
       if (ci === "green" && (busy || moneyLimit(store, limits, this.#now()))) return false;
@@ -470,9 +474,10 @@ export class Pieces extends Watch<PiecesDeps> {
   ): Promise<void> {
     const { signal } = abort;
     const { repo, number } = piece;
-    const [ticket, approved, kinds] = this.#withStore((store) => [
+    const [ticket, approved, noes, kinds] = this.#withStore((store) => [
       store.routedTicket(repo, number) as RoutedTicket,
       withAnswers(store, piece, store.approvedBody(repo, number)?.text ?? null),
+      store.rightedBy(piece),
       kindsFound(store, repo),
     ]);
     const started = (pid: number) => {
@@ -485,7 +490,7 @@ export class Pieces extends Watch<PiecesDeps> {
     const its = piece as PieceRow & { pr: number; tip: string };
     const { deps } = this.deps.runner;
     const check = checkPiece(deps, {
-      ...{ ticket, piece: its, approved, kinds, reviewer, signal, started, spent },
+      ...{ ticket, piece: its, approved, noes, kinds, reviewer, signal, started, spent },
     });
     let limited = false;
     const stop = () => {

@@ -158,6 +158,10 @@ export function afterPiecesWords(reason: string): string | null {
     : "Its small parts are answered, and its agent goes on with the rest.";
 }
 
+/** How what was found in a part, or stopped above one, was put right (PieceRow.righted). */
+export const rightedWords = ({ by }: Pick<PieceRow, "by">): string =>
+  by ? `and part ${by}, which put that right, is in` : "and what came after it holds its work";
+
 const BECAME: Partial<Record<PieceState, string>> = {
   landed: "is in the ticket's branch",
   no: "got a no",
@@ -168,7 +172,7 @@ const BECAME: Partial<Record<PieceState, string>> = {
 
 function became(piece: PieceRow): string {
   const isn = piece.state === "stopped" && piece.reason ? `isn't in: ${piece.reason}` : undefined;
-  const is = piece.righted ? "was sent back, and the run handed in more after that" : isn;
+  const is = piece.righted ? `was sent back, ${rightedWords(piece)}` : isn;
   const added = piece.added
     ? ` Someone else pushed something to its pull request #${piece.pr} that isn't in your branch: say so in the big one.`
     : "";

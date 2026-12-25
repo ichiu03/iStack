@@ -542,9 +542,7 @@ class CloudRun extends ClaudeRun {
   override async answers(): Promise<number | null> {
     return null;
   }
-  override async pieceNews(): Promise<null> {
-    return null;
-  }
+  override async pieceNews(): Promise<void> {}
 
   /** The newest of what it sent, unless `done` is that or a newer one, or there is nothing to do with it. */
   async #newer(done: SeenSave | undefined): Promise<{ got: Going; clone: Clone } | null> {
