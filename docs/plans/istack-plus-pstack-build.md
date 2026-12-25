@@ -895,3 +895,6 @@ change 4.2; those stay as built until their replacement is in.
   no rights), and then the real code was deleted and the run went on over the copy. And a program it left behind could hold its output open, so that the install never ended. Both are fixed in d43cc151, with ten new
   test cases, all seen failing first; a locked `node_modules` had the same cause. The sandbox itself held. No second check: the fixes are small, and proven behind this Mac's real lock. The same push joins the
   daily limit (#185). `delete.ts` stays as it was, as its tests pin what it does. Started: 10.4 step 3 (small pull requests that land while a Mac run works), in the daily limit's session.
+- 2026-12-25, 10:37: #191 is in (51fdffc4): 10.4 step 5, a part that brings a package. `check` passed at d43cc151. "New tests" is red for the one test it skips there (a real package from the registry, which ran in both
+  `container` jobs, green); three Mac jobs never got a machine and `mac-lock` is asked for again. 10.4 stays open for steps 3 and 4, so still 70 of 75. Step 3 (small pull requests that land while a Mac run works) is
+  pushed at 98f9c059, its session on its last test run. 10.9 part 3 (both repos at once) is pushed at 53cd2aea, read by me, with its one fresh check running.
