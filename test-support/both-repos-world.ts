@@ -227,6 +227,23 @@ export async function bothRepos(options: BothOptions = {}) {
 
 export type BothRepos = Awaited<ReturnType<typeof bothRepos>>;
 
+/** For the tests: the longest one may take, and how soon what they wait for comes. */
+export const FLOW = { timeout: 60_000 };
+export const SOON = { timeout: 20_000 };
+
+const going: BothRepos[] = [];
+/** iStack on both, whose tickets have been asked for; `closeAll` closes it. */
+export async function bothGoing(options: BothOptions = {}): Promise<BothRepos> {
+  const b = await bothRepos(options);
+  going.push(b);
+  await b.sync();
+  return b;
+}
+export async function closeAll(): Promise<void> {
+  for (const one of going.splice(0)) await one.close();
+  vi.restoreAllMocks();
+}
+
 /** What an engine stands on: a folder with its registry and settings, and the fakes it works with. */
 export interface Place {
   dir: string;

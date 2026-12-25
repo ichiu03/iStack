@@ -2,36 +2,25 @@
 // merge: one engine over two pretend GitHubs whose tickets and pull requests have the same numbers.
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import {
-  type BothOptions,
   type BothRepos,
-  bothRepos,
+  bothGoing,
+  closeAll,
+  FLOW,
   looksOf,
   ON,
   OWN,
   SECOND,
+  SOON,
 } from "../../test-support/both-repos-world.ts";
 import { seededReview, seedInReview } from "../../test-support/review-seed.ts";
 import { answer, PR, TICKET } from "../../test-support/review-world.ts";
 import { Reviews } from "../src/conductor/reviews.ts";
 import { Starts } from "../src/conductor/starts.ts";
 
-const FLOW = { timeout: 60_000 };
-const SOON = { timeout: 20_000 };
+afterEach(closeAll);
 
-const closing: BothRepos[] = [];
-afterEach(async () => {
-  for (const one of closing.splice(0)) await one.close();
-  vi.restoreAllMocks();
-});
-
-async function world(options: BothOptions = {}) {
-  const b = await bothRepos(options);
-  closing.push(b);
-  await b.sync();
-  return b;
-}
 const states = (b: BothRepos) => [b.state(OWN), b.state(SECOND)];
 /** Both repos' ticket has come, and the user has said yes to it. */
 async function bothApproved(b: BothRepos) {
@@ -43,7 +32,7 @@ it(
   "does one ticket of each at once, from the yes to the merge, with everything kept apart",
   FLOW,
   async () => {
-    const b = await world({ held: true });
+    const b = await bothGoing({ held: true });
     await bothApproved(b);
     await expect.poll(b.working, SOON).toEqual([OWN, SECOND]);
     expect([b.state(OWN), b.state(SECOND)]).toEqual(["running", "running"]);
@@ -87,7 +76,7 @@ it("has one review going over both, while the settings allow one at a time", FLO
     await going;
     return answer("ship");
   };
-  const b = await world({ review });
+  const b = await bothGoing({ review });
   await bothApproved(b);
   await expect.poll(() => states(b), SOON).toEqual(["in_review", "in_review"]);
   await expect.poll(() => b.seen.length, SOON).toBe(1);
@@ -104,7 +93,7 @@ it(
   FLOW,
   async () => {
     const looks = looksOf(Starts);
-    const b = await world();
+    const b = await bothGoing();
     // Neither has reached it alone: $200 a day, of which each spent just over half.
     b.inStore((store) => {
       for (const repo of [OWN, SECOND]) {

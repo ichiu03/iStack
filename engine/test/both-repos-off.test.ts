@@ -1,14 +1,17 @@
 // The second repo turned off in the settings, or one that iStack can't work on, with an engine on both
 // (engine/src/other-repos.ts): what runs there ends, nothing new starts, and iStack's own work goes on.
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import {
   type BothOptions,
   type BothRepos,
-  bothRepos,
+  bothGoing,
+  closeAll,
+  FLOW,
   looksOf,
   ON,
   OWN,
   SECOND,
+  SOON,
   type Trouble,
 } from "../../test-support/both-repos-world.ts";
 import { answer, TICKET } from "../../test-support/review-world.ts";
@@ -17,21 +20,13 @@ import { Merges } from "../src/conductor/merges.ts";
 import { Reviews } from "../src/conductor/reviews.ts";
 import { Starts } from "../src/conductor/starts.ts";
 
-const FLOW = { timeout: 60_000 };
-const SOON = { timeout: 20_000 };
 const OFF = `repo.${SECOND}=off\n`;
 const MERGE = "auto_merge=on\n";
 
-const closing: BothRepos[] = [];
-afterEach(async () => {
-  for (const one of closing.splice(0)) await one.close();
-  vi.restoreAllMocks();
-});
+afterEach(closeAll);
 
 async function world(options: BothOptions = {}) {
-  const b = await bothRepos(options);
-  closing.push(b);
-  await b.sync();
+  const b = await bothGoing(options);
   await expect.poll(() => b.state(OWN), SOON).toBe("awaiting_approval");
   return b;
 }

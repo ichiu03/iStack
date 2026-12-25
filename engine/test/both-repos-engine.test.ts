@@ -18,10 +18,8 @@ const FLOW = { timeout: 90_000 };
 const SOON = { timeout: 30_000 };
 const TICKET = 7;
 
-const closing: (() => unknown)[] = [];
-afterEach(async () => {
-  for (const close of closing.splice(0)) await close();
-});
+let stopping: (() => Promise<void>) | undefined;
+afterEach(() => stopping?.());
 
 /** An engine on `OWN` with a ticket #7, beside a second repo on GitHub with a #7 of its own. */
 async function world() {
@@ -68,21 +66,19 @@ esac
     [join(import.meta.dirname, "..", "src", "main.ts")],
     { env, stdio: ["ignore", "ignore", "pipe"] },
   );
-  let said = "";
-  engine.stderr?.on("data", (text) => {
-    said += text;
-  });
-  closing.push(async () => {
-    engine.kill("SIGKILL");
-    for (const pid of await w.pids()) if (isAlive(pid)) process.kill(pid, "SIGKILL");
-  });
+  const said: string[] = [];
+  engine.stderr?.on("data", (text) => said.push(String(text)));
+  stopping = async () => {
+    const all = [engine.pid as number, ...(await w.pids())];
+    for (const pid of all.filter(isAlive)) process.kill(pid, "SIGKILL");
+  };
   await expect.poll(() => engineHealth(port), SOON).toMatchObject({ pid: engine.pid });
   const get = async <T>(path: string) => (await askEngine(port, "GET", path)).body as T;
   const post = (path: string, body: object = {}) => askEngine(port, "POST", path, body);
   const attempts = (repo: string) => storeAt(file("conductor.db"), (s) => s.attempts(repo, TICKET));
   const shown = async (repo: string) =>
     (await get<Board>(`${ROUTES.conductorBoard}?repo=${repo}`)).tickets?.[0];
-  return { w, file, origin, engine, get, post, attempts, shown, said: () => said };
+  return { w, file, origin, engine, get, post, attempts, shown, said: () => said.join("") };
 }
 
 it(

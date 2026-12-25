@@ -3,12 +3,14 @@
 import { afterEach, expect, it, vi } from "vitest";
 import {
   type BothOptions,
-  type BothRepos,
-  bothRepos,
+  bothGoing,
+  closeAll,
+  FLOW,
   looksOf,
   ON,
   OWN,
   SECOND,
+  SOON,
 } from "../../test-support/both-repos-world.ts";
 import { TESTED } from "../../test-support/planted-world.ts";
 import { answer, hanging, PR, TICKET } from "../../test-support/review-world.ts";
@@ -21,19 +23,11 @@ vi.mock("../src/review/planted-changes.ts", async () => ({
   PLANTED_CHANGES: (await import("../../test-support/planted-world.ts")).OWN_CHANGES,
 }));
 
-const FLOW = { timeout: 60_000 };
-const SOON = { timeout: 20_000 };
-
-const closing: BothRepos[] = [];
-afterEach(async () => {
-  for (const one of closing.splice(0)) await one.close();
-  vi.restoreAllMocks();
-});
+afterEach(closeAll);
 
 /** iStack on both, with a ticket of the second repo at work. */
 async function atWork(options: BothOptions, main: Record<string, string> = {}) {
-  const b = await bothRepos(options);
-  closing.push(b);
+  const b = await bothGoing(options);
   b.second.github.gain(main);
   await b.sync();
   await expect.poll(() => b.state(SECOND), SOON).toBe("awaiting_approval");
