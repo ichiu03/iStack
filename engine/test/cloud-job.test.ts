@@ -252,6 +252,16 @@ describe("what the agent could turn against the job", () => {
   );
 
   it(
+    "comes back uncommitted beside packages that the repo ignores",
+    async () => {
+      const { rest = "", pack, restProblem } = await done(["ignored-packages", "no-pr"]);
+      expect(restProblem).toBeNull();
+      expect(filesIn({ tip: rest, pack })).toEqual([".gitignore", "half.md", "pretend-work.md"]);
+    },
+    SLOW,
+  );
+
+  it(
     "can't have the job's git run a program its clone's config names",
     async () => {
       const result = await done(["git-config"]);

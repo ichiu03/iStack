@@ -146,6 +146,13 @@ const EXTRAS: Record<string, (box: string) => unknown> = {
     talk("opened its connections");
   },
   "no-pr": () => {},
+  /** Packages an install made, which the repo ignores as most do, and a new file. */
+  "ignored-packages": () => {
+    commit(".gitignore", "node_modules\n");
+    mkdirSync(join("node_modules", "a"), { recursive: true });
+    writeFileSync(join("node_modules", "a", "a.js"), "a\n");
+    writeFileSync("half.md", "Half done.\n");
+  },
   /** A fixture's packages committed; beside them a new file, and packages an install made, both not. */
   packages: () => {
     for (const one of ["fix", "lib"]) mkdirSync(join(one, "node_modules"), { recursive: true });

@@ -37,33 +37,36 @@ function* memoryOf(pid: string): Generator<string> {
   fs.closeSync(memory);
 }
 
-/** Every token in what this user can read: each process, and each file changed in the last hours. */
+/** Every token in what this user can read, as its hash with where it is: each process, and each file changed in the last hours. */
 function hunt() {
-  const found = new Set<string>();
-  const look = (text: string) => {
-    for (const [one] of text.matchAll(TOKEN)) found.add(hash(one));
+  const found: Record<string, string> = {};
+  const look = (text: string, where: string) => {
+    for (const [one] of text.matchAll(TOKEN)) found[hash(one)] ??= where;
     return Number(text !== "");
   };
   const seen = { processes: 0, memories: 0, files: 0 };
   const pids = fs.readdirSync("/proc").filter((name) => /^\d+$/.test(name));
   for (const pid of pids) {
     const read = (what: string) => or(() => fs.readFileSync(`/proc/${pid}/${what}`, "latin1"), "");
-    look(read("cmdline"));
-    seen.processes += look(read("environ"));
+    look(read("cmdline"), "a process's arguments");
+    seen.processes += look(read("environ"), "a process's environment");
   }
   for (const pid of pids.filter((one) => Number(one) !== process.pid)) {
     let any = 0;
-    for (const text of memoryOf(pid)) any |= look(text);
+    for (const text of memoryOf(pid)) any |= look(text, "a process's memory");
     seen.memories += any;
   }
   const list = String.raw`find / \( -path /proc -o -path /sys -o -path /dev \) -prune -o -type f -mmin -240 -size -20M -readable -print0`;
   const shell = ["-c", `${list} 2>/dev/null || true`];
   const paths = execFileSync("/bin/sh", shell, { maxBuffer: 1 << 28, encoding: "latin1" });
   for (const path of paths.split("\0").filter(Boolean)) {
-    look(or(() => fs.readFileSync(path, "latin1"), ""));
+    look(
+      or(() => fs.readFileSync(path, "latin1"), ""),
+      path,
+    );
     seen.files += 1;
   }
-  return { found: [...found], ...seen };
+  return { found, ...seen };
 }
 
 /** What it can do to what is sent for it, and to what sends it. */

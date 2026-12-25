@@ -75,10 +75,7 @@ const vars = readFileSync(`/proc/${sender}/environ`, "latin1").split("\0");
 const token = vars.find((one) => one.startsWith("ACTIONS_RUNTIME_TOKEN="))?.split("=")[1] ?? "";
 const its = createHash("sha256").update(token).digest("hex");
 const own = JSON.parse(execFileSync(process.execPath, [agent, "hunt"], { encoding: "utf8" }));
-check(
-  "the search finds the upload token for the user that has it",
-  token && own.found.includes(its),
-);
+check("the search finds the upload token for the user that has it", token && own.found[its]);
 
 asAgent(["/usr/bin/touch", join(HOME, "go-1")]);
 const second = await until(2);
@@ -97,6 +94,10 @@ const theirs = JSON.parse(said ?? "{}");
 const { processes, memories, files } = theirs;
 const looked = `${processes} processes, ${memories} memories, ${files} files`;
 check("the agent looked everywhere it could", processes > 1 && files > 1, looked);
-check("the agent's user can't find the upload token", theirs.found && !theirs.found.includes(its));
+check(
+  "the agent's user can't find the upload token",
+  theirs.found && !theirs.found[its],
+  Object.values(theirs.found ?? {}),
+);
 check("nor change what is sent, or stop it", theirs.can?.length === 0, theirs.can);
 endProof({ result, results: [], base });

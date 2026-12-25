@@ -606,21 +606,26 @@ class Work {
     this.#tree = tree;
   }
 
-  /** The folders of packages in the clone that the index `own` has no file in. */
+  /** The folders of packages in the clone that the index `own` has no file in and the repo doesn't ignore. */
   async #madeByInstall(own: Vars): Promise<string[]> {
     const names = (listed: Buffer) => listed.toString().split("\0").filter(Boolean);
     const limits = { most: PUSH_LIMITS.bytes };
     const tracked = new Tracked(
       names(await git(["ls-files", "-z", ...IN_PACKAGES], limits, repo, own)),
     );
-    // It fails for a folder it may not open, and has found the rest then.
+    // `find` fails for a folder it may not open, and has found the rest then; git, when nothing is ignored.
     const all = [TOOLS.sh, "-c", '"$@" || :', "sh", TOOLS.find];
     const found = await run(
       repo,
       [...all, ".", ...findPackages(".", tracked), "-prune", "-print0"],
       limits,
     );
-    return names(found).map((path) => path.replace(/^\.\//, ""));
+    const made = names(found).map((path) => path.replace(/^\.\//, ""));
+    // `git add` fails when it is told to leave out one that the repo ignores, and leaves those out anyway.
+    const asked = [...all.slice(0, -1), TOOLS.git, ...SAFE, "check-ignore", "-z", "--stdin"];
+    const input = made.map((path) => `${path}\0`).join("");
+    const ignored = new Set(names(await run(repo, asked, { ...limits, input }, hardened({}))));
+    return made.filter((path) => !ignored.has(path));
   }
 
   /** The commit the work was to merge in, while `tip` hasn't got it: what is uncommitted then ends that. */
