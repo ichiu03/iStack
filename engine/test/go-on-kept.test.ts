@@ -266,11 +266,12 @@ git update-ref HEAD $(git commit-tree -p HEAD -m "$i" HEAD^{tree}); done`,
     expect(existsSync(first().worktree)).toBe(false);
   });
 
-  it("is kept when git's own check refuses its commits: nobody else has them", async () => {
+  it("isn't when git's own check refuses its commits", async () => {
     const rules = "{ head -c 5000 /dev/zero | tr '\\0' a; echo ' text'; } > .gitattributes\n";
-    const { worktree } = await x.run(`${WORK}${rules}${COMMITS}${OUT_OF_MONEY}`);
-    expect(saved()).toMatchObject({ saved: null, kept: true });
-    expect(existsSync(join(worktree, "uncommitted.txt"))).toBe(true);
+    await x.run(`${WORK}${rules}${COMMITS}${OUT_OF_MONEY}`);
+    expect(saved()).toMatchObject({ saved: null, lost: expect.stringContaining("fsck error") });
+    expect(saved()?.kept).toBeUndefined();
+    expect(existsSync(first().worktree)).toBe(false);
   });
 
   it("loses its folder too once its ticket's work is merged", async () => {

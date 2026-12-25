@@ -77,6 +77,12 @@ export async function git(
   return (await gitBytes(args, env, timeoutMs, undefined, signal)).toString("utf8");
 }
 
+/** How a git command failed, by its `last` lines: Refused for what its own check of the objects refuses. */
+function gitFailed(what: string, last: string): Error {
+  const Failed = /fsck error/.test(last) ? Refused : Error;
+  return new Failed(`git ${what} failed${last ? `: ${last}` : ""}`);
+}
+
 /** The most git may answer, in bytes. */
 const MOST_SAID = 64 * 1024 * 1024;
 
@@ -126,7 +132,7 @@ export function gitBytes(
       const lines = err.split("\n").filter((line) => line.trim() && !line.startsWith("hint:"));
       const last = lines.slice(-3).join(" / ");
       if (code === 0) resolve(Buffer.concat(out));
-      else reject(new Error(`git ${what} failed${last ? `: ${last}` : ""}`));
+      else reject(gitFailed(what, last));
     });
   });
 }
