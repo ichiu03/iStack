@@ -37,6 +37,17 @@ export const TROUBLE = {
 } satisfies Record<string, Record<string, string>>;
 export type Trouble = keyof typeof TROUBLE;
 
+/** The risk rules on the other repo's default branch: what the pretend agent changes is no high risk. */
+const RISK_RULES = `version: 1
+levels:
+  high:
+    paths: ["secrets/**"]
+  medium:
+    paths: ["config/**"]
+  low:
+    paths: ["**"]
+`;
+
 /** One repo's GitHub, whichever its name: review-world.ts's, that also says how it stands and merges. */
 export class RepoGithub {
   readonly repo: string;
@@ -80,6 +91,7 @@ export class RepoGithub {
     const root = `repos/${FAKE_REPO}`;
     const path = args.find((arg) => arg.startsWith(root))?.slice(root.length);
     if (path === undefined || args.includes("--method")) return undefined;
+    if (path === "/contents/.istack/risk.yaml") return RISK_RULES;
     const standing = args.length === 2 ? this.#standing(path) : undefined;
     const checks = standing === undefined ? this.#switches.answer(path.slice(1)) : undefined;
     return checks === undefined ? standing : JSON.stringify(checks);
