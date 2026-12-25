@@ -2,13 +2,12 @@
 // (docs/architecture.md, "Trying a pull request"). The press runs the real command, which builds a
 // pull request's own version from a local repository and opens it on its sample data.
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile } from "node:fs/promises";
+import { link, mkdir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { chromium } from "@playwright/test";
 import { issue } from "../test-support/github-fake.ts";
-import { freePort } from "../test-support/helpers.ts";
 import { greenWorld, HEAD, type PrWorld } from "../test-support/pr-fake.ts";
-import { CHANGED, npmToTry, originToTry } from "../test-support/try-world.ts";
+import { CHANGED, DEVTOOLS, npmToTry, originToTry } from "../test-support/try-world.ts";
 import { seedReady } from "../test-support/window-seed.ts";
 import { DOCS_TICKET, FAKE_LOGIN } from "../test-support/worker-fake.ts";
 import { FITS, legible, misfits } from "./checks.ts";
@@ -139,15 +138,21 @@ test("a pull request that changed since the user looked isn't run", async ({ ope
 
 const MAC = process.platform === "darwin";
 
+/** What became of the sample app a test opened: told when the test fails. */
+let sampleApp: (() => Promise<string>) | null = null;
+test.afterEach(async ({ browserName: _ }, info) => {
+  if (sampleApp && info.status !== info.expectedStatus) console.error(await sampleApp());
+  sampleApp = null;
+});
+
 // On a Mac this is the proof that the app still opens behind the lock, with its real packages.
 test("one press opens the pull request's own version on sample data, and closing it deletes the copy", async ({
   open,
 }) => {
   test.setTimeout(MAC ? 900_000 : 180_000);
-  const port = await freePort();
   const s = await open(
     ready("midnight", async (shown) => {
-      const { url, head } = await originToTry(shown.w.dir, 132, port);
+      const { url, head } = await originToTry(shown.w.dir, 132);
       if (!MAC) await npmToTry(shown.w.bin);
       const temp = shown.file("tmp");
       await mkdir(temp);
@@ -164,6 +169,21 @@ test("one press opens the pull request's own version on sample data, and closing
   await s.select(32);
   await s.action("tryIt").click();
   const trying = s.by(IDS.trying);
+  const copies = async () => (await readdir(s.file("tmp"))).filter((one) => /^try-/.test(one));
+  const log = async () => {
+    const files = [
+      s.file("app.log"),
+      ...(await copies()).map((one) => join(s.file("tmp"), one, "app.log")),
+    ];
+    return readFile(files.find(existsSync) ?? "", "utf8").catch(() => "");
+  };
+  sampleApp = async () => {
+    const says = await trying.textContent({ timeout: 5000 }).catch(String);
+    const printed = await log();
+    const ended = /^closed \(.*\)$/m.exec(printed); // practice.ts, as the app ends
+    const state = ended ? `ended: ${ended[0]}` : printed ? "still runs" : "printed nothing yet";
+    return `The sample app ${state}. iStack says: ${says}\nThe last it printed:\n${printed.slice(-8000)}`;
+  };
   await expect(trying).toContainText("takes a few minutes");
   await expect(trying).toContainText("The sample app is open", {
     timeout: MAC ? 720_000 : 120_000,
@@ -171,10 +191,12 @@ test("one press opens the pull request's own version on sample data, and closing
   await expect(s.action("closeTry")).toBeVisible();
   await s.shoot("try-it-open");
 
-  // It says so once the app has started, which is a moment before the app listens.
-  const answers = () => fetch(`http://127.0.0.1:${port}/json/version`).then(({ ok }) => ok);
-  await expect.poll(() => answers().catch(() => false), { timeout: 60_000 }).toBe(true);
-  const sample = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+  const [copy = ""] = await copies();
+  // A name of its own for the log, which stays when the copy is deleted, as it is once the app dies.
+  await link(join(s.file("tmp"), copy, "app.log"), s.file("app.log")).catch(() => {});
+  await expect.poll(log, { timeout: 60_000 }).toMatch(DEVTOOLS);
+  const [, address] = DEVTOOLS.exec(await log()) ?? [];
+  const sample = await chromium.connectOverCDP(`http://${address}`);
   const context = sample.contexts()[0];
   const page = context?.pages()[0] ?? (await context?.waitForEvent("page"));
   if (!page) throw new Error("the sample app has no window");
@@ -188,8 +210,6 @@ test("one press opens the pull request's own version on sample data, and closing
   await by(IDS.card).filter({ hasText: "Remember the last open list" }).click();
   await expect(by(IDS.see).locator("pre")).toHaveText(["1 failed", "1 passed"]);
   await expect(by(IDS.doneResults).first()).toContainText("GitHub ran “pnpm test”");
-  const copies = async () => (await readdir(s.file("tmp"))).filter((one) => /^try-/.test(one));
-  const [copy = ""] = await copies();
   expect(existsSync(join(s.file("tmp"), copy, "clone/package.json"))).toBe(true);
   if (process.env.ISTACK_PROOF_DIR) {
     await page.screenshot({ path: join(process.env.ISTACK_PROOF_DIR, "sample-app.png") });
