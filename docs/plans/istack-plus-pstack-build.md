@@ -742,3 +742,11 @@ change 4.2; those stay as built until their replacement is in.
   that fix. 8.1 is up as #168 with one fresh checker on it. Most of the rule was there; it closes two gaps: with two risk labels the first
   counted, and a skipped `check` job counted as passed. To decide with 10.4: a button for the one yes a high-risk ticket needs, as
   today that yes is merging it on GitHub.
+- 2026-12-24: The group of checkers is in (7.5, #150): 60 of 75. When its checkers can't open the app, as while another run has its port, they
+  try again, and never fail the change for it. #167 has passed on macOS 26 since. The window tests now need five machines: with three, two
+  runs in which every test had passed were cut off at 15 minutes. That goes in with #146, which joins once more.
+  The clean-up (#164): 17 of 18 old points are fixed, one is partly; its check found two ways left to lose a file unasked, by a folder's name alone
+  (`build/.env`, new files under a tracked `node_modules`). Decided there: a commit that was only reworded or rebased, and a helper's clean
+  work tree, aren't asked about. 8.1 (#168): its check found that a change checked as low and raised later could merge unproven; it is checked
+  again as what it is now. "Try it" for web apps is up as #169: its check found that a version could pick the looser lock by calling itself
+  iStack; what a repo is, is now asked of its default branch. 10.4 has started with its first step, going on from the save.

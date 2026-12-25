@@ -134,6 +134,11 @@ export interface WorkerContext {
    */
   pushing?(commit: string): void;
   /**
+   * Says that a fix run made nothing, and answers whether it is done all the same, as it disputes what the
+   * check found (`Said.disputed`).
+   */
+  onlyDisputes?(): boolean;
+  /**
    * Says that the run handed in proof alone, as its review asked for nothing else (asksOnlyProof), so its
    * PR is still at this commit, which is then reviewed again.
    */
@@ -216,6 +221,8 @@ export interface Said {
   drafts: string | null;
   /** Questions of taste it answered itself (readTastes). */
   taste?: string | null;
+  /** Of a fix run: which problem of the check isn't one, and why. */
+  disputed?: string | null;
 }
 
 /** What a run's usage was, for its ledger row. */
