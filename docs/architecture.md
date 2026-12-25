@@ -1997,7 +1997,8 @@ skips nothing else: CI, the fresh agent, the newest code and the high-risk list 
   - it can't read all of what changed. A picture or a font counts as read, as for a risk.
 - The answer is kept in `trivial_claims` before the run goes on, so an engine that takes over finds it.
 - A refused run pushes nothing and ends as `not_trivial`. That is no failed try and isn't counted as cut
-  short; its cost counts. Its work and its conversation are kept, and the ticket's next run starts by itself
+  short; its cost counts. Its conversation is kept, and its work too, unless the run makes the user's pick:
+  half of one is of no use to a later run, so nothing of it is saved. The ticket's next run starts by itself
   as after a failed try (`again.ts`), so the engine may stop at any moment in between: the same agent, in the same
   conversation, is told why in one sentence and does all of it with pstack.
 - That happens once a ticket. After it no brief offers the way round pstack, and a second `trivial.md`
@@ -2011,7 +2012,8 @@ skips nothing else: CI, the fresh agent, the newest code and the high-risk list 
   is told so, and says it again if all of the change still is; else it does its part with pstack.
 - The ticket, its review page and the catch-up say that the work went without pstack, with the agent's reason
   in quotation marks that only iStack closes (`withoutPstack`). When other runs pushed to the same PR without
-  that, they say that only its first version, or a part, did.
+  that, they say that only its first version, or a part, did. A run that others' commits overtook pushed nothing,
+  so it counts for neither.
 
 ## Reviewer
 - `pnpm review --pr <n> [--adapter fake|fresh-agent] [--post] [--model] [--effort] [--transcript]`

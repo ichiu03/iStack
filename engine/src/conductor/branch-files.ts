@@ -1,7 +1,7 @@
 // The files a run's branch really changes, read from the engine's mirror and put as GitHub lists a pull
 // request's, so that what judges a pull request's files judges these the same way before anything is pushed.
 import { type Clone, defaultTip, git, hardened, SAFE } from "./isolation.ts";
-import { type ChangedFile, EMPTY } from "./risk.ts";
+import { type ChangedFile, EMPTY, PICTURE_OR_FONT } from "./risk.ts";
 
 /** What a branch changes since it left the default branch. */
 export interface BranchChange {
@@ -13,7 +13,7 @@ export interface BranchChange {
 }
 
 const STATUS: Record<string, string> = {
-  ...{ A: "added", M: "modified", D: "removed", R: "renamed", C: "copied" },
+  ...{ A: "added", M: "modified", D: "removed", R: "renamed", C: "copied", T: "changed" },
 };
 const LINK = "120000";
 const SUBMODULE = "160000";
@@ -44,12 +44,16 @@ function entriesOf(raw: string): Entry[] {
 
 const linesIn = (patch: string) => patch.split("\n").filter((line) => /^[-+]/.test(line)).length;
 
-/** A file with its part of the diff; without `patch`, and with `changes`, when git shows none of what changed. */
+/**
+ * A file with its part of the diff; without `patch`, and with `changes`, when git shows none of what changed.
+ * A picture or a font has none, as on GitHub: any other such file counts as hidden there too.
+ */
 function asListed({ was, sha, status, paths }: Entry, part: string): ChangedFile {
   const [from = "", filename = from] = paths;
   const start = part.indexOf("\n@@ ");
   const patch = start < 0 ? undefined : part.slice(start + 1).replace(/\n$/, "");
-  const hidden = was !== sha && sha !== EMPTY && !/^0+$/.test(sha);
+  const unread = was !== sha && sha !== EMPTY && !/^0+$/.test(sha);
+  const hidden = unread && !PICTURE_OR_FONT.test(filename);
   return {
     ...{ filename, status, sha },
     ...(paths.length > 1 && { previous_filename: from }),
@@ -70,6 +74,7 @@ export async function branchChange(
     g("diff", "--find-renames", "--no-ext-diff", "--no-textconv", "--no-color", ...how, from, tip);
   const entries = entriesOf(await diff("--raw", "-z", "--no-abbrev"));
   const parts = `\n${await diff("--patch")}`.split("\ndiff --git ").slice(1);
+  // Also a file that became a link: its diff has two parts.
   if (parts.length !== entries.length) throw new Error("git's diff doesn't show every file");
   if (entries.some(({ mode }) => mode === SUBMODULE)) throw new Error("it brings in a submodule");
   const links = entries.filter(({ mode }) => mode === LINK).map(({ paths }) => paths.at(-1) ?? "");

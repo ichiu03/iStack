@@ -51,6 +51,8 @@ export interface Change {
   trivial?: string;
   /** The PR's text. */
   body?: string;
+  /** What only its commit has, never its folder, each with its text; null for a submodule. */
+  inCommit?: Record<string, string | null>;
 }
 
 /** What only the conversation holds: it must never be anywhere else. */
@@ -71,20 +73,28 @@ function put([path, text]: [string, string | null]) {
   else writeFileSync(path, text);
 }
 
-/** Commits all there is, and asks for its PR. */
-function asksForPr(box: string, body = "## What and why\nThe page.\n") {
-  const who = ["-c", "user.name=f", "-c", "user.email=f@example.com"];
-  execFileSync("git", ["add", "."]);
-  execFileSync("git", [...who, "commit", "-qm", "Write the page"]);
-  writeFileSync(join(box, "pr-title.txt"), "Its page\n");
-  writeFileSync(join(box, "pr-body.md"), body);
+function stage([path, text]: [string, string | null]) {
+  const git = (args: string[], input?: string) => execFileSync("git", args, { input }).toString();
+  const blob = () => git(["hash-object", "-w", "--stdin"], text ?? "").trim();
+  const what = text === null ? `160000,${git(["rev-parse", "HEAD"]).trim()}` : `100644,${blob()}`;
+  git(["update-index", "--add", "--cacheinfo", `${what},${path}`]);
 }
 
-function makes({ files, trivial, body }: Change) {
+/** Commits all there is, and asks for its PR. */
+function asksForPr(box: string, { body, inCommit = {} }: Omit<Change, "files"> = {}) {
+  const who = ["-c", "user.name=f", "-c", "user.email=f@example.com"];
+  execFileSync("git", ["add", "."]);
+  Object.entries(inCommit).forEach(stage);
+  execFileSync("git", [...who, "commit", "-qm", "Write the page"]);
+  writeFileSync(join(box, "pr-title.txt"), "Its page\n");
+  writeFileSync(join(box, "pr-body.md"), body ?? "## What and why\nThe page.\n");
+}
+
+function makes({ files, trivial, ...said }: Change) {
   const box = flag("--add-dir");
   Object.entries(files).forEach(put);
   if (trivial !== undefined) writeFileSync(join(box, "trivial.md"), trivial);
-  asksForPr(box, body);
+  asksForPr(box, said);
 }
 
 /** Leaves in the clone and the outbox what the act hands in. */

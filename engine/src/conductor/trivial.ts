@@ -125,17 +125,20 @@ export function answered(store: TicketStore, attempt: Attempt): TrivialAnswer | 
     : undefined;
 }
 
+/** The ticket's runs that others' commits didn't overtake: one they did keeps its PR, and pushed nothing to it. */
+const notOvertaken = (store: TicketStore, { repo, number }: TicketKey) =>
+  store.attempts(repo, number).filter(({ outcome }) => outcome !== "superseded");
+
 /** The claims iStack took of runs whose work the pull request `pr` holds, in order. */
 function taken(store: TicketStore, { repo, number }: TicketKey, pr: number) {
-  const runs = store.attempts(repo, number).filter((run) => run.pr === pr);
+  const runs = notOvertaken(store, { repo, number }).filter((run) => run.pr === pr);
   const mine = new Set(runs.map(({ attempt }) => attempt));
   return store.trivials(repo, number).filter((one) => !one.refused && mine.has(one.attempt));
 }
 
 /** What of the pull request's work went without pstack, by which of the runs that pushed to it claimed that. */
 function whatWent(store: TicketStore, { repo, number }: TicketKey, pr: number, claimed: number[]) {
-  const pushed = store
-    .attempts(repo, number)
+  const pushed = notOvertaken(store, { repo, number })
     .filter((run) => (run.pr === pr || run.fix_pr === pr) && store.hasPushed(run))
     .map(({ attempt }) => attempt);
   const withIt = pushed.filter((attempt) => !claimed.includes(attempt));

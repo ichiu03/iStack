@@ -3,8 +3,9 @@
 // pstack whole, once a ticket, whatever the engine does in between. Real engine, real git, pretend Claude and GitHub.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { IDS } from "../../app/src/window/view.ts";
 import { KEY } from "../../test-support/cant-do-world.ts";
 import type { Change } from "../../test-support/fake-resuming-claude.ts";
 import { issue } from "../../test-support/github-fake.ts";
@@ -17,8 +18,10 @@ import {
 } from "../../test-support/one-owner-world.ts";
 import { seededReview } from "../../test-support/review-seed.ts";
 import { answer, PR } from "../../test-support/review-world.ts";
+import { drawnTicket } from "../../test-support/ticket-drawn.ts";
 import { DOCS_TICKET } from "../../test-support/worker-fake.ts";
 import { pickTaste } from "../src/conductor/taste.ts";
+import type { Gh } from "../src/gh.ts";
 import type { ReviewResult } from "../src/review/result.ts";
 
 let w: OneOwnerWorld;
@@ -172,6 +175,52 @@ describe("a change its agent calls trivial", FLOW, () => {
     await expectDoneWithPstack(why);
   });
 
+  it.each<[string, Partial<Change>, string]>([
+    [
+      "brings in a submodule",
+      { inCommit: { lib: null } },
+      "iStack can't read all of what it changes",
+    ],
+    [
+      "adds a file that takes the place of a test on a disk that ignores case",
+      { inCommit: { "A.test.ts": "x\n" } },
+      "it adds A.test.ts, which is a test or judges the work",
+    ],
+  ])("is refused when it %s", async (_, more, why) => {
+    w = await oneOwnerWorld(trivial(PAGE, more), "pr");
+    await w.merges("a.test.ts", "Add a test");
+    await w.approve();
+    await w.go();
+    expectRefused(why);
+  });
+
+  it("may bring in a picture or a font, which counts as read", async () => {
+    await start(trivial({ "icon.png": BINARY, "text.woff2": BINARY }));
+    await w.go();
+    expect(outcomes()).toEqual(["pr"]);
+    expect(claims()).toMatchObject([{ refused: null }]);
+  });
+
+  it("says why, and that it didn't finish, once the user edited its ticket after it was refused", async () => {
+    await start("nothing", trivial(RISKY));
+    await w.go(2);
+    expect(outcomes()).toEqual(["failed", "not_trivial"]);
+    w.github.issue = { ...w.github.issue, body: "The page, and what it is for." };
+    await w.sync();
+    await w.go();
+    expect(w.attempts()).toHaveLength(2);
+    const shown = await w.shown();
+    expect(shown).toMatchObject({
+      state: "awaiting_approval",
+      last_try: { outcome: "not_trivial", failures: 1, saved: true },
+    });
+    expect(shown.last_try?.why).toBe(
+      `Its agent called the change trivial, but ${HIGH}, so it has to be done with pstack whole. What it had done is saved for the next try.`,
+    );
+    const { text } = drawnTicket("midnight", w.clock.now.getTime(), shown.state, shown);
+    expect(text(IDS.because).join()).toContain(`Didn't finish. ${shown.last_try?.why}`);
+  });
+
   it("is refused when its ticket is high risk by its label, whatever it changes", async () => {
     w = await oneOwnerWorld("plans", trivial(PAGE), "pr");
     w.github.issue = issue(7, HIGH_LABELS);
@@ -283,6 +332,34 @@ describe("a run that changes a pull request already there", FLOW, () => {
     return head;
   }
 
+  /** Someone else's commit of a file on the pull request's branch. */
+  function theirCommit(path: string) {
+    const { git } = w;
+    const branch = w.attempts()[0]?.branch;
+    const file = join(w.w.checkout, path);
+    git("fetch", "-q", "origin");
+    git("checkout", "-q", "-B", "theirs", `origin/${branch}`);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, "Theirs.\n");
+    git("add", ".");
+    git("commit", "-qm", "Their own change");
+    git("push", "-q", "origin", `HEAD:refs/heads/${branch}`);
+  }
+
+  /** Someone else's commit arrives as the next run hands in: before iStack looks for one, or right after. */
+  function overtake(when: "before" | "after") {
+    const { gh } = w.github;
+    let left = 1;
+    const overtaken: Gh = async (args) => {
+      const now = args.includes("state,headRefOid") && left-- > 0;
+      if (now && when === "before") theirCommit("theirs.md");
+      const said = await gh(args);
+      if (now && when === "after") theirCommit("theirs.md");
+      return said;
+    };
+    Object.assign(w.runner.deps, { gh: overtaken });
+  }
+
   it("goes by iStack's answer, not by what its agent said, for what it skips", async () => {
     await start(
       trivial(PAGE),
@@ -330,6 +407,53 @@ describe("a run that changes a pull request already there", FLOW, () => {
     });
   });
 
+  it("isn't said to be without pstack by a run that others' commits overtook, nor is the next run told so", async () => {
+    await start("pr", trivial(PAGE), "pr");
+    await w.go();
+    await sentBack();
+    overtake("before");
+    await w.go();
+    expect(w.attempts()[1]).toMatchObject({ outcome: "superseded", pr: PR });
+    expect(claims()).toMatchObject([{ attempt: 2, refused: null }]);
+    expect((await w.shown()).without_pstack).toBeUndefined();
+    await sentBack();
+    await w.go();
+    expect(await told(3)).not.toContain("iStack took this ticket's change as trivial");
+    expect((await w.shown()).without_pstack).toBeUndefined();
+  });
+
+  it("is still said to be all without pstack when a run with it couldn't push, as others' commits came first", async () => {
+    await start(trivial(PAGE), "pr");
+    await w.go();
+    await sentBack();
+    overtake("after");
+    await w.go();
+    expect(w.attempts()[1]).toMatchObject({ outcome: "superseded", pr: PR });
+    expect(await w.shown()).toMatchObject({
+      without_pstack: expect.stringContaining("It went without pstack: "),
+    });
+  });
+
+  it("is refused when nothing of its branch is left, as it takes back what was there", async () => {
+    await start({ files: PAGE }, trivial({ "page.md": null }));
+    await w.go();
+    await sentBack();
+    await w.go();
+    expect(claims()).toMatchObject([
+      { attempt: 2, refused: "iStack can't read all of what it changes" },
+    ]);
+  });
+
+  it("is judged from where its branch left the default one, not by what that gained since", async () => {
+    await start("pr", trivial(PAGE));
+    await w.go();
+    await w.merges("b.test.ts", "Test it");
+    await sentBack();
+    await w.go();
+    expect(outcomes()).toEqual(["pr", "pr"]);
+    expect(claims()).toMatchObject([{ attempt: 2, refused: null }]);
+  });
+
   it("pushes nothing that isn't trivial, and does it with pstack by itself", async () => {
     await start("pr", trivial(RISKY), "pr");
     await w.go();
@@ -375,15 +499,7 @@ describe("a run that changes a pull request already there", FLOW, () => {
   it("isn't trivial when someone else's commit on it changes something in .github", async () => {
     await start("pr", trivial(PAGE));
     await w.go();
-    const { git } = w;
-    const branch = w.attempts()[0]?.branch;
-    git("fetch", "-q", "origin");
-    git("checkout", "-q", "-B", "theirs", `origin/${branch}`);
-    mkdirSync(join(w.w.checkout, ".github"));
-    writeFileSync(join(w.w.checkout, ".github", "ticket.md"), "Theirs.\n");
-    git("add", ".");
-    git("commit", "-qm", "Their own change");
-    git("push", "-q", "origin", `HEAD:refs/heads/${branch}`);
+    theirCommit(".github/ticket.md");
     await sentBack();
     await w.go();
     const why = "it changes .github/ticket.md, and what is in .github is only yours to change";
