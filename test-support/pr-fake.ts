@@ -32,6 +32,8 @@ export interface PrWorld {
   statuses: CommitStatus[];
   comments: IssueComment[];
   files: string[];
+  /** What the PR's version has in its package.json; left out, GitHub has none. */
+  packageJson?: string;
   artifact: { id: number; files: string[]; size_in_bytes?: number } | null;
   /** The files the PR changes, as GitHub lists them; its README when left out. */
   changed?: object[];
@@ -151,6 +153,13 @@ const ENDPOINTS: [RegExp, (world: PrWorld, match: RegExpExecArray) => unknown][]
       ...{ ahead_by: 0, behind_by: 0, total_commits: 0, commits: [] },
       merge_base_commit: { sha: "b".repeat(40) },
     }),
+  ],
+  [
+    /^contents\/package\.json\?ref=refs\/pull\/\d+\/head$/,
+    ({ packageJson }) => {
+      if (packageJson === undefined) throw new Error("gh: Not Found (HTTP 404)");
+      return { content: Buffer.from(packageJson).toString("base64") };
+    },
   ],
   [
     /^git\/trees\/\w+\?recursive=1$/,

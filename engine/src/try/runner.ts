@@ -20,7 +20,10 @@ export interface TryOptions {
 }
 
 /** Of what the command prints, what says how far it is. The rest is for a terminal. */
-const PROGRESS = /^(?:Copying|Installing|Building) /;
+const PROGRESS = /^(?:Copying|Installing|Building|Starting) /;
+
+/** The most of it that is shown: why it failed, with the last the app printed. */
+const MOST_SAID = 3000;
 
 const OVER: TryState["phase"][] = ["closed", "left", "failed"];
 
@@ -34,9 +37,10 @@ class Try {
 
   constructor(pr: number, head: string, { env, command = COMMAND }: TryOptions) {
     this.state = { pr, phase: "preparing", says: "Asking GitHub about its pull request …" };
-    // Under Electron this keeps the engine's own ELECTRON_RUN_AS_NODE, which makes it a node.
+    // Under Electron this keeps the engine's own ELECTRON_RUN_AS_NODE, which makes it a node. By the
+    // channel it hears that this engine is gone, however it went, and closes what it opened.
     this.#child = spawn(process.execPath, [command, "--pr", String(pr), "--head", head], {
-      ...{ env, stdio: ["ignore", "pipe", "pipe"] },
+      ...{ env, stdio: ["ignore", "pipe", "pipe", "ipc"] },
     });
     const { stdout, stderr } = this.#child;
     if (stdout) createInterface({ input: stdout }).on("line", (line) => this.#hear(line));
@@ -52,7 +56,7 @@ class Try {
   }
 
   #set(phase: TryState["phase"], says: string): void {
-    Object.assign(this.state, { phase, says: plain(says) });
+    Object.assign(this.state, { phase, says: plain(says, MOST_SAID, true) });
   }
 
   #hear(line: string): void {
@@ -62,7 +66,7 @@ class Try {
   }
 
   #end(code: number | null): void {
-    const why = this.#why.filter((line) => line.trim()).join(" ");
+    const why = this.#why.filter((line) => line.trim()).join("\n");
     // Stopped before it had made a copy (no code: the signal ended it), or once it has deleted it.
     const stopped = this.#stopped && (code === null || why.includes(DELETED));
     if (code === 0 || stopped) this.#set("closed", "It is closed, and its copy is deleted.");

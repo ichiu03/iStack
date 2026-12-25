@@ -212,8 +212,8 @@ process calls the engine.
   (`real-claude.ts`); `bench-probe.ts` is what runs inside the sandboxes to test them, and
   `bench-host-check.ts` is `run.sh check`.
 - `engine/src/prove/`: what proves a change in one command, for any repo: `proof.ts` (the steps or script, the
-  proof, the ask of the Desk) and `video.ts`, which iStack's own `prove.ts` uses too, `web.ts` (starts and opens a
-  web app) and `README.md` (its guide for agents). Copied whole into a run, so it imports nothing outside it but types.
+  proof, the ask of the Desk) and `video.ts`, which iStack's own `prove.ts` uses too, `web.ts` (opens a web
+  app), `web-script.ts` (starts one and waits for its port, for "Try it" too), `web-setting.ts` (what its package.json says) and `README.md` (its guide for agents). Copied whole into a run, so it imports nothing outside it but types.
 - `.claude/skills/verify-istack/`: runs the real app on the tests' fakes and drives it by command, for
   agents and QA passes. `features/` maps what a user can do; each run's evidence is in `.verify/`
   (not committed). `prove.ts` does all of it in one command, for a run's own proof. Unlike the e2e tests, Alfred's requests go through the real engine, with a fake `claude`.
@@ -1763,7 +1763,8 @@ in Playwright's headless Chromium, does the steps, films them and ends the app's
   its hash, so `showsFix` never pairs two different scripts.
 - `proof.json` is the agent's word: its app and its script run as the user the tool does and could write one. What counts
   is the fresh agent's own run, which has the same tool (`$PROVE_TOOL`) for both versions, and on a Mac a Desk of its own.
-- `package.json` says how the app starts: `dev`, else `start`, or `"istack": { "script", "port" }`. Without a port there it
+- `package.json` says how the app starts: `dev`, else `start`, or `"istack": { "script", "port", "seed" }`; `seed` is a script
+  run first, which makes sample data. Without a port there it
   gets a free one as `PORT`; the tool never looks for the app on another.
 - It never came up: exit code 125, and the proof says so with the last it printed (`output.txt`), which `takeShown`
   keeps only without a secret. For a fresh agent that shows nothing on the old version, and on the new one it counts only
@@ -2335,6 +2336,26 @@ pstack's text steers every agent, so a run works by the newest version, but neve
   the ticket store each time it is read (`finished.ts`), since GitHub deletes a run's pictures after a while. Once the
   ticket has shipped, the kept page is shown when GitHub can't be read or proves less of the same
   commit. One that ships before the window ever showed it is read from GitHub, while GitHub has it.
+- A web app in another repo (`web-app.ts`; its package.json has `dev`, `start` or `istack`, and isn't named `istack`):
+  - The same copy, install and lock, but no build and no Electron. `Script` (`prove/web-script.ts`) runs its `seed`, then its
+    script, each as `node --run`, on its fixed port or a free one. Once that answers, the page opens, then the app
+    in front of it, both by `open`, in the user's own browser.
+  - The lock is tighter (`local`, `only`): of this Mac's ports it reaches only its own, and no network. So it can't find the data
+    of the real app the user may run on the same Mac. Also: one server only, and no database that listens on a port.
+  - Its page is in the user's browser, where no lock is: it can use the network as any page can. Browsers send `localhost`'s cookies to every
+    port, so it opens at `try-<random>.localhost` where this machine finds such names (`addressOf`), and gets none
+    of theirs. Known gap: where it doesn't, the address is `localhost`, and it does get them.
+  - It gets no login. The page and the window say what it has to show: what `seed` made (the page has the last it printed, such as a
+    made-up account), or nothing. iStack can't tell whether an app wants a real account, so both say
+    that one that asks for it without a `seed` can't be tried.
+  - It didn't come up: the reason, the last 20 lines it printed, and what to add: `istack` in package.json, or Vite's
+    line when Vite printed them. No package's install script runs, so one that needs it (a database driver built
+    there, say) fails, and says so in those lines.
+  - It has no window to close, so the user ends it from the ticket. The command also ends when the engine that started it is
+    gone, however it went (`disconnect` of its channel, iStack's own samples too).
+  - `isWebApp` asks GitHub for the version's package.json. A change to anything but tests, docs and `.github/` gives the
+    button (`web` in `ToSee`). `engine/test/try-web.test.ts` runs the real command with a pretend `open`; on GitHub's Macs it
+    also opens a real Vite app (`test-support/vite-app/`) behind the lock.
 - The packaged app can't open a window for another program or run pnpm on its own Node, so there the
   command uses the user's Node, found on PATH, and says how to install one when it is missing or too
   old (`findNode`). `practice.ts` is copied out of `app.asar` first.

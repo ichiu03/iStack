@@ -21,12 +21,14 @@ import { claudeTemp, runEnv } from "../conductor/claude-worker.ts";
 import { ELECTRON, electronVars } from "../conductor/electron.ts";
 import { makeTemp } from "../conductor/isolation.ts";
 import type { Gh } from "../gh.ts";
+import type { WebSetting } from "../prove/web-setting.ts";
 import { packageRoot } from "../registry.ts";
 import { copyPr } from "../review/clone.ts";
 import { endLeft } from "./left.ts";
 import { type LockPlaces, locked } from "./lock.ts";
 import { TRY_LOOK } from "./pictures.ts";
 import type { TryPull } from "./pull.ts";
+import { webApp } from "./web-app.ts";
 
 /**
  * The iStack that runs this (the repo, or the packaged app), which a pull request can't change: its
@@ -52,6 +54,8 @@ export interface CopyRequest {
   say: (line: string) => void;
   /** More folders its code may use, for tests. */
   more?: string[];
+  /** What opens the app, when it isn't PRACTICE: then it is taken for iStack's own. */
+  practice?: string;
 }
 
 export interface Copy {
@@ -65,6 +69,8 @@ export interface Copy {
   lock: LockPlaces;
   /** The file its programs print to. */
   log: string;
+  /** How it is started when it is a web app; null for iStack's own. */
+  web: WebSetting | null;
 }
 
 export interface OpenOptions {
@@ -197,21 +203,32 @@ async function step(what: string, command: string[], copy: Copy, signal: AbortSi
   if (code !== 0) throw new Error(`${what} failed: ${await lastLines(copy)}`);
 }
 
+/** Whether a package.json names packages the version needs. */
+function needsPackages(text: string): boolean {
+  const { dependencies, devDependencies } = JSON.parse(text) as Record<string, object | undefined>;
+  return Object.keys({ ...dependencies, ...devDependencies }).length > 0;
+}
+
 /** The commit's files with their packages, no script of theirs run but Electron's own download (electron.ts). */
-async function install(copy: Copy, tmp: string, signal: AbortSignal): Promise<void> {
+async function install(copy: Copy, says: string, tmp: string, signal: AbortSignal): Promise<void> {
   const said = await preinstall(
     { dir: copy.root, tmp, lock: copy.lock, keep: false },
     copy.env,
     signal,
   );
   const electron = join(copy.root, ELECTRON);
-  if (!existsSync(electron)) throw new Error(`Its packages couldn't be installed: ${said}`);
+  const wanted = copy.web ? join(copy.root, "node_modules") : electron;
+  if ((!copy.web || needsPackages(says)) && !existsSync(wanted)) {
+    throw new Error(`Its packages couldn't be installed: ${said}`);
+  }
+  if (copy.web) return;
   const env = { ...copy.env, ...(await electronVars(tmp)) };
   await step("Getting Electron", [copy.node, electron], { ...copy, env }, signal);
 }
 
 /** The pull request's commit, copied, installed and built in `dir`; `clean` ends and removes it. */
-export function appCopy({ gh, repo, pull, url, env, dir, signal, say, more = [] }: CopyRequest) {
+export function appCopy(request: CopyRequest) {
+  const { gh, repo, pull, url, env, dir, signal, say, more = [], practice } = request;
   const session = randomUUID();
   const mark = join(dir, "mark");
   return {
@@ -225,15 +242,19 @@ export function appCopy({ gh, repo, pull, url, env, dir, signal, say, more = [] 
         ...{ baseRef: branch, defaultBranch: branch, dir, env, signal },
       });
       signal.throwIfAborted();
+      // As it was committed: none of its code has run, and copyPr leaves no links.
+      const says = await readFile(join(root, "package.json"), "utf8").catch(() => "{}");
+      const web = practice === undefined ? webApp(says) : null;
       const tmp = await makeTemp({ log: join(dir, "a.log"), session }, HERE, "");
       await writeFile(mark, "", { flag: "wx" });
       const own = copyEnv(env, tmp, root, session);
       // npm is found on the PATH it runs with, so the lock is told that one.
       const engine = { ...env, PATH: own.PATH };
       const lock = { env: engine, own: [root, tmp, ...more], read: [dir], mark, node };
-      const copy = { root, env: own, node, lock, log: join(dir, "app.log") };
+      const copy = { root, env: own, node, lock, log: join(dir, "app.log"), web };
       say("Installing its packages from the lockfile (a few minutes) …");
-      await install(copy, tmp, signal);
+      await install(copy, says, tmp, signal);
+      if (web) return copy; // its script builds what it needs
       say("Building it …");
       await step("The build", ["pnpm", "run", "build"], copy, signal);
       return copy;

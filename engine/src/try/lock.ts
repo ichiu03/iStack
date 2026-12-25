@@ -13,12 +13,22 @@ import { storePath } from "../conductor/store.ts";
 import { ledgerPath } from "../ledger/ledger.ts";
 
 const RUNS = "This builds and runs code an agent wrote, on this Mac, as you.";
+const RUNS_WEB =
+  "This runs code an agent wrote, on this Mac, as you, and opens it in your own browser.";
+
+/** The same for a web app, which reaches less (`only`), and whose page is in the user's browser. */
+const webWords = (platform: NodeJS.Platform): string =>
+  platform === "darwin"
+    ? `${RUNS_WEB} It can't reach your iStack, your logins, your home folder, other programs on this Mac or the network, but it can read files kept outside your home folder, and its page can use the network as any page can.`
+    : `${RUNS_WEB} It gets none of your logins, but iStack can't lock it away from your files here.`;
 
 /** The one line the user reads before they run it: what they choose, and what it can't reach. */
-export const lockWords = (platform: NodeJS.Platform = process.platform): string =>
-  platform === "darwin"
-    ? `${RUNS} It gets sample data and can't reach your iStack, your logins or your home folder, but it can use the network and read files kept outside your home folder.`
-    : `${RUNS} It gets sample data and none of your logins, but iStack can't lock it away from your files here.`;
+export const lockWords = (platform: NodeJS.Platform = process.platform, web = false): string =>
+  web
+    ? webWords(platform)
+    : platform === "darwin"
+      ? `${RUNS} It gets sample data and can't reach your iStack, your logins or your home folder, but it can use the network and read files kept outside your home folder.`
+      : `${RUNS} It gets sample data and none of your logins, but iStack can't lock it away from your files here.`;
 
 /** A string as the profile's language writes it. */
 const quote = (text: string) => `"${text.replace(/[\\"]/g, "\\$&")}"`;
