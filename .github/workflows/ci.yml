@@ -24,14 +24,15 @@ jobs:
       - run: pnpm lint
       - run: pnpm dupes
 
-  # The unit tests take 10 to 15 minutes one after another, so three machines share them too.
+  # The unit tests take over half an hour one after another, so five machines share them too: with three, one
+  # was cut off at the limit below.
   units:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        part: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -43,7 +44,7 @@ jobs:
       # For ci/new-tests/own-space.ts's test, as the windows job does for the app.
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # Not "pnpm test" at the end: one part passing isn't that command passing (done-check.ts).
-      - run: pnpm test --shard=${{ matrix.part }}/3
+      - run: pnpm test --shard=${{ matrix.part }}/5
 
   # The window tests take about 40 minutes one after another, so five machines share them: with three, one
   # that had passed them all was still cut off at the limit below.
