@@ -313,7 +313,7 @@ describe("what a run hands in after a no", LONG, () => {
   });
 
   it("is taken as the whole only when that names them too", async () => {
-    const { w, take, branch } = await refused();
+    const { w, take, is, branch } = await refused();
     take([], { all: [] });
     expect(branch()).toMatchObject({
       ...{ attempt: null, problem: expect.stringContaining("what was found in part 1") },
@@ -321,6 +321,11 @@ describe("what a run hands in after a no", LONG, () => {
     take([], { all: [1] });
     expect(branch()).toMatchObject({ attempt: 1, problem: null });
     expect(w.rows()).toMatchObject([{ righted: true }]);
+    // Which says nothing of another.
+    take([piece(2)], { all: [] });
+    is(2, "no");
+    expect(branch()?.attempt).toBe(1);
+    expect(w.rows().map(({ righted }) => righted)).toEqual([true, false]);
   });
 });
 

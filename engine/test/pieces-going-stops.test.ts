@@ -31,6 +31,8 @@ import { ASKED } from "../../test-support/question-file.ts";
 import { answer, asks, questionsOf } from "../../test-support/question-world.ts";
 import { AutopilotWatch } from "../src/conductor/autopilot-watch.ts";
 import { Cleanups } from "../src/conductor/cleanup.ts";
+import type { PieceRow } from "../src/conductor/piece-rows.ts";
+import type { PiecesDeps } from "../src/conductor/pieces.ts";
 import { NEEDS_USER_LABEL } from "../src/conductor/run.ts";
 
 afterEach(closeWorlds);
@@ -137,10 +139,11 @@ describe("the check of a part as its run works", LONG, () => {
     const { reviewer } = w;
     let stopped = false;
     reviewer.review = async ({ signal }) => {
+      const aborted = once(signal, "abort");
       w.github.issue = { ...w.github.issue, body: "Something else now." };
       await w.sync();
       void w.engine.pieces.poll();
-      await once(signal, "abort");
+      await aborted;
       stopped = true;
       throw new Error("stopped");
     };
@@ -188,23 +191,25 @@ describe("the daily limit as a run works", LONG, () => {
     await expect.poll(() => w.look().then(() => stopped), wait).toBe(1);
     await w.engine.runner.idle();
     expect(w.attempts()).toMatchObject([{ outcome: "paused" }]);
+    const { started_at } = w.rows()[0] as PieceRow;
+    w.pass(60_000);
     await stays(w, ["1 open"]);
     expect(begun).toBe(1);
-    expect(w.rows()).toMatchObject([{ tries: 0 }]);
+    // Not claimed either, for the limit to stop it again.
+    expect(w.rows()).toMatchObject([{ tries: 0, started_at }]);
     expect(failed(w)).toBe(0);
   });
 
   it("lands a part whose yes was noted before it was reached", async () => {
     const w = await going([`${part(1)}${until("end")}`], "end");
+    // Its yes is noted, and no step is taken after that until the limit is reached.
     let isReached = false;
-    // The first that is asked of GitHub once the yes is noted.
-    w.github.before = () => {
-      if (isReached || w.pieces()[0] !== "1 landing") return;
-      isReached = true;
-      others(w, 200);
-    };
+    const { deps } = w.engine.pieces as unknown as { deps: PiecesDeps };
+    deps.holds = async () => (w.pieces()[0] === "1 landing" && !isReached ? "it waits" : null);
+    await become(w, ["1 landing"]);
+    others(w, 200);
+    isReached = true;
     await become(w, ["1 landed"]);
-    expect(isReached).toBe(true);
     await w.engine.runner.idle();
     expect(w.attempts()).toMatchObject([{ outcome: "paused" }]);
   });
