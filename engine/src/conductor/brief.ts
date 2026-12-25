@@ -1,6 +1,7 @@
 // The worker's brief: pstack's poteto mode (playbooks.ts), its ticket, `AGENTS.md`, what this run allows
 // and how to work (work-skills.ts), in one prompt. A worker gets these and nothing else (Layer 4).
 import { type Attempt, MOST_TASTE, type PlanWords } from "../api.ts";
+import { noComment } from "../review/markdown.ts";
 import { plain } from "../review/plain.ts";
 import { OUTSIDE } from "../review/result.ts";
 import { BUILDER_RULES } from "../work-skills.ts";
@@ -45,6 +46,8 @@ export interface BriefInput {
   undone?: Undone;
   /** The questions of taste already left on the ticket's work, with the answers it has now. */
   left?: Left[];
+  /** How to put a question about the product to the user, and what became of those it asked. */
+  questions?: string;
   /** The plan for the run to build. */
   okayed?: BuiltPlan;
   /** Where the run is now, for one that goes on with the conversation that made the plan. */
@@ -81,6 +84,9 @@ export const quoted = (text: string, max: number) =>
     .split("\n")
     .map((line) => `> ${line}`)
     .join("\n");
+
+/** The same for an agent's or the user's words, whose HTML comment would hide what a checker reads after it. */
+export const quotedWords = (text: string, max: number) => noComment(quoted(text, max));
 
 /** The review's findings and criteria in words, for quoting. */
 export function findings({ review }: Pick<ReviewFix, "review">): string {
@@ -141,7 +147,7 @@ const picksSection = (pr: number, picks: Picked[], body: string) => `## The chan
 This ticket's work is done, in pull request #${pr}, and you are on its branch at its newest commit. The user
 read the questions of taste you left and picked another answer:
 
-${picks.map((one) => quoted(`${one.question}\nIt is now: ${one.now}\nThe user picked: ${one.wanted}`, 2_000)).join("\n\n")}
+${picks.map((one) => quotedWords(`${one.question}\nIt is now: ${one.now}\nThe user picked: ${one.wanted}`, 2_000)).join("\n\n")}
 
 Change it to what they picked everywhere it shows, with the tests and pictures that show it, as new commits
 on this branch, and change nothing else. Don't rewrite or amend the commits already there, and don't leave
@@ -192,7 +198,7 @@ export const alreadyLeft = (left: Left[] = []) =>
 - Already left as questions of taste, each with the answer it has now, quoted. Keep that answer, but for
   what this run is asked to change, and leave none of them again:
 
-${left.map(({ question, answer, theirs }) => quoted(`${question}\nIt is: ${answer}${theirs ? ", as the user picked" : ""}`, 2_000)).join("\n\n")}
+${left.map(({ question, answer, theirs }) => quotedWords(`${question}\nIt is: ${answer}${theirs ? ", as the user picked" : ""}`, 2_000)).join("\n\n")}
 `
     : "";
 
@@ -318,7 +324,7 @@ export function buildBrief(input: BriefInput): string {
   const { number, repo, branch, effort, minutes, usd_budget: usd } = attempt;
   const { fix, saved, okayed, undone, planned, skill } = input;
   const work = [
-    ...[input.pieces, input.pstack, input.steps, input.mistakes].map(part),
+    ...[input.questions, input.pieces, input.pstack, input.steps, input.mistakes].map(part),
     okayed && buildThis(okayed),
     undone && undoneSection(undone),
     fix && fixSection(fix, saidFiles(attempt.log).disputed),

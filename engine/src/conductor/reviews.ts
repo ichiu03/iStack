@@ -60,6 +60,7 @@ import {
 } from "./outside-review.ts";
 import { piecesInCheck } from "./piece-words.ts";
 import { type Head, noteHead, prWaits } from "./pr-waits.ts";
+import { withAnswers } from "./questions.ts";
 import { type Bill, failedReview, type Judged, judgeReview } from "./review-judge.ts";
 import type { Discard, NewReview, Review } from "./review-rows.ts";
 import { cantBeUndone } from "./risk.ts";
@@ -1070,7 +1071,10 @@ export class Reviews {
 
   #judge(claimed: Claimed, dir: string, signal: AbortSignal, bill: Bill): Promise<Judged> {
     const { review } = claimed;
-    const approved = this.#withStore((store) => store.approvedBody(review.repo, review.number));
+    const approved = this.#withStore((store) => {
+      const body = store.approvedBody(review.repo, review.number);
+      return body && { ...body, text: withAnswers(store, review, body.text) };
+    });
     const ticket = this.#withStore((store) => asRated(store, claimed.ticket, claimed.level));
     const save = (pid: number, started: string) =>
       this.#withStore((store) => store.setReviewPid(review, pid, started));

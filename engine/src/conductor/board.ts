@@ -46,6 +46,7 @@ import type { AgentWork } from "./name-rows.ts";
 import { shownTests } from "./named-tests.ts";
 import { outsideView } from "./outside-review.ts";
 import { planView } from "./plan.ts";
+import { questionsView, waitsForUser } from "./questions.ts";
 import { reviewWords } from "./review-words.ts";
 import type { RoutingInput } from "./route.ts";
 import type { TicketStore } from "./store.ts";
@@ -278,8 +279,10 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
   const left = leftOf(store, ticket);
   const body = bodyOf(store, ticket);
   const missed = missedPick(store, ticket);
+  const asked = questionsView(store, ticket);
+  const asks = waitsForUser(asked);
   const category =
-    ticketCategory({ state, review, ci, reviews, missed }) ?? placeOfLeft(ticket, left);
+    ticketCategory({ state, review, ci, reviews, missed, asks }) ?? placeOfLeft(ticket, left);
   if (!category) return [];
   const named = (text: string) => plain(route ? plainNames(text, route, input) : text, BLOCK, true);
   const waiting = state === "awaiting_approval" ? waitingOn(store, ticket, input) : null;
@@ -304,6 +307,7 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
     ...lastLookView(store, ticket),
     ...planView(store, ticket),
     ...tasteView(store, ticket),
+    ...asked,
     ...ticketDecisions(store, ticket),
     ...checkersView(store, ticket),
     ...withoutPstack(store, ticket, prOf(store, ticket)),

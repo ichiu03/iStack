@@ -36,6 +36,10 @@ const noFolders = (text: string) =>
     .replace(SPAN_PATH, (_, last) => `\`${named(last)}\``)
     .replace(REPO_PATH, (_, link, ...rest) => link ?? named(rest.slice(0, 3).find(Boolean)));
 
+/** Whether it names a path in the repo; a web address is none. */
+export const namesPath = (text: string): boolean =>
+  [...text.matchAll(REPO_PATH)].some(([, link]) => link === undefined);
+
 /** An email address, or `@login`; the `@scope` of a package's name is none. */
 const EMAIL = /[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,5}/g;
 const LOGIN = /(?<![\w@])@[a-z\d](?:[a-z\d-]{0,38})(?![\w@/-])/gi;

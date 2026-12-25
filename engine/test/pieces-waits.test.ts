@@ -176,7 +176,7 @@ describe("a ticket whose small pull requests aren't answered", LONG, () => {
   });
 
   it("goes on by one yes for ten runs that handed in parts, and then asks for another", async () => {
-    const after = async (runs: number) => {
+    const after = async (runs: number, handed = true) => {
       const w = await ranWorld([part(1), WHOLE]);
       // As if it were the last of that many.
       const others = Array.from({ length: runs - 1 }, (_, i) => `SELECT ${i + 1} AS a`).join(
@@ -190,7 +190,10 @@ describe("a ticket whose small pull requests aren't answered", LONG, () => {
         `PRAGMA foreign_keys = OFF;
           UPDATE attempts SET attempt = ${runs}; UPDATE pieces SET attempt = ${runs};
           INSERT INTO attempts (attempt, ${columns}, ${rest})
-            SELECT a, ${columns}, ${rest} FROM attempts, (${others})`,
+            SELECT a, ${columns}, ${rest} FROM attempts, (${others});
+          CREATE TEMP TABLE part AS SELECT * FROM pieces;
+          UPDATE part SET state = 'landed', over = 1;
+          ${handed ? others.replaceAll(/SELECT (\d+) AS a( UNION )?/g, "UPDATE part SET attempt = $1; INSERT INTO pieces SELECT * FROM part;") : ""}`,
       );
       await w.settle();
       expect(w.pieces(runs)).toEqual(["1 landed"]);
@@ -198,6 +201,8 @@ describe("a ticket whose small pull requests aren't answered", LONG, () => {
     };
     expect(await after(9)).toBe("approved");
     expect(await after(10)).toBe("awaiting_approval");
+    // The others only asked the user something (questions.ts).
+    expect(await after(10, false)).toBe("approved");
   });
 
   it("counts those of them whose big pull request couldn't be opened, and asks at that too", async () => {

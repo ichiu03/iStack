@@ -34,6 +34,7 @@ import { OUTSIDE_TABLES, type OutsideStore, outsideStore } from "./outside-revie
 import { PIECE_TABLES, type PieceStore, pieceStore } from "./piece-rows.ts";
 import { PLAN_TABLES, type PlanStore, planStore } from "./plan-rows.ts";
 import { PLANTED_TABLE, type PlantStore, plantStore } from "./planted-rows.ts";
+import { QUESTIONS_TABLE, type QuestionStore, questionStore } from "./question-rows.ts";
 import { RETESTS_TABLE, type RetestStore, retestStore } from "./retest-rows.ts";
 import {
   CI_TABLE,
@@ -299,6 +300,7 @@ export interface TicketStore
     TrivialStore,
     OutsideStore,
     TasteStore,
+    QuestionStore,
     CloudStore {
   /** The file it is in, which the engine's other places are beside. */
   readonly file: string;
@@ -465,6 +467,7 @@ function connect(file: string): DatabaseSync {
     db.exec(OUTSIDE_TABLES);
     db.exec(GROUP_TABLES);
     db.exec(TASTE_TABLES);
+    db.exec(QUESTIONS_TABLE);
     db.exec(PROBLEM_TABLE);
     db.exec(AUTOPILOT_TABLES);
     db.exec(ROUGH_TABLE);
@@ -631,6 +634,7 @@ export function openStore(file: string): TicketStore {
     ...trivialStore(db),
     ...outsideStore(db),
     ...tastes,
+    ...questionStore(db),
     ...cloudStore(db),
     ...plantStore(db),
     ...updateStore(db),

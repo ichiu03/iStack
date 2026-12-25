@@ -36,6 +36,10 @@ export type Intent =
   | { do: "typePlan"; text: string }
   /** Sends that text to the plan's agent. */
   | { do: "changePlan" }
+  /** Every keystroke in the box for an answer to one of the shown ticket's questions: the core keeps the text. */
+  | { do: "typeAnswer"; question: string; text: string }
+  /** Answers it: with one of its answers, with what is typed, or by leaving it to its agent. */
+  | { do: "answerAgent"; question: string; said: { choice: number } | { decide: true } | "typed" }
   /** Has the shown ticket changed to another answer to a question of taste, by the option's id. */
   | { do: "pickTaste"; option: string }
   | { do: "openLog" }
@@ -346,6 +350,8 @@ export interface TicketView {
   why: WhyView | null;
   /** On a high-risk ticket until it is built: the plan the user okays first. Left out for none. */
   plan?: PlanSection | null;
+  /** What its agent asked the user about the product, until its work is finished. Left out for none. */
+  questions?: QuestionSection | null;
   /** On finished work: the questions of taste its agent answered by itself. Left out for none. */
   taste?: TasteSection | null;
   /** Who builds or built it, then who reviews or reviewed it; empty when nobody named has. */
@@ -425,6 +431,37 @@ export interface PlanSection {
   /** The box to say what to change; null unless the plan waits for the user. */
   form: { text: string; canSend: boolean; busy: boolean } | null;
 }
+
+/** What an agent asked the user about the product: some of its work waits for the answer. */
+export interface QuestionSection {
+  /** "A question for you, in Molly's own words". */
+  label: string;
+  /** What iStack says goes on meanwhile; null when nothing does. */
+  says: string | null;
+  questions: AskedQuestion[];
+  /** How the user changes what they answered; null while they have answered none. */
+  change: string | null;
+}
+
+/** One of them. All but the user's answer and the labels iStack gives are its agent's own words. */
+export interface AskedQuestion {
+  id: string;
+  question: string;
+  /** What a wrong guess would mean doing again. */
+  why: string;
+  /** What of the ticket waits for it. */
+  waits: string[];
+  /** The answers to press, its agent's own first and marked so; empty once it is answered. */
+  options: { label: string; mark: string | null }[];
+  /** The button that leaves it to the agent, and the box for the user's own words; null once answered. */
+  decide: string | null;
+  form: { text: string; canSend: boolean; busy: boolean } | null;
+  /** What the user said; null until then. */
+  answer: string | null;
+}
+
+/** The longest answer the box takes: the engine's MOST_ANSWER, as the page loads none of its code. */
+export const MOST_ANSWER_TEXT = 2_000;
 
 /** What an agent asked itself about looks or taste, and answered. Nothing waits for the user here. */
 export interface TasteSection {
@@ -906,6 +943,19 @@ export const IDS = {
   /** A labelled <textarea> in a <form> whose submit asks for the change. */
   planText: "ticket-plan-text",
   planChange: "ticket-plan-change",
+  /** The questions about the product: one `question` each, with `data-id`. */
+  questions: "ticket-questions",
+  questionSays: "ticket-questions-says",
+  question: "ticket-question",
+  questionWhy: "ticket-question-why",
+  questionWaits: "ticket-question-waits",
+  /** A button per answer, with `data-id`, and one that leaves it to the agent. */
+  questionPick: "ticket-question-pick",
+  /** A labelled <textarea> in a <form> whose submit sends the answer. */
+  questionText: "ticket-question-text",
+  questionSend: "ticket-question-send",
+  questionAnswer: "ticket-question-answer",
+  questionChange: "ticket-question-change",
   /** The questions of taste: one `tasteQuestion` each, with `data-id`. */
   taste: "ticket-taste",
   tasteSays: "ticket-taste-says",

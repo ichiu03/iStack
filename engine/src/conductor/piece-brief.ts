@@ -2,7 +2,7 @@
 import { piecesDir } from "./piece-take.ts";
 
 /** How many may wait for their answer before a run ends to hear it. */
-const UNANSWERED = 3;
+export const MOST_HANDED = 3;
 
 /** What a run that builds is told of them. `log` is where the agent has its outbox beside. */
 export const piecesRule = (log: string): string => `## Small pull requests
@@ -18,7 +18,7 @@ early. For a trivial change, or work that is one part, hand in none: ask for the
 - iStack does the rest once you have ended: it opens each into the ticket's own branch, waits for CI, has it
   checked and lands it, the lowest first. You never push, open, stack, rebase, retarget, merge or land one
   yourself, and you wait for none, whatever a skill or playbook says of pull requests.
-- End your run once ${UNANSWERED} have been handed in with more still to do: commit all you have. You go on in this
+- End your run once ${MOST_HANDED} have been handed in with more still to do: commit all you have. You go on in this
   conversation when they are answered, and hear what was sent back.
 - When the whole ticket is done, ask for the big pull request as above, in the same run. The last part goes
   straight into it, with no file of its own.

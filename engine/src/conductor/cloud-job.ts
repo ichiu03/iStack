@@ -85,6 +85,7 @@ import { piecesDir } from "./piece-take.ts";
 import { readPlaybooks } from "./playbooks.ts";
 import { INSTALL, lockfileRefusal, preinstallEnv } from "./preinstall.ts";
 import { readTool } from "./prove-tool.ts";
+import { questionsFile } from "./question-brief.ts";
 
 const TOOLS = {
   env: "/usr/bin/env",
@@ -482,6 +483,7 @@ class Work {
     const ticketProblem = await words("why its ticket can't be done", saidFiles(log).problem);
     const drafts = await words("the other problems it listed", saidFiles(log).drafts);
     const taste = await words("the questions it left", saidFiles(log).taste);
+    const questions = await words("what it asks the user", questionsFile(log));
     const skill = await words("its edit of the skill", skillEditFile(log));
     const looked = await words("what it found", lookFile(log));
     const plan = await words("its plan", planFile(log));
@@ -499,6 +501,7 @@ class Work {
         ticketProblem,
         drafts,
         taste,
+        questions,
         disputed,
         trivial,
         skill,

@@ -9,6 +9,8 @@ import {
   OTHER_LOCKFILE,
 } from "../../test-support/packages-fake.ts";
 import { closeWorlds, part, ranWorld, WHOLE } from "../../test-support/piece-world.ts";
+import { ASKED } from "../../test-support/question-file.ts";
+import { answer, askedWorld, asks, hears } from "../../test-support/question-world.ts";
 
 const LONG = { timeout: 90_000 };
 afterEach(closeWorlds);
@@ -21,9 +23,16 @@ const lists = (version: string) =>
 const LOOKS = `cp node_modules/brought/index.js "$here/found-$n" 2> /dev/null\n`;
 
 /** A ticket whose first part, with a package of that version, has landed, and whose next runs do `turns`. */
-async function brought(version: string, ...turns: string[]) {
-  const first = `${lists(version)}${file("pnpm-lock.yaml", LOCKFILE)}${file(".gitignore", "node_modules")}${part(1)}`;
-  const w = await ranWorld([first, ...turns]);
+const brought = (version: string, ...turns: string[]) => broughtIn(ranWorld, version, turns);
+/** The same, in a world of that kind, the first run doing `also` before it hands the part in. */
+async function broughtIn(
+  world: (...runs: [string[]]) => ReturnType<typeof ranWorld>,
+  version: string,
+  turns: string[],
+  also = "",
+) {
+  const first = `${also}${lists(version)}${file("pnpm-lock.yaml", LOCKFILE)}${file(".gitignore", "node_modules")}${part(1)}`;
+  const w = await world([first, ...turns]);
   const outside = await fakePackages(w.w.bin);
   await w.settle();
   expect(w.pieces()).toEqual(["1 landed"]);
@@ -36,16 +45,20 @@ async function brought(version: string, ...turns: string[]) {
     await w.settle();
     expect(w.state()).toBe("in_review");
   };
-  return { ...w, outside, found, told, finishes };
+  /** The second run had it, by the sandbox, and finished. */
+  const hasIt = async () => {
+    expect(found(2)).toContain("brought 2.0.0");
+    expect(told(2)).toContain("in a sandbox that reaches only the package registry");
+    await finishes();
+  };
+  return { ...w, outside, found, told, finishes, hasIt };
 }
 
 describe("the run after a part that brought a package", LONG, () => {
   it.runIf(HAS_LOCK)("has it, installed in a sandbox alone, and says how", async () => {
     const w = await brought("2.0.0", `${LOOKS}${WHOLE}`);
     await w.go();
-    expect(w.found(2)).toContain("brought 2.0.0");
-    expect(w.told(2)).toContain("in a sandbox that reaches only the package registry");
-    await w.finishes();
+    await w.hasIt();
   });
 
   it.runIf(HAS_LOCK)(
@@ -62,6 +75,18 @@ describe("the run after a part that brought a package", LONG, () => {
       expect(await w.outside()).toEqual([]);
     },
   );
+
+  it.runIf(HAS_LOCK)("has it by the same rule when it goes on with the user's answer", async () => {
+    const also = `${asks({ ...ASKED, waits: ["C2"] })}${hears("Not answered yet")}`;
+    const turns = [`${LOOKS}${WHOLE}`];
+    const w = await broughtIn((runs) => askedWorld(...runs), "2.0.0", turns, also);
+    await w.go();
+    expect(w.attempts()).toHaveLength(1); // it waits for the user
+    answer(w, { choice: 0 });
+    await w.go();
+    expect(w.told(2)).toContain(ASKED.pick);
+    await w.hasIt();
+  });
 
   it("goes on without it, and is told why, when that fails", async () => {
     const w = await brought("none", WHOLE);

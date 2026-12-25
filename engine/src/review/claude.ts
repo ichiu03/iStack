@@ -229,6 +229,7 @@ export function ticketText(input: ReviewInput): string {
     `\n## Why\n${ticket.why}`,
     `\n## Scope\n${ticket.scope}`,
     ...(ticket.decisions ? [`\n## Decisions already made\n${ticket.decisions}`] : []),
+    ...(ticket.answered ? [`\n## Decided since, while it was built\n${ticket.answered}`] : []),
     ...(ticket.known
       ? [`\n## Already known (a guess is Alfred's, not a decision)\n${ticket.known}`]
       : []),

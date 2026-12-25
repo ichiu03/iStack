@@ -8,7 +8,8 @@ import type { TicketStore } from "./store.ts";
 const ON_ITS_WAY: readonly PieceState[] = ["handed", "opening", "open", "checking", "landing"];
 export const isPending = ({ state }: Pick<PieceRow, "state">) => ON_ITS_WAY.includes(state);
 /** Its answer sends the ticket back to work, so nothing the run handed in as the whole counts. */
-const isNo = ({ state }: PieceRow) => state === "no" || state === "stopped" || state === "theirs";
+export const isNo = ({ state }: PieceRow) =>
+  state === "no" || state === "stopped" || state === "theirs";
 
 const many = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
 const named = ({ pr, n }: PieceRow) => (pr ? `small pull request #${pr}` : `small part ${n}`);
@@ -74,10 +75,10 @@ export function piecesWords(store: TicketStore, run: Attempt): string {
   const without = added.length
     ? ` What someone else pushed to ${added.join(" and ")} isn't in the ticket's branch.`
     : "";
-  return `${answered(pieces)}${without}`;
+  return `${answered(store, run, pieces)}${without}`;
 }
 
-function answered(pieces: PieceRow[]): string {
+function answered(store: TicketStore, run: Attempt, pieces: PieceRow[]): string {
   const landed = pieces.filter(({ state }) => state === "landed").length;
   const no = pieces.find(isNo);
   const folded = pieces.some(({ state }) => state === "folded");
@@ -85,7 +86,12 @@ function answered(pieces: PieceRow[]): string {
   if (no?.state === "theirs") return `${all}someone else changed or closed ${named(no)}.`;
   if (no) return `${all}${named(no)} was sent back.`;
   if (folded) return `${all}not all could be checked by themselves, so the rest goes in as one.`;
-  if (!pieces.length) return "It handed in the whole of its work.";
+  if (!pieces.length) {
+    const whole = store.ticketBranch(run)?.attempt === run.attempt;
+    return whole
+      ? "It handed in the whole of its work."
+      : "It did what it could without your answer.";
+  }
   return `${all}${landed === pieces.length ? "all are in" : `${landed} are in`}.`;
 }
 
@@ -97,11 +103,15 @@ export function theirsWords(store: TicketStore, run: Attempt): string | null {
     : null;
 }
 
+/** What `piecesReason` says of a run that handed in no part, as it asked the user something (questions.ts). */
+const ASKED = "it asked the user something, and the rest of the work goes on from the answer";
+
 /** What the ticket's next step was taken for, as its route says it: by the engine, and with the no quoted. */
 export function piecesReason(store: TicketStore, run: Attempt): string {
   const no = store.piecesOf(run).find(({ state }) => state === "no");
   const what = `attempt ${run.attempt}`;
   if (no) return `${what} waiting: ${named(no)} got a no: ${no.reason ?? "no reason given"}`;
+  if (!store.piecesOf(run).length) return `${what} waiting: ${ASKED}`;
   return `${what} waiting: its small parts are answered, and the rest of the work is still to be done`;
 }
 
@@ -110,6 +120,7 @@ export function afterPiecesWords(reason: string): string | null {
   const said = /^attempt \d+ waiting: (.*)$/s.exec(reason)?.[1];
   if (said === undefined) return null;
   if (said.startsWith("someone else ")) return `${said.charAt(0).toUpperCase()}${said.slice(1)}`;
+  if (said === ASKED) return "Its agent asked you something, and goes on from your answer.";
   return / got a no: /.test(said)
     ? "One of its small parts was sent back, and its agent goes on from there."
     : "Its small parts are answered, and its agent goes on with the rest.";
