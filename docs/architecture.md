@@ -2264,6 +2264,9 @@ pstack's text steers every agent, so a run works by the newest version, but neve
 - One that crashed, ran out or answered what can't be read is asked once more. After that the ticket goes to
   the user, who is told which one and why; no try of the builder's is used up. When claude can't review at all
   (signed out, say), twice, nobody else is asked and reviews pause, as for one fresh agent.
+- One whose check couldn't open the app, as while another run's has its port, is told to run that check again, and
+  what it shows then counts. If it still can't, that line is unproven: never a fail, nor an answer that is
+  missing, so the group is a `block` and the ticket waits for the user.
 - After a small fix one looks again, only when nothing else happened (`toFollow`): the last whole group failed
   the change, with an answer from each of them; no fix run has disputed anything since; the PR goes into the
   same branch; and the ticket's approved text is the one that group judged (its hash is kept, `group.ticket`).
