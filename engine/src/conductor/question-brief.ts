@@ -3,8 +3,7 @@
 import { join } from "node:path";
 import { quoted } from "./brief.ts";
 import { outbox, playbooksDir } from "./claude-worker.ts";
-import type { Question } from "./question-rows.ts";
-import { MOST_ANSWERS, MOST_QUESTIONS, type Refused } from "./questions.ts";
+import { MOST_ANSWERS, MOST_QUESTIONS, type Question, type Refused } from "./question-rows.ts";
 
 /** Where a run writes its questions; `log` is the run's. */
 export const questionsFile = (log: string) => `${outbox(log)}/questions.json`;

@@ -8,11 +8,6 @@ import { FAKE_REPO } from "./github-fake.ts";
 import { type PieceWorld, pieceWorld, ranWorld } from "./piece-world.ts";
 import { TICKET_BODY } from "./pr-fake.ts";
 
-export const ASKED = {
-  ...{ question: "Should a guest see the prices?", pick: "No, only members" },
-  ...{ others: ["Yes, everyone"], why: "The whole page and its rules" },
-  waits: ["C1"],
-};
 /** The piece world, its ticket with two done criteria, C1 and C2. */
 export const askingWorld = (...turns: string[]) => pieceWorld(turns, { body: TICKET_BODY });
 export const askedWorld = (...turns: string[]) => ranWorld(turns, { body: TICKET_BODY });
@@ -20,15 +15,17 @@ export const askedWorld = (...turns: string[]) => ranWorld(turns, { body: TICKET
 /** Shell that asks, in the file as a run leaves it. */
 export const asks = (...all: object[]) =>
   `cat > "$box/questions.tmp" <<'ASKS'\n${JSON.stringify(all)}\nASKS\nmv "$box/questions.tmp" "$box/questions.json"\n`;
+/** Shell that waits, for ten seconds at most, until `check` is so: without it a test fails, and doesn't hang. */
+const waits = (check: string) =>
+  `i=0; until ${check} || [ $i -ge 500 ]; do i=$((i + 1)); sleep 0.02; done\n`;
 /** Shell that waits until what iStack told it of its questions holds `words`, and keeps a copy as `name`. */
 export const hears = (words: string, name = "heard") =>
   `box_of="$box"; told="\${box_of%.out}.playbooks/answers.md"
-until grep -qF '${words}' "$told" 2>/dev/null; do sleep 0.02; done
-cp "$told" "$here/${name}"
+${waits(`grep -qF '${words}' "$told" 2>/dev/null`)}cp "$told" "$here/${name}"
 `;
 /** Shell that waits until the test makes the file `name`. */
 export const until = (name: string) =>
-  `echo > "$here/at-${name}"; while [ ! -e "$here/${name}" ]; do sleep 0.02; done\n`;
+  `echo > "$here/at-${name}"\n${waits(`[ -e "$here/${name}" ]`)}`;
 
 export const questionsOf = async (w: PieceWorld): Promise<QuestionView[]> =>
   (await w.shown()).questions ?? [];

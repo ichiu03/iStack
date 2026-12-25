@@ -4,8 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { questionWait, takeQuestions } from "../../engine/src/conductor/questions.ts";
 import { KEY } from "../../test-support/cant-do-world.ts";
 import { closeWorlds, type PieceWorld, part, WHOLE } from "../../test-support/piece-world.ts";
+import { ASKED } from "../../test-support/question-file.ts";
 import {
-  ASKED,
   answer,
   askedWorld,
   askingWorld,
@@ -34,7 +34,7 @@ const decided = async (w: PieceWorld) => {
 const ITS_OWN = { state: "in_review", taste: [[ASKED.question, 0]] };
 const start = async (w: PieceWorld) => (await w.shown()).start;
 const touch = (w: PieceWorld, name: string) => writeFileSync(w.file(name), "");
-const FAST = { timeout: 20_000, interval: 20 };
+const FAST = { timeout: 8_000, interval: 20 };
 /** Until its agent is there, and iStack has kept what it asked. */
 const reached = (w: PieceWorld, name: string) =>
   vi.waitFor(async () => {
@@ -231,7 +231,7 @@ describe("on autopilot, a question about the product", LONG, () => {
     autopilotOn(w);
     expect((await w.shown()).questions).toBeUndefined();
     await w.go();
-    expect(w.brief(2)).toContain("Nobody answers this one.");
+    expect(w.brief(2)).toMatch(/^Nobody answers this one\./m);
     expect(await decided(w)).toEqual(ITS_OWN);
   });
 });

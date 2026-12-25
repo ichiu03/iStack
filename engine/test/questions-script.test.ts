@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { type ApprovalsWorld, approvalsWorld } from "../../test-support/autopilot-world.ts";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
-import { ASKED } from "../../test-support/question-world.ts";
+import { ASKED } from "../../test-support/question-file.ts";
 import { runSkillScript } from "../../test-support/skill-script.ts";
 import { type OpenQuestions, ROUTES } from "../src/api.ts";
 import { takeQuestions } from "../src/conductor/questions.ts";

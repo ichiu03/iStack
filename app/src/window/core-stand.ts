@@ -17,6 +17,7 @@ import { onAutopilot } from "./core-autopilot.ts";
 import { modelLine, plainText, quoted } from "./core-names.ts";
 import { partOf, waitsOf } from "./core-order.ts";
 import { aboutToStart, planning, planningWords } from "./core-plan.ts";
+import { asksUser } from "./core-question.ts";
 import { tryActions } from "./core-see.ts";
 import { idOf, proofOf, type State } from "./core-state.ts";
 import { missed, queued } from "./core-taste.ts";
@@ -365,6 +366,7 @@ function running(ticket: BoardTicket, state: State, now: number): Said {
     ...(planning(ticket) && { tag: "Planning", because: planningWords(ticket), calm: true }),
     ...(queued(ticket) && { tag: "Your pick", because: TO_PICK, calm: true }),
     ...goesOn(ticket),
+    ...(asksUser(ticket) && { tag: "Asks you something" }),
     actions: run?.cloud?.stopping ? [] : ["stop"], // it is pressed
     ...(stopping && { mainLabel: "Stopping…" }),
   });

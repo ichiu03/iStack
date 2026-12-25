@@ -18,23 +18,20 @@ import { agentLine } from "./agent-words.ts";
 import { quoted } from "./brief.ts";
 import { MOST_HANDED } from "./piece-brief.ts";
 import { isNo, piecesWait } from "./piece-words.ts";
-import type { NewQuestion, Question } from "./question-rows.ts";
+import {
+  MOST_ANSWERS,
+  MOST_QUESTIONS,
+  type NewQuestion,
+  type Question,
+  type Refused,
+} from "./question-rows.ts";
 import { findSecret } from "./secrets.ts";
 import type { StartWait } from "./start-rows.ts";
 import { Refusal, type TicketStore } from "./store.ts";
 import { same } from "./taste.ts";
 import type { Asked } from "./taste-rows.ts";
 
-/** How many a ticket gets, and the most answers to one, its agent's own included. */
-export const MOST_QUESTIONS = 3;
-export const MOST_ANSWERS = 4;
 const LONG = { question: 300, option: 120, why: 300 };
-
-/** A question iStack doesn't put to the user, and why, for its agent. */
-export interface Refused {
-  question: string;
-  why: string;
-}
 
 /** What gives a question about code away: a code span, a call, a name or a file as code has them, or a path. */
 const CODE = [

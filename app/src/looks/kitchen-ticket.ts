@@ -11,7 +11,7 @@ import {
   type View,
   type WhyView,
 } from "../window/view.ts";
-import { checkersPart, planPart, tastePart } from "./agent-parts.ts";
+import { askingParts, checkersPart, tastePart } from "./agent-parts.ts";
 import { decisionLine } from "./decision-parts.ts";
 import { adviceLine, noFoot, noteLine } from "./group-parts.ts";
 import { button, choices, icon, part } from "./kitchen-parts.ts";
@@ -91,7 +91,7 @@ function drawText(ticket: TicketView, act: Act): Child[] {
         h("p", { "data-testid": IDS.because }, because),
         ticket.hasLog && openLog(act),
       ),
-    planPart(ticket.plan, act, "k-soft"),
+    ...askingParts(ticket, act, "k-soft"),
     toDrafts(ticket, act, "k-soft", "k-go"),
     ...drawFinished(ticket, act),
     tastePart(ticket.taste, act, "k-soft"),

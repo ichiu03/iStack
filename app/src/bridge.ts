@@ -8,6 +8,7 @@ import type {
   AutoMergeSetting,
   AutopilotView,
   Board,
+  BoardTicket,
   CallAnswer,
   CallsView,
   CatchUpAnswer,
@@ -21,6 +22,7 @@ import type {
   NamesSetting,
   PlantedSetting,
   PstackView,
+  QuestionAnswer,
   ReportWindow,
   Results,
   ReviewsState,
@@ -118,6 +120,11 @@ export interface IstackBridge extends AlfredBridge {
   setTicketEffort(key: TicketKey, effort: Effort): Promise<RoutedTicket>;
   /** Has the agent change the plan the user saw, which `version` says, as `text` asks. */
   changePlan(key: TicketKey, version: string, text: string): Promise<RoutedTicket>;
+  /** The user's answer to what an agent asked them about the product. */
+  answerQuestion(
+    key: TicketKey,
+    answer: { attempt: number; place: number } & QuestionAnswer,
+  ): Promise<Pick<BoardTicket, "questions">>;
   /** Has the ticket changed to another answer to a question of taste; for merged work, drafts one. */
   pickTaste(key: TicketKey, pick: TastePick): Promise<TasteAnswer>;
   sendBack(key: TicketKey): Promise<RoutedTicket>;

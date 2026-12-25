@@ -30,6 +30,16 @@ export const QUESTIONS_TABLE = `CREATE TABLE IF NOT EXISTS questions (
     FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
   ) STRICT`;
 
+/** How many a ticket gets, and the most answers to one, its agent's own included. */
+export const MOST_QUESTIONS = 3;
+export const MOST_ANSWERS = 4;
+
+/** A question iStack doesn't put to the user, and why, for its agent. */
+export interface Refused {
+  question: string;
+  why: string;
+}
+
 /** A question as a run hands it in. */
 export interface NewQuestion {
   question: string;

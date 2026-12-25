@@ -760,7 +760,7 @@ export class Runner {
           : { took: [], refused: [] },
       ),
     );
-    for (const _ of got.took) this.#write(live, "it asked the user a question");
+    for (const _ of got.took) this.#write(live, "it asked you a question");
     const is = live.heard?.file === file;
     if (!is)
       for (const { why } of got.refused)

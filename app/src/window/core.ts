@@ -36,6 +36,7 @@ import { planPart, planUndone } from "./core-plan.ts";
 import { missCards, missOf } from "./core-planted.ts";
 import { problemsPart } from "./core-problems.ts";
 import { PSTACK_CARD, pstackAnswer, pstackCards } from "./core-pstack.ts";
+import { questionPart } from "./core-question.ts";
 import { reportPart } from "./core-report.ts";
 import { roughPart } from "./core-rough.ts";
 import { stand, waitsFor } from "./core-stand.ts";
@@ -745,6 +746,14 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     },
   });
 
+  const questions = questionPart({
+    ...{ state, changed: draw, ticket: () => selectedTicket(state) },
+    send: (ticket, which, said) => {
+      turnedTo(idOf(ticket));
+      return write(ticket, "answer", () => bridge.answerQuestion(ticket, { ...which, ...said }));
+    },
+  });
+
   const taste = tastePart({
     ...{ state, ticket: () => selectedTicket(state) },
     ask: async (ticket, pick) => {
@@ -898,6 +907,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     ...names,
     ...autopilot.handlers,
     ...plan,
+    ...questions,
     ...taste,
     ...calls.handlers,
     ...problems.handlers,

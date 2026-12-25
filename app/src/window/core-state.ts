@@ -103,6 +103,8 @@ export interface State {
   sentBack: { id: string; until: number } | null;
   /** What the user is typing to change in a ticket's plan, by `idOf`. */
   planTexts: Map<string, string>;
+  /** What the user is typing in answer to an agent's question, by ticket and question (core-question.ts). */
+  answerTexts: Map<string, string>;
   /** By `proofKey`. */
   proofs: Map<string, ProofRead>;
   results: { window: ReportWindow; read: Results | null; error: string | null };
@@ -138,6 +140,7 @@ export const firstState = (): State => ({
     last: null,
     sentBack: null,
     planTexts: new Map(),
+    answerTexts: new Map(),
     proofs: new Map(),
   },
   results: { window: "30d", read: null, error: null },
