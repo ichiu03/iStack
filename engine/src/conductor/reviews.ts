@@ -1,6 +1,6 @@
 // The review watch: while a ticket is `in_review`, polls gh for its PR's head and CI's run on it, has
-// the reviewer `review.adapter` names judge each head once (review-judge.ts), acts on the verdict
-// (verdict.ts), and posts the one review comment. Also notices a PR merged or closed while its
+// the reviewer `review.adapter` names judge each head once, and again when a run hands in proof alone
+// (review-judge.ts), acts on the verdict (verdict.ts), and posts the one review comment. Also notices a PR merged or closed while its
 // ticket waits on it. Everything that reaches GitHub is this file's plain code; the reviewer only
 // answers. See docs/architecture.md, "Reviewer".
 import { mkdtemp } from "node:fs/promises";
@@ -30,6 +30,7 @@ import { NO_CHECKS } from "./clashes.ts";
 import { descendants, signal as signalAll } from "./claude-adapter.ts";
 import { removeTemp } from "./delete.ts";
 import { NEVER_FITS, startLimits } from "./dispatch.ts";
+import { evidenceOf, keptFiles } from "./evidence-kept.ts";
 import { groupFor } from "./group.ts";
 import { testsNote } from "./okayed-tests.ts";
 import { noteHead, prWaits } from "./pr-waits.ts";
@@ -146,8 +147,13 @@ export async function evidence(
     ticket && typeof body === "string"
       ? { number: ticket.number, title: ticket.title, body }
       : undefined;
-  const facts = await readFacts(gh, repo, pr, approved);
-  const page = doneCheck(facts, review?.pr === pr ? review.result : null);
+  const at = { storeFile: store.file };
+  const [facts, kept] = await Promise.all([
+    readFacts(gh, repo, pr, approved),
+    ticket && keptFiles(evidenceOf(at), ticket),
+  ]);
+  const judged = review?.pr === pr ? review.result : null;
+  const page = doneCheck({ ...facts, ...(kept && { kept }) }, judged);
   return ticket ? { ...page, flags: [...page.flags, ...dodgesFound(store, ticket)] } : page;
 }
 

@@ -7,12 +7,13 @@ import { CHECKERS } from "./agent-parts.ts";
 import { isCopyNote } from "./leftover-parts.ts";
 import { CHECKS, checksBody, SEE } from "./see-parts.ts";
 import { TESTS, testsPart } from "./tests-part.ts";
+import { askedParts, WANTED } from "./wanted-part.ts";
 
-export { testsPart }; // a part of the page as well
+export { askedParts }; // parts of the page as well
 
 /** The keys of the parts that have a place of their own here; all but `because` are their headings too. */
 export const PART = {
-  ...{ built: "What was done", see: SEE, done: "Definition of done" },
+  ...{ built: "What was done", see: SEE, done: "Definition of done", wanted: WANTED },
   ...{ checkers: CHECKERS, checks: CHECKS, tests: TESTS },
   because: "because",
 };
@@ -20,9 +21,10 @@ const RISKY = "The risky parts";
 
 /**
  * The parts that come first, by their keys: why it needs the user, in sight without a scroll (midnight has
- * that under its title), with what it asks about a copy, what was built and how to try it, then the proof: `done` and what fresh agents found.
+ * that under its title), with what it asks about a copy, what was built and how to try it, then the proof:
+ * `done`, the proof the user wanted and what fresh agents found.
  */
-const FIRST = [PART.built, PART.see, PART.done, PART.checkers];
+const FIRST = [PART.built, PART.see, PART.done, PART.wanted, PART.checkers];
 /** What `riskyBody` says, so it isn't said by itself as well. */
 const IN_RISKY = [PART.tests, PART.checks];
 

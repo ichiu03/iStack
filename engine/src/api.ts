@@ -382,7 +382,10 @@ export interface DoneItem {
  */
 export interface TicketBrief {
   goal: string | null;
+  /** Its `### Why`, then what is already known and its limits, when it has those. */
   reasoning: string | null;
+  /** The proof the user wants to see (`### Proof wanted`); left out for a ticket that doesn't say. */
+  proof_wanted?: string;
   /** Empty when the ticket lists none. An id here names the same criterion in EvidencePage. */
   done: DoneItem[];
   /** The body's own text, for a ticket that lacks any of the three; null for one with all, or no body. */
@@ -442,8 +445,11 @@ export interface RunShown {
 
 /** What a PR names as proof of a done criterion, and whether GitHub bears it out. */
 export interface Proof {
-  /** A test file at the head, a CI job or step, or a screenshot in CI's `e2e-results`. */
-  kind: "test" | "ci" | "screenshot";
+  /**
+   * A test file at the head, a CI job or step, a screenshot in CI's `e2e-results`, or a file iStack kept of
+   * what a run showed, for a ticket that says what proof the user wants.
+   */
+  kind: "test" | "ci" | "screenshot" | "shown";
   name: string;
   ok: boolean;
   /** What was checked, in words: "at the head; `Run pnpm test` passed". */
@@ -1443,6 +1449,8 @@ export interface AlfredDraft {
   title: string;
   goal: string;
   reasoning: string;
+  /** As TicketBrief's. */
+  proof_wanted?: string;
   done: DoneItem[];
   /** As BoardTicket's `tests`. */
   tests?: NamedTest[] | null;

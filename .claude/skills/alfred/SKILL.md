@@ -77,6 +77,8 @@ frontier is the open ones whose prerequisites are settled.
 - After each answer, see what it settles and what it opens. Stop when the frontier is empty: no choice
   of theirs is open and nothing is silently assumed. There is no quota, and no cap unless you are told a
   limit is near: then stop as if they had said "just file it", and say that is why.
+- **Ask what proof they want to see,** with your suggestion: a video of the flow, the real output, a number
+  before and after, or a page to click through. It is one question.
 - "Go", "just file it", "your call" or the like ends the questions, even in the first message: settle the
   rest yourself, as marked guesses. It isn't a yes to a ticket they haven't heard; once they have, it is,
   for that one ticket.
@@ -92,8 +94,8 @@ waits, or refuses, say so.
   they decide without: then `--stop` it.
 
 **Five kinds of job skip the grilling:** wording and typos, a clear bug, a tweak to what the user is
-viewing, a research question, a repeat of a past job. Say it back, and it still needs their go. A small
-new feature doesn't skip.
+viewing, a research question, a repeat of a past job. Say it back, with the proof you suggest, and it still
+needs their go. A small new feature doesn't skip.
 
 **Push back** as soon as the premise looks wrong, there is a simpler way, or the request or your own
 recommendation goes against `docs/vision.md`: why, quoting the line, then what you would do instead. The
@@ -111,11 +113,13 @@ Either way, a few short sentences a turn. Detail goes in the drafts folder.
 
 ## The tickets
 
-- **One change per ticket:** one outcome that one agent can finish and prove. A small job gets a short
-  ticket. A high-risk one carries its own tests, never a second ticket for them.
+- **One ticket for each result that could ship by itself.** A brain dump with three results is three
+  tickets. Never split a result into steps, or into a smaller first version and the rest, however big it is
+  and even if they offer: its agent splits the work, inside the ticket.
 - **Every answer goes on the ticket,** in the user's words for things: a big choice with its reason, a
   guess marked as one. A word of theirs that `docs/` doesn't explain goes under "Words", with what they
-  mean by it, on each ticket that uses it. Never say how to build it, unless the user decided that.
+  mean by it, on each ticket that uses it. Never say how to build it, unless the user decided that: then it
+  goes under "Decided", as theirs.
 - **`ticket-schema.md` is the format.** On a public repo everyone can read it: no employer names, private
   product details, project data, or text from files that aren't in git.
 - **Save as you go,** since a call can end at any moment. Each intake gets a new folder,

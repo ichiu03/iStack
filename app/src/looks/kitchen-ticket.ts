@@ -17,7 +17,7 @@ import { adviceLine, noFoot, noteLine } from "./group-parts.ts";
 import { button, choices, icon, part } from "./kitchen-parts.ts";
 import { copyNotes } from "./leftover-parts.ts";
 import { toDrafts } from "./problem-parts.ts";
-import { PART, readingOrder, testsPart } from "./review-parts.ts";
+import { askedParts, PART, readingOrder } from "./review-parts.ts";
 import { toRough } from "./rough-parts.ts";
 import { checksBody, doneResults, seeBody } from "./see-parts.ts";
 
@@ -83,7 +83,7 @@ function drawBody(ticket: TicketView, act: Act): Child[] {
 }
 
 function drawText(ticket: TicketView, act: Act): Child[] {
-  const { goal, reasoning, done, tests, text, because } = ticket;
+  const { goal, reasoning, done, text, because } = ticket;
   return [
     because !== null &&
       h(
@@ -102,7 +102,7 @@ function drawText(ticket: TicketView, act: Act): Child[] {
     reasoning !== null && part("Reasoning", h("p", { "data-testid": IDS.reasoning }, reasoning)),
     done.length > 0 && part(PART.done, h("ul", { class: "k-done" }, done.map(drawDone))),
     checkersPart(ticket, part),
-    tests && part(PART.tests, testsPart(tests)),
+    ...askedParts(ticket, part),
     text !== null && h("p", { "data-testid": IDS.text, class: "k-text" }, text),
     decisionLine(ticket, act, "k-soft"),
     drawLatest(ticket, act),

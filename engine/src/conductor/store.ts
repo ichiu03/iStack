@@ -33,6 +33,7 @@ import { PLANTED_TABLE, type PlantStore, plantStore } from "./planted-rows.ts";
 import {
   CI_TABLE,
   CONTESTED_TABLE,
+  EARLIER_ROUNDS_TABLE,
   REVIEW_BASE,
   REVIEWS_MIGRATION,
   type ReviewStore,
@@ -286,6 +287,8 @@ export interface TicketStore
     PlanStore,
     TasteStore,
     CloudStore {
+  /** The file it is in, which the engine's other places are beside. */
+  readonly file: string;
   /** Every ticket, by repo, then number. */
   tickets(): Ticket[];
   ticket(repo: string, number: number): Ticket | undefined;
@@ -448,6 +451,7 @@ function connect(file: string): DatabaseSync {
     db.exec(ROUGH_TABLE);
     db.exec(CLOUD_TABLES);
     db.exec(PLANTED_TABLE);
+    db.exec(EARLIER_ROUNDS_TABLE);
     return db;
   } catch (error) {
     db.close();
@@ -633,6 +637,7 @@ export function openStore(file: string): TicketStore {
       Boolean((stale.get({ repo, number }) as { stale: number } | undefined)?.stale),
     clearRoute: (repo, number) => dropRoute.run({ repo, number }),
     attempts: attemptsOf,
+    file,
     lastAttempt: (repo, number) => asAttempts(newest.all({ repo, number }))[0],
     openAttempts: () => asAttempts(open.all()),
     startAttempt: (attempt) => addAttempt.run(pick(attempt, NEW_ATTEMPT)),

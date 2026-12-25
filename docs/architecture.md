@@ -59,7 +59,7 @@ process calls the engine.
   and `cloud-seal.ts` (what the two send each other, and its encryption), `brief-again.ts` (the brief of a run that goes on with one, and of a last
   look), `pr-waits.ts` (what makes a PR the user's own to settle, and `alwaysAsks`, what always does), `group.ts` (who gets several fresh agents, and whether they passed), `commit-words.ts` (a run's commit messages, with no mention), `review-judge.ts` (one claimed review, input to comment), `verdict.ts` (claiming a
   review, and what a verdict or the user's Review again does to its ticket), `review-rows.ts` (the
-  `reviews`, `review_pauses`, `review_waits`, `ci_results` and `contested` tables), `launch.ts` (a run from
+  `reviews`, `review_pauses`, `review_waits`, `ci_results`, `contested` and `earlier_rounds` tables), `launch.ts` (a run from
   issue to claim, shared by Run and by an approval that starts the work), `starts.ts` (`Starts`:
   the watch of those approvals), `start-rows.ts` (their `starts` table), `waits.ts` (the tickets a
   ticket waits for: read and judged), `wait-rows.ts` (the `awaited` table), `watch.ts` (the watches'
@@ -67,7 +67,8 @@ process calls the engine.
   itself, and `readiness`, whether a PR may be), `merge-rows.ts` (its `merges` table),
   `risk.ts` (a finished change's risk by its files, and whether it can be undone), `one-way-rows.ts`
   (its `one_ways` table), `named-tests.ts` (the existing tests a ticket says change, which the
-  user's yes covers: read, and told to the worker), `okayed-tests.ts` (a finished PR compared with them),
+  user's yes covers: read, and told to the worker), `wanted-proof.ts` (the proof the user wants to see, told to the worker),
+  `okayed-tests.ts` (a finished PR compared with them),
   `check-lines.ts` (what a change does to the tests and checks, line by line),
   `switched-off.ts` (checks switched off on GitHub) and `switched-off-rows.ts` (its `checks_off` table),
   `clashes.ts` (open PRs that changed the same file),
@@ -259,7 +260,9 @@ process calls the engine.
     page" below. In review is ready once the done check passes or, with reviews off, once CI has
     finished on the PR's head, passed or not. A `new` ticket is in none and isn't sent.
   - `brief` (`ticketBrief` in `review/markdown.ts`): the issue's `### Goal`, `### Why` and
-    `### Done criteria`, plain and length capped, with its own text when it lacks one. From
+    `### Done criteria`, plain and length capped, with its own text when it lacks one. What stands under
+    `### Already known` and `### Limits` follows the why; `### Proof wanted` is a part of its own, "Proof
+    you want" in every look and on Alfred's drafts (`looks/wanted-part.ts`). From
     `approved` on it is the body the user approved. Criteria have the same ids as the evidence.
   - Names (`modelName`, `plainName` in `api.ts`) are made from the id, so a new model needs no
     table. `why` and `reason` have every `agent/model` and id replaced; `route` and `run.attempt`
@@ -274,9 +277,9 @@ process calls the engine.
     what it cost and its log. The window marks the ticket ("Failed once", "You stopped it"), says
     a stop as a note and any other end as a problem (`calm`), and its Approve reads "Try again". It has one too when it came to the user as its run ended: its runs
     failed too often, or nothing can take the retry (no agent it may go to is on, its labels make it
-    too big or leave it no size by now, or no rule matches). `reason` is plain then (`plainReason`):
-    "It failed twice, so it came back to you.", "No agent can take it now.", "It is too big for one
-    run now: split it." The `reason` of a retry that an agent takes, which the window shows as why
+    too big by now, or no rule matches). `reason` is plain then (`plainReason`):
+    "It failed twice, so it came back to you.", "No agent can take it now.", "Its size label stops it: take
+    that off on GitHub and try again, unless it holds more than one result." The `reason` of a retry that an agent takes, which the window shows as why
     this model once it is approved, is "Another try: " and the route's facts, without how the run
     before ended. The stored reasons are as they were.
   - `again`, `yes_again` and `last_look` (`last-try.ts`, `board.ts`): that the ticket goes on by itself,
@@ -360,7 +363,7 @@ process calls the engine.
   `engine/src/conductor/`, `dispatch.ts`, `merges.ts`, `clashes.ts`, `undo.ts`, `undo-git.ts`,
   `undo-words.ts`, `main-checks.ts`, `pr-waits.ts`, `named-tests.ts`, `okayed-tests.ts`, `check-lines.ts`,
   `switched-off.ts`, `switched-off-rows.ts`, `risk.ts`, `reviews.ts`, `review-judge.ts`, `review-rows.ts`,
-  `verdict.ts`, `skill-edit.ts`, `proof-brief.ts`, `proof-desk.ts`, `claude-worker.ts`, `secrets.ts`,
+  `verdict.ts`, `skill-edit.ts`, `proof-brief.ts`, `wanted-proof.ts`, `proof-desk.ts`, `claude-worker.ts`, `secrets.ts`,
   `isolation.ts` (it runs the secret scan) and every `planted*.ts`, `evidence*.ts` and `cloud-*.ts`; and `engine/src/try/lock.ts`, the sandbox a pull request is
   tried in on the user's Mac), listed as `PROTECTED` in the script. `judged-lists.test.ts` ties these,
   `AGENTS.md` and `.istack/risk.yaml`, where each is high risk, to one another. Added files pass, except those in `ALWAYS`, which could fake or switch
@@ -502,10 +505,14 @@ process calls the engine.
 - Benchmark runs (both arms on the golden set): `engine/src/bench/`, see "Benchmark runs" below.
 - Benchmark scoring and blinded review timer: `engine/src/bench/`, see "Benchmark results" below.
 - Ticket format: `.github/ISSUE_TEMPLATE/ticket.yml` (the form) and Alfred's
-  `.claude/skills/alfred/ticket-schema.md` (same sections; the engine finds Goal, Why, Done criteria and
-  the label sections by name). Labels: `risk:`, `complexity:`, `size:` (derived from those sections by
-  `file-drafts.sh`), `type:` and `status:triage`. Tickets from before 2026-12-24 have more sections,
-  which still work. A ticket that can't be undone has a line `**Door:** one-way: <what>` under Risk
+  `.claude/skills/alfred/ticket-schema.md` (same sections; the engine finds Goal, Why, Done criteria,
+  Proof wanted, Already known, Limits and Risk by name). Labels: `risk:` (from its section, by
+  `file-drafts.sh`), `type:` and `status:triage`. Tickets from before 2026-12-24 have other sections,
+  Size and Complexity among them, with a label for each: they still open, change, run and show.
+  `### Proof wanted` is the kind of proof the user asked for. It reaches the worker's brief
+  (`conductor/wanted-proof.ts`) and the fresh agent ("What counts" under "Reviewer"); a ticket without
+  it has neither told anything of it. What stands under a heading is kept whole (`saidUnder`), with a code block and
+  other headings in it. A ticket that can't be undone has a line `**Door:** one-way: <what>` under Risk
   reason, and no other ticket has it. One that changes existing tests names each there too, in a line
   ``**Changes tests:** `path`: why; `path`: why``; `file-drafts.sh` refuses a path that isn't a file on
   the default branch, asking GitHub (`namedTests` in `conductor/named-tests.ts` reads the same line, and
@@ -970,6 +977,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
   that came to nothing), `stops` (runs cut short by their engine quitting), the reviewer's `pid` and `pid_started`, the rendered `comment` and its
   `comment_id` (null until posted), `stale` (2 until its comment says so too), `counted` (0 once requeued or sent back for another
   review), and the done check after `ship` (`done`, `notes`, `checked_at`).
+- `earlier_rounds` (made when missing), one per commit and run whose `fix` asked for nothing but proof, once that
+  proof was handed in with no new commit: that verdict, while the commit's own row holds the review made since.
 - `review_pauses` (migration 6), one per repo while its automatic reviews are paused: why and when.
   `review_waits` (migration 6), one per ticket in review: why its review hasn't started.
 - `starts` (migration 7), one per approval that starts the work, until its run is claimed: a random
@@ -997,8 +1006,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
   (gh's limit as called) makes it fail rather than miss issues. Each gh call times out after 60 s.
 - Routing (`routeTickets`, `decideRoute` in `route.ts`) takes the repo's `new` tickets whose
   `github` is `open`, in one transaction; routing again changes nothing.
-  - Size first: a size with no entry in `budgets` (L, larger, or no `size:` label) goes to
-    `needs_user`, "too big: split it".
+  - Size first: a size with no entry in `budgets` (L or larger) goes to
+    `needs_user`, "too big: split it". A ticket with no `size:` label, as new ones are, runs as an M.
   - Then the first rule under `routing:` whose `match` fits (each named label equals one of its
     values; `{}` fits any ticket) gives agent and model. An agent that can't take work sends the
     ticket to the rule's fallback: switched off in settings (`agent.<name>=off`), off in the
@@ -1075,7 +1084,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
   | From | To | When (phase) |
   |---|---|---|
   | `new` | `awaiting_approval` | routed (2) |
-  | `new` | `needs_user` | too big to route (size L, larger or none), or no agent available (2) |
+  | `new` | `needs_user` | too big to route (size L or larger), or no agent available (2) |
   | `awaiting_approval` | `approved` | the user approves; reassigning agent or effort keeps the state (3) |
   | `awaiting_approval` | `needs_user` | the user sends it back, or a route pass after its labels changed finds it too big or with no agent (3) |
   | `awaiting_approval` | `new` | withdrawn: its issue closed, lost its label or is gone (2) |
@@ -1779,7 +1788,8 @@ The rule: when iStack can't tell whether something would be missed, it keeps it 
   - The answers of the app opened for a run (`<log>.desk`): the run deletes them as it ends. Of an ended run the
     watch does (`dropDesk`), which first ends what still runs there; while something does, the folder stays.
   - Kept (`evidence/`), with what is half written (`.new`) or half deleted (`.gone`) there: only `tidyEvidence`
-    deletes that, by age and room, also of a ticket that is over.
+    deletes that, by age and room, also of a ticket that is over. So a next look at the same commit still has the
+    proof of every run (`keptFiles`), and what was asked before (`earlier_rounds`) stays in the store.
   - A ticket's page (`proofs/<owner>/<repo>/pr-<n>.json`) and the pictures of its last check
     (`pr-<n>.pictures/`): nothing deletes the page, and only `kept-pictures.ts` the oldest pictures, once all
     kept there comes to 300 MB, or those of a check before.
@@ -1864,6 +1874,11 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
   An engine that takes over a run whose evidence was kept already finds nothing more to take: it changes only the notes (`renote`).
   `Starts` deletes what is older than 90 days, or over 2 GB in all, the oldest first, by `removeAll` (`delete.ts`),
   and a `.new` an hour old, which an engine that stopped left.
+- What a PR names of it (`review/shown-files.ts`): `<proof>/<file>`, any video and `output.txt`, in its parts for
+  proof. For a ticket with `### Proof wanted` that is compared with what was kept (`keptFiles`): a file that wasn't, and that
+  is neither the repo's own nor a picture CI took, is one nobody made ("What counts" under "Reviewer").
+  In the done check of such a ticket a kept file a row names is proof named for it (`shownProof`); the review
+  says whether it shows the line. In a ticket without that heading nothing of this counts.
 - Bugs (`type:bugfix`): the brief has the agent do its playbook's first step on the version it starts from, as
   `bug-before`, which must fail, then exactly the same steps on its fix, as `bug-after`. `showsFix` looks for such
   a pair in all the ticket's runs. The failing one must be on a commit that a run which wasn't changing a PR started from
@@ -1956,6 +1971,13 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
     in review, with no review running and no standing verdict on that head. So two engines never
     review one ticket at once. A row whose owner engine is gone is discarded and run again, after
     killing the reviewer it left (`pid`, only if that process still has the start time stored).
+  - Sent back for nothing but proof (`asksOnlyProof` in `wanted-proof.ts`: every blocker or major finding is of
+    category `proof`, and no criterion is unmet), a fix run may hand in with no commit, here or in the cloud. Its brief says so.
+    Its evidence is kept and the PR's text updated, which must work, as that is all it hands in; nothing is
+    pushed, and the head isn't noted as the run's own. The same head is then reviewed again, in full: `reviewAnew`, in the
+    transaction that ends the run, puts the `fix` in `earlier_rounds` and has the row's verdict count no more. Fix rounds, tries and
+    the report read both (`SENT_BACK`), so it counts as a round like any other. For any other review a run
+    with no commit fails, as ever.
   - Before the claim: the limits, the routing rules a verdict needs, and a secret scan of the PR's
     diff and body, whoever pushed the head. A secret sends the ticket to `needs_user`. Anything
     that can't be read only waits.
@@ -2030,7 +2052,7 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
 - `runReview`: CI red gives `fix` (a blocker per failing job, `adapter: ci`, whose body has the
   failing steps and what they printed, quoted as untrusted data) with no adapter call;
   CI pending or missing gives `error`. Otherwise the adapter runs under the budget's minutes
-  (S 20 min/$5, M 40 min/$10 by the ticket's `size:`); its answer must fit
+  (S 20 min/$5, M 40 min/$10 by the ticket's `size:`, M without one); its answer must fit
   `REVIEWER_OUTPUT_SCHEMA`, criteria are lined up with the ticket's (missing ones `not-judged`),
   findings get `inDiff`, and the verdict rule applies (`verdictByRule`): an adapter's `block` stands;
   any blocker, major or unmet criterion gives `fix`, and so does the adapter's own `fix` with a
@@ -2093,7 +2115,14 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
     package its version's own `package.json` lists, and the engine didn't install, shows nothing: the line
     waits for the user. On a version that got none of the packages it lists, every failed run shows nothing,
     whatever it printed: it needn't say what it lacked. One
-    major problem shown is a `fix`, whatever it answered. FAIL with nothing
+    major problem shown is a `fix`, whatever it answered. On a ticket with
+    `### Proof wanted` a file the PR names as proof that iStack didn't keep of the ticket's runs is a major
+    finding, whatever the agent says; it gets the list of what was kept, and what wasn't, as the engine's own. Output
+    quoted in the PR's text needs no file. One thing is taken at its word: whether the PR shows or names
+    the kind of proof asked for (`proof`), and another kind is a major finding too, so a `fix`, also with FAIL. When the PR says why no agent could make that kind (the user's own
+    recording, their phone, a paid service) and the fresh agent finds it true, it answers `can't`: a pass
+    becomes a `block` with that sentence first, so it costs no try, never merges by itself, and waits for the
+    user on the ticket and in the report as work that isn't all proven. FAIL with nothing
     shown is a `block`. If either version's own files changed while it ran, nothing counts as met;
     they are read as a worker's files are (`readUntrusted`: no links, pipes or devices, no more bytes than
     before). The engine doesn't run the checks itself: it has no sandbox of its own to run them in, only
@@ -2251,7 +2280,7 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
     of the PR's description starts with `**Disputed:**` and says something (a fix's brief asks for it).
     (2) A fresh agent failed this very commit and it is to be checked again as it is, as when the user
     presses Review again: one more agent's word would only stand against the first one's. CI's failure, a
-    commit that only couldn't be proven, and a check that didn't finish aren't. Noted in `contested`, and it
+    commit that only couldn't be proven, a check that didn't finish, and a commit handed in again with the proof it lacked (`handedInProof`) aren't. Noted in `contested`, and it
     stays so.
 - It is one review: one row, one claim, one comment, one verdict. `askGroup` (`review/group.ts`) asks the
   same reviewer from three angles, one after the other: what the ticket asks, trying to break it, and what
@@ -2684,7 +2713,7 @@ measures iStack, not them, so no page shows the time while it is read.
 - **One read.** A finished ticket that waits for the user, or for iStack to merge it, has its page in this
   order in every look (`readingOrder`, `looks/review-parts.ts`): why it needs the user (`because`: what the
   done check flags and why iStack didn't merge it), in sight without a scroll, what was done, how to try it, the
-  definition of done with how iStack checked each line, what a group of fresh agents came to (`checkers`), the
+  definition of done with how iStack checked each line, the proof they wanted, what a group of fresh agents came to (`checkers`), the
   risky parts, then the rest, with the advice and the buttons under it all and never scrolled away. A part's
   key in `FIRST` there puts it among the first in every look. Any other ticket keeps its own order
   (`TicketView.review` is null).

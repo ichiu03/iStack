@@ -67,7 +67,7 @@ Run all four before you push; CI runs the same ones.
   conductor's `dispatch.ts`, `merges.ts`, `clashes.ts`, `undo.ts`, `undo-git.ts`, `undo-words.ts`,
   `main-checks.ts`, `pr-waits.ts`, `named-tests.ts`, `okayed-tests.ts`, `check-lines.ts`,
   `switched-off.ts`, `switched-off-rows.ts`, `risk.ts`, `reviews.ts`, `review-judge.ts`,
-  `review-rows.ts`, `verdict.ts`, `skill-edit.ts`, `proof-brief.ts`, `proof-desk.ts`,
+  `review-rows.ts`, `verdict.ts`, `skill-edit.ts`, `proof-brief.ts`, `wanted-proof.ts`, `proof-desk.ts`,
   `claude-worker.ts`, `secrets.ts` and `isolation.ts`, and every `planted*.ts`, `evidence*.ts` and
   `cloud-*.ts`), the reviewer (`engine/src/review/`) and the sandbox a pull request is tried in
   (`engine/src/try/lock.ts`). Adding any of these needs it as well: `CLAUDE.md`, `.mcp.json`, anything

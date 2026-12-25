@@ -49,8 +49,15 @@ export const MOST_IN_ALL = 64 * 2 ** 20;
  * yes to it, so a test turned off is then the user's to judge.
  */
 export const speaksOfSkipping = ({ ticket }: ReviewInput) => {
-  const { title = "", goal = "", scope = "", decisions = "", criteria = [] } = ticket ?? {};
-  return [title, goal, scope, decisions, ...criteria.map(({ text }) => text)]
+  const {
+    title = "",
+    goal = "",
+    scope = "",
+    decisions = "",
+    known = "",
+    criteria = [],
+  } = ticket ?? {};
+  return [title, goal, scope, decisions, known, ...criteria.map(({ text }) => text)]
     .flatMap((text) => (text ?? "").split(/[.\n]/))
     .some((said) => /\btests?\b/i.test(said) && /\b(?:skip|disabl|quarantin)/i.test(said));
 };

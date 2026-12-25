@@ -31,7 +31,7 @@ const UNSIZED = DOCS_TICKET.filter((label) => !label.startsWith("size:"));
 const TOO_BIG: [string, string[], string] = [
   "it is too big by now",
   [...UNSIZED, "size:L"],
-  "It is too big for one run now: split it.",
+  "Its size label stops it: take that off on GitHub and try again, unless it holds more than one result.",
 ];
 
 const agentOff = async () => {
@@ -108,18 +108,25 @@ describe("the user's Stop", () => {
     expect(body.report.stuck).toEqual([]);
   });
 
-  it.each([
-    TOO_BIG,
-    ["it lost its size", UNSIZED, "It has no size label now: give it one on GitHub."],
-  ])("says what is to be done when the ticket can't run again as %s", async (_, labels, reason) => {
+  it.each([TOO_BIG])(
+    "says what is to be done when the ticket can't run again as %s",
+    async (_, labels, reason) => {
+      await start(7);
+      await relabel(labels);
+      expect(await stop(7)).toMatchObject({ status: 200, body: { state: "needs_user" } });
+      expect(await w.shown(7)).toMatchObject({ reason, last_try: { why: "You stopped it." } });
+      const { body } = await w.post(ROUTES.catchUp);
+      expect(sevens(body)).toMatchObject([
+        { number: 7, for: "stopped", why: `${reason} You stopped it.` },
+      ]);
+    },
+  );
+
+  it("gives back a ticket that lost its size, to run as a medium one", async () => {
     await start(7);
-    await relabel(labels);
-    expect(await stop(7)).toMatchObject({ status: 200, body: { state: "needs_user" } });
-    expect(await w.shown(7)).toMatchObject({ reason, last_try: { why: "You stopped it." } });
-    const { body } = await w.post(ROUTES.catchUp);
-    expect(sevens(body)).toMatchObject([
-      { number: 7, for: "stopped", why: `${reason} You stopped it.` },
-    ]);
+    await relabel(UNSIZED);
+    expect(await stop(7)).toMatchObject({ status: 200, body: { state: "awaiting_approval" } });
+    expect((await w.shown(7)).route).toMatchObject({ minutes: 120, usd: 25 });
   });
 
   it("takes a second press, and is refused once nothing runs", async () => {

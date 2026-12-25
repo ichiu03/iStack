@@ -31,6 +31,7 @@ import {
 import { lock } from "../../test-support/lock.ts";
 import type { GithubStatus, Ticket } from "../src/api.ts";
 import { CLOSED_MS, Cleanups } from "../src/conductor/cleanup.ts";
+import { keptFiles } from "../src/conductor/evidence-kept.ts";
 import { CLAUDE_TEMP } from "../src/conductor/isolation.ts";
 import { placePlaybooks } from "../src/conductor/playbooks.ts";
 import { endLeft } from "../src/try/left.ts";
@@ -184,6 +185,40 @@ describe("a ticket whose PR has merged", RUNS, () => {
     await look();
     expect([waiting(), kept()]).toEqual([[false, false, false, false], KEPT]);
     expect([w.left(), failure()]).toEqual([[], undefined]);
+  });
+
+  it("leaves what a next look at the same commit needs: what each run showed, and what was asked before", async () => {
+    await w.twoRuns();
+    const { evidence } = x.runner;
+    const file = { file: "end.png", kind: "picture", says: "The end" } as const;
+    for (const attempt of [1, 2]) {
+      const name = `list-${attempt}`;
+      const shown = { v: 1 as const, name, at: "", commit: "a", changed: false, ok: true };
+      const taken = [
+        {
+          shown: { ...shown, steps: [], files: [file] },
+          bytes: new Map<string, Buffer>([[file.file, Buffer.from("x")]]),
+        },
+      ];
+      await evidence.save({ ...KEY, attempt }, taken, [], new Date());
+    }
+    const db = new DatabaseSync(x.file("conductor.db"));
+    db.prepare("INSERT INTO earlier_rounds VALUES (?, 7, 'a', 2, '{}', 1, '', '', 1)").run(
+      KEY.repo,
+    );
+    const all = async () => [
+      await keptFiles(evidence, KEY),
+      await evidence.file({ ...KEY, attempt: 1 }, "list-1", file.file),
+      db.prepare("SELECT attempt FROM earlier_rounds").all().length,
+    ];
+    const before = await all();
+    expect(before).toEqual([["list-1/end.png", "list-2/end.png"], Buffer.from("x"), 1]);
+    await look();
+    expect(await all()).toEqual(before);
+    merged7();
+    await look(); // and no part of it goes with the rest: only age and room end it
+    expect([w.left(), await all()]).toEqual([[], before]);
+    db.close();
   });
 
   it("leaves what a run that is going on showed, whatever became of its ticket", async () => {

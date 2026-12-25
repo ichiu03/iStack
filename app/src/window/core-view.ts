@@ -124,10 +124,11 @@ function ticketView(ticket: BoardTicket, board: Board, state: State, now: number
   const said = stand(ticket, state, now);
   const category = partOf(ticket, board);
   const { because, calm = false, latest, note, still, spent = null, hasLog = false } = said;
-  const { goal, reasoning, text } = ticket.brief; // the engine gives `text` when a section is missing
+  const { goal, reasoning, proof_wanted: wanted, text } = ticket.brief; // the engine gives `text` when a section is missing
   return {
     ...{ id: idOf(ticket), number: `#${ticket.number}`, title: ticket.title },
-    ...{ category, where: LABELS[category], goal, reasoning, advice: advice(ticket, state) },
+    ...{ category, where: LABELS[category], goal, reasoning, wanted },
+    advice: advice(ticket, state),
     ...{ done: doneRows(ticket, state), ...testsView(ticket), text },
     ...{ plan: planSection(ticket, state), taste: tasteSection(ticket, state) },
     ...{ agents: agentsOn(ticket), finished: finished(ticket, state) },

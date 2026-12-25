@@ -76,8 +76,10 @@ export interface CheckedPr {
   files?: Record<string, string>;
   body?: string;
   risk?: string;
-  /** What else its ticket says, by its title or its `type:` label. */
-  ticket?: { title?: string; type?: string };
+  /** What else its ticket says, by its title, its `type:` label or its whole text. */
+  ticket?: { title?: string; type?: string; body?: string };
+  /** What iStack kept of the ticket's runs, `<proof>/<file>` each. */
+  kept?: string[];
   signal?: AbortSignal;
   env?: NodeJS.ProcessEnv;
   /** The engine's home, in the test's own folder. */
@@ -104,7 +106,15 @@ export async function checkWorld(how: CheckerScript, given: CheckedPr = {}) {
   };
   const ticket = { ...TICKET, risk: given.risk ?? "low", ...given.ticket };
   const dir = join(root, "copy");
-  const input = await gatherInput({ ...from, ...told, ticket, dir, signal, env: process.env });
+  const input = await gatherInput({
+    ...from,
+    ...told,
+    ticket,
+    dir,
+    signal,
+    env: process.env,
+    kept: given.kept,
+  });
   const { command, calls } = await checkerBin(join(root, "bin"), how);
   const checksDir = join(root, given.home ?? "home", "checks");
   const agent = freshAgent({

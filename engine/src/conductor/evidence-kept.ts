@@ -34,6 +34,16 @@ export interface Evidence {
 /** Where evidence is kept on this Mac. */
 export const evidenceBeside = (storeFile: string) => join(dirname(storeFile), "evidence");
 
+/** Every file kept of the ticket's runs, as a pull request names it: `<proof>/<file>`. */
+export async function keptFiles(evidence: Evidence, ticket: TicketKey): Promise<string[]> {
+  const proofs = (await evidence.of(ticket)).flatMap(({ shown }) => shown);
+  return proofs.flatMap(({ name, files }) => files.map(({ file }) => `${name}/${file}`));
+}
+
+/** The evidence of an engine with these places: beside its store by default. */
+export const evidenceOf = (at: { evidence?: Evidence; storeFile: string }): Evidence =>
+  at.evidence ?? evidenceIn(evidenceBeside(at.storeFile));
+
 const listed = (dir: string): Promise<string[]> => readdir(dir).catch(() => []);
 const INDEX = "shown.json";
 /** What a run's folder is called while it is written, and how long that may take: older, its engine stopped. */

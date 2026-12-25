@@ -16,7 +16,7 @@ import { copyNotes } from "./leftover-parts.ts";
 import { type Icon, icon } from "./midnight-art.ts";
 import { button, part, segments } from "./midnight-parts.ts";
 import { toDrafts } from "./problem-parts.ts";
-import { PART, readingOrder, testsPart } from "./review-parts.ts";
+import { askedParts, PART, readingOrder } from "./review-parts.ts";
 import { toRough } from "./rough-parts.ts";
 import { checksBody, doneResults, seeBody } from "./see-parts.ts";
 
@@ -195,7 +195,7 @@ export const ticketPage = (ticket: TicketView, away: boolean, act: Act): VNode =
           ticket.done.length > 0 &&
             part(PART.done, h("ul", { class: "done" }, ticket.done.map(doneRow))),
           checkersPart(ticket, part),
-          ticket.tests && part(PART.tests, testsPart(ticket.tests)),
+          ...askedParts(ticket, part),
           written("Ticket", IDS.text, ticket.text),
           decisionLine(ticket, act, "soft small"),
           model(ticket, act),

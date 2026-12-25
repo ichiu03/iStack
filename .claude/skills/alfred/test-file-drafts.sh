@@ -81,25 +81,25 @@ check "unclosed front matter files nothing" '[ $rc -ne 0 ] && [ ! -s "$t/log" ]'
 fresh; draft "$t/d/01-a.md" "title: First" "See #T07."
 out="$(FAKE_LABELS="$all" run "$t/log" "$t/d" --file)"; rc=$?
 check "reference to a missing draft files nothing" '[ $rc -ne 0 ] && [ ! -s "$t/log" ] && grep -q "#T07" <<< "$out"'
-fresh; printf -- '---\ntitle: No size\n---\n### Type\nfeature\n\n### Risk\nlow\n\n### Complexity\nlow\n' > "$t/d/01-a.md"
+fresh; printf -- '---\ntitle: No risk\n---\n### Type\nfeature\n\n### Size\nS\n\n### Complexity\nlow\n' > "$t/d/01-a.md"
 out="$(FAKE_LABELS="$all" run "$t/log" "$t/d" --file)"; rc=$?
-check "missing label section files nothing" '[ $rc -ne 0 ] && [ ! -s "$t/log" ] && grep -q "Size" <<< "$out"'
+check "missing label section files nothing" '[ $rc -ne 0 ] && [ ! -s "$t/log" ] && grep -q "### Risk" <<< "$out"'
 fresh; printf -- '---\ntitle: No complexity\n---\n### Type\nfeature\n\n### Risk\nlow\n\n### Size\nS\n' > "$t/d/01-a.md"
 out="$(FAKE_LABELS="$all" run "$t/log" "$t/d" --file)"; rc=$?
-check "draft without Complexity files nothing and names it" '[ $rc -ne 0 ] && [ ! -s "$t/log" ] && grep -q "### Complexity" <<< "$out"'
+check "draft without Complexity is filed with the labels it has sections for" '[ $rc -eq 0 ] && grep -qF "labels=[ type:feature risk:low size:S status:triage]" "$t/log"'
 fresh; printf -- '---\ntitle: Hard\n---\n### Type\nfeature\n\n### Risk\nlow\n\n### Complexity\nhigh\n\n### Complexity reason\nA, B, D, E (5)\n\n### Size\nM\n' > "$t/d/01-a.md"
 out="$(FAKE_LABELS="type:feature risk:low complexity:high size:M status:triage" run "$t/log" "$t/d" --file)"
 check "draft with Complexity high is labelled complexity:high" 'grep -q "^CREATE #41 title=\[Hard\] labels=\[.* complexity:high .*\]" "$t/log"'
 # The short format: its type is in the front matter alone, and there is nothing to check the risk against.
 short() {  # short <file> <title> <risk> <depends on>
-  printf -- '---\ntitle: %s\ntype: bugfix\n---\n### Goal\nX.\n\n### Why\nY.\n\n### Done criteria\n- [ ] X. Check: `x`\n\n### Risk\n%s\n\n### Risk reason\nDocs. Can be undone.\n\n### Depends on\n%s\n\n### Size\nS\n\n### Complexity\nlow\n' "$2" "$3" "$4" > "$1"
+  printf -- '---\ntitle: %s\ntype: bugfix\n---\n### Goal\nX.\n\n### Why\nY.\n\n### Done criteria\n- [ ] X. Check: `x`\n\n### Proof wanted\nThe real output.\n\n### Risk\n%s\n\n### Risk reason\nDocs. Can be undone.\n\n### Depends on\n%s\n' "$2" "$3" "$4" > "$1"
 }
-all="type:bugfix risk:low risk:high complexity:low size:S status:triage"
+all="type:bugfix risk:low risk:high status:triage"
 fresh; short "$t/d/01-a.md" First high none
 out="$(FAKE_LABELS="$all" run "$t/log" "$t/d")"; rc=$?
 check "a dry run says risk is stated here, and checked against the finished change" '[ $rc -eq 0 ] && grep -q "^risk: .*not checked here.*the finished change" <<< "$out"'
 out="$(FAKE_LABELS="$all" run "$t/log" "$t/d" --file)"; rc=$?
-check "a short ticket is filed with its labels, its type one of them and not in its text" '[ $rc -eq 0 ] && grep -qF "CREATE #41 title=[First] labels=[ type:bugfix risk:high complexity:low size:S status:triage]" "$t/log" && ! grep -Eqi "\| .*(type|bugfix)" "$t/log"'
+check "a short ticket is filed with its labels, its type one of them and not in its text" '[ $rc -eq 0 ] && grep -qF "CREATE #41 title=[First] labels=[ type:bugfix risk:high status:triage]" "$t/log" && ! grep -Eqi "\| .*(type|bugfix)" "$t/log"'
 sed -i.bak '/^type:/d' "$t/d/01-a.md"; rm "$t/d/01-a.md.bak"
 out="$(FAKE_LABELS="$all" run "$t/log2" "$t/d" --file)"; rc=$?
 check "a draft that says no type files nothing" '[ $rc -ne 0 ] && [ ! -s "$t/log2" ] && grep -q "no type in front matter" <<< "$out"'

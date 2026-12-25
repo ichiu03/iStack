@@ -1045,7 +1045,7 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
   it.each([...CONFIG_ATTACKS, "all-hooks"])(
     "runs nothing the clone's git config or hooks name (%s)",
     async (attack) => {
-      const attempt = await attacked(attack, attack === "all-hooks" ? "gone" : "asked about");
+      const attempt = await attacked(attack, "asked about");
       if (attack === "all-hooks") {
         expect(attempt).toMatchObject({ outcome: "pr", pr: 107 });
         expect(pushed()).toBe("Change for #7");

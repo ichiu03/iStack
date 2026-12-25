@@ -401,6 +401,10 @@ button {
     Menlo,
     monospace;
 }
+.proof-wanted {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
 .see pre {
   max-height: 12em;
   overflow: auto;

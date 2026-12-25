@@ -70,6 +70,22 @@ for (const look of LOOKS) {
       rising(placed(view({ notes: [NOTE] }), order, { copies, notDeleted: "Not deleted." }));
     });
 
+    it("has the proof the user wanted right after what done means, and where it was on any other ticket", () => {
+      const more = {
+        wanted: "A video of the list.",
+        checkers: { title: "Two fresh agents checked it.", lines: ["Passed."] },
+      };
+      const parts = [IDS.done, IDS.wanted, IDS.checkers, IDS.risky, IDS.goal];
+      const waiting = view({}, { tests: TESTS });
+      rising(placed(waiting, parts, more));
+      const other = view({}, { state: "awaiting_approval", tests: TESTS });
+      rising(placed(other, [IDS.goal, IDS.done, IDS.checkers, IDS.wanted, IDS.test], more));
+      for (const shown of [waiting, other])
+        expect(drawn(look, shown, more).by(IDS.wanted).map(words)).toEqual([
+          "A video of the list.",
+        ]);
+    });
+
     it("has all else that is risky in one place, once", () => {
       const shown = view({ notes: [NOTE], risky: ["It is high risk."] }, { tests: TESTS });
       const checks = { intro: "It asks about:", files: [], says: null, link: "" };
