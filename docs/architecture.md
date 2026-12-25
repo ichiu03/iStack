@@ -959,6 +959,9 @@ on this Mac: this repo is public, so no other repo's name is ever written in it.
   neither it is iStack's own. One that isn't on is refused, whatever the route. The daily limit, the names, the
   roles and the other settings are for all repos at once. `GET /repos` lists the repos, with what waits for the
   user and what runs in each, and what is wrong with it.
+- **Small pull requests** ("Small pull requests") have a watch per repo, and the most that may be open at once is
+  counted per repo, so that those of one that is off, or that GitHub refuses, take no place of another's. Their checks
+  share the one slot of all reviews. While a repo is off, a check that runs there ends, and nothing is opened or lands.
 - **The clean-up** ("Cleaning up") is one for all repos, as the folders are one: a copy, a log or a branch says which
   repo's run it is of, and only that repo's ticket decides on it. It goes on for a repo that is off. The user is
   asked on that repo's board; the list of old leftovers is of all repos, and says whose a copy is when it isn't iStack's own.
