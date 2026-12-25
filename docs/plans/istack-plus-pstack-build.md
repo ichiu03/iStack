@@ -954,3 +954,7 @@ change 4.2; those stay as built until their replacement is in.
   Two of its new tests are being made steadier: one failed once here in 9 runs, one leans on a 5 s line. One trial on GitHub still waits for a machine.
   All six open branches join: one small clash (`become` in `test-support/going-world.ts`, #194's stays), types, lint and duplicates clean, 193 of 194 related tests pass (the other is the one above).
   The check of the whole has begun on that join, while GitHub is short of machines: seven reviewers (the way into main, a ticket's life with the carry-over of noes, what an agent can reach, two repos, the decisions, what the user sees, pstack), then one or two that try to refute what they find.
+- 2026-12-25, 14:11: merged #196 (a ticket's run starts in time on a busy machine) and with it #197 (the evening tests).
+  #194 went red on `daily-limit-cloud.test.ts`, whose 20 s weren't enough to see a run paused. That test reads the store all the time, which #196 made cheap: on GitHub it takes 2.2 and 2.5 s with #196, and 5 to 22 s in six runs without.
+  So nothing in #194 changed but the join (ac03b39b). #198 had a run that started late, the same cause, and is joined too (dd451261).
+  #195 is handed over: ten criteria with proof, its last window test corrected (214babeb), joined with #197 (1ba1bb9a), its text renewed. It merges once GitHub's tests pass.
