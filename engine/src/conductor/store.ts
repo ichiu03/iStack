@@ -45,6 +45,7 @@ import { SENT_BACK_TABLE, type SentBackStore, sentBackStore } from "./sent-back-
 import { STARTS_TABLE, type StartStore, startStore } from "./start-rows.ts";
 import { CHECKS_OFF_TABLE, type ChecksOffStore, checksOffStore } from "./switched-off-rows.ts";
 import { SINCE_PICK, TASTE_TABLES, type TasteStore, tasteStore } from "./taste-rows.ts";
+import { TRIVIAL_TABLE, type TrivialStore, trivialStore } from "./trivial-rows.ts";
 import { UNDO_TABLES, type UndoStore, undoStore } from "./undo-rows.ts";
 import { AWAITED_TABLE, type WaitStore, waitStore } from "./wait-rows.ts";
 
@@ -288,6 +289,7 @@ export interface TicketStore
     PlantStore,
     UpdateStore,
     PlanStore,
+    TrivialStore,
     TasteStore,
     CloudStore {
   /** The file it is in, which the engine's other places are beside. */
@@ -449,6 +451,7 @@ function connect(file: string): DatabaseSync {
     db.exec(UNDO_TABLES);
     db.exec(AGAIN_TABLES);
     db.exec(PLAN_TABLES);
+    db.exec(TRIVIAL_TABLE);
     db.exec(GROUP_TABLES);
     db.exec(TASTE_TABLES);
     db.exec(PROBLEM_TABLE);
@@ -600,6 +603,7 @@ export function openStore(file: string): TicketStore {
     ...roughStore(db),
     ...agains,
     ...planStore(db),
+    ...trivialStore(db),
     ...tastes,
     ...cloudStore(db),
     ...plantStore(db),

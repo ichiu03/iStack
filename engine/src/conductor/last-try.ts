@@ -38,11 +38,19 @@ export type Cause =
   | ("user" | "cut" | "limit" | "login" | "cloud_login" | "budget" | "silent" | "problem")
   | ("secret" | "own");
 
+/** How the reason starts of a run whose change iStack didn't take as trivial: a whole sentence for the user. */
+export const CALLED_TRIVIAL = "Its agent called the change trivial, but";
+
 /**
  * What the reasons the engine writes mean (run.ts, `judge`), first match wins. What a run was denied
  * is said only of one that ended by itself with nothing to show: another was ended by something else.
  */
 const MEANS: [RegExp, string, Cause][] = [
+  [
+    new RegExp(`^${CALLED_TRIVIAL} `),
+    "It called its change trivial, and iStack doesn't take it as that",
+    "cut",
+  ],
   [/^you stopped it$/, "You stopped it", "user"],
   [/^the engine stopped/, "iStack closed while it was working", "cut"],
   [/^couldn't start: /, "iStack couldn't get it started", "cut"],
@@ -142,7 +150,7 @@ export function secretPr(store: TicketStore, { repo, number }: TicketKey): numbe
 
 const WITHOUT_PR: readonly RunOutcome[] = [
   ...(["failed", "killed", "orphaned", "unstarted", "stopped", "outside"] as const),
-  ...(["ticket_problem", "unplanned"] as const),
+  ...(["ticket_problem", "unplanned", "not_trivial"] as const),
 ];
 
 /** What iStack writes in place of what an agent said of its ticket, when it has none of it. */
@@ -220,6 +228,7 @@ export const workWords = (store: TicketStore, run: Attempt): string =>
 
 /** Why a run ended, for the user: in its agent's own words when they are about the ticket. */
 function ended({ outcome, reason }: Attempt): string | null {
+  if (outcome === "not_trivial") return `${reason}.`;
   if (outcome !== "ticket_problem") return plainWhy(reason) ?? `${ERROR}.`;
   return reason && (UNSAID.test(reason) ? reason : ownWords("agent", reason));
 }

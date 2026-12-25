@@ -3,8 +3,8 @@
 // after it, and `total_cost_usd` is the cost of the whole conversation, earlier runs included. It calls
 // no model. What each call does is the next word in FAKE_PLAN's file; each call is noted in FAKE_CALLS.
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { PLAN_FILE } from "./plan-file.ts";
 import { TASTE_FILE } from "./taste-file.ts";
 
@@ -36,6 +36,16 @@ export type Act =
   /** Never ends. */
   | "hangs";
 
+/** A call that changes files of its own, commits them and asks for its PR. */
+export interface Change {
+  /** By path, each with its text; null deletes it. */
+  files: Record<string, string | null>;
+  /** What it writes in its file on a trivial change; no such file when left out. */
+  trivial?: string;
+  /** The PR's text. */
+  body?: string;
+}
+
 /** What only the conversation holds: it must never be anywhere else. */
 export const MARKER = "marker-only-the-conversation-holds";
 /** The tokens a call's own message costs: 1,000 in and 100,000 out. */
@@ -45,8 +55,32 @@ const args = process.argv.slice(2);
 const flag = (name: string) => (args.includes(name) && args[args.indexOf(name) + 1]) || "";
 const variable = (name: string) => process.env[name] ?? "";
 
+function put([path, text]: [string, string | null]) {
+  rmSync(path, { force: true });
+  if (text === null) return;
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
+}
+
+/** Commits all there is, and asks for its PR. */
+function asksForPr(box: string, body = "## What and why\nThe page.\n") {
+  const who = ["-c", "user.name=f", "-c", "user.email=f@example.com"];
+  execFileSync("git", ["add", "."]);
+  execFileSync("git", [...who, "commit", "-qm", "Write the page"]);
+  writeFileSync(join(box, "pr-title.txt"), "Its page\n");
+  writeFileSync(join(box, "pr-body.md"), body);
+}
+
+function makes({ files, trivial, body }: Change) {
+  const box = flag("--add-dir");
+  Object.entries(files).forEach(put);
+  if (trivial !== undefined) writeFileSync(join(box, "trivial.md"), trivial);
+  asksForPr(box, body);
+}
+
 /** Leaves in the clone and the outbox what the act hands in. */
-function handIn(act: Act, call: number) {
+function handIn(act: Act, call: number, change?: Change) {
+  if (change) return makes(change);
   const box = flag("--add-dir");
   if (act === "problem") {
     writeFileSync(join(box, "ticket-problem.md"), "The page it names isn't there.\n");
@@ -61,11 +95,7 @@ function handIn(act: Act, call: number) {
   if (act === "asks") writeFileSync(join(box, "taste.json"), TASTE_FILE);
   if (!["pr", "asks", "looks", "plans-and-commits"].includes(act)) return;
   writeFileSync(`page-${call}.md`, "The page.\n");
-  const who = ["-c", "user.name=f", "-c", "user.email=f@example.com"];
-  execFileSync("git", ["add", "."]);
-  execFileSync("git", [...who, "commit", "-qm", "Write the page"]);
-  writeFileSync(join(box, "pr-title.txt"), "Its page\n");
-  writeFileSync(join(box, "pr-body.md"), "## What and why\nThe page.\n");
+  asksForPr(box);
 }
 
 /** How a call ends that says nothing of its own; two of them quote the conversation. */
@@ -78,12 +108,15 @@ const failures = (before: string): Partial<Record<Act, object>> => ({
   },
 });
 
+const asked = (next: Act | Change): { act: Act; change?: Change } =>
+  typeof next === "string" ? { act: next } : { act: "pr", change: next };
+
 function run() {
   const brief = readFileSync(0, "utf8");
   const callsFile = variable("FAKE_CALLS");
   const calls = readFileSync(callsFile, "utf8").split("\n").filter(Boolean).length;
-  const plan = JSON.parse(readFileSync(variable("FAKE_PLAN"), "utf8")) as Act[];
-  const act = plan[calls] ?? "nothing";
+  const plan = JSON.parse(readFileSync(variable("FAKE_PLAN"), "utf8")) as (Act | Change)[];
+  const { act, change } = asked(plan[calls] ?? "nothing");
   const cwd = process.cwd();
   const resume = flag("--resume");
   const before = resume ? readFileSync(resume, "utf8") : "";
@@ -119,7 +152,7 @@ function run() {
   const now = new Date().toISOString();
   keep({ type: "assistant", timestamp: now, sessionId: session, message: text(MARKER) });
   emit({ type: "assistant", message: text(`working, call ${calls + 1}`) });
-  if (act !== "hangs") handIn(act, calls + 1);
+  if (act !== "hangs") handIn(act, calls + 1, change);
   if (act.endsWith("hangs")) {
     setInterval(() => {}, 1000);
     return;

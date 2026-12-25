@@ -91,6 +91,7 @@ import { findSecret } from "./secrets.ts";
 import { openStore, type TicketStore } from "./store.ts";
 import { checksOff, heldByChecks, isHeldByChecks } from "./switched-off.ts";
 import { isOpen, tasteView } from "./taste.ts";
+import { withoutPstack } from "./trivial.ts";
 import { mainStands } from "./undo-words.ts";
 import { fixesAsked } from "./verdict.ts";
 
@@ -198,6 +199,7 @@ function about(
     ...{ number, title: plain(title), link: `${site}/issues/${number}` },
     ...{ pr, pr_link: pr === null ? null : prLink(repo, pr) },
     ...(taste.length && { taste }),
+    ...withoutPstack(store, ticket, pr),
   };
 }
 

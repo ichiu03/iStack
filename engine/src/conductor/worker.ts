@@ -9,7 +9,9 @@ import type { Tokens } from "../ledger/ledger.ts";
 import type { PriceTable } from "../ledger/prices.ts";
 import type { Row } from "../mistakes.ts";
 import type { ReviewResult } from "../review/result.ts";
+import type { BranchChange } from "./branch-files.ts";
 import type { IsolationPlaces } from "./isolation.ts";
+import type { TrivialAnswer } from "./trivial.ts";
 import type { Undone } from "./undo-words.ts";
 
 /**
@@ -139,6 +141,14 @@ export interface WorkerContext {
    */
   onlyDisputes?(): boolean;
   /**
+   * Called with what the run is about to push, once that passed every check and before any of it is pushed.
+   * `read` answers the files its whole branch changes. Throws NotTrivial when the run says its change is
+   * trivial and iStack doesn't take it as that: then nothing is pushed.
+   */
+  weigh?(read: () => Promise<BranchChange>): Promise<void>;
+  /** What an earlier run that called the ticket's change trivial was answered. */
+  trivial?: TrivialAnswer;
+  /**
    * Says that the run handed in proof alone, as its review asked for nothing else (asksOnlyProof), so its
    * PR is still at this commit, which is then reviewed again.
    */
@@ -223,6 +233,8 @@ export interface Said {
   taste?: string | null;
   /** Of a fix run: which problem of the check isn't one, and why. */
   disputed?: string | null;
+  /** Why the whole change is trivial, so that it was made without pstack. */
+  trivial?: string | null;
 }
 
 /** What a run's usage was, for its ledger row. */

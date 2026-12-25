@@ -3,7 +3,7 @@
 // rest, with the buttons under it. Each look draws the parts; their order is here.
 import { type Child, h, type VNode } from "../window/h.ts";
 import { type Act, IDS, type TicketView } from "../window/view.ts";
-import { CHECKERS } from "./agent-parts.ts";
+import { CHECKERS, NO_PSTACK } from "./agent-parts.ts";
 import { CHECKS, checksBody, SEE } from "./see-parts.ts";
 import { TESTS, testsPart } from "./tests-part.ts";
 import { askedParts, WANTED } from "./wanted-part.ts";
@@ -14,16 +14,19 @@ export { askedParts }; // parts of the page as well
 export const PART = {
   ...{ built: "What was done", see: SEE, done: "Definition of done", wanted: WANTED },
   ...{ checkers: CHECKERS, checks: CHECKS, tests: TESTS },
-  because: "because",
+  ...{ noPstack: NO_PSTACK, because: "because" },
 };
 const RISKY = "The risky parts";
 
 /**
  * The parts that come first, by their keys: why it needs the user, in sight without a scroll (midnight has
- * that under its title), what was built and how to try it, then the proof: `done`, the proof the user
+ * that under its title), what was built, whether that went without pstack and how to try it, then the proof: `done`, the proof the user
  * wanted and what fresh agents found.
  */
-const FIRST = [PART.because, PART.built, PART.see, PART.done, PART.wanted, PART.checkers];
+const FIRST = [
+  ...[PART.because, PART.built, PART.noPstack, PART.see],
+  ...[PART.done, PART.wanted, PART.checkers],
+];
 /** What `riskyBody` says, so it isn't said by itself as well. */
 const IN_RISKY = [PART.tests, PART.checks];
 

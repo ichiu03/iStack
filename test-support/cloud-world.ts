@@ -30,7 +30,7 @@ import {
   sealedFile,
   unlistedFile,
 } from "./cloud-github.ts";
-import type { Act } from "./fake-resuming-claude.ts";
+import type { Act, Change } from "./fake-resuming-claude.ts";
 import { FAKE_REPO, world as githubWorld, issue } from "./github-fake.ts";
 import { filesUnder, oneOwnerWorld } from "./one-owner-world.ts";
 import { DOCS_TICKET, fakeRunGh, REGISTRY, type RunIssue } from "./worker-fake.ts";
@@ -57,7 +57,13 @@ const isPartial = (path: string) => basename(path).startsWith(".");
 export const isAsk = (args: string[]) => args.some((arg) => arg.endsWith("/dispatches"));
 
 /** `script` is what the agent does, wherever it runs; else the fake claude does `plan`. */
-export async function cloudWorld({ script, plan = [] }: { script?: string; plan?: Act[] } = {}) {
+export async function cloudWorld({
+  script,
+  plan = [],
+}: {
+  script?: string;
+  plan?: (Act | Change)[];
+} = {}) {
   const world = await oneOwnerWorld(...plan);
   const { w, file } = world;
   const agent = join(w.bin, "claude");

@@ -655,6 +655,17 @@ export async function bringSaved(
 /** A run asked for a PR, or for its fixes to be pushed, with no commit. */
 export class NoCommits extends Error {}
 
+/** A run changed something in `.github/`, which is never pushed (refuseGithubFiles). */
+export class GithubFiles extends Error {
+  readonly path: string;
+  constructor(path: string) {
+    super(
+      `it changes ${path}. GitHub can run what is in .github as soon as it is pushed, before you have seen it, so nothing was pushed. Make that change yourself`,
+    );
+    this.path = path;
+  }
+}
+
 /**
  * Checks the snapshot before it is pushed: at least one commit, descending from where the clone
  * started, no merges (a merge could bring in a whole other history), within PUSH_LIMITS, and no
@@ -705,9 +716,7 @@ async function refuseGithubFiles(mirror: string, range: string, env: NodeJS.Proc
   const args = ["-C", mirror, ...SAFE, ...log, "--", ":(top,icase).github"];
   const [path] = (await git(args, hardened(env))).split("\0");
   if (!path) return;
-  throw new Error(
-    `it changes ${path}. GitHub can run what is in .github as soon as it is pushed, before you have seen it, so nothing was pushed. Make that change yourself`,
-  );
+  throw new GithubFiles(path);
 }
 
 /**

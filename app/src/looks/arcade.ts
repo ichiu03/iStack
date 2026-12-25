@@ -16,7 +16,7 @@ import {
   type View,
   type WhyView,
 } from "../window/view.ts";
-import { checkersPart, planPart, tastePart } from "./agent-parts.ts";
+import { checkersPart, noPstackPart, planPart, tastePart } from "./agent-parts.ts";
 import { alfredFace, box, icon, type Mark, mark, robot } from "./arcade-art.ts";
 import { bar, howChecked, options, panel, press, section } from "./arcade-panels.ts";
 import { callCard } from "./call-parts.ts";
@@ -349,6 +349,7 @@ const text = (ticket: TicketView, act: Act): Child[] => [
   ticket.see && section(PART.see, "arc-see", seeBody(ticket.see)),
   ticket.text && h("p", { class: "arc-text", "data-testid": IDS.text }, ticket.text),
   ...sections(ticket),
+  noPstackPart(ticket, (title, body) => section(title, "arc-tests", body)),
   checkersPart(ticket, (title, body) => section(title, "arc-tests", body)),
   ...askedParts(ticket, (title, body) => section(title, "arc-tests", body)),
   decisionLine(ticket, act, "arc-button arc-small"),

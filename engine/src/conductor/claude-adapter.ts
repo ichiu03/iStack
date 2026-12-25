@@ -4,6 +4,7 @@
 // and, once it ends, its branch snapshotted into the engine's mirror, checked, pushed and the PR
 // it asked for opened by the engine. A stop reaches its whole process tree: Claude Code starts
 // its Bash commands in process groups of their own. See docs/architecture.md, "Runs".
+
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
@@ -20,6 +21,7 @@ import {
 } from "../ledger/claude-code.ts";
 import { costUsd } from "../ledger/prices.ts";
 import { type LockPlaces, locked } from "../try/lock.ts";
+import { branchChange } from "./branch-files.ts";
 import { type BriefInput, buildBrief } from "./brief.ts";
 import { lookBrief, type News, newPlace, resumedBrief } from "./brief-again.ts";
 import { planBrief } from "./brief-plan.ts";
@@ -58,6 +60,7 @@ import {
   defaultRules,
   defaultTip,
   discard,
+  GithubFiles,
   harvest,
   isolatedClone,
   mirrorOf,
@@ -597,6 +600,7 @@ export class ClaudeRun implements WorkerRun {
     };
     await this.#noteStart({ bug: proof.bug && !this.onlyLooks });
     const skill = await skillOf(clone, tools);
+    const { trivial } = this.context;
     const input: BriefInput = {
       ...{ attempt: { ...attempt, log: seen.log }, title, body, hardMultiplier: hard, ...found },
       ...{ okayed, left, undone },
@@ -607,7 +611,7 @@ export class ClaudeRun implements WorkerRun {
         this.context.corrected?.(),
       ),
       pstack: this.onlyLooks ? pstackReading(playbooks) : pstackSection({ dir: playbooks, type }),
-      steps: `${pstackSteps({ dir: playbooks, log: seen.log, base: clone.base })}\n${proofSection(proof)}`,
+      steps: `${pstackSteps({ dir: playbooks, log: seen.log, base: clone.base, trivial })}\n${proofSection(proof)}`,
       ...(skill && { skill: skillRule(seen.log, skill) }),
     };
     const news = await this.#news(clone, seen, playbooks, proof);
@@ -676,7 +680,7 @@ export class ClaudeRun implements WorkerRun {
     const mine = then.pushed ?? then.base ?? "";
     return {
       ...{ resume, dir: seen.dir, playbooks, otherPstack: (await this.#pickPstack()).isOther },
-      steps: `${stepsAgain({ dir: playbooks, log: seen.log, base: clone.base })}\n${proofAgain(proof)}`,
+      steps: `${stepsAgain({ ...{ dir: playbooks, log: seen.log, base: clone.base }, trivial: this.context.trivial })}\n${proofAgain(proof)}`,
       changed: await changedSince(clone, then.main ?? "", env),
       ...(attempt.fix_pr && { onPr: await changedSince(clone, mine, env, clone.base) }),
       rewritten: then.ticket !== ticket,
@@ -969,7 +973,9 @@ export class ClaudeRun implements WorkerRun {
     const taste = await readHanded(this.context.attempt.log, files.taste, PR_LIMITS.body).catch(
       () => null,
     );
-    return { problem, disputed, drafts: await read(files.drafts, "It listed problems"), taste };
+    const trivial = await read(files.trivial, "It gave a reason");
+    const drafts = await read(files.drafts, "It listed problems");
+    return { problem, disputed, trivial, drafts, taste };
   }
 
   async looked(): Promise<string | null> {
@@ -1074,7 +1080,7 @@ export class ClaudeRun implements WorkerRun {
    * into the mirror (harvest); everything after reads the mirror, so nothing the worker still
    * changes counts. Then its outbox, read untrusted; the snapshot checked (checkIncoming: commits,
    * ancestry, size, secrets); its edit of the skill that proves a change, put on top (skill-edit.ts);
-   * `ready`, for a last check; and the push from the mirror. Answers the title it wrote and the file
+   * `weigh`, for one that says its change is trivial; `ready`, for a last check; and the push from the mirror. Answers the title it wrote and the file
    * holding the PR body to send (#toSend, with `note`), and the commit its PR stays at when it handed in
    * proof alone; null when it asked for nothing.
    */
@@ -1088,10 +1094,15 @@ export class ClaudeRun implements WorkerRun {
       log(`snapshot: ${made}`);
       const words = await this.#words();
       if (words === null) return null;
-      const skill = await this.#toPush(clone, made);
+      const { weigh } = this.context;
+      const skill = await this.#toPush(clone, made).catch(async (error) => {
+        if (error instanceof GithubFiles) await weigh?.(() => Promise.reject(error));
+        throw error;
+      });
       const { tip } = skill;
-      await ready(clone);
       const same = tip === clone.base;
+      if (!same) await weigh?.(() => branchChange(clone, tip, env));
+      await ready(clone);
       if (!same) {
         await this.#noteStart({ pushed: tip });
         this.context.pushing?.(tip);
