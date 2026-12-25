@@ -26,6 +26,7 @@ describe("a ticket whose small pull requests aren't answered", LONG, () => {
     await w.look(2);
     await w.go();
     await w.go();
+    expect(await w.run()).toContain("small pull request #201 is in its checks on GitHub");
     expect(w.attempts()).toMatchObject([{ outcome: "waiting", pr: null }]);
     expect(await w.shown()).toMatchObject({
       state: "approved",

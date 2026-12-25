@@ -8,6 +8,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { BoardTicket } from "../engine/src/api.ts";
 import { stopTicket, unapprove } from "../engine/src/conductor/approval.ts";
+import { launch } from "../engine/src/conductor/launch.ts";
 import type { PieceRow } from "../engine/src/conductor/piece-rows.ts";
 import { Pieces } from "../engine/src/conductor/pieces.ts";
 import { routingInput } from "../engine/src/conductor/route.ts";
@@ -206,6 +207,17 @@ exit $code
     /** The ticket as the window gets it. */
     shown: async (): Promise<BoardTicket> => store.ticketShown(await input(), clock.now),
     route: () => read((s) => s.routedTicket(KEY.repo, KEY.number)?.route?.reason),
+    /** The user presses Run; answers why nothing started, or null. */
+    async run(): Promise<string | null> {
+      const { runner } = engine;
+      const places = { workDir: file("work"), runsDir: file("runs") };
+      const from = { ...runner.deps, runner, places };
+      const said = store.using((s) => launch(s, KEY, from));
+      return said.then(
+        () => null,
+        (error: Error) => error.message,
+      );
+    },
     /** The user takes their yes back, or presses Stop. */
     hold: () => read((s) => unapprove(s, KEY, clock.now)),
     stop: () => read((s) => stopTicket(s, KEY, clock.now)),

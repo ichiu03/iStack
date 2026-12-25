@@ -176,17 +176,25 @@ describe("a no to a small pull request", LONG, () => {
     expect(w.brief(2)).toContain("CI job check ended failure");
   });
 
-  it("counts as a failed try, but not one from before something landed", async () => {
+  it("is a failed try, and none from before something landed counts any more", async () => {
     const turn = `${part(1)}${ALL_IN}`;
-    const w = await ranWorld([turn, turn, turn, turn], { answers: { "Title 1": "fix" } });
+    const w = await ranWorld([turn, turn], { answers: { "Title 1": "fix" } });
+    const tries = (of: PieceWorld) => of.read((s) => s.failedTries(FAKE_REPO, 7));
     await w.settle();
-    const at = () => w.read((s) => s.failedTries(FAKE_REPO, 7));
-    expect(at()).toBe(1);
+    expect(tries(w)).toBe(1);
     w.answers["Title 1"] = "ship";
     await w.go();
     await w.settle();
     expect(w.pieces(2)).toEqual(["1 landed"]);
-    expect(at()).toBe(0);
+    expect(tries(w)).toBe(0);
+
+    const failed = await ranWorld(["echo half > half.md\n", part(1)]);
+    expect(tries(failed)).toBe(1);
+    await failed.go();
+    expect(tries(failed)).toBe(1);
+    await failed.settle();
+    expect(failed.pieces(2)).toEqual(["1 landed"]);
+    expect(tries(failed)).toBe(0);
   });
 });
 
