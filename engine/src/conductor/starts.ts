@@ -12,6 +12,7 @@ import {
   moneyWords,
   NEVER_FITS,
   startLimits,
+  waitsItsTurn,
 } from "./dispatch.ts";
 import { launch, type Workers } from "./launch.ts";
 import { routingInput } from "./route.ts";
@@ -228,6 +229,11 @@ export class Starts {
     if (waits) {
       if (waits.stuck || askDue(store, ticket, runner.now())) return false;
       this.#waits(store, start, { wait: "ticket", why: waits.why });
+      return true;
+    }
+    const turn = waitsItsTurn(store, ticket);
+    if (turn) {
+      this.#waits(store, start, { wait: "ticket", why: turn });
       return true;
     }
     const limit = limitReached(store, ticket, { limits, cloud }, runner.now());

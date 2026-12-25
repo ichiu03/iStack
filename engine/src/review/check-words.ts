@@ -7,6 +7,7 @@ import { opensApp } from "../conductor/prove-tool.ts";
 import { provingSkill } from "../work-skills.ts";
 import type { CheckPlan } from "./check-answer.ts";
 import { commandOf } from "./check-proof.ts";
+import { clashNote } from "./claude.ts";
 import { DODGES } from "./dodges.ts";
 import type { ReviewInput } from "./port.ts";
 import type { ShownFacts } from "./shown-files.ts";
@@ -229,12 +230,12 @@ const evidenceFacts = ({ kept, missing }: ShownFacts) => [
 ];
 
 export const checkBrief = (
-  { pr, angle }: ReviewInput,
+  input: ReviewInput,
   plan: CheckPlan,
   place: { before: string; given: string; scratch: string; packages: string; shown?: ShownFacts },
 ) =>
   [
-    `Check pull request #${pr.number} of ${pr.repo}.`,
+    `Check pull request #${input.pr.number} of ${input.pr.repo}.`,
     "",
     "The checks you wrote before seeing it:",
     ...numbered(plan, place),
@@ -243,6 +244,7 @@ export const checkBrief = (
     "- ticket.md: the ticket, its numbered done criteria and what the user already decided",
     "- pr.md: the pull request's title and body: its author's claims",
     "- diff.patch: the change",
+    ...clashNote(input),
     "- ci.json: CI's jobs and steps, and test-guard's status",
     "",
     ...(place.shown ? evidenceFacts(place.shown) : []),
@@ -250,6 +252,6 @@ export const checkBrief = (
     `For the programs you write, which nothing that runs can change: ${place.scratch}/own`,
     place.packages,
     "",
-    ...before(angle?.earlier),
+    ...before(input.angle?.earlier),
     "Run your checks, try to break it, and answer in the JSON schema you were given.",
   ].join("\n");

@@ -1,7 +1,7 @@
 // The time the user looked at a waiting change (engine/src/conductor/review-minutes.ts): what the window
 // says of it, kept in the store, and the ledger's `review_minutes` once they have answered.
 import { execFileSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AT_REPO, approvalsWorld, day } from "../../test-support/approvals-world.ts";
@@ -9,7 +9,7 @@ import { attemptRow, writeLedger } from "../../test-support/ledger-fixtures.ts";
 import { type MergeWorld, mergeWorld } from "../../test-support/merge-world.ts";
 import { answer, PR, TICKET } from "../../test-support/review-world.ts";
 import { type Results, ROUTES } from "../src/api.ts";
-import { freshMirror } from "../src/conductor/isolation.ts";
+import { freshMirror, mirrorOf } from "../src/conductor/isolation.ts";
 import { ReviewMinutes } from "../src/conductor/review-minutes.ts";
 import { toUser } from "../src/conductor/route.ts";
 import type { Runner } from "../src/conductor/run.ts";
@@ -121,11 +121,12 @@ describe("over the engine's routes", { timeout: 60_000 }, () => {
 
     m.w.github.merge();
     await m.w.reviews.poll();
+    const { isolation, env } = m.w.runner.deps;
+    await rm(mirrorOf(isolation, repo ?? ""), { recursive: true }); // the review made it
     const once = { approved: 1, looked: 1, minutes: 2.5, wrong: [] };
     expect((await results()).approvals).toEqual({ ...once, no_history: true }); // there is no mirror yet
     m.pass(3 * HOUR);
     fixIt(new Date(m.now().getTime() - HOUR));
-    const { isolation, env } = m.w.runner.deps;
     await freshMirror(isolation, repo ?? "", env);
     const wrong = [{ number: TICKET, how: "fixed", by: null }];
     expect((await results()).approvals).toEqual({ ...once, wrong });

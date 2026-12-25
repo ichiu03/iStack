@@ -2,6 +2,7 @@
 // over what the engine already knows, no model. Each rule names the fact it goes by. Where nothing
 // known speaks for one answer, there is no pick, and it says so. See docs/architecture.md, "Catch-up
 // report".
+
 import type {
   BoardTicket,
   CatchUpPick,
@@ -12,6 +13,7 @@ import type {
   Press,
   TasteView,
 } from "../api.ts";
+import { ciFailed } from "../review/done-check.ts";
 import { AGAIN as CHECK_AGAIN, type leftOpenBy, settlesItself } from "./clashes.ts";
 import type { Cause } from "./last-try.ts";
 import type { Readiness } from "./merges.ts";
@@ -32,6 +34,8 @@ export interface Known {
   cause: Cause | null;
   /** Its agent said what is wrong with the ticket, and Alfred's corrected one waits for a yes. */
   corrected?: boolean;
+  /** Its agent was last asked to settle a clash of its PR, which is still there. */
+  clashes?: boolean;
   /** That run left words of its own. */
   said: boolean;
   /** Failed runs before a ticket comes back to the user; null when the settings can't be read. */
@@ -202,6 +206,12 @@ const HELD_UP: Record<"clash" | "clash_late" | "limit", CatchUpPick> = {
 };
 export const pickOf = (what: keyof typeof HELD_UP): CatchUpPick => HELD_UP[what];
 
+/** One whose agent couldn't settle what clashes with it: another try has the same to settle. */
+const STUCK = pick(
+  UPDATE,
+  "Its agent couldn't settle its conflicts with what has merged since. Once you have, ask for another review.",
+);
+
 /** What the engine writes on a ticket it gives to the user, and what helps; first match wins. */
 const STOPPED: [RegExp, CatchUpPick][] = [
   [
@@ -267,6 +277,7 @@ export function unproven({ one_way }: Pick<Known, "one_way">): CatchUpPick {
 function stopped({ last_try }: BoardTicket, known: Known): CatchUpPick {
   if (last_try && known.cause === "problem") return answered(last_try, known);
   if (known.cause === "secret") return SECRET;
+  if (known.clashes) return STUCK;
   if (isUnproven(known.reason)) return unproven(known);
   const found = STOPPED.find(([pattern]) => pattern.test(known.reason))?.[1];
   return found ?? none("iStack has no rule for why this one stopped.");
@@ -323,7 +334,7 @@ export function waitsBehind(why: string | null): number | null {
 function heldBack(now: Readiness, { merges, first }: Finished): CatchUpPick | null {
   const { page } = now;
   const why = merges ? now.why : now.alone;
-  if (page.ci.state === "failure") return pick(NOT_YET, "CI failed.");
+  if (page.ci.state === "failure") return pick(NOT_YET, sentence(ciFailed(page.ci)));
   if (!page.verdict?.current) {
     return none("Nobody has reviewed it, so nothing iStack knows speaks for merging it.");
   }
@@ -355,8 +366,10 @@ export interface Finished {
 const UNREAD = "GitHub couldn't be read, so iStack can't say whether it still passes.";
 const ASKING = "iStack is checking on GitHub whether it still passes.";
 
-/** A finished PR nothing holds back, and that can be undone: by its risk. */
-function weighed({ risk: { level, raised } }: Readiness, passed: string): CatchUpPick {
+/** A finished PR nothing holds back, and that can be undone: by its risk. One not shown to be safe at that risk
+ * is the user's to weigh while iStack merges nothing: else it is checked again first. */
+function weighed({ risk: { level, raised }, unsafe }: Readiness, passed: string): CatchUpPick {
+  if (unsafe) return none(sentence(unsafe));
   const risky = raised ?? (level === "high" ? HIGH : null);
   const all = risky ? `${passed} ${sentence(risky)}` : passed;
   if (level === "low" || level === "medium") return pick(MERGE, all);
@@ -458,6 +471,7 @@ export function pressFor({
 
 /** Some of them, told apart further. */
 type Closer =
+  | "clash_stuck"
   | ("again" | "problem" | "corrected" | "foreign" | "limit_undo" | "limit_again")
   | ("clash_late" | "clash_left" | "plan" | "pick" | "missed");
 
@@ -479,6 +493,7 @@ const TODO: Record<CatchUpWaiting["for"] | Closer, string> = {
   clash: "Open its pull request on GitHub, and settle its conflicts there.",
   clash_late: "Open its pull request on GitHub, and settle its conflicts there.",
   clash_left: "Close or merge the other pull request on GitHub.",
+  clash_stuck: "Settle its conflicts on GitHub, then ask for another review.",
   limit: "Raise or switch off the daily limit in the settings.",
   limit_undo: "Raise or switch off the daily limit in the settings, or undo your yes.",
   limit_again: "Raise or switch off the daily limit in the settings, or stop it.",

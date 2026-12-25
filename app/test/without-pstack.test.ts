@@ -36,8 +36,8 @@ it("the report says it on the ticket's entry, and on no other", () => {
     ...{ ...none, shipped: [one(1, { without_pstack }), one(2, {})] },
     spent: { usd: 0, by, today_usd: 0, daily_limit_usd: null },
   } as unknown as CatchUp;
-  const state = firstState();
-  Object.assign(state.report, { last, read: true });
-  const [group] = reportPanelView(state).report?.groups ?? [];
+  const first = firstState();
+  const report = { ...first.report, last, read: true };
+  const [group] = reportPanelView({ ...first, report }).report?.groups ?? [];
   expect(group?.entries.map(({ notes }) => notes)).toEqual([[without_pstack], []]);
 });

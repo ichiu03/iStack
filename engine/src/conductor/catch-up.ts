@@ -29,8 +29,9 @@ import {
 } from "../api.ts";
 import type { Gh } from "../gh.ts";
 import { readCostKinds } from "../registry.ts";
-import { staysUndone } from "../review/done-check.ts";
+import { ciFailed, staysUndone } from "../review/done-check.ts";
 import { BLOCK, plain } from "../review/plain.ts";
+import { CLASH } from "../review/result.ts";
 import { prOf } from "./approval.ts";
 import { type BoardTickets, clockTime, plainNames, readBoard } from "./board.ts";
 import {
@@ -57,7 +58,7 @@ import {
 } from "./catch-up-picks.ts";
 import type { Basis, Made, Move, Payer, Whose } from "./catch-up-rows.ts";
 import { changesChecks, checkNotes } from "./check-lines.ts";
-import { CONFLICTS, leftOpenBy, NO_CHECKS, settlesItself } from "./clashes.ts";
+import { CONFLICTS, leftOpenBy, NO_CHECKS, ONLY_GITHUB, settlesItself } from "./clashes.ts";
 import { NEVER_FITS, type StartLimits, startLimits, today } from "./dispatch.ts";
 import { ghProblem } from "./gh-problem.ts";
 import {
@@ -72,9 +73,11 @@ import {
 import { firstSentences, lastWords } from "./last-words.ts";
 import { type LiveReads, liveReads } from "./live-reads.ts";
 import type { MergeRow } from "./merge-rows.ts";
+import { brokeMain, whyMerged } from "./merged-words.ts";
 import {
   autoMergeSetting,
   GOING_IN,
+  goesElsewhere,
   MISSED,
   type Readiness,
   readiness,
@@ -214,12 +217,6 @@ function proofOf(store: TicketStore, repo: string, pr: number | null, at: string
   return row.state === "merged" || soon ? row.proof : null;
 }
 
-/** Whether a merge broke main and is being undone, or was: the report says so instead of calling it merged. */
-function broke(store: TicketStore, repo: string, pr: number | null): boolean {
-  const state = pr === null ? undefined : store.mainWatch(repo, pr)?.state;
-  return state === "broke" || state === "undone";
-}
-
 /**
  * The tickets merged in the period: by the engine, with what it went by, and by the user. One whose
  * merge broke main or was undone since isn't, nor twice when it was merged again.
@@ -233,9 +230,11 @@ function shipped({ store, board, tickets, since, until }: Reading) {
     const ticket = tickets.find((one) => one.number === number);
     if (ticket?.state !== "merged" || last.get(number) !== at) continue;
     const entry = { ...about(store, ticket), at };
-    if (broke(store, board.repo, entry.pr)) continue;
-    const proof = proofOf(store, board.repo, entry.pr, at);
-    if (proof) merged.push({ ...entry, risk: ticket.risk, ...proof });
+    const { pr } = entry;
+    if (pr !== null && brokeMain(store, board.repo, pr)) continue; // the report says that instead
+    const proof = proofOf(store, board.repo, pr, at);
+    const why = whyMerged(store, board.repo, pr);
+    if (proof) merged.push({ ...entry, risk: ticket.risk, ...proof, ...why });
     else byUser.push(entry);
   }
   return { merged, shipped: byUser };
@@ -364,7 +363,7 @@ function warnings(live: Readiness | undefined, one_way = live?.one_way): string[
   const { moved } = live?.latest ?? {};
   const all = [
     one_way && `it can't be undone (${one_way})`,
-    live?.risk.raised,
+    live?.unsafe ?? live?.risk.raised,
     moved && `since it was checked, ${moved}`,
   ].filter(Boolean);
   return all.length ? [`Look closely: ${all.join("; ")}.`] : [];
@@ -413,9 +412,9 @@ function mergeRow({ store, board, live }: Reading, { number, pr }: BoardTicket) 
 /** CI on a finished PR's head: as GitHub shows it, or as it last was. */
 function ciWord({ run }: BoardTicket, live: Readiness | undefined): string {
   if (!live) return `CI ${run?.ci?.passed ? "passed" : "failed"} when iStack last looked`;
-  const { state } = live.page.ci;
-  if (state === "success") return "CI passed";
-  return state === "failure" ? "CI failed" : "CI hasn't finished";
+  const { ci } = live.page;
+  if (ci.state === "success") return "CI passed";
+  return ci.state === "failure" ? ciFailed(ci) : "CI hasn't finished";
 }
 
 /** The done check's flag on a done criterion, as a review's notes keep it. */
@@ -515,7 +514,31 @@ function flags(reading: Reading, ticket: BoardTicket) {
 
 const ONLY_YOU = "Only you can add the tests-approved label.";
 
-/** A ticket whose PR is finished: for the user to check or to label, or to try as iStack merges it. */
+const SETTLES =
+  "It clashes with what has merged since: its agent settles that next, in the same PR";
+
+/**
+ * What clashes with a finished PR, by what GitHub shows, else by the engine's last look: its own
+ * conflicts, or a pull request nobody works on any more; and whether its agent settles that, which it
+ * does only of conflicts with the default branch that git finds too, while reviews are on.
+ */
+function clashOf(reading: Reading, ticket: BoardTicket) {
+  const now = reading.live.get(ticket.number);
+  const why = (now ?? mergeRow(reading, ticket))?.why ?? "";
+  const conflicts = now ? now.conflicts && !settlesItself(why) : why === CONFLICTS;
+  const left = leftOpenBy(why) ?? leftOpenBy(now ? null : (ticket.run?.review_wait ?? null));
+  const nothing = ticket.run?.review_wait === ONLY_GITHUB;
+  const agents = reading.board.reviews.state === "on" && !goesElsewhere(why) && !nothing;
+  return { left, conflicts, settled: conflicts && !left && agents };
+}
+
+/** What iStack does about one whose agent settles it. */
+function settling(reading: Reading, ticket: BoardTicket): string {
+  const wait = ticket.run?.review_wait;
+  return wait ? `${SETTLES}. Waiting: ${told(wait, reading.input)}.` : `${SETTLES}.`;
+}
+
+/** A ticket whose PR is finished: for the user to check or to label, or to try as iStack goes on with it. */
 function toCheck(reading: Reading, ticket: BoardTicket): CatchUpWaiting | CatchUpReady {
   const now = reading.live.get(ticket.number);
   const { notes, label } = flags(reading, ticket);
@@ -523,6 +546,10 @@ function toCheck(reading: Reading, ticket: BoardTicket): CatchUpWaiting | CatchU
   const passed = whyCheck(reading, ticket, now);
   const risk = riskNow(ticket, now);
   const one_way = now?.one_way ?? keptOneWay(reading, ticket);
+  if (clashOf(reading, ticket).settled) {
+    const next = settling(reading, ticket);
+    return { ...about(reading.store, ticket), risk, why: passed, next, notes };
+  }
   if (onIt(reading, not_merged)) {
     const next = `${not_merged}${afterThat(not_merged, label, risk, one_way)}`;
     return { ...about(reading.store, ticket), risk, why: passed, next, notes };
@@ -591,10 +618,17 @@ function known(reading: Reading, ticket: BoardTicket, run: Attempt | undefined):
     agentOff: off ? told(off, input) : null,
     reason: ticket.route?.reason ?? "",
     ...{ cause: run ? causeOf(run) : null, said: words.has(run?.log ?? "") },
-    corrected: hasCorrected(reading, run),
+    ...{ corrected: hasCorrected(reading, run) },
+    clashes: (run && causeOf(run)) !== "user" && stillClashes(reading, ticket),
     one_way: reading.live.get(ticket.number)?.one_way ?? keptOneWay(reading, ticket),
     mostFailures: limits?.max_failed_attempts ?? null,
   };
+}
+
+/** Whether its agent was last asked to settle a clash of its PR, which GitHub doesn't say is gone. */
+function stillClashes({ store, live }: Reading, { repo, number }: BoardTicket): boolean {
+  const last = store.latestReview(repo, number);
+  return last?.adapter === CLASH && !last.stale && live.get(number)?.conflicts !== false;
 }
 
 /** When a ticket came to the state it is in. */
@@ -654,14 +688,15 @@ function toStart(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
  * What a ticket that stopped waits for, more closely: an answer, a yes to Alfred's corrected one, a look at
  * what isn't proven, an issue of the user's own, or null.
  */
-function stoppedFor({ sent_back, route, last_try }: BoardTicket, { corrected }: Known) {
+function stoppedFor({ sent_back, last_try }: BoardTicket, known: Known) {
   if (sent_back) return null;
-  if (isForeign(route?.reason ?? null)) return "foreign";
+  if (isForeign(known.reason)) return "foreign";
   if (last_try?.outcome === "ticket_problem") {
     if (last_try.changed) return null;
-    return corrected ? "corrected" : "problem";
+    return known.corrected ? "corrected" : "problem";
   }
-  return isUnproven(route?.reason ?? null) ? "unproven" : null;
+  if (known.clashes) return "clash_stuck";
+  return isUnproven(known.reason) ? "unproven" : null;
 }
 
 /** A ticket that is with the user: it stopped, or they sent it back. */
@@ -718,27 +753,25 @@ function neverFits({ state, start, run }: BoardTicket): boolean {
 
 /** Whether a PR's checks can't run on it, before its first review, as it clashes. */
 const unchecked = ({ state, run }: BoardTicket) =>
-  state === "in_review" && !run?.review && run?.review_wait === NO_CHECKS;
+  state === "in_review" &&
+  !run?.review &&
+  [NO_CHECKS, ONLY_GITHUB].includes(run?.review_wait ?? "");
 
 /** What is in the way of a PR: its own conflicts, or a pull request nobody works on any more. */
 type InItsWay = "conflicts" | NonNullable<ReturnType<typeof leftOpenBy>>;
 
 /**
  * The clash of a PR in review that is the user's to settle, however far it got; null for none, or for one
- * that iStack settles. By what GitHub shows, else by the engine's last look. Whatever else can settle one
- * without the user is asked before this.
+ * that iStack settles: its agent, or whatever merges one before it.
  */
 function clashFor(reading: Reading, ticket: BoardTicket): InItsWay | null {
-  const { number, state, github } = ticket;
   if (unchecked(ticket)) return "conflicts";
-  if (state !== "in_review" || github !== "open") return null;
-  const now = reading.live.get(number);
-  const why = now ? now.why : (mergeRow(reading, ticket)?.why ?? null);
-  const conflicts = now ? now.conflicts && !settlesItself(why ?? "") : why === CONFLICTS;
-  return leftOpenBy(why) ?? (conflicts ? "conflicts" : null);
+  if (ticket.state !== "in_review" || ticket.github !== "open") return null;
+  const { left, conflicts, settled } = clashOf(reading, ticket);
+  return left ?? (conflicts && !settled ? "conflicts" : null);
 }
 
-/** A PR with a clash that only the user can settle: GitHub can't by itself, and no agent is told to. */
+/** A PR with a clash that is the user's: GitHub can't settle it by itself, and no agent is told to. */
 function toUnclash(reading: Reading, ticket: BoardTicket, clash: InItsWay): CatchUpWaiting {
   const own = unchecked(ticket) ? "clash" : "clash_late";
   const kind = clash === "conflicts" ? own : "clash_left";
@@ -861,7 +894,9 @@ function setbacks(reading: Reading) {
   }
   for (const { number, at, result } of store.sentBack(board.repo, since, until)) {
     if (at < (all.get(number)?.at ?? "")) continue;
-    const found = result.adapter === "ci" ? "" : quoted(result.summary, input, NOBODY);
+    const found = ["ci", CLASH].includes(result.adapter)
+      ? ""
+      : quoted(result.summary, input, NOBODY);
     const why = sentence(fixesAsked(result));
     all.set(number, { list: "sent_back", at, why, said: null, reviewer_said: found || null });
   }
@@ -1194,11 +1229,11 @@ function stands({ store, board, until }: Lately & { board: BoardTickets }): stri
   return JSON.stringify(main ? [...tickets, main] : tickets);
 }
 
-/** What a report has the user do, and iStack merge, to compare two by. */
+/** What a report has the user do, and iStack merge or first settle, to compare two by. */
 const asks = ({ waiting, ready }: CatchUp): string =>
   JSON.stringify([
     waiting.map((one) => [one.number, one.for, one.what, one.recommended]),
-    ready.map(({ number }) => number),
+    ready.map(({ number, next }) => [number, next.startsWith(SETTLES)]),
   ]);
 
 /** Whether the unread report still says what `made`, a new one, does: then it stands. */

@@ -19,12 +19,14 @@ import {
   Totals,
 } from "../ledger/claude-code.ts";
 import { costUsd } from "../ledger/prices.ts";
+import { CLASH } from "../review/result.ts";
 import { type LockPlaces, locked } from "../try/lock.ts";
 import { branchChange } from "./branch-files.ts";
-import { type BriefInput, buildBrief } from "./brief.ts";
+import { type BriefInput, buildBrief, clashOf } from "./brief.ts";
 import { lookBrief, type News, newPlace, resumedBrief } from "./brief-again.ts";
 import { planBrief } from "./brief-plan.ts";
 import { browserHere, getBrowser } from "./browser.ts";
+import { bringBase, type PrClash, prClash, startMerge } from "./clash-run.ts";
 import {
   apiFailure,
   claudeArgs,
@@ -60,6 +62,8 @@ import {
   defaultTip,
   discard,
   GithubFiles,
+  git,
+  hardened,
   harvest,
   isolatedClone,
   mirrorOf,
@@ -68,6 +72,7 @@ import {
   packageJson,
   pushIncoming,
   readHanded,
+  SAFE,
   saveWork,
   serial,
   unsafeToInstall,
@@ -88,6 +93,7 @@ import { opensApp, placeTool } from "./prove-tool.ts";
 import { pstackSteps, stepsAgain } from "./pstack-steps.ts";
 import { closingOnly, publicText } from "./public-text.ts";
 import { findSecret } from "./secrets.ts";
+import { checkSettled } from "./settled.ts";
 import { type SkillEdit, skillOf, skillRule, withSkillEdit, withSkillNote } from "./skill-edit.ts";
 import { asksOnlyProof } from "./wanted-proof.ts";
 import {
@@ -483,7 +489,9 @@ export class ClaudeRun implements WorkerRun {
     const clone = await this.ownClone(tools);
     const fix = await this.fixToMake(clone);
     const saved = await this.savedWork(clone);
-    const scripts = scriptsOf(await packageJson(clone.dir));
+    const scripts = scriptsOf(await packageJson(clone.dir)); // before a merge: that file may clash
+    const clash = clashOf(fix);
+    if (clash) await this.#startMerge(clone, clash);
     const env: NodeJS.ProcessEnv = {
       ...runEnv(deps.env, clone.tmp, clone.dir, attempt.session),
       EVIDENCE: evidenceDir(attempt.log),
@@ -610,7 +618,7 @@ export class ClaudeRun implements WorkerRun {
         this.context.corrected?.(),
       ),
       pstack: this.onlyLooks ? pstackReading(playbooks) : pstackSection({ dir: playbooks, type }),
-      steps: `${pstackSteps({ dir: playbooks, log: seen.log, base: clone.base, trivial })}\n${proofSection(proof)}`,
+      steps: `${pstackSteps({ dir: playbooks, log: seen.log, base: scopeOf(clone), trivial })}\n${proofSection(proof)}`,
       ...(skill && { skill: skillRule(seen.log, skill) }),
     };
     const news = await this.#news(clone, seen, playbooks, proof);
@@ -679,7 +687,7 @@ export class ClaudeRun implements WorkerRun {
     const mine = then.pushed ?? then.base ?? "";
     return {
       ...{ resume, dir: seen.dir, playbooks, otherPstack: (await this.#pickPstack()).isOther },
-      steps: `${stepsAgain({ ...{ dir: playbooks, log: seen.log, base: clone.base }, trivial: this.context.trivial })}\n${proofAgain(proof)}`,
+      steps: `${stepsAgain({ ...{ dir: playbooks, log: seen.log, base: scopeOf(clone) }, trivial: this.context.trivial })}\n${proofAgain(proof)}`,
       changed: await changedSince(clone, then.main ?? "", env),
       ...(attempt.fix_pr && { onPr: await changedSince(clone, mine, env, clone.base) }),
       rewritten: then.ticket !== ticket,
@@ -763,7 +771,21 @@ export class ClaudeRun implements WorkerRun {
     this.context.log(...lines);
   }
 
-  /** For a fix run: what it changes its PR for, its clone checked to start at the commit reviewed, if one was. */
+  /** Starts the merge of the newest base in its clone, for claude to settle what clashes. */
+  async #startMerge(clone: Clone, { commit, branch, files }: PrClash): Promise<void> {
+    const { deps, log } = this.context;
+    const g = async (args: string[], vars: NodeJS.ProcessEnv) => {
+      const env = { ...hardened(toolEnv(deps.env)), ...vars };
+      return (await git(["-C", clone.dir, ...SAFE, ...args], env)).trim();
+    };
+    clone.begun = await startMerge(g, commit, join(clone.tmp, "begun.index"));
+    log(`merging ${branch} at ${commit} into it; files that clash: ${files.length}`);
+  }
+
+  /**
+   * For a fix run: what it changes its PR for, its clone checked to start at the commit reviewed, if one
+   * was. For one that settles a clash, also what clashes now, with the newest base in the clone (bringBase).
+   */
   protected async fixToMake(clone: Clone): Promise<(Fix & { body: string }) | undefined> {
     const { attempt, deps, fix } = this.context;
     if (!fix) return undefined;
@@ -772,7 +794,15 @@ export class ClaudeRun implements WorkerRun {
     }
     const gh = forRepo(deps.gh, attempt.repo);
     const view = JSON.parse(await gh(["pr", "view", String(fix.pr), "--json", "body"]));
-    return { ...fix, body: (view as { body: string }).body };
+    const { body } = view as { body: string };
+    const settles = "review" in fix && fix.review.adapter === CLASH && !this.onlyLooks;
+    if (!settles) return { ...fix, body };
+    const env = toolEnv(deps.env);
+    const to = { branch: clone.defaultBranch, commit: await defaultTip(clone, env) };
+    const clash = await prClash(clone.mirror, clone.base, to, env);
+    if (!clash.files.length) throw new Error(`PR #${fix.pr} no longer clashes with ${to.branch}`);
+    await bringBase(clone, to.commit, env);
+    return { ...fix, body, clash };
   }
 
   /** The work an earlier try left, once it is in the clone; without it, the run starts afresh. */
@@ -1061,12 +1091,17 @@ export class ClaudeRun implements WorkerRun {
   }
 
   /** The commits to push of a snapshot, checked, with the run's edit of the skill on top if it left one. */
-  async #toPush(clone: Clone, made: string): Promise<SkillEdit> {
+  async #toPush(
+    clone: Clone,
+    made: string,
+    said: { body: string; before: string },
+  ): Promise<SkillEdit> {
     const { attempt, deps, log } = this.context;
     const env = toolEnv(deps.env);
     const check = () => checkIncoming(clone, made, env);
     if (made !== clone.base) await check();
     const own = await withoutMentions(clone, made, env);
+    await checkSettled(clone, own, said, env);
     const skill = await withSkillEdit(clone, own, attempt.log, env);
     if (skill.problem) log(`its edit of the skill was left out: ${skill.problem}`);
     // Refuses a run that made nothing at all, but one that only had proof to hand in.
@@ -1078,12 +1113,16 @@ export class ClaudeRun implements WorkerRun {
    * Pushes what the run asked for in its outbox (see prFiles). First one snapshot of its branch
    * into the mirror (harvest); everything after reads the mirror, so nothing the worker still
    * changes counts. Then its outbox, read untrusted; the snapshot checked (checkIncoming: commits,
-   * ancestry, size, secrets); its edit of the skill that proves a change, put on top (skill-edit.ts);
+   * ancestry, size, secrets; checkSettled, by the body its PR has `before`); its edit of the skill that proves a change, put on top (skill-edit.ts);
    * `weigh`, for one that says its change is trivial; `ready`, for a last check; and the push from the mirror. Answers the title it wrote and the file
    * holding the PR body to send (#toSend, with `note`), and the commit its PR stays at when it handed in
    * proof alone; null when it asked for nothing.
    */
-  async #pushAsked(note?: string, ready: (clone: Clone) => Promise<void> = async () => {}) {
+  async #pushAsked(
+    note?: string,
+    ready: (clone: Clone) => Promise<void> = async () => {},
+    before = "",
+  ) {
     const clone = this.clone;
     const { attempt, deps, log } = this.context;
     if (!clone) throw new Error("it has no clone");
@@ -1094,10 +1133,12 @@ export class ClaudeRun implements WorkerRun {
       const words = await this.#words();
       if (words === null) return null;
       const { weigh } = this.context;
-      const skill = await this.#toPush(clone, made).catch(async (error) => {
-        if (error instanceof GithubFiles) await weigh?.(() => Promise.reject(error));
-        throw error;
-      });
+      const skill = await this.#toPush(clone, made, { body: words.body, before }).catch(
+        async (error) => {
+          if (error instanceof GithubFiles) await weigh?.(() => Promise.reject(error));
+          throw error;
+        },
+      );
       const { tip } = skill;
       const same = tip === clone.base;
       if (!same) await weigh?.(() => branchChange(clone, tip, env));
@@ -1174,6 +1215,9 @@ export class ClaudeRun implements WorkerRun {
           : now.headRefOid !== clone.base && `got other commits (now ${now.headRefOid})`;
       if (moved) throw new Superseded(`PR #${pr} ${moved} while it ran, so nothing was pushed`);
     };
+    const settles = this.clone?.merged !== undefined;
+    const said = settles ? await github(gh(["pr", "view", String(pr), "--json", "body"])) : "{}";
+    const { body = "" } = JSON.parse(said) as { body?: string };
     let did = `pushed its fixes to PR #${pr}`;
     const only = async () => {
       if (!this.clone || !(await this.#onlyDisputes())) return null;
@@ -1182,7 +1226,7 @@ export class ClaudeRun implements WorkerRun {
       const words = await this.#words();
       return { sent: words && (await this.#toSend(words.body, note)), same: null };
     };
-    const pushed = await this.#pushAsked(note, still).catch(async (error) => {
+    const pushed = await this.#pushAsked(note, still, body).catch(async (error) => {
       const answer = error instanceof NoCommits ? await only() : null;
       if (answer) return answer;
       const moved = this.clone && (await still(this.clone).catch((one) => one));
@@ -1225,6 +1269,9 @@ export class ClaudeRun implements WorkerRun {
     return { models, effort, tokens, usd, sessions };
   }
 }
+
+/** What a run's own changes are looked at against: where it started, or the base it merges in. */
+const scopeOf = ({ base, merged }: Clone) => merged ?? base;
 
 /** The PR body to send: it closes the run's own issue, whether it says so or not, and no other (closingOnly). */
 export function prBody(body: string, repo: string, number: number): string {

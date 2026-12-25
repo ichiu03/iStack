@@ -49,6 +49,7 @@ levels:
       - "engine/src/conductor/secrets.ts"    # the secret scan
       - "engine/src/conductor/skill-edit.ts" # changes the skill that proves a change
       - "engine/src/conductor/isolation.ts"  # deletes agents' copies
+      - "engine/src/conductor/settled.ts"    # says whether an agent settled a clash
       - "engine/src/conductor/evidence*.ts"  # reads untrusted evidence, keeps it and deletes it
       - "engine/src/conductor/proof-brief.ts" # what an agent has to show
       - "engine/src/conductor/wanted-proof.ts" # and what proof the user asked for

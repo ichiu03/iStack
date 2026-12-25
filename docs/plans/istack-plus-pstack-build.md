@@ -475,6 +475,7 @@ change 4.2; those stay as built until their replacement is in.
 
 **10.13 The journaling app** (replaces 3.7)
 - Passes when: its first ticket goes from your call to one approved PR in its own private repo.
+- Before its first feature, the repo has strict types, lint, tests and the check for repeated code, and CI requires them (row 18 of 2026-12-24).
 - Proof: the ticket, the run, the PR and the ledger row.
 - Risk: medium, first live use. Waits for: 10.1 to 10.6, 10.8, 10.9, 10.12, and you. Reviewer: no. Lock: no.
 
@@ -750,3 +751,25 @@ change 4.2; those stay as built until their replacement is in.
   work tree, aren't asked about. 8.1 (#168): its check found that a change checked as low and raised later could merge unproven; it is checked
   again as what it is now. "Try it" for web apps is up as #169: its check found that a version could pick the looser lock by calling itself
   iStack; what a repo is, is now asked of its default branch. 10.4 has started with its first step, going on from the save.
+- 2026-12-24: The trivial path (10.5) has started, and its first version is read: the agent says why a change is trivial, iStack answers from
+  the files really changed before anything is pushed, and refuses once per ticket. It is proven with real engine runs once #168 is in, then
+  gets one fresh check. Going on from the save (10.4, first step) is read too, with nothing to redo: a killed run's successor starts where the
+  work began, with the packages of that commit. #168 now checks a change again as the risk it has now, once for each commit and risk. #146 has
+  joined the group: a settled clash is never a small fix, and a run that settles one has nothing to dispute. Both are with a fresh checker for
+  just that. "Try it" for web apps (#169) has its four points fixed and waits for GitHub's tests. Found on the way, in code that is in: another
+  repo's run could add a proof tool of its own and get the looser lock, as the clone was asked and not the default branch. Being fixed.
+- 2026-12-24: Row 18, from the other chat: what must stay true belongs in the code itself. Its first part is up as #170: a mistake made twice is stopped by
+  the first that works of the code's own shape, types, a lint rule or a hook, and a test, with words last, and every worker is told the same
+  order. It is read, and right. The second part, a mistake that the final check finds on two tickets, is being built there. A new repo that
+  starts strict goes with 10.13. The fix for the proof tool's lock is read too, and opens once #169 is in.
+- 2026-12-25: Agents settling their own clashes is in (#146). It belongs to 8.2, which was counted already, so still 60 of 75. Its last check found nothing
+  that gets past the group; three small notes come as a follow-up. #168's last check found no way to merge what should have waited, but wrong
+  words (a change its files make medium was called high, and got the whole group) and checks paid for twice: fixed there with the join. After it, on its own: the
+  group is told the ticket's label and not what the files make of it, so for a high change nobody is asked what makes it safe.
+  "Try it" for web apps (#169) waits, though the required checks pass: a real Vite app didn't open on GitHub's macOS 26, where it had been tried once before and did.
+  On the user's Mac, also macOS 26, it opened 225 of 225 times behind the same lock, with Vite's packages there already. The test didn't print why; it does now. By itself it
+  opened 25 of 25 times on GitHub too, so a throwaway branch now runs its whole file many times there.
+  GitHub's tests also caught that the checker of a planted mistake wasn't told the names of earlier ones, by which it could tell the two apart (#173): fixed.
+  The three small notes of #146 are up as #174.
+  Going on from the save (10.4, first step) is up as #172, and row 18's two parts, joined under one name, as #173 in place of #170 and #171. Each has one
+  fresh checker. The daily limit as the only limit (10.2) starts on top of #172. The trivial path (10.5) is read again and waits for #168.

@@ -11,7 +11,7 @@ import type {
   TicketKey,
 } from "../api.ts";
 import { plain } from "../review/plain.ts";
-import type { ReviewResult } from "../review/result.ts";
+import { CLASH, type ReviewResult } from "../review/result.ts";
 import { isAgain, lastClashed } from "./again.ts";
 import { isUnproven } from "./catch-up-picks.ts";
 import { PLANNED } from "./plan.ts";
@@ -100,6 +100,11 @@ const MEANS: [RegExp, string, Cause][] = [
   [
     /^couldn't (?:open its|push to) PR.*?: it asked for a PR but committed nothing/,
     "It ended without handing in any work",
+    "own",
+  ],
+  [
+    /^couldn't (?:open its|push to) PR.*?: it didn't settle the clash/,
+    "It didn't settle what clashes with the changes merged since",
     "own",
   ],
   [/^couldn't (?:open its|push to) PR/, "Its work couldn't be handed in on GitHub", "own"],
@@ -277,7 +282,7 @@ export function triesOf(store: TicketStore, { repo, number }: TicketKey): string
 /** What its review, or CI, sent the ticket's PR back for, in a sentence or two. */
 function sentBack(store: TicketStore, ticket: TicketKey, fix: PendingFix): string {
   const asked = askedFor(fix.review, fix.pr);
-  if (!lastClashed(store, ticket)) return asked;
+  if (!lastClashed(store, ticket) || fix.review.adapter === CLASH) return asked;
   return `Its work had passed, then other changes came into its branch. ${asked}`;
 }
 

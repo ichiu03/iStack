@@ -10,6 +10,7 @@ import type { PriceTable } from "../ledger/prices.ts";
 import type { Row } from "../mistakes.ts";
 import type { ReviewResult } from "../review/result.ts";
 import type { BranchChange } from "./branch-files.ts";
+import type { PrClash } from "./clash-run.ts";
 import type { IsolationPlaces } from "./isolation.ts";
 import type { TrivialAnswer } from "./trivial.ts";
 import type { Undone } from "./undo-words.ts";
@@ -24,6 +25,8 @@ export interface ReviewFix {
   /** The PR's head the review judged, and the commit the run must start from. */
   head: string;
   review: ReviewResult;
+  /** What clashes as its run starts, for one that settles a clash (its adapter says so). */
+  clash?: PrClash;
 }
 
 /** Another answer the user picked to a question of taste, all in the agent's own words. */

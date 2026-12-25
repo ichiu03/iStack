@@ -410,8 +410,10 @@ describe("an unread report", FLOW, () => {
     // A night's end asks GitHub itself, also before the engine has looked at merging it.
     const night = await catchUp(source(), "night_end");
     expect(night).toMatchObject({
-      ready: [],
-      waiting: [{ number: TICKET, recommended: { pick: "Update its branch on GitHub." } }],
+      ready: [
+        { number: TICKET, next: expect.stringMatching(/clashes .*: its agent settles that/) },
+      ],
+      waiting: [],
     });
     m.w.github.pr.mergeable = "MERGEABLE";
     expect((await m.catchUp()).waiting).toEqual([]);

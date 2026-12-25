@@ -33,6 +33,11 @@ async function merging(...options: Parameters<typeof mergeWorld>): Promise<Merge
   world = m;
   return m;
 }
+/** Switches the automatic reviews off, and with them what settles a clash. */
+async function reviewsOff(m: MergeWorld) {
+  const registry = m.w.file("agents.yaml");
+  await writeFile(registry, switchReviews(await readFile(registry, "utf8"), false));
+}
 async function starting(...numbers: number[]): Promise<StartsWorld> {
   const w = await startsWorld(...numbers.map((n) => issue(n, DOCS_TICKET)));
   world = w;
@@ -132,6 +137,7 @@ describe("a pull request that gets a conflict after its review", FLOW, () => {
     await m.set(merges);
     m.w.github.pr.mergeable = "CONFLICTING";
     await m.merges.poll();
+    await reviewsOff(m); // else its agent settles it
     m.pass(11 * MINUTE);
     const { waiting, ready } = await settled(m);
     expect(waiting).toMatchObject([CLASH]);
@@ -146,6 +152,38 @@ describe("a pull request that gets a conflict after its review", FLOW, () => {
     if (label) expect(after.waiting).toMatchObject([{ for: "label" }]);
     else expect([...after.waiting, ...after.ready]).toMatchObject([{ number: TICKET }]);
     expect(after.waiting.map((one) => one.for)).not.toContain("clash");
+  });
+});
+
+describe("one whose agent settles it, as reviews are on", FLOW, () => {
+  const agents = expect.stringMatching(/^It clashes with .*: its agent settles that next/);
+
+  it.each(["off", "on"] as const)("is nothing for the user, with merging %s", async (switched) => {
+    const m = await merging();
+    await m.w.review();
+    await m.set(switched);
+    m.w.github.pr.mergeable = "CONFLICTING";
+    await m.merges.poll();
+    m.pass(11 * MINUTE);
+    const { waiting, ready } = await settled(m);
+    expect([waiting, ready]).toMatchObject([[], [{ number: TICKET, next: agents }]]);
+  });
+
+  it("is theirs once reviews are paused, or it goes into another branch", async () => {
+    const m = await merging();
+    await m.w.review();
+    m.w.github.pr.mergeable = "CONFLICTING";
+    m.github.view.baseRefName = "other";
+    m.pass(11 * MINUTE);
+    expect((await settled(m)).waiting).toMatchObject([{ number: TICKET, for: "clash" }]);
+    m.github.view.baseRefName = "main";
+    m.pass(11 * MINUTE);
+    expect((await settled(m)).waiting).toEqual([]);
+    m.w.inStore((store) =>
+      store.pauseReviews(FAKE_REPO, "a login was refused", m.now().toISOString()),
+    );
+    m.pass(11 * MINUTE);
+    expect((await settled(m)).waiting).toMatchObject([{ number: TICKET, for: "clash" }]);
   });
 });
 
@@ -297,6 +335,19 @@ describe("a pull request whose review passed but whose done check didn't", FLOW,
       expect(after.waiting[0]?.why).toContain("C1 is unproven");
     },
   );
+
+  it("isn't the user's yet while it clashes, which its agent settles first", async () => {
+    const m = await unproven({ merges: "on" });
+    guardSays(m, FINE);
+    m.w.github.pr.mergeable = "CONFLICTING";
+    m.pass(11 * MINUTE);
+    await m.merges.poll();
+    expect(m.state()).toBe("in_review");
+    m.w.github.pr.mergeable = "MERGEABLE";
+    m.pass(11 * MINUTE);
+    await m.merges.poll();
+    expect(m.state()).toBe("needs_user");
+  });
 
   it("goes on while its checks still run, and an unread report is made anew once they don't", async () => {
     const m = await unproven({ ci: "pending" });

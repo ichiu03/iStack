@@ -5,7 +5,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { MINUTE } from "../../test-support/merge-world.ts";
-import { switchReviews } from "../../test-support/review-world.ts";
+import { switchReviews, TICKET } from "../../test-support/review-world.ts";
 import { type Check, type UndoWorld, undoWorld } from "../../test-support/undo-world.ts";
 import { mirrorOf, serial } from "../src/conductor/isolation.ts";
 
@@ -194,6 +194,35 @@ describe("the undo waits", FLOW, () => {
     u.github.guard = { state: "success", description };
     await u.settle();
     expect(undo().state).toBe("MERGED");
+  });
+
+  it("for the user when others' changes clash with it, and is never an agent's to settle", async () => {
+    await undoOpen();
+    const [theirs = ""] = u.git("diff", "--name-only", `main...${u.w.github.head}`).split("\n");
+    u.onMain({ "nine.txt": "someone's nine\n", [theirs]: "someone's too\n" }, "failure");
+    u.w.github.pr.mergeable = "CONFLICTING";
+    await undoPasses();
+    const runs = () => u.w.inStore((store) => [TICKET, 9].map((n) => store.attempts(FAKE_REPO, n)));
+    const before = JSON.stringify(runs());
+    for (let i = 0; i < 3; i++) {
+      await u.w.review();
+      await u.look();
+    }
+    const { mergeable } = JSON.parse(
+      await u.gh(["pr", "view", String(undo().number), "-R", FAKE_REPO, "--json", "mergeable"]),
+    );
+    expect([mergeable, undo().state]).toEqual(["CONFLICTING", "OPEN"]);
+    expect(await says()).toContain(
+      "what others changed since clashes with it, so repair main yourself",
+    );
+    expect([JSON.stringify(runs()), u.state(9)]).toEqual([before, "merged"]);
+    const { tickets } = await u.board();
+    expect(tickets.filter((one) => one.again || one.state === "approved")).toEqual([]);
+    expect(u.writes()).toEqual(["pr create --base"]);
+    // The ticket's own is its agent's, once main is whole again.
+    expect(u.w.inStore((store) => store.reviewWait(FAKE_REPO, TICKET))).toBe(
+      "main has to pass its checks first",
+    );
   });
 
   it("while the guard hasn't said anything yet", async () => {
