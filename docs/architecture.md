@@ -2382,7 +2382,8 @@ pstack's text steers every agent, so a run works by the newest version, but neve
   the command what the ticket's page said (`tell`, `--repo-is`).
 - A web app in another repo (`web-app.ts`):
   - The same copy, install and lock, but no build and no Electron. `Script` (`prove/web-script.ts`) runs its `seed`, then its
-    script, each as `node --run`, on its fixed port or a free one. Once that answers, the page opens, then the app
+    script, each as `node --run`, on its fixed port or a free one. Once that answers twice, a quarter of a second apart (`isUp`: Vite first
+    opens its port for a moment to see whether it is free; the tool for proofs waits the same way), the page opens, then the app
     in front of it, both by `open`, in the user's own browser. The port is looked at again right before the script
     starts, and on a Mac lsof says who listens there once it answers: only this try's programs (their process group, or the
     mark) are opened, so never the user's own app on a fixed port (`isOurs`; elsewhere nobody asks).

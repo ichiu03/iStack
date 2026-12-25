@@ -35,6 +35,20 @@ export const answers = (port: number): Promise<boolean> =>
     socket.once("connect", () => end(true)).once("error", () => end(false));
   });
 
+/** How long after its first answer an app's port has to answer again. */
+const AGAIN_MS = 250;
+
+/**
+ * Whether an app's port is open for good. Vite opens its port for a moment to see whether it is free, closes it,
+ * and only then opens it to serve, so one answer says too little. It isn't asked for a page instead: Vite reads
+ * nothing while it only tries the port, and would wait for whoever sent something for good.
+ */
+async function isUp(port: number): Promise<boolean> {
+  if (!(await answers(port))) return false;
+  await sleep(AGAIN_MS);
+  return answers(port);
+}
+
 /** Throws when another program is on the port that an app is about to need. */
 export async function needs(port: number): Promise<void> {
   if (await answers(port)) throw taken(port);
@@ -115,7 +129,7 @@ export class Script {
   /** Waits until it answers on its port. */
   async up(port: number, ms = UP_MS): Promise<void> {
     const until = Date.now() + ms;
-    while (!(await answers(port))) {
+    while (!(await isUp(port))) {
       const over = await this.#over();
       if (over) throw over;
       if (Date.now() > until) throw this.#silent(port);
