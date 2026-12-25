@@ -8,7 +8,7 @@ the code again before building. Delete this file when 10.9 ships. Paths start at
 - **What breaks is the glue:** one `repo` in `main.ts`, the server and the window, plus five traps (section 1B) once two repos run at once.
 - **Design:** one engine, store, Runner, daily limit and window. A line `repo.<owner>/<name>=on` in `~/.istack/settings` (the pattern of `agent.<name>=on|off`) turns a repo on. It can't go in `.istack/agents.yaml`, because that file is public.
 - **The private repo starts on the Mac, with cloud off.** GitHub Free gives a private repo neither a ruleset nor an environment with secrets.
-- **No journaling code or ticket goes in before piece 2 passes.**
+- **No code or ticket of the second project goes in before piece 2 passes.**
 
 ## 1. Places that assume one repo or this repo
 

@@ -39,7 +39,7 @@ say otherwise.
   It times me, and iStack counts the approvals later fixed or undone.
 - **An outside reviewer (12)** checks the big PR when I have one (CodeRabbit, Greptile or Codex), else a fresh Claude.
 - **Playwright for every worker (14)**, so it can open and click through any app.
-- **The first real project (15)** is a new journaling web app in a private repo of its own, so iStack has to work on
+- **The first real project (15)** is a new web app in a private repo of its own, so iStack has to work on
   a second repo first.
 - **The benchmark (16)** gets two or three big tickets.
 - **Comments (17):** pstack's rule for old code too, later, one folder at a time. Markdown sparingly.

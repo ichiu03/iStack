@@ -411,7 +411,7 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
 ## Phase 10: what changed on 2026-12-24
 The decisions are at the top of `istack-plus-pstack.md`. These pieces replace 1.4, 2.6, 3.1, 3.2 and 3.7 and
 change 4.2; those stay as built until their replacement is in.
-**You can try:** give Alfred one big ticket for your journaling app, and get one PR to approve.
+**You can try:** give Alfred one big ticket for your second project, and get one PR to approve.
 
 **10.1 Opus 5.6 at medium effort for every role** (in, #160)
 - Passes when: (a) builders, checkers, Alfred and the group all run `claude-opus-5-6` at medium effort, whatever a ticket's labels or its earlier tries; (b) each role's model and effort can be changed in settings and hold for the next run; (c) its price is in `prices.yaml`, from Anthropic's page.
@@ -474,7 +474,7 @@ change 4.2; those stay as built until their replacement is in.
 - Proof: its own, then the usual fresh check here.
 - Risk: high, text from outside steers every agent. Waits for: nothing. Reviewer: yes. Lock: yes.
 
-**10.13 The journaling app** (replaces 3.7)
+**10.13 The second project** (replaces 3.7)
 - Passes when: its first ticket goes from your call to one approved PR in its own private repo.
 - Before its first feature, the repo has strict types, lint, tests and the check for repeated code, and CI requires them (row 18 of 2026-12-24).
 - Proof: the ticket, the run, the PR and the ledger row.
@@ -677,7 +677,7 @@ change 4.2; those stay as built until their replacement is in.
   proven, so 8.1 is back and 10.5 is only the trivial path: 75 pieces in all.
 - 2026-12-24: 10.4 and 10.9 are designed. My choices, until you say otherwise: the last stretch of a ticket may go
   straight into the big PR, which gets the harder checks; a ticket's two failed tries start again once a small PR has
-  landed; and new packages get installed inside the sandbox, as the journaling app starts with them.
+  landed; and new packages get installed inside the sandbox, as the second project starts with them.
 - 2026-12-24: Checking pstack in every worker (#157: 10.12) showed that a planning run couldn't write its plan with the Claude Code
   we pin, so a high-risk ticket would have come back without one. No test saw it, as the pretend Claude writes whatever it likes.
   Fixed (#158), with a check on the real Claude Code that GitHub's Macs run too. #157 itself has no blocker; eleven points went back.
@@ -935,7 +935,7 @@ change 4.2; those stay as built until their replacement is in.
   file that can't be read, the header keeps its old state. Its session's own window run goes on; then one fresh check, as a press on the wrong repo would be costly.
 - 2026-12-25, 12:59: #195's fault is fixed (ba1a24c5), read; its fresh check waits for the Mac. The late first run is explained: each opening of the store had SQLite read all of its statements, 298 where a few
   would do, and on a busy machine the run got too little time. Now a statement is read at its first use. Ten copies at once: 30 of 30 failed before, none of 30 after; here one takes 7.5 s, not 12.7. It goes in as a pull request
-  of its own, on a clean branch: its session's branch also carried the journaling app's first commit, which I keep as `new-repo-start` (acd2ced3), on this Mac and in that branch's past.
+  of its own, on a clean branch: its session's branch also carried the second project's first commit, which I keep as `new-repo-start` (acd2ced3), on this Mac and in that branch's past.
 - 2026-12-25, 13:02: The late first run's fix is #196. 10.4 step 4's fresh check (6652fe1c): fix first. One fault that matters: after an upload that fails half way, GitHub keeps its name taken for the rest of the run
   (actions/upload-artifact issue 839, read), and the sender tried that name for ever, so one bad upload ended all sending. Also: one file that GitHub can't hand over hid a newer one, and nothing tested the times the promise
   rests on. Eight findings went back, all to be fixed, with one trial on GitHub of an upload stopped half way. #195's fresh check runs.
@@ -958,3 +958,8 @@ change 4.2; those stay as built until their replacement is in.
   #194 went red on `daily-limit-cloud.test.ts`, whose 20 s weren't enough to see a run paused. That test reads the store all the time, which #196 made cheap: on GitHub it takes 2.2 and 2.5 s with #196, and 5 to 22 s in six runs without.
   So nothing in #194 changed but the join (ac03b39b). #198 had a run that started late, the same cause, and is joined too (dd451261).
   #195 is handed over: ten criteria with proof, its last window test corrected (214babeb), joined with #197 (1ba1bb9a), its text renewed. It merges once GitHub's tests pass.
+- 2026-12-25, 14:16: the check of the whole is done (seven reviewers, two that tried to refute them, 1,571,402 tokens). It read a local join of build/pstack with the six open branches.
+  Of 34 findings 33 stand: 4 must be fixed before anything goes on, 20 matter, 9 are small. They are in `istack-plus-pstack-check.md`, each with its group. The two that hold for iStack itself are on the way into `main`: a big pull request merges by itself after the user changed the ticket, and after Stop was pressed while the run handed in. The other two only show once a second repo is on: a call files its ticket in iStack's public repo, and a repo's name in another spelling waits for ever.
+  What holds, by their reading and runs: risk is worked out from the real files at every look, a yes belongs to one commit, undo takes back exactly one merge, and an agent's own words decide nothing.
+  Chosen without the user: groups A to E go to one session each, F to the one that knows the guard, G (a new package on the Mac) after step 4, H by me. One reader with fresh eyes looks at A, B and D at the end, as they change how things merge.
+  For the user: whether a yes on a call should also start the ticket (12), whether his six lines under "How to work" can go (5), which GitHub plan he has (32), a field for the daily amount (29), one writer at a time for now (4 and 34), the catch-up as a video, which was never built (33).
