@@ -118,6 +118,9 @@ export interface State {
   names: NamesSetting | null;
   nameText: string;
   namesError: string | null;
+  /** What the user is typing for the outside reviewer's login, null for nothing, and what went wrong. */
+  outsiderText: string | null;
+  outsiderError: string | null;
   saving: boolean;
   settingsError: string | null;
   sync: { at: number | null; running: boolean; error: string | null };
@@ -143,6 +146,7 @@ export const firstState = (): State => ({
   results: { window: "30d", read: null, error: null },
   ...{ voice: null, agents: [], saving: false, settingsError: null },
   ...{ autoMerge: null, cloud: null, roles: null, names: null, nameText: "", namesError: null },
+  ...{ outsiderText: null, outsiderError: null },
   sync: { at: null, running: false, error: null },
   report: { last: null, read: false, making: false, error: null, left: null },
   ...{ log: "Loading…", decisions: NOT_READ, noAlfred: null },

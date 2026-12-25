@@ -214,8 +214,19 @@ const STUCK = pick(
   "Its agent couldn't settle its conflicts with what has merged since. Once you have, ask for another review.",
 );
 
+/** One whose PR the outside reviewer never answered on (outside-review.ts). */
+const UNANSWERED = / hasn't reviewed the newest commit of PR #\d+ in \d+ hours, so you decide: /;
+export const isUnanswered = (reason: string | null): boolean => UNANSWERED.test(reason ?? "");
+
 /** What the engine writes on a ticket it gives to the user, and what helps; first match wins. */
 const STOPPED: [RegExp, CatchUpPick][] = [
+  [
+    UNANSWERED,
+    pick(
+      "Let it go on without that review.",
+      "iStack's own check has passed it, and every other rule still holds before it is merged.",
+    ),
+  ],
   [
     /^\d+ failed attempts, /,
     pick(CHANGE, "It keeps failing as it is, and one more try of the same rarely helps."),
@@ -455,6 +466,7 @@ const PRESS: [RegExp, Press][] = [
   [/^(?:Send it back|Answer it on the ticket|Change what its ticket asks for),/, "change"],
   [/^Correct what its issue says/, "change"],
   [/^Ask for another review\./, "review_again"],
+  [/^Let it go on without that review\./, "without_outside"],
   [/^(?:Look at what isn't proven|Check the pull request for|Update its branch on)/, "open_pr"],
   [/^Close or merge #/, "open_first"],
   [/^Raise or switch off the daily limit/, "settings"],
@@ -478,7 +490,7 @@ export function pressFor({
 type Closer =
   | "clash_stuck"
   | ("again" | "problem" | "corrected" | "foreign" | "limit_undo" | "limit_again")
-  | ("clash_late" | "clash_left" | "plan" | "pick" | "missed");
+  | ("clash_late" | "clash_left" | "plan" | "pick" | "missed" | "unanswered");
 
 /** What the user can do about each thing that waits. */
 const TODO: Record<CatchUpWaiting["for"] | Closer, string> = {
@@ -491,6 +503,7 @@ const TODO: Record<CatchUpWaiting["for"] | Closer, string> = {
   problem: "Change its ticket, then try again.",
   corrected: "Say yes to Alfred's corrected ticket, or change it yourself, then try again.",
   unproven: "Look at its pull request on GitHub, or ask for another review.",
+  unanswered: "Let it go on without that review, or ask for it again.",
   check: "Try it, then merge its pull request on GitHub.",
   label: "Look at the test changes, then add the tests-approved label on GitHub.",
   foreign: "File it again yourself, if you want it done.",
@@ -517,7 +530,7 @@ export function todoFor(what: keyof typeof TODO, github: GithubStatus): string {
 export const WHAT: Record<
   | CatchUpWaiting["for"]
   | ("again" | "saved" | "fix" | "problem" | "corrected" | "limit_review")
-  | ("clash_late" | "clash_left" | "plan" | "pick" | "missed"),
+  | ("clash_late" | "clash_left" | "plan" | "pick" | "missed" | "unanswered"),
   string
 > = {
   yes: "It is ready to start and needs your yes.",
@@ -530,6 +543,7 @@ export const WHAT: Record<
   missed: "It is finished, but the answer you picked couldn't be made.",
   fix: "Its pull request was sent back for fixes, and making them needs your yes.",
   stopped: "Work on it stopped, and it came back to you.",
+  unanswered: "iStack's own check passed it, but the outside reviewer never answered.",
   check: "It is finished, and waits for you to try and merge it.",
   label: "It is finished, but the test-change guard asks for your yes to what it changes.",
   resume: "It is built, but its review waits until you resume automatic reviews.",

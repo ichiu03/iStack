@@ -17,6 +17,7 @@ import {
   LOOKS,
   type LookSetting,
   type NamesSetting,
+  type OutsideSetting,
   REPORT_WINDOWS,
   type ReportWindow,
   type Results,
@@ -55,6 +56,7 @@ import { readHistory } from "./conductor/history.ts";
 import { canRun, launch, type Workers } from "./conductor/launch.ts";
 import { liveReads } from "./conductor/live-reads.ts";
 import { autoMergeSetting } from "./conductor/merges.ts";
+import { askAgain, goWithout } from "./conductor/outside-review.ts";
 import { readPage } from "./conductor/page.ts";
 import { plantedSetting } from "./conductor/planted.ts";
 import { noteHead } from "./conductor/pr-waits.ts";
@@ -77,6 +79,7 @@ import type { Problems } from "./problems/problems.ts";
 import { NO_LOOK, noteLook, pstackHome, pstackView } from "./pstack/in-use.ts";
 import { readRegistry } from "./registry.ts";
 import { viewPr } from "./review/gather.ts";
+import { outsiderNamed } from "./review/outside-login.ts";
 import { rolesSetting } from "./roles.ts";
 import type { RoughSays } from "./rough/asked.ts";
 import { heardIn } from "./rough/on-ticket.ts";
@@ -86,6 +89,7 @@ import {
   readCloud,
   readLook,
   readNames,
+  readOutsideReviewer,
   readVoice,
   whileNothingStarts,
   writeAgent,
@@ -94,6 +98,7 @@ import {
   writeDailyLimit,
   writeLook,
   writeNames,
+  writeOutsideReviewer,
   writePlanted,
   writeRole,
   writeVoice,
@@ -346,13 +351,14 @@ async function viewAutopilot(store: TicketStore, options: EngineOptions): Promis
 async function getBoard(_req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
   const { ticketsFile, repo, tries } = options;
   await withStore(ticketsFile, async (store) => {
-    const [board, daily_limit, planted, pstack, auto, autopilot] = await Promise.all([
+    const [board, daily_limit, planted, pstack, auto, autopilot, login] = await Promise.all([
       readPage(catchUpSource(options)),
       dailyLimit(store, options).catch(() => undefined),
       plantedSetting(store, repo, options.settingsFile).catch(() => undefined),
       pstackView(ticketsFile).catch(() => undefined),
       autoMergeSetting(store, repo, options, clock(options)),
       viewAutopilot(store, options),
+      readOutsideReviewer(options.settingsFile).catch(() => undefined),
     ]);
     const on = auto.auto_merge === "on";
     // While something holds all merging nobody asks GitHub, so what was last found may no longer be so.
@@ -363,6 +369,7 @@ async function getBoard(_req: IncomingMessage, res: ServerResponse, options: Eng
       ...(checks_off && { checks_off }),
       ...(daily_limit && { daily_limit }),
       autopilot,
+      ...(login !== undefined && { outside: { login } }),
       ...(planted && { planted }),
       ...(pstack && { pstack }),
       ...(tries?.state && { trying: tries.state }),
@@ -578,8 +585,10 @@ async function postEvidence(req: IncomingMessage, res: ServerResponse, options: 
   const { pr } = named;
   const { ticketsFile, gh, repo } = options;
   await withStore(ticketsFile, async (store) => {
-    const read = () => evidenceShown(store, gh, repo, pr);
     const shipped = store.ticketOfPr(repo, pr)?.state === "merged";
+    // One that is merged waits for nobody any more.
+    const outside = shipped ? "" : await readOutsideReviewer(options.settingsFile);
+    const read = () => evidenceShown(store, gh, repo, pr, outside);
     send(res, 200, await finishedPage({ ticketsFile, gh, repo, pr, shipped, read }));
   });
 }
@@ -693,6 +702,20 @@ const catchUpSource = (options: EngineOptions): CatchUpSource => ({
   ...{ registryFile: options.registryFile, settingsFile: options.settingsFile },
   ...{ now: () => clock(options), agents: options.dispatch?.runner.agents },
 });
+
+const getOutside: Handler = async (_req, res, { settingsFile }) =>
+  send(res, 200, { login: await readOutsideReviewer(settingsFile) } satisfies OutsideSetting);
+
+/** Who the outside reviewer is, once GitHub knows that login; nobody for "". */
+const putOutside: Handler = async (req, res, options, url) => {
+  const body = await readJson(req, res);
+  if (!body) return;
+  if (typeof body.login !== "string") return send(res, 400, { error: "login must be a login" });
+  const found = await outsiderNamed(options.gh, body.login);
+  if ("error" in found) return send(res, found.status, { error: found.error });
+  await writeOutsideReviewer(options.settingsFile, found.login);
+  await getOutside(req, res, options, url);
+};
 
 const getRoles: Handler = async (_req, res, options) => send(res, 200, await rolesSetting(options));
 
@@ -895,6 +918,8 @@ const HANDLERS: Record<string, Handler> = {
     "save that setting",
     putOneOf("daily_limit", ["on", "off"], writeDailyLimit, getDailyLimit),
   ),
+  [`GET ${ROUTES.outside}`]: plainly("read that setting", getOutside),
+  [`PUT ${ROUTES.outside}`]: plainly("save that setting", putOutside),
   [`GET ${ROUTES.planted}`]: plainly("read that setting", getPlanted),
   [`PUT ${ROUTES.planted}`]: plainly(
     "save that setting",
@@ -934,6 +959,12 @@ const HANDLERS: Record<string, Handler> = {
     sendBack(store, key, new Date()),
   ),
   [`POST ${ROUTES.conductorDispatch}`]: postDispatch,
+  [`POST ${ROUTES.conductorWithoutOutside}`]: decision(async (store, key, _body, options) =>
+    goWithout(store, key, clock(options)),
+  ),
+  [`POST ${ROUTES.conductorAskOutside}`]: decision(async (store, key, _body, options) =>
+    askAgain(store, key, clock(options)),
+  ),
   [`POST ${ROUTES.conductorReviewAgain}`]: postReviewAgain,
   [`POST ${ROUTES.conductorResumeReviews}`]: postResumeReviews,
   [`POST ${ROUTES.conductorStop}`]: postStop,

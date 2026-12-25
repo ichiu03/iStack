@@ -14,6 +14,7 @@ import type {
   VoiceSetting,
 } from "../../../engine/src/api.ts";
 import { checksOffWords } from "./core-checks.ts";
+import { outsiderView } from "./core-outsider.ts";
 import { plantedToggle } from "./core-planted.ts";
 import type { State } from "./core-state.ts";
 import { namesView } from "./core-tags.ts";
@@ -231,6 +232,7 @@ export const settingsView = (state: State, now: number): SettingsView => ({
   toggles: toggles(state),
   models: modelsView(state),
   names: namesView(state),
+  outsider: outsiderView(state),
   synced: synced(state, now),
   syncing: state.sync.running,
   error: state.settingsError,

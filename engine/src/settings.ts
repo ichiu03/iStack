@@ -1,6 +1,6 @@
 // The user's settings file, shared with Alfred's voice-mode.sh: `key=value` lines outside the repo.
 // Keys: `voice=on|off`, `look=arcade|kitchen|midnight`, `auto_merge=on|off`, `daily_limit=on|off`,
-// `planted=on|off`, `planted_every=<1 to 999>`, `cloud=on|off`, `cloud_at_once=<1 to 99>`, `cloud_key=<a public key>` (`pnpm cloud-key`),
+// `outside_reviewer=<a login on GitHub>`, `planted=on|off`, `planted_every=<1 to 999>`, `cloud=on|off`, `cloud_at_once=<1 to 99>`, `cloud_key=<a public key>` (`pnpm cloud-key`),
 // `names=Bob,Ricky,…`, `agent.<name>=on|off`, `role.<role>.model=<a model id>`, `role.<role>.effort=low|medium|high`. Unknown lines are kept, like the `effort=`
 // an older version saved.
 import { randomUUID } from "node:crypto";
@@ -25,6 +25,7 @@ import {
 import { readPublicKey } from "./conductor/cloud-seal.ts";
 import { readLines } from "./lines.ts";
 import { cleanNames, faultOf } from "./names.ts";
+import { plain } from "./review/plain.ts";
 
 /** The value of the last `key=` line, or undefined when there is none. */
 async function readSetting(file: string, key: string): Promise<string | undefined> {
@@ -161,6 +162,16 @@ export const readAutoMerge = (file: string): Promise<Voice> =>
   readOneOf<Voice>(file, "auto_merge", ["on", "off"], "off");
 
 export const writeAutoMerge = (file: string, on: Voice) => writeSetting(file, "auto_merge", on);
+
+/**
+ * The outside reviewer's login on GitHub; "" while there is none. A line that is no login is given as it
+ * is: nobody goes by it, so a PR waits for the user, and never goes in as if nobody were named.
+ */
+export const readOutsideReviewer = async (file: string): Promise<string> =>
+  plain((await readSetting(file, "outside_reviewer"))?.trim() ?? "", 60);
+
+export const writeOutsideReviewer = (file: string, login: string) =>
+  writeSetting(file, "outside_reviewer", login);
 
 /** How many runs may be in the cloud at once unless the user says; GitHub's free plan runs 20 jobs. */
 const CLOUD_AT_ONCE = 5;

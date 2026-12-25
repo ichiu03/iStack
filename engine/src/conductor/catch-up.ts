@@ -32,16 +32,17 @@ import { readCostKinds } from "../registry.ts";
 import { ciFailed, staysUndone } from "../review/done-check.ts";
 import { BLOCK, plain } from "../review/plain.ts";
 import { CLASH } from "../review/result.ts";
-import { readAutoMerge } from "../settings.ts";
+import { readAutoMerge, readOutsideReviewer } from "../settings.ts";
 import { prOf } from "./approval.ts";
 import { autopilotMerges, unaskedWords } from "./autopilot.ts";
-import { type BoardTickets, clockTime, plainNames, readBoard } from "./board.ts";
+import { type BoardTickets, plainNames, readBoard } from "./board.ts";
 import {
   byUrgency,
   checkPick,
   closeFirst,
   hasPick,
   isForeign,
+  isUnanswered,
   isUnproven,
   type Known,
   labelPick,
@@ -61,6 +62,7 @@ import {
 import type { Basis, Made, Move, Payer, Whose } from "./catch-up-rows.ts";
 import { changesChecks, checkNotes } from "./check-lines.ts";
 import { CONFLICTS, leftOpenBy, NO_CHECKS, ONLY_GITHUB, settlesItself } from "./clashes.ts";
+import { clockTime } from "./clock-time.ts";
 import { NEVER_FITS, type StartLimits, startLimits, today } from "./dispatch.ts";
 import { ghProblem } from "./gh-problem.ts";
 import {
@@ -723,6 +725,7 @@ function toStart(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
 function stoppedFor({ sent_back, last_try }: BoardTicket, known: Known) {
   if (sent_back) return null;
   if (isForeign(known.reason)) return "foreign";
+  if (isUnanswered(known.reason)) return "unanswered";
   if (last_try?.outcome === "ticket_problem") {
     if (last_try.changed) return null;
     return known.corrected ? "corrected" : "problem";
@@ -738,7 +741,8 @@ function withUser(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
   const live = reading.live.get(ticket.number);
   const by = known(reading, ticket, run);
   const more = stoppedFor(ticket, by);
-  const what = WHAT[more === "problem" || more === "corrected" ? more : kind];
+  const own = more === "problem" || more === "corrected" || more === "unanswered";
+  const what = WHAT[own ? more : kind];
   return {
     ...{ ...entryOf(reading, ticket), for: kind, at: cameAt(reading, ticket) },
     ...{ what, todo: todoFor(more ?? kind, ticket.github) },
@@ -1064,7 +1068,8 @@ export async function look(
     late = true;
     over();
   }, ms);
-  const terms = { now, setting: (await readAutoMerge(settingsFile)) === "on" };
+  const setting = (await readAutoMerge(settingsFile)) === "on";
+  const terms = { now, setting, outside: await readOutsideReviewer(settingsFile) };
   for (const { number } of all) {
     if (late) break;
     const pr = prOf(store, { repo, number }) as number;

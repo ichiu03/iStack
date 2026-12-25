@@ -19,6 +19,7 @@ import type {
   LookedAt,
   LookSetting,
   NamesSetting,
+  OutsideSetting,
   PlantedSetting,
   PstackView,
   ReportWindow,
@@ -58,6 +59,8 @@ export interface IstackBridge extends AlfredBridge {
   getNames(): Promise<NamesSetting>;
   /** Saves the whole list; answers it as the engine cleaned it. */
   setNames(names: string[]): Promise<NamesSetting>;
+  /** Names the outside reviewer, "" for nobody, once GitHub knows that login; the board says who it is. */
+  setOutside(login: string): Promise<OutsideSetting>;
   getAutoMerge(): Promise<AutoMergeSetting>;
   setAutoMerge(on: Voice): Promise<AutoMergeSetting>;
   getCloud(): Promise<CloudSetting>;
@@ -125,6 +128,9 @@ export interface IstackBridge extends AlfredBridge {
   requeue(key: TicketKey, undo?: boolean): Promise<RoutedTicket>;
   /** Sends a stopped ticket back for another AI review of its open PR. */
   reviewAgain(key: TicketKey): Promise<RoutedTicket>;
+  /** Has a ticket's pull request go on without the outside reviewer's review, or asks for that again. */
+  withoutOutside(key: TicketKey): Promise<RoutedTicket>;
+  askOutside(key: TicketKey): Promise<RoutedTicket>;
   /** Starts a worker on an approved ticket that has no start of its own. */
   dispatch(key: TicketKey): Promise<void>;
   /** Stops the run going on a ticket; answers once that has ended, which can take a while. */
@@ -168,6 +174,7 @@ export type Channel =
   | "look:set"
   | "names:get"
   | "names:set"
+  | "outside:set"
   | "auto-merge:get"
   | "auto-merge:set"
   | "cloud:get"
