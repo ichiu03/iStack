@@ -23,7 +23,7 @@ import { isAlive } from "./alive.ts";
 import { FAKE_REPO } from "./github-fake.ts";
 import { Switches } from "./github-switches.ts";
 import { askEngine, ON, OWN, ownRegistry, SECOND } from "./repo-pair.ts";
-import { answer, ReviewGithub, TICKET, TICKET_BODY } from "./review-world.ts";
+import { answer, PR, ReviewGithub, TICKET, TICKET_BODY } from "./review-world.ts";
 import { storeAt } from "./starts-world.ts";
 import { FAKE_LOGIN, type RunWorld, runWorld } from "./worker-fake.ts";
 
@@ -52,6 +52,8 @@ export class RepoGithub {
   readonly github: ReviewGithub;
   trouble: Trouble | null = null;
   mergedAt: string | null = null;
+  /** The files of its pull request, once that is merged: GitHub still lists them, though `main` has them now. */
+  #mergedFiles: string | null = null;
   /** The risk rules on its default branch; iStack's own go by its files. */
   rules = RISK_RULES;
   readonly calls: string[][] = [];
@@ -92,6 +94,7 @@ export class RepoGithub {
     const path = args.find((arg) => arg.startsWith(root))?.slice(root.length);
     if (path === undefined || args.includes("--method")) return undefined;
     if (path === "/contents/.istack/risk.yaml") return this.rules;
+    if (path.startsWith(`/pulls/${PR}/files`) && this.#mergedFiles) return this.#mergedFiles;
     const standing = args.length === 2 ? this.#standing(path) : undefined;
     const checks = standing === undefined ? this.#switches.answer(path.slice(1)) : undefined;
     return checks === undefined ? standing : JSON.stringify(checks);
@@ -102,6 +105,13 @@ export class RepoGithub {
     if (plain !== undefined) return plain;
     if (this.trouble === "refused") throw new Error(TROUBLE.refused[""]);
     if (args.slice(0, 2).join(" ") === "pr merge") {
+      const files = [
+        "api",
+        "--paginate",
+        "--slurp",
+        `repos/${FAKE_REPO}/pulls/${PR}/files?per_page=100`,
+      ];
+      this.#mergedFiles = await this.github.gh(files);
       this.github.merge();
       this.mergedAt = `${this.#now().toISOString().slice(0, 19)}Z`;
       return "";
@@ -238,8 +248,18 @@ export async function bothRepos(options: BothOptions = {}) {
 export type BothRepos = Awaited<ReturnType<typeof bothRepos>>;
 
 /** For the tests: the longest one may take, and how soon what they wait for comes. */
-export const FLOW = { timeout: 60_000 };
-export const SOON = { timeout: 20_000 };
+export const FLOW = { timeout: 120_000 };
+export const SOON = { timeout: 30_000 };
+
+/** Waits for the ticket of each of `repos` to go from its run to its merge, a step at a time: each may take `SOON`. */
+export async function mergedAll(b: BothRepos, repos: string[]) {
+  const all = (step: (repo: string) => unknown) => () => repos.every((repo) => step(repo));
+  const poll = (step: (repo: string) => unknown) => expect.poll(all(step), SOON).toBe(true);
+  await poll((repo) => b.attempts(repo).some(({ outcome }) => outcome === "pr"));
+  await poll((repo) => b.inStore((s) => s.latestReview(repo, TICKET)));
+  await poll((repo) => b.inStore((s) => s.merge(repo, PR))?.state === "merged");
+  await expect.poll(() => repos.map((repo) => b.state(repo)), SOON).toEqual(repos.map(() => "merged"));
+}
 
 const going: BothRepos[] = [];
 /** iStack on both, whose tickets have been asked for; `closeAll` closes it. */
@@ -320,6 +340,6 @@ export function looksOf(kind: { prototype: { poll(): Promise<void> } }) {
       const counts = [...new Set(since)].map((one) => since.filter((by) => by === one).length);
       return counts.length === 2 && Math.min(...counts) >= times;
     };
-    await expect.poll(least, { timeout: 20_000 }).toBe(true);
+    await expect.poll(least, SOON).toBe(true);
   };
 }

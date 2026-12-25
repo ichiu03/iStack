@@ -7,6 +7,7 @@ import {
   closeAll,
   FLOW,
   looksOf,
+  mergedAll,
   SOON,
 } from "../../test-support/both-repos-world.ts";
 import { TESTED } from "../../test-support/planted-world.ts";
@@ -54,7 +55,7 @@ it("a review goes on through the other repo's looks, and again after a restart",
 
   // What the restarts cut off counts for nothing: the next one ships it, and it goes in.
   await b.restart();
-  await expect.poll(() => b.state(SECOND), SOON).toBe("merged");
+  await mergedAll(b, [SECOND]);
   expect(b.seen.map(({ pr }) => [pr.repo, pr.number])).toEqual(Array(3).fill([SECOND, PR]));
   expect(b.inStore((s) => s.failedTries(SECOND, TICKET))).toBe(0);
 });

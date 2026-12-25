@@ -9,6 +9,7 @@ import {
   closeAll,
   FLOW,
   looksOf,
+  mergedAll,
   SOON,
 } from "../../test-support/both-repos-world.ts";
 import { ON, OWN, SECOND } from "../../test-support/repo-pair.ts";
@@ -41,7 +42,7 @@ it(
       expect(await readFile(join(worktree, "AGENTS.md"), "utf8")).toBe(rules(repo));
     }
     await b.go();
-    await expect.poll(() => [b.state(OWN), b.state(SECOND)], SOON).toEqual(["merged", "merged"]);
+    await mergedAll(b, [OWN, SECOND]);
     for (const { repo, github, calls } of [b.own, b.second]) {
       // Its pull request was looked at once, by its own rules.
       const looks = b.seen.filter(({ pr }) => pr.repo === repo);
@@ -69,7 +70,8 @@ it("rates each repo's change by that repo's own risk rules", FLOW, async () => {
   b.second.rules = b.second.rules.replace("secrets/**", "**"); // so all of it is high risk there
   await bothApproved(b);
   // One look and it is merged in iStack's own; several fresh agents and then the user in the other.
-  await expect.poll(() => states(b), SOON).toEqual(["merged", "needs_user"]);
+  await mergedAll(b, [OWN]);
+  await expect.poll(() => b.state(SECOND), SOON).toBe("needs_user");
   expect((await b.shown(SECOND))?.checkers?.title).toContain(
     `because it is high risk: it changes change-${TICKET}.md, which is high risk`,
   );
@@ -95,7 +97,7 @@ it("has one review going over both, while the settings allow one at a time", FLO
   expect(b.inStore((s) => s.openReviews())).toHaveLength(1);
   letGo();
   await expect.poll(() => b.seen.map(({ pr }) => pr.repo).sort(), SOON).toEqual([SECOND, OWN]);
-  await expect.poll(() => states(b), SOON).toEqual(["merged", "merged"]);
+  await mergedAll(b, [OWN, SECOND]);
 });
 
 it(

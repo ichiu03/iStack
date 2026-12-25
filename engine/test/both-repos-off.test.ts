@@ -8,6 +8,7 @@ import {
   closeAll,
   FLOW,
   looksOf,
+  mergedAll,
   SOON,
   type Trouble,
 } from "../../test-support/both-repos-world.ts";
@@ -28,7 +29,6 @@ async function world(options: BothOptions = {}) {
   await expect.poll(() => b.state(OWN), SOON).toBe("awaiting_approval");
   return b;
 }
-const states = (b: BothRepos) => [b.state(OWN), b.state(SECOND)];
 const isOn = async (b: BothRepos) => (await b.repos()).repos.map(({ on }) => on);
 
 /** Has the settings say that, and the engine know it. */
@@ -48,12 +48,13 @@ it(
     await expect.poll(b.working, SOON).toEqual([OWN, SECOND]);
     await turned(b, OFF);
     await b.go();
-    await expect.poll(() => states(b), SOON).toEqual(["merged", "in_review"]);
+    await mergedAll(b, [OWN]);
+    await expect.poll(() => b.state(SECOND), SOON).toBe("in_review");
     expect(b.attempts(SECOND)).toMatchObject([{ outcome: "pr" }]);
     await looks();
     expect(b.seen.map(({ pr }) => pr.repo)).toEqual([OWN]);
     await turned(b, ON);
-    await expect.poll(() => b.state(SECOND), SOON).toBe("merged");
+    await mergedAll(b, [SECOND]);
   },
 );
 
@@ -80,7 +81,7 @@ it(
     expect(b.second.calls.filter((args) => args.join(" ").startsWith("pr merge"))).toEqual([]);
     expect(b.state(SECOND)).toBe("in_review");
     await turned(b, ON);
-    await expect.poll(() => b.state(SECOND), SOON).toBe("merged");
+    await mergedAll(b, [SECOND]);
   },
 );
 
@@ -101,7 +102,7 @@ it(
     expect([b.state(SECOND), b.attempts(SECOND)]).toEqual(["approved", []]);
     await turned(b, ON);
     b.pass(60_000);
-    await expect.poll(() => b.state(SECOND), SOON).toBe("merged");
+    await mergedAll(b, [SECOND]);
   },
 );
 
@@ -138,7 +139,7 @@ it.each<[Trouble, RegExp]>([
     await expect.poll(async () => (await b.repos()).repos[1]?.wrong, SOON).toMatch(words);
     expect((await b.repos()).repos[0]).toMatchObject({ repo: OWN, on: true, wrong: null });
     await b.approve(OWN);
-    await expect.poll(() => b.state(OWN), SOON).toBe("merged");
+    await mergedAll(b, [OWN]);
     expect(b.state(SECOND)).toBeUndefined();
     b.second.trouble = null;
     b.pass(60_000);
@@ -165,6 +166,6 @@ it(
     b.pass(60_000);
     await expect.poll(async () => (await b.repos()).repos[1]?.wrong, SOON).toBeNull();
     b.pass(60_000);
-    await expect.poll(() => b.state(SECOND), SOON).toBe("merged");
+    await mergedAll(b, [SECOND]);
   },
 );
