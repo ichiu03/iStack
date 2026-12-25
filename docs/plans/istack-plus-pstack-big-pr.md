@@ -119,14 +119,14 @@ One small PR in CI per ticket, two in all: 10 jobs. B measured 44 machine-minute
 - The job ends within a minute of the agent.
 - One real ticket gives two small PRs and one big one, with one run killed.
 
-**5. New packages**
+**5. New packages** (built: "New packages" in `docs/architecture.md`)
 - A piece that adds a package, and those after it, still land as small PRs: the check installs them inside the sandbox,
   and nothing of theirs runs outside it.
 
 All wait for 10.12, #146, #150, #153 and #156.
 
 ## Risks
-- **New packages** end small landings for a ticket until step 5 is in (finding 3).
+- **New packages** that can't be installed in the sandbox end small landings for that run: the rest goes into the big PR.
 - **Weak checks by the lead** are caught only at the big PR.
 - **Helpers' copies aren't saved** until their work is on the lead's branch. 10.12 must say how: workers may not merge or cherry-pick.
 - **Unchecked:** the upload loop and how a cancel reaches it; that a small PR shows as merged off `main` (else the engine closes it); whether the upload token can write caches.
