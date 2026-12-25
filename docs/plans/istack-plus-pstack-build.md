@@ -927,3 +927,6 @@ change 4.2; those stay as built until their replacement is in.
   nobody asked. New rule: whoever is checked, part or whole, is told of every no still open on the ticket's branch, from any run, and has to answer for each; naming a no only matters within one run. Also: a part that
   names a no and is folded no longer holds up the whole, Stop is looked at once more right before a check is paid for, and a part's title no longer stands inside the quoted no. The check of 10.4 step 4 has started.
   To do: on a Mac some tests fetch iStack's browser (about 70 MB) when the folder of ISTACK_DB has none; that check's runs fetched it again and again, 4.5 GB in all, into its scratch folder, since deleted.
+- 2026-12-25, 12:33: two tests red on #194 at 56708660. One is its own ("stops a check that goes on then, and lands one that passed before"): the test races the engine's look at the daily limit, and its session splits it
+  into two with a fixed order. The other is build/pstack's (both-repos-apart, "the minutes the user looked at a change"): the first repo's first run had no pull request after 30 s, where it takes a few. Not seen on
+  this Mac, three at once included; starts.ts tries a failed start again after 30 s, so something may fail once on Linux. Given to a session there, on claude/first-start-late, to find the cause.
