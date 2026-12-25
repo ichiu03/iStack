@@ -835,3 +835,5 @@ change 4.2; those stay as built until their replacement is in.
 - 2026-12-25, 05:45: 10.6 (product questions) is on `claude/jolly-edison-0h39mm` and its fresh check runs. Its session found that the clean-up (#164) would delete
   small pull requests' work that hasn't landed yet, once both are in: `inMirror` in `traces.ts` takes `refs/istack/pieces/` for leftovers. 10.4's second step fixes
   that in its join, with tests that look while a part waits.
+- 2026-12-25, 06:11: #186 (the secret scan's false alarm, before a push and on the pull request) and #187 (10.4's second step, small pull requests) are open as drafts. All
+  ten findings on #187 are fixed and read, with the clean-up joined; its session looks at that join once more. A fresh agent tries to get a made-up secret past #186.
