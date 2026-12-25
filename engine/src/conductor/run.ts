@@ -1085,7 +1085,10 @@ export class Runner {
     if (saved.lost) left.push(saved.lost);
     if (left.length) this.#write(live, `couldn't save all its work: ${left.join("; ")}`);
     if (saved.kept)
-      this.#write(live, `its clone is kept, and iStack tries again: ${attempt.worktree}`);
+      this.#write(
+        live,
+        `couldn't save all its work: its clone is kept, and iStack tries again: ${attempt.worktree}`,
+      );
     return saved;
   }
 

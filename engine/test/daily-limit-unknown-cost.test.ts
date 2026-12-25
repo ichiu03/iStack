@@ -13,6 +13,7 @@ import {
   WORK,
 } from "../../test-support/cant-do-world.ts";
 import { issue } from "../../test-support/github-fake.ts";
+import { asLeftByADeadEngine } from "../../test-support/one-owner-world.ts";
 import { type StartsWorld, startsWorld } from "../../test-support/starts-world.ts";
 import { DOCS_TICKET, runWorld } from "../../test-support/worker-fake.ts";
 import { type Attempt, UNDO_MS } from "../src/api.ts";
@@ -122,8 +123,8 @@ describe("a run whose cost can't be learned", () => {
     const { runner } = w.newEngine();
     runsWith({ usage }, runner);
     w.inStore((s) => s.setAttemptUsd({ repo: "owner/repo", number: 8, attempt: 1 }, usd));
-    const left = { ...(w.attempts(8)[0] as Attempt), pid, owner_pid: 2 ** 30, owner_started: "" };
-    expect(await runner.recover([left])).toBe(1);
+    asLeftByADeadEngine(runner.deps.storeFile, 1);
+    expect(await runner.recover([{ ...(w.attempts(8)[0] as Attempt), pid }])).toBe(1);
     expect(w.attempts(8)[0]).toMatchObject({ outcome: "orphaned", usd });
   });
 });

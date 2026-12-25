@@ -1326,8 +1326,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
     if they can be, and the ticket and the log say so and where it is. It is tried again at the engine's next look
     (`#saveKept`), then after a wait that doubles up to an hour, and at once as the ticket's next run starts; by any
     engine, when the one that kept it is gone. It goes when it is saved, or the ticket's work has merged. A lock that
-    a power loss left on the save's own ref is cleared first. Commits that git's own check refuses, and a run whose
-    branch is gone, keep their clone in the same way: git fails on them, and nobody else has them.
+    a power loss left on the save's own ref is cleared first. Commits that git's own check refuses are refused
+    whole, as for a push.
   - Two engines: one claims a run it takes over (`takeOver`), or a kept clone (`takeKept`), before it touches
     anything of it, so neither deletes what the other is saving.
   - What isn't saved (`left-out.ts`): a file with what looks like a secret or that is named as one (`.npmrc`), one
@@ -2559,9 +2559,10 @@ pstack's text steers every agent, so a run works by the newest version, but neve
   is merging it on GitHub: the window has no button for it, and `tests-approved` isn't it. The review watch
   then moves the ticket, and the report has it as theirs. Of several `risk:` labels the highest counts
   in any spelling, `Risk: High` too (`ticketLabels`, `gh.ts`), and a word it doesn't know counts above medium.
-- A review takes a ticket labelled low as medium when its files are, by what GitHub lists as it starts
-  (`groupFor`, `asRated`), so it is asked what makes the change safe and nothing has to be checked twice. That
-  alone brings no group: only high risk, a dispute or a failed check does. The label itself stays.
+- A review takes a ticket to be as risky as its files make it, by what GitHub lists as it starts, whatever its
+  label says (`groupFor`, `asRated`), so it is asked what makes the change safe and nothing has to be checked
+  twice. For high risk, also when that was noted of an earlier commit, each of the group is told so. Files that are
+  medium bring no group: only high risk, a dispute or a failed check does. The label itself stays.
 - A change whose risk rose after its check, by its label or its files: a review is asked what makes the change safe
   only for the risk it knew. So one that is above low now, and whose pass has no proven safety fact, doesn't
   merge. It is checked again as what it is now (`riskStep` and `asRated`, `turns.ts`), and its ticket says so
