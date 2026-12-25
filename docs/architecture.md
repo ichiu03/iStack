@@ -718,7 +718,10 @@ process calls the engine.
   (SIGTERM to its tree, SIGKILL after 10 s). When claude ends, before anything is read or graded,
   the conductor's sweep (`sweep` in `claude-adapter.ts`) kills its tree and any process with a file open in
   its clone, outbox or temp folders (`holders.ts`), so a daemon it left
-  can't change what is graded.
+  can't change what is graded. It spares the claudes still at work and what runs below them
+  (`at-work.ts`, by pid): Claude Code looks up, and as it starts reads through, every folder it is told
+  to deny, the other arm's temp folder among them, and a sweep at that moment killed the other arm's
+  claude, whose attempt then counted as a real failure.
   Known gap: a daemon that leaves those folders and closes every file in them survives on macOS; on
   Linux each command's processes end with its sandbox. An
   attempt that can't start (say, the fix is reachable) gets a `kind: "error"` line in
