@@ -57,6 +57,7 @@ export default async ({ page, shot, step }) => {
 ```
 
 - `step("words", work)` puts those words under the film and in the proof. `shot("name", tab)` pictures another tab.
+- All steps together have three and a half minutes, the app's start included.
 - It fails when it throws, so check what came of it, with `assert` or a locator's `waitFor`.
 - It imports Node's own modules only: it doesn't run from your repo's folder.
 - It runs behind the same lock as the app, and reaches no more than the app does.

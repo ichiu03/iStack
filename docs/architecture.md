@@ -1761,8 +1761,8 @@ in Playwright's headless Chromium, does the steps, films them and ends the app's
   gets a free one as `PORT`; the tool never looks for the app on another.
 - It never came up: exit code 125, and the proof says so with the last it printed (`output.txt`), which `takeShown`
   keeps only without a secret. For a fresh agent that shows nothing on the old version, and on the new one it counts only
-  when the old one came up (`withOpened` in `check-proof.ts`). No browser, the port taken, a script that couldn't be loaded, or an app
-  closed at the Desk's time: 126, "inconclusive" with the reason, never a failed run.
+  when the old one came up (`withOpened` in `check-proof.ts`). A page that hangs fails at the tool's own limits, before the Desk's. No browser, the port taken, a script that couldn't be loaded, or an app
+  closed at the Desk's time: 126, "inconclusive" with the reason, never a failed run; it may be asked again, and then that counts.
 - Whose tool the Desk runs is settled as it opens, from the base's files: a `prove.ts` that a change or its app puts
   there later is never taken for it. An ask is named by the hash of what it says, so another can't be put in its place.
   A port is one app's at a time, for all runs of the engine: another run waits a minute for it, then is told to ask again.

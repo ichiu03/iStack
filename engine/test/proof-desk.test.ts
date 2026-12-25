@@ -408,6 +408,22 @@ describe("a web app, in a repo with no tool of its own", SLOW, () => {
     expect(await asks(ASK, "two")).toMatchObject({ status: 0 });
   });
 
+  it("gives its port back when it couldn't be started at all", async () => {
+    const same = { istack: { port: 5175 } };
+    // The clone goes while its browser is waited for, so there is no folder to start it in.
+    const browser = async () => {
+      await rename(join(dir, "clone"), join(dir, "gone"));
+      return has();
+    };
+    await openWeb(browser, same);
+    expect(await asks(ASK)).toEqual({ status: 1, said: "iStack couldn't open the app here." });
+    await desk?.close();
+    dir = await mkdtemp(join(tmpdir(), "istack-desk-"));
+    log = join(dir, "runs", "issue-8-1.log");
+    await openWeb(has, same, false, { portMs: 100 });
+    expect(await asks(ASK, "two")).toMatchObject({ status: 0 });
+  });
+
   it("is never opened by a tool the repo has only since, nor by an ask that was changed", async () => {
     await openWeb(has, {}, true);
     const after = realpathSync(join(dir, "after"));

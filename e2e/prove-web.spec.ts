@@ -44,11 +44,15 @@ test.beforeEach(async () => {
 });
 
 /** Runs the tool on the sample app; `steps` go in a file it is given, outside the repo. */
-function prove(name: string, steps: string, { ends = ".txt", first = [] as string[] } = {}) {
+function prove(
+  name: string,
+  steps: string,
+  { ends = ".txt", first = [] as string[], tool = toolProgram(dir) } = {},
+) {
   const file = join(dir, `${name}${ends}`);
   writeFileSync(file, steps);
   const evidence = evidenceDir(join(dir, "run.log"));
-  const ran = spawnSync(process.execPath, [toolProgram(dir), name, ...first, file], {
+  const ran = spawnSync(process.execPath, [tool, name, ...first, file], {
     ...{ cwd: repo, encoding: "utf8", env: { ...env, EVIDENCE: evidence } },
   });
   const read = (one: string) => readFileSync(join(evidence, name, one));
@@ -279,6 +283,49 @@ test("its film, picture and output are kept, and found by name when a pull reque
   expect(namedAsProof(body(...made))).toEqual(made);
   expect(await facts(body(...made))).toEqual({ kept, missing: [] });
   expect((await facts(body("other/video.webm"))).missing).toEqual(["other/video.webm"]);
+});
+
+test("takes a script that leaves its server running for one that never came up", () => {
+  setting({ scripts: { dev: "node server.mjs &" } });
+  const { status, stdout } = prove("left", ADD);
+  expect(status).toBe(125);
+  expect(stdout).toContain("it ended with 0 and left what it started running");
+});
+
+test("fails a page that hangs at a key, and a script that never ends", () => {
+  test.setTimeout(180_000);
+  const hangs = "document.addEventListener('keydown', () => { for (;;); });";
+  const file = join(repo, "server.mjs");
+  writeFileSync(
+    file,
+    readFileSync(file, "utf8").replace("</html>", `<script>${hangs}</script></html>`),
+  );
+  const typed = prove("hangs", 'type "label:New item" Milk\n');
+  expect(typed.status).toBe(1);
+  expect(typed.proof().steps[0]).toMatchObject({
+    ok: false,
+    answer: expect.stringContaining("may hang"),
+  });
+  // The tool as it is, with less time in all.
+  const tool = join(dir, "short.mjs");
+  const from = (name: string) => JSON.stringify(join(toolDir(dir), name));
+  writeFileSync(
+    tool,
+    `import { prove } from ${from("proof.ts")};
+import { openWeb } from ${from("web.ts")};
+const root = ${JSON.stringify(repo)};
+const open = (_, to) => openWeb(root, to);
+await prove({ root, onOld: () => [], open, mostMs: 6000 }, process.argv.slice(2));`,
+  );
+  const never = prove("never", "export default () => new Promise(() => {});", {
+    ends: ".mjs",
+    tool,
+  });
+  expect(never.status).toBe(1);
+  expect(never.proof().steps[0]).toMatchObject({
+    ok: false,
+    answer: expect.stringContaining("may hang"),
+  });
 });
 
 test("shows nothing by what the engine had to close at its time", async () => {

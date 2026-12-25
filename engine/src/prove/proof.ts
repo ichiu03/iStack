@@ -38,13 +38,15 @@ import { pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import type { Page } from "@playwright/test";
 import type { Shown, ShownFile } from "../api.ts";
-import { Film, type Frame, type Studio } from "./video.ts";
+import { Film, type Frame, inTime, type Studio } from "./video.ts";
 import { askId, NOT_UP } from "./web-setting.ts";
 
 /** The most of a command's output that is kept: its end, where what went wrong is. */
 const OUTPUT = 64 * 1024;
 /** How long the engine may take to open the app for an agent: longer than it gives itself. */
 const ASK_MS = 8 * 60_000;
+/** All the steps have to end by then: before the engine closes the app, so that a page that hangs is said to. */
+const STEPS_MS = 3.5 * 60_000;
 const USE =
   "Use: prove.ts <name> [--at <commit>] <steps file> [words], or … --run <program> [words]";
 /** What a steps file that is a script ends in. */
@@ -84,6 +86,8 @@ export interface App {
   onOld(files: string): string[];
   /** Opens it; its pictures go in `evidence`. */
   open(name: string, evidence: string, words: string[]): Promise<Opened>;
+  /** How long its steps may take in all, from the start: STEPS_MS when it doesn't say. */
+  mostMs?: number;
 }
 
 /** Why an app couldn't be opened through no fault of its own, so nothing is shown either way. */
@@ -273,11 +277,13 @@ class Proof {
   readonly shown: Shown;
   /** How it ends when that isn't by whether the steps worked. */
   #ends?: number;
+  readonly #until: number;
 
   constructor(app: App, asked: Asked) {
     this.#app = app;
     this.#asked = asked;
     this.#folder = asked.folder;
+    this.#until = Date.now() + (app.mostMs ?? STEPS_MS);
     const old = process.env.PROVE_COMMIT;
     this.shown = {
       ...{ v: 1, name: asked.name, at: new Date().toISOString() },
@@ -415,7 +421,7 @@ class Proof {
     // Noted as it starts, so that one within another comes after it, however either ends.
     const noted = { line, ok: false, answer: "" };
     this.shown.steps.push(noted);
-    const did = await work().then(
+    const did = await inTime(work(), this.#until - Date.now()).then(
       (answer) => ({ ok: true, answer }),
       (error: unknown) => ({ ok: false, answer: firstLine(error), error }),
     );
@@ -464,7 +470,10 @@ class Proof {
         this.#add(basename(file), "picture", name);
       });
     try {
-      await run({ page: opened.page, shot, step });
+      await inTime(
+        Promise.resolve(run({ page: opened.page, shot, step })),
+        this.#until - Date.now(),
+      );
       Object.assign(whole, { ok: !failed, answer: failed ? "a step of it failed" : "done" });
     } catch (error) {
       whole.answer = firstLine(error);

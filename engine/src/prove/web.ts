@@ -14,7 +14,7 @@ import { pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import type { Browser, BrowserType, Locator, Page } from "@playwright/test";
 import { dropped, Inconclusive, NotUp, type Opened, onStop, picture, type Verb } from "./proof.ts";
-import { STUDIO } from "./video.ts";
+import { inTime, STUDIO } from "./video.ts";
 import { freePort, SETTING, type WebSetting, webSetting } from "./web-setting.ts";
 
 /** How long the app may take to answer on its port, and a page to open: a first build can be slow. */
@@ -104,7 +104,10 @@ class Server {
         throw this.notUp(`nothing answered on port ${port}, which it was told as PORT`);
       await sleep(100);
     }
-    if (this.#ended) throw taken(port); // what answers isn't this app
+    if (!this.#ended) return;
+    // It is the script's own doing when what it started is still there; else what answers isn't this app.
+    if (this.#signal(0)) throw this.notUp(`${this.#ended} and left what it started running`);
+    throw taken(port);
   }
 
   #signal(name: NodeJS.Signals | 0): boolean {
@@ -181,11 +184,11 @@ export function webVerbs(page: Page, url: string, evidence: string): Record<stri
     },
     type: async (target, ...text) => {
       await at(target).click(act);
-      await page.keyboard.type(text.join(" "));
+      await inTime(page.keyboard.type(text.join(" ")), WAIT_MS);
       return `typed ${text.join(" ").length} characters`;
     },
     press: async (key = "") => {
-      await page.keyboard.press(key);
+      await inTime(page.keyboard.press(key), WAIT_MS);
       return `pressed ${key}`;
     },
     shot: (name) => picture(page, evidence, name),

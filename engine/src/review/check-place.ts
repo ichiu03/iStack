@@ -523,6 +523,8 @@ class Room implements CheckPlace {
     const say = (line: string) => console.log(`checks: ${line}`);
     this.#desk = new Desk({ ...places, session: this.#session, env, say });
     await this.#desk.open();
+    // Meanwhile, so that it is there once the agent asks; why it isn't is said then.
+    browser().catch((error: Error) => say(`no browser yet: ${error.message}`));
   }
 
   async check({ system, brief, usd }: Step): Promise<Checked> {

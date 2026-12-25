@@ -2,6 +2,7 @@
 // with the step it was taken in written under it and held long enough to read, made into a WebM by another
 // page of a Chromium (video-page.html). So it needs no program the app doesn't have, and works the same on
 // a Mac and in the sandbox of a GitHub machine, where nothing can be installed and no display is there.
+import { setTimeout as sleep } from "node:timers/promises";
 import type { CDPSession, Page } from "@playwright/test";
 
 /** One picture: when it was taken, in ms since the video began, and what was being done. */
@@ -24,6 +25,8 @@ export interface Chunk {
 const MOST_MS = 3 * 60_000;
 /** The last picture stays this long, so what came of the last step can be read. */
 const LAST_MS = 1500;
+/** How long a page may take to let go of the film. */
+const CUT_MS = 3000;
 const BATCH = 20;
 /** What is said, and where the mouse was pressed, each stay at least this long: steps take far less. */
 const HOLD_MS = 700;
@@ -39,6 +42,20 @@ export function readable(frames: readonly Frame[]): Frame[] {
     }
     return { ...frame, at: frame.at + later };
   });
+}
+
+/** What `work` gives, or that it didn't end in time. */
+export async function inTime<T>(work: Promise<T>, ms: number): Promise<T> {
+  const over = new AbortController();
+  const late = sleep(Math.max(0, ms), undefined, { signal: over.signal }).then(() => {
+    throw new Error("it didn't end in the time there is for it: the page may hang");
+  });
+  try {
+    return await Promise.race([work, late]);
+  } finally {
+    over.abort();
+    late.catch(() => {}); // stopped, now that nobody waits
+  }
 }
 
 /** A page of its own that has video-page.html open, and what closes it. */
@@ -114,7 +131,8 @@ export class Film {
   }
 
   async #cut(): Promise<void> {
-    await this.#session?.detach().catch(() => {}); // the window closed first
+    // The window closed first, or its page hangs, and then answers nothing more.
+    if (this.#session) await inTime(this.#session.detach(), CUT_MS).catch(() => {});
     this.#session = undefined;
   }
 

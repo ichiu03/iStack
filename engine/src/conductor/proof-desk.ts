@@ -48,10 +48,14 @@ const SAID = 64 * 1024;
 const BROWSER_MS = 45_000;
 
 /**
- * The ports of the web apps that are open, for all runs of this engine: an app may reach the one it has, so
- * two that ask for the same are never open together.
+ * The ports of the web apps that are open, for all runs of this engine, each with its run's log: an app may
+ * reach the one it has, so two that ask for the same are never open together.
  */
-const HELD = new Set<number>();
+const HELD = new Map<number, string>();
+/** Gives a run's ports back, once nothing it opened is left. */
+const giveBack = (log: string): void => {
+  for (const [port, whose] of HELD) if (whose === log) HELD.delete(port);
+};
 
 /**
  * What prove.ts asks: the proof's name, an earlier commit if it is on one, the steps, what the file of them
@@ -230,16 +234,16 @@ export class Desk {
     await dropTree(room);
     for (const dir of ["", ...RUN_TEMP_DIRS, "evidence"])
       await mkdir(join(room, dir), { recursive: true, mode: 0o700 });
-    const { command, vars, port } = await this.#command(ask, root);
+    const { command, vars } = await this.#command(ask, root);
     say(`opens the app for it: ${ask.name}`);
-    const ran = await this.#run(command, vars, root);
+    const ran = await this.#run(command, vars, root).catch((error: Error) => error);
     const left = await endLeft(markOf(log));
-    if (port && !left) HELD.delete(port);
     if (left) {
       say(left);
       this.#shut = "something it opened before couldn't be closed";
-      return ran;
-    }
+    } else giveBack(log);
+    if (ran instanceof Error) throw ran;
+    if (left) return ran;
     await this.#take(ask.name, id);
     return ran;
   }
@@ -270,7 +274,7 @@ export class Desk {
       ...{ fixed: [root, ...(web?.reads ?? [])], mark: markOf(log), local: true },
       ...(web && { only: web.port }),
     });
-    return { command, vars, port: web?.port };
+    return { command, vars };
   }
 
   /**
@@ -314,7 +318,7 @@ export class Desk {
     for (;;) {
       const port = fixed ?? (await freePort());
       if (!HELD.has(port) && port !== enginePort(this.#places.env)) {
-        HELD.add(port);
+        HELD.set(port, this.#places.log);
         return port;
       }
       if (Date.now() > until)
@@ -384,5 +388,6 @@ export async function dropDesk(log: string): Promise<void> {
     const left = await endLeft(markOf(log));
     if (left) throw new Error(left);
   }
+  giveBack(log);
   await dropTree(deskDir(log));
 }
