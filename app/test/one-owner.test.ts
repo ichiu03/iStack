@@ -76,6 +76,16 @@ describe.each(LOOKS)("a ticket its agent goes on with, in %s", (look) => {
     expect(actions).toContain("Stop");
   });
 
+  it("says which of its small pull requests it waits for, and that it can be stopped", () => {
+    const why = "1 of its 3 small parts are in; small pull request #12 is in its checks on GitHub";
+    const { because, everything, actions } = drawn(look, "approved", {
+      start: start("piece", why),
+    });
+    expect(because).toContain(`${why}.`);
+    expect(everything).toContain("Checking its small parts");
+    expect(actions).toContain("Stop");
+  });
+
   it("says that the last look changes nothing", () => {
     const { because } = drawn(look, "running", { run, again: again({ look: true }) });
     expect(because).toContain("takes one last look at what they took for granted");

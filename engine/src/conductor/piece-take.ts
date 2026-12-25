@@ -12,6 +12,7 @@ import {
   type Clone,
   checkIncoming,
   git,
+  handedRef,
   hardened,
   type IsolationPlaces,
   isIn,
@@ -146,10 +147,7 @@ export async function checkPieces(
   return taken;
 }
 
-/** The ref that keeps what a run handed in in the mirror until it is on GitHub. */
-export const handedRef = ({ number, attempt }: TicketKey & { attempt: number }) =>
-  `refs/istack/pieces/${number}-${attempt}`;
-
+/** Keeps what a run handed in in the mirror until its ticket has merged. */
 export async function keepHanded(clone: Clone, run: Attempt, tip: string, env: NodeJS.ProcessEnv) {
   await git(["-C", clone.mirror, ...SAFE, "update-ref", handedRef(run), tip], hardened(env));
 }

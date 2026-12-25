@@ -1,6 +1,8 @@
 // What a small pull request may hold and who may hand it in: everything is checked before any of it is
 // pushed, as for the big one, and a run that hands in none is as it was.
+import { execFileSync } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
+import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import {
   ALL_IN,
   closeWorlds,
@@ -59,6 +61,34 @@ describe("a small pull request that may not be public", LONG, () => {
   it("is on the run's own branch", async () => {
     const other = `git checkout -q -b other\n${part(2)}git checkout -q -\n`;
     await refused(other, /isn't on the run's branch/);
+  });
+});
+
+describe("what a small pull request brought", LONG, () => {
+  it("never has the engine install its packages, outside any sandbox, for the next run", async () => {
+    const w = await ranWorld([part(1, { file: "sub/package.json", text: "{}" }), WHOLE]);
+    await w.settle();
+    expect(w.pieces()).toEqual(["1 landed"]);
+    await w.go();
+    expect(w.brief(2)).toContain(
+      "the engine installed no packages: its PR changes sub/package.json",
+    );
+  });
+
+  it("is kept in the mirror until its ticket merged", async () => {
+    const w = await opened(`${part(1)}${WHOLE}`);
+    await w.settle();
+    const mirror = w.file(`mirrors/${FAKE_REPO}.git`);
+    const refs = () =>
+      execFileSync("git", ["-C", mirror, "for-each-ref", "--format=%(refname)", "refs/istack"])
+        .toString()
+        .split("\n")
+        .filter((ref) => ref.startsWith("refs/istack/pieces/"));
+    await w.engine.runner.dropSaves();
+    expect(refs()).toEqual(["refs/istack/pieces/7-1"]);
+    w.read((s) => s.setState(FAKE_REPO, 7, "merged", w.clock.now));
+    await w.engine.runner.dropSaves();
+    expect(refs()).toEqual([]);
   });
 });
 

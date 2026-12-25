@@ -33,7 +33,14 @@ import { dropTree } from "./drop-tree.ts";
 import { NOT_SHOWN, showsFix, takenDir, takeShown } from "./evidence.ts";
 import { type Evidence, evidenceOf } from "./evidence-kept.ts";
 import { type Draft, handedText, MOST_DRAFTS, problemText, readDrafts } from "./handed-in.ts";
-import { dropSavedRef, type IsolationPlaces, mirrorOf, savedRef, savedRuns } from "./isolation.ts";
+import {
+  dropSavedRef,
+  handedRef,
+  type IsolationPlaces,
+  mirrorOf,
+  savedRef,
+  savedRuns,
+} from "./isolation.ts";
 import { plainWhy, triesOf } from "./last-try.ts";
 import { commitsLeft, filesLeft } from "./left-out.ts";
 import { isOutside } from "./outside.ts";
@@ -1037,6 +1044,9 @@ export class Runner {
     const { isolation, env } = this.deps;
     for (const run of await savedRuns(isolation, repo, env)) {
       if (numbers.has(run.number)) await dropSavedRef(isolation, run, env);
+    }
+    for (const run of await savedRuns(isolation, repo, env, "pieces")) {
+      if (numbers.has(run.number)) await dropSavedRef(isolation, run, env, handedRef(run));
     }
     this.#withStore((store) => {
       for (const number of numbers) store.dropSaved({ repo, number });

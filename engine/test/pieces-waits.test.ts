@@ -1,7 +1,8 @@
 // What a ticket does while its small pull requests are answered, and what stops them: the user, someone
 // else's hand in one, an engine that dies at any step.
 import { afterEach, describe, expect, it } from "vitest";
-import { asLeftByADeadEngine } from "../../test-support/one-owner-world.ts";
+import { FAKE_REPO } from "../../test-support/github-fake.ts";
+import { asLeftByADeadEngine, sqlOn } from "../../test-support/one-owner-world.ts";
 import {
   closeWorlds,
   OWN,
@@ -11,6 +12,7 @@ import {
   ranWorld,
   WHOLE,
 } from "../../test-support/piece-world.ts";
+import { answer, reviewWorld, scripted } from "../../test-support/review-world.ts";
 import { NEEDS_USER_LABEL } from "../src/conductor/run.ts";
 
 afterEach(closeWorlds);
@@ -81,6 +83,71 @@ describe("a ticket whose small pull requests aren't answered", LONG, () => {
     expect(w.pieces()).toEqual(["1 open", "2 handed"]);
     expect(w.github.writes).toEqual([`opens ${pieceOf(1, 1)} into ${OWN}`]);
     expect(w.attempts()).toHaveLength(1);
+  });
+
+  it("shares the checks' one slot with the reviews of big ones, either way round", async () => {
+    const claude = scripted("claude", [answer("ship")]);
+    const big = await reviewWorld({ reviewers: [claude.reviewer] });
+    try {
+      await big.sync();
+      await big.run();
+      const db = big.file("conductor.db");
+      const checking = (state: string) =>
+        sqlOn(
+          db,
+          `PRAGMA foreign_keys = OFF; DELETE FROM pieces;
+            INSERT INTO pieces (repo, number, attempt, n, title, body, checks, state, pr, over)
+              SELECT repo, n, 1, 1, 't', '', '[]', '${state}', 9, 0 FROM tickets,
+                (SELECT 8 AS n UNION SELECT 9)`,
+        );
+      checking("checking"); // two: that world's reviewer takes two at a time
+      await big.review();
+      expect(claude.seen).toHaveLength(0);
+      checking("open");
+      await big.review();
+      expect(claude.seen).toHaveLength(1);
+    } finally {
+      await big.close();
+    }
+    const w = await ranWorld([`${part(1)}${WHOLE}`]);
+    const db = w.file("conductor.db");
+    sqlOn(
+      db,
+      `PRAGMA foreign_keys = OFF;
+        INSERT INTO reviews (repo, pr, head, base, number, attempt, adapter, usd, charge, owner_pid,
+          owner_started, started_at)
+          VALUES ('${FAKE_REPO}', 1, 'h', 'main', 8, 1, 'claude', 0, 0, 1, 'x', '2026-12-21')`,
+    );
+    await w.look(3);
+    expect(w.pieces()).toEqual(["1 open"]);
+    sqlOn(db, "DELETE FROM reviews");
+    await w.look();
+    expect(w.pieces()).toEqual(["1 landed"]);
+  });
+
+  it("goes on by one yes for ten runs that handed in parts, and then asks for another", async () => {
+    const after = async (runs: number) => {
+      const w = await ranWorld([part(1), WHOLE]);
+      // As if it were the last of that many.
+      const others = Array.from({ length: runs - 1 }, (_, i) => `SELECT ${i + 1} AS a`).join(
+        " UNION ",
+      );
+      const columns =
+        "repo, number, agent, model, effort, minutes, usd_budget, branch, worktree, log";
+      const rest = "session, owner_pid, owner_started, started_at, ended_at, outcome";
+      sqlOn(
+        w.file("conductor.db"),
+        `PRAGMA foreign_keys = OFF;
+          UPDATE attempts SET attempt = ${runs}; UPDATE pieces SET attempt = ${runs};
+          INSERT INTO attempts (attempt, ${columns}, ${rest})
+            SELECT a, ${columns}, ${rest} FROM attempts, (${others})`,
+      );
+      await w.settle();
+      expect(w.pieces(runs)).toEqual(["1 landed"]);
+      return w.state();
+    };
+    expect(await after(9)).toBe("approved");
+    expect(await after(10)).toBe("awaiting_approval");
   });
 
   it("asks for a new yes when the ticket changed since the last, and lands nothing meanwhile", async () => {

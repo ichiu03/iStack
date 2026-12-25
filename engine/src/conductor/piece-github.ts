@@ -8,6 +8,7 @@ import { forRepo, type Gh } from "../gh.ts";
 import {
   freshMirror,
   git,
+  handedRef,
   hardened,
   type IsolationPlaces,
   isIn,
@@ -18,7 +19,6 @@ import {
   serial,
 } from "./isolation.ts";
 import type { PieceRow, TicketBranch } from "./piece-rows.ts";
-import { handedRef } from "./piece-take.ts";
 import { closingOnly } from "./public-text.ts";
 
 export interface GithubDeps {

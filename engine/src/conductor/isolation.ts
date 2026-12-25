@@ -578,31 +578,37 @@ export async function harvest(
 export const savedRef = ({ number, attempt }: TicketKey & { attempt: number }) =>
   `refs/istack/saved/${number}-${attempt}`;
 
-/** The runs whose saved work the repo's mirror has. */
+/** The ref that keeps what a run handed in as small pull requests in the mirror (piece-take.ts). */
+export const handedRef = ({ number, attempt }: TicketKey & { attempt: number }) =>
+  `refs/istack/pieces/${number}-${attempt}`;
+
+/** The runs whose saved work, or what they handed in, the repo's mirror has. */
 export async function savedRuns(
   places: IsolationPlaces,
   repo: string,
   env: NodeJS.ProcessEnv,
+  of: "saved" | "pieces" = "saved",
 ): Promise<(TicketKey & { attempt: number })[]> {
   const mirror = mirrorOf(places, repo);
   if (!(await lstat(join(mirror, "HEAD")).catch(() => null))) return [];
-  const list = ["for-each-ref", "--format=%(refname)", "refs/istack/saved/"];
+  const list = ["for-each-ref", "--format=%(refname:lstrip=3)", `refs/istack/${of}/`];
   const refs = await git(["-C", mirror, ...SAFE, ...list], hardened(env));
-  const runs = refs.matchAll(/^refs\/istack\/saved\/(\d+)-(\d+)$/gm);
+  const runs = refs.matchAll(/^(\d+)-(\d+)$/gm);
   return [...runs].map(([, number, attempt]) => ({
     ...{ repo, number: Number(number), attempt: Number(attempt) },
   }));
 }
 
-/** Deletes the ref of a run's saved work. */
+/** Deletes the ref of a run's saved work, or `ref`. */
 export async function dropSavedRef(
   places: IsolationPlaces,
   run: TicketKey & { attempt: number },
   env: NodeJS.ProcessEnv,
+  ref = savedRef(run),
 ): Promise<void> {
   const mirror = mirrorOf(places, run.repo);
   if (!(await lstat(join(mirror, "HEAD")).catch(() => null))) return;
-  const drop = ["-C", mirror, ...SAFE, "update-ref", "-d", savedRef(run)];
+  const drop = ["-C", mirror, ...SAFE, "update-ref", "-d", ref];
   await serial(mirror, () => git(drop, hardened(env)));
 }
 

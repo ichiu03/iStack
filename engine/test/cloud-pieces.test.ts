@@ -1,0 +1,59 @@
+// Small pull requests handed in on GitHub's machines: they come back as from a run on this Mac, and the
+// next run there starts from what landed.
+import { execFileSync } from "node:child_process";
+import { afterEach, describe, expect, it } from "vitest";
+import { KEY } from "../../test-support/cant-do-world.ts";
+import { type CloudWorld, cloudWorld } from "../../test-support/cloud-world.ts";
+import { FAKE_REPO } from "../../test-support/github-fake.ts";
+import { OWN, part, WHOLE } from "../../test-support/piece-world.ts";
+import { afterPieces } from "../src/conductor/piece-next.ts";
+import { routingInput } from "../src/conductor/route.ts";
+
+let world: CloudWorld;
+afterEach(() => world.close());
+
+const DONE = JSON.stringify({ type: "result", subtype: "success", is_error: false });
+
+/** Has a piece land as pieces.ts does: on GitHub, in the store, and the ticket let go on. */
+async function land(): Promise<string> {
+  const { runner, file, w } = world;
+  const input = await routingInput(runner.deps.registryFile, file("settings"), runner.agents);
+  const tip = world.read((s) => s.piecesOf({ ...KEY, attempt: 1 }))[0]?.tip as string;
+  const mirror = `${file("mirrors")}/${FAKE_REPO}.git`;
+  execFileSync("git", ["-C", mirror, "push", "-q", w.origin, `${tip}:refs/heads/${OWN}`]);
+  world.read((s) => {
+    const own = s.ticketBranch(KEY);
+    if (!own) throw new Error("no branch of its own");
+    const over = { state: "landed" as const, answered_at: world.clock.now.toISOString() };
+    s.changePiece({ ...KEY, attempt: 1, n: 1 }, over);
+    s.changeBranch(own, { landed: tip, on_github: true });
+    const ticket = s.routedTicket(KEY.repo, KEY.number);
+    if (ticket) afterPieces(s, ticket, { most: 2, input, now: world.clock.now });
+  });
+  return tip;
+}
+
+describe("in the cloud", { timeout: 60_000 }, () => {
+  it("a small pull request comes back, and the next run there goes on from where it landed", async () => {
+    const script = `case "$brief" in *"is in the ticket's branch"*) test -e part-1.md && :
+${WHOLE};; *) :
+${part(1)};; esac
+echo '${DONE}'`;
+    world = await cloudWorld({ script });
+    await world.approve();
+    await world.go();
+    expect(world.place()).toMatchObject({ state: "finished" });
+    expect(world.attempts()).toMatchObject([{ outcome: "waiting", pr: null }]);
+    expect(world.read((s) => s.piecesOf({ ...KEY, attempt: 1 }))).toMatchObject([
+      { n: 1, state: "handed", title: "Title 1", body: "Body 1", checks: ["Part 1 works"] },
+    ]);
+    const landed = await land();
+    await world.go(2);
+    expect(world.attempts()).toMatchObject([{ outcome: "waiting" }, { outcome: "waiting" }]);
+    const own = world.read((s) => s.ticketBranch(KEY));
+    expect(own).toMatchObject({ landed, attempt: 2, title: "The whole" });
+    const mirror = `${world.file("mirrors")}/${FAKE_REPO}.git`;
+    const parent = execFileSync("git", ["-C", mirror, "rev-parse", `${own?.tip}^`]).toString();
+    expect(parent.trim()).toBe(landed);
+  });
+});
