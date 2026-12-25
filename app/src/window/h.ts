@@ -33,10 +33,10 @@ function flat(children: Child[]): (VNode | string)[] {
 /** What each node on the page was last made from. */
 const made = new WeakMap<Node, VNode | string>();
 
-/** Makes `root` hold exactly `node`. */
-export function render(root: Element, node: VNode): void {
+/** Makes `root` hold exactly `node`; with another `page` than the last time, one made anew. */
+export function render(root: Element, node: VNode, page: string | null = null): void {
   const focused = document.activeElement;
-  children(root, [node]);
+  children(root, [page === null ? node : { ...node, key: `${page} ${node.key ?? ""}` }]);
   // Moving an element drops its focus; one that is gone has none to give back.
   if (focused instanceof HTMLElement && focused !== document.activeElement && focused.isConnected) {
     focused.focus({ preventScroll: true });

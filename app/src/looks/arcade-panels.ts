@@ -24,7 +24,7 @@ import { leftovers } from "./clean-up-parts.ts";
 import { decisionBody } from "./decision-parts.ts";
 import { modelRows } from "./model-rows.ts";
 import { nameForm, outsider } from "./name-form.ts";
-import { approvalsLine, makeReport, openReport, reportBody } from "./report-parts.ts";
+import { approvalsLine, makeReport, openReport, repoOf, reportBody } from "./report-parts.ts";
 import { askedParts } from "./wanted-part.ts";
 
 export const press = (act: Act, intent: Intent) => ({ type: "button", onclick: () => act(intent) });
@@ -139,6 +139,7 @@ function results(view: ResultsView, ticket: string | undefined, act: Act): VNode
     h(
       "div",
       { class: "arc-panel-body" },
+      repoOf(view.of),
       view.figures
         ? h(
             "div",
@@ -205,6 +206,7 @@ function settings(view: SettingsView, act: Act): VNode {
     h(
       "div",
       { class: "arc-panel-body" },
+      repoOf(view.of),
       view.error &&
         h("p", { class: "arc-error", role: "alert", "data-testid": IDS.settingsError }, view.error),
       options("Look", IDS.look, view.looks, false, (id) =>
@@ -320,6 +322,7 @@ function alfred(view: AlfredView, act: Act): VNode {
     h(
       "div",
       { class: "arc-chat" },
+      repoOf(view.about),
       talk(view, act),
       // Under the drafts, which would push it out of sight.
       under && h("div", { key: "news", class: "arc-lines" }, news(view, act)),

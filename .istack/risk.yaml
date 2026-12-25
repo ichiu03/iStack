@@ -1,5 +1,5 @@
 # Risk levels for this project (docs/plans/layer-goals.md, Layer 3). Owned and edited by the user.
-# Status: the high-risk paths, plan_approval and merge were agreed by the user on 2026-12-23.
+# Status: the high-risk paths were agreed by the user on 2026-12-23.
 # Highest match wins; when unsure, go up a level. Risk is estimated at the ticket stage and
 # recalculated from the actual diff. A model only breaks ties.
 version: 1
@@ -30,11 +30,17 @@ levels:
       - "engine/src/within.ts"               # how long a stopping engine waits for a run or a check
       - "engine/src/ledger/prices.ts"        # reads the prices the daily limit counts in
       - "engine/src/ledger/claude-code.ts"   # counts what an agent used, for that limit
+      - "engine/src/server.ts"               # takes the user's yes, no and settings
       - "engine/src/work-skills.ts"          # the checking agents' rules
       - "engine/src/repos.ts"                # says which other repos there are
       - "engine/src/other-repos.ts"          # turns the work on one on and off
       - "engine/src/repo-work.ts"            # what starts, checks and merges in each
       - "engine/src/which-repo.ts"           # which of them a request is about
+      - "app/src/which.ts"                   # the same, for all the window asks
+      - "app/src/reach.ts"                   # which repos' pages the window may open
+      - "app/src/window/frame.ts"            # what a repo's part of the window may do while another shows
+      - "app/src/window/second-click.ts"     # which clicks do nothing just after a repo or a button changed
+      - "app/src/window/repos.ts"            # which one shows, so what a press is about
       - "engine/src/wrong-with.ts"           # whether a failure there costs a try
       - "engine/src/private-names.ts"        # keeps one repo's name out of another
       - "engine/src/kept-places.ts"          # which of another repo's folders no agent may read
@@ -65,8 +71,5 @@ levels:
     areas: [docs, copy, config values, small isolated cleanups]
     paths: []
 
-# What each level means downstream.
-review_tier: {low: light, medium: standard, high: strong}
-plan_approval: {low: false, medium: false, high: true}
-# With autopilot on, high merges once the group of fresh agents passes it.
-merge: {low: merges once the fresh agent passes it, medium: merges once the fresh agent passes it, high: walkthrough}
+# What each level means is fixed in the engine: high risk waits for the user's yes to its plan and to its merge
+# (on autopilot a group of fresh agents gives them); low and medium merge once a fresh agent passes them.

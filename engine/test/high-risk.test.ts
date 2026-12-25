@@ -23,7 +23,7 @@ describe("what decides", () => {
     expect(await changing(`${CONDUCTOR}${name}.ts`)).toMatchObject({ level: "high" });
   });
 
-  it.each(["ledger/prices", "ledger/claude-code", "hearing", "within"])(
+  it.each(["ledger/prices", "ledger/claude-code", "hearing", "within", "server"])(
     "is high risk beside it: %s.ts",
     async (name) => {
       expect(await changing(`engine/src/${name}.ts`)).toMatchObject({ level: "high" });

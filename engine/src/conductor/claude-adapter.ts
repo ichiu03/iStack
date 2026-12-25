@@ -43,6 +43,7 @@ import {
   planFile,
   playbooksDir,
   prFiles,
+  rightsFile,
   runEnv,
   runTemp,
   type StreamEvent,
@@ -93,9 +94,17 @@ import { Refused } from "./left-out.ts";
 import { LiveSpend } from "./live-spend.ts";
 import { isOutside } from "./outside.ts";
 import { mistakesSection, readMistakes } from "./past-mistakes.ts";
-import { piecesRule } from "./piece-brief.ts";
-import type { Whole } from "./piece-rows.ts";
-import { type Asked, checkPieces, keepHanded, readPieces } from "./piece-take.ts";
+import { newsFile, piecesRule } from "./piece-brief.ts";
+import { GoingParts } from "./piece-going.ts";
+import type { TakenFiles, Whole } from "./piece-rows.ts";
+import {
+  checkPieces,
+  type HandedPiece,
+  holdsTaken,
+  keepHanded,
+  readPieces,
+  readRights,
+} from "./piece-take.ts";
 import {
   PSTACK,
   placePlaybooks,
@@ -119,6 +128,7 @@ import { type SkillEdit, skillOf, skillRule, withSkillEdit, withSkillNote } from
 import { asksOnlyProof } from "./wanted-proof.ts";
 import {
   type Fix,
+  type GoingHanded,
   type Handed,
   Outside,
   type Planned,
@@ -392,6 +402,8 @@ export class ClaudeRun implements WorkerRun {
   #worked = false;
   /** Its last commit that is saved. */
   #savedTip?: string;
+  /** What it hands in while it works. */
+  #going?: GoingParts;
   /** The process tree a stop signalled, for the SIGKILL that follows. */
   #tree?: number[];
   protected totals = new Totals();
@@ -1128,6 +1140,21 @@ export class ClaudeRun implements WorkerRun {
     return writtenAt(answersFile(log));
   }
 
+  async goingPieces(had: TakenFiles): Promise<GoingHanded | null> {
+    const { attempt, deps } = this.context;
+    const clone = this.clone;
+    if (this.onlyLooks || attempt.fix_pr || !clone || !this.#worked) return null;
+    this.#going ??= new GoingParts(attempt);
+    const going = this.#going;
+    const pieces = await going.take(clone, had, toolEnv(deps.env), deps.fetchMs);
+    return { base: clone.base, pieces, refused: going.refused };
+  }
+
+  async pieceNews(text: string): Promise<void> {
+    const { log } = this.context.attempt;
+    await writePrivate(playbooksDir(log), newsFile(log), text);
+  }
+
   async wrote(): Promise<number | null> {
     const { log } = this.context.attempt;
     return handedAt(log, prFiles(log).body);
@@ -1239,37 +1266,43 @@ export class ClaudeRun implements WorkerRun {
   }
 
   /** What it hands in for its ticket's own branch (WorkerRun.pieces). */
-  async pieces(well: boolean, note?: string): Promise<Handed | null> {
+  async pieces(well: boolean, note?: string, had: TakenFiles = new Map()): Promise<Handed | null> {
     const { attempt, own } = this.context;
     const clone = this.clone;
     if (this.onlyLooks || attempt.fix_pr || !clone) return null;
-    const asked = await readPieces(attempt.log, clone.dir);
-    if (!asked.length && !(well && own)) return null;
-    const taken = serial(clone.mirror, () => this.#handed(clone, asked, well, note));
+    const asked = await readPieces(attempt.log, clone.dir, had);
+    if (!asked.length && !(well && (own || had.size))) return null;
+    const taken = serial(clone.mirror, () => this.#handed(clone, asked, well, had, note));
     // A full disk, say, is no fault of the work: the ticket goes on from what is saved of it.
     return taken.catch((error) => {
       const { message: why } = error as Error;
       if (error instanceof NotTrivial) throw error;
       const its = error instanceof Refused || /couldn't find remote ref/.test(why); // it renamed its branch
-      throw its ? error : new Outside(why);
+      if (!its) throw new Outside(why);
+      if (!had.size) throw error;
+      return { base: clone.base, pieces: [], whole: null, problem: why }; // what was taken of it stands
     });
   }
 
   /** Checks what it hands in and keeps it, for `pieces`; null for nothing. */
-  async #handed(clone: Clone, asked: Asked[], well: boolean, note?: string) {
+  async #handed(clone: Clone, asked: HandedPiece[], well: boolean, had: TakenFiles, note?: string) {
     const { attempt, deps } = this.context;
     const env = toolEnv(deps.env);
     const made = await harvest(clone, attempt, env, deps.fetchMs);
-    const pieces = await checkPieces(clone, made, asked, env, (error) => this.#noGithub(error));
+    const refused = (error: Refused) => this.#noGithub(error);
+    const pieces = await checkPieces(clone, made, asked, env, had, refused);
     const bad = pieces.find((one) => one.problem !== undefined)?.problem;
     const { whole, problem = bad } =
-      well && !bad ? await this.#wholeOf(clone, made, pieces.length > 0, note) : { whole: null };
+      well && !bad
+        ? await this.#wholeOf(clone, made, { taken: pieces.length, had }, note)
+        : { whole: null };
     const tip = whole?.tip ?? pieces.findLast((one) => one.tip !== null)?.tip;
-    if (tip && (await this.#isTrivial(clone, tip)))
+    // Not once parts of it are on their way: it then goes on as it began.
+    if (tip && !had.size && (await this.#isTrivial(clone, tip)))
       return this.#straight(clone, whole, well, problem);
     if (tip) await keepHanded(clone, attempt, tip, env);
     const handed = { base: clone.base, pieces, whole, ...(!bad && problem && { problem }) };
-    return pieces.length || whole ? handed : null;
+    return pieces.length || whole || handed.problem ? handed : null;
   }
 
   /**
@@ -1299,26 +1332,36 @@ export class ClaudeRun implements WorkerRun {
   }
 
   /** The whole, or why it can't be taken: that loses none of the pieces below it. Without any, it throws. */
-  async #wholeOf(clone: Clone, made: string, hasPieces: boolean, note?: string) {
+  async #wholeOf(
+    clone: Clone,
+    made: string,
+    { taken, had }: { taken: number; had: TakenFiles },
+    note?: string,
+  ) {
     try {
-      return { whole: await this.#whole(clone, made, note) };
+      const whole = await this.#whole(clone, made, note);
+      if (whole && !taken) await holdsTaken(clone, made, had, toolEnv(this.context.deps.env));
+      return { whole };
     } catch (error) {
       await this.#noGithub(error);
-      if (!hasPieces || !(error instanceof Refused)) throw error;
+      if (!(taken || had.size) || !(error instanceof Refused)) throw error;
       return { whole: null, problem: error.message };
     }
   }
 
   /** The big pull request its ticket's branch is to be, if it asked for one. */
   async #whole(clone: Clone, made: string, note?: string): Promise<Whole | null> {
-    const words = await this.#words().catch((error) => {
+    const { log } = this.context.attempt;
+    const its = (error: unknown) => {
       if (error instanceof Outside) throw error;
       throw new Refused((error as Error).message); // it is what its agent wrote
-    });
+    };
+    const words = await this.#words().catch(its);
     if (words === null) return null;
+    const rights = readRights(await readHanded(log, rightsFile(log), PR_LIMITS.title).catch(its));
     const skill = await this.#toPush(clone, made, { body: words.body, before: "" });
     const body = await readFile(await this.#toSend(words.body, note, skill), "utf8");
-    return { title: this.#titleOf(words.title), body, tip: skill.tip };
+    return { title: this.#titleOf(words.title), body, tip: skill.tip, rights };
   }
 
   #titleOf(title: string): string {

@@ -1,22 +1,23 @@
 # AGENTS.md
 
-Rules for any agent working on iStack (Claude Code, Codex, others). A worker gets its ticket plus
-this file, nothing else. In a conductor run, the brief's "This run" section overrides this file:
-the engine has already installed the packages, and it pushes and opens the PR from your outbox. Keep it short: a rule earns a line only after a repeated mistake, and each
-rule says when it applies and why.
+Rules for any agent working on iStack (Claude Code, Codex, others). In a conductor run
+the brief's "This run" section overrides this file: the engine has already installed the packages, and
+it pushes and opens the PR from your outbox. Keep it short: a rule earns a line only after a repeated
+mistake, and each rule says when it applies and why.
 
 ## Map
 - `docs/vision.md`: what iStack is for, non-goals, decisions. The source of truth.
-- `docs/plans/layer-goals.md`: each layer's goal, why and done criteria, in the user's words.
+- `docs/architecture.md`: how it works now, part by part.
 - `.github/ISSUE_TEMPLATE/ticket.yml`: the ticket format. Your ticket is your brief.
 - `.github/pull_request_template.md`: the PR format, seven sections. Open your PR with
   `gh pr create --body-file .github/pull_request_template.md` (a headless `gh` refuses to open one
   without a body), then fill in every section except Proof table and Screenshots or video, which
   CI posts as a PR comment.
-- `.istack/agents.yaml` and `.istack/risk.yaml`: agent registry, budgets and risk rules.
+- `.istack/agents.yaml` and `.istack/risk.yaml`: agent registry, the daily limit and risk rules.
 
 ## Commands
-Run all four before you push; CI runs the same ones.
+Run all four before you push; CI runs the same ones. In a conductor run, run what the brief allows:
+`pnpm e2e` runs only in CI there.
 - `pnpm install` (not in a conductor run), then `pnpm test` (unit, plus Alfred's shell tests), `pnpm lint` (Biome and
   `tsc`), `pnpm dupes` (duplicate code; any clone fails), `pnpm e2e` (builds, then drives the
   Electron app).
@@ -28,11 +29,6 @@ Run all four before you push; CI runs the same ones.
 - Launch the app only with `ISTACK_NO_FOCUS=1`, so it never pulls the user off their window.
 
 ## Working a ticket (defaults; what the ticket says comes first)
-- **Effort:** low for mechanical edits, medium by default, high for design-heavy work or slow-down
-  areas in `CLAUDE.md`.
-- **Time and spend:** S tickets 45 min and $10, M tickets 2 h and $25 (from `.istack/agents.yaml`).
-  Use what's available. Subagent tokens count toward this. If you'll clearly exceed it, stop and
-  report rather than cut corners.
 - **Branch:** `istack/<issue>/<agent>/<attempt>`, e.g. `istack/12/claude-code/1`. The ledger joins
   on it.
 - **Scope:** do what the ticket's goal and done criteria need, and leave alone what it puts out of
