@@ -78,6 +78,7 @@ import {
   SAVER,
 } from "./isolation.ts";
 import { readPlaybooks } from "./playbooks.ts";
+import { readTool } from "./prove-tool.ts";
 
 const TOOLS = {
   env: "/usr/bin/env",
@@ -616,7 +617,7 @@ const packageJson = async () =>
 
 /** What a run finds in its clone and beside it: the playbooks, and what the engine sent. */
 async function furnish({ conversation, saved }: Partial<Parcel>): Promise<void> {
-  const files = JSON.stringify(await readPlaybooks());
+  const files = JSON.stringify([...(await readPlaybooks()), ...(await readTool())]);
   await run(home, [process.execPath, "-e", WRITE_ALL, playbooks], { input: files });
   if (conversation) await write(earlier, conversation);
   if (!saved) return;
@@ -703,7 +704,12 @@ function agentVars(): Vars {
     // Its other calls go straight to Anthropic, where the placeholder is no login.
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
   };
-  const more = { EVIDENCE: evidenceDir(log), PATH: agentPath };
+  // Put there by the cloud-machine action, as root: what opens a web app for it (engine/src/prove).
+  const more = {
+    EVIDENCE: evidenceDir(log),
+    PATH: agentPath,
+    PROVE_BROWSER: "/opt/istack/browser",
+  };
   return { ...runEnv(own, temp, repo, session), ...model, ...more };
 }
 
