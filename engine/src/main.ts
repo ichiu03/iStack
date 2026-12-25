@@ -18,7 +18,7 @@ import { Undos } from "./conductor/undo.ts";
 import { runGh } from "./gh.ts";
 import { everyPlace, othersTemps } from "./kept-places.ts";
 import { ledgerPath } from "./ledger/ledger.ts";
-import { loadPrices } from "./ledger/prices.ts";
+import { keptPrices, loadPrices } from "./ledger/prices.ts";
 import { type Apart, apart, guarded } from "./private-names.ts";
 import { Problems } from "./problems/problems.ts";
 import { PSTACK_URL } from "./pstack/copy.ts";
@@ -67,7 +67,7 @@ function dispatch(gh: EngineOptions["gh"], names: Apart): NonNullable<EngineOpti
     settingsFile,
     ledgerFile,
     claudeProjects: join(claudeHome, "projects"),
-    prices: () => loadPrices(join(dirname(registryFile), "prices.yaml")),
+    prices: keptPrices(() => loadPrices(join(dirname(registryFile), "prices.yaml"))),
     gh,
     env: process.env,
     isolation,
@@ -105,7 +105,7 @@ try {
     ...{ storeFile: ticketsFile, registryFile, settingsFile, repo, gh, env: process.env },
     ...{ own: repo, rulesDir: rulesPath(import.meta.dirname), engineFiles },
     owner: () => runs.runner.owner(),
-    agents: runs.runner.agents,
+    ...{ agents: runs.runner.agents, prices: runs.runner.deps.prices },
     ...(process.env.ISTACK_REMOTE_URL && { url: process.env.ISTACK_REMOTE_URL }),
   };
   const rough = new Rough({ ...asAlfred, sandbox: runs.runner.deps.sandbox === true });

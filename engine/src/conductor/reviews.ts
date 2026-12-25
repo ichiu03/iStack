@@ -118,6 +118,13 @@ const id = ({ repo, number }: TicketKey) => `${repo}#${number}`;
 const headId = (review: NewReview) => `${id(review)}@${review.head}`;
 const message = (error: unknown) => (error as Error).message;
 
+/** Why the daily limit holds a review up, and when it starts. */
+function cappedWords({ cap, unknown }: ClaimTerms): string {
+  if (unknown !== undefined) return `${unknown}; it starts once that is put right`;
+  if (cap === 0) return "the daily limit is $0, so nothing may run; it starts once you raise it";
+  return `the daily limit of $${cap} is reached; it starts when there is room, or tomorrow`;
+}
+
 /** The PR the watch follows for a ticket: its last run's, or the one it waits to change. */
 function prToWatch(store: TicketStore, { repo, number, state }: RoutedTicket): number | null {
   if (state === "awaiting_approval" || state === "approved") {
@@ -815,8 +822,8 @@ export class Reviews {
     if (this.#gaveUp(review, context)) return;
     const seen = { head: pr.headRefOid, tip };
     this.#withStore((store) => store.seeTip(repo, watched.pr, pr.baseRefName, seen));
-    const { daily_cap_usd: cap } = await startLimits(this.#deps.runner.deps);
-    const terms = { cap, most: settings.concurrency, unpaused: !asked.trial, names };
+    const { daily_cap_usd: cap, unknown } = await startLimits(this.#deps.runner.deps);
+    const terms = { cap, unknown, most: settings.concurrency, unpaused: !asked.trial, names };
     this.#claim(
       { ...watched, ...asked, ...asking, ci, review, settings, context },
       green ? terms : FREE,
@@ -828,10 +835,7 @@ export class Reviews {
     const { review } = claimed;
     if (this.#stop.signal.aborted) return;
     const claim = this.#withStore((s) => claimReview(s, review, terms, this.#now()));
-    if (claim === "capped") {
-      const when = "it starts when there is room, or tomorrow";
-      throw new Error(`the daily limit of $${terms.cap} is reached; ${when}`);
-    }
+    if (claim === "capped") throw new Error(cappedWords(terms));
     if (claim !== "claimed") return;
     if (claimed.ci === "green") this.#trial = false;
     const abort = new AbortController();

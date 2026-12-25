@@ -4,7 +4,7 @@
 // instead, as it has helpers (conductor/live-spend.ts).
 import { dirname, join } from "node:path";
 import { type Entry, Totals } from "../ledger/claude-code.ts";
-import { costSoFar, loadPrices, type PriceTable } from "../ledger/prices.ts";
+import { costSoFar, keptPrices, loadPrices, type PriceTable } from "../ledger/prices.ts";
 import { registryPath } from "../registry.ts";
 
 type Message = NonNullable<Entry["message"]>;
@@ -17,7 +17,9 @@ interface Line {
 }
 
 /** The price table of the package the engine runs from. */
-const ownPrices = () => loadPrices(join(dirname(registryPath(import.meta.dirname)), "prices.yaml"));
+const ownPrices = keptPrices(() =>
+  loadPrices(join(dirname(registryPath(import.meta.dirname)), "prices.yaml")),
+);
 
 /** The message a line begins, or has whole. */
 function messageOf({ type, event, message }: Line): Message | undefined {

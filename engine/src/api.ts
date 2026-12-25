@@ -1215,6 +1215,11 @@ export interface Board {
   trying?: TryState;
   /** As GET dailyLimit; left out while it can't be read. */
   daily_limit?: DailyLimitSetting;
+  /**
+   * Why iStack can't tell what may run, such as a limit that is wrong in `.istack/agents.yaml`: nothing new
+   * starts until that is put right. Left out while it can.
+   */
+  limits_wrong?: string;
   /** Left out while the checks are all on, as far as iStack knows, and while nothing merges by itself
    * anyway. */
   checks_off?: ChecksOff;

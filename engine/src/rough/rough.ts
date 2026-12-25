@@ -53,6 +53,13 @@ type End = (now: Row, store: TicketStore) => Partial<Row>;
 /** The name his runs for one are counted under. */
 const spendOf = ({ id, tries }: Row) => `${id}/${tries}`;
 
+/** When he makes one that the daily limit holds up. */
+const ROOM = {
+  never: "once the limit is raised or off",
+  tomorrow: "tomorrow",
+  righted: "once that is put right",
+};
+
 const isOver = ({ state }: Row) => state === "done" || state === "failed";
 
 /** Asked for just now, `id` being its name. */
@@ -273,7 +280,8 @@ export class Rough extends ByItself {
     }
     const over = moneyLimit(store, day, this.now());
     if (!over) return true;
-    const note = `Alfred makes it tomorrow: ${moneyWords(over).why}.`;
+    const { why, room } = moneyWords(over);
+    const note = `Alfred makes it ${ROOM[room]}: ${why}.`;
     if (next.note !== note) this.#put(store, { ...next, note });
     return false;
   }

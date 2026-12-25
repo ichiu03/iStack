@@ -10,7 +10,13 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { AlfredState, TicketKey } from "../api.ts";
 import { workerEnv } from "../conductor/claude-worker.ts";
-import { moneyLimit, type Owner, type StartLimits, startLimits } from "../conductor/dispatch.ts";
+import {
+  moneyLimit,
+  moneyWords,
+  type Owner,
+  type StartLimits,
+  startLimits,
+} from "../conductor/dispatch.ts";
 import { stopLeft } from "../conductor/reviews.ts";
 import { ownerRuns, processStart } from "../conductor/run.ts";
 import { findSecret } from "../conductor/secrets.ts";
@@ -115,6 +121,8 @@ export interface AlfredDeps {
   owner: () => Promise<Owner>;
   /** The agents this engine can run (Runner.agents), for routing what is filed. */
   agents: readonly string[];
+  /** What work is priced by: while it can't be read he starts nothing that the daily limit counts. */
+  prices?: () => Promise<unknown>;
   /** What makes a rough version for him; without it he can't have one made. */
   rough?: Pick<Rough, "askFor" | "of">;
   now?: () => Date;
@@ -543,6 +551,7 @@ export class Alfred {
     if (ms >= this.#limits.ms) throw new Refusal(409, this.#usedUp());
     const over = moneyLimit(store, day, this.#now());
     if (!over) return;
+    if (over.unknown !== undefined || over.cap === 0) throw new Refusal(409, moneyWords(over).why);
     const today = `${dollars(over.spent)} of today's ${dollars(over.cap)} limit is spent`;
     throw new Refusal(409, `${today}: try again tomorrow, or raise the limit`);
   }

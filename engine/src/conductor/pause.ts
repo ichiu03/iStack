@@ -5,8 +5,10 @@
 // A run in the cloud can't be saved as it goes yet, so it keeps limits of its own (cloud-limits.ts). See
 // docs/architecture.md, "The daily money limit".
 import type { RunOutcome } from "../api.ts";
-import type { MoneyLimit } from "./dispatch.ts";
+import { type MoneyLimit, moneyWords } from "./dispatch.ts";
+import { filesLeft } from "./left-out.ts";
 import type { StartWait } from "./start-rows.ts";
+import type { Saved } from "./worker.ts";
 
 const dollars = (usd: number) => `$${usd.toFixed(2)}`;
 
@@ -19,9 +21,14 @@ export interface Halt {
   why: string;
 }
 
-export const atLimit = ({ spent, cap }: MoneyLimit): Halt => ({
+/** The limit is reached, or iStack can't tell that it isn't. */
+const isSpent = ({ cap, unknown }: MoneyLimit) => unknown === undefined && cap > 0;
+
+export const atLimit = (limit: MoneyLimit): Halt => ({
   outcome: "paused",
-  why: `the daily limit is reached: ${dollars(spent)} of $${cap} is spent today`,
+  why: isSpent(limit)
+    ? `the daily limit is reached: ${dollars(limit.spent)} of $${limit.cap} is spent today`
+    : moneyWords(limit).why,
 });
 
 export const wentQuiet = (minutes: number): Halt => ({
@@ -32,11 +39,32 @@ export const wentQuiet = (minutes: number): Halt => ({
 /** What a run that goes quiet again, with nothing new done since the last time, fails for. */
 export const QUIET_TWICE = "it went quiet twice in a row, and did nothing new in between";
 
-/** What a paused run's ticket says while it waits: what is paused, that nothing is lost, and when it goes on. */
-export const pausedWait = (limit?: MoneyLimit): StartWait => ({
-  wait: "paused",
-  why: `it is paused: ${limit ? `${dollars(limit.spent)} of the daily limit of $${limit.cap} is spent` : "the daily limit is reached"}; its work is saved and nothing is lost; it goes on from there after midnight, or as soon as you raise the limit or switch it off`,
-});
+/** What is kept of a paused run's work: that nothing is lost only where nothing was left out. */
+function keptWords(saved: Saved | undefined): string {
+  if (!saved) return "nothing is lost";
+  if (saved.kept) return "not all of its work is saved yet, and iStack keeps trying";
+  if (saved.lost !== null) return "not all of its work could be saved";
+  const left = filesLeft(saved.left ?? [], true);
+  return left ? `its work is saved, but for ${left}` : "its work is saved and nothing is lost";
+}
+
+function goesOnWords(limit: MoneyLimit | undefined): string {
+  if (limit?.unknown !== undefined) return "once that is put right";
+  const lifted = "as soon as you raise the limit or switch it off";
+  return limit?.cap === 0 ? lifted : `after midnight, or ${lifted}`;
+}
+
+/** What a paused run's ticket says while it waits: what is paused, what is kept of its work, and when it goes on. */
+export function pausedWait(saved: Saved | undefined, limit?: MoneyLimit): StartWait {
+  const spent = (at: MoneyLimit) =>
+    `${dollars(at.spent)} of the daily limit of $${at.cap} is spent`;
+  const reached = limit && (isSpent(limit) ? spent(limit) : moneyWords(limit).why);
+  const why = `it is paused: ${reached ?? "the daily limit is reached"}`;
+  return {
+    wait: "paused",
+    why: `${why}; ${keptWords(saved)}; it goes on from there ${goesOnWords(limit)}`,
+  };
+}
 
 /** A gap between two looks that only a Mac that slept leaves. */
 const SLEPT_MS = 60_000;

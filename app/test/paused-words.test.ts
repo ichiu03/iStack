@@ -33,11 +33,24 @@ function shown(outcome: string, start: object) {
 }
 
 it("says that it is paused, that its work is safe, and when it goes on", () => {
-  const { why } = pausedWait({ spent: 201.5, cap: 200 } as never);
+  const saved = { saved: "abc", lost: null, further: true };
+  const { why } = pausedWait(saved, { spent: 201.5, cap: 200 });
   const { page, card } = shown("paused", { state: "paused", why });
   expect(card?.tag).toBe("Paused: daily limit");
   expect(page?.because).toMatch(
     /It is paused: \$201\.50 of the daily limit of \$200 is spent; its work is/,
   );
   expect(`${card?.tag} ${page?.because}`).not.toMatch(/fail|didn't finish/i);
+});
+
+it("says on every page that nothing starts while a file its limits come from is wrong", () => {
+  const limits_wrong = "iStack can't read its limits: .istack/agents.yaml: no number";
+  const board = boardOf([], { limits_wrong });
+  const notice = (state: object) =>
+    buildView({ ...firstState(), ...state } as never, { bar: {}, alfred: {} } as never, NOW).notice;
+  expect(notice({ board })).toEqual({
+    ...{ tone: "error", action: null },
+    text: `Nothing new starts until this is put right: ${limits_wrong}`,
+  });
+  expect(notice({ board: boardOf([]) })).toBeNull();
 });

@@ -29,6 +29,18 @@ export async function loadPrices(path: string | URL = DEFAULT_PATH): Promise<Pri
   return parsePrices(await readFile(path, "utf8"));
 }
 
+/** `load`, asked once: the table it answers is kept, but never that it couldn't, so the next one asks again. */
+export function keptPrices(load: () => Promise<PriceTable>): () => Promise<PriceTable> {
+  let kept: Promise<PriceTable> | undefined;
+  return () => {
+    kept ??= load().catch((error) => {
+      kept = undefined;
+      throw error;
+    });
+    return kept;
+  };
+}
+
 interface ParseState {
   top: Record<string, string>;
   models: Record<string, Record<string, number>>;
@@ -64,6 +76,7 @@ export function parsePrices(text: string): PriceTable {
 function checkTable(top: Record<string, string>, models: Record<string, Record<string, number>>) {
   const { source, checked } = top;
   if (!source || !checked) throw new Error(".istack/prices.yaml needs `source` and `checked`");
+  if (!Object.keys(models).length) throw new Error(".istack/prices.yaml names no model");
   for (const [id, price] of Object.entries(models)) {
     const missing = PRICE_FIELDS.filter((field) => !(field in price));
     const extra = Object.keys(price).filter(

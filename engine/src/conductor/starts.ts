@@ -21,6 +21,7 @@ import type { QueuedStart, StartWait } from "./start-rows.ts";
 import { openStore, Refusal, type TicketStore } from "./store.ts";
 import { askDue, isAboutOthers, judgeWaits } from "./waits.ts";
 import { watch } from "./watch.ts";
+import type { Saved } from "./worker.ts";
 
 export interface StartsDeps extends Workers {
   /** The GitHub repo the conductor works on. */
@@ -38,17 +39,18 @@ const MOST_ASIDE = 4;
 const STARTS = {
   never: `it ${NEVER_FITS}`,
   tomorrow: "it starts tomorrow",
+  righted: "it starts once that is put right",
 };
 
-/** A limit as what a start waits for, in plain words; `paused` for one whose run the daily limit stopped. */
-function waitFor(limit: Limit, paused: boolean): StartWait {
+/** A limit as what a start waits for, in plain words, beside `paused` when the daily limit stopped its last run. */
+function waitFor(limit: Limit, paused?: { saved: Saved | undefined }): StartWait {
   if ("slots" in limit) {
     const where = limit.cloud ? " in the cloud" : "";
     const going =
       limit.slots === 1 ? `1 run is going${where}` : `${limit.slots} runs are going${where}`;
     return { wait: "slot", why: `${going}, the most at once; it starts when one ends` };
   }
-  if (paused) return pausedWait(limit);
+  if (paused) return pausedWait(paused.saved, limit);
   const { why, room } = moneyWords(limit);
   return { wait: "daily_limit", why: `${why}; ${STARTS[room]}` };
 }
@@ -238,7 +240,8 @@ export class Starts {
       return true;
     }
     const limit = limitReached(store, ticket, { limits, cloud }, runner.now());
-    const paused = store.lastAttempt(start.repo, start.number)?.outcome === "paused";
+    const last = store.lastAttempt(start.repo, start.number);
+    const paused = last?.outcome === "paused" ? { saved: store.savedBy(last) } : undefined;
     if (limit) this.#waits(store, start, waitFor(limit, paused));
     return limit !== null;
   }

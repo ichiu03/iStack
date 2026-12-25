@@ -14,11 +14,10 @@ import {
 } from "../../test-support/cant-do-world.ts";
 import { issue } from "../../test-support/github-fake.ts";
 import { asLeftByADeadEngine } from "../../test-support/one-owner-world.ts";
-import { type StartsWorld, startsWorld } from "../../test-support/starts-world.ts";
+import { runsWith, type StartsWorld, startsWorld } from "../../test-support/starts-world.ts";
 import { DOCS_TICKET, runWorld } from "../../test-support/worker-fake.ts";
 import { type Attempt, UNDO_MS } from "../src/api.ts";
 import { claudeCode } from "../src/conductor/claude-adapter.ts";
-import type { WorkerRun } from "../src/conductor/worker.ts";
 import { readLedger } from "../src/ledger/ledger.ts";
 import { loadPrices } from "../src/ledger/prices.ts";
 
@@ -29,14 +28,6 @@ beforeEach(async () => {
   w = await startsWorld(...[7, 8, 9].map((number) => issue(number, DOCS_TICKET)));
 });
 afterEach(() => w.close());
-
-/** Each run from now on is the world's own, but for what `over` changes of it. */
-function runsWith(over: Partial<WorkerRun>, { deps } = w.runner) {
-  const [held] = deps.adapters ?? [];
-  if (!held) throw new Error("no adapter");
-  const run: typeof held.run = (context) => ({ ...held.run(context), ...over });
-  Object.assign(deps, { adapters: [{ ...held, run }] });
-}
 
 const usage = () => Promise.reject(new Error(NO_PRICE));
 
@@ -60,7 +51,7 @@ const log = (number: number) => readFile(w.attempts(number)[0]?.log ?? "", "utf8
 describe("a run whose cost can't be learned", () => {
   it("counts at what was last seen of it, so the next ticket still waits", async () => {
     await spent175();
-    runsWith({ usage });
+    runsWith(w.runner, { usage });
     await start(8);
     w.runs.at(-1)?.context.spent(25);
     await w.end(8);
@@ -76,7 +67,7 @@ describe("a run whose cost can't be learned", () => {
 
   it("counts at what its agent says it cost, when it says so", async () => {
     await spent175();
-    runsWith({ usage, outcome: () => ({ denied: [], usd: 0.42 }) });
+    runsWith(w.runner, { usage, outcome: () => ({ denied: [], usd: 0.42 }) });
     await start(8);
     await w.end(8);
     expect(cost(8)).toBe(0.42);
@@ -88,7 +79,7 @@ describe("a run whose cost can't be learned", () => {
     const start8 = async () => {
       throw new Error("no claude on this Mac");
     };
-    runsWith({ usage, start: start8 });
+    runsWith(w.runner, { usage, start: start8 });
     await start(8);
     expect(w.attempts(8)[0]).toMatchObject({ outcome: "unstarted", usd: 0 });
   });
@@ -99,7 +90,7 @@ describe("a run whose cost can't be learned", () => {
       reading = resolve;
     });
     const read = Promise.withResolvers<never>();
-    runsWith({
+    runsWith(w.runner, {
       usage: () => {
         reading();
         return read.promise;
@@ -121,7 +112,7 @@ describe("a run whose cost can't be learned", () => {
   ])("left by an engine that is gone: one that %s", async (_what, pid, usd) => {
     await start(8);
     const { runner } = w.newEngine();
-    runsWith({ usage }, runner);
+    runsWith(runner, { usage });
     w.inStore((s) => s.setAttemptUsd({ repo: "owner/repo", number: 8, attempt: 1 }, usd));
     asLeftByADeadEngine(runner.deps.storeFile, 1);
     expect(await runner.recover([{ ...(w.attempts(8)[0] as Attempt), pid }])).toBe(1);

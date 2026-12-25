@@ -146,7 +146,7 @@ function queue(store: TicketStore, ticket: RoutedTicket, last: Attempt | undefin
   const id = randomUUID();
   store.setState(repo, number, "approved", now);
   store.queueStart({ repo, number, id, due_at });
-  if (paused) store.setStartWait(id, pausedWait());
+  if (paused) store.setStartWait(id, pausedWait(store.savedBy(last)));
 }
 
 /** Queues the last look: read-only, by the same agent. */

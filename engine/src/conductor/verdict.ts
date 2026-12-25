@@ -107,6 +107,8 @@ export function applyVerdict(
 export interface ClaimTerms {
   /** The daily limit; null while the user has it off, or for one that costs nothing. */
   cap: number | null;
+  /** Why nobody can tell whether it is reached: nothing is claimed then. */
+  unknown?: string | undefined;
   /** The most reviews at once, over all repos; no limit when left out. */
   most?: number;
   unpaused?: boolean;
@@ -135,7 +137,7 @@ function isTaken(store: TicketStore, review: NewReview, most = Number.POSITIVE_I
 export function claimReview(
   store: TicketStore,
   review: NewReview,
-  { cap, most, unpaused, names = [] }: ClaimTerms,
+  { cap, unknown, most, unpaused, names = [] }: ClaimTerms,
   now: Date,
 ): "claimed" | "busy" | "capped" {
   const { repo, number } = review;
@@ -143,7 +145,7 @@ export function claimReview(
     if (store.ticket(repo, number)?.state !== "in_review") return "busy";
     if (isTaken(store, review, most)) return "busy";
     if (unpaused && store.reviewPause(repo) !== undefined) return "busy";
-    if (moneyLimit(store, { daily_cap_usd: cap }, now)) return "capped";
+    if (moneyLimit(store, { daily_cap_usd: cap, unknown }, now)) return "capped";
     store.startReview(review, 0);
     store.nameAgent(review, names);
     return "claimed";

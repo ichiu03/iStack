@@ -6,7 +6,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { issue } from "../../test-support/github-fake.ts";
-import { type StartsWorld, startsWorld } from "../../test-support/starts-world.ts";
+import { runsWith, type StartsWorld, startsWorld } from "../../test-support/starts-world.ts";
 import { DOCS_TICKET, REGISTRY } from "../../test-support/worker-fake.ts";
 import { type Board, type DailyLimitSetting, ROUTES, UNDO_MS } from "../src/api.ts";
 import { moneyWords } from "../src/conductor/dispatch.ts";
@@ -229,6 +229,8 @@ describe("the switch", () => {
     "%s, a ticket has no limit of its own, of time or of money",
     async (how) => {
       vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+      let looks = 0;
+      runsWith(w.runner, { look: async () => ++looks < 0 });
       await put(how);
       await start(7);
       const [{ context }] = w.runs as [(typeof w.runs)[0]];
@@ -237,8 +239,15 @@ describe("the switch", () => {
         for (let minute = 1; minute <= 30; minute++) vi.advanceTimersByTime(MINUTE);
         context.log("still at it");
       }
-      await vi.waitFor(async () => expect(await setting()).toMatchObject({ today_usd: 150 }));
-      expect(w.state(7)).toBe("running");
+      // Two more looks: the last one that began before now has ended, whatever it found.
+      const last = looks + 2;
+      await vi.waitFor(() => {
+        vi.advanceTimersByTime(MINUTE);
+        expect([w.state(7), looks >= last]).toEqual(["running", true]);
+      });
+      expect(await setting()).toMatchObject({ today_usd: 150 });
+      await w.end(7);
+      expect(w.attempts(7)).toMatchObject([{ outcome: "pr" }]); // not stopped, so by itself
     },
   );
 
@@ -268,6 +277,14 @@ describe("what the window is told", () => {
     const told = { daily_limit: "on", limit_usd: 200, today_usd: 24, cost: "plan" };
     expect(await setting()).toEqual(told);
     expect((await w.get<Board>(ROUTES.conductorBoard)).daily_limit).toEqual(told);
+  });
+
+  it("is also why nothing new starts, while what work costs can't be told", async () => {
+    const wrong = async () => (await w.get<Board>(ROUTES.conductorBoard)).limits_wrong;
+    expect(await wrong()).toBeUndefined();
+    const prices = () => Promise.reject(new Error("no table"));
+    Object.assign(w.runner.deps, { prices });
+    expect(await wrong()).toBe("iStack can't tell what work costs: no table");
   });
 
   it.each([

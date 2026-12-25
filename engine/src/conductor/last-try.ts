@@ -54,7 +54,12 @@ const MEANS: [RegExp, string, Cause][] = [
   ],
   [/^you stopped it$/, "You stopped it", "user"],
   [/^the engine stopped/, "iStack closed while it was working", "cut"],
-  [/^the daily limit is reached: /, "It was paused at the daily limit", "cut"],
+  [/^the daily limit is (?:reached: |\$0)/, "It was paused at the daily limit", "cut"],
+  [
+    /^iStack can't (?:tell what work costs|read its limits): /,
+    "iStack paused it, as it couldn't tell whether the daily limit is reached",
+    "cut",
+  ],
   [
     /^it said nothing for \d+ minutes$/,
     "Nothing was heard of it for long, so iStack stopped it",

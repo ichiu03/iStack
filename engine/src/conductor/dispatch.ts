@@ -36,22 +36,73 @@ export interface CloudRoom {
   at_once: number;
 }
 
-/** The registry's limits as the user has them: `daily_cap_usd` is null while the daily limit is off. */
-export type StartLimits = Omit<RunLimits, "daily_cap_usd"> & { daily_cap_usd: number | null };
+/** The daily limit as the user has it. */
+export interface DayLimit {
+  /** Null while the user has it off. */
+  daily_cap_usd: number | null;
+  /** Why iStack can't tell whether it is reached: then it holds everything up, as if it were. */
+  unknown?: string | undefined;
+}
 
-/** The project's registry and the user's settings. */
+/** The registry's limits as the user has them. */
+export type StartLimits = Omit<RunLimits, "daily_cap_usd"> & DayLimit;
+
+/** The project's registry and the user's settings, and what work is priced by. */
 export interface LimitFiles {
   registryFile: string;
   settingsFile: string;
+  prices?: () => Promise<unknown>;
 }
 
-export async function startLimits({
-  registryFile,
-  settingsFile,
-}: LimitFiles): Promise<StartLimits> {
+/** The last limits each registry gave, for what is going while it can't be read. */
+const lastRead = new Map<string, RunLimits>();
+
+async function readLimits(registryFile: string): Promise<RunLimits> {
   const limits = await readRunLimits(registryFile);
-  const on = (await readDailyLimit(settingsFile)) === "on";
-  return { ...limits, daily_cap_usd: on ? limits.daily_cap_usd : null };
+  lastRead.set(registryFile, limits);
+  return limits;
+}
+
+/** The registry's limits, or while it is wrong the last it gave, with what is `wrong` with it. */
+export async function limitsNow(
+  registryFile: string,
+): Promise<{ limits: RunLimits | null; wrong?: string }> {
+  try {
+    return { limits: await readLimits(registryFile) };
+  } catch (error) {
+    const wrong = `iStack can't read its limits: ${(error as Error).message}`;
+    return { limits: lastRead.get(registryFile) ?? null, wrong };
+  }
+}
+
+/** Why what work costs can't be told now: it would then count as nothing, and never reach the limit. */
+const unpriced = async ({ prices }: LimitFiles): Promise<string | undefined> =>
+  prices?.().then(
+    () => undefined,
+    (error: Error) => `iStack can't tell what work costs: ${error.message}`,
+  );
+
+/** What a start goes by. Throws while the registry is wrong: nothing starts by an old one. */
+export async function startLimits(files: LimitFiles): Promise<StartLimits> {
+  const limits = await readLimits(files.registryFile);
+  if ((await readDailyLimit(files.settingsFile)) !== "on")
+    return { ...limits, daily_cap_usd: null };
+  return { ...limits, unknown: await unpriced(files) };
+}
+
+/** The daily limit for what is going, which goes by the last one iStack could read; `wrong` says that it does. */
+export async function goingLimit(files: LimitFiles): Promise<DayLimit & { wrong?: string }> {
+  const { limits, wrong } = await limitsNow(files.registryFile);
+  const said = wrong === undefined ? {} : { wrong };
+  if ((await readDailyLimit(files.settingsFile)) !== "on") return { daily_cap_usd: null, ...said };
+  if (!limits) return { daily_cap_usd: 0, unknown: wrong, ...said };
+  return { daily_cap_usd: limits.daily_cap_usd, unknown: await unpriced(files), ...said };
+}
+
+/** What keeps iStack from telling where the daily limit stands, or what may run, for the user; undefined while nothing does. */
+export async function limitTrouble(files: LimitFiles): Promise<string | undefined> {
+  const { wrong, unknown } = await goingLimit(files);
+  return wrong ?? unknown;
 }
 
 /** What a claim checks a ticket against, besides the store. */
@@ -120,6 +171,8 @@ export interface MoneyLimit {
   cap: number;
   /** What a run in the cloud counts at from its start, when it is that which doesn't fit. */
   usd?: number;
+  /** Why nobody can tell whether it is reached (DayLimit). */
+  unknown?: string;
 }
 
 /**
@@ -128,23 +181,26 @@ export interface MoneyLimit {
  */
 export function moneyLimit(
   store: TicketStore,
-  { daily_cap_usd: cap }: Pick<StartLimits, "daily_cap_usd">,
+  { daily_cap_usd: cap, unknown }: DayLimit,
   now: Date,
   usd = 0,
 ): MoneyLimit | null {
   if (cap === null) return null;
   const spent = spentToday(store, now);
+  if (unknown !== undefined) return { spent, cap, unknown };
   if (spent >= cap) return { spent, cap };
   return spent + usd > cap ? { spent, cap, usd } : null;
 }
 
 const dollars = (usd: number) => `$${usd.toFixed(2)}`;
 
-/** Why the daily limit holds work up, in plain words, and whether there is room for it tomorrow. */
-export function moneyWords({ usd, spent, cap }: MoneyLimit): {
+/** Why the daily limit holds work up, in plain words, and when there is room for it: `righted`, once that is put right. */
+export function moneyWords({ usd, spent, cap, unknown }: MoneyLimit): {
   why: string;
-  room: "never" | "tomorrow";
+  room: "never" | "tomorrow" | "righted";
 } {
+  if (unknown !== undefined) return { why: unknown, room: "righted" };
+  if (cap === 0) return { why: "the daily limit is $0, so nothing may run", room: "never" };
   const most = `it may cost up to ${dollars(usd ?? 0)} in the cloud`;
   if (usd !== undefined && usd > cap)
     return { why: `${most} and the daily limit is $${cap}`, room: "never" };
@@ -197,6 +253,7 @@ export const NEVER_FITS = "can't start while the limit is on";
 const RUN_AGAIN = {
   never: `it ${NEVER_FITS}`,
   tomorrow: "try again tomorrow",
+  righted: "try again once that is put right",
 };
 
 /** Turns down a run that would break the agent's concurrency or the daily limit. */
@@ -208,8 +265,8 @@ function checkLimits(store: TicketStore, ticket: RoutedTicket, run: ClaimInput, 
     const going = `${ticket.route?.agent} is already running ${limit.slots}${where}`;
     throw new Refusal(409, `${going}, its concurrency; try once one ends`);
   }
-  const { spent, cap } = limit;
-  if (spent >= cap) {
+  const { spent, cap, unknown } = limit;
+  if (unknown === undefined && cap > 0 && spent >= cap) {
     const why = `${dollars(spent)} spent today, the daily cap is $${cap}`;
     throw new Refusal(409, `${why}: no new runs until tomorrow`);
   }

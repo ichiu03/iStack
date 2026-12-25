@@ -14,7 +14,7 @@ import { othersPlaces } from "../kept-places.ts";
 import { type AttemptRow, appendRow, rowRepo, SCHEMA_VERSION } from "../ledger/ledger.ts";
 import type { PriceTable } from "../ledger/prices.ts";
 import { pstackHome, pstackInUse } from "../pstack/in-use.ts";
-import { type RunLimits, readRepo, readRunLimits } from "../registry.ts";
+import { type RunLimits, readRepo } from "../registry.ts";
 import { reposOf } from "../repos.ts";
 import { roughHome } from "../rough/kept.ts";
 import { forRun, namedIn } from "../rough/on-ticket.ts";
@@ -32,13 +32,7 @@ import { type Conversations, conversationsBeside, conversationsIn } from "./conv
 import { takeDecisions } from "./decision-log.ts";
 import type { KeptLog } from "./decision-rows.ts";
 import { removeAll } from "./delete.ts";
-import {
-  type CloudRoom,
-  moneyLimit,
-  type Owner,
-  type StartLimits,
-  startLimits,
-} from "./dispatch.ts";
+import { type CloudRoom, goingLimit, limitsNow, moneyLimit, type Owner } from "./dispatch.ts";
 import { disputeOf, noteDispute, usersToSettle } from "./dispute.ts";
 import { NOT_SHOWN, showsFix, takenDir, takeShown } from "./evidence.ts";
 import { type Evidence, evidenceOf } from "./evidence-kept.ts";
@@ -154,6 +148,8 @@ interface Live {
   /** When something was last heard of it, and when that was last put on its log. */
   hearing: Hearing;
   told: number;
+  /** What is wrong with the registry, as its log last said. */
+  wrong?: string | undefined;
   /** It is being looked at now (#look). */
   looking?: boolean;
   /** It is stopped only to go on later, so all of its work is kept, a change of taste's too. */
@@ -292,11 +288,10 @@ export class Runner {
   readonly deps: RunnerDeps;
   readonly live = new Map<string, Live>();
   readonly #ended = new Set<Promise<void>>();
-  #priceTable?: Promise<PriceTable>;
   #owner?: Promise<Owner>;
   /** Set once the engine shuts down: a run that reaches `start` after that never starts. */
   #stopping = false;
-  #trouble = "";
+  readonly #trouble = new Map<string, string>();
   #login?: Promise<string | null>;
   #recovering: Promise<number> = Promise.resolve(0);
   /** The sessions of the runs it took over from an engine that is gone: its own to finish, should that fail. */
@@ -339,11 +334,6 @@ export class Runner {
 
   get #timing(): NonNullable<RunnerDeps["timing"]> {
     return this.deps.timing ?? TIMING;
-  }
-
-  #prices(): Promise<PriceTable> {
-    this.#priceTable ??= this.deps.prices();
-    return this.#priceTable;
   }
 
   /** The time, by the clock it was given. */
@@ -488,7 +478,7 @@ export class Runner {
         graceMs: timing.graceMs,
       },
       login: () => this.login(),
-      prices: () => this.#prices(),
+      prices: () => this.deps.prices(),
     };
     live.work = this.#isInCloud(attempt) ? this.#cloudWork(adapter, context) : adapter.run(context);
     return live.work;
@@ -753,26 +743,49 @@ export class Runner {
     if (live.looking || live.stopped || live.ending || live.handingIn || work?.leave) return;
     live.looking = true;
     try {
-      if (await work?.look?.()) await this.#heard(live);
+      // Each by itself: what can't be counted, or a limit that can't be read, never keeps the rest from it.
+      await this.#orWarn(live, "count", async () => {
+        if (await work?.look?.()) await this.#heard(live);
+      });
       const quiet = Math.floor(live.hearing.quietMs() / this.#timing.minuteMs);
-      const limit = this.#overLimit(await startLimits(this.deps));
-      if (limit) await this.#halt(live, atLimit(limit));
-      else if (quiet >= QUIET_STOP) await this.#halt(live, wentQuiet(quiet));
-    } catch (error) {
-      this.#warn(`couldn't look at run ${id(live.attempt)}: ${message(error)}`);
+      const limit = await this.#orWarn(live, "limit", () => this.#overLimit(live));
+      await this.#orWarn(live, "stop", async () => {
+        if (limit) await this.#halt(live, atLimit(limit));
+        else if (quiet >= QUIET_STOP) await this.#halt(live, wentQuiet(quiet));
+      });
     } finally {
       live.looking = false;
     }
   }
 
-  /** Logs what goes wrong while runs are looked at, once for as long as it is the same. */
-  #warn(what: string): void {
-    if (this.#trouble !== what) console.error(`istack engine: ${what}`);
-    this.#trouble = what;
+  /** Does a part of a look at a run, whatever becomes of it. */
+  async #orWarn<T>(live: Live, part: string, work: () => Promise<T>): Promise<T | undefined> {
+    const said = await work().then(
+      (done) => ({ done }),
+      (error) => ({ wrong: `couldn't look at run ${id(live.attempt)}: ${message(error)}` }),
+    );
+    if (!("wrong" in said)) this.#trouble.delete(part);
+    else this.#warn(part, said.wrong);
+    return "done" in said ? said.done : undefined;
   }
 
-  /** How the daily limit holds up all runs now; null while there is room. */
-  #overLimit(limits: StartLimits) {
+  /** Logs what goes wrong while runs are looked at, once for as long as it is the same; answers whether it did. */
+  #warn(part: string, what: string): boolean {
+    if (this.#trouble.get(part) === what) return false;
+    console.error(`istack engine: ${what}`);
+    this.#trouble.set(part, what);
+    return true;
+  }
+
+  /** How the daily limit holds up all runs now, by the last one that could be read; null while there is room. */
+  async #overLimit(live: Live) {
+    const limits = await goingLimit(this.deps);
+    if (limits.wrong === undefined) this.#trouble.delete("registry");
+    else {
+      this.#warn("registry", limits.wrong);
+      if (live.wrong !== limits.wrong) this.#write(live, limits.wrong);
+    }
+    live.wrong = limits.wrong;
     return this.#withStore((store) => moneyLimit(store, limits, this.now()));
   }
 
@@ -916,7 +929,7 @@ export class Runner {
     await work?.forget?.();
     if (claimed) {
       if (cost.used) await this.#ledger(live, pr, cost.used);
-      await this.#settle(attempt, end);
+      await this.#settleOrLater(attempt, end);
     }
     const said = verdict.reason ? ` (${verdict.reason})` : "";
     this.#write(live, claimed ? `ended: ${verdict.outcome}${said}` : "ended elsewhere");
@@ -1436,10 +1449,11 @@ export class Runner {
    * its next try, or its last look (again.ts). Only for the ticket's last run, so a run settled late never moves a ticket that has gone on since.
    */
   async #settle(attempt: Attempt, end: Verdict & { pr: number | null }) {
-    const [limits, input] = await Promise.all([
-      readRunLimits(this.deps.registryFile),
+    const [{ limits, wrong }, input] = await Promise.all([
+      limitsNow(this.deps.registryFile),
       routingInput(this.deps.registryFile, this.deps.settingsFile, this.agents),
     ]);
+    if (!limits) throw new Error(wrong);
     const now = this.now();
     const label = this.#withStore((store) =>
       store.transaction(() => {
@@ -1454,6 +1468,18 @@ export class Runner {
     await gh(["issue", "edit", String(attempt.number), "--add-label", NEEDS_USER_LABEL]).catch(
       (error: Error) => console.error(`Couldn't label #${attempt.number}: ${error.message}`),
     );
+  }
+
+  /** Settles it, or has `recover` do it later: when what that goes by can't be read, such as a registry that is wrong. */
+  async #settleOrLater(attempt: Attempt, end: Verdict & { pr: number | null }): Promise<void> {
+    const part = `settle ${id(attempt)}`;
+    try {
+      await this.#settle(attempt, end);
+      this.#trouble.delete(part);
+    } catch (error) {
+      this.#taken.add(attempt.session);
+      this.#warn(part, `ticket #${attempt.number} can't go on yet: ${message(error)}`);
+    }
   }
 
   /**
@@ -1480,7 +1506,7 @@ export class Runner {
     await this.#endStrays();
     for (const attempt of this.#withStore(unsettled)) {
       if (this.live.has(id(attempt)) || (await this.#isTheirs(attempt))) continue;
-      await this.#settle(attempt, attempt);
+      await this.#settleOrLater(attempt, attempt);
     }
     await this.#saveKept(); // last: it makes them this engine's
     return taken;

@@ -50,8 +50,7 @@ const AFTER = /^it goes in after #\d+ \(ticket #(\d+)\), /;
 function limited(limit: limits.Limit | null): Standing {
   if (!limit || "slots" in limit) return "works";
   const { room } = limits.moneyWords(limit);
-  if (room === "never") return "theirs";
-  return room === "tomorrow" ? "tomorrow" : "works";
+  return room === "tomorrow" ? "tomorrow" : "theirs"; // a file only they can put right, or the limit
 }
 
 /** The tickets on the way to one that others wait for. */

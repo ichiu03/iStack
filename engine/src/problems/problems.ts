@@ -58,6 +58,7 @@ const spendOf = ({ id, writes }: Problem) => `${id}/${writes}`;
 const ROOM = {
   never: "Alfred writes it up once the limit is raised or off",
   tomorrow: "Alfred writes it up tomorrow",
+  righted: "Alfred writes it up once that is put right",
   sooner: "Alfred writes it up when there is room, or tomorrow",
 };
 

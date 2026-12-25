@@ -82,7 +82,7 @@ export type Spent = (usd: number) => void;
 
 /** Runs claude for the piece of work `key`; what it costs counts toward the daily limit as it goes. */
 export function payFrom(
-  deps: Pick<AlfredDeps, "storeFile" | "registryFile" | "settingsFile">,
+  deps: Pick<AlfredDeps, "storeFile" | "registryFile" | "settingsFile" | "prices">,
   key: string,
   signal: AbortSignal,
   now: () => Date,

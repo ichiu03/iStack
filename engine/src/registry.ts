@@ -257,7 +257,7 @@ export async function readRoutingTable(file: string): Promise<RoutingTable> {
 
 /** What holds runs up: the scalars under `budgets:` and each agent's `concurrency:`. */
 export interface RunLimits {
-  /** What a day may cost while the user has the daily limit on (API list-price dollars). */
+  /** What a day may cost while the user has the daily limit on (API list-price dollars); at 0 nothing may run. */
   daily_cap_usd: number;
   /** Failed attempts after which a ticket goes back to the user. */
   max_failed_attempts: number;
@@ -265,7 +265,11 @@ export interface RunLimits {
   concurrency: Record<string, number>;
 }
 
-const LIMIT_KEYS = ["daily_cap_usd", "max_failed_attempts"] as const;
+/** What `budgets:` has to say, and whether a number will do for it. */
+const LIMITS = {
+  daily_cap_usd: { is: (value: number) => value >= 0, words: "0 or more" },
+  max_failed_attempts: { is: (value: number) => value > 0, words: "above 0" },
+};
 
 /** Each agent's `concurrency:`, by agent. */
 function parseConcurrency(lines: YamlLine[]): Record<string, number> {
@@ -284,13 +288,14 @@ export function parseRunLimits(text: string): RunLimits {
   const lines = yamlLines(text);
   const scalars = new Map<string, number>();
   for (const line of section(lines, "budgets")) {
-    if (line.key !== null && line.indent === 2) scalars.set(line.key, Number(line.value));
+    if (line.key !== null && line.indent === 2) scalars.set(line.key, Number(line.value ?? "none"));
   }
   const limits = { concurrency: parseConcurrency(section(lines, "agents")) } as RunLimits;
-  for (const key of LIMIT_KEYS) {
+  for (const key of Object.keys(LIMITS) as (keyof typeof LIMITS)[]) {
     const value = scalars.get(key);
-    if (!(value !== undefined && value > 0)) {
-      throw new Error(`${FILE}: budgets needs \`${key}: <number above 0>\``);
+    const { is, words } = LIMITS[key];
+    if (value === undefined || !Number.isFinite(value) || !is(value)) {
+      throw new Error(`${FILE}: budgets needs \`${key}: <number ${words}>\``);
     }
     limits[key] = value;
   }
