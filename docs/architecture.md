@@ -362,7 +362,7 @@ process calls the engine.
   and reads it with `git diff --name-status -z -M` from the merge base (NUL-separated, so odd file
   names can't slip past; names print JSON-quoted). A PR that modifies, renames or deletes a
   protected file fails until the user approves it with the `tests-approved` label. Protected:
-  tests (`.test` and `.spec` files in TypeScript or JavaScript, `.tsx` and their snapshots too, `e2e/`, `test/` folders, `test-*.sh`, `test-support/`) and what judges them
+  tests (`.test` and `.spec` files in TypeScript or JavaScript, `.tsx` too, `__snapshots__/` folders, `e2e/`, `test/` folders, `test-*.sh`, `test-support/`) and what judges them
   (test config, `package.json`, `ci/`), and the rules
   agents work under (`.istack/` `agents.yaml`, `prices.yaml` and `risk.yaml`, `AGENTS.md`,
   `engine/src/registry.ts`, `engine/src/review/`, `engine/src/pstack/` and, in

@@ -120,6 +120,7 @@ export async function runWorld(): Promise<RunWorld> {
 export const engineEnv = (w: RunWorld, port: number): Record<string, string> =>
   ({
     ...w.env,
+    ISTACK_OWN_REPO: "", // a real engine's own repo is the one its registry names
     ISTACK_ENGINE_PORT: String(port),
     ISTACK_SETTINGS: join(w.dir, "settings"),
     ISTACK_LEDGER: join(w.dir, "ledger.jsonl"),

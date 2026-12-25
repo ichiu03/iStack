@@ -76,7 +76,8 @@ const ALWAYS = [
  * `pnpm-lock.yaml` is left out, since ordinary updates touch it: a known gap (docs/architecture.md).
  */
 const PROTECTED = [
-  /\.(test|spec)\.[cm]?[jt]sx?(\.snap)?$/,
+  /\.(test|spec)\.[cm]?[jt]sx?$/,
+  /(^|\/)__snapshots__\//,
   /(^|\/)(e2e|test)\//,
   /(^|\/)test-[^/]*\.sh$/,
   /^test-support\//,
