@@ -107,6 +107,8 @@ export interface State {
   busy: Set<string>;
   /** A write that failed, until the user dismisses it. */
   failed: string | null;
+  /** What the engine answered to something the user did that they should know, until they dismiss it. */
+  told: string | null;
   /** The last ticket approved or sent back, which Z undoes. */
   last: string | null;
   /** A ticket just sent back may be undone until then. */
@@ -145,6 +147,7 @@ export const firstState = (): State => ({
     held: new Map(),
     busy: new Set(),
     failed: null,
+    told: null,
     last: null,
     sentBack: null,
     planTexts: new Map(),

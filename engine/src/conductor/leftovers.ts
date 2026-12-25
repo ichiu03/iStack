@@ -67,15 +67,18 @@ const matching = async ({ in: folder, named }: Place) =>
 class Scan {
   readonly #deps: LeftoversDeps;
   readonly #attempts: Attempt[];
+  /** Those whose work couldn't be saved yet: their copies are where it still is. */
+  readonly #unsaved: Attempt[];
   readonly #now: Date;
 
   constructor(deps: LeftoversDeps) {
     const { runner } = deps;
     this.#deps = deps;
     this.#now = runner.now();
-    this.#attempts = inStore(runner.deps.storeFile, (store) =>
+    [this.#attempts, this.#unsaved] = inStore(runner.deps.storeFile, (store) => [
       store.tickets().flatMap(({ repo, number }) => store.attempts(repo, number)),
-    );
+      store.keptClones(),
+    ]);
   }
 
   get #places() {
@@ -94,7 +97,7 @@ class Scan {
   #run({ repo, number, attempt }: { repo: string; number: number; attempt: number }) {
     const its = (one: Attempt) =>
       one.repo === repo && one.number === number && one.attempt === attempt;
-    return this.#attempts.find(its);
+    return { known: this.#attempts.find(its), unsaved: this.#unsaved.some(its) };
   }
 
   async #copy({ path, run, gone, aside }: CopyFound): Promise<Candidate[]> {
@@ -102,9 +105,9 @@ class Scan {
     if (!run) return []; // not a name iStack gives
     const about = { path, delete: () => remove(path, place) };
     if (gone) return [{ ...about, what: `${ofRun(run)}: what is left of its copy` }];
-    const known = this.#run(run);
+    const { known, unsaved } = this.#run(run);
     // One that was moved out of a later run's way isn't that run's.
-    if (!aside && !(await this.#isOver(known, path))) return [];
+    if (!aside && (unsaved || !(await this.#isOver(known, path)))) return [];
     const { runner } = this.#deps;
     const { storeFile } = runner.deps;
     // The store may name another folder, such as after iStack's folder was moved: only what is in the one

@@ -150,6 +150,7 @@ function ticketView(ticket: BoardTicket, board: Board, state: State, now: number
 export interface Notice {
   kind:
     | "failed"
+    | "told"
     | "planted"
     | "pstack"
     | "proof"
@@ -181,6 +182,10 @@ function leftNotice({ board }: State): Notice | null {
   return { kind: "left", notice: { text, tone: "error", action: null } };
 }
 
+/** What came of what the user did, once nothing is wrong with that. */
+const toldNotice = ({ told }: State): Notice | null =>
+  told === null ? null : { kind: "told", notice: { text: told, tone: "info", action: "OK" } };
+
 /** The notices of what is no trouble now, or not much. */
 function lesserNotice(state: State, because: string | null): Notice | null {
   if (hasNews(state)) {
@@ -194,7 +199,8 @@ function lesserNotice(state: State, because: string | null): Notice | null {
 
 /** The one notice shown: what the user opened or did comes first, then the worst. */
 export function noticeOf(state: State): Notice | null {
-  if (!state.failed) return missNotice(state) ?? pstackNotice(state) ?? troubles(state);
+  if (!state.failed)
+    return toldNotice(state) ?? missNotice(state) ?? pstackNotice(state) ?? troubles(state);
   const text = plainText(state, state.failed);
   return { kind: "failed", notice: { text, tone: "error", action: "OK" } };
 }

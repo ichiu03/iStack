@@ -19,6 +19,7 @@ import {
 } from "../window/view.ts";
 import { changing, checklist, field, filedNews, withTickets } from "./alfred-parts.ts";
 import { alfredFace, box, icon } from "./arcade-art.ts";
+import { autopilotSettings } from "./autopilot-parts.ts";
 import { leftovers } from "./clean-up-parts.ts";
 import { decisionBody } from "./decision-parts.ts";
 import { modelRows } from "./model-rows.ts";
@@ -209,6 +210,7 @@ function settings(view: SettingsView, act: Act): VNode {
       options("Look", IDS.look, view.looks, false, (id) =>
         act({ do: "setLook", look: id as Look }),
       ),
+      autopilotSettings(view, act, "arc-button arc-small"),
       view.toggles.map((toggle) => switchRow(toggle, act)),
       modelRows(view.models, act, {
         ...{ section: "arc-roles", hint: "arc-hint", row: "arc-role", note: "arc-unusual" },

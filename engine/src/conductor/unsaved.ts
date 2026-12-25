@@ -42,7 +42,8 @@ import {
   SAFE,
   savedRef,
 } from "./isolation.ts";
-import { inPackages, isPackages } from "./packages.ts";
+import { sayable } from "./left-out.ts";
+import { inPackages, isPackages, Tracked } from "./packages.ts";
 
 /** Something that is nowhere else, which stays until the user says what becomes of it. */
 export interface Held {
@@ -708,7 +709,7 @@ class Look {
       this.files(),
     );
     const { begun, marks: state } = await this.#unfinished(isSettled ? ["MERGE_HEAD"] : []);
-    this.#checkPassedOver({ files, repos, shut, tracked: new Set() });
+    this.#checkPassedOver({ files, repos, shut, tracked: new Tracked() });
     const { worktree } = this.#copy;
     const all = [...new Set([...files, ...staged.map((one) => one.split("\0")[0] ?? "")])];
     const what = words({ ...NONE, ...counts, files: all, repos, shut, begun, ...placesOf(trees) });
@@ -724,13 +725,17 @@ class Look {
 
 const count = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 const MOST_NAMED = 3;
+/** For a path that holds what looks like a secret itself (sayable): that is never written down. */
+const UNSAYABLE = "one named like a password or a key";
 
 const oneEach = (paths: string[]) => [...new Set(paths)].toSorted();
 
 /** "a.ts, b.ts, c.ts and 1 more", each path cut to `most` characters */
 function named(paths: string[], most = 80): string {
   const more = paths.length - MOST_NAMED;
-  const first = paths.slice(0, MOST_NAMED).map((path) => plain(path, most));
+  const first = paths
+    .slice(0, MOST_NAMED)
+    .map((path) => (sayable(path) === null ? UNSAYABLE : plain(path, most)));
   return more > 0 ? `${first.join(", ")} and ${more} more` : first.join(", ");
 }
 

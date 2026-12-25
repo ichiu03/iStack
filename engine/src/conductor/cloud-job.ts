@@ -80,7 +80,7 @@ import {
   SAVED_TAG,
   SAVER,
 } from "./isolation.ts";
-import { findPackages, trackedPackages } from "./packages.ts";
+import { findPackages, Tracked } from "./packages.ts";
 import { readPlaybooks } from "./playbooks.ts";
 import { readTool } from "./prove-tool.ts";
 
@@ -546,7 +546,7 @@ class Work {
   async #madeByInstall(own: Vars): Promise<string[]> {
     const names = (listed: Buffer) => listed.toString().split("\0").filter(Boolean);
     const limits = { most: PUSH_LIMITS.bytes };
-    const tracked = trackedPackages(
+    const tracked = new Tracked(
       names(await git(["ls-files", "-z", ...IN_PACKAGES], limits, repo, own)),
     );
     // It fails for a folder it may not open, and has found the rest then.

@@ -16,6 +16,7 @@ import {
   type View,
 } from "../window/view.ts";
 import { changing, checklist, field, filedNews, withTickets } from "./alfred-parts.ts";
+import { autopilotSettings } from "./autopilot-parts.ts";
 import { leftovers } from "./clean-up-parts.ts";
 import { decisionBody } from "./decision-parts.ts";
 import { art, button, choices, icon, part } from "./kitchen-parts.ts";
@@ -254,6 +255,7 @@ function drawSettings(settings: SettingsView, act: Act): Child {
       h("h3", null, "Look"),
       choices(IDS.look, "Look", looks, look),
     ),
+    autopilotSettings(settings, act, "k-soft"),
     toggles.map((toggle) => drawToggle(toggle, act)),
     modelRows(models, act, {
       ...{

@@ -2134,3 +2134,29 @@
 [data-look="arcade"] .call-field::placeholder {
   color: #56547a;
 }
+
+/* Autopilot: a gold sign in the score strip, and its part of the settings. */
+[data-look="arcade"] .autopilot-pill {
+  flex: 0 1 auto;
+  margin-left: auto;
+  height: 22px;
+  border-radius: 4px;
+  background: var(--gold);
+  color: var(--ink);
+}
+[data-look="arcade"] .autopilot-pill button {
+  padding-block: 0;
+}
+[data-look="arcade"] .autopilot {
+  border-top: 2px solid #dcdaea;
+}
+[data-look="arcade"] .autopilot-note {
+  color: var(--soft-ink);
+}
+[data-look="arcade"] .autopilot-error {
+  color: #a3150f;
+  font-weight: 700;
+}
+[data-look="arcade"] .autopilot-main {
+  background: var(--gold);
+}

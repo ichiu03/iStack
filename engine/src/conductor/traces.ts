@@ -5,9 +5,10 @@ import { lstat, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { Attempt, TicketKey } from "../api.ts";
 import { claudeTemp } from "./claude-worker.ts";
-import { ASIDE, GONE, nameOf, remove } from "./delete.ts";
+import { ASIDE, GONE, isFolder, nameOf, orNull, remove } from "./delete.ts";
 import {
   CLAUDE_TEMP,
+  dropSavedRef,
   git,
   hardened,
   type IsolationPlaces,
@@ -23,15 +24,12 @@ import { dropDesk } from "./proof-desk.ts";
 
 type RunKey = TicketKey & { attempt: number };
 
-export const isThere = (path: string) =>
-  lstat(path).then(
-    () => true,
-    () => false,
-  );
+/** Whether anything is at `path`; throws when that can't be told. */
+export const isThere = async (path: string) => (await lstat(path).catch(orNull)) !== null;
 
 /** What is in a folder; nothing when there is no such folder. A link isn't followed. */
 const listed = async (dir: string): Promise<string[]> =>
-  (await lstat(dir).catch(() => null))?.isDirectory() ? await readdir(dir) : [];
+  (await isFolder(dir)) ? await readdir(dir) : [];
 
 /** What is in the folder of each repo under `dir` (`<dir>/<owner>/<name>/`). */
 async function byRepo(dir: string): Promise<{ repo: string; dir: string; name: string }[]> {
@@ -136,8 +134,9 @@ async function inMirror(
   const named = refs.flatMap((ref): Trace[] => {
     const run = runOf(repo, ref, /^refs\/istack\/\w+\/(\d+)-(\d+)$/);
     if (!run) return [];
-    const kind = ref === savedRef(run) ? "saved" : "temp";
-    return [{ run, kind, remove: () => unname(mirror, ref, env) }];
+    if (ref !== savedRef(run))
+      return [{ run, kind: "temp", remove: () => unname(mirror, ref, env) }];
+    return [{ run, kind: "saved", remove: () => dropSavedRef(places, run, env) }];
   });
   return [...saving, ...named];
 }

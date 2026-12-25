@@ -73,11 +73,27 @@ function isDone(store: TicketStore, { repo, number }: TicketKey): Ticket | null 
   return store.openAttempts().some(its) || store.openReviews().some(its) ? null : ticket;
 }
 
+/** Whether a try of the ticket has work that couldn't be saved yet: this is where it still is. */
+const waitsFor = (store: TicketStore, { repo, number }: TicketKey, attempt?: number) =>
+  store
+    .keptClones()
+    .some(
+      (one) =>
+        one.repo === repo &&
+        one.number === number &&
+        (attempt === undefined || one.attempt === attempt),
+    );
+
 /** What one look found of a ticket. */
 interface Found extends TicketKey {
   copies: CopyFound[];
   /** All else its ended runs left. */
   traces: Trace[];
+  /**
+   * A run's work couldn't be saved yet (keptClones). Nothing of that run is in here, and none of the ticket's
+   * saved work goes: the run's own is only part of it, and what it holds is told once the rest is saved.
+   */
+  waits: boolean;
 }
 
 /** What a look may delete of a ticket that is over, as far as the store knows. */
@@ -183,21 +199,32 @@ export class Cleanups {
   async #found(): Promise<Found[]> {
     const all = new Map<string, Found>();
     const of = (ticket: TicketKey): Found => {
-      const one = all.get(idOf(ticket)) ?? { ...ticketOf(ticket), copies: [], traces: [] };
+      const one = all.get(idOf(ticket)) ?? {
+        ...ticketOf(ticket),
+        copies: [],
+        traces: [],
+        waits: false,
+      };
       all.set(idOf(ticket), one);
       return one;
     };
-    const { rows, ended } = this.#store((store) => ({
+    const { rows, ended, kept } = this.#store((store) => ({
       rows: [...store.allKeptCopies(), ...store.allKeptSaved(), ...store.cleanupFailures()],
       ended: store
         .tickets()
         .flatMap(({ repo, number }) => store.attempts(repo, number))
         .filter(({ ended_at }) => ended_at !== null),
+      kept: store.keptClones(),
     }));
     for (const row of rows) of(row);
-    for (const copy of await copiesIn(this.#places)) if (copy.run) of(copy.run).copies.push(copy);
+    for (const run of kept) of(run).waits = true;
+    const waits = (run: TicketKey & { attempt: number }) =>
+      kept.some((one) => idOf(one) === idOf(run) && one.attempt === run.attempt);
+    for (const copy of await copiesIn(this.#places)) {
+      if (copy.run && (copy.aside || !waits(copy.run))) of(copy.run).copies.push(copy);
+    }
     for (const one of await tracesOf(this.#places, ended, this.#deps.runner.deps.env))
-      of(one.run).traces.push(one);
+      if (!waits(one.run)) of(one.run).traces.push(one);
     return [...all.values()];
   }
 
@@ -240,12 +267,12 @@ export class Cleanups {
     for (const { path } of found.copies) this.#again.delete(path);
     this.#again.delete(savedOf(found));
     const kept = store.keptSaved(found);
-    if (kept && kept.choice !== "keep") store.dropSaved(found);
+    if (kept && kept.choice !== "keep") store.dropSavedAsk(found);
   }
 
   /** What may go of a ticket that is over; null when it isn't. */
   #rest(found: Found): Rest | null {
-    const { repo, number, traces } = found;
+    const { repo, number, traces, waits } = found;
     const key = { repo, number };
     return this.#store((store) => {
       const ticket = isDone(store, key);
@@ -260,7 +287,7 @@ export class Cleanups {
       const due = gone || this.#isDue(savedOf(key), kept, true);
       return {
         records: traces.filter((one) => one.kind === "record" && one.path !== shown),
-        saved: traces.filter((one) => one.kind === "saved" && due),
+        saved: traces.filter((one) => one.kind === "saved" && due && !waits),
       };
     });
   }
@@ -289,14 +316,14 @@ export class Cleanups {
     // none of it.
     const still = this.#store((store) =>
       store.transaction(() => {
-        if (!isDone(store, ticket)) return false;
-        store.dropSavedWork(ticket);
+        if (!isDone(store, ticket) || waitsFor(store, ticket)) return false;
+        store.dropSaved(ticket);
         return true;
       }),
     );
     if (!still) return;
     for (const one of saved) await one.remove();
-    this.#store((store) => store.dropSaved(ticket));
+    this.#store((store) => store.dropSavedAsk(ticket));
   }
 
   /** Tells the user on the ticket what couldn't be deleted, or that all has gone since. */
@@ -340,13 +367,14 @@ export class Cleanups {
     }
   }
 
-  /** The run a copy is of, once it has ended, with what the user was asked about it; else null. */
+  /** The run a copy is of, once it has ended and no work of its has yet to be saved, with what the user was asked about it; else null. */
   #ended({ path, run }: CopyFound): { attempt: Attempt; kept?: KeptCopy } | null {
     if (!run) return null;
     return this.#store((store) => {
       const its = (one: { attempt: number }) => one.attempt === run.attempt;
       const attempt = store.attempts(run.repo, run.number).find(its);
       if (!attempt?.ended_at || attempt.worktree !== path) return null;
+      if (waitsFor(store, run, run.attempt)) return null;
       return { attempt, kept: store.keptCopies(run).find(its) };
     });
   }
@@ -409,8 +437,8 @@ export class Cleanups {
 
   /** Forgets the questions about what has gone, by hand too. */
   async #dropGone(ticket: Found): Promise<void> {
-    if (!ticket.traces.some(({ kind }) => kind === "saved"))
-      this.#store((store) => store.dropSaved(ticket));
+    if (!ticket.waits && !ticket.traces.some(({ kind }) => kind === "saved"))
+      this.#store((store) => store.dropSavedAsk(ticket));
     const { runs, kept } = this.#store((store) => ({
       runs: store.attempts(ticket.repo, ticket.number),
       kept: store.keptCopies(ticket),

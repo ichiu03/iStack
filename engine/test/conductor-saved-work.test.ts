@@ -3,7 +3,7 @@
 // conductor-cant-do.test.ts: real git, the real Claude Code adapter, a pretend `claude`.
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { readdir, writeFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type CantDoWorld,
@@ -81,16 +81,19 @@ describe("a run whose agent crashed", () => {
 });
 
 describe("what the next run is told of saved work", () => {
-  it("is to take whole files from it only while its branch hasn't moved on", async () => {
+  it("is that it goes on from where that began, also when the default branch has moved on since", async () => {
     await x.run(`${WORK}${OUT_OF_MONEY}`);
     await x.run(`${TAKES}echo more > more.txt\n${OUT_OF_MONEY}`);
     expect(await x.brief()).toContain("git restore --source=saved-work");
     x.merges("AGENTS.md", "# AGENTS.md\nNew rules.\n");
-    await x.run(ends());
+    await x.run(`ls > "$here/files"\ncat AGENTS.md >> "$here/files"\n${ends()}`);
     const brief = await x.brief();
     expect(brief).toContain("git diff HEAD...saved-work");
-    expect(brief).toContain("which has moved on since: make only the changes");
-    expect(brief).not.toContain("git restore --source");
+    expect(brief).toContain("the default branch has moved on since: none of what came into");
+    expect(brief).toContain("merge or rebase nothing");
+    const files = await readFile(x.file("files"), "utf8");
+    expect(files).toMatch(/committed\.txt\n(.+\n)*more\.txt\n/);
+    expect(files).not.toContain("New rules.");
   });
 });
 
@@ -115,8 +118,8 @@ describe("work that is refused", () => {
   it("is measured before any of it is read into git", async () => {
     // Zeros, which git would pack to almost nothing: only their size as files is over.
     await x.run(`${WORK}head -c 30000000 /dev/zero > big.bin\n${OUT_OF_MONEY}`);
-    expect((await again())?.why).toContain("The rest couldn't be saved: there is too much of it");
-    expect(x.saved()).toContain("committed.txt");
+    expect((await again())?.why).toContain("but for big.bin (there is too much of it)");
+    expect(x.saved()).toEqual(expect.arrayContaining(["committed.txt", "uncommitted.txt"]));
     expect(x.saved()).not.toContain("big.bin");
   });
 

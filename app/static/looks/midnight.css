@@ -216,7 +216,7 @@
   width: 15px;
   height: 15px;
 }
-[data-look="midnight"] .repo + p {
+[data-look="midnight"] :is(.repo, .autopilot-pill) + p {
   grid-column: 1 / -1;
 }
 [data-look="midnight"] .brand p {
@@ -1861,4 +1861,26 @@
 [data-look="midnight"] .call-form > :last-child {
   min-height: 36px;
   padding: 0 14px;
+}
+
+/* Autopilot: under the name, lit like the lamp, and its part of the settings. */
+[data-look="midnight"] .autopilot-pill {
+  grid-column: 1 / -1;
+  justify-self: start;
+  max-width: 100%;
+  margin-top: 4px;
+  border-radius: 6px;
+  background: #ffd98a;
+  color: #14202c;
+}
+/* The engine's state keeps to one line under it; its title has the rest. */
+[data-look="midnight"] .brand .autopilot-pill ~ p {
+  -webkit-line-clamp: 1;
+}
+[data-look="midnight"] .autopilot-note {
+  color: var(--quiet);
+}
+[data-look="midnight"] .autopilot-error {
+  color: #ffb4a6;
+  font-weight: 600;
 }

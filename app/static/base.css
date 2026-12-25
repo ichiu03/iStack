@@ -561,3 +561,79 @@ button {
 [role="alert"] {
   scroll-margin-block: 12px;
 }
+
+/* Autopilot (autopilot-parts.ts). In the header while it is on: a line that never wraps, and Turn off,
+   which always keeps its whole width. The looks give it their colours. */
+.autopilot-pill {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+}
+[data-look] .autopilot-pill button {
+  padding: 2px 10px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+[data-look] .autopilot-says {
+  min-width: 0;
+}
+[data-look] .autopilot-says span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-look] .autopilot-pill .autopilot-off {
+  flex: none;
+  border-left: 1px solid currentColor;
+  white-space: nowrap;
+}
+[data-look] .autopilot-pill button:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+[data-look] .autopilot-pill button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -3px;
+}
+[data-look] .autopilot {
+  display: grid;
+  gap: 8px;
+  padding: 10px 0 14px;
+}
+[data-look] .autopilot :is(h3, p, ul) {
+  margin: 0;
+}
+[data-look] .autopilot h3 {
+  font-size: inherit;
+  font-weight: 700;
+}
+[data-look] .autopilot ul {
+  display: grid;
+  gap: 6px;
+  padding: 0;
+  list-style: none;
+}
+[data-look] .autopilot ul > li {
+  overflow-wrap: anywhere;
+}
+[data-look] .autopilot li b {
+  font-weight: 600;
+}
+[data-look] .autopilot-note {
+  display: block;
+  font-size: 15px;
+  line-height: 1.35;
+}
+[data-look] .autopilot-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

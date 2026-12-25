@@ -67,9 +67,8 @@ export interface CleanupStore {
   keptSaved(ticket: TicketKey): KeptWork | undefined;
   allKeptSaved(): TicketKey[];
   answerSaved(ticket: TicketKey, print: string, choice: CopyChoice): boolean;
-  dropSaved(ticket: TicketKey): void;
-  /** Its ticket's saved work is about to go from the mirror: no later run is given it. */
-  dropSavedWork(ticket: TicketKey): void;
+  /** There is nothing more to ask about a ticket's saved work. */
+  dropSavedAsk(ticket: TicketKey): void;
   /** Why not all of a ticket's leftovers could be deleted. */
   cleanupFailure(ticket: TicketKey): string | undefined;
   setCleanupFailure(ticket: TicketKey, why: string | null): void;
@@ -97,7 +96,7 @@ export function cleanupStore(db: DatabaseSync): CleanupStore {
   const saved = db.prepare(`SELECT what, print, choice FROM left_saved WHERE ${ticket}`);
   const everySaved = db.prepare("SELECT repo, number FROM left_saved ORDER BY repo, number");
   const answerSaved = answers("left_saved", ticket);
-  const dropSaved = db.prepare(`DELETE FROM left_saved WHERE ${ticket}`);
+  const dropSavedAsk = db.prepare(`DELETE FROM left_saved WHERE ${ticket}`);
   const all = db.prepare(
     `SELECT attempt, what, print, choice FROM left_copies WHERE ${ticket} ORDER BY attempt`,
   );
@@ -105,7 +104,6 @@ export function cleanupStore(db: DatabaseSync): CleanupStore {
   const failures = db.prepare("SELECT repo, number FROM cleanup_failures ORDER BY repo, number");
   const answer = answers("left_copies", one);
   const drop = db.prepare(`DELETE FROM left_copies WHERE ${one}`);
-  const unsave = db.prepare(`DELETE FROM saved_work WHERE ${ticket}`);
   const failure = db.prepare(`SELECT why FROM cleanup_failures WHERE ${ticket}`);
   const fail = db.prepare(
     "INSERT OR REPLACE INTO cleanup_failures (repo, number, why) VALUES (:repo, :number, :why)",
@@ -123,8 +121,7 @@ export function cleanupStore(db: DatabaseSync): CleanupStore {
     allKeptSaved: () => everySaved.all() as unknown as TicketKey[],
     answerSaved: (at, print, choice) =>
       Number(answerSaved.run({ ...key(at), print, choice }).changes) === 1,
-    dropSaved: (at) => dropSaved.run(key(at)),
-    dropSavedWork: (at) => unsave.run(key(at)),
+    dropSavedAsk: (at) => dropSavedAsk.run(key(at)),
     cleanupFailures: () => failures.all() as unknown as TicketKey[],
     cleanupFailure: (at) => (failure.get(key(at)) as { why: string } | undefined)?.why,
     setCleanupFailure(at, why) {

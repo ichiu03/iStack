@@ -8,10 +8,11 @@ import { changedBy, NEWEST_TAG, type PrClash } from "./clash-run.ts";
 import { prFiles, saidFiles } from "./claude-worker.ts";
 import { NEEDS_YES } from "./handed-in.ts";
 import { SAVED_TAG } from "./isolation.ts";
+import { commitsLeft, filesLeft, type LeftOut } from "./left-out.ts";
 import { testsRule } from "./named-tests.ts";
 import type { Undone } from "./undo-words.ts";
 import { asksOnlyProof, proofRule } from "./wanted-proof.ts";
-import type { Fix, Left, Picked, ReviewFix, SavedWork } from "./worker.ts";
+import type { BuiltPlan, Fix, Left, Picked, ReviewFix, SavedWork } from "./worker.ts";
 
 export interface BriefInput {
   attempt: Attempt;
@@ -41,8 +42,8 @@ export interface BriefInput {
   undone?: Undone;
   /** The questions of taste already left on the ticket's work, with the answers it has now. */
   left?: Left[];
-  /** The plan the user okayed, for the run to build. */
-  okayed?: PlanWords;
+  /** The plan for the run to build. */
+  okayed?: BuiltPlan;
   /** Where the run is now, for one that goes on with the conversation that made the plan. */
   planned?: string;
 }
@@ -59,8 +60,11 @@ export const quotedPlan = (words: PlanWords) => {
   return quoted(words.whole ?? parts.join("\n\n"), 64_000);
 };
 
-const buildThis = (words: PlanWords) => `## The plan you build
-This ticket is high risk, so the user read a plan for it and okayed it. Build that plan, and prove it the
+const OKAYED = "so the user read a plan for it and okayed it";
+const UNREAD = "and goes on by a plan the user hasn't okayed";
+
+const buildThis = (words: BuiltPlan) => `## The plan you build
+This ticket is high risk, ${words.unread ? UNREAD : OKAYED}. Build that plan, and prove it the
 way it says. If it turns out wrong in a way that changes what could break, don't go beyond it: treat that
 as a problem with the ticket (above). The plan, quoted:
 
@@ -212,11 +216,44 @@ const TAKE = `\`git restore --source=${SAVED_TAG} -- <path>\` takes a file from 
 const REDO = `Its files are older than this branch, which has moved on since: make only the changes that
   diff shows, by hand, and never take a whole file from the tag, for that would undo what was merged since.`;
 
-export const useSaved = ({ attempt, why, moved }: SavedWork, clash?: PrClash) =>
-  `- Attempt ${attempt} on this ticket left work it never handed in. ${why} It is the tag
-  \`${SAVED_TAG}\`: \`git diff ${clash ? NEWEST_TAG : "HEAD"}...${SAVED_TAG}\` shows it.
-  ${moved ? REDO : TAKE} Keep what is right, check it as your own, and leave the rest.
+/** That it was made for another text of the ticket. */
+const REWRITTEN = `  The ticket's text has changed since: this work was made for the earlier one. Go by the text as it is
+  now: keep what still fits it, and take out what no longer does.
 `;
+
+/** What of that work couldn't be saved, for the agent that goes on with it. */
+function notSaved(left: LeftOut[] = []): string {
+  const files = filesLeft(left);
+  const all = [
+    commitsLeft(left),
+    files && `iStack left out of it, and won't push either: ${files}.`,
+  ];
+  const said = all.filter(Boolean).join(" ");
+  return said && `  ${said}\n`;
+}
+
+/** What a run that goes on from saved work, put back in its clone, is told. */
+const isBack = ({ attempt, why, moved, left, rewritten }: SavedWork, from: string) =>
+  `- Attempt ${attempt} on this ticket left work it never handed in. ${why} It is back in your
+  clone as that run left it: what it had committed is on your branch, and what it hadn't is uncommitted
+  again (nothing is staged). Go on from there: check it as your own, and keep what is right.
+  The tag \`${SAVED_TAG}\` holds the same: \`git diff ${from}...${SAVED_TAG}\` shows ${from === "HEAD" ? "what it hadn't committed" : "it"}.
+  ${TAKE}
+${rewritten ? REWRITTEN : ""}${moved ? BEHIND : ""}${notSaved(left)}`;
+/** The run starts where the work before it did, so nothing it holds is undone or done twice. */
+const BEHIND = `  Your branch begins where that run's did, and the default branch has moved on since: none of what came into
+  it is in your clone. Leave that so, and merge or rebase nothing: iStack brings the two together.
+`;
+
+export function useSaved(work: SavedWork, clash?: PrClash): string {
+  const from = clash ? NEWEST_TAG : "HEAD";
+  if (work.back) return isBack(work, from);
+  const { attempt, why, moved, left, rewritten } = work;
+  return `- Attempt ${attempt} on this ticket left work it never handed in. ${why} It is the tag
+  \`${SAVED_TAG}\`: \`git diff ${from}...${SAVED_TAG}\` shows it.
+  ${moved ? REDO : TAKE} Keep what is right, check it as your own, and leave the rest.
+${rewritten ? REWRITTEN : ""}${notSaved(left)}`;
+}
 
 /** That the ticket's work was merged and taken out again, and why. */
 export const wasUndone = ({ pr, undo }: Undone) =>

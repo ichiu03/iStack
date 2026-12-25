@@ -14,6 +14,7 @@ import {
   type View,
 } from "../window/view.ts";
 import { checklist, withTickets } from "./alfred-parts.ts";
+import { autopilotSettings } from "./autopilot-parts.ts";
 import { leftovers } from "./clean-up-parts.ts";
 import { decisionBody } from "./decision-parts.ts";
 import { icon } from "./midnight-art.ts";
@@ -184,6 +185,7 @@ const settings = (view: SettingsView, act: Act): VNode =>
           if (look) act({ do: "setLook", look });
         }),
       ),
+      autopilotSettings(view, act, "soft small"),
       view.toggles.map(({ id, label, hint, on, disabled }) =>
         button(
           IDS.toggle,

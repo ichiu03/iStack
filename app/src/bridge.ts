@@ -6,6 +6,7 @@ import type {
   AgentSwitch,
   ApprovedTicket,
   AutoMergeSetting,
+  AutopilotView,
   Board,
   CallAnswer,
   CallsView,
@@ -69,6 +70,9 @@ export interface IstackBridge extends AlfredBridge {
   setRole(role: Role, change: Partial<RoleTerms>): Promise<RolesSetting>;
   /** The board has the setting itself. */
   setDailyLimit(on: Voice): Promise<DailyLimitSetting>;
+  /** The user's yes to the offer of that version, `bed` when they say they're going to bed. */
+  autopilotOn(yes: { version: string; bed: boolean }): Promise<AutopilotView>;
+  autopilotOff(): Promise<AutopilotView>;
   /** Whether the final check is tested now and then; the board has this too. */
   setPlanted(on: Voice): Promise<PlantedSetting>;
   /** The user has seen that the check passed mistake `id`. */
@@ -182,6 +186,8 @@ export type Channel =
   | "roles:get"
   | "roles:set"
   | "daily-limit:set"
+  | "autopilot:on"
+  | "autopilot:off"
   | "catch-up:get"
   | "catch-up:make"
   | "catch-up:seen"

@@ -32,12 +32,22 @@ const WHERE: Record<PlanView["step"], string> = {
   okayed: "You okayed this plan.",
 };
 
+/** The same for one that autopilot has built without that okay. */
+const SKIPS: Record<PlanView["step"], string> = {
+  ...WHERE,
+  plans: "Autopilot is on, so it is built without waiting for your okay to the plan.",
+  okayed: "Autopilot went on with this plan without waiting for your okay.",
+  waits: "Autopilot went on with this plan without your okay. Your yes okays it, and goes on.",
+};
+
 /** What iStack says of it, a line each: why there is one, what became of it, and what it waits for. */
-function saysOf({ step, words, changed, thrown_away, cut_short, raised }: PlanView): string[] {
+function saysOf(plan: PlanView): string[] {
+  const { step, words, changed, thrown_away, cut_short, raised, skips = false } = plan;
   const why = raised
     ? `It turned out riskier than its ticket says: ${raised.replace(/\.$/, "")}.`
     : "This is high risk.";
-  const lines = [`${step === "okayed" ? "" : `${why} `}${WHERE[step]}`.trim()];
+  const first = step === "okayed" && !skips ? [] : [why];
+  const lines = [[...first, (skips ? SKIPS : WHERE)[step]].join(" ")];
   if (changed) lines.push("The ticket changed since its last plan, so it needs a new one.");
   if (words && cut_short) {
     lines.push(
@@ -81,9 +91,12 @@ export const planning = ({ state, plan }: BoardTicket): boolean =>
 /** What a ticket whose agent plans says of itself; null when it isn't planning. */
 export const planningWords = (ticket: BoardTicket): string | null => {
   if (!planning(ticket)) return null;
-  const { asked } = ticket.plan ?? {};
+  const { asked, skips } = ticket.plan ?? {};
   const what = asked ? "Its agent is changing its plan" : "Its agent is planning it";
-  return sentence(`${what}, and changes nothing yet. You see the plan before any work starts`);
+  const then = skips
+    ? "Autopilot is on, so the work starts right after"
+    : "You see the plan before any work starts";
+  return sentence(`${what}, and changes nothing yet. ${then}`);
 };
 
 /** What an approved ticket's note says is about to start. */

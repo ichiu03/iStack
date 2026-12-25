@@ -40,13 +40,13 @@ export const TRIGGER_WORKFLOW = ".github/workflows/test-guard-trigger.yml";
 
 const APPROVAL = /^<!-- test-guard approved ([0-9a-f]{40}) -->/;
 
-/** Workflows, actions, ignore rules, what git and GitHub show of a file (`.gitattributes`), lint and
- * type settings (in any folder: the nearest one counts), packages committed as files (a script in `ci/`
- * would load those first) and any new script in `ci/` could fake or switch off a check, and every later
- * agent follows the review rules, `CLAUDE.md`, `.mcp.json` and what is in `.claude/`, so even adding one
- * needs approval. */
+/** All of `.github/` (workflows, actions, who reviews, what bots may open), ignore rules, what git and
+ * GitHub show of a file (`.gitattributes`), lint and type settings (in any folder: the nearest one
+ * counts), packages committed as files (a script in `ci/` would load those first) and any new script in
+ * `ci/` could fake or switch off a check, and every later agent follows the review rules, `CLAUDE.md`,
+ * `.mcp.json` and what is in `.claude/`, so even adding one needs approval. */
 const ALWAYS = [
-  /^\.github\/(workflows|actions)\//,
+  /^\.github\//,
   /(^|\/)\.(git)?ignore$/,
   /(^|\/)\.gitattributes$/,
   /(^|\/)\.?biome\.jsonc?$/,
@@ -70,7 +70,7 @@ const ALWAYS = [
  * in ALWAYS. Also what sets the limits on agents and judges their work: `AGENTS.md`, the registry
  * with its budgets, the prices they are counted in, the risk rules, the code that reads those, runs
  * a worker within them (here or in the cloud), scans for secrets, asks for and keeps the evidence of
- * its work, decides on a review, a verdict, a merge or its undo and shows the user what a change does
+ * its work, decides on a review, a verdict, a merge, its undo or autopilot, and shows the user what a change does
  * to the checks, the reviewer, the sandbox a pull request is tried in on the user's Mac, and what
  * proves a change in the real app: iStack's skill, and the tool every other repo gets.
  * `pnpm-lock.yaml` is left out, since ordinary updates touch it: a known gap (docs/architecture.md).
@@ -86,7 +86,7 @@ const PROTECTED = [
   /^\.istack\/(agents|prices|risk)\.yaml$/,
   /^AGENTS\.md$/,
   /^engine\/src\/registry\.ts$/,
-  /^engine\/src\/conductor\/(browser|clashes|claude-worker|cloud-[^/]*|check-lines|dispatch|dispute|evidence[^/]*|group|isolation|latest|main-checks|merge-rows|merges|named-tests|okayed-tests|planted[^/]*|pr-waits|proof-(?:brief|desk)|prove-tool|retest-rows|review-judge|review-rows|reviews|risk|secrets|settled|skill-edit|switched-off(?:-rows)?|turns|undo|undo-git|undo-words|verdict|wanted-proof)\.ts$/,
+  /^engine\/src\/conductor\/(autopilot[^/]*|awake|browser|clashes|claude-worker|cloud-[^/]*|check-lines|dispatch|dispute|evidence[^/]*|group|isolation|latest|left-out|main-checks|merge-rows|merges|named-tests|okayed-tests|planted[^/]*|pr-waits|proof-(?:brief|desk)|prove-tool|put-back|retest-rows|review-judge|review-rows|reviews|risk|secrets|settled|skill-edit|switched-off(?:-rows)?|turns|undo|undo-git|undo-words|verdict|wanted-proof)\.ts$/,
   /^engine\/src\/review\//,
   /^engine\/src\/pstack\//,
   /^engine\/src\/try\/lock\.ts$/,

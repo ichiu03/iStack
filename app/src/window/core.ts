@@ -14,6 +14,7 @@ import type { IstackBridge } from "../bridge.ts";
 import { looks } from "../looks/index.ts";
 import { alfredPart } from "./alfred.ts";
 import { active, cancellable } from "./alfred-view.ts";
+import { autopilotPart } from "./core-autopilot.ts";
 import { callPart } from "./core-call.ts";
 import { decisionsPart } from "./core-decisions.ts";
 import {
@@ -141,7 +142,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     document.documentElement.dataset.look = state.look;
     // Alfred's part takes its view as what the user now sees, so it is asked for only here.
     const now = Date.now();
-    const view = withDrafts(buildView(state, alfred.view(), now), now);
+    const view = autopilot.show(withDrafts(buildView(state, alfred.view(), now), now));
     render(root, looks[state.look].render(view, act));
     fitAll();
     openOnDrafts(view);
@@ -200,6 +201,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     const was = selectedTicket(state);
     if (was && !hasTicket(board, idOf(was))) pin(was);
     const left = takeBoard(state, board, read);
+    autopilot.took();
     takeOrder(state, Date.now());
     state.status = null;
     if (left === "lost") sync(); // which finds out whether it is only being routed
@@ -746,6 +748,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     const answer = { attempt, print: asked.print, choice };
     return write(ticket, `${choice} the unsaved work of`, () => bridge.answerCopy(ticket, answer));
   }
+  const autopilot = autopilotPart({ bridge, state, changed: draw, refresh: () => refresh() });
   const plan = planPart({
     ...{ state, changed: draw, ticket: () => selectedTicket(state) },
     ask: (ticket, version, text) => {
@@ -832,6 +835,10 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       state.failed = null;
       draw();
     },
+    told: () => {
+      state.told = null;
+      draw();
+    },
     proof: () => readProof(true),
     sync,
     planted: seeMiss,
@@ -902,6 +909,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     copy: ({ attempt, choice }) => copy(attempt, choice),
     roleModel: ({ role, model }) => setRole(role, { model }),
     roleEffort: ({ role, effort }) => setRole(role, { effort }),
+    ...autopilot.handlers,
     ...calls.handlers,
     ...problems.handlers,
     rough: (intent) => {
@@ -981,19 +989,20 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     ...{ a: unlessHidden("approve"), s: unlessHidden("sendBack") },
   };
 
-  /** A button may swap for another under the pointer, so a double-click must not press both. */
+  /** The buttons that go, or swap for another under the pointer, once they are pressed. */
+  const ONCE = [
+    ...[IDS.action, IDS.noticeAction, IDS.tastePick, IDS.reportButton],
+    ...[IDS.autopilotAction, IDS.autopilotOff, IDS.copyChoice, IDS.cleanLeftovers],
+  ];
+  /** The click before this one was on one of those. */
+  let pressedOnce = false;
+
+  /** So a double-click must not press what came in the button's place too. */
   function dropSecondClick(event: Event): void {
     const again = (event as MouseEvent).detail > 1;
-    const buttons = [
-      IDS.action,
-      IDS.noticeAction,
-      IDS.tastePick,
-      IDS.reportButton,
-      IDS.copyChoice,
-      IDS.cleanLeftovers,
-    ];
-    const pressed = buttons.map((id) => byTestId(id)).join();
-    if (again && (event.target as Element).closest(pressed)) event.stopPropagation();
+    const on = (event.target as Element).closest(ONCE.map((id) => byTestId(id)).join()) !== null;
+    if (again && (on || pressedOnce)) event.stopPropagation();
+    if (!again) pressedOnce = on;
   }
 
   // --- Start

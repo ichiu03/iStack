@@ -18,7 +18,7 @@ import { markStale, postOnce, postReview, renderReview } from "../review/comment
 import { doneCheck, leftToUser } from "../review/done-check.ts";
 import { readFacts } from "../review/facts.ts";
 import { type PrView, readCi, viewPr } from "../review/gather.ts";
-import { ASKS, type Asked, GROUP } from "../review/group.ts";
+import { type Asked, GROUP } from "../review/group.ts";
 import { plain } from "../review/plain.ts";
 import type { Reviewer } from "../review/port.ts";
 import { CLASH, type ReviewResult } from "../review/result.ts";
@@ -35,7 +35,7 @@ import { removeTemp } from "./delete.ts";
 import { NEVER_FITS, startLimits } from "./dispatch.ts";
 import { disputeComment, disputeMarker } from "./dispute.ts";
 import { evidenceOf, keptFiles } from "./evidence-kept.ts";
-import { type Asking, groupFor, type Now, stillEnough } from "./group.ts";
+import { type Asking, groupFor, mayCost, type Now, stillEnough } from "./group.ts";
 import { defaultTip, mirrorNow } from "./isolation.ts";
 import { testsNote } from "./okayed-tests.ts";
 import { type Head, noteHead, prWaits } from "./pr-waits.ts";
@@ -197,9 +197,6 @@ const asNow = (number: number, { headRefOid, baseRefName }: PrView): Now => ({
   ...{ pr: number, head: headRefOid, base: baseRefName },
 });
 
-/** All a review may cost: of a group, each asked twice, so that it never stops halfway for money. */
-const mayCost = ({ usd }: { usd: number }, group: Pick<Asked, "angles"> | null) =>
-  usd * (group ? group.angles.length * ASKS : 1);
 /**
  * The most that is set aside for any review, of a ticket of any size: a whole group's. A planted check, which
  * is always one agent, leaves room for it.

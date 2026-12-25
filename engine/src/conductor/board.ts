@@ -28,11 +28,12 @@ import { notUsual } from "../roles.ts";
 import { roughOn } from "../rough/on-ticket.ts";
 import { isAgain } from "./again.ts";
 import { agentChoices, isSentBack, prOf, waitingOn } from "./approval.ts";
+import { builtWords, unaskedWords } from "./autopilot.ts";
 import { AS_RISKY } from "./clashes.ts";
 import { ticketDecisions } from "./decision-log.ts";
 import { checkersView } from "./group.ts";
 import { againView, lastLookView, lastTry, notStarted, reasonWords } from "./last-try.ts";
-import { whyMerged } from "./merged-words.ts";
+import { brokeMain, whyMerged } from "./merged-words.ts";
 import type { AgentWork } from "./name-rows.ts";
 import { shownTests } from "./named-tests.ts";
 import { planView } from "./plan.ts";
@@ -237,6 +238,18 @@ interface Reading {
   now: Date;
 }
 
+/** What the user never okayed of a pull request: of iStack's merge of it, or before that of its plan. */
+function unaskedOf(store: TicketStore, ticket: RoutedTicket): { unasked?: string } {
+  const pr = prOf(store, ticket);
+  if (pr === null) return {};
+  if (HAS_WORK.includes(ticket.state)) return builtWords(store, ticket);
+  if (ticket.state !== "merged" || brokeMain(store, ticket.repo, pr)) return {};
+  const row = store.merge(ticket.repo, pr);
+  return row?.state === "merged" ? unaskedWords(row.proof) : {};
+}
+/** Where a ticket's pull request is with the user, or on its way to them. */
+const HAS_WORK: readonly TicketState[] = ["in_review", "needs_user"];
+
 /**
  * Where a ticket is whose issue is no longer open work, for what is left of it on this Mac: with the user
  * while it asks about that, else with iStack, which goes on trying to delete it. Null when nothing is.
@@ -287,6 +300,7 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
     ...tasteView(store, ticket),
     ...ticketDecisions(store, ticket),
     ...checkersView(store, ticket),
+    ...unaskedOf(store, ticket),
     ...roughOn(store, ticket, body),
     ...(isSentBack(ticket) && { sent_back: true as const }),
     ...agentsOf(store, ticket),

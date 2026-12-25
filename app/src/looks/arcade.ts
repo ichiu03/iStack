@@ -19,6 +19,7 @@ import {
 import { checkersPart, planPart, tastePart } from "./agent-parts.ts";
 import { alfredFace, box, icon, type Mark, mark, robot } from "./arcade-art.ts";
 import { bar, howChecked, options, panel, press, section } from "./arcade-panels.ts";
+import { autopilotPill } from "./autopilot-parts.ts";
 import { callCard } from "./call-parts.ts";
 import { decisionLine } from "./decision-parts.ts";
 import { adviceLine, groupBox, groupHeading, noteLine, parts } from "./group-parts.ts";
@@ -42,6 +43,7 @@ export const arcade: LookModule = {
         { class: "arc-top" },
         h("h1", null, "iStack"),
         repoName(view, act, "arc-repo", icon("away")),
+        autopilotPill(view, act),
       ),
       street(view, act),
       alerts(view, act),

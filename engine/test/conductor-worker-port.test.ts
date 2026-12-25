@@ -6,6 +6,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FAKE_REPO, issue, world } from "../../test-support/github-fake.ts";
+import { asLeftByADeadEngine } from "../../test-support/one-owner-world.ts";
 import * as runs from "../../test-support/worker-fake.ts";
 import { type ApprovalQueue, type Attempt, ROUTES } from "../src/api.ts";
 import { claudeCode } from "../src/conductor/claude-adapter.ts";
@@ -278,7 +279,8 @@ describe("a second agent through the worker port", { timeout: 60_000 }, () => {
     await writeFile(join(attempt.worktree, ".git", "HEAD"), "ref: refs/heads/main\n");
     const without = new Runner({ ...runner.deps, adapters: [claudeCode] });
     // Its owner is gone: a pid that runs nothing.
-    expect(await without.recover([{ ...attempt, owner_pid: 2 ** 22 - 1 }])).toBe(1);
+    asLeftByADeadEngine(runner.deps.storeFile, 1);
+    expect(await without.recover()).toBe(1);
     expect(existsSync(attempt.worktree)).toBe(false);
     expect(without.openAttempts()).toEqual([]);
   });

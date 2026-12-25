@@ -332,7 +332,8 @@ describe("a ticket whose issue is closed", RUNS, () => {
   const HELD = { what: "2 commits", print: expect.any(String), choice: null };
 
   it("keeps all it has for a day, then only its saved work, which it asks about", async () => {
-    await x.run("exit 1\n");
+    await x.run("exit 1\n"); // which went on from that work, and so saved it as its own too
+    const ITS = [[REF, "refs/istack/saved/7-2"], { ...HELD, what: "3 commits" }];
     closed(CLOSED_MS - 60_000);
     const before = w.left();
     await look();
@@ -341,10 +342,10 @@ describe("a ticket whose issue is closed", RUNS, () => {
     await look(); // GitHub was asked just now
     expect(w.left()).toEqual(before);
     await newCleanups().look();
-    expect([w.left(), asked()]).toEqual([[REF], HELD]);
+    expect([w.left(), asked()]).toEqual(ITS);
     await look();
     await newCleanups().look();
-    expect([w.left(), asked()]).toEqual([[REF], HELD]);
+    expect([w.left(), asked()]).toEqual(ITS);
   });
 
   it("loses that work only on a yes to just that", async () => {
@@ -480,7 +481,8 @@ describe("a ticket whose issue is closed", RUNS, () => {
     expect(shown).toMatch(/issue-7-\d\.log$/);
     closed();
     await look();
-    expect(w.left()).toEqual([shown.split("/").at(-1), REF]);
+    const refs = [REF, "refs/istack/saved/7-2", "refs/istack/saved/7-3"]; // each went on from the last
+    expect(w.left()).toEqual([shown.split("/").at(-1), ...refs]);
     const calls = x.calls.length;
     await look();
     expect(x.calls.length).toBe(calls); // and nothing is left to ask GitHub about
@@ -547,7 +549,7 @@ describe("a copy that holds something nowhere else", RUNS, () => {
       store.seeTip(KEY.repo, mine.pr, "main", { head: mine.head, tip: "def" });
       const at = now.toISOString();
       store.keepRetest({ ...mine, attempt: 3, tip: "def", why: "main moved", at });
-      expect(inTurn(store, KEY.repo, now)?.pr).toBe(mine.pr);
+      expect(inTurn(store, KEY.repo, now, () => true)?.pr).toBe(mine.pr);
     });
     closed(); // whatever its issue is by now
     const before = [w.left(), w.kept()];

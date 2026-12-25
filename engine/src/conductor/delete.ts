@@ -47,7 +47,8 @@ export const ASIDE = /^(.+)\.kept-[0-9a-f-]{36}$/;
 export const asideOf = (path: string) => `${ASIDE.exec(path)?.[1] ?? path}.kept-${randomUUID()}`;
 
 const isMissing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
-const orNull = (error: unknown) => {
+/** Null for what isn't there; any other failure is no answer, and is thrown. */
+export const orNull = (error: unknown) => {
   if (isMissing(error)) return null;
   throw error;
 };
@@ -174,9 +175,9 @@ export const moveAway = (from: string, to: string): Promise<boolean> =>
     (error) => orNull(error) !== null,
   );
 
-/** Whether a real folder is at `path`, not a link to one. */
+/** Whether a real folder is at `path`, not a link to one; throws when that can't be told. */
 export const isFolder = async (path: string) =>
-  (await lstat(path).catch(() => null))?.isDirectory() === true;
+  (await lstat(path).catch(orNull))?.isDirectory() === true;
 
 /** Gives what is at `from` the name `to`, which it answers; null when it is gone. */
 const moved = (from: string, to: string, path: string): Promise<string | null> =>

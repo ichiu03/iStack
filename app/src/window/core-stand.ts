@@ -14,6 +14,7 @@ import type {
   StartView,
   TicketState,
 } from "../../../engine/src/api.ts";
+import { onAutopilot } from "./core-autopilot.ts";
 import { modelLine, plainText, quoted } from "./core-names.ts";
 import { partOf, waitsOf } from "./core-order.ts";
 import { aboutToStart, planning, planningWords } from "./core-plan.ts";
@@ -156,7 +157,7 @@ function waiting(ticket: BoardTicket): Said {
   const held = newYes(ticket);
   const ended = last && lastEnded(last);
   const why = [ended?.because, held].filter(Boolean).join(" ") || null;
-  if (ticket.plan?.step === "waits") {
+  if (ticket.plan?.step === "waits" && !ticket.plan.skips) {
     const okay = { tag: "Plan ready", actions, mainLabel: "Okay the plan" };
     const log = last && { hasLog: true, calm: ended?.calm };
     return said("Its plan waits for your okay", { ...okay, because: why, ...log });
@@ -392,7 +393,8 @@ function reviewWait({ run }: BoardTicket, { board }: State): string {
 /** Why iStack hasn't merged a ready ticket by itself, while it may; null when it has nothing to say. */
 function notMerged(ticket: BoardTicket, state: State): string | null {
   const { autoMerge } = state;
-  if (autoMerge?.auto_merge !== "on" || autoMerge.held) return null;
+  const may = autoMerge?.auto_merge === "on" || onAutopilot(state, ticket.number);
+  if (!may || autoMerge?.held) return null;
   const waits = waitsFor(ticket, state);
   if (waits) return waits.not_merged; // by what GitHub shows now, not at the last look at merging it
   return ticket.run?.merge_wait ? `Not merged: ${ticket.run.merge_wait}.` : null;
@@ -466,7 +468,8 @@ function shipped(ticket: BoardTicket, state: State): Said {
   const actions = [...openPr(ticket), ...tryActions(ticket, state)];
   const main = waitsFor(ticket, state);
   if (main?.for !== "main") {
-    return said("Shipped", { because: ticket.why_merged ?? null, calm: true, actions });
+    const because = [ticket.why_merged, ticket.unasked].filter(Boolean).join(" ") || null;
+    return said("Shipped", { because, calm: true, actions });
   }
   const because = plainText(state, main.what);
   return said("Main needs you", { tag: "Main needs you", tone: "problem", because, actions });
@@ -524,5 +527,12 @@ function pressed(said: Said, ticket: BoardTicket, state: State): Said {
   return { ...said, actions: [first, ...actions], gained: first, gainedLabel: label, main: first };
 }
 
+/** With what the user never okayed of a pull request that isn't merged yet: that is said after all else. */
+function withUnasked(said: Said, { state, unasked }: BoardTicket): Said {
+  if (!unasked || state === "merged") return said; // `shipped` says it
+  if (said.because === null) return { ...said, because: unasked, calm: true };
+  return { ...said, because: `${said.because.replace(/\.$/, "")}. ${unasked}` };
+}
+
 export const stand = (ticket: BoardTicket, state: State, now: number): Said =>
-  pressed(STANDS[ticket.state](ticket, state, now), ticket, state);
+  pressed(withUnasked(STANDS[ticket.state](ticket, state, now), ticket), ticket, state);

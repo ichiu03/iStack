@@ -3,8 +3,9 @@
 // the folder says of itself. See unsaved.ts, which asks, and docs/architecture.md, "Cleaning up".
 import { basename, dirname, join } from "node:path";
 import { filesBelow, isUnseen, shutBelow } from "./fingerprint.ts";
-import { innerRepos } from "./isolation.ts";
-import { foldersOf, inPackages, isPackages, trackedPackages } from "./packages.ts";
+import { Odd } from "./git-folder.ts";
+import { hasOddRules, innerRepos } from "./isolation.ts";
+import { foldersOf, inPackages, isPackages, Tracked, takesAnyCase } from "./packages.ts";
 
 /** Folders that an install, a build or a test run makes again, when it is those that the repo ignores. */
 const MADE_AGAIN = new Set([
@@ -50,7 +51,7 @@ export interface Loose {
   /** The folders that can't be looked into, or hold what can't be seen. */
   shut: string[];
   /** The `node_modules` that the repo tracks something in. */
-  tracked: ReadonlySet<string>;
+  tracked: Tracked;
 }
 
 /** What `git ls-files -t --stage --modified --others` lists: the repo's files, changed ones, new ones, and submodules. */
@@ -74,6 +75,7 @@ export async function looseIn(
   git: Ask,
   gitDir: string,
 ): Promise<Loose> {
+  if (await hasOddRules(dir)) throw new Odd("its ignore rules aren't a file");
   const index = { GIT_INDEX_FILE: join(gitDir, "files.index") };
   const repo = [`--git-dir=${gitDir}`, `--work-tree=${dir}`, "-c", "core.bare=false"];
   // Not the user's own ignore list: it would hide a file from the question.
@@ -87,7 +89,7 @@ export async function looseIn(
     ask(["ls-files", "-z", ...others, "--ignored", "--directory"]),
   );
   const { changed, added, links, ...all } = byTag(listed);
-  const tracked = trackedPackages(all.tracked);
+  const tracked = new Tracked(all.tracked, await takesAnyCase(dir));
   const opens = (path: string) =>
     path !== ".git" && !isPackages(path, tracked) && !trees.includes(path);
   const [inner, shut] = await together(innerRepos(dir, tracked), shutBelow(dir, opens));
