@@ -11,7 +11,7 @@ import {
 import { protectedChanges } from "../../../ci/test-guard.ts";
 import type { EvidencePage, TicketKey } from "../api.ts";
 import { type Gh, listed } from "../gh.ts";
-import { isOwnRepo } from "../registry.ts";
+import { isOwnRepo } from "../repos.ts";
 import { plain } from "../review/plain.ts";
 import { MOST_SHOWN, namedTests } from "./named-tests.ts";
 import { type ChangedFile, EMPTY, isCut, MOST_FILES } from "./risk.ts";

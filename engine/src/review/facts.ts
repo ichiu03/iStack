@@ -14,7 +14,7 @@ import {
   skipReason,
 } from "../../../ci/proof-comment.ts";
 import { forRepo, type Gh } from "../gh.ts";
-import { isOwnRepo } from "../registry.ts";
+import { isOwnRepo } from "../repos.ts";
 import { proofRefs, proofRows } from "./markdown.ts";
 
 export interface CommitStatus {

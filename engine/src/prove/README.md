@@ -86,6 +86,14 @@ also lets several runs open the app at once, each on a port of its own:
 server: { port: Number(process.env.PORT) || 5173, strictPort: true },
 ```
 
+An app that needs data to show, or an account to sign in with, names a script that makes made-up ones. It is run in
+the copy before the app is started, with the same environment, and by the user's "Try it" too, whose page shows
+the last it prints: the made-up account's name and password, say.
+
+```json
+"istack": { "seed": "seed" }
+```
+
 Only where an app's port can't be changed, name the one it always uses. Then one run at a time can open it:
 
 ```json

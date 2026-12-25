@@ -114,7 +114,7 @@ process calls the engine.
   (what it answers), `check-place.ts` (`CheckPlace`, where it runs: this machine, for now),
   `check-alone.ts` (runs each check with nothing carried over), `check-packages.ts` (keeps the packages it runs on out of the change's reach),
   `check-proof.ts` (what of its answer counts), `own-checks.ts` (keeps its check code from leaving), `their-runs.ts` (whose program a command ran),
-  `dodges.ts` (work made to look done, and what of it can be read), `read-tests.ts` (reads the change's test files, in a program of its own), `test-syntax.ts`, `test-calls.ts`, `test-names.ts` and `code-words.ts` (which tests of a file never run, by its words), `check-pictures.ts` (what its
+  `dodges.ts` (work made to look done, and what of it can be read), `read-tests.ts` (reads the change's test files, in a program of its own), `test-syntax.ts`, `test-calls.ts`, `test-names.ts`, `code-words.ts` and `hidden-tests.ts` (which tests of a file never run, by its words, and whether one may be where they don't show it), `check-pictures.ts` (what its
   checks pictured),
   `claude.ts` (the reader it replaced, which still judges benchmark attempts, and how both ask
   claude), `fake.ts`, `gather.ts` and `clone.ts` (the input
@@ -140,6 +140,8 @@ process calls the engine.
   while he writes them), `words.ts` (failures in plain words), `requests.ts` (how a request begins, one
   that opens at drafts the engine made included), `mistakes.ts` (the tickets made of the user's
   corrections), `correction-rows.ts` (the store's table of those). See "Alfred" and "Corrections" below.
+- `engine/src/repos.ts` (which repos are on), `kept-places.ts` (what no agent, or no run on another repo, may
+  read) and `private-names.ts` (the last guard on what goes to GitHub). See "More than one repo" below.
 - `engine/src/mistakes.ts`: `docs/mistakes.md` as text: its rows read and written, and those on some files.
 - `engine/src/calls/`: what calls with Alfred in Claude Code have saved, for the window. `calls.ts` (the
   two routes' work), `checkouts.ts` (which folders on this Mac), `record.ts` (one drafts folder, as
@@ -220,8 +222,8 @@ process calls the engine.
   (`real-claude.ts`); `bench-probe.ts` is what runs inside the sandboxes to test them, and
   `bench-host-check.ts` is `run.sh check`.
 - `engine/src/prove/`: what proves a change in one command, for any repo: `proof.ts` (the steps or script, the
-  proof, the ask of the Desk) and `video.ts`, which iStack's own `prove.ts` uses too, `web.ts` (starts and opens a
-  web app) and `README.md` (its guide for agents). Copied whole into a run, so it imports nothing outside it but types.
+  proof, the ask of the Desk) and `video.ts`, which iStack's own `prove.ts` uses too, `web.ts` (opens a web
+  app), `web-script.ts` (starts one and waits for its port, for "Try it" too), `web-setting.ts` (what its package.json says) and `README.md` (its guide for agents). Copied whole into a run, so it imports nothing outside it but types.
 - `.claude/skills/verify-istack/`: runs the real app on the tests' fakes and drives it by command, for
   agents and QA passes. `features/` maps what a user can do; each run's evidence is in `.verify/`
   (not committed). `prove.ts` does all of it in one command, for a run's own proof. Unlike the e2e tests, Alfred's requests go through the real engine, with a fake `claude`.
@@ -382,8 +384,8 @@ process calls the engine.
   `trivial.ts`, `trivial-rows.ts`, `branch-files.ts`, `verdict.ts`, `group.ts`, `awake.ts`, `skill-edit.ts`, `proof-brief.ts`, `wanted-proof.ts`, `proof-desk.ts`, `prove-tool.ts`, `browser.ts`, `claude-worker.ts`, `secrets.ts`,
   `isolation.ts` (it runs the secret scan), `left-out.ts` and `put-back.ts` (what is saved of a killed run, and
   how it comes back) and every `planted*.ts`, `evidence*.ts`, `cloud-*.ts` and `autopilot*.ts`; `engine/src/prove/`, what
-  proves a change in a web app; and `engine/src/try/lock.ts`, the sandbox a pull request is
-  tried in on the user's Mac), listed as `PROTECTED` in the script. `judged-lists.test.ts` ties these,
+  proves a change in a web app; `engine/src/try/lock.ts`, the sandbox a pull request is
+  tried in on the user's Mac, and `engine/src/try/web-app.ts`, which picks how tight that is), listed as `PROTECTED` in the script. `judged-lists.test.ts` ties these,
   `AGENTS.md` and `.istack/risk.yaml`, where each is high risk, to one another. Added files pass, except those in `ALWAYS`, which could fake or switch
   off a check or steer an agent (all of `.github/`, `.node-version`; `.gitignore` and
   `.ignore`, `.gitattributes` (it can hide what changed), Biome config, `tsconfig*.json` and `jsconfig*.json`, in any folder, since the nearest one counts;
@@ -723,7 +725,10 @@ process calls the engine.
   (SIGTERM to its tree, SIGKILL after 10 s). When claude ends, before anything is read or graded,
   the conductor's sweep (`sweep` in `claude-adapter.ts`) kills its tree and any process with a file open in
   its clone, outbox or temp folders (`holders.ts`), so a daemon it left
-  can't change what is graded.
+  can't change what is graded. It spares the claudes still at work and what runs below them
+  (`at-work.ts`, by pid): Claude Code looks up, and as it starts reads through, every folder it is told
+  to deny, the other arm's temp folder among them, and a sweep at that moment killed the other arm's
+  claude, whose attempt then counted as a real failure.
   Known gap: a daemon that leaves those folders and closes every file in them survives on macOS; on
   Linux each command's processes end with its sandbox. An
   attempt that can't start (say, the fix is reachable) gets a `kind: "error"` line in
@@ -902,6 +907,48 @@ even a line nothing reads now, like the `effort=` an older version saved.
 - `agent.<name>=on|off`: the user's switch for a registry agent (`<name>` is its key in
   `.istack/agents.yaml`, e.g. `agent.codex=off`). Missing means the registry's `enabled`. The app
   never writes the registry: it is the project's shared default.
+- `repo.<owner>/<name>=on|off`: another repo iStack works on, by hand only ("More than one repo"). A line that
+  begins with `repo` and is anything else is refused, never skipped.
+
+## More than one repo
+iStack's own repo is the `repo:` line of `.istack/agents.yaml`. Any other is a line of the settings, which stay
+on this Mac: this repo is public, so no other repo's name is ever written in it. `readRepos`
+(`engine/src/repos.ts`) is the one place that reads them. The engine works on its own repo only, so far; what
+is here keeps the others apart from it once it works on them too.
+- **An odd line** (`repo.` with no repo's name, or neither on nor off) may be a private repo's. So until it is
+  put right no run starts, no call's script prints anything of a ticket or draft and nothing is written to GitHub, an
+  undo's branch neither, each saying which line it is. So it is for a file that can't be read at all. The engine says
+  it as it starts too, or how many other repos it knows. A run that is at work as a
+  line breaks counts as stopped from outside, not as a failed try.
+- **At once.** Each repo has watches of its own on the one store. A review or a planted check is ended only by
+  its own repo's; the limit on reviews at once counts all repos' (`isTaken`, `conductor/verdict.ts`), and one
+  planted check runs at a time over all of them.
+- **Folders** (`kept-places.ts`). Alfred, his drafts and rough versions and every checking agent are denied all
+  the engine keeps (`everyPlace`): each works on a copy elsewhere. A run is denied `work/`, `runs/`, all there is
+  for calls and every temp folder whole (`othersPlaces`), as copies of code are in temp folders too, and its own
+  clone, outbox, playbooks and temp folders are let back in (`letIn`): for reading, unlike for writing, the
+  sandbox puts what is allowed over the folder it is in. No list names another repo, since Claude Code tells the
+  agent what it may not read. The shell of a check, `pnpm review`'s too, and of a rough version is denied the temp folders the same way
+  (`othersTemps`). The temp folders are shut as what they really are: a Mac's `/tmp` is a link, and through a
+  link that is shut an agent can't reach its own folder either. A Mac's `git` may still read where its tools are
+  (`toolPaths`), or each call takes over a second. This is on top of the rule that hides the whole home folder, and only while there is
+  another repo: a run that began before one was turned on has that rule alone.
+- **For calls.** `agent-drafts.md` and `rough.md` are one set per repo (`callFile`, `alfred/call-file.ts`):
+  iStack's own beside the settings, any other's in `calls/<owner>/<name>/`. The scripts pick by the remotes of
+  the folder the call is in (the skill's `whose.sh`), and say nothing in a copy of two of the repos. What a call
+  about another repo asked for stays, and iStack's own file says only that something does. Autopilot covers
+  iStack's own tickets, so such a call can turn it off and no more.
+- **The last guard** (`private-names.ts`), beside the secret scan. A push (its files, their names, its
+  messages), a pull request, an issue, a comment or a label to one repo that names another in the settings, on
+  or off, is refused with the reason, unless GitHub says that anyone can read that one; when GitHub can't be
+  asked, it counts as private. Pushes are looked over in `checkIncoming`, so that what is saved of a run leaves
+  such files and commits out as it does a secret, and once more in `pushIncoming`; every `gh` call that writes in
+  `guarded`; and drafts filed on a call in `whose.sh`. The reason never says the name, for a run's next agent
+  is told it. A check's or a dispute's comment that is refused goes up without its words (`orShort`).
+- **What the guard doesn't do:** it catches the name, `owner/name` in any case and as addresses, JSON, Markdown
+  and HTML write it. It doesn't look over an undo's push, whose code is on that repo already, nor what a cloud run
+  is sent, which is encrypted. It doesn't catch the name without its owner, over two lines, or inside a compressed
+  file or picture, nor code or words copied without it: what keeps those apart is that no agent on one repo can read another's.
 
 ## Name tags
 - Each coding run and each AI review is given a name from the user's list as it starts, in the
@@ -934,7 +981,11 @@ even a line nothing reads now, like the `effort=` an older version saved.
     with no PR), `review_minutes` (or
     null; "Review time and approvals" below), `sessions` (transcript session ids).
   - `outcome`: `recorded_at`, `pr`, `outcome`. A later fact, such as a revert.
-- Folding: the latest attempt line per PR, with its outcome set by the latest line about that PR.
+  - Either has `repo` when it is of another repo than iStack's own, in lower case. None means iStack's own, as
+    in every line from before there was another. `pnpm ledger record` and `mark` take `--repo <owner>/<name>`.
+    With another repo in the settings, `record` wants `--transcript` for a run's branch: those are named alike in
+    every repo.
+- Folding: the latest attempt line per repo and PR, with its outcome set by the latest line about that PR.
   Rows with no PR are never merged: each is its own attempt.
 - Numbers, labels and ids only, never transcript text. A malformed line or an unknown schema
   version makes reading fail, naming the line; nothing skips or rewrites lines.
@@ -1025,7 +1076,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
   since an app launched from Finder gets only the system PATH.
 - Sync (`syncTickets`) lists the repo's open issues
   labelled `status:triage` through `gh issue list`, then `gh issue view`s each of its tickets the
-  store still has as `open` that the list left out, and sets its `github` to `closed`,
+  store still has as `open` that the list left out, six at a time, and sets its `github` to `closed`,
   `unlabelled`, or `gone` when gh can't resolve the issue (deleted), keeping the last facts. It
   writes only GitHub facts (never `state`), all in one transaction after every gh call succeeded,
   and moves `updated_at` only on a real change, so a second sync changes nothing. A list of 1000
@@ -1449,7 +1500,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
   (`denyWrite`, which wins over any allowance). Reads: `blockReadsOutsideWorkingDirectories`
   hides the home folder and other users' folders except the working folders Claude Code opens
   (the clone, the outbox, its session temp, parts of `~/.claude`). `denyRead` and `denyWrite` also
-  name the engine's mirrors, ticket store (with its `-wal` and `-shm`), ledger and settings, and
+  name the engine's mirrors, ticket store (with its `-wal` and `-shm`), ledger and settings, the folders
+  other repos' work is in ("More than one repo"), and
   Claude Code's shared temp folder (`/tmp/claude-<uid>`, `/private/tmp/claude-<uid>`:
   `SHARED_TEMP`, the user's own sessions' files), and `denyRead` the usual credential files
   (`~/.gitconfig`, `~/.ssh`, `~/.aws`, `~/.npmrc`, `~/.config/gh`, `~/.git-credentials`,
@@ -1906,7 +1958,8 @@ in Playwright's headless Chromium, does the steps, films them and ends the app's
   its hash, so `showsFix` never pairs two different scripts.
 - `proof.json` is the agent's word: its app and its script run as the user the tool does and could write one. What counts
   is the fresh agent's own run, which has the same tool (`$PROVE_TOOL`) for both versions, and on a Mac a Desk of its own.
-- `package.json` says how the app starts: `dev`, else `start`, or `"istack": { "script", "port" }`. Without a port there it
+- `package.json` says how the app starts: `dev`, else `start`, or `"istack": { "script", "port", "seed" }`; `seed` is a script
+  run first, which makes sample data. Without a port there it
   gets a free one as `PORT`; the tool never looks for the app on another.
 - It never came up: exit code 125, and the proof says so with the last it printed (`output.txt`), which `takeShown`
   keeps only without a secret. For a fresh agent that shows nothing on the old version, and on the new one it counts only
@@ -2266,6 +2319,11 @@ skips nothing else: CI, the fresh agent, the newest code and the high-risk list 
     runs in a program of its own (`read-tests.ts`), which the engine ends after 10 seconds, so no file can stop the engine. What it had no time for it is asked once more,
     for a minute, since a Mac with a lot to do may be that slow with an honest file. Files are handed over a few MB at a
     time, 64 MB of them in all (`MOST_IN_ALL`); any past that, or that couldn't be handed over, count as not read, and break no review.
+    - Where that reader may be wrong, the file counts as not read, so it is the user's to look at: a `/` that may start a pattern or
+      divide (after a block, a type or `a++`), a `<` that may start an element or not, a name spelled by a letter's number (`it.\u0073kip`), a
+      test turned off in the code inside a template's `${...}`, and in a page's file (`.tsx`, `.jsx`, `.js`) any mention of one, also in a remark or
+      a text, that isn't among the words read (`hidesTests`). A plain `.ts` file isn't asked about for such a mention. Of a type in a
+      `.tsx` file, `a: <T>(b: { c: T }) => T` still isn't read: write it as a named type with a plain list, or `<T,>`.
     - A dodge is only what is sure. The user decides, by a `block` with no try used, on: a test set to pass when it fails
       (`it.fails`); a skip by a name that is defined twice or changed, one of whose values would skip it; options by a name whose
       object isn't in the file (`it("t", SLOW, () => ...)`); a `return` or a skip in a brace it can't place, which may be a function's; a skip under a name
@@ -2483,7 +2541,7 @@ skips nothing else: CI, the fresh agent, the newest code and the high-risk list 
   are too strict on a sound change.
 
 ## Trying a pull request
-- `node engine/src/try/cli.ts --pr <n> [--head <commit>] [--page-only] [--notes <file.json>] [--debug-port <port>]`
+- `node engine/src/try/cli.ts --pr <n> [--head <commit>] [--page-only] [--notes <file.json>] [--debug-port <port>] [--repo-is web|istack]`
   opens that pull request's version of the app on sample data, and one page about it. It only reads
   GitHub. `.claude/skills/try-it/SKILL.md` is how an agent hands work over with it.
 - Refused before anything is fetched: a fork's PR, or one the user's own gh login didn't open.
@@ -2505,7 +2563,7 @@ skips nothing else: CI, the fresh agent, the newest code and the high-risk list 
   limited to local folders), and the pretend gh and claude first on PATH.
 - On a Mac every step runs under `sandbox-exec` (`lock.ts`). It writes only in its own two folders. It
   reads nothing in the home folders, `/Users`, `/Volumes`, the temp folders or iStack's files, except
-  those two, iStack's files beside them, and the folders of node and npm. It reaches no unix socket
+  those two, iStack's files beside them, and the folders of node and npm (never looked for in the code's own folders, where a link could stand in for them). It reaches no unix socket
   but its own and the address lookup's (so not the ssh agent), nor the running engine's port by any
   address, nor the keychain, the clipboard, the microphone or the camera; and it can't open apps,
   send Apple events, change settings, or signal or look into other programs. Nor does it get another
@@ -2563,6 +2621,37 @@ skips nothing else: CI, the fresh agent, the newest code and the high-risk list 
   the ticket store each time it is read (`finished.ts`), since GitHub deletes a run's pictures after a while. Once the
   ticket has shipped, the kept page is shown when GitHub can't be read or proves less of the same
   commit. One that ships before the window ever showed it is read from GitHub, while GitHub has it.
+- What a repo is decides the lock, so it is asked of package.json on its default branch (`isIstack`), never of the
+  version or the branch it goes to: iStack's own way only when that says `istack`; none there means a web app. When GitHub can't
+  say, nothing is opened. The one answer goes to the words, the page and the copy; the engine hands
+  the command what the ticket's page said (`tell`, `--repo-is`).
+- A web app in another repo (`web-app.ts`):
+  - The same copy, install and lock, but no build and no Electron. `Script` (`prove/web-script.ts`) runs its `seed`, then its
+    script, each as `node --run`, on its fixed port or a free one. Once that answers twice, a quarter of a second apart (`isUp`: Vite first
+    opens its port for a moment to see whether it is free; the tool for proofs waits the same way), the page opens, then the app
+    in front of it, both by `open`, in the user's own browser. The port is looked at again right before the script
+    starts, and on a Mac lsof says who listens there once it answers: only this try's programs (their process group, or the
+    mark) are opened, so never the user's own app on a fixed port (`isOurs`; elsewhere nobody asks).
+  - The lock is tighter (`local`, `only`): of this Mac's ports it reaches only its own, and no network. So it can't find the data
+    of the real app the user may run on the same Mac. Also: one server only, and no database that listens on a port.
+  - Its page is in the user's browser, where no lock is: it can use the network as any page can. Browsers send `localhost`'s cookies to every
+    port, so it opens at `try-<random>.localhost` where this machine finds such names (`addressOf`), and gets none
+    of theirs. Known gaps: where it doesn't, the address is `localhost`, and it does get them; and a cookie another local app
+    set for all of localhost (`Domain=localhost`) may reach it in a browser that allows that.
+  - Known gaps of the port: the version names a fixed one itself. A program that listens there on another address of this Mac
+    only isn't seen before the app starts, and one that comes up while `seed` runs can be reached until that ends.
+    pnpm, but none of the version's code, runs behind the wider lock while it installs.
+  - It gets no login. The page and the window say what it has to show: what `seed` made (the page has the last it printed, such as a
+    made-up account), or nothing. iStack can't tell whether an app wants a real account, so both say
+    that one that asks for it without a `seed` can't be tried.
+  - It didn't come up: the reason, the last 20 lines it printed, and what to add: `istack` in package.json, or Vite's
+    line when Vite printed them. No package's install script runs, so one that needs it (a database driver built
+    there, say) fails, and says so in those lines.
+  - It has no window to close, so the user ends it from the ticket. The command also ends when the engine that started it is
+    gone, however it went (`disconnect` of its channel, iStack's own samples too).
+  - `saysWeb` asks GitHub for the version's package.json: with `dev`, `start` or `istack` there, a change to anything but tests, docs
+    and `.github/` gives the button (`web` in `ToSee`). `engine/test/try-web.test.ts` runs the real command with a pretend `open`; on GitHub's Macs it
+    also opens a real Vite app (`test-support/vite-app/`) behind the lock.
 - The packaged app can't open a window for another program or run pnpm on its own Node, so there the
   command uses the user's Node, found on PATH, and says how to install one when it is missing or too
   old (`findNode`). `practice.ts` is copied out of `app.asar` first.
@@ -2629,7 +2718,7 @@ skips nothing else: CI, the fresh agent, the newest code and the high-risk list 
   do something: a diff too big to show, or an added or changed binary (not a picture, a font or an empty
   file). The rules are read from the package the engine runs from, not from GitHub: a PR can't bring its
   own, and a change to them counts once the engine runs a version that has it. That is iStack's own repo, the
-  one its registry names (`isOwnRepo`, `registry.ts`). A change in any other goes by that repo's own
+  one its registry names (`isOwnRepo`, `repos.ts`). A change in any other goes by that repo's own
   `.istack/risk.yaml` (`rulesOf`), which gh reads from its default branch at each look; one that is missing or
   can't be read makes every change high. `*` in a path
   also matches `/`, as in `file-drafts.sh`. The rules' `areas:` are words, so no code judges them.
@@ -3488,7 +3577,7 @@ through Alfred on its ticket, or on GitHub once it is filed.
   was cut short finds what it had filed.
 - **On screen** they stand in the card of what the calls saved, which is called "From your agents" without
   a call, and the ticket's page has a button there. A draft that changed in the last second takes no yes.
-- **On a call.** The engine writes them to `agent-drafts.md` beside the settings file, so the skill's
+- **On a call.** The engine writes them to its repo's `agent-drafts.md` ("More than one repo"), so the skill's
   `agent-drafts.sh` prints them with iStack closed. What the user says to one goes through the engine's
   routes, so it is done in one place.
 
@@ -3499,7 +3588,7 @@ call that ends changes nothing.
 - **Asking.** On a call `rough.sh` leaves one small file in `~/.istack/rough-asked/` and is done; the engine
   takes it at its next look, a second apart, or when iStack is next opened. The file says which repos the
   call's copy is of, by its remotes. One for another repo than iStack is on stays, and the script, the window
-  and `rough.md` say so until iStack is on that one. The script refuses what is too long to keep whole
+  and `rough.md` say so until iStack is on that one, by its name only when it isn't in the settings. The script refuses what is too long to keep whole
   (20,000 characters), and more than 20 waiting. The engine reads and removes only plain files there, and
   nothing when the folder is a link. In the window Alfred asks beside
   his question (`rough` in his answer). Either way it is a row in `rough_work`, made one at a time.

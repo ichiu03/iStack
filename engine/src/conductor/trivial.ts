@@ -5,7 +5,7 @@
 // docs/architecture.md, "A trivial change".
 import type { Attempt, TicketKey } from "../api.ts";
 import type { Gh } from "../gh.ts";
-import { isOwnRepo } from "../registry.ts";
+import { isOwnRepo } from "../repos.ts";
 import { plain } from "../review/plain.ts";
 import { agentLine } from "./agent-words.ts";
 import type { BranchChange } from "./branch-files.ts";

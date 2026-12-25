@@ -15,7 +15,7 @@ import { type ChangedFile, changeRisk, rulesOf } from "../src/conductor/risk.ts"
 import { openStore } from "../src/conductor/store.ts";
 import { weighTrivial } from "../src/conductor/trivial.ts";
 import type { Gh } from "../src/gh.ts";
-import { isOwnRepo } from "../src/registry.ts";
+import { isOwnRepo } from "../src/repos.ts";
 
 const FLOW = { timeout: 60_000 };
 const SECOND = "octo/second";

@@ -6,7 +6,8 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Gh } from "../gh.ts";
 import { uncomment, type YamlLine, yamlLines } from "../lines.ts";
-import { isOwnRepo, packageRoot } from "../registry.ts";
+import { packageRoot } from "../registry.ts";
+import { isOwnRepo } from "../repos.ts";
 import { plain } from "../review/plain.ts";
 import type { TicketStore } from "./store.ts";
 

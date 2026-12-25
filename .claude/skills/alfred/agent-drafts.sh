@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # The drafts made of what coding agents reported at work, which wait for the user: a ticket its agent says
 # can't be done, as it would read, and other problems it came across. iStack writes them to
-# ~/.istack/agent-drafts.md (beside ISTACK_SETTINGS), so this prints them even while iStack is closed.
+# ~/.istack/agent-drafts.md (beside ISTACK_SETTINGS), or for another of the user's repos than iStack's own
+# to that name in calls/<owner>/<name>/, so this prints them even while iStack is closed: those of the repo
+# whose copy the call is in (whose.sh).
 # iStack alone files or drops one, so nothing is filed twice: for that it has to be open.
 # Usage: agent-drafts.sh                              prints the drafts, each under its id
 #        agent-drafts.sh --yes <id> <version>         files it, only on the user's own yes to that draft
@@ -11,7 +13,8 @@
 set -euo pipefail
 
 usage() { sed -nE 's/^# (Usage: |       )//p' "$0" >&2; exit 2; }
-file="$(dirname "${ISTACK_SETTINGS:-$HOME/.istack/settings}")/agent-drafts.md"
+# shellcheck source=whose.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/whose.sh"
 . "$(dirname "$0")/engine.sh"
 
 # What a draft of iStack's answer has come to: its state, and what iStack says of it.
@@ -20,7 +23,8 @@ came_to() { perl -MJSON::PP -0777 -e 'binmode STDOUT, ":utf8"; my ($one) = grep 
 
 [ $# -eq 0 ] || [[ "${2:-}" =~ ^[0-9a-f-]{36}$ ]] || usage
 case "${1:-}" in
-  "") if [ -s "$file" ]; then cat "$file"; else echo "no drafts from agents waiting"; fi ;;
+  "") file="$(call_file agent-drafts.md)"
+    if [ -s "$file" ]; then cat "$file"; else echo "no drafts from agents waiting"; fi ;;
   --yes) [ $# -eq 3 ] || usage
     said="$(json id "$2" version "$3" | ask /drafts/file)"; now="$(came_to "$2" <<< "$said")"
     while [ "${now%% *}" = filing ]; do

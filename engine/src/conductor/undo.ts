@@ -21,7 +21,8 @@ import {
 import { APPROVED } from "../../../ci/test-guard.ts";
 import type { RoutedTicket } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
-import { isOwnRepo, readRunLimits } from "../registry.ts";
+import { readRunLimits } from "../registry.ts";
+import { isOwnRepo } from "../repos.ts";
 import { NEEDS_LABEL } from "../review/done-check.ts";
 import { plain } from "../review/plain.ts";
 import { readAutoMerge, withLock } from "../settings.ts";
@@ -442,7 +443,9 @@ export class Undos extends Watch<MergesDeps> {
   }
 
   /** Pushes the undo noted; what to note when that can't be done, else null. */
-  async #push({ pr }: WatchRow, head: string): Promise<Change | null> {
+  async #push({ repo, pr }: WatchRow, head: string): Promise<Change | null> {
+    // Nothing goes to GitHub while the settings' line on another repo can't be read, this branch neither.
+    await this.#place.isolation.apart?.(repo);
     const pushed = await pushUndo(this.#place, pr, head, (push) => this.#do(push));
     if (pushed === "refused") return {};
     if (pushed === "lost") return { undo_head: null, next_at: this.#in(0) };

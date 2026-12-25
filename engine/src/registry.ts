@@ -71,16 +71,6 @@ export async function readRepo(file: string): Promise<string> {
   return parseRepo(await readFile(file, "utf8"));
 }
 
-/**
- * Whether a repo is iStack's own, which the engine's registry names: its rules are the files the engine was
- * built with. Any other goes by its own. ISTACK_OWN_REPO, for tests, names another in its place.
- */
-export async function isOwnRepo(repo: string): Promise<boolean> {
-  const { ISTACK_OWN_REPO: own, ISTACK_REGISTRY: registry } = process.env;
-  const name = own || (await readRepo(registry || registryPath(import.meta.dirname)));
-  return repo.toLowerCase() === name.toLowerCase();
-}
-
 export const MATCH_KEYS = ["type", "risk", "size", "complexity"] as const;
 type MatchKey = (typeof MATCH_KEYS)[number];
 

@@ -7,7 +7,7 @@
 import { randomUUID } from "node:crypto";
 import type { AlfredDeps } from "../alfred/alfred.ts";
 import { ByItself, inFolder, leftBehind, payFrom } from "../alfred/by-itself.ts";
-import { CallFile } from "../alfred/call-file.ts";
+import { CallFile, callFile } from "../alfred/call-file.ts";
 import type { FilingRun } from "../alfred/filing.ts";
 import { Edited } from "../alfred/issues.ts";
 import { newFolder } from "../alfred/leftovers.ts";
@@ -18,7 +18,7 @@ import { inStore, Refusal, type TicketStore } from "../conductor/store.ts";
 import { roleTerms } from "../roles.ts";
 import { versionOf } from "./draft.ts";
 import { fileDraft } from "./file.ts";
-import { callFilePath, forCall } from "./for-call.ts";
+import { forCall } from "./for-call.ts";
 import { ENDED, gatherProblems } from "./gather.ts";
 import type { Problem, ProblemState } from "./rows.ts";
 import { earlier } from "./same.ts";
@@ -81,7 +81,7 @@ export class Problems extends ByItself {
     super(deps);
     this.#deps = deps;
     this.#limits = deps.limits ?? DRAFT_LIMITS;
-    this.#callFile = new CallFile(callFilePath(deps.settingsFile));
+    this.#callFile = new CallFile(callFile("agent-drafts.md", deps));
   }
 
   /** One look: what agents reported since, what an engine that died left, and the next one to write. */
