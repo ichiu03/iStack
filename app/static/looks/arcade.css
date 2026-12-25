@@ -791,7 +791,7 @@
   flex: none;
   margin: 0;
 }
-[data-look="arcade"] :is(.arc-sections, .arc-draft) p {
+[data-look="arcade"] :is(.arc-sections, .arc-draft, .arc-tests) p {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }

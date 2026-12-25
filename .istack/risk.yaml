@@ -46,6 +46,9 @@ levels:
       - "engine/src/conductor/dispute.ts"    # whether a builder disputes what a check found
       - "engine/src/conductor/planted*.ts"   # tests the check that judges every change
       - "engine/src/conductor/risk.ts"       # judges a finished change's risk
+      - "engine/src/conductor/trivial.ts"    # says whether a change may go without pstack
+      - "engine/src/conductor/trivial-rows.ts"    # keeps what it said
+      - "engine/src/conductor/branch-files.ts"    # reads what a branch changed, for that
       - "engine/src/conductor/claude-worker.ts"   # sign-in and what an agent may do
       - "engine/src/conductor/secrets.ts"    # the secret scan
       - "engine/src/conductor/skill-edit.ts" # changes the skill that proves a change
