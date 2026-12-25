@@ -63,7 +63,10 @@ process calls the engine.
   ticket waits for: read and judged), `wait-rows.ts` (the `awaited` table), `watch.ts` (the watches'
   loop), `board.ts` (the one-page window's data), `merges.ts` (`Merges`: the watch that merges by
   itself, and `readiness`, whether a PR may be), `merge-rows.ts` (its `merges` and `merge_facts` tables),
-  `merged-words.ts` (what the ticket and the report say of one it merged),
+  `merged-words.ts` (what the ticket and the report say of one it merged), `autopilot.ts` (what autopilot would cover, turning it on and
+  off), `autopilot-words.ts` (which words on a call turn it on), `autopilot-rows.ts` (its `autopilots` and `autopilot_tickets` tables), `autopilot-work.ts` (whether
+  anything is left for it), `autopilot-watch.ts` (`AutopilotWatch`: ends it, and has the night's report
+  made), `awake.ts` (keeps the Mac awake),
   `risk.ts` (a finished change's risk by its files, and whether it can be undone), `one-way-rows.ts`
   (its `one_ways` table), `named-tests.ts` (the existing tests a ticket says change, which the
   user's yes covers: read, and told to the worker), `wanted-proof.ts` (the proof the user wants to see, told to the worker),
@@ -346,6 +349,9 @@ process calls the engine.
 - Drafts from agents (`GET /drafts`, `POST /drafts/file|drop|retry|seen`): `engine/src/problems/`, the
   skill's `agent-drafts.sh`, `app/src/window/core-problems.ts` in the card of `core-call.ts`; the looks
   share `looks/problem-parts.ts`.
+- Autopilot (`GET /autopilot`, `POST /autopilot/on|off`): `conductor/autopilot*.ts`, `awake.ts`, `group.ts`,
+  the skill's `autopilot.sh`, `app/src/window/core-autopilot.ts`; the looks share
+  `looks/autopilot-parts.ts` and its layout in `app/static/base.css`.
 - Rough versions (`GET /rough`, `POST /rough/seen|stop|again|open`): `engine/src/rough/`, the skill's
   `rough.sh`, `app/src/window/core-rough.ts` in the same card; the looks share `looks/rough-parts.ts`.
 - Test-change guard (Layer 5's anti-gaming hook): every PR event (labels and base edits included)
@@ -369,12 +375,12 @@ process calls the engine.
   `retest-rows.ts`, `undo.ts`, `undo-git.ts`,
   `undo-words.ts`, `main-checks.ts`, `pr-waits.ts`, `named-tests.ts`, `okayed-tests.ts`, `check-lines.ts`,
   `switched-off.ts`, `switched-off-rows.ts`, `risk.ts`, `reviews.ts`, `review-judge.ts`, `review-rows.ts`,
-  `verdict.ts`, `skill-edit.ts`, `proof-brief.ts`, `wanted-proof.ts`, `proof-desk.ts`, `prove-tool.ts`, `browser.ts`, `claude-worker.ts`, `secrets.ts`,
-  `isolation.ts` (it runs the secret scan) and every `planted*.ts`, `evidence*.ts` and `cloud-*.ts`; `engine/src/prove/`, what
+  `verdict.ts`, `group.ts`, `awake.ts`, `skill-edit.ts`, `proof-brief.ts`, `wanted-proof.ts`, `proof-desk.ts`, `prove-tool.ts`, `browser.ts`, `claude-worker.ts`, `secrets.ts`,
+  `isolation.ts` (it runs the secret scan) and every `planted*.ts`, `evidence*.ts`, `cloud-*.ts` and `autopilot*.ts`; `engine/src/prove/`, what
   proves a change in a web app; and `engine/src/try/lock.ts`, the sandbox a pull request is
   tried in on the user's Mac), listed as `PROTECTED` in the script. `judged-lists.test.ts` ties these,
   `AGENTS.md` and `.istack/risk.yaml`, where each is high risk, to one another. Added files pass, except those in `ALWAYS`, which could fake or switch
-  off a check or steer an agent (workflows, `.github/actions/`, `.node-version`; `.gitignore` and
+  off a check or steer an agent (all of `.github/`, `.node-version`; `.gitignore` and
   `.ignore`, `.gitattributes` (it can hide what changed), Biome config, `tsconfig*.json` and `jsconfig*.json`, in any folder, since the nearest one counts;
   `REVIEW.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.mcp.json` and `.claude/`; pnpm's `pnpm-workspace.yaml`, `.npmrc` and `.pnpmfile.cjs`, any script in `ci/` outside
   `ci/test/`, and anything under a `node_modules/`, which a script beside it would load first), and
@@ -1937,7 +1943,11 @@ pstack's text steers every agent, so a run works by the newest version, but neve
   user's own changes in its brief.
 - A ticket whose merge was undone ("When main breaks") builds again by the plan the user okayed, with no
   other okay while that still holds; else it plans first, told what broke. Its raised risk stays.
-- **Autopilot** (8.6) has one place to skip the wait: `afterPlan`, where a plan starts to wait.
+- **Autopilot**: while it covers the ticket, `planStep` answers `build` for a plan the user hasn't okayed, and
+  `afterPlan` queues that build at once, by the yes the ticket had. This is never kept as an okay: once
+  autopilot is off, a build that hasn't started waits for the okay after all, and so does a next try. The page
+  says that nobody was asked (`skips`), and so does the build's brief (`unread`). A run that hands in no plan
+  leaves the ticket with the user, no longer covered.
 - What the agent wrote is shown as its own words (`agent-words.ts`): no markup, path, login or
   address, and nothing of a file that holds what looks like a secret, looked for in the file and again in the
   words it leaves, as markup can break a key up. Every line with a word in it is there,
@@ -2557,7 +2567,7 @@ pstack's text steers every agent, so a run works by the newest version, but neve
   Nor has one that hasn't settled: only a `merged` row says that iStack's own request did it, for the commit that
   was checked. The words go once the merge broke main or was undone.
 - The ticket in the window says why it wasn't merged (`BoardRun.merge_wait`, from the `merges` row for
-  the reviewed head) while merging by itself is on; the report says what was raised with it off too.
+  the reviewed head) while merging by itself is on, or autopilot covers it; the report says what was raised with it off too.
   A clash is nothing for the user to do only while it is on and not held; else the report asks for the
   label the PR needs. One GitHub can't merge is its agent's to settle, while reviews are on ("Settling a clash").
 - **Checked against the newest code**: when the default branch has a commit that the PR's head lacks, whatever is
@@ -2630,6 +2640,91 @@ pstack's text steers every agent, so a run works by the newest version, but neve
 - The window's switch is "Merge by itself" in every look's settings, among `settings.toggles` (id
   `auto_merge`). Its line says who merges, or `held`, which is read again each time the settings open.
 
+## Autopilot
+While autopilot is on, the user's yes to a merge isn't asked for on the tickets it covers, whatever
+merging by itself is set to. How to work through a night is pstack's (`autonomous-run`, `autopilot-full` in
+`vendor/pstack/skills/poteto-mode/playbooks/`); iStack adds the limits below.
+- **What it covers** is the tickets approved, running or in review when it was turned on, whose issue is
+  open and still reads as the user approved it. The list is written once (`autopilots` and
+  `autopilot_tickets`, made when missing, `autopilot-rows.ts`) with each ticket's title, labels and the
+  hash of the approved text, and only gets shorter. SQL triggers end a ticket's cover for good when its yes
+  is dropped, taken back, needed again or said anew, or its title, labels or text change, or its issue closes: so no
+  code path can leave that out, nor an older engine on the same store. A restart or a second engine reads
+  the same rows. A pick of another answer to a question of taste is such a new yes. One is on per repo; turning it on again replaces it with a new list, and a user in bed
+  stays in bed.
+- **Turning it on.** `GET /autopilot` answers an offer: its tickets, one sentence (`says`: which tickets, what
+  merges without the user, what still waits), and a `version`, a hash of those tickets as they read.
+  `POST /autopilot/on` needs that version, so it is refused (409) once the tickets are others. With it comes
+  the button pressed in the window (`bed` or not), or the `words` the user said on a call, which must
+  be, part by part, one of a short list of whole phrases that ask for autopilot or say that they're going
+  to bed, or a word such as "okay" beside them (`readWords`, `autopilot-words.ts`). "Good night" is only such
+  a word: alone it ends a call, and turns nothing on. Words in quote marks are someone else's and match nothing. Anything else in them,
+  such as a limit ("only #7"), a later or a question, is asked about again: a yes refused by mistake costs
+  one more question, a no taken for a yes costs a merge. The words are kept and shown. An approved ticket nothing would start is queued.
+- **Who can reach that.** The two routes are the only code that turns it on. Nothing in a ticket, an issue, a
+  pull request or an agent's answer is ever read for it. A worker's sandbox can't reach the engine's port,
+  nor can a pull request being tried; a reviewer and iStack's Alfred have no shell; a web page is stopped
+  by the Host and JSON checks. What is left is a program the user runs themselves outside any
+  sandbox, as their own Claude Code session with the skill's `autopilot.sh` is: the check on the words is
+  no lock against one that lies. So the window shows it at once, with the words.
+- **What it merges.** `Merges` may merge a PR when the setting is on, or when autopilot covers its ticket and
+  the issue on GitHub still reads as it was covered (`coveredAs`); one edited there waits for the user
+  (`edited`). Every other rule of merging stays: reviews on, the done check, clashes, the check on the newest
+  code, the label, what can't be undone, and a check that is switched off ("Switched-off checks"). The risk
+  alone is passed over, and only high risk: a **high-risk** PR merges
+  only once the group of fresh agents has passed its very commit (`riskWaits` asks `groupPassed`, "The
+  group"). While it hasn't, as when one fresh agent passed it before it was known to be high risk, the PR
+  says why and waits: one agent's pass never counts as the group's, and iStack then asks the group by itself.
+  A PR whose ticket has no risk label waits for the user, whatever its files are rated.
+- **What makes it safe** has to be proven on autopilot too, for medium and high risk alike. A PR whose check took it for less is
+  checked again as what it is, once for each commit and risk (`riskStep`), and is the user's after that.
+- **Turns** ("One at a time") count only PRs that iStack may merge as things are set (`takesTurns`): while merging
+  by itself is off, one that autopilot doesn't cover holds up no covered one. A covered one behind another
+  covered one keeps autopilot on.
+- **Whose commit it is.** A PR whose
+  newest commit isn't iStack's own (`isOurs`: an agent's run pushed it, or GitHub did as iStack asked it to update
+  the branch) waits for the user too, whatever its risk, when only autopilot would let it in (`whyNot`): for low and medium risk
+  the setting "Merge by itself" is their yes to that, as before. The claim asks for the cover, whose commit it is, and for high risk the group's pass, again in its own
+  transaction, and Turn off waits for the settings lock, so once it has answered no merge starts. Turning
+  "Merge by itself" off keeps an autopilot that is on from merging as well.
+  The ticket is read from GitHub together with the pull request, as the last thing of a look, so an edit or a close while the
+  slower calls ran still counts. What is left is an edit after GitHub answered that and before it has the merge: a few seconds, in which the branch it goes into is compared,
+  longer only while something else holds the settings lock. GitHub ties a merge to a commit, never to an issue's text, so that can't be closed.
+- **What it did without them** is kept with the merge (`MergeProof.autopilot`, `unasked`): that they didn't okay the
+  merge, the plan, or either. The report and the shipped ticket's page say it (`unaskedWords`). Of a plan they say it
+  before that too, on the page of a ticket in review or back with the user, and in the report's waiting and ready lists (`builtWords`).
+- **Turning it off** answers what goes on all the same (`still`, `stillGoes`): merges GitHub was already asked for, and
+  covered tickets that are still being built. The window shows that until it is dismissed; the script prints it.
+- **When main breaks** after a merge, autopilot merges nothing more, as any merge ("When main breaks"). It waits
+  while iStack undoes that, which it does only while merging by itself is on: autopilot is no yes to an undo.
+  Else that is the user's, and its finished work counts as over. A merge of the night is watched to its end
+  (`merged`, `autopilot-work.ts`): autopilot stays on until main passed with it or its undo is in, for the 3 hours
+  below at most. A ticket whose merge was undone isn't covered any more.
+- **What always waits**, autopilot or not, is what the one place that says it does: `alwaysAsks` (below).
+- **Plans.** A high-risk ticket's plan doesn't wait for the user while autopilot covers it ("High risk: a plan
+  first"), which the offer's sentence says. One that waits already when autopilot is turned on isn't an
+  approved ticket, so it isn't covered. A fix of high-risk work goes on by itself while it is covered, within the two tries.
+- **It ends** (`AutopilotWatch`, every 2 s) when nothing is left that goes on by itself (`standing`,
+  `autopilot-work.ts`), or when the user turns it off. Not left are tickets that are merged or back with
+  the user, PRs that wait for them, reviews that are off or paused, a start no day's money limit has
+  room for, and tickets that only wait for such a one, judged by what the store has now. A ticket that hangs
+  in review or on GitHub counts for 3 hours since its last run or finished review, so checks that hang, or a
+  review that fails again and again, don't keep it on. Waits for tomorrow's money, another ticket or a free
+  reviewer don't count, and a review that runs when the time is up may finish. Then the catch-up
+  report is made (`night_end`), once: a night whose engine died before that gets it from the next engine.
+- **The Mac.** From "going to bed", and never for the switch, the engine runs `caffeinate -i -w <its own
+  pid>` (`awake.ts`), so it can't outlive the engine, and stops it by the process id it kept. It runs until
+  autopilot ends. While all that is left waits for the next day's money, it runs only from 6 hours before
+  midnight. When the watch's own looks go wrong for 3 hours (an unreadable `agents.yaml`), it is stopped
+  until one goes right. **A Mac whose lid is closed sleeps all the same**, and so does one with an
+  empty battery; the window and the call say the first.
+- **On screen** the header says while it is on for which tickets, with "Turn off". The settings hold the
+  sentence with the two buttons, "Turn autopilot on" and "I'm going to bed", and each ticket and what
+  becomes of it. An offer that changed in the last second takes no yes, nor does anything in the
+  second after the window showed it going off, whoever or whatever ended it, and the second press of a double-click never lands on what took a button's place.
+  On a call it is `.claude/skills/alfred/autopilot.sh`, which also offers a night in bed, or tickets approved since,
+  while it is on.
+
 ## Changed tests and checks
 - One gate: the test-change guard. What it protects, and a new line that can silence a check, needs the
   user's `tests-approved` label. With it the PR merges by itself if its risk and the rest allow; which
@@ -2662,7 +2757,7 @@ pstack's text steers every agent, so a run works by the newest version, but neve
   rows is seen only as its lines.
 
 ## Switched-off checks
-- While merging by itself is on, `switched-off.ts` says whether the checks are on, by what GitHub says
+- While merging by itself is on, or autopilot is and merges, `switched-off.ts` says whether the checks are on, by what GitHub says
   right before each merge and each update of a branch, else every 5 minutes. While one is off or can't be read it is asked once a
   minute, and nothing is asked for each waiting PR, however many there are. The undo of a merge that
   broke main waits for it too (`#offFirst`, `undo.ts`), and is still made and opened. Whatever else holds
@@ -2677,7 +2772,7 @@ pstack's text steers every agent, so a run works by the newest version, but neve
   switches a check back on. `checks_off` keeps one row per repo, with when each was first noticed.
 - What can't be read holds every merge too, but is said to be unread, not off. Each check that is off is
   kept with the read that found it (`part`): only that one takes it back, once GitHub answers it.
-- The board has it as `checks_off`, while merging by itself is on and nothing else holds all merging:
+- The board has it as `checks_off`, while iStack merges by itself, by the setting or on autopilot, and nothing else holds all merging:
   nobody asks GitHub otherwise. The window goes by the board alone, never by its own copy of the setting.
   It tells it in its notice and beside "Merge by itself", and the
   report as why a PR isn't merged, after the PR's own reason. Both say that the user can still merge on
@@ -2776,9 +2871,8 @@ pstack's text steers every agent, so a run works by the newest version, but neve
   waits too, as nobody can tell what it does. Merging by itself asks it through `readiness`, and fixing by
   itself through `prWaits`, which lets a fix go on when all it changes of the guarded files are tests its
   ticket names. The merge of those still waits for the label.
-- Risk is apart from it. A switch that lets high-risk work merge, as autopilot will, asks `readiness` too: it
-  may pass over a `why` that is only the risk (`risky`) once `groupPassed` says the group passed that commit
-  ("The group"), and never a PR whose `always` isn't null.
+- Risk is apart from it. Autopilot passes over the risk alone (`riskWaits`, `group.ts`), inside `readiness`,
+  once `groupPassed` says the group passed that commit ("The group"), and never a PR whose `always` isn't null.
 - The undo of a merge that broke `main` isn't asked it: it only gives back what stood before a merge that
   was ("When main breaks"), and the guard passes it only when it is exact.
 - The ticket, the PR's description and the finished change can each mark a PR, and none can take that back.
@@ -3391,7 +3485,7 @@ call that ends changes nothing.
   from this repo (not a fork) whose head is still the run's commit. It updates only a marked
   comment written by `github-actions[bot]`, but that check isn't authentication: a same-repo PR's
   own workflow can post as `github-actions[bot]` too, and a PR can change `ci.yml` itself. The
-  real controls are the test-change guard, which also protects `.github/workflows/**`, and a
+  real controls are the test-change guard, which also protects `.github/**`, and a
   required check on `main`.
   `workflow_run` fires only for workflow files on the default branch, so a change to `proof.yml`
   can't run from its own PR.
