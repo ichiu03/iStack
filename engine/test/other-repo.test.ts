@@ -86,7 +86,7 @@ describe("a change in another repo", FLOW, () => {
   beforeEach(async () => {
     vi.stubEnv("ISTACK_OWN_REPO", "octo/istack");
     rules = () => RULES;
-    m = await mergeWorld([answer("ship"), safely(), answer("ship")]);
+    m = await mergeWorld([safely(), safely(), safely()]);
     await m.w.review();
     await m.set("on");
   });
@@ -130,7 +130,7 @@ describe("a small fix of a change in another repo", FLOW, () => {
   afterEach(() => g.close());
 
   it("is looked at by the whole group while that repo's rules can't be read", async () => {
-    const ship = answer("ship");
+    const ship = safely(); // what a high-risk pass has to say
     g = await groupWorld([answer("fix", ["major"]), ...Array(5).fill(ship)]);
     vi.stubEnv("ISTACK_OWN_REPO", "octo/istack");
     g.since.set(g.w.github.head, changed(5, "a.ts"));
