@@ -21,7 +21,7 @@ import { icon } from "./midnight-art.ts";
 import { button, closer, dialog, part, segments } from "./midnight-parts.ts";
 import { modelRows } from "./model-rows.ts";
 import { nameForm, outsider } from "./name-form.ts";
-import { approvalsLine, makeReport, reportBody } from "./report-parts.ts";
+import { approvalsLine, makeReport, repoOf, reportBody } from "./report-parts.ts";
 import { askedParts } from "./wanted-part.ts";
 
 /** A tick each for up to this many shipped tickets; more would be wallpaper. */
@@ -64,6 +64,7 @@ const results = (view: ResultsView, act: Act): VNode => {
     h(
       "div",
       { class: "scroll" },
+      repoOf(view.of),
       figures
         ? [
             ...figures.slice(0, 1).map(figure),
@@ -174,6 +175,7 @@ const settings = (view: SettingsView, act: Act): VNode =>
     h(
       "div",
       { class: "sheet-body" },
+      repoOf(view.of),
       view.error !== null &&
         h("p", { "data-testid": IDS.settingsError, class: "wrong", role: "alert" }, view.error),
       h(
@@ -305,6 +307,7 @@ const alfred = (view: AlfredView, act: Act): VNode => {
       "div",
       { class: "sheet-top" },
       h("h2", null, "Alfred"),
+      repoOf(view.about),
       closer("alfred", "Close Alfred", act),
     ),
     h(

@@ -1,6 +1,6 @@
-// The watch that opens, checks and lands a ticket's small pull requests once the run that handed them in has
-// ended, then opens the one big pull request they add up to. It acts only for a ticket that waits for that
-// (piece-words.ts, `piecesWaiting`) and whose yes still holds: one that is held or stopped lands nothing. Each
+// The watch that opens, checks and lands a ticket's small pull requests, also while the run that hands them in
+// works on, and once that has ended opens the one big pull request they add up to. It acts only for a ticket that
+// waits for that (piece-words.ts, `piecesWaiting`) and whose yes still holds: one that is held or stopped lands nothing. Each
 // step is noted before GitHub is asked for it, and looks for what is there already, so an engine that goes on
 // after one that died opens nothing twice and loses nothing. See docs/architecture.md, "Small pull requests".
 
@@ -39,7 +39,7 @@ import type { PieceRow, TicketBranch } from "./piece-rows.ts";
 import { isPending, piecesInCheck, piecesWaiting, type Waiting } from "./piece-words.ts";
 import { withAnswers } from "./questions.ts";
 import { stopLeft } from "./reviews.ts";
-import { routingInput, toUser } from "./route.ts";
+import { type RoutingInput, routingInput, toUser } from "./route.ts";
 import { NEEDS_USER_LABEL, noteUnshown, ownerRuns, processStart, type Runner } from "./run.ts";
 import { secretInPr } from "./secrets.ts";
 import { inStore, type TicketStore } from "./store.ts";
@@ -164,13 +164,9 @@ export class Pieces extends Watch<PiecesDeps> {
   async #github(waiting: Waiting): Promise<GithubDeps> {
     const { gh, isolation, env } = this.deps.runner.deps;
     const input = await this.#input();
-    const { repo, number } = waiting.run;
+    const { number } = waiting.run;
     const still = () => {
-      const may = this.#withStore((store) => {
-        const ticket = store.routedTicket(repo, number);
-        if (!ticket || !this.#waiting(store, ticket, waiting)) return false;
-        return piecesHeld(store, ticket, input) === null;
-      });
+      const may = this.#withStore((store) => this.#may(store, waiting, input));
       if (!may || this.stopped) throw new Held(`#${number} may not go on now`);
     };
     return { gh, isolation, env: toolEnv(env), still };
@@ -187,16 +183,28 @@ export class Pieces extends Watch<PiecesDeps> {
     return routingInput(registryFile, settingsFile, this.deps.runner.agents);
   }
 
-  /** What the ticket waits for now, while it may go on: read again before each thing done on GitHub. */
+  /**
+   * What the ticket waits for now, while it may go on: read again before each thing done on GitHub. While its run
+   * works, or its end is being recorded, that is only a part.
+   */
   #waiting(store: TicketStore, key: TicketKey, was?: Waiting): Waiting | undefined {
-    if (store.ticket(key.repo, key.number)?.state !== "approved") return undefined;
+    const state = store.ticket(key.repo, key.number)?.state;
+    if (state !== "approved" && state !== "running") return undefined;
     const now = piecesWaiting(store, key);
+    if (state === "running" && !now?.piece) return undefined;
     if (!was) return now;
     const same =
       now?.run.attempt === was.run.attempt &&
       now.piece?.n === was.piece?.n &&
       now.piece?.state === was.piece?.state;
     return same ? now : undefined;
+  }
+
+  /** Whether the ticket still waits for that, and has a yes for it as it is now: also after its user pressed Stop. */
+  #may(store: TicketStore, waiting: Waiting, input: RoutingInput): boolean {
+    const ticket = store.routedTicket(waiting.run.repo, waiting.run.number);
+    if (!ticket || !this.#waiting(store, ticket, waiting)) return false;
+    return piecesHeld(store, ticket, input) === null;
   }
 
   /** One ticket, one at a time, so that no step is taken twice: a check that ends looks at its own too. */
@@ -215,7 +223,9 @@ export class Pieces extends Watch<PiecesDeps> {
       const ticket = store.routedTicket(key.repo, key.number);
       const now = ticket && this.#waiting(store, ticket);
       const held = now && piecesHeld(store, ticket, input);
-      if (held) askAgain(store, ticket, held, this.#now());
+      // One whose run works is asked for its yes once that has ended.
+      if (held && ticket.state === "approved") askAgain(store, ticket, held, this.#now());
+      if (held) this.#stopCheckOf(key);
       return held ? undefined : now;
     });
     if (!waiting) return;
@@ -291,6 +301,7 @@ export class Pieces extends Watch<PiecesDeps> {
     const gave = this.#tx((store) => {
       const ticket = store.routedTicket(repo, number);
       if (!ticket || !this.#waiting(store, ticket, waiting)) return false;
+      if (ticket.state === "running") return false; // its run is still at it
       store.setState(repo, number, "running", this.#now()); // where a run's end goes on from
       toUser(store, ticket, why, this.#now());
       return true;
@@ -417,10 +428,11 @@ export class Pieces extends Watch<PiecesDeps> {
   /** Claims a check of the piece and starts it, once the checks' slot is free and the day has room. */
   async #check(piece: PieceRow, waiting: Waiting, ci: "green" | "red"): Promise<void> {
     const { runner } = this.deps;
-    const [settings, limits, owner] = await Promise.all([
+    const [settings, limits, owner, input] = await Promise.all([
       readReviewSettings(runner.deps.registryFile),
       startLimits(runner.deps),
       runner.owner(),
+      this.#input(),
     ]);
     const reviewer = this.#reviewer(settings);
     if (typeof reviewer === "string" && ci === "green") {
@@ -428,23 +440,23 @@ export class Pieces extends Watch<PiecesDeps> {
       return;
     }
     const started_at = this.#now().toISOString();
-    const claimed = this.#tx((store) => {
-      if (this.stopped || !this.#waiting(store, piece, waiting)) return false;
+    const noes = this.#tx((store) => {
+      if (this.stopped || !this.#may(store, waiting, input)) return null;
       const busy = store.openReviews().length + piecesInCheck(store) >= settings.concurrency;
       // With CI red no agent runs: that takes no slot and costs nothing.
-      if (ci === "green" && (busy || moneyLimit(store, limits, this.#now()))) return false;
+      if (ci === "green" && (busy || moneyLimit(store, limits, this.#now()))) return null;
       store.keepCheckCost(piece);
       store.changePiece(piece, {
         ...{ state: "checking", owner_pid: owner.pid, owner_started: owner.started },
         ...{ pid: null, pid_started: null, started_at, usd: 0 },
       });
-      return true;
+      return store.tellCheck(piece);
     });
-    if (!claimed) return;
+    if (!noes) return;
     const abort = new AbortController();
     const asked = typeof reviewer === "string" ? NOBODY : reviewer;
     const now = { ...piece, state: "checking" as const, started_at };
-    const end = this.#judge(now, { ...waiting, piece: now }, { ci, asked, abort })
+    const end = this.#judge(now, { ...waiting, piece: now }, { ci, asked, noes, abort })
       .catch((error) => this.#say(`#${piece.number}`, message(error)))
       .finally(() => this.#checks.delete(idOf(piece)));
     this.#checks.set(idOf(piece), { abort, end });
@@ -457,8 +469,9 @@ export class Pieces extends Watch<PiecesDeps> {
     {
       ci,
       asked: reviewer,
+      noes,
       abort,
-    }: { ci: "green" | "red"; asked: Reviewer; abort: AbortController },
+    }: { ci: "green" | "red"; asked: Reviewer; noes: PieceRow[]; abort: AbortController },
   ): Promise<void> {
     const { signal } = abort;
     const { repo, number } = piece;
@@ -472,12 +485,18 @@ export class Pieces extends Watch<PiecesDeps> {
         .then((at) => at && this.#tx((s) => s.changePiece(piece, { pid, pid_started: at })))
         .catch((error) => this.#say(`#${number}`, message(error)));
     };
+    // Its user may have pressed Stop since it was claimed, as GitHub was read.
+    const may = async () => {
+      const input = await this.#input().catch(() => null);
+      const still = input && this.#withStore((store) => this.#may(store, waiting, input));
+      if (!still) abort.abort();
+    };
     const spent = (usd: number) =>
       this.#tx((store) => store.setPieceSpent(piece, usd, this.#now()));
     const its = piece as PieceRow & { pr: number; tip: string };
     const { deps } = this.deps.runner;
     const check = checkPiece(deps, {
-      ...{ ticket, piece: its, approved, kinds, reviewer, signal, started, spent },
+      ...{ ticket, piece: its, approved, noes, kinds, reviewer, signal, started, spent, may },
     });
     let limited = false;
     const stop = () => {
@@ -597,6 +616,11 @@ export class Pieces extends Watch<PiecesDeps> {
       noteUnshown(store, ticket, own.body?.includes(NOT_SHOWN) === true);
       store.setState(repo, number, "in_review", now);
     });
+  }
+
+  /** Ends the check of a ticket that is held while its run works. */
+  #stopCheckOf({ number }: TicketKey): void {
+    for (const [id, { abort }] of this.#checks) if (id.startsWith(`${number}-`)) abort.abort();
   }
 
   /** Ends the checks of tickets that were held or stopped meanwhile. */

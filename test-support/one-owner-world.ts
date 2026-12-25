@@ -44,6 +44,19 @@ export function sqlOn(path: string, text: string): void {
   db.close();
 }
 
+/** Gives the repo `to` what `tables` have of `from`, by the same numbers. */
+export function copyRows(path: string, tables: string[], from: string, to: string): void {
+  const db = new DatabaseSync(path);
+  db.exec("PRAGMA foreign_keys = OFF");
+  for (const name of tables) {
+    const columns = db.prepare(`SELECT name FROM pragma_table_info('${name}')`).all();
+    const names = columns.map((one) => `"${one.name}"`);
+    const values = names.map((one) => (one === '"repo"' ? `'${to}'` : one));
+    db.exec(`INSERT INTO ${name} (${names}) SELECT ${values} FROM ${name} WHERE repo = '${from}'`);
+  }
+  db.close();
+}
+
 /**
  * The ticket's run `attempt` as an engine that died in it left it: going on, or with its end recorded
  * (`ended`) but its ticket not moved on.

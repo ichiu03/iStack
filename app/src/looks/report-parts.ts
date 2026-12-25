@@ -163,3 +163,7 @@ const drawProof = ({ done, review, notes }: ReportProof, id: string): VNode =>
 /** Among the results: how long the user looks before a yes, and which of those went wrong later. */
 export const approvalsLine = ({ approvals }: ResultsView, name: string): Child =>
   approvals && h("p", { key: "approvals", class: name, "data-testid": IDS.approvals }, approvals);
+
+/** In a panel, with more than one repo: which of them what is in it is about. */
+export const repoOf = (says: string | undefined): Child =>
+  says !== undefined && h("p", { key: "of", class: "repo-of", "data-testid": IDS.repoOf }, says);

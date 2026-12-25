@@ -387,7 +387,7 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
 - Risk: medium, it's your taste, so you see pictures first. Waits for: 4.5, 6.6. Reviewer: no. Lock: yes.
 
 **9.2 The catch-up**
-- Passes when: (a) it says in plain words what changed, then lists each thing waiting on you with a recommended pick and its risk; (b) you can ask for it as a short video.
+- Passes when: (a) it says in plain words what changed, then lists each thing waiting on you with a recommended pick and its risk; (b) you can ask for it as a short video. **Left out:** (b) isn't built; iStack ships pstack's own skill for it, and nothing leads there yet.
 - Proof: one from a real night's work, checked against what happened.
 - Risk: low. Waits for: 8.5. Reviewer: no. Lock: likely.
 
@@ -963,3 +963,14 @@ change 4.2; those stay as built until their replacement is in.
   What holds, by their reading and runs: risk is worked out from the real files at every look, a yes belongs to one commit, undo takes back exactly one merge, and an agent's own words decide nothing.
   Chosen without the user: groups A to E go to one session each, F to the one that knows the guard, G (a new package on the Mac) after step 4, H by me. One reader with fresh eyes looks at A, B and D at the end, as they change how things merge.
   For the user: whether a yes on a call should also start the ticket (12), whether his six lines under "How to work" can go (5), which GitHub plan he has (32), a field for the daily amount (29), one writer at a time for now (4 and 34), the catch-up as a video, which was never built (33).
+- 2026-12-25, 14:21: groups A to F are with their sessions, on `claude/check-merge`, `-parts`, `-alfred`, `-second-repo`, `-words` and `-lists`. Group H is #199: the dropped limits are out of AGENTS.md, and four settings no code read are gone.
+  AGENTS.md keeps its long list of protected files: a test holds it to the guard's own, and making it shorter belongs with that list (group F).
+  The second project's prepared first commit skips a ticket's small pull requests in its two slow checks, as iStack does (`new-repo-start`, 18b5e21e).
+- 2026-12-25, 14:45: merged #198 (tests on a Mac no longer fetch a browser), #195 (the window shows the repo you pick), #194 (small pull requests land while their agent works; squashed, see above) and #199 (dropped limits out of AGENTS.md).
+  Joined here first: types, lint, duplicates and 160 related tests, and the merged result is that tree. #194 went in with one Mac job that never got a machine and "New tests" unfinished; #130's own run covers both.
+  **10.9 is done, so 71 of 75 are in.** What the check found of a second repo is being fixed (groups C and D).
+  10.4 step 4 is handed over (3c2c78cb): its last failing test was the test's fault, made to happen on purpose and now waiting for what the engine has read. Joined with all of the above, 127 related tests pass; it is #200. Its session goes on with group G.
+- 2026-12-25, 14:49: group F is handed over and is #201 (d92b3fe9, joined with the newest base as d68cb2f9; 464 related tests pass).
+  All of `engine/src/conductor/` is high risk but for 14 files named one by one, in place of about 60 lines, so a new file there can't be forgotten. The guard and the hunt for dodges share one pattern for what a test is, and test and lint settings are held in any repo. Old rules against new over every file and 435,098 made-up names: nothing came free.
+  I added `server.ts`, which takes the user's yes. For the user, as `risk.yaml` is theirs: 69 more files are high risk, so nearly every change to iStack's own engine waits for them. Naming more files under `except:` loosens that.
+  Sessions may push only to their own branch, so the names `claude/check-*` may not be used; group G waits with its push until #200 is in.

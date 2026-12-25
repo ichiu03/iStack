@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { browserDir } from "../engine/src/conductor/browser.ts";
 import type { Gh } from "../engine/src/gh.ts";
 import type { Behaviour } from "./fake-claude.ts";
 import {
@@ -80,6 +81,8 @@ export async function runWorld(): Promise<RunWorld> {
   git(checkout, "push", "-q", "origin", "main");
   git(checkout, "remote", "set-head", "origin", "main");
   const file = (name: string) => join(dir, name);
+  // An engine whose store is in here (engineEnv) fetches no browser either (run-temp.ts).
+  await mkdir(browserDir({ ISTACK_DB: file("conductor.db") }), { recursive: true });
   for (const name of ["calls.jsonl", "pids.txt"]) await writeFile(file(name), "");
   await mkdir(file("evil"));
   await writeFile(file("prs.json"), "{}");

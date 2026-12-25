@@ -129,7 +129,8 @@ const mergeHint = (
 };
 
 /** Where tickets run. That GitHub has to be ready for it is said here; that it wasn't, on the ticket. */
-const cloudHint = ({ cloud, limit: { minutes, usd } }: CloudSetting): string => {
+const cloudHint = ({ cloud, limit: { minutes, usd }, why }: CloudSetting): string => {
+  if (why !== undefined) return start(why);
   const where =
     cloud === "on"
       ? "Tickets run on GitHub's machines. Those that need the Mac run here, and so does one that GitHub won't run"
@@ -187,7 +188,7 @@ function toggles(state: State): SettingsView["toggles"] {
       ? [
           {
             ...{ id: "cloud", label: "Run in the cloud", hint: cloudHint(cloud) },
-            ...{ on: cloud.cloud === "on", disabled: saving },
+            ...{ on: cloud.cloud === "on", disabled: saving || cloud.why !== undefined },
           },
         ]
       : []),

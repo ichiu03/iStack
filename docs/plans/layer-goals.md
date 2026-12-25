@@ -1,5 +1,8 @@
 # Layer goals (from voice alignment with the user, 2026-12-16)
 
+**Partly replaced.** Tickets have no size, runs have no budget of their own, and a ticket's agent may hand code to
+helpers since 2026-12-24 (`istack-plus-pstack.md`). Where that plan or `docs/architecture.md` differs, it wins.
+
 The user's own stated goals, layer by layer. Where this file conflicts with the research report, this file wins.
 
 ## Shape and stack (the user, 2026-12-16)

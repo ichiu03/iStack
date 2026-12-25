@@ -28,7 +28,7 @@ function world(waiting: Partial<BoardWaiting> = { for: "check" }) {
   state.board = boardOf(tickets, { waiting: [waits(done, waiting), waits(next)] });
   state.selected = "octo/demo#7";
   const told = new Map<string, LookedAt & { number: number }>();
-  const at = { present: true, offline: "" };
+  const at = { present: true, offline: "", shown: true };
   const bridge = {
     present: async () => at.present,
     looked: async ({ number }: { number: number }, one: LookedAt) => {
@@ -36,7 +36,8 @@ function world(waiting: Partial<BoardWaiting> = { for: "check" }) {
       told.set(one.visit, { number, ...one });
     },
   };
-  const looking = lookingPart({ state, bridge: bridge as unknown as IstackBridge });
+  const deps = { state, bridge: bridge as unknown as IstackBridge };
+  const looking = lookingPart({ ...deps, shown: () => at.shown });
   /** `seconds` go by, the window ticking each second; the user touches it at the end when they `touch`. */
   const pass = async (seconds: number, touch = false) => {
     for (let i = 1; i <= seconds; i += 1) {
@@ -69,6 +70,18 @@ it("doesn't count a page left open: a stretch of over two minutes without a touc
   expect(w.seconds()).toEqual([15]);
   await w.pass(120, true); // a long read is still a read
   expect(w.seconds()).toEqual([135]);
+});
+
+it("counts no time while another repo is on show; back again is another visit", async () => {
+  const w = world();
+  await w.looking.tick();
+  await w.pass(20, true);
+  w.at.shown = false;
+  await w.pass(60, true);
+  w.at.shown = true;
+  await w.looking.tick();
+  await w.pass(5, true);
+  expect(w.seconds()).toEqual([20, 5]);
 });
 
 it("doesn't count while other windows are in front or the screen is locked; back again is another visit", async () => {

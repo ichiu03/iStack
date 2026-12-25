@@ -316,17 +316,15 @@ export function triesOf(store: TicketStore, { repo, number }: TicketKey): string
   const sentBack = store
     .fixesAskedOf(repo, number)
     .map(({ attempt, result }) => ({ attempt, how: askedFor(result, prOf(attempt)) }));
-  const refused = store
+  const parts = store
     .refused({ repo, number })
     .map(({ attempt }) => ({ attempt, how: "One of its small parts was sent back." }));
   const broke = store
     .brokeMain({ repo, number })
     .map(({ attempt, pr }) => ({ attempt, how: undoneWords({ pr }) }));
-  // One try a run, said by the last thing that went wrong with it.
-  const byRun = new Map(
-    [...sentBack, ...refused, ...failed, ...broke].map((one) => [one.attempt, one]),
-  );
-  const all = [...byRun.values()].sort((a, b) => a.attempt - b.attempt);
+  // Each no to a part, and one try a run that failed another way, said by the last thing that went wrong with it.
+  const byRun = new Map([...sentBack, ...failed, ...broke].map((one) => [one.attempt, one]));
+  const all = [...parts, ...byRun.values()].sort((a, b) => a.attempt - b.attempt);
   return all.map(({ how }) => how);
 }
 
