@@ -37,14 +37,23 @@ function goesOn(store: TicketStore, { repo, number }: TicketKey): boolean {
   return ticket?.state === "in_review" && ticket.github === "open";
 }
 
+/** Whether iStack merges a ticket's PR by itself as things are set: one it leaves to the user holds up no other. */
+type Merges = (one: TicketKey) => boolean;
+
 /** The PR that is being checked again now, unless only the user, or another PR, can get it any further; or null. */
-export function inTurn(store: TicketStore, repo: string, now: Date): Finished | null {
+export function inTurn(
+  store: TicketStore,
+  repo: string,
+  now: Date,
+  merges: Merges,
+): Finished | null {
   const since = new Date(now.getTime() - TURN_MS).toISOString();
   const going = store
     .retestsSince(repo, since, now.toISOString())
     .find(
       (one) =>
         goesOn(store, one) &&
+        merges(one) &&
         store.attempts(repo, one.number).at(-1)?.attempt === one.attempt &&
         !store.merge(repo, one.pr)?.held,
     );
@@ -55,16 +64,21 @@ export function inTurn(store: TicketStore, repo: string, now: Date): Finished | 
  * The PR whose turn comes before that of `mine`, which has to be checked again; null when it is its own. The
  * one opened first of those that are ready goes first; one whose turn ended with nothing goes last.
  */
-export function turnBefore(store: TicketStore, mine: Finished, now: Date): Finished | null {
+export function turnBefore(
+  store: TicketStore,
+  mine: Finished,
+  now: Date,
+  merges: Merges,
+): Finished | null {
   const { repo, pr } = mine;
-  const going = inTurn(store, repo, now);
+  const going = inTurn(store, repo, now, merges);
   if (going) return going.pr === pr ? null : going;
   const hadTurn = (one: Finished) =>
     store.retests(repo, one.pr).some(({ head }) => head === one.head);
   const last = hadTurn(mine);
   const ready = store
     .readyMerges(repo)
-    .filter((one) => one.pr !== pr && goesOn(store, one) && !hadTurn(one))
+    .filter((one) => one.pr !== pr && goesOn(store, one) && merges(one) && !hadTurn(one))
     .find((one) => shipReview(store, one, one.pr)?.head === one.head);
   return ready && (last || ready.pr < pr) ? ready : null;
 }
@@ -131,14 +145,15 @@ export function riskStep(
 }
 
 /**
- * The ticket as a check is to take it: one its label calls low is medium when its files are (`level`), and what
- * one of its commits turned out to be when that was checked again.
+ * The ticket as a check is to take it: as risky as its files make it (`level`), and one its label calls low also
+ * as what one of its commits turned out to be when that was checked again.
  */
 export function asRated(
   store: TicketStore,
   ticket: RoutedTicket,
   level: string | null,
 ): RoutedTicket {
+  if (level === "high") return { ...ticket, risk: level };
   if (ticket.risk !== "low") return ticket;
   const more = level === "medium" ? level : store.riskChecks(ticket).at(-1)?.risk;
   return more ? { ...ticket, risk: more } : ticket;
@@ -159,9 +174,12 @@ export function stepOf(
   mine: Finished,
   recheck: Recheck | null,
   now: Date,
+  merges: Merges,
 ): Step {
   const again = recheck?.again ? recheck.why : null;
-  const other = again ? turnBefore(store, mine, now) : inTurn(store, mine.repo, now);
+  const other = again
+    ? turnBefore(store, mine, now, merges)
+    : inTurn(store, mine.repo, now, merges);
   const after = other && other.pr !== mine.pr ? afterWhy(other) : null;
   return { stuck: recheck && !recheck.again ? recheck.why : null, again, after };
 }

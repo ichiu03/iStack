@@ -23,14 +23,17 @@ type Rules = string | (() => Promise<string>);
 export async function rulesOf(gh: Gh, repo: string, file = RISK_FILE): Promise<Rules> {
   if (await isOwnRepo(repo)) return file;
   const raw = "Accept: application/vnd.github.raw+json";
-  return () => gh(["api", "-H", raw, `repos/${repo}/contents/.istack/risk.yaml`]);
+  const path = `repos/${repo}/contents/.istack/risk.yaml`;
+  const text = await gh(["api", "-H", raw, path]).catch(() => ""); // which has no rules, so all is high
+  return async () => text;
 }
 
 /** Highest first. */
 const LEVELS = ["high", "medium", "low"] as const;
 export type RiskLevel = (typeof LEVELS)[number];
 
-const isLevel = (text: string | null): text is RiskLevel => LEVELS.some((level) => level === text);
+export const isLevel = (text: string | null): text is RiskLevel =>
+  LEVELS.some((level) => level === text);
 const higher = (a: RiskLevel, b: RiskLevel) => LEVELS.indexOf(a) < LEVELS.indexOf(b);
 
 /** How many of a PR's files GitHub lists at most. */

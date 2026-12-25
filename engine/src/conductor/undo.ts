@@ -54,7 +54,7 @@ import {
   undoBranch,
 } from "./undo-git.ts";
 import type { WatchRow } from "./undo-rows.ts";
-import { LABEL, REPAIRED } from "./undo-words.ts";
+import { LABEL, ON_GITHUB, REPAIRED } from "./undo-words.ts";
 import { Watch } from "./watch.ts";
 
 const POLL_MS = 5_000;
@@ -478,7 +478,7 @@ export class Undos extends Watch<MergesDeps> {
       return `it no longer goes into ${base}, so set that back on GitHub`;
     if (view.headRefOid !== headRefOid) return NOT_OURS;
     const why = blocked(view);
-    return why && why !== WORKING_IT_OUT ? `${why}, so see on GitHub what it needs` : why;
+    return why && why !== WORKING_IT_OUT ? `${why}, ${ON_GITHUB}` : why;
   }
 
   /**

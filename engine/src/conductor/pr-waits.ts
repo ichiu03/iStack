@@ -64,9 +64,17 @@ export interface Head {
 
 /** Notes whether the PR's newest commit is one iStack didn't put there. Throws as `noteUpdate`. */
 export async function noteHead(store: TicketStore, gh: Gh, key: TicketKey, now: Head) {
-  await noteUpdate(store, gh, key, now);
-  store.setOthers(key, !store.isOwnCommit(key, now.headRefOid));
+  store.setOthers(key, !(await isOurs(store, gh, key, now)));
 }
+
+/** Whether the PR's newest commit is iStack's own, GitHub's update that iStack asked for included. Throws as `noteUpdate`. */
+export async function isOurs(store: TicketStore, gh: Gh, key: TicketKey, now: Head) {
+  await noteUpdate(store, gh, key, now);
+  return store.isOwnCommit(key, now.headRefOid);
+}
+
+/** Why a PR that ends in a commit iStack didn't put there is the user's to merge. */
+export const PUSHED = "you pushed to it, so merging waits for your yes";
 
 /** What `alwaysAsks` goes by. */
 export interface Asked {
@@ -199,5 +207,7 @@ export async function prWaits(
   // Tests the ticket names are okayed for its agent to change; only the merge still needs the label.
   const okayed = tests.changes.all && unokayed(tests.changes, agreed).length === 0;
   if (asks.label && !okayed) return asks.label_why;
-  return asks.final ?? risky(risk);
+  // Going on is no merge: autopilot has the user's yes to that, whatever the risk.
+  const goes = risk.level === "high" && store.isCovered({ repo, number });
+  return asks.final ?? (goes ? null : risky(risk));
 }

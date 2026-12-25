@@ -2,17 +2,17 @@
 // by its label or by what its pull request changes, or whose builder disputes a check, gets all of them, and
 // so does code a check failed already; after a small fix, and nothing else, one looks again. Every other
 // ticket gets one fresh agent. See docs/architecture.md, "The group".
-import type { CheckersView, TicketKey } from "../api.ts";
+import type { CheckersView, Ticket, TicketKey } from "../api.ts";
 import type { Gh } from "../gh.ts";
-import { type Asked, checkerLine, GROUP } from "../review/group.ts";
+import { ASKS, type Asked, checkerLine, GROUP } from "../review/group.ts";
 import { plain } from "../review/plain.ts";
 import type { Checker } from "../review/result.ts";
 import { findings, quoted } from "./brief.ts";
 import { bothSides } from "./dispute.ts";
-import { realRisk } from "./pr-waits.ts";
+import { realRisk, risky } from "./pr-waits.ts";
 import type { Review } from "./review-rows.ts";
 import { reviewWords } from "./review-words.ts";
-import { type ChangedFile, changeRisk, pathsOf, rulesOf } from "./risk.ts";
+import { type ChangedFile, type ChangeRisk, changeRisk, pathsOf, rulesOf } from "./risk.ts";
 import type { TicketStore } from "./store.ts";
 
 /** The most that may have changed since the whole group looked, for one of them to look again. */
@@ -120,7 +120,8 @@ async function whyGroup(store: TicketStore, gh: Gh, { repo, number }: TicketKey,
     ? "its builder says that a problem a check found isn't one"
     : null;
   const high = risk === null ? "its ticket says it is high risk" : `it is high risk: ${risk}`;
-  return { why: risk === null && level !== "high" ? doubt : high, files, level };
+  if (risk === null && level !== "high") return { why: doubt, files, level };
+  return { why: high, files, level: "high" }; // also for a risk noted before, whatever the files are now
 }
 
 /**
@@ -213,6 +214,54 @@ export function inDispute(store: TicketStore, key: TicketKey, ship: Review | nul
   if (!ship || !store.disputes(key.repo, key.number).length || groupPassed(store, key, ship))
     return null;
   return "a problem a check found is in dispute, and no group of fresh agents has passed it since";
+}
+
+/** All a review may cost: of a group, each asked twice, so that it never stops halfway for money. */
+export const mayCost = ({ usd }: { usd: number }, group: Pick<Asked, "angles"> | null) =>
+  usd * (group ? group.angles.length * ASKS : 1);
+
+/**
+ * What the ticket's next review may cost, as far as the store knows who gets the group: the `most`, and
+ * the `least` when a small fix since the whole group looked needs only one of them, or when the group is
+ * only for code that a check failed and that has changed since.
+ */
+export function nextCost(
+  store: TicketStore,
+  { repo, number, risk }: TicketKey & Pick<Ticket, "risk">,
+  budget: { usd: number },
+): { most: number; least: number } {
+  const [group, one] = [mayCost(budget, { angles: GROUP }), mayCost(budget, null)];
+  const judged = store.judgedReviews(repo, number);
+  const high = risk === "high" || store.raisedRisk(repo, number) !== null;
+  if (high || store.disputes(repo, number).length)
+    return {
+      most: group,
+      least: judged.some(isWhole) ? mayCost(budget, { angles: ["fix"] }) : group,
+    };
+  const base = judged[0]?.base ?? "";
+  return { most: store.failedHeads(repo, number, base).length ? group : one, least: one };
+}
+
+/** What a high-risk pull request that autopilot covers says besides, while the group hasn't passed it. */
+export const NO_GROUP = ", and no whole group of fresh agents has passed it as it is now";
+
+/**
+ * Why a pull request of this risk is the user's to merge at this commit, or null (`risky`). For a ticket
+ * autopilot covers, high risk waits for the group to pass that very commit, and not for the user; while it
+ * hasn't, it is theirs. `autopilot` says that only this lets it merge. A risk iStack doesn't know is no
+ * agent's to judge.
+ */
+export function riskWaits(
+  store: TicketStore,
+  { pr, head, ...key }: TicketKey & Pick<Now, "pr" | "head">,
+  covered: boolean,
+  risk: ChangeRisk,
+) {
+  const waits = risky(risk);
+  if (risk.level !== "high" || !covered) return { waits, autopilot: false };
+  if (groupPassed(store, key, { pr, head })) return { waits: null, autopilot: true };
+  const raised = `${risk.raised ?? "it is high risk"}${NO_GROUP}`;
+  return { waits: risky({ ...risk, raised }), autopilot: false };
 }
 
 /** What each of the group came to, for the ticket; nothing for one a single fresh agent checked. */

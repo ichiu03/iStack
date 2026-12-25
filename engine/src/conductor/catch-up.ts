@@ -32,7 +32,9 @@ import { readCostKinds } from "../registry.ts";
 import { ciFailed, staysUndone } from "../review/done-check.ts";
 import { BLOCK, plain } from "../review/plain.ts";
 import { CLASH } from "../review/result.ts";
+import { readAutoMerge } from "../settings.ts";
 import { prOf } from "./approval.ts";
+import { autopilotMerges, unaskedWords } from "./autopilot.ts";
 import { type BoardTickets, clockTime, plainNames, readBoard } from "./board.ts";
 import {
   byUrgency,
@@ -76,6 +78,7 @@ import type { MergeRow } from "./merge-rows.ts";
 import { brokeMain, whyMerged } from "./merged-words.ts";
 import {
   autoMergeSetting,
+  EDITED,
   GOING_IN,
   goesElsewhere,
   MISSED,
@@ -84,6 +87,7 @@ import {
   SETTLE_MS,
   WORKING_IT_OUT,
   waitsForLabel,
+  whyNot,
   withdrawn,
 } from "./merges.ts";
 import { LABEL_WHY } from "./pr-waits.ts";
@@ -94,7 +98,7 @@ import { findSecret } from "./secrets.ts";
 import { openStore, type TicketStore } from "./store.ts";
 import { checksOff, heldByChecks, isHeldByChecks } from "./switched-off.ts";
 import { isOpen, tasteView } from "./taste.ts";
-import { mainStands } from "./undo-words.ts";
+import { heldAs, mainStands } from "./undo-words.ts";
 import { fixesAsked } from "./verdict.ts";
 
 export interface CatchUpDeps {
@@ -231,8 +235,8 @@ function shipped({ store, board, tickets, since, until }: Reading) {
     const { pr } = entry;
     if (pr !== null && brokeMain(store, board.repo, pr)) continue; // the report says that instead
     const proof = proofOf(store, board.repo, pr, at);
-    const why = whyMerged(store, board.repo, pr);
-    if (proof) merged.push({ ...entry, risk: ticket.risk, ...proof, ...why });
+    const words = { ...whyMerged(store, board.repo, pr), ...unaskedWords(proof) };
+    if (proof) merged.push({ ...entry, risk: ticket.risk, ...proof, ...words });
     else byUser.push(entry);
   }
   return { merged, shipped: byUser };
@@ -324,10 +328,34 @@ const NEXT = "It passed everything: iStack merges it next.";
 const ASKED = "iStack asked GitHub to merge it and is waiting for the answer.";
 /** Why a PR isn't merged yet when the engine is on it, so there is nothing for the user to do. */
 const ON_IT: readonly string[] = [NEXT, ASKED];
-/** Whether the engine merges by itself now, so that a clash is its to sort out and not the user's. */
-const merges = ({ auto }: Reading) => auto.auto_merge === "on" && !auto.held;
-const onIt = (reading: Reading, said: string) =>
-  ON_IT.includes(said) || (merges(reading) && passes(said));
+/** Whether autopilot would merge this ticket's PR, but for the ticket having changed on GitHub. */
+const edited = ({ store, live }: Reading, ticket: BoardTicket) =>
+  live.get(ticket.number)?.edited === true && autopilotMerges(store, ticket);
+
+/** What GitHub showed of the PRs, with why each isn't merged as things are set now. */
+function letIn(
+  store: TicketStore,
+  { auto_merge }: AutoMergeSetting,
+  { live, asking }: Pick<Reading, "live" | "asking">,
+  repo: string,
+): Pick<Reading, "live" | "asking"> {
+  const by = (number: number) => auto_merge !== "on" && autopilotMerges(store, { repo, number });
+  const now = [...live].map(([number, one]): [number, Readiness] => [
+    number,
+    { ...one, why: whyNot(one, by(number) ? "autopilot" : "setting") },
+  ]);
+  return { live: new Map(now), asking };
+}
+
+/** Whether the engine may merge this ticket's PR: the user's setting says so, or autopilot covers it. */
+const mayMerge = (reading: Reading, ticket: BoardTicket) =>
+  reading.auto.auto_merge === "on" ||
+  (autopilotMerges(reading.store, ticket) && !edited(reading, ticket));
+/** Whether it merges it by itself now, so that a clash is its to sort out and not the user's. */
+const merges = (reading: Reading, ticket: BoardTicket) =>
+  mayMerge(reading, ticket) && !reading.auto.held;
+const onIt = (reading: Reading, ticket: BoardTicket, said: string) =>
+  ON_IT.includes(said) || (merges(reading, ticket) && passes(said));
 
 /** What GitHub said when it turned a merge down, which iStack asks for again by itself. */
 const TURNED_DOWN = "iStack asked GitHub to merge it, but it didn't: ";
@@ -351,7 +379,7 @@ function stuck(reading: Reading, ticket: BoardTicket, row: MergeRow | undefined)
   // Of that one GitHub shows nothing.
   const going = kept === GOING_IN ? kept : null;
   const live = now ? (now.why ?? going) : (withdrawn(ticket.github) ?? kept ?? null);
-  const why = andChecks(reading, live);
+  const why = andChecks(reading, ticket, live);
   if (why) return `Not merged: ${why}.`;
   return asked(row) ?? (now ? NEXT : "iStack hasn't checked it on GitHub yet.");
 }
@@ -371,14 +399,14 @@ function warnings(live: Readiness | undefined, one_way = live?.one_way): string[
 function unlabelled(reading: Reading, ticket: BoardTicket): string {
   const live = reading.live.get(ticket.number);
   const why = live?.why ?? mergeRow(reading, ticket)?.why ?? LABEL_WHY;
-  const stays = settlesItself(why) && !merges(reading);
-  return `Not merged: ${andChecks(reading, stays ? (live?.label_why ?? LABEL_WHY) : why)}.`;
+  const stays = settlesItself(why) && !merges(reading, ticket);
+  return `Not merged: ${andChecks(reading, ticket, stays ? (live?.label_why ?? LABEL_WHY) : why)}.`;
 }
 
 /** A PR's own reason for not being merged, then that nothing is for a check that is switched off or that
  * GitHub couldn't tell about; null for neither. */
-function andChecks(reading: Reading, own: string | null): string | null {
-  const off = merges(reading) ? checksOff(reading.store, reading.board.repo) : null;
+function andChecks(reading: Reading, ticket: BoardTicket, own: string | null): string | null {
+  const off = merges(reading, ticket) ? checksOff(reading.store, reading.board.repo) : null;
   if (!off) return own;
   const isSame = !off.off.length && own === off.unread?.why; // GitHub can't be read, for either
   const others = own && isHeldByChecks(own) ? null : own; // kept when they were first seen off
@@ -387,14 +415,19 @@ function andChecks(reading: Reading, own: string | null): string | null {
 
 const OFF = "Merging by itself is off, so it waits for you to merge it.";
 
+/** Why the engine may not merge a PR, and what the user should know before they do. */
+function notMine(reading: Reading, ticket: BoardTicket): string {
+  const why = edited(reading, ticket) ? `Not merged: ${EDITED}.` : OFF;
+  return [why, ...warnings(reading.live.get(ticket.number))].join(" ");
+}
+
 /** Why a PR that is ready for the user isn't merged. */
 function notMerged(reading: Reading, ticket: BoardTicket, label: boolean): string {
   const { auto } = reading;
   const row = mergeRow(reading, ticket);
   if (row?.state !== "merging") {
     if (label) return unlabelled(reading, ticket);
-    if (auto.auto_merge === "off")
-      return [OFF, ...warnings(reading.live.get(ticket.number))].join(" ");
+    if (!mayMerge(reading, ticket)) return notMine(reading, ticket);
     if (auto.held) return auto.held;
   }
   return asked(row?.state === "merging" ? row : undefined) ?? stuck(reading, ticket, row);
@@ -548,7 +581,7 @@ function toCheck(reading: Reading, ticket: BoardTicket): CatchUpWaiting | CatchU
     const next = settling(reading, ticket);
     return { ...about(reading.store, ticket), risk, why: passed, next, notes };
   }
-  if (onIt(reading, not_merged)) {
+  if (onIt(reading, ticket, not_merged)) {
     const next = `${not_merged}${afterThat(not_merged, label, risk, one_way)}`;
     return { ...about(reading.store, ticket), risk, why: passed, next, notes };
   }
@@ -561,10 +594,9 @@ function toCheck(reading: Reading, ticket: BoardTicket): CatchUpWaiting | CatchU
   };
   if (!label) {
     const first = mergesFirst(reading, now);
-    const off = merges(reading) ? checksOff(reading.store, reading.board.repo) : null;
-    const recommended = checkPick({
-      ...{ now, passed, one_way, merges: merges(reading), first, off, asking },
-    });
+    const may = merges(reading, ticket);
+    const off = may ? checksOff(reading.store, reading.board.repo) : null;
+    const recommended = checkPick({ now, passed, one_way, merges: may, first, off, asking });
     return { ...entry, recommended, why: passed };
   }
   const tests = changesChecks(now?.page.checks);
@@ -940,7 +972,10 @@ function forMain(reading: Reading): CatchUpWaiting[] {
  * merges. The one place that works it out: for a report and for the page (page.ts).
  */
 export function forYou(reading: Reading): Pick<Now, "waiting" | "ready"> {
-  const all = reading.board.tickets.flatMap((ticket) => yours(reading, ticket) ?? []);
+  const all = reading.board.tickets.flatMap((ticket) => {
+    const one = yours(reading, ticket);
+    return one ? { ...one, ...(ticket.unasked && { unasked: ticket.unasked }) } : [];
+  });
   const main = forMain(reading);
   return {
     waiting: byUrgency([...main, ...all.filter((one) => "for" in one)]),
@@ -1013,7 +1048,7 @@ function reviewedOn(store: TicketStore, { repo, number, state }: RoutedTicket): 
  */
 export async function look(
   store: TicketStore,
-  { repo, gh, now }: Pick<CatchUpDeps, "repo" | "gh" | "now">,
+  { repo, gh, now, settingsFile }: Pick<CatchUpDeps, "repo" | "gh" | "now" | "settingsFile">,
   ms: number,
   all: TicketKey[] = finishedOn(store, repo),
 ) {
@@ -1027,10 +1062,11 @@ export async function look(
     late = true;
     over();
   }, ms);
+  const terms = { now, setting: (await readAutoMerge(settingsFile)) === "on" };
   for (const { number } of all) {
     if (late) break;
     const pr = prOf(store, { repo, number }) as number;
-    const read = await inTime(readiness(store, gh, { repo, number }, pr, { now }), up);
+    const read = await inTime(readiness(store, gh, { repo, number }, pr, terms), up);
     if (read) live.set(number, read);
   }
   clearTimeout(timer);
@@ -1112,6 +1148,13 @@ const changedWords = ({ pstack }: Parts, paused: boolean): string[] => [
 const summed = (parts: Parts, usd: number, period: Period) =>
   [period.main, counted(parts, usd, period)].filter(Boolean).join(" ");
 
+/** How many of the merges the user never okayed, or whose plan they didn't. */
+function withoutYou(merged: CatchUpMerged[]): string {
+  const on = merged.filter((one) => one.unasked).length;
+  if (!on) return "";
+  return on === merged.length ? " on autopilot" : ` (${on} on autopilot)`;
+}
+
 function counted(parts: Parts, usd: number, { empty, first, paused }: Period) {
   const waits = waitsWords(parts.waiting);
   const going = count(parts.working.length, "in progress", "in progress");
@@ -1126,7 +1169,9 @@ function counted(parts: Parts, usd: number, { empty, first, paused }: Period) {
       "test mistake got past the final check",
       "test mistakes got past the final check",
     ),
-    ...count(parts.merged.length, "merged by iStack", "merged by iStack"),
+    ...count(parts.merged.length, "merged by iStack", "merged by iStack").map(
+      (one) => `${one}${withoutYou(parts.merged)}`,
+    ),
     ...count(parts.shipped.length, "merged by you", "merged by you"),
     ...count(parts.ready.length, "ready to try", "ready to try"),
     ...count(parts.stuck.length, "got stuck", "got stuck"),
@@ -1267,7 +1312,8 @@ export async function readAll(
   const now = deps.now();
   const until = now.toISOString();
   const board = await readBoard(store, repo, input, registryFile, now);
-  const auto = await autoMergeSetting(store, repo, deps, now);
+  const setting = await autoMergeSetting(store, repo, deps, now);
+  const auto = { ...setting, held: heldAs(store, repo, setting, now) };
   const limits = await startLimits(deps).catch(() => null);
   const words = await readWords(store, ours());
   return {
@@ -1281,7 +1327,7 @@ export async function readAll(
       auto,
       limits,
       words,
-      ...shown(board.tickets),
+      ...letIn(store, auto, shown(board.tickets), repo),
     },
     moves: store.moves(repo, null, until),
   };
