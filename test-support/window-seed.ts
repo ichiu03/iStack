@@ -38,7 +38,8 @@ export function seedPassed(repo: string, number: number, title: string): Seed {
     store.putMerge({
       ...{ repo, number, pr: number + 100, head: HEAD, state: "waiting", tries: 0, proof: null },
       why: "#130 changes README.md too, so it waits for that one to merge",
-      ...{ next_at: "2099-01-01T00:00:00Z", claimed_at: null },
+      // The longest anything waits (merges.ts): one further off is from a wrong clock, and due now.
+      ...{ next_at: new Date(Date.now() + 60 * 60_000).toISOString(), claimed_at: null },
     });
   };
 }
