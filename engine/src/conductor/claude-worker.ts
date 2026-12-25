@@ -2,7 +2,7 @@
 // 2026-12-17, in docs/plans/conductor-v1.md), its environment, and how its stream-json output
 // reads in the run log. Flags checked against Claude Code 2.1.347 and
 // https://code.claude.com/docs/en/cli-reference, /headless and /permissions.
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import type { Attempt } from "../api.ts";
 import { ghPath } from "../gh.ts";
@@ -126,6 +126,12 @@ export function sandboxFor(
 }
 
 /**
+ * Where a Mac keeps which program its `git`, `make` and `cc` stand for: paths of tools, nothing of anyone's work.
+ * Unread, each of their calls takes over a second and prints errors.
+ */
+const toolPaths = () => (process.platform === "darwin" ? [join(tmpdir(), "xcrun_db")] : []);
+
+/**
  * The sandbox with whole folders shut for reading, `own` in them let back in: what is a repo's own is named to
  * its agent, and what is another's never is (kept-places.ts).
  */
@@ -135,7 +141,7 @@ export const letIn = (sandbox: Sandbox, shut: string[], own: string[]): Sandbox 
     : {
         ...sandbox,
         denyRead: [...sandbox.denyRead, ...shut],
-        allowRead: [...new Set([...sandbox.allowRead, ...own])],
+        allowRead: [...new Set([...sandbox.allowRead, ...own, ...toolPaths()])],
       };
 
 /** Claude Code's default temp folder, shared by every session of this user. */

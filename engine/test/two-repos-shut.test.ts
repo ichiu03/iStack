@@ -1,7 +1,7 @@
 // What a shell of one repo's agent may not read of another's work (engine/src/kept-places.ts), beside the
 // builder's own (two-repos-refused, two-repos-marker): a rough version's and a checking agent's. The folders are
 // shut whole, so none is named by its repo, and the agent's own places in them stay open.
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -10,7 +10,7 @@ import { fakePrGh, prWorld } from "../../test-support/github-pr-fake.ts";
 import { originWithPr, PR_ROWS } from "../../test-support/review-fixtures.ts";
 import { type RoughWorld, roughWorld } from "../../test-support/rough-world.ts";
 import { REGISTRY } from "../../test-support/worker-fake.ts";
-import { claudeTemp } from "../src/conductor/claude-worker.ts";
+import { claudeTemp, letIn } from "../src/conductor/claude-worker.ts";
 import { othersPlaces, othersTemps } from "../src/kept-places.ts";
 import { readRepo } from "../src/registry.ts";
 import { readRepos } from "../src/repos.ts";
@@ -23,7 +23,7 @@ const reads = (args: string[] = []) => {
   const { denyRead, allowRead } = JSON.parse(option(args, "--settings")).sandbox.filesystem;
   return { denyRead, allowRead } as { denyRead: string[]; allowRead: string[] };
 };
-const TEMPS = [tmpdir(), "/tmp", "/private/tmp"];
+const TEMPS = await Promise.all([tmpdir(), "/tmp"].map((one) => realpath(one)));
 
 let x: RoughWorld | undefined;
 afterEach(async () => {
@@ -85,6 +85,26 @@ it("nor can one that `pnpm review` starts by hand", { timeout: 60_000 }, async (
   await main(["--pr", "7", "--adapter", "fresh-agent"], fakePrGh(pr));
   const { args } = w.calls().at(-1) ?? {};
   expect(reads(args).denyRead).toEqual(expect.arrayContaining(TEMPS));
+});
+
+it("a temp folder that is a link is shut where it leads, as nothing gets through a shut link to its own folder", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "istack-shut-")));
+  await mkdir(join(root, "really"));
+  await symlink(join(root, "really"), join(root, "link"));
+  const settings = join(root, "settings");
+  await writeFile(settings, "repo.octo/second=on\n");
+  vi.stubEnv("TMPDIR", join(root, "link"));
+  const shut = await othersTemps(() => readRepos(settings, "octo/demo"));
+  expect(shut).toContain(join(root, "really"));
+  for (const one of shut) expect(await realpath(one)).toBe(one);
+});
+
+it("a Mac's git still finds out which git it is, or each call takes a second and prints errors", () => {
+  const none = { allowWrite: [], denyWrite: [], allowRead: [], denyRead: [] };
+  const { allowRead } = letIn(none, TEMPS, ["/own"]);
+  const kept = process.platform === "darwin" ? [join(tmpdir(), "xcrun_db")] : [];
+  expect(allowRead).toEqual(["/own", ...kept]);
+  expect(letIn(none, [], ["/own"])).toBe(none);
 });
 
 it("a file Finder left where the runs are kept isn't taken for another repo", async () => {

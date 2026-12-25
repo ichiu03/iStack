@@ -2,7 +2,7 @@
 // in Alfred's filing and his drafts of what agents report, in a cloud run's hand-in and in `pnpm review`. Each
 // says why nothing was sent.
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -125,7 +125,7 @@ it(
     // Whole, so that no repo is named: Claude Code tells the agent what it may not read.
     for (const place of ["work", "runs", "rough", "rough-asked", "calls", "agent-drafts.md"])
       expect(denyRead).toContain(file(place));
-    for (const place of [file("rough.md"), tmpdir(), "/tmp", "/private/tmp"])
+    for (const place of [file("rough.md"), await realpath(tmpdir()), await realpath("/tmp")])
       expect(denyRead).toContain(place);
     expect(JSON.stringify(call)).not.toMatch(/octo\/second/);
     // What is allowed in a folder that is shut stays open: the sandbox's own rule for reading.

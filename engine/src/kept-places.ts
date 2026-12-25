@@ -33,9 +33,12 @@ export const everyPlace = ({ ticketsFile, settingsFile, ledgerFile }: OwnFiles):
   ...callPlaces(settingsFile),
 ];
 
-/** The temp folders of this Mac: every other run's, review's and Alfred's work is in one, copies of code too. */
+/**
+ * The temp folders of this Mac: every other run's, review's and Alfred's work is in one, copies of code too. As
+ * they really are: a Mac's /tmp is a link, and with the link shut too nothing gets through it to its own folder.
+ */
 const temps = async (): Promise<string[]> => [
-  ...new Set([tmpdir(), await realpath(tmpdir()), "/tmp", "/private/tmp"]),
+  ...new Set(await Promise.all([tmpdir(), "/tmp"].map((one) => realpath(one)))),
 ];
 
 /** Those, for an agent with a shell that checks something or makes a rough version; none without another repo. */

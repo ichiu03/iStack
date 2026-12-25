@@ -918,7 +918,9 @@ is here keeps the others apart from it once it works on them too.
   clone, outbox, playbooks and temp folders are let back in (`letIn`): for reading, unlike for writing, the
   sandbox puts what is allowed over the folder it is in. No list names another repo, since Claude Code tells the
   agent what it may not read. The shell of a check, `pnpm review`'s too, and of a rough version is denied the temp folders the same way
-  (`othersTemps`). This is on top of the rule that hides the whole home folder, and only while there is
+  (`othersTemps`). The temp folders are shut as what they really are: a Mac's `/tmp` is a link, and through a
+  link that is shut an agent can't reach its own folder either. A Mac's `git` may still read where its tools are
+  (`toolPaths`), or each call takes over a second. This is on top of the rule that hides the whole home folder, and only while there is
   another repo: a run that began before one was turned on has that rule alone.
 - **For calls.** `agent-drafts.md` and `rough.md` are one set per repo (`callFile`, `alfred/call-file.ts`):
   iStack's own beside the settings, any other's in `calls/<owner>/<name>/`. The scripts pick by the remotes of
