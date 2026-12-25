@@ -20,6 +20,7 @@ import { PSTACK_TABLE, type UpdateStore, updateStore } from "../pstack/rows.ts";
 import type { ReviewResult } from "../review/result.ts";
 import { ROUGH_TABLE, type RoughStore, roughStore } from "../rough/rows.ts";
 import { AGAIN_TABLES, type AgainStore, againStore } from "./again-rows.ts";
+import { AUTOPILOT_TABLES, type AutopilotStore, autopilotStore } from "./autopilot-rows.ts";
 import { CATCH_UP_TABLES, type CatchUpStore, catchUpStore } from "./catch-up-rows.ts";
 import { CLOUD_TABLES, type CloudStore, cloudStore } from "./cloud-rows.ts";
 import { DECISIONS_TABLE, type DecisionStore, decisionStore } from "./decision-rows.ts";
@@ -33,8 +34,9 @@ import { PLANTED_TABLE, type PlantStore, plantStore } from "./planted-rows.ts";
 import { RETESTS_TABLE, type RetestStore, retestStore } from "./retest-rows.ts";
 import {
   CI_TABLE,
-  CONTESTED_TABLE,
+  EARLIER,
   EARLIER_ROUNDS_TABLE,
+  GROUP_TABLES,
   REVIEW_BASE,
   REVIEWS_MIGRATION,
   type ReviewStore,
@@ -44,6 +46,7 @@ import { SENT_BACK_TABLE, type SentBackStore, sentBackStore } from "./sent-back-
 import { STARTS_TABLE, type StartStore, startStore } from "./start-rows.ts";
 import { CHECKS_OFF_TABLE, type ChecksOffStore, checksOffStore } from "./switched-off-rows.ts";
 import { SINCE_PICK, TASTE_TABLES, type TasteStore, tasteStore } from "./taste-rows.ts";
+import { TRIVIAL_TABLE, type TrivialStore, trivialStore } from "./trivial-rows.ts";
 import { UNDO_TABLES, type UndoStore, undoStore } from "./undo-rows.ts";
 import { AWAITED_TABLE, type WaitStore, waitStore } from "./wait-rows.ts";
 
@@ -284,9 +287,11 @@ export interface TicketStore
     ProblemStore,
     RoughStore,
     AgainStore,
+    AutopilotStore,
     PlantStore,
     UpdateStore,
     PlanStore,
+    TrivialStore,
     TasteStore,
     CloudStore {
   /** The file it is in, which the engine's other places are beside. */
@@ -448,9 +453,11 @@ function connect(file: string): DatabaseSync {
     db.exec(UNDO_TABLES);
     db.exec(AGAIN_TABLES);
     db.exec(PLAN_TABLES);
-    db.exec(CONTESTED_TABLE);
+    db.exec(TRIVIAL_TABLE);
+    db.exec(GROUP_TABLES);
     db.exec(TASTE_TABLES);
     db.exec(PROBLEM_TABLE);
+    db.exec(AUTOPILOT_TABLES);
     db.exec(ROUGH_TABLE);
     db.exec(CLOUD_TABLES);
     db.exec(PLANTED_TABLE);
@@ -514,7 +521,8 @@ export function openStore(file: string): TicketStore {
   const day = db.prepare(
     `SELECT coalesce(sum(spent), 0) AS spent, coalesce(sum(held), 0) AS held FROM (
       SELECT usd AS spent, iif(ended_at IS NULL, ${left}, 0) AS held, started_at FROM attempts
-      UNION ALL SELECT usd - charge, charge, started_at FROM reviews
+      UNION ALL SELECT usd - charge - ${EARLIER}, charge, started_at FROM reviews
+      UNION ALL SELECT usd, 0, started_at FROM earlier_reviews
       UNION ALL SELECT usd - charge, charge, started_at FROM planted_checks
       UNION ALL SELECT usd - charge, charge, started_at FROM pstack_updates
       UNION ALL SELECT iif(ended_at IS NULL, 0, usd), iif(ended_at IS NULL, usd, 0), started_at
@@ -595,9 +603,11 @@ export function openStore(file: string): TicketStore {
     ...decisionStore(db),
     ...keptStore(db),
     ...problemStore(db),
+    ...autopilotStore(db),
     ...roughStore(db),
     ...agains,
     ...planStore(db),
+    ...trivialStore(db),
     ...tastes,
     ...cloudStore(db),
     ...plantStore(db),

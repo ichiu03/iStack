@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import { KEY } from "../../test-support/cant-do-world.ts";
-import { keyFile } from "../../test-support/cloud-github.ts";
+import { keyFile, logFile, loginFile } from "../../test-support/cloud-github.ts";
 import { type CloudWorld, cloudWorld, isAsk } from "../../test-support/cloud-world.ts";
 import { apiFailure, prFiles, type ResultEvent } from "../src/conductor/claude-worker.ts";
 import { newKeys } from "../src/conductor/cloud-seal.ts";
@@ -114,6 +114,9 @@ describe("work the engine doesn't take in", () => {
   );
 });
 
+const NO_LOGIN =
+  "the Claude login on GitHub is missing or isn't one line: save it again as CLAUDE_CODE_OAUTH_TOKEN in istack-agents";
+
 describe("a run whose job can't open what it was sent", () => {
   const cases: [string, string, () => void][] = [
     [
@@ -137,6 +140,8 @@ describe("a run whose job can't open what it was sent", () => {
         };
       },
     ],
+    ["GitHub has no Claude login", NO_LOGIN, () => writeFileSync(loginFile(world.hub), "")],
+    ["that login is two lines", NO_LOGIN, () => writeFileSync(loginFile(world.hub), "made\nup")],
   ];
   it.each(cases)(
     "goes to the Mac after one try, which cost nothing, and says why: %s",
@@ -146,6 +151,7 @@ describe("a run whose job can't open what it was sent", () => {
       make();
       await world.go(3);
       expect(world.runs()).toHaveLength(1);
+      expect(readFileSync(logFile(world.hub, 1001), "utf8")).not.toMatch(/made|agent is running/);
       expect(world.attempts()).toMatchObject([{ attempt: 1, outcome: "pr" }]);
       expect(world.place()).toBeUndefined();
       expect(world.attempts()[0]?.usd).toBeLessThan(15);

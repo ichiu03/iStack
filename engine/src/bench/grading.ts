@@ -102,7 +102,7 @@ export async function gradeAttempt(input: GradeInput): Promise<Graded> {
       ? await fixProtected(input.repo, golden.fixCommit, input.env).catch((error: Error) => error)
       : [];
   const guard = pass(Array.isArray(allowed) && found.every((change) => allowed.includes(change)));
-  const secret = commits > 0 ? await scanObjects(mirror, range, input.env) : null;
+  const secret = commits > 0 ? await scanObjects(mirror, [range], input.env) : null;
   if (secret) {
     return {
       ...failed(`its commits hold ${secret}`),

@@ -475,6 +475,7 @@ change 4.2; those stay as built until their replacement is in.
 
 **10.13 The journaling app** (replaces 3.7)
 - Passes when: its first ticket goes from your call to one approved PR in its own private repo.
+- Before its first feature, the repo has strict types, lint, tests and the check for repeated code, and CI requires them (row 18 of 2026-12-24).
 - Proof: the ticket, the run, the PR and the ledger row.
 - Risk: medium, first live use. Waits for: 10.1 to 10.6, 10.8, 10.9, 10.12, and you. Reviewer: no. Lock: no.
 
@@ -742,3 +743,71 @@ change 4.2; those stay as built until their replacement is in.
   that fix. 8.1 is up as #168 with one fresh checker on it. Most of the rule was there; it closes two gaps: with two risk labels the first
   counted, and a skipped `check` job counted as passed. To decide with 10.4: a button for the one yes a high-risk ticket needs, as
   today that yes is merging it on GitHub.
+- 2026-12-24: The group of checkers is in (7.5, #150): 60 of 75. When its checkers can't open the app, as while another run has its port, they
+  try again, and never fail the change for it. #167 has passed on macOS 26 since. The window tests now need five machines: with three, two
+  runs in which every test had passed were cut off at 15 minutes. That goes in with #146, which joins once more.
+  The clean-up (#164): 17 of 18 old points are fixed, one is partly; its check found two ways left to lose a file unasked, by a folder's name alone
+  (`build/.env`, new files under a tracked `node_modules`). Decided there: a commit that was only reworded or rebased, and a helper's clean
+  work tree, aren't asked about. 8.1 (#168): its check found that a change checked as low and raised later could merge unproven; it is checked
+  again as what it is now. "Try it" for web apps is up as #169: its check found that a version could pick the looser lock by calling itself
+  iStack; what a repo is, is now asked of its default branch. 10.4 has started with its first step, going on from the save.
+- 2026-12-24: The trivial path (10.5) has started, and its first version is read: the agent says why a change is trivial, iStack answers from
+  the files really changed before anything is pushed, and refuses once per ticket. It is proven with real engine runs once #168 is in, then
+  gets one fresh check. Going on from the save (10.4, first step) is read too, with nothing to redo: a killed run's successor starts where the
+  work began, with the packages of that commit. #168 now checks a change again as the risk it has now, once for each commit and risk. #146 has
+  joined the group: a settled clash is never a small fix, and a run that settles one has nothing to dispute. Both are with a fresh checker for
+  just that. "Try it" for web apps (#169) has its four points fixed and waits for GitHub's tests. Found on the way, in code that is in: another
+  repo's run could add a proof tool of its own and get the looser lock, as the clone was asked and not the default branch. Being fixed.
+- 2026-12-24: Row 18, from the other chat: what must stay true belongs in the code itself. Its first part is up as #170: a mistake made twice is stopped by
+  the first that works of the code's own shape, types, a lint rule or a hook, and a test, with words last, and every worker is told the same
+  order. It is read, and right. The second part, a mistake that the final check finds on two tickets, is being built there. A new repo that
+  starts strict goes with 10.13. The fix for the proof tool's lock is read too, and opens once #169 is in.
+- 2026-12-25: Agents settling their own clashes is in (#146). It belongs to 8.2, which was counted already, so still 60 of 75. Its last check found nothing
+  that gets past the group; three small notes come as a follow-up. #168's last check found no way to merge what should have waited, but wrong
+  words (a change its files make medium was called high, and got the whole group) and checks paid for twice: fixed there with the join. After it, on its own: the
+  group is told the ticket's label and not what the files make of it, so for a high change nobody is asked what makes it safe.
+  "Try it" for web apps (#169) waits, though the required checks pass: a real Vite app didn't open on GitHub's macOS 26, where it had been tried once before and did.
+  On the user's Mac, also macOS 26, it opened 225 of 225 times behind the same lock, with Vite's packages there already. The test didn't print why; it does now. By itself it
+  opened 25 of 25 times on GitHub too, and its whole file 12 of 12. The cause was found by reading Vite: it opens its port for a moment to see whether it is
+  free, closes it, and only then serves, and iStack took that moment for the app. A port now has to answer twice (#169); a test does the same as Vite and
+  failed with the same words before.
+  GitHub's tests also caught that the checker of a planted mistake wasn't told the names of earlier ones, by which it could tell the two apart (#173): fixed.
+  The three small notes of #146 are up as #174.
+  Going on from the save (10.4, first step) is up as #172, and row 18's two parts, joined under one name, as #173 in place of #170 and #171. Each has one
+  fresh checker. The daily limit as the only limit (10.2) starts on top of #172. The trivial path (10.5) is read again and waits for #168.
+- 2026-12-25: Low and medium risk merge by themselves (8.1, #168): 61 of 75. A low label over medium files is checked as medium from the start. Two small ones
+  follow: the group is told when a change's files make it high risk (#175), and tests of rules that held before (#176). #174 is in too.
+  #173's check found a finding's file name and invisible characters reaching the public ticket, and a naming rule that could have made a checker call a dodge
+  something iStack doesn't know as one: both fixed, with a test for each rule that had none. #172's check found work lost when the last save fails, when two
+  engines take over one run, and when a run that did nothing yet saves over a fuller save: with its builder, before 10.2 goes on.
+  10.4's second step (small PRs into a ticket's branch) starts on top of #172, and 10.9 (a second repo) in two parts at once: each repo by its own
+  rules, and two repos that never mix. Not started: 10.6, 10.10, 10.11, 10.13.
+- 2026-12-25, later: #175 and #176 are in; still 61 of 75. The trivial path (10.5) is up as #177. Its fresh check found no way past a check or the
+  high-risk list; five small points go back: a picture was always refused, a fix run that pushed nothing counted as trivial, eight rules had no test.
+  A window test that failed now and then (`why-merged`) held up #164, #169 and #173: the check of contrast measured pages that still moved. #178 has it
+  measure only one that kept still, which showed that its own style moved scrolled lists: #164's fix for that goes in with it.
+  Autopilot (#156) is joined with the newest merge rules and has its last fresh check. 10.4's second step is pushed and still being tested.
+- 2026-12-25, night: Autopilot (#156) is in, and with it 9.3 and 8.6: 63 of 75. Its last check found five small points, all on the safe side; they follow
+  on a branch of their own. Going on from the save (#172) answers all eleven points and waits for CI; the trivial path (#177) is joined on top of it, and
+  two repos that never mix (#179) on top of that, so each join is made once. In #177 a refused change now goes on from its own saved work.
+  #179 was tried on a real Mac with the real Claude Code and a pretend API, which no test on Linux could stand in for: once there was a second repo, a
+  run couldn't reach its own temp folder, as a Mac's `/tmp` is a link and the link was shut too. Fixed, with a test; its fresh check is under way.
+  The clean-up's (#164) last check found one way to lose work: commits an agent took back and gave up went unasked once any other commit on GitHub
+  had the same files. That and an amended commit that had dropped a file go back to its builder.
+- 2026-12-25, towards morning: Going on from the save (#172), the steadier contrast check (#178) and autopilot's five points (#180) are in; still 63 of 75, as
+  10.4 has more steps. Autopilot now stays on while any work is left, and ends when only the user is. #178 was needed at once: the same window test failed on
+  #177 and #180 with another text each time, measured while the page still faded in.
+  Two repos that never mix (#179): its fresh check found ten points, all fixed, with a test each that was seen to fail. The one that mattered: work that named
+  the other repo was refused, saved with the name in it, and so refused again for good. Now a save leaves out what names it.
+  Why `bench-container` failed once is found, and it was no shaky test (#181): the end of one benchmark run killed the other's Claude, which looks for an
+  instant into every folder it is told to stay out of, and the harness took that for the agent's own failure. Checks and other runs could be hit the same way.
+  Benchmark results from before may hold such failures.
+  Started: the product question that waits for the user (10.6), the outside reviewer's seat (10.10), and big tickets in the benchmark (10.11). Not started: 10.13.
+- 2026-12-25, 03:35: The trivial path (10.5, #177) is in: 64 of 75. Row 18's two parts are in as #173, which closes #170 and #171. The clean-up (#164) has its last
+  check's points fixed: work an agent took back, and a file an amend took out, are asked about before their copy goes; it waits for GitHub's tests, as do
+  #169, #179 and #181.
+- 2026-12-25, 03:40: 10.9's first part, each repo by its own rules, is ready as #182 and gets its fresh check. 10.4's second step joins what came in since.
+- 2026-12-25, 04:15: #181 is in: a run's end no longer kills another run's Claude. #182's check held on ratings, the guard, its token and iStack's own rules, and
+  found two ways to hide a skipped test in a page file; its session fixes those and five smaller points. #169's red window test had a real cause: after a start,
+  tickets missing from GitHub's list were asked about one after another, and new ones showed only then; six at a time now. #164 has two red tests, with its session.
+  #179 clashed on GitHub only and is joined. 10.2 (the daily limit as the only one) and 10.10 (the outside reviewer's seat) are pushed and end their last runs.

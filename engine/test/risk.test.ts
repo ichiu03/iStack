@@ -431,6 +431,20 @@ describe("a change that can't be undone", () => {
     expect(patched(...patch)).toBe("a.ts force-pushes");
   });
 
+  it.each([
+    ["a carriage return", "\r"],
+    ["a line separator", "\u2028"],
+    ["a paragraph separator", "\u2029"],
+  ])(
+    "is read to the real end of its line, with %s and what looks like a new part in it",
+    (_, end) => {
+      const act = `execSync('rm -rf "$HOME/x"');`;
+      expect(patched(`+/*${end}@@ */ ${act}`)).toBe("a.ts deletes data");
+      expect(patched(`+/*${end}@@ -1 +1 @@ */ ${act}`, "+b")).toBe("a.ts deletes data");
+      expect(patched("@@ -9 +9 @@ f", `+/*${end}*/ ${act}`)).toBe("a.ts deletes data");
+    },
+  );
+
   it("isn't the next command's path that an rm of a build folder deletes", () => {
     expect(patched("+RUN npm ci && rm -rf node_modules", "+WORKDIR /app")).toBeNull();
     expect(patched(" RUN rm -rf dist", "+COPY dist /srv/app")).toBeNull();

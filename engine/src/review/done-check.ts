@@ -61,10 +61,32 @@ function links(repo: string, head: string) {
 }
 type Links = ReturnType<typeof links>;
 
-function ciGate({ run, head }: PrFacts, link: Links): Gate {
+/** CI's one job that needs all the others, which GitHub takes for passed also when it was skipped. */
+const REQUIRED_JOB = "check";
+
+/** Why a run that concluded success doesn't show that every check passed, or null. */
+function emptyPass({ jobs, more_jobs }: PrFacts): string | null {
+  if (more_jobs) return "it has more jobs than iStack reads";
+  const required = jobs.filter((job) => job.name === REQUIRED_JOB);
+  const job = `job \`${REQUIRED_JOB}\``;
+  if (!required.length) return `it has no ${job}, so nothing says what it checked`;
+  const other = required.find((one) => one.conclusion !== "success");
+  if (!other) return null;
+  if (other.conclusion === "skipped") return `its ${job} was skipped, so it checked nothing`;
+  return `its ${job} ended as ${plain(other.conclusion ?? "unfinished", 30)}`;
+}
+
+/** What to call a CI that didn't pass: that it failed, or what is missing from a run that succeeded. */
+export const ciFailed = ({ summary }: Gate): string =>
+  summary?.includes(" concluded success, but ") ? `CI ${summary}` : "CI failed";
+
+function ciGate(facts: PrFacts, link: Links): Gate {
+  const { run, head } = facts;
   if (!run) return { state: "missing", summary: `CI hasn't run on ${short(head)}`, link: null };
   const result = run.conclusion ?? run.status;
   const summary = `run ${run.id} ${run.status === "completed" ? "concluded" : "is"} ${plain(result, 30)}`;
+  const but = result === "success" && emptyPass(facts);
+  if (but) return { state: "failure", summary: `${summary}, but ${but}`, link: link.run(run.id) };
   const state =
     run.status !== "completed" ? "pending" : result === "success" ? "success" : "failure";
   return { state, summary, link: link.run(run.id) };

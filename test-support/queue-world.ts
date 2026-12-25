@@ -10,8 +10,9 @@ import { MINUTE, mergeWorld } from "./merge-world.ts";
 import { seedInReview } from "./review-seed.ts";
 import { answer, ReviewGithub, scripted, TICKET_BODY } from "./review-world.ts";
 
-/** The PR or ticket a gh call is about, by its number; a ticket's PR is the ticket's number and 100. */
-const NUMBER = /^(?:pr (?:view|diff|merge|edit)|issue view) (\d+) |\/(?:pulls|issues)\/(\d+)/;
+/** The PR or ticket a gh call is about, by its number, or its comment's; a ticket's PR is the ticket's number and 100. */
+const NUMBER =
+  /^(?:pr (?:view|diff|merge|edit)|issue view) (\d+) |\/(?:pulls|issues)\/(\d+)|\/comments\/(\d+)\d{3} /;
 
 export type QueueWorld = Awaited<ReturnType<typeof queueWorld>>;
 
@@ -38,7 +39,7 @@ export async function queueWorld(numbers: number[]) {
 
   const about = (args: string[]): ReviewGithub => {
     const said = NUMBER.exec(`${args.join(" ")} `);
-    const number = Number(said?.[1] ?? said?.[2] ?? 0);
+    const number = Number(said?.[1] ?? said?.[2] ?? said?.[3] ?? 0);
     const sha = /[0-9a-f]{40}/.exec(args.join(" "))?.[0];
     const found = number
       ? all.find(({ ticket }) => ticket === number % 100)

@@ -2,7 +2,7 @@
 // 2026-12-17, in docs/plans/conductor-v1.md), its environment, and how its stream-json output
 // reads in the run log. Flags checked against Claude Code 2.1.347 and
 // https://code.claude.com/docs/en/cli-reference, /headless and /permissions.
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import type { Attempt } from "../api.ts";
 import { ghPath } from "../gh.ts";
@@ -38,8 +38,8 @@ export interface WorkerOptions {
 }
 
 /**
- * What sandboxed Bash may write and read besides its clone and outbox (see sandboxFor). A denial
- * wins over any allowance.
+ * What sandboxed Bash may write and read besides its clone and outbox (see sandboxFor). For writing a denial
+ * wins over any allowance; for reading, an allowance of what is in a denied folder wins (letIn).
  */
 export interface Sandbox {
   allowWrite: string[];
@@ -125,6 +125,25 @@ export function sandboxFor(
   };
 }
 
+/**
+ * Where a Mac keeps which program its `git`, `make` and `cc` stand for: paths of tools, nothing of anyone's work.
+ * Unread, each of their calls takes over a second and prints errors.
+ */
+const toolPaths = () => (process.platform === "darwin" ? [join(tmpdir(), "xcrun_db")] : []);
+
+/**
+ * The sandbox with whole folders shut for reading, `own` in them let back in: what is a repo's own is named to
+ * its agent, and what is another's never is (kept-places.ts).
+ */
+export const letIn = (sandbox: Sandbox, shut: string[], own: string[]): Sandbox =>
+  shut.length === 0
+    ? sandbox
+    : {
+        ...sandbox,
+        denyRead: [...sandbox.denyRead, ...shut],
+        allowRead: [...new Set([...sandbox.allowRead, ...own, ...toolPaths()])],
+      };
+
 /** Claude Code's default temp folder, shared by every session of this user. */
 export const SHARED_TEMP = ["/tmp", "/private/tmp"].map(
   (dir) => `${dir}/claude-${process.getuid?.()}`,
@@ -203,11 +222,13 @@ export const prFiles = (log: string) => ({
   title: `${outbox(log)}/pr-title.txt`,
   body: `${outbox(log)}/pr-body.md`,
 });
-/** What else it may hand in there: why its ticket can't be done, other problems, and questions of taste. */
+/** What else it may hand in there: why its ticket can't be done, other problems, questions of taste, disputes, and why its change is trivial. */
 export const saidFiles = (log: string) => ({
   problem: `${outbox(log)}/ticket-problem.md`,
   drafts: `${outbox(log)}/drafts.md`,
   taste: `${outbox(log)}/taste.json`,
+  disputed: `${outbox(log)}/disputed.md`,
+  trivial: `${outbox(log)}/trivial.md`,
 });
 /** Where it leaves its edit of the skill that proves a change (skill-edit.ts). */
 export const skillEditFile = (log: string) => `${outbox(log)}/skill-edit.json`;

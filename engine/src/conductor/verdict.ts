@@ -5,10 +5,11 @@ import type { ReviewsState, ReviewView, RoutedTicket, TicketKey } from "../api.t
 import { readReviewSettings } from "../registry.ts";
 import { dodgesIn } from "../review/dodges.ts";
 import { plain } from "../review/plain.ts";
-import type { ReviewResult } from "../review/result.ts";
+import { CLASH, type ReviewResult } from "../review/result.ts";
 import { lastClashed, nextTry, onOthers } from "./again.ts";
+import { settledFirst } from "./clash-turns.ts";
 import { moneyLimit } from "./dispatch.ts";
-import type { NewReview, Review } from "./review-rows.ts";
+import type { NewReview, Review, ReviewEnd } from "./review-rows.ts";
 import { type RoutingInput, toUser } from "./route.ts";
 import { onTicket, Refusal, type TicketStore } from "./store.ts";
 
@@ -17,6 +18,9 @@ const many = (n: number, one: string, more = `${one}s`) =>
 
 /** What a `fix` verdict asks for, in counts: "review asked for fixes: 2 blockers, 1 major". */
 export function fixesAsked({ adapter, findings, criteria }: ReviewResult): string {
+  if (adapter === CLASH) {
+    return `it clashes with what has merged since: ${many(findings.length, "file").join("")}`;
+  }
   if (adapter === "ci") {
     return `CI failed: ${many(findings.length, "failing job").join("") || "no job named"}`;
   }
@@ -85,7 +89,8 @@ export function applyVerdict(
     return;
   }
   if (lastClashed(store, ticket)) {
-    const what = `${asked}, once other changes had come into its branch (PR #${pr})`;
+    const since = result.adapter === CLASH ? "" : ", once other changes had come into its branch";
+    const what = `${asked}${since} (PR #${pr})`;
     nextTry(store, ticket, { what, most: tries, input, held, now });
     return;
   }
@@ -101,12 +106,28 @@ export function applyVerdict(
 
 export interface ClaimTerms {
   usd: number;
+  /** What its first agent may cost, when it is a group's; `usd` when left out. */
+  first?: number;
   cap: number | null;
   /** `hard_multiplier`: a run going on counts at its budget times this. */
   hard: number;
+  /** The most reviews at once, over all repos; no limit when left out. */
+  most?: number;
   unpaused?: boolean;
   /** The names agents go by (NamesSetting), for a reviewer; none when no agent reviews. */
   names?: readonly string[];
+}
+
+/**
+ * Whether a head has a verdict that stands, its ticket is being reviewed, or `most` tickets are, of whatever
+ * repo: they are all checked on one Mac.
+ */
+function isTaken(store: TicketStore, review: NewReview, most = Number.POSITIVE_INFINITY): boolean {
+  const had = store.review(review);
+  if (had?.verdict && !had.stale && had.counted) return true;
+  const going = store.openReviews();
+  const { repo, number } = review;
+  return going.length >= most || going.some((one) => one.repo === repo && one.number === number);
 }
 
 /**
@@ -114,25 +135,50 @@ export interface ClaimTerms {
  * review one ticket at once: the ticket is in review, nothing reviews it now, and this head has no
  * verdict that stands. Its whole budget, `usd`, counts toward the day's dollars from here on, so
  * reviews and runs going on at once see each other; one that would pass the daily `cap` (null while
- * the user has it off) waits, and one with `unpaused` set isn't claimed while reviews are paused.
+ * the user has it off) waits, and so does one with `most` going on already, in whatever repo; one with
+ * `unpaused` set isn't claimed while reviews are paused.
  */
 export function claimReview(
   store: TicketStore,
   review: NewReview,
-  { usd, cap, hard, unpaused, names = [] }: ClaimTerms,
+  { usd, first = usd, cap, hard, most, unpaused, names = [] }: ClaimTerms,
   now: Date,
 ): "claimed" | "busy" | "capped" {
   const { repo, number } = review;
   return store.transaction(() => {
-    const had = store.review(review);
-    const judged = had?.verdict && !had.stale && had.counted;
-    const open = store.openReviews().some((one) => one.repo === repo && one.number === number);
-    if (store.ticket(repo, number)?.state !== "in_review" || judged || open) return "busy";
+    if (store.ticket(repo, number)?.state !== "in_review") return "busy";
+    if (isTaken(store, review, most)) return "busy";
     if (unpaused && store.reviewPause(repo) !== undefined) return "busy";
     if (moneyLimit(store, usd, { daily_cap_usd: cap, hard_multiplier: hard }, now)) return "capped";
     store.startReview(review, usd);
+    store.setReviewCost(review, first);
     store.nameAgent(review, names);
     return "claimed";
+  });
+}
+
+/**
+ * Keeps that the PR of a ticket in review clashes, in the place of any verdict on that commit, and moves
+ * the ticket on it: in one write transaction, so that no two clashes are settled at once. Answers whether
+ * it was kept: not when the ticket is no longer there to be moved, nor when another's goes first, as `first`.
+ */
+export function keepClash(
+  store: TicketStore,
+  review: NewReview,
+  end: ReviewEnd,
+  context: VerdictContext,
+): { kept: boolean; first: string | null } {
+  const { repo, number } = review;
+  return store.transaction(() => {
+    const ticket = store.routedTicket(repo, number);
+    const open = store.openReviews().some((one) => one.repo === repo && one.number === number);
+    if (ticket?.state !== "in_review" || open) return { kept: false, first: null };
+    const first = settledFirst(store, review);
+    if (first) return { kept: false, first };
+    store.startReview(review, 0);
+    store.endReview(review, end);
+    applyVerdict(store, ticket, { ...review, result: end.result }, context);
+    return { kept: true, first: null };
   });
 }
 

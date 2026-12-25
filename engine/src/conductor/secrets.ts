@@ -67,6 +67,9 @@ const UNSEEN = new RegExp(
   "g",
 );
 
+/** A text as it looks, without what doesn't show in it. */
+export const asShown = (text: string): string => text.replace(UNSEEN, "");
+
 const inPlainText = (text: string) => PATTERNS.find(([, pattern]) => pattern.test(text))?.[0];
 
 /**
@@ -76,8 +79,53 @@ const inPlainText = (text: string) => PATTERNS.find(([, pattern]) => pattern.tes
 export function findSecret(text: string): string | null {
   const found = inPlainText(text);
   if (found) return found;
-  const shown = text.replace(UNSEEN, "");
+  const shown = asShown(text);
   return (shown.length < text.length && inPlainText(shown)) || null;
+}
+
+/** The patterns, to find every place they match. */
+const EVERY = PATTERNS.map(([what, { source, flags }]) => [what, source, `${flags}g`] as const);
+/** The most secret-shaped things of one file that are compared; one with more is taken as new. */
+const MOST_COMPARED = 1000;
+const KEY_BYTES = 16_384;
+
+/** What follows a match and is part of it: patterns see only enough of a token to know it. */
+function restOf(what: string, text: string, from: number): string {
+  const rest = text.slice(from, from + KEY_BYTES);
+  const end = what === "a private key" ? /^[\s\S]*?-----END/ : /^[^\s"'`]*/;
+  return end.exec(rest)?.[0] ?? rest;
+}
+
+/** All secret-shaped things in `text`, each whole, with what doesn't show (UNSEEN) and without it. */
+function* wholes(text: string): Generator<{ what: string; whole: string }> {
+  const shown = asShown(text);
+  const forms = shown.length < text.length ? [text, shown] : [text];
+  const looks = forms.flatMap((form) => EVERY.map((pattern) => [form, ...pattern] as const));
+  for (const [form, what, source, flags] of looks) {
+    for (const { 0: found, index } of form.matchAll(new RegExp(source, flags))) {
+      yield { what, whole: found + restOf(what, form, index + found.length) };
+    }
+  }
+}
+
+/**
+ * The first secret-shaped thing in a file's `text` that `had`, the same file as it is on GitHub already,
+ * doesn't hold word for word; null for none. With no `had`, any one counts.
+ */
+export function findNewSecret(text: string, had: string | null): string | null {
+  const first = findSecret(text);
+  if (first === null || had === null) return first;
+  const old = new Set<string>();
+  for (const { whole } of wholes(had)) {
+    if (old.size >= MOST_COMPARED) break;
+    old.add(whole);
+  }
+  let compared = 0;
+  for (const { what, whole } of wholes(text)) {
+    compared += 1;
+    if (compared > MOST_COMPARED || !old.has(whole)) return what;
+  }
+  return null;
 }
 
 /**

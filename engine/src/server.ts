@@ -6,6 +6,7 @@ import {
   type AgentDrafts,
   type AgentSwitches,
   type AlfredState,
+  type AutopilotView,
   type Board,
   CATCH_UP_REASONS,
   type CatchUpAnswer,
@@ -27,6 +28,7 @@ import {
   type TasteAnswer,
   type TastePick,
   type TicketKey,
+  type Voice,
 } from "./api.ts";
 import { answerCall, readCalls } from "./calls/calls.ts";
 import {
@@ -42,6 +44,9 @@ import {
   undoSendBack,
 } from "./conductor/approval.ts";
 import { approvals } from "./conductor/approvals.ts";
+import { autopilotView, stillGoes, turnOff, turnOn } from "./conductor/autopilot.ts";
+import type { AutopilotWatch } from "./conductor/autopilot-watch.ts";
+import { readWords } from "./conductor/autopilot-words.ts";
 import { runView } from "./conductor/board.ts";
 import { type CatchUpSource, catchUp, lastCatchUp } from "./conductor/catch-up.ts";
 import { runDecisions } from "./conductor/decision-log.ts";
@@ -57,10 +62,10 @@ import { noteLooked } from "./conductor/review-minutes.ts";
 import { evidenceShown, settlePr } from "./conductor/reviews.ts";
 import { refreshWaiting, requeue, routeTickets, routingInput } from "./conductor/route.ts";
 import { inStore, openStore, Refusal, type TicketStore } from "./conductor/store.ts";
-import { checksOff } from "./conductor/switched-off.ts";
+import { checksOff, heldByChecks } from "./conductor/switched-off.ts";
 import { syncTickets } from "./conductor/sync.ts";
 import { draftedTaste, pickTaste } from "./conductor/taste.ts";
-import { mainView } from "./conductor/undo-words.ts";
+import { heldAs, mainView } from "./conductor/undo-words.ts";
 import { reviewAgain, reviewsState } from "./conductor/verdict.ts";
 import { ADAPTERS } from "./conductor/workers.ts";
 import type { Gh } from "./gh.ts";
@@ -70,7 +75,7 @@ import { buildReport, results } from "./ledger/report.ts";
 import { cleanNames, faultOf } from "./names.ts";
 import type { Problems } from "./problems/problems.ts";
 import { NO_LOOK, noteLook, pstackHome, pstackView } from "./pstack/in-use.ts";
-import { readRegistry } from "./registry.ts";
+import { readRegistry, readRepo } from "./registry.ts";
 import { viewPr } from "./review/gather.ts";
 import { rolesSetting } from "./roles.ts";
 import type { RoughSays } from "./rough/asked.ts";
@@ -82,6 +87,7 @@ import {
   readLook,
   readNames,
   readVoice,
+  whileNothingStarts,
   writeAgent,
   writeAutoMerge,
   writeCloud,
@@ -121,6 +127,8 @@ export interface EngineOptions {
   rough?: Rough;
   /** What opens a PR's version to try; without it, that answers 503. */
   tries?: Tries;
+  /** What keeps the Mac awake for autopilot and ends it; without it autopilot can't be turned on. */
+  autopilot?: AutopilotWatch;
 }
 
 type Handler = (
@@ -193,7 +201,7 @@ async function putVoice(
 function putOneOf<T extends string>(
   key: string,
   values: readonly T[],
-  write: (file: string, value: T) => Promise<void>,
+  write: (file: string, value: T, options: EngineOptions) => Promise<void>,
   read: Handler,
 ): Handler {
   return async (req, res, options, url) => {
@@ -201,7 +209,7 @@ function putOneOf<T extends string>(
     if (!body) return;
     const value = values.find((one) => one === body[key]);
     if (!value) return send(res, 400, { error: `${key} must be ${values.join(", ")}` });
-    await write(options.settingsFile, value);
+    await write(options.settingsFile, value, options);
     await read(req, res, options, url);
   };
 }
@@ -249,14 +257,15 @@ async function withApprovals(
   lines: LedgerLine[],
   window: ReportWindow,
   now: Date,
-  { ticketsFile, repo, dispatch }: EngineOptions,
+  { ticketsFile, registryFile, repo, dispatch }: EngineOptions,
 ): Promise<Results> {
+  const own = await readRepo(registryFile);
   const store = openStore(ticketsFile);
   try {
     const { isolation: places, env } = dispatch?.runner.deps ?? {};
     const history = async (since: Date) =>
       places && env ? readHistory({ places, env, repo }, since) : null;
-    const all = await approvals({ store, repo, lines, history }, window, now);
+    const all = await approvals({ store, repo, own, lines, history }, window, now);
     return { ...results(lines, window, now), ...(all && { approvals: all }) };
   } finally {
     store.close();
@@ -324,23 +333,37 @@ async function getQueue(_req: IncomingMessage, res: ServerResponse, options: Eng
 const dailyLimit = (store: TicketStore, options: EngineOptions) =>
   dailyLimitSetting(store, options, options.dispatch?.runner.agents ?? ADAPTERS, clock(options));
 
+async function viewAutopilot(store: TicketStore, options: EngineOptions): Promise<AutopilotView> {
+  const { repo, autopilot } = options;
+  const now = clock(options);
+  const auto = await autoMergeSetting(store, repo, options, now);
+  const goes = auto.auto_merge === "on" || store.autopilot(repo)?.merges === true;
+  // Only while something merges are the checks looked at, so that this is still so.
+  const checks = goes ? heldByChecks(checksOff(store, repo)) : null;
+  const setting = { ...auto, held: heldAs(store, repo, auto, now) ?? checks };
+  return autopilotView(store, repo, setting, (bed) => autopilot?.mac(bed) ?? null);
+}
+
 async function getBoard(_req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
   const { ticketsFile, repo, tries } = options;
   await withStore(ticketsFile, async (store) => {
-    const [board, daily_limit, planted, pstack, auto] = await Promise.all([
+    const [board, daily_limit, planted, pstack, auto, autopilot] = await Promise.all([
       readPage(catchUpSource(options)),
       dailyLimit(store, options).catch(() => undefined),
       plantedSetting(store, repo, options.settingsFile).catch(() => undefined),
       pstackView(ticketsFile).catch(() => undefined),
       autoMergeSetting(store, repo, options, clock(options)),
+      viewAutopilot(store, options),
     ]);
     const on = auto.auto_merge === "on";
     // While something holds all merging nobody asks GitHub, so what was last found may no longer be so.
-    const checks_off = on && auto.held === null && checksOff(store, repo);
+    const goes = on || store.autopilot(repo)?.merges === true;
+    const checks_off = goes && auto.held === null && checksOff(store, repo);
     const more = {
       ...mainView(store, repo, clock(options), on),
       ...(checks_off && { checks_off }),
       ...(daily_limit && { daily_limit }),
+      autopilot,
       ...(planted && { planted }),
       ...(pstack && { pstack }),
       ...(tries?.state && { trying: tries.state }),
@@ -605,6 +628,65 @@ const getAutoMerge: Handler = (_req, res, options) =>
     send(res, 200, await autoMergeSetting(store, options.repo, options, clock(options)));
   });
 
+/** Turning it off also keeps autopilot from merging, if that is on: the user wants no merges now. */
+async function saveAutoMerge(file: string, on: Voice, { ticketsFile, repo }: EngineOptions) {
+  if (on === "off") {
+    await withStore(ticketsFile, async (store) => store.stopAutopilotMerges(repo));
+  }
+  await writeAutoMerge(file, on);
+}
+
+// Autopilot. Only these two routes change it, and nothing a ticket, an agent or a page says calls them:
+// a worker's sandbox and a tried pull request can't reach this port, a reviewer has no shell, and a web
+// page can't send JSON here (readJson, isLocalHost). Alfred's autopilot.sh and the window do.
+
+const getAutopilot: Handler = (_req, res, options) =>
+  withStore(options.ticketsFile, async (store) =>
+    send(res, 200, await viewAutopilot(store, options)),
+  );
+
+/** What a yes to autopilot says: the press in the window, or the user's words on a call. */
+function autopilotYes({ version, words, bed }: Record<string, unknown>) {
+  if (typeof version !== "string") throw new Refusal(400, "version must be the offer's");
+  if (typeof words === "string") return { version, ...readWords(words) };
+  if (typeof bed !== "boolean") {
+    throw new Refusal(400, "say what the user said (words), or which button they pressed (bed)");
+  }
+  return { version, bed };
+}
+
+const postAutopilotOn: Handler = async (req, res, options) => {
+  const body = await readJson(req, res);
+  if (!body) return;
+  await orRefuse(res, async () => {
+    const yes = autopilotYes(body);
+    canRun(options.dispatch);
+    if (!options.autopilot) throw new Refusal(503, "this engine can't run autopilot");
+    let bed = false;
+    await withStore(options.ticketsFile, async (store) => {
+      bed = turnOn(store, options.repo, yes, clock(options));
+    });
+    options.autopilot.turned(bed);
+    await getAutopilot(req, res, options, new URL(ROUTES.autopilot, `http://${HOST}`));
+  });
+};
+
+/** Once this has answered, autopilot starts no merge any more, as for the setting's switch. */
+const postAutopilotOff: Handler = async (req, res, options) => {
+  if (!(await readJson(req, res))) return;
+  let still = {};
+  await whileNothingStarts(options.settingsFile, () =>
+    withStore(options.ticketsFile, async (store) => {
+      still = stillGoes(store, options.repo);
+      turnOff(store, options.repo, "user", clock(options));
+    }),
+  );
+  options.autopilot?.turned(false);
+  await withStore(options.ticketsFile, async (store) =>
+    send(res, 200, { ...(await viewAutopilot(store, options)), ...still } satisfies AutopilotView),
+  );
+};
+
 const getCloud: Handler = async (_req, res, { settingsFile }) =>
   send(res, 200, await readCloud(settingsFile));
 
@@ -801,8 +883,11 @@ const HANDLERS: Record<string, Handler> = {
   [`GET ${ROUTES.autoMerge}`]: plainly("read that setting", getAutoMerge),
   [`PUT ${ROUTES.autoMerge}`]: plainly(
     "save that setting",
-    putOneOf("auto_merge", ["on", "off"], writeAutoMerge, getAutoMerge),
+    putOneOf("auto_merge", ["on", "off"], saveAutoMerge, getAutoMerge),
   ),
+  [`GET ${ROUTES.autopilot}`]: plainly("read autopilot", getAutopilot),
+  [`POST ${ROUTES.autopilotOn}`]: plainly("turn autopilot on", postAutopilotOn),
+  [`POST ${ROUTES.autopilotOff}`]: plainly("turn autopilot off", postAutopilotOff),
   [`GET ${ROUTES.cloud}`]: plainly("read that setting", getCloud),
   [`PUT ${ROUTES.cloud}`]: plainly(
     "save that setting",

@@ -173,13 +173,22 @@ export async function undoWorld(options: WorldOptions & { answers?: unknown[] } 
     const passes = pull.labelled || protectedChanges(files).length === 0;
     return passes ? { state: "success", description: "Fine." } : NEEDS_LABEL;
   };
+  const clashes = (pull: UndoPull) => {
+    try {
+      git("merge-tree", "--write-tree", "main", headOf(pull));
+      return false;
+    } catch {
+      return pull.state === "OPEN";
+    }
+  };
   const view = (pull: UndoPull) => {
     const open = github.onUndo === "success" && guardOf(pull).state === "success";
     return {
       ...{ number: pull.number, state: pull.state, isDraft: pull.draft },
       isCrossRepository: pull.fork,
       ...{ baseRefName: pull.base, headRefName: pull.branch, headRefOid: headOf(pull) },
-      ...{ mergeable: "MERGEABLE", mergeStateStatus: open ? "CLEAN" : "BLOCKED", labels: [] },
+      ...{ mergeable: clashes(pull) ? "CONFLICTING" : "MERGEABLE", labels: [] },
+      mergeStateStatus: open ? "CLEAN" : "BLOCKED",
       ...{ mergedAt: null, body: pull.body },
     };
   };

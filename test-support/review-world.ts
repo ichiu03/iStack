@@ -36,6 +36,8 @@ import {
 /** The ticket every test works on, and the PR its run opens. */
 export const TICKET = 7;
 export const PR = 107;
+/** What GitHub calls what git says became of a file. */
+const STATUS: Record<string, string> = { A: "added", M: "modified", D: "removed" };
 export const BRANCH = `istack/${TICKET}/claude-code/1`;
 
 export const TICKET_BODY = `### Goal
@@ -76,8 +78,8 @@ const CONCLUSION = { green: "success", red: "failure", pending: null, cancelled:
 export class ReviewGithub {
   readonly origin: string;
   readonly ticket: number;
-  readonly #pr: number;
-  readonly #branch: string;
+  readonly number: number;
+  readonly branch: string;
   issue: RunIssue;
   pr = { title: "Explain it", body: PR_BODY, state: "OPEN", mergeable: "MERGEABLE" };
   /** CI's result for a commit; `ci` for one not named. */
@@ -104,8 +106,8 @@ export class ReviewGithub {
   constructor(origin: string, prsFile: string, ticket = TICKET) {
     this.origin = origin;
     this.ticket = ticket;
-    this.#pr = ticket + 100;
-    this.#branch = `istack/${ticket}/claude-code/1`;
+    this.number = ticket + 100;
+    this.branch = `istack/${ticket}/claude-code/1`;
     this.issue = issue(ticket, DOCS_TICKET);
     this.pr.body = PR_BODY.replace(`#${TICKET}`, `#${ticket}`);
     this.#runs = fakeRunGh(() => world(this.issue), prsFile);
@@ -119,10 +121,10 @@ export class ReviewGithub {
 
   /** The PR branch's commit (the last one known once the branch is gone), also as its pull ref. */
   get head(): string {
-    const ref = `refs/heads/${this.#branch}`;
+    const ref = `refs/heads/${this.branch}`;
     const now = this.git("for-each-ref", "--format=%(objectname)", ref);
     if (now) this.#head = now;
-    this.git("update-ref", `refs/pull/${this.#pr}/head`, this.#head);
+    this.git("update-ref", `refs/pull/${this.number}/head`, this.#head);
     return this.#head;
   }
 
@@ -142,7 +144,7 @@ export class ReviewGithub {
 
   /** The PR's branch gains `files`, as when someone pushes them. */
   commit(files: Record<string, string | null>): void {
-    this.#commit(this.#branch, "a change", this.#with(this.head, files), [this.head]);
+    this.#commit(this.branch, "a change", this.#with(this.head, files), [this.head]);
   }
 
   /** The tree of `of` with `files` in it (null for one it loses). */
@@ -164,14 +166,14 @@ export class ReviewGithub {
     if (Object.keys(files).length) this.gain(files);
     const [ours, main] = [this.head, this.git("rev-parse", "main")];
     const tree = this.git("merge-tree", "--write-tree", ours, main);
-    this.#commit(this.#branch, "Merge branch 'main'", tree, [ours, main], "web-flow");
+    this.#commit(this.branch, "Merge branch 'main'", tree, [ours, main], "web-flow");
     return this.head;
   }
 
   /** Merges the PR as the user does on GitHub: into main, its branch deleted. */
   merge(): void {
     this.git("update-ref", "refs/heads/main", this.head);
-    this.git("update-ref", "-d", `refs/heads/${this.#branch}`);
+    this.git("update-ref", "-d", `refs/heads/${this.branch}`);
     this.pr.state = "MERGED";
   }
 
@@ -196,7 +198,7 @@ export class ReviewGithub {
       return view;
     },
     "pr edit": async (args) => {
-      if (args[2] !== String(this.#pr) || args[3] !== "--body-file" || args.length !== 7) {
+      if (args[2] !== String(this.number) || args[3] !== "--body-file" || args.length !== 7) {
         throw new Error(`unexpected pr edit: ${args.join(" ")}`);
       }
       this.pr.body = await readFile(args[4] as string, "utf8");
@@ -217,7 +219,7 @@ export class ReviewGithub {
     const [owner, name] = FAKE_REPO.split("/");
     const repository = { name, owner: { login: owner } };
     return {
-      ...{ number: this.#pr, headRefOid: this.head, baseRefName: "main", ...this.pr },
+      ...{ number: this.number, headRefOid: this.head, baseRefName: "main", ...this.pr },
       // As on GitHub: where `main` was as the PR was opened, not where it is now.
       baseRefOid: this.#opened,
       labels: this.labels.map(({ name }) => ({ name })),
@@ -257,12 +259,16 @@ export class ReviewGithub {
       found.body = body;
       return JSON.stringify(found);
     }
-    if (args.includes("PUT") && path === `pulls/${this.#pr}/update-branch`) {
+    if (args.includes("PUT") && path === `pulls/${this.number}/update-branch`) {
       this.update();
       return JSON.stringify({ message: "Updating pull request branch." });
     }
-    if (!args.includes("POST") || path !== `issues/${this.#pr}/comments`) return null;
-    const made = { id: 500 + this.comments.length, body, user: { login: FAKE_LOGIN } };
+    if (!args.includes("POST") || path !== `issues/${this.number}/comments`) return null;
+    const made = {
+      id: 1000 * this.number + this.comments.length,
+      body,
+      user: { login: FAKE_LOGIN },
+    };
     this.comments.push(made);
     return JSON.stringify(made);
   }
@@ -270,8 +276,10 @@ export class ReviewGithub {
   /** A commit as GitHub shows it; a 404 for one it hasn't got. */
   #commitOf(ref: string) {
     try {
-      const [sha, login] = this.git("log", "-1", "--format=%H%n%cn", ref).split("\n");
-      return { sha, committer: { login } };
+      const said = this.git("log", "-1", "--format=%H%n%cn%n%P", ref).split("\n");
+      const [sha, login, parents = ""] = said;
+      const on = parents.split(" ").filter(Boolean);
+      return { sha, committer: { login }, parents: on.map((one) => ({ sha: one })) };
     } catch {
       throw new Error("gh: Not Found (HTTP 404)");
     }
@@ -281,15 +289,32 @@ export class ReviewGithub {
   #compare(from: string, to: string) {
     this.#commitOf(from);
     this.#commitOf(to);
-    const [behind, ahead] = this.git("rev-list", "--left-right", "--count", `${from}...${to}`)
+    const [behind = 0, ahead = 0] = this.git(
+      "rev-list",
+      "--left-right",
+      "--count",
+      `${from}...${to}`,
+    )
       .split("\t")
       .map(Number);
     const news = this.git("rev-list", "--reverse", `${from}..${to}`).split("\n").filter(Boolean);
+    const one = behind ? "behind" : "identical";
     return {
       ...{ ahead_by: ahead, behind_by: behind, total_commits: ahead },
-      ...{ commits: news.map((sha) => this.#commitOf(sha)), files: this.#changed(from, to) },
+      status: ahead ? (behind ? "diverged" : "ahead") : one,
+      ...{ commits: news.map((sha) => this.#commitOf(sha)), files: this.#counted(from, to) },
       merge_base_commit: this.#commitOf(this.git("merge-base", from, to)),
     };
+  }
+
+  /** What `to` changed since it and `from` parted, with how many lines of each file. */
+  #counted(from: string, to: string) {
+    const lines = this.git("diff", "--numstat", "--no-renames", `${from}...${to}`).split("\n");
+    return this.changed(from, to).map((file, i) => {
+      const [added, removed] = (lines[i] ?? "").split("\t").map(Number);
+      const patch = `@@ -1 +1 @@${"\n+a".repeat(added || 0)}${"\n-a".repeat(removed || 0)}`;
+      return { ...file, changes: (added || 0) + (removed || 0), patch };
+    });
   }
 
   #read(path: string): unknown {
@@ -303,26 +328,27 @@ export class ReviewGithub {
     const sha = /[0-9a-f]{40}/.exec(path)?.[0] ?? "";
     if (path.startsWith("actions/runs?")) return { workflow_runs: [this.#run(sha)] };
     if (path.startsWith("actions/runs/900/jobs")) return { jobs: this.#jobs(this.head) };
-    if (path === `commits/${sha}`) {
-      const parents = this.git("rev-list", "--parents", "-n1", sha).split(" ").slice(1);
-      return { ...this.#commitOf(sha), parents: parents.map((one) => ({ sha: one })) };
-    }
+    if (path === `commits/${sha}`) return this.#commitOf(sha);
     if (path === `git/trees/${sha}?recursive=1`) {
-      const files = this.git("ls-tree", "-r", "--name-only", sha).split("\n");
-      return { truncated: false, tree: files.map((file) => ({ type: "blob", path: file })) };
+      const files = this.git("ls-tree", "-r", sha).split("\n");
+      const tree = files.map((line) => {
+        const [mode, type, blob, path] = line.split(/\s/);
+        return { mode, type, sha: blob, path };
+      });
+      return { truncated: false, tree };
     }
     if (path === `commits/${sha}/status`) {
       return { statuses: [{ context: "test-guard", target_url: "", ...this.guard }] };
     }
     const lists: Record<string, () => unknown[]> = {
-      [`issues/${this.#pr}/comments`]: () => [
+      [`issues/${this.number}/comments`]: () => [
         ...(this.proofPosted ? [this.#proofComment()] : []),
         ...this.comments,
       ],
-      [`pulls/${this.#pr}/files`]: () => this.#changed(),
+      [`pulls/${this.number}/files`]: () => this.changed(),
       // Another ticket's, which a test puts at this one's commit.
-      [`pulls/${this.#pr + 1}/files`]: () => this.#changed(),
-      [`issues/${this.#pr}/events`]: () =>
+      [`pulls/${this.number + 1}/files`]: () => this.changed(),
+      [`issues/${this.number}/events`]: () =>
         this.labels.map(({ name, by }) => ({
           ...{ event: "labeled", label: { name }, actor: { type: by } },
           created_at: "2026-12-18T00:00:00Z",
@@ -333,12 +359,11 @@ export class ReviewGithub {
   }
 
   /** What the PR changes, or `to` since it and `from` parted, as GitHub lists files. */
-  #changed(from = "main", to = this.head) {
-    const status: Record<string, string> = { A: "added", M: "modified", D: "removed" };
+  changed(from = "main", to = this.head) {
     const lines = this.git("diff", "--name-status", "--no-renames", `${from}...${to}`);
     return lines.split("\n").flatMap((line) => {
       const [letter = "", filename] = line.split("\t");
-      return filename ? [{ filename, status: status[letter] ?? "changed" }] : [];
+      return filename ? [{ filename, status: STATUS[letter] ?? "changed" }] : [];
     });
   }
 
@@ -368,6 +393,15 @@ export class ReviewGithub {
       );
   }
 }
+
+/** `gh` with a ticket's PR as `github` has it. */
+export const withPr =
+  (gh: Gh, github: ReviewGithub): Gh =>
+  (args, signal) => {
+    const { number } = github;
+    const about = args[1] === "view" || args.some((arg) => arg.includes(`/${number}/`));
+    return about && args[0] !== "issue" ? github.gh(args) : gh(args, signal);
+  };
 
 /** A reviewer's answer: this verdict, with findings of these severities. */
 export const answer = (
@@ -431,6 +465,8 @@ export interface WorldOptions {
   registry?: (text: string) => string;
   /** Fix runs go through the real Claude Code adapter, with the `claude` fixClaude puts on PATH. */
   realFixes?: boolean;
+  /** The ticket's risk once its PR is open (openedWorld), as if it had been from the start; low otherwise. */
+  risk?: string;
   /** What each run's PR changes besides its page. */
   files?: Record<string, string>;
   /** The watch's clock, with the waits the engine really has; without it, none between checks. */
@@ -476,7 +512,7 @@ export async function reviewWorld(options: WorldOptions = {}) {
       await writeFile(join(work, name), text);
     }
     git("add", ".");
-    git("commit", "-qm", "a change");
+    git("commit", "-qm", "a change", "--allow-empty");
     git("push", "-q", "origin", `HEAD:refs/heads/${BRANCH}`);
     return github.head;
   };
@@ -619,6 +655,14 @@ export async function reviewWorld(options: WorldOptions = {}) {
 
 export type World = Awaited<ReturnType<typeof reviewWorld>>;
 
+/** Gives the world's ticket that risk, as if it had been from the start: without the plan it would have had. */
+export async function rate(w: World, risk: string) {
+  const others = DOCS_TICKET.filter((label) => !label.startsWith("risk:"));
+  w.github.issue.labels = [...others, `risk:${risk}`];
+  await w.sync();
+  w.inStore((store) => store.keepYes(w.key));
+}
+
 /** A world whose ticket is in review with its PR open, and a reviewer `claude` giving `answers`. */
 export async function openedWorld(answers: unknown[], options: WorldOptions = {}) {
   const claude = scripted("claude", answers);
@@ -627,26 +671,43 @@ export async function openedWorld(answers: unknown[], options: WorldOptions = {}
   const statuses = await w.run();
   const { state } = w.ticket();
   if (state !== "in_review") throw new Error(`not in review: ${state}, ${statuses}`);
+  if (options.risk) await rate(w, options.risk);
   return { w, seen: claude.seen };
+}
+
+/** What a real fix run makes, a commit of fix.md if nothing is said, and what it writes in its file of disputes. */
+export interface Handed {
+  made?: "a commit" | "a file" | "nothing";
+  disputed?: string;
+  /** It goes on once it has written all that, and says so in the world's file `handed`. */
+  hangs?: boolean;
 }
 
 /**
  * Puts a `claude` on the world's PATH for real fix runs. It waits for the file it answers (write it
  * to let the run go on), commits fix.md and asks for its push with `body`.
  */
-export async function fixClaude(w: World, body: string, held = false): Promise<string> {
+export async function fixClaude(
+  w: World,
+  body: string,
+  held = false,
+  { made = "a commit", disputed, hangs }: Handed = {},
+): Promise<string> {
   const go = w.file("go");
   if (!held && !existsSync(go)) await writeFile(go, "");
   await writeFile(w.file("fixed-body.md"), body);
+  await writeFile(w.file("disputed.md"), disputed ?? "");
   const script = `#!/bin/sh
 cat > /dev/null
 box=
 while [ $# -gt 0 ]; do [ "$1" = --add-dir ] && box=$2; shift; done
 echo started > '${w.file("started")}'
 while [ ! -e '${go}' ]; do sleep 0.05; done
-echo fixed > fix.md
-git add . && git -c user.name=f -c user.email=f@example.com commit -qm 'Fix what the review found'
-cat '${w.file("fixed-body.md")}' > "$box/pr-body.md"
+${made === "nothing" ? "" : "echo fixed >> fix.md"}
+${made === "a commit" ? "git add . && git -c user.name=f -c user.email=f@example.com commit -qm 'Fix what the review found'" : ""}
+${body && `cat '${w.file("fixed-body.md")}' > "$box/pr-body.md"`}
+${disputed === undefined ? "" : `cat '${w.file("disputed.md")}' > "$box/disputed.md"`}
+${hangs ? `echo handed > '${w.file("handed")}'; while :; do sleep 0.05; done` : ""}
 echo '{"type":"result","subtype":"success","is_error":false,"result":"done","permission_denials":[]}'
 `;
   await writeFile(join(w.bin, "claude"), script, { mode: 0o755 });

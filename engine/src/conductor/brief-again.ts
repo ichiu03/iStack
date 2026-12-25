@@ -7,6 +7,7 @@ import {
   askForPush,
   askTaste,
   type BriefInput,
+  clashOf,
   findings,
   fixSection,
   part,
@@ -17,7 +18,7 @@ import {
 import { lookFile, prFiles, saidFiles } from "./claude-worker.ts";
 import { SAVED_TAG } from "./isolation.ts";
 import { proofRule } from "./wanted-proof.ts";
-import type { Resume } from "./worker.ts";
+import type { Resume, SavedWork } from "./worker.ts";
 
 /** What is new to an agent that goes on with its own conversation. */
 export interface News {
@@ -53,6 +54,8 @@ const WENT: Partial<Record<Attempt["outcome"], string>> = {
   looked: "was a last look at what the tries before it took for granted",
   planned: "handed in its plan and built nothing",
   unplanned: "ended without a plan",
+  not_trivial:
+    "called its change trivial, which iStack didn't take, so nothing of it was handed in",
 };
 
 /** How the runs since the conversation began went, each with what ended it, quoted. */
@@ -90,9 +93,13 @@ export const theTicket = ({ title, body }: Pick<BriefInput, "title" | "body">) =
   `${title}\n\n${body.trim() || "(the issue has no body)"}`;
 
 /** Where the run is now: the old folders are gone, so what it remembers of them no longer holds. */
-export const newPlace = ({ dir, playbooks, otherPstack }: News, branch: string) =>
+export const newPlace = (
+  { dir, playbooks, otherPstack }: News,
+  branch: string,
+  saved?: SavedWork,
+) =>
   `- You are in a new clone, \`${dir}\`, on branch \`${branch}\`. The clone, outbox and temp folders you
-  remember are gone, and so is anything in them you didn't hand in: use only the paths given here.
+  remember are gone, and so is anything in them you didn't hand in${saved?.back ? ", but for the work put back in the new clone (below)" : ""}: use only the paths given here.
 - pstack is in \`${playbooks}\` now.${
     otherPstack
       ? " It has changed since: go by the skill above, not the one you remember, and read what you use of it again."
@@ -119,15 +126,15 @@ ${went(news.resume)}
 ${since(news)}
 
 ## This run
-${newPlace(news, branch)}
+${newPlace(news, branch, saved)}
 ${news.steps}
 - Effort: ${effort}. Budget, new for this run: ${minutes} min and $${usd}. It is stopped at
   ${minutes * hard} min or $${(usd * hard).toFixed(2)}.
 ${packages ? `- Packages: ${packages}\n` : ""}${fix ? askForPush(fix, pr.body) : askForPr(pr, number)}
 - A problem with the ticket goes in \`${said.problem}\`, and other problems you spot in \`${said.drafts}\`.
 ${askTaste(said.taste, input.left)}
-${part(skill)}${saved ? useSaved(saved) : ""}
-${undone ? undoneSection(undone) : ""}${fix ? fixSection(fix) : ""}${news.rewritten ? `## The ticket, which has changed\n${proofRule(input.body)}\n${theTicket(input)}\n` : ""}`;
+${part(skill)}${saved ? useSaved(saved, clashOf(fix)) : ""}
+${undone ? undoneSection(undone) : ""}${fix ? fixSection(fix, said.disputed) : ""}${news.rewritten ? `## The ticket, which has changed\n${proofRule(input.body)}\n${theTicket(input)}\n` : ""}`;
 }
 
 /**

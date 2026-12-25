@@ -9,9 +9,10 @@ import { DatabaseSync } from "node:sqlite";
 import { routingInput } from "../engine/src/conductor/route.ts";
 import { Runner } from "../engine/src/conductor/run.ts";
 import { Starts } from "../engine/src/conductor/starts.ts";
+import type { Gh } from "../engine/src/gh.ts";
 import { loadPrices } from "../engine/src/ledger/prices.ts";
 import { KEY, storeAt } from "./cant-do-world.ts";
-import type { Act } from "./fake-resuming-claude.ts";
+import type { Act, Change } from "./fake-resuming-claude.ts";
 import { FAKE_REPO } from "./github-fake.ts";
 import { ReviewGithub } from "./review-world.ts";
 import { REGISTRY, runWorld } from "./worker-fake.ts";
@@ -58,7 +59,27 @@ export function asLeftByADeadEngine(path: string, attempt: number, ended = false
   );
 }
 
-export async function oneOwnerWorld(...plan: Act[]) {
+/**
+ * An engine that dies as it asks GitHub for a new text of the pull request, its run's commit there already:
+ * `gh` is its own. Once `dead` resolves the next engine may take over; `gone` lets go of what still waits.
+ */
+export function diesAtTheText(path: string, gh: Gh) {
+  const [asked, over] = [Promise.withResolvers<void>(), Promise.withResolvers<string>()];
+  const dying: Gh = (args, signal) => {
+    if (args[0] !== "pr" || args[1] !== "edit") return gh(args, signal);
+    asked.resolve();
+    return over.promise;
+  };
+  const dead = asked.promise.then(() =>
+    sqlOn(
+      path,
+      `UPDATE attempts SET owner_pid = ${2 ** 30}, owner_started = 'long ago' WHERE ended_at IS NULL`,
+    ),
+  );
+  return { gh: dying, dead, gone: () => over.reject(new Error("its engine is gone")) };
+}
+
+export async function oneOwnerWorld(...plan: (Act | Change)[]) {
   const w = await runWorld();
   const file = (name: string) => join(w.dir, name);
   await writeFile(file("plan.json"), JSON.stringify(plan));
@@ -144,7 +165,7 @@ export async function oneOwnerWorld(...plan: Act[]) {
 }
 
 /** That world, with the user's one yes given. */
-export async function approvedWorld(...plan: Act[]) {
+export async function approvedWorld(...plan: (Act | Change)[]) {
   const w = await oneOwnerWorld(...plan);
   await w.approve();
   return w;

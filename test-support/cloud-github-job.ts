@@ -27,6 +27,7 @@ import {
   isListed,
   keyFile,
   logFile,
+  loginFile,
   sealedFile,
   writeRun,
 } from "./cloud-github.ts";
@@ -72,6 +73,9 @@ async function work(): Promise<void> {
       ...{ CLOUD_JOB_PARCELS: `http://127.0.0.1:${port}/blobs`, CLOUD_JOB_TOKEN: TOKEN },
       ...{ CLOUD_JOB_RUNS: `http://127.0.0.1:${port}/runs`, CLOUD_JOB_LOOK_MS: "20" },
       CLOUD_JOB_KEY: readFileSync(keyFile(hub), "utf8"),
+      CLAUDE_CODE_OAUTH_TOKEN: existsSync(loginFile(hub))
+        ? readFileSync(loginFile(hub), "utf8")
+        : "made-up",
     },
   });
   closeSync(log);

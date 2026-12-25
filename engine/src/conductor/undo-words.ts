@@ -1,12 +1,14 @@
 // What the store says, in plain words, of merges that broke the default branch: for the window, for the
 // ticket, and for what holds every other merge. What finds them and undoes them is undo.ts.
 // See docs/architecture.md, "When main breaks".
-import type { MainView, TicketKey } from "../api.ts";
+import type { AutoMergeSetting, MainView, TicketKey } from "../api.ts";
 import type { TicketStore } from "./store.ts";
 import type { WatchRow } from "./undo-rows.ts";
 
 /** Why an undo waits that only the user's yes to its changed tests holds up. */
 export const LABEL = "it takes back tests or checks, so it needs your tests-approved label";
+/** How it ends what GitHub itself has against an undo, which may pass by itself: a check that still runs. */
+export const ON_GITHUB = "so see on GitHub what it needs";
 /** What is said of a merge since which main had passed its checks, before it failed them again. */
 export const REPAIRED = "main had passed its checks with it, so repair main yourself";
 const HOLDS = "iStack merges nothing else by itself until main passes again.";
@@ -82,6 +84,13 @@ export function mainHolds(store: TicketStore, repo: string, now: Date): string |
   return `iStack hasn't been able to look at main since it merged ${pull(unseen.pr)}, so it merges nothing else by itself until it has.`;
 }
 
+/**
+ * Why no clash with the default branch is settled now, or null: what is undone there may change what
+ * clashes, and what was settled would fail the same checks.
+ */
+export const mainFirst = (...of: Parameters<typeof mainHolds>): string | null =>
+  mainHolds(...of) && "main has to pass its checks first";
+
 /** How things are with the default branch after the engine's merges, and the merge that is about. */
 export interface MainStand extends MainView {
   row: WatchRow;
@@ -125,6 +134,17 @@ export function mainStands(
   if (now.getTime() - Date.parse(last.seen_at) > TOLD_MS) return null;
   const says = `iStack can't tell whether ${pull(last.pr)} broke main: ${last.why}. It undoes nothing.`;
   return { row: last, broken: false, says, yours: asksUser(last.why) };
+}
+
+/** Why nothing is merged by itself (`held`), as it is with merging by itself as the user has set it. */
+export function heldAs(
+  store: TicketStore,
+  repo: string,
+  { auto_merge, held }: AutoMergeSetting,
+  now: Date,
+): string | null {
+  const main = held === null ? null : mainStands(store, repo, now, auto_merge === "on");
+  return main?.broken ? main.says : held;
 }
 
 /** What the window says of the default branch after the engine's merges; nothing while it is fine. */

@@ -92,6 +92,8 @@ export interface ReviewInput {
     changed?: ChangedFile[];
     /** A clean clone at the head commit, with no git folder; null for adapters that need none. */
     clone: string | null;
+    /** The files it settled a clash with the base in, by a merge it holds, one line each. */
+    settled?: string[];
     /** The same of `base`, for an adapter that runs both. */
     before?: string;
     /** Why the packages `before` names mustn't be installed outside a sandbox; null when they may. */
@@ -120,6 +122,11 @@ export interface ReviewInput {
   signal: AbortSignal;
   /** For one of a group (group.ts): what it looks for besides. */
   angle?: Angle;
+  /**
+   * The kinds of mistake found in this repo before, by the names they were given (alfred/found-twice.ts). Never left out: a
+   * planted change without them would show that it is one.
+   */
+  kinds: string[];
 }
 
 /** What one fresh agent of a group is told, that the others aren't. */
@@ -128,7 +135,7 @@ export interface Angle {
   checks: string[];
   /** As it runs the change. */
   runs: string[];
-  /** The problems found in an earlier commit, quoted, for the one that looks at their fix. */
+  /** What a check before found, quoted: for the one that looks at its fix, or a group that settles a dispute of it. */
   earlier?: string;
 }
 

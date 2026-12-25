@@ -44,6 +44,8 @@ export interface CloudRequest {
   minutes?: string;
   /** "yes" for a run that may change nothing: a last look, or one that only plans (claude-worker.ts). */
   look?: string;
+  /** For work that settles a clash: the default branch's commit to merge in, which the job begins. */
+  merge?: string;
 }
 
 /** What a run showed (evidence.ts), as it crosses: each file by its path in the evidence folder, in base64. */
@@ -65,7 +67,7 @@ export interface CloudResult {
   branch: string;
   /** The branch's commit; `base` when the agent committed nothing. */
   tip: string;
-  /** A git pack of what `tip` adds to `base`, in base64; empty when nothing. */
+  /** A git pack of what `tip` adds to `base`, and to `merge`, in base64; empty when nothing. */
   pack: string;
   /** The PR it asked for, as it wrote them; `body` is null when it asked for none. */
   title: string | null;
@@ -84,6 +86,8 @@ export interface CloudResult {
   ticketProblem?: string | null;
   drafts?: string | null;
   taste?: string | null;
+  disputed?: string | null;
+  trivial?: string | null;
   /** The edit it drafted of the skill that proves a change (skillEditFile). */
   skill?: string | null;
   looked?: string | null;
@@ -108,13 +112,16 @@ export interface OpenedResult extends CloudResult {
 }
 
 /**
- * What the job hands back instead of a result when it can't open the parcel, so no agent was started:
- * its key isn't the one the parcel's is sealed to (`key`), or it can't make out what is in it (`words`).
+ * What the job hands back instead of a result when it started no agent, for want of what only the user can
+ * put right: its key isn't the one the parcel's is sealed to (`key`), it can't make out what is in it
+ * (`words`), or it has no Claude login that could be one (`login`).
  */
 const UNOPENED = {
   key: "the key on GitHub isn't this Mac's: run pnpm cloud-key again",
   words:
     "the job on GitHub couldn't make out what it was sent: it and this iStack aren't of one version",
+  login:
+    "the Claude login on GitHub is missing or isn't one line: save it again as CLAUDE_CODE_OAUTH_TOKEN in istack-agents",
 };
 export const unopened = (what: keyof typeof UNOPENED) => JSON.stringify({ unopened: what });
 
@@ -204,6 +211,7 @@ const REQUEST: Record<keyof CloudRequest, Check> = {
   brief: text(BRIEF_BYTES),
   minutes: optional(matches(/^\d{1,4}(?:\.\d{1,3})?$/)),
   look: optional(matches(/^yes$/)),
+  merge: optional(matches(COMMIT)),
 };
 
 const INPUTS: Record<keyof CloudInputs, Check> = {
@@ -231,6 +239,8 @@ const RESULT: Record<keyof CloudResult, Check> = {
   ticketProblem: optional(text(PR_LIMITS.body)),
   drafts: optional(text(PR_LIMITS.body)),
   taste: optional(text(PR_LIMITS.body)),
+  disputed: optional(text(PR_LIMITS.body)),
+  trivial: optional(text(PR_LIMITS.body)),
   skill: optional(text(PR_LIMITS.body)),
   looked: optional(text(PR_LIMITS.body)),
   plan: optional(text(PR_LIMITS.body)),

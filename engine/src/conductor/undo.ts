@@ -54,7 +54,7 @@ import {
   undoBranch,
 } from "./undo-git.ts";
 import type { WatchRow } from "./undo-rows.ts";
-import { LABEL, REPAIRED } from "./undo-words.ts";
+import { LABEL, ON_GITHUB, REPAIRED } from "./undo-words.ts";
 import { Watch } from "./watch.ts";
 
 const POLL_MS = 5_000;
@@ -439,7 +439,9 @@ export class Undos extends Watch<MergesDeps> {
   }
 
   /** Pushes the undo noted; what to note when that can't be done, else null. */
-  async #push({ pr }: WatchRow, head: string): Promise<Change | null> {
+  async #push({ repo, pr }: WatchRow, head: string): Promise<Change | null> {
+    // Nothing goes to GitHub while the settings' line on another repo can't be read, this branch neither.
+    await this.#place.isolation.apart?.(repo);
     const pushed = await pushUndo(this.#place, pr, head, (push) => this.#do(push));
     if (pushed === "refused") return {};
     if (pushed === "lost") return { undo_head: null, next_at: this.#in(0) };
@@ -475,7 +477,7 @@ export class Undos extends Watch<MergesDeps> {
       return `it no longer goes into ${base}, so set that back on GitHub`;
     if (view.headRefOid !== headRefOid) return NOT_OURS;
     const why = blocked(view);
-    return why && why !== WORKING_IT_OUT ? `${why}, so see on GitHub what it needs` : why;
+    return why && why !== WORKING_IT_OUT ? `${why}, ${ON_GITHUB}` : why;
   }
 
   /**

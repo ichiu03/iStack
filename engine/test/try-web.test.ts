@@ -108,6 +108,21 @@ describe("trying a web app from the window", { timeout: 120_000 }, () => {
     expect(await world.copies()).toEqual([]);
   });
 
+  it("waits until the app serves, when that only tried its port out before, as Vite does", async () => {
+    // Its own port, open until someone calls, shut again for a while, and only then open for good.
+    const triesFirst = `import { createServer as opens } from "node:net";
+      import { createServer } from "node:http";
+      const at = [Number(process.env.PORT), "127.0.0.1"];
+      const serve = () => createServer((_, answer) => answer.end("It serves.")).listen(...at);
+      const tried = opens().listen(...at);
+      tried.once("connection", () => tried.close(() => setTimeout(serve, 1000)));`;
+    const world = await webTry(dir, {}, { "server.mjs": triesFirst });
+    const tries = press(world);
+    await vi.waitFor(() => expect(["open", "failed"]).toContain(tries.state?.phase), LONG);
+    expect(tries.state, tries.state?.says).toMatchObject({ phase: "open" });
+    expect(await get(world.opened()[1] ?? "")).toBe("It serves.");
+  });
+
   it("shows the data its own script made up, says so, and gives it no login and no home of the user's", async () => {
     const world = await webTry(dir);
     const tries = press(world);
@@ -194,7 +209,7 @@ await import("./server.mjs");
       await vi.waitFor(() => expect(tries.state?.phase).not.toBe("preparing"), {
         ...{ timeout: 300_000, interval: 500 },
       });
-      expect(tries.state).toMatchObject({ phase: "open" });
+      expect(tries.state, tries.state?.says).toMatchObject({ phase: "open" });
       const address = world.opened()[1] ?? "";
       expect(await get(address)).toContain("/@vite/client"); // served by Vite, at the name it was opened at
       expect(await get(`${address}main.js`)).toContain("Built by Vite");

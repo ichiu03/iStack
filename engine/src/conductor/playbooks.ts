@@ -84,10 +84,6 @@ ${place(dir)}
 - You commit, not your helpers, once you have read the diff and seen its checks pass.
 - A helper has the same limits as you. Say so in its kickoff, with this clone's folder, that it doesn't
   commit or open a PR, and a folder of its own in your outbox for files it throws away.
-- If the whole change is trivial, such as a typo, a word or one plain line, skip pstack: no playbook,
-  helper, decision log or comment step. You decide what is trivial, but a change to what the code decides,
-  allows or deletes never is, however short. Say in the PR, under What and why, that you took it as
-  trivial and why. The proof and the PR's parts stay the same.
 `;
 
 /** The same for a run that changes nothing: one that plans, or the last look. */

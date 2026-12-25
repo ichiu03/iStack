@@ -26,9 +26,12 @@ import { notUsual } from "../roles.ts";
 import { roughOn } from "../rough/on-ticket.ts";
 import { isAgain } from "./again.ts";
 import { agentChoices, isSentBack, prOf, waitingOn } from "./approval.ts";
+import { builtWords, unaskedWords } from "./autopilot.ts";
+import { AS_RISKY } from "./clashes.ts";
 import { ticketDecisions } from "./decision-log.ts";
 import { checkersView } from "./group.ts";
 import { againView, lastLookView, lastTry, notStarted, reasonWords } from "./last-try.ts";
+import { brokeMain, whyMerged } from "./merged-words.ts";
 import type { AgentWork } from "./name-rows.ts";
 import { shownTests } from "./named-tests.ts";
 import { planView } from "./plan.ts";
@@ -36,6 +39,7 @@ import { reviewWords } from "./review-words.ts";
 import type { RoutingInput } from "./route.ts";
 import type { TicketStore } from "./store.ts";
 import { missedPick, tasteView } from "./taste.ts";
+import { withoutPstack } from "./trivial.ts";
 import { reviewsState, reviewView } from "./verdict.ts";
 
 /**
@@ -126,12 +130,17 @@ function startView(store: TicketStore, { repo, number }: TicketKey, now: Date): 
   return { state: wait ?? "starting", at, why };
 }
 
-/** Why the engine last left the ticket's reviewed PR unmerged; null for another commit's reason. */
+/**
+ * Why the engine last left the ticket's reviewed PR unmerged, also while it is checked again for that; null for
+ * another commit's reason.
+ */
 function mergeWait(store: TicketStore, ticket: TicketKey): string | null {
   const pr = prOf(store, ticket);
   const row = pr === null ? undefined : store.merge(ticket.repo, pr);
+  if (row?.state !== "waiting") return null;
   const now = store.latestReview(ticket.repo, ticket.number)?.head;
-  return row?.state === "waiting" && row.head === now ? row.why : null;
+  const again = row.why?.endsWith(AS_RISKY);
+  return again || row.head === now ? row.why : null;
 }
 
 /** The run of a ticket on the board, as the store has it: see lastRun. */
@@ -209,6 +218,18 @@ interface Reading {
   now: Date;
 }
 
+/** What the user never okayed of a pull request: of iStack's merge of it, or before that of its plan. */
+function unaskedOf(store: TicketStore, ticket: RoutedTicket): { unasked?: string } {
+  const pr = prOf(store, ticket);
+  if (pr === null) return {};
+  if (HAS_WORK.includes(ticket.state)) return builtWords(store, ticket);
+  if (ticket.state !== "merged" || brokeMain(store, ticket.repo, pr)) return {};
+  const row = store.merge(ticket.repo, pr);
+  return row?.state === "merged" ? unaskedWords(row.proof) : {};
+}
+/** Where a ticket's pull request is with the user, or on its way to them. */
+const HAS_WORK: readonly TicketState[] = ["in_review", "needs_user"];
+
 /** One ticket as the board shows it; none for a `new` one. It waits for nothing before its log. */
 async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<BoardTicket[]> {
   const { store, input, reviews, most, now } = reading;
@@ -234,6 +255,7 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
     start: startView(store, ticket, now),
     run,
     pr: prOf(store, ticket),
+    ...(state === "merged" && whyMerged(store, ticket.repo, prOf(store, ticket))),
     ...lastTry(store, ticket),
     ...againView(store, ticket, most),
     ...againWhy(store, ticket, named),
@@ -243,6 +265,8 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
     ...tasteView(store, ticket),
     ...ticketDecisions(store, ticket),
     ...checkersView(store, ticket),
+    ...withoutPstack(store, ticket, prOf(store, ticket)),
+    ...unaskedOf(store, ticket),
     ...roughOn(store, ticket, body),
     ...(isSentBack(ticket) && { sent_back: true as const }),
     ...agentsOf(store, ticket),

@@ -30,7 +30,7 @@ import {
   sealedFile,
   unlistedFile,
 } from "./cloud-github.ts";
-import type { Act } from "./fake-resuming-claude.ts";
+import type { Act, Change } from "./fake-resuming-claude.ts";
 import { FAKE_REPO, world as githubWorld, issue } from "./github-fake.ts";
 import { filesUnder, oneOwnerWorld } from "./one-owner-world.ts";
 import { DOCS_TICKET, fakeRunGh, REGISTRY, type RunIssue } from "./worker-fake.ts";
@@ -57,7 +57,13 @@ const isPartial = (path: string) => basename(path).startsWith(".");
 export const isAsk = (args: string[]) => args.some((arg) => arg.endsWith("/dispatches"));
 
 /** `script` is what the agent does, wherever it runs; else the fake claude does `plan`. */
-export async function cloudWorld({ script, plan = [] }: { script?: string; plan?: Act[] } = {}) {
+export async function cloudWorld({
+  script,
+  plan = [],
+}: {
+  script?: string;
+  plan?: (Act | Change)[];
+} = {}) {
   const world = await oneOwnerWorld(...plan);
   const { w, file } = world;
   const agent = join(w.bin, "claude");
@@ -124,14 +130,19 @@ export async function cloudWorld({ script, plan = [] }: { script?: string; plan?
       }
     },
     /** Has another engine start what is due, and end at a step of it (cloud-engine.ts). */
-    engineThat(...[how, when, call]: [EngineIn["ends"]["how"], EngineIn["ends"]["when"], string]) {
+    engineThat(
+      ...[how, when, call, more = {}]: [
+        ...[EngineIn["ends"]["how"], EngineIn["ends"]["when"], string],
+        Pick<EngineIn, "clashes">?,
+      ]
+    ) {
       world.pass(60_000);
       const { prices: _, isolation, now: __, gh: ___, ...deps } = one.runner.deps;
       const given: EngineIn = {
         ...{ deps, hub, prsFile: w.prsFile, pricesFile: PRICES, issue: world.github.issue },
         ...{ mirrorsDir: isolation.mirrorsDir, now: world.clock.now.toISOString() },
         places: { workDir: file("work"), runsDir: file("runs") },
-        ends: { how, when, call },
+        ...{ ends: { how, when, call }, ...more },
       };
       const script = join(import.meta.dirname, "cloud-engine.ts");
       const engine = spawnSync(process.execPath, [script, JSON.stringify(given)], {

@@ -27,6 +27,7 @@ import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import { linuxSandbox } from "../bench/container.ts";
+import { addsTo, NEWEST_TAG, startMerge } from "./clash-run.ts";
 import { INSTALL, lockfileRefusal, preinstallEnv } from "./claude-adapter.ts";
 import {
   apiFailure,
@@ -454,13 +455,25 @@ class Work {
     const skill = await words("its edit of the skill", skillEditFile(log));
     const looked = await words("what it found", lookFile(log));
     const plan = await words("its plan", planFile(log));
-    // Nothing wrong with this one makes the run a failure: the engine says why none is kept.
+    // Nothing wrong with these makes the run a failure: a dispute is one, as is a change called trivial, and the engine says why there is no log.
     const unread = "(it couldn't be read)";
+    const disputed = await asked(saidFiles(log).disputed, PR_LIMITS.body).catch(() => unread);
+    const trivial = await asked(saidFiles(log).trivial, PR_LIMITS.body).catch(() => unread);
     const decisions = await asked(decisionsFile(log), DECISIONS_LIMIT).catch(() => unread);
     const problem = problems.join("; ") || null;
     const { base, branch } = this.#request;
     const rest = { finished: false, exit: null, ...end, problem, base, branch, title, body };
-    const said = { ticketProblem, drafts, taste, skill, looked, plan, decisions };
+    const said = {
+      ticketProblem,
+      drafts,
+      taste,
+      disputed,
+      trivial,
+      skill,
+      looked,
+      plan,
+      decisions,
+    };
     const more = { restProblem, ...said, resumed: this.resumed };
     const state = JSON.stringify([rest, more, this.#commits.tip, this.#commits.rest, printed]);
     if (state === this.#saved) return;
@@ -504,8 +517,8 @@ class Work {
 
   /** A pack of everything `commit` adds to the base, in base64. */
   async #packed(commit: string): Promise<string> {
-    const { base } = this.#request;
-    const limits = { input: `${commit}\n^${base}\n`, most: PUSH_LIMITS.bytes };
+    const { base, merge } = this.#request;
+    const limits = { input: `${commit}\n${addsTo(base, merge)}`, most: PUSH_LIMITS.bytes };
     const pack = await git(["pack-objects", "--revs", "--stdout", "-q"], limits);
     return commit === base ? "" : pack.toString("base64");
   }
@@ -525,13 +538,23 @@ class Work {
     await g("add", "-A", "--", ".", ":(exclude,glob)**/node_modules/**");
     const tree = await g("write-tree");
     if (tree === this.#tree) return;
-    const same = tree === (await g("rev-parse", `${tip}^{tree}`));
-    const rest = same ? tip : await g("commit-tree", tree, "-p", tip, "-m", "Unfinished work");
+    const nothing = tip === this.#request.base && tree === begun;
+    const same = nothing || tree === (await g("rev-parse", `${tip}^{tree}`));
+    const from = [tip, ...(await this.#unmerged(tip))].flatMap((one) => ["-p", one]);
+    const rest = same ? tip : await g("commit-tree", tree, ...from, "-m", "Unfinished work");
     const pack = await this.#packed(rest).catch((error) => {
       throw new Unread(`what it hadn't committed was left out: ${(error as Unread).message}`);
     });
     this.#commits = { tip, pack, rest };
     this.#tree = tree;
+  }
+
+  /** The commit the work was to merge in, while `tip` hasn't got it: what is uncommitted then ends that. */
+  async #unmerged(tip: string): Promise<string[]> {
+    const { merge } = this.#request;
+    if (!merge) return [];
+    const has = await said(["rev-list", "-n1", merge, `^${tip}`]);
+    return has ? [merge] : [];
   }
 
   /** The conversation's file, read again only once the agent has printed more. */
@@ -563,11 +586,18 @@ async function parcelOf(inputs: CloudInputs): Promise<Parcel | null> {
   try {
     return unpack(bytes, inputs, jobKey ?? "");
   } catch (error) {
-    const from = identity(inputs.request_id);
-    const why = unopened(error instanceof OtherKey ? "key" : "words");
-    await handBack(seal(why, inputs.public_key, from), from);
+    await handBackWhy(error instanceof OtherKey ? "key" : "words", inputs);
     return null;
   }
+}
+
+/** Hands back why this job starts no agent (cloud-result.ts), sealed as a result is. */
+async function handBackWhy(
+  what: Parameters<typeof unopened>[0],
+  { request_id, public_key }: Pick<CloudInputs, "request_id" | "public_key">,
+): Promise<void> {
+  const from = identity(request_id);
+  await handBack(seal(unopened(what), public_key, from), from);
 }
 
 /** How often GitHub is asked for the workflow's runs before the job gives up, and how far apart. */
@@ -654,7 +684,7 @@ async function electron(vars: Vars): Promise<string> {
 }
 
 /** The agent's own folders, the clone at the request's base, on its branch, and its program. */
-async function prepare({ base, branch }: CloudRequest, agent: string): Promise<string[]> {
+async function prepare({ base, branch, merge }: CloudRequest, agent: string): Promise<string[]> {
   const folders = [
     outbox(log),
     temp,
@@ -672,11 +702,19 @@ async function prepare({ base, branch }: CloudRequest, agent: string): Promise<s
   await write(join(temp, "npm", "package.json"), "{}");
   const pnpm = pnpmProgram(await packageJson(), join(temp, "npm"));
   await write(join(temp, "bin", "pnpm"), pnpm, "755");
+  if (merge) {
+    await git(["tag", NEWEST_TAG, merge]);
+    const g = (args: string[], vars: Vars) => said(args, { ms: CLONE_MS }, repo, vars);
+    begun = await startMerge(g, merge, join(temp, "begun.index"));
+  }
   if (!agent.endsWith(".ts")) return [agent];
   const program = join(home, "agent.ts"); // the checkout is out of the agent's reach
   await write(program, await readFile(agent, "utf8"));
   return [process.execPath, program];
 }
+
+/** The tree of its files as the merge of a clash was begun (startMerge), for work that settles one. */
+let begun: string | undefined;
 
 /** The agent, once it is started, and what it asks the model through. */
 let child: ChildProcess | undefined;
@@ -849,10 +887,6 @@ async function work(
 }
 
 async function main(): Promise<number> {
-  if (login !== undefined && !/^[\x21-\x7e]+$/.test(login)) {
-    console.log("The job couldn't start: its login isn't one line of plain characters.");
-    return 1;
-  }
   const [agent] = process.argv.slice(2);
   if (!agent) throw new Error("no agent given");
   const asked = requestIn(JSON.parse(await readFile(need("GITHUB_EVENT_PATH"), "utf8")));
@@ -865,6 +899,11 @@ async function main(): Promise<number> {
     return 0;
   }
   await mkdir(out, { recursive: true, mode: 0o700 });
+  if (login !== undefined && !/^[\x21-\x7e]+$/.test(login)) {
+    await handBackWhy("login", asked);
+    console.log("The job couldn't start: its login isn't one line of plain characters.");
+    return 1;
+  }
   const sent: (Partial<Parcel> & Pick<Parcel, "request">) | null =
     "parcel" in asked ? await parcelOf(asked) : { request: asked };
   if (!sent) {

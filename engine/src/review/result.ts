@@ -78,6 +78,10 @@ export interface GroupResult {
   checkers: Checker[];
   /** For the one that looked again after a small fix: the commit the whole group had judged. */
   after?: string;
+  /** For the whole group: every file the pull request changed then, by each name it had. */
+  files?: string[];
+  /** The hash of the ticket's text they judged it by. */
+  ticket?: string;
 }
 
 export interface ReviewResult {
@@ -94,12 +98,18 @@ export interface ReviewResult {
   summary: string;
   /** The commit judged. */
   reviewedHead: string;
-  /** Which adapter ran (`claude`, `fake`), or `ci` when CI's failures stood in for a review. */
+  /**
+   * Which adapter ran (`claude`, `fake`); or `ci` when CI's failures stood in for a review, and CLASH
+   * when a clash with the branch the PR goes into did.
+   */
   adapter: string;
   model: string | null;
   costUsd: number | null;
   minutes: number | null;
 }
+
+/** The adapter of a `fix` nobody reviewed for: the PR clashes with what has merged since. */
+export const CLASH = "clash";
 
 type SchemaType = "object" | "array" | "string" | "integer" | "number" | "boolean";
 
@@ -193,6 +203,8 @@ const GROUP: Schema = {
     why: text(500),
     checkers: { type: "array", maxItems: ANGLES.length, items: CHECKER },
     after: { type: "string", pattern: "^[0-9a-f]{40}$" },
+    files: { type: "array", items: { type: "string" } },
+    ticket: { type: "string", pattern: "^[0-9a-f]{64}$" },
   },
   required: ["why", "checkers"],
   additionalProperties: false,

@@ -2,7 +2,7 @@
 // repo-scoped call; `gh api`, which has no `-R`, names the repo in its path), CI's run for the head
 // by workflow path, `test-guard`'s status, the ticket the PR closes, and a clean copy of the head.
 // Everything read here is data for the reviewer, never instructions to the engine.
-import { forRepo, type Gh, labelValue } from "../gh.ts";
+import { forRepo, type Gh, ticketLabels } from "../gh.ts";
 import { withOutput } from "./ci-log.ts";
 import { copyPr } from "./clone.ts";
 import { withScreenshots } from "./facts.ts";
@@ -111,9 +111,7 @@ export async function readTicket(gh: Gh, repo: string, body: string): Promise<Re
     number: issue.number,
     title: issue.title,
     body: issue.body ?? "",
-    type: labelValue(issue.labels, "type"),
-    risk: labelValue(issue.labels, "risk"),
-    size: labelValue(issue.labels, "size"),
+    ...ticketLabels(issue.labels),
   });
 }
 
@@ -184,6 +182,8 @@ export interface GatherRequest {
   ticket?: TicketText;
   /** The files kept of what the ticket's runs showed (keptFiles); left out when that isn't known. */
   kept?: string[];
+  /** The kinds of mistake found in the repo before; left out where nobody kept them, as in `pnpm review`. */
+  kinds?: string[];
   /** The review's budget for a ticket of this size (null: no ticket, or no `size:` label). */
   budgetFor: (size: string | null) => ReviewInput["budget"];
   signal: AbortSignal;
@@ -237,6 +237,7 @@ export async function gatherInput(request: GatherRequest): Promise<ReviewInput> 
     transcript: request.transcript,
     rules: copy.rules,
     budget: request.budgetFor(ticket?.size ?? null),
+    kinds: request.kinds ?? [],
     signal: request.signal,
   };
 }

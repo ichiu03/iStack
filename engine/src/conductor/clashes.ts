@@ -2,21 +2,33 @@
 // same file, the one opened later waits for the first, and is then checked again with its changes
 // (turns.ts).
 // See docs/architecture.md, "Merging by itself".
-import type { Ticket, TicketKey } from "../api.ts";
-import { forRepo, type Gh } from "../gh.ts";
+import type { Ticket, TicketKey, TicketState } from "../api.ts";
+import { forRepo, type Gh, listed } from "../gh.ts";
+import { viewPr } from "../review/gather.ts";
 import { plain } from "../review/plain.ts";
 import { prOf } from "./approval.ts";
+import { lacksRoom } from "./clash-turns.ts";
 import { type ChangedFile, MOST_FILES, pathsOf } from "./risk.ts";
 import type { TicketStore } from "./store.ts";
 
 export const FIRST = "so it waits for that one to merge";
 export const AGAIN = "so iStack updates its branch and checks it again";
+/** The same for one whose check knew of less risk (`riskStep`, turns.ts). */
+export const AS_RISKY = "so iStack checks it again as that";
 
-/** Whether what is said of why a PR isn't merged is a clash, which the user has nothing to do about. */
-export const settlesItself = (said: string) => said.includes(FIRST) || said.includes(AGAIN);
+/** Whether what is said of why a PR isn't merged is iStack's to settle, so that the user has nothing to do about it. */
+export const settlesItself = (said: string) =>
+  [FIRST, AGAIN, AS_RISKY].some((words) => said.includes(words));
 
 /** Why a PR's review can't start: it clashed before its checks ran, and GitHub runs none until it doesn't. */
 export const NO_CHECKS = "the PR has conflicts, so CI won't run on it until its branch is updated";
+
+/**
+ * Why a PR waits that only GitHub finds conflicts in, as with a file the repo's .gitattributes has git merge by
+ * a way of its own: there is nothing for an agent to settle.
+ */
+export const ONLY_GITHUB =
+  "GitHub says the PR has conflicts, and iStack finds none to settle, so its branch has to be updated there";
 
 /** What GitHub says of a PR that can't go into its branch as it is: nothing passes, until someone settles it. */
 export const CONFLICTS = "it has conflicts with the branch it goes into";
@@ -132,4 +144,42 @@ export async function clashOf(
     waits: null,
     left: `${named(stays)} is still open and changes ${stays.what}, ${LEFT}`,
   };
+}
+
+/** Where iStack still works on a ticket's PR by itself, so that it won't hold others up for long. */
+const GOING: readonly TicketState[] = ["in_review", "approved", "running"];
+
+/**
+ * Why the clash of a ticket's PR isn't settled yet, in plain words; null when it is its turn. The oldest
+ * PR goes first: while iStack works on one opened before that clashes too, or changes the same files,
+ * settling this one could have to be done again. So it could while the user hasn't closed or merged one
+ * that nobody works on any more.
+ */
+export async function clashWaits(
+  store: TicketStore,
+  gh: Gh,
+  ticket: TicketKey,
+  pr: number,
+): Promise<string | null> {
+  const { repo } = ticket;
+  const going = (one: Earlier) => {
+    const state = store.ticket(repo, one.number)?.state;
+    return state !== undefined && GOING.includes(state) && !lacksRoom(store, { repo, ...one });
+  };
+  const earlier = earlierThan(store, ticket, pr).filter(going);
+  const left = leftBefore(store, ticket, pr);
+  for (const one of earlier) {
+    const { state, mergeable } = await viewPr(gh, repo, one.pr);
+    if (state !== "OPEN" || mergeable === "MERGEABLE") continue;
+    const what =
+      mergeable === "CONFLICTING"
+        ? "clashes too"
+        : "GitHub is still working out whether it clashes";
+    return `PR #${one.pr} (ticket #${one.number}) was opened first and ${what}, so it waits for that one`;
+  }
+  if (!earlier.length && !left.length) return null;
+  const filesOf = (of: number) => listed<ChangedFile>(gh, `repos/${repo}/pulls/${of}/files`);
+  const others = { earlier, left };
+  const by = await clashOf(gh, { repo, files: await filesOf(pr) }, others, filesOf);
+  return by.waits ?? by.left;
 }

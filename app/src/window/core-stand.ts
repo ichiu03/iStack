@@ -13,6 +13,7 @@ import type {
   StartView,
   TicketState,
 } from "../../../engine/src/api.ts";
+import { onAutopilot } from "./core-autopilot.ts";
 import { modelLine, plainText, quoted } from "./core-names.ts";
 import { partOf, waitsOf } from "./core-order.ts";
 import { aboutToStart, planning, planningWords } from "./core-plan.ts";
@@ -88,7 +89,7 @@ const TIMES = ["Didn't finish", "Failed once", "Failed twice"];
 function triedMark({ outcome, failures, saved }: LastTry): string {
   if (outcome === "stopped") return "You stopped it";
   // None of these counts as a failed run (RUN_OUTCOMES).
-  if (["orphaned", "unstarted", "outside"].includes(outcome)) return "Didn't finish";
+  if (["orphaned", "unstarted", "outside", "not_trivial"].includes(outcome)) return "Didn't finish";
   if (outcome === "killed" && saved) return "Didn't finish";
   return TIMES[failures] ?? `Failed ${failures} times`;
 }
@@ -155,7 +156,7 @@ function waiting(ticket: BoardTicket): Said {
   const held = newYes(ticket);
   const ended = last && lastEnded(last);
   const why = [ended?.because, held].filter(Boolean).join(" ") || null;
-  if (ticket.plan?.step === "waits") {
+  if (ticket.plan?.step === "waits" && !ticket.plan.skips) {
     const okay = { tag: "Plan ready", actions, mainLabel: "Okay the plan" };
     const log = last && { hasLog: true, calm: ended?.calm };
     return said("Its plan waits for your okay", { ...okay, because: why, ...log });
@@ -373,23 +374,26 @@ const REVIEWS: Record<ReviewsState["state"], string> = {
 
 /** Why a ticket in review isn't ready yet. */
 function reviewWait({ run }: BoardTicket, { board }: State): string {
-  const { review, review_wait } = run ?? {};
+  const { review, review_wait, merge_wait } = run ?? {};
+  const reviews = board?.reviews.state ?? "on";
   if (review_wait) {
-    const what = board?.reviews.state === "off" ? "It" : "Its review";
+    const what = reviews === "off" ? "It" : "Its review";
     return `${what} is waiting: ${review_wait}`;
   }
   if (review?.verdict === "ship") {
     const left = review.notes.join("; ") || "the last checks are still running";
     return `The review passed. Not ready yet: ${left}`;
   }
+  if (merge_wait && reviews === "on") return `Not merged: ${merge_wait}.`; // it is checked again for that
   if (review) return "Its pull request is being reviewed.";
-  return REVIEWS[board?.reviews.state ?? "on"];
+  return REVIEWS[reviews];
 }
 
 /** Why iStack hasn't merged a ready ticket by itself, while it may; null when it has nothing to say. */
 function notMerged(ticket: BoardTicket, state: State): string | null {
   const { autoMerge } = state;
-  if (autoMerge?.auto_merge !== "on" || autoMerge.held) return null;
+  const may = autoMerge?.auto_merge === "on" || onAutopilot(state, ticket.number);
+  if (!may || autoMerge?.held) return null;
   const waits = waitsFor(ticket, state);
   if (waits) return waits.not_merged; // by what GitHub shows now, not at the last look at merging it
   return ticket.run?.merge_wait ? `Not merged: ${ticket.run.merge_wait}.` : null;
@@ -457,7 +461,10 @@ function inReview(ticket: BoardTicket, state: State): Said {
 function shipped(ticket: BoardTicket, state: State): Said {
   const actions = [...openPr(ticket), ...tryActions(ticket, state)];
   const main = waitsFor(ticket, state);
-  if (!main) return said("Shipped", { actions });
+  if (!main) {
+    const because = [ticket.why_merged, ticket.unasked].filter(Boolean).join(" ") || null;
+    return said("Shipped", { because, calm: true, actions });
+  }
   const because = plainText(state, main.what);
   return said("Main needs you", { tag: "Main needs you", tone: "problem", because, actions });
 }
@@ -513,5 +520,12 @@ function pressed(said: Said, ticket: BoardTicket, state: State): Said {
   return { ...said, actions: [first, ...actions], gained: first, gainedLabel: label, main: first };
 }
 
+/** With what the user never okayed of a pull request that isn't merged yet: that is said after all else. */
+function withUnasked(said: Said, { state, unasked }: BoardTicket): Said {
+  if (!unasked || state === "merged") return said; // `shipped` says it
+  if (said.because === null) return { ...said, because: unasked, calm: true };
+  return { ...said, because: `${said.because.replace(/\.$/, "")}. ${unasked}` };
+}
+
 export const stand = (ticket: BoardTicket, state: State, now: number): Said =>
-  pressed(STANDS[ticket.state](ticket, state, now), ticket, state);
+  pressed(withUnasked(STANDS[ticket.state](ticket, state, now), ticket), ticket, state);
