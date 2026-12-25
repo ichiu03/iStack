@@ -63,7 +63,10 @@ async function expectOnly(s: Shown, repo: string) {
   await expect(s.page.locator(others)).toHaveCount(0);
 }
 
-/** Presses `button` until it counts: for a second after a switch no yes is taken, as nobody has read it yet. */
+/**
+ * Presses `button` until it counts. For a second after a switch no yes is taken, as nobody has read it yet,
+ * and after one the window made by itself no click but on the repo's name.
+ */
 const pressed = (button: Locator, counted: () => Promise<boolean>) =>
   expect
     .poll(async () => {
@@ -318,8 +321,7 @@ for (const look of LOOKS) {
       );
       await fits(s, "repos-off");
       // With one repo on, the name is what it always was: a button to its page.
-      await s.by(IDS.noticeAction).click();
-      await expect(s.by(IDS.notice)).toHaveCount(0);
+      await pressed(s.by(IDS.noticeAction), async () => (await s.by(IDS.notice).count()) === 0);
       await fits(s, "repos-one");
       await s.by(IDS.repo).click();
       await expect.poll(s.opened).toEqual([`https://github.com/${DEMO}`]);
