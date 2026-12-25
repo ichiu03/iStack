@@ -891,3 +891,7 @@ change 4.2; those stay as built until their replacement is in.
 - 2026-12-25, 09:38: 10.2 (the daily limit is the only limit) is in with #185 (9a40de69): 70 of 75. `check` passed at 5d3c689a; its macos-15 job never got a machine and "New tests" was still running.
   GitHub couldn't make the merge itself (two merge bases), so this log was joined once more; nothing but this file differs from what was tested. Its join with #191 is made on this Mac (6f2a0c5f, 124
   related tests pass): a check has no budget of its own any more, so an install in one has its ten minutes. It is pushed once the fresh check of #191 has answered. Left: 10.4, 10.9, 10.13.
+- 2026-12-25, 09:58: the fresh check of #191 (new packages in a part) said "fix first", with two faults, both shown on this Mac. An install could lock its copy of the code (a flag, an access list,
+  no rights), and then the real code was deleted and the run went on over the copy. And a program it left behind could hold its output open, so that the install never ended. Both are fixed in d43cc151, with ten new
+  test cases, all seen failing first; a locked `node_modules` had the same cause. The sandbox itself held. No second check: the fixes are small, and proven behind this Mac's real lock. The same push joins the
+  daily limit (#185). `delete.ts` stays as it was, as its tests pin what it does. Started: 10.4 step 3 (small pull requests that land while a Mac run works), in the daily limit's session.
