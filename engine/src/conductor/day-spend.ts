@@ -15,11 +15,16 @@ export const DAY_STARTS_TABLE = `CREATE TABLE IF NOT EXISTS day_starts (
 
 const REVIEW = "'review ' || repo || '#' || number || '@' || head || ' ' || started_at";
 
+const PIECE =
+  "'piece ' || repo || '#' || number || '/' || attempt || '-' || n || ' ' || started_at";
+
 /** All that costs money: each with its name, its dollars so far and when it started. */
 const ITEMS = `SELECT 'run ' || repo || '#' || number || '/' || attempt AS item, usd, started_at,
       ended_at IS NULL AS going FROM attempts
   UNION ALL SELECT ${REVIEW}, usd - ${EARLIER}, started_at, ended_at IS NULL FROM reviews
   UNION ALL SELECT ${REVIEW}, usd, started_at, 0 FROM earlier_reviews
+  UNION ALL SELECT ${PIECE}, usd, started_at, state = 'checking' FROM pieces WHERE started_at IS NOT NULL
+  UNION ALL SELECT ${PIECE}, usd, started_at, 0 FROM earlier_piece_checks
   UNION ALL SELECT 'planted ' || id, usd, started_at, ended_at IS NULL FROM planted_checks
   UNION ALL SELECT 'pstack ' || id, usd, started_at, ended_at IS NULL FROM pstack_updates
   UNION ALL SELECT 'alfred ' || id, usd, started_at, ended_at IS NULL FROM alfred_runs`;

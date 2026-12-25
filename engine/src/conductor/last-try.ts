@@ -15,6 +15,7 @@ import { CLASH, type ReviewResult } from "../review/result.ts";
 import { isAgain, lastClashed } from "./again.ts";
 import { isUnproven } from "./catch-up-picks.ts";
 import { commitsLeft, filesLeft } from "./left-out.ts";
+import { afterPiecesWords, handedParts, piecesWords } from "./piece-words.ts";
 import { PLANNED } from "./plan.ts";
 import { reviewWords } from "./review-words.ts";
 import type { PendingFix, TicketStore } from "./store.ts";
@@ -178,7 +179,7 @@ export function secretPr(store: TicketStore, { repo, number }: TicketKey): numbe
 const WITHOUT_PR: readonly RunOutcome[] = [
   ...(["failed", "killed", "orphaned", "unstarted", "stopped", "outside"] as const),
   ...(["paused", "quiet"] as const),
-  ...(["ticket_problem", "unplanned", "not_trivial"] as const),
+  ...(["ticket_problem", "unplanned", "waiting", "not_trivial"] as const),
 ];
 
 /** What iStack writes in place of what an agent said of its ticket, when it has none of it. */
@@ -200,6 +201,8 @@ const FAILURES = /^\d+ failed attempts, the most before it comes back to you;/;
 const PROBLEM = /^attempt \d+ says the ticket is wrong, unclear or impossible:/;
 /** ... or it would be tried again, but nothing can take it. A route with an agent may say this too. */
 const RETRY = /^retry after attempt /;
+/** ... or someone else had a hand in one of its small pull requests (piece-words.ts, `theirsWords`). */
+const THEIRS = /^attempt \d+ waiting: someone else /;
 
 /** Why nothing can take a ticket, by how its reason ends (route.ts, `decideRoute`). */
 const NOT_TAKEN: [RegExp, string][] = [
@@ -277,8 +280,13 @@ const mayRun = (store: TicketStore, run: Attempt) =>
   "GitHub may still be running it: iStack stops it there as soon as GitHub lists it.";
 
 /** Why a run ended, and what became of its work, for the user. */
-const wentHow = (store: TicketStore, run: Attempt): string =>
-  [ended(run), mayRun(store, run), savedWords(store.savedBy(run), run)].filter(Boolean).join(" ");
+const wentHow = (store: TicketStore, run: Attempt): string => {
+  if (run.outcome === "waiting") return piecesWords(store, run);
+  const parts = handedParts(store, run) && piecesWords(store, run);
+  return [ended(run), parts, mayRun(store, run), savedWords(store.savedBy(run), run)]
+    .filter(Boolean)
+    .join(" ");
+};
 
 /** Whether the issue's body isn't the one approved, which the last run was given. */
 function issueChanged(store: TicketStore, { repo, number }: TicketKey): boolean {
@@ -303,11 +311,16 @@ export function triesOf(store: TicketStore, { repo, number }: TicketKey): string
   const sentBack = store
     .fixesAskedOf(repo, number)
     .map(({ attempt, result }) => ({ attempt, how: askedFor(result, prOf(attempt)) }));
+  const refused = store
+    .refused({ repo, number })
+    .map(({ attempt }) => ({ attempt, how: "One of its small parts was sent back." }));
   const broke = store
     .brokeMain({ repo, number })
     .map(({ attempt, pr }) => ({ attempt, how: undoneWords({ pr }) }));
   // One try a run, said by the last thing that went wrong with it.
-  const byRun = new Map([...sentBack, ...failed, ...broke].map((one) => [one.attempt, one]));
+  const byRun = new Map(
+    [...sentBack, ...refused, ...failed, ...broke].map((one) => [one.attempt, one]),
+  );
   const all = [...byRun.values()].sort((a, b) => a.attempt - b.attempt);
   return all.map(({ how }) => how);
 }
@@ -330,6 +343,12 @@ function whyAgain(store: TicketStore, { repo, number }: TicketKey, runs: Attempt
   return [since, fix && sentBack(store, { repo, number }, fix)].filter(Boolean).join(" ");
 }
 
+/** Whether what follows `last` is no other try: there was none, or its small pull requests came to no no. */
+const isFirst = (store: TicketStore, last: Attempt | undefined): boolean =>
+  !last ||
+  (last.outcome === "waiting" &&
+    !store.refused(last).some(({ attempt }) => attempt === last.attempt));
+
 /**
  * Which try a ticket is on, and why (AgainView), once an earlier run of it came to nothing and it goes
  * on: while its next run is queued without a new yes, or going. A run that planned was no try at it.
@@ -349,8 +368,7 @@ export function againView(
   const now = runs.at(-1) as Attempt;
   const before = running ? runs.slice(0, -1) : runs;
   const earlier = before.filter(({ outcome }) => !PLANNED.includes(outcome));
-  const last = earlier.at(-1);
-  if (!last) return {};
+  if (isFirst(store, earlier.at(-1))) return {};
   const look = store.lastLook(repo, number) !== undefined;
   const same = running ? store.resumed(now) : null; // null too while it is being set up
   const tries = store.failedTries(repo, number);
@@ -379,7 +397,7 @@ export function lastLookView(
 function waitsForTry(store: TicketStore, ticket: RoutedTicket): boolean {
   const { state, route } = ticket;
   if (state === "awaiting_approval") return !queuedTastes(store, ticket).length;
-  const cameBack = [FAILURES, RETRY, PROBLEM].some((one) => one.test(route?.reason ?? ""));
+  const cameBack = [FAILURES, RETRY, PROBLEM, THEIRS].some((one) => one.test(route?.reason ?? ""));
   return state === "needs_user" && cameBack;
 }
 const inCloud = (store: TicketStore, run: Attempt) => {
@@ -448,6 +466,8 @@ export function plainReason(route: Pick<Route, "agent" | "reason">): string {
   if (/^sent back by the user\b/.test(reason)) return "It was sent back by the user.";
   if (RETRY.test(reason)) return retryReason(route);
   if (PROBLEM.test(reason)) return CANT_DO;
+  const parts = afterPiecesWords(reason);
+  if (parts) return parts;
   if (!FAILURES.test(reason)) return reviewWords(reason);
   const failures = Number.parseInt(reason, 10);
   const times = ["", "once", "twice"][failures] ?? `${failures} times`;

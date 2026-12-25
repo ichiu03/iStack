@@ -12,6 +12,7 @@ import { dayStart } from "./day-spend.ts";
 
 export { dayStart } from "./day-spend.ts";
 
+import { piecesWait } from "./piece-words.ts";
 import { planStep } from "./plan.ts";
 import { macNeed, type RoutingInput, refreshTerms, toUser } from "./route.ts";
 import { type NewAttempt, onTicket, Refusal, type TicketStore } from "./store.ts";
@@ -318,7 +319,10 @@ function nextAttempt(
     minutes: most.minutes,
     usd_budget: most.usd,
     // AGENTS.md's branch convention; the ledger joins on it. A fix run works on its PR's branch.
-    branch: fix?.branch ?? `istack/${number}/${agent}/${attempt}`,
+    branch:
+      fix?.branch ??
+      store.ticketBranch(ticket)?.branch ?? // where its small pull requests go
+      `istack/${number}/${agent}/${attempt}`,
     fix_pr: fix?.pr ?? null,
     // The run's private clone (the column keeps its first name).
     worktree: join(places.workDir, repo, slug),
@@ -414,12 +418,18 @@ function giveToUser(store: TicketStore, ticket: RoutedTicket, why: string, now: 
   return { back: why, to: "needs_user" };
 }
 
-/** Leaves a ticket waiting for others, with a start that goes by itself, also when Run asked. */
-function hold(store: TicketStore, { repo, number }: TicketKey, why: string, now: Date): Claim {
+/** Leaves a ticket waiting for others, or for its own small pull requests, with a start that goes by itself, also when Run asked. */
+function hold(
+  store: TicketStore,
+  { repo, number }: TicketKey,
+  why: string,
+  now: Date,
+  wait: "ticket" | "piece" = "ticket",
+): Claim {
   const queued = store.start(repo, number);
   const id = queued?.id ?? randomUUID();
   if (!queued) store.queueStart({ repo, number, id, due_at: now.toISOString() });
-  store.setStartWait(id, { wait: "ticket", why });
+  store.setStartWait(id, { wait, why });
   return { back: why, to: "approved" };
 }
 
@@ -484,6 +494,13 @@ function keptBack(
   if (planStep(store, ticket) === "okay") {
     return waitAgain(store, ticket, "its plan waits for your okay", now);
   }
+  return heldBack(store, ticket, now);
+}
+
+/** Holds a ticket that waits for something of its own or for another ticket; null when it needn't. */
+function heldBack(store: TicketStore, ticket: RoutedTicket, now: Date): Claim | null {
+  const pieces = piecesWait(store, ticket);
+  if (pieces) return hold(store, ticket, pieces, now, "piece");
   const waits = judgeWaits(store, ticket);
   if (waits) return (waits.stuck ? giveToUser : hold)(store, ticket, waits.why, now);
   const turn = waitsItsTurn(store, ticket);

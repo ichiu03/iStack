@@ -396,6 +396,7 @@ function unapproveChanged(store: TicketStore, ticket: Ticket, now: Date): Ticket
 export function withdraw(store: TicketStore, { repo, number, state }: Ticket, now: Date): void {
   store.clearRoute(repo, number);
   if (state === "needs_user") store.forgetFailures(repo, number);
+  store.dropWaiting({ repo, number }, now.toISOString()); // its small pull requests go too
   store.setState(repo, number, "new", now);
 }
 
@@ -476,6 +477,7 @@ export function requeue(store: TicketStore, repo: string, number: number, now: D
     () => {
       store.clearRoute(repo, number);
       store.forgetFailures(repo, number);
+      store.dropWaiting({ repo, number }, now.toISOString());
       store.setState(repo, number, "new", now);
     },
   );

@@ -30,6 +30,8 @@ export interface BriefInput {
   pstack?: string;
   /** The pstack skills every run follows (see pstackSteps). */
   steps?: string;
+  /** What became of the small pull requests of the runs before it, and how it hands in its own (piece-brief.ts). */
+  pieces?: string;
   /** How it hands in an edit of the skill that proves a change, in a repo that has it (skillRule). */
   skill?: string;
   /** The logged mistakes that bear on its files (see mistakesSection). */
@@ -321,7 +323,7 @@ export function buildBrief(input: BriefInput): string {
   const { number, repo, branch, effort } = attempt;
   const { fix, saved, okayed, undone, planned, skill } = input;
   const work = [
-    ...[input.pstack, input.steps, input.mistakes].map(part),
+    ...[input.pieces, input.pstack, input.steps, input.mistakes].map(part),
     okayed && buildThis(okayed),
     undone && undoneSection(undone),
     fix && fixSection(fix, saidFiles(attempt.log).disputed),

@@ -3,6 +3,9 @@
 import { type Clone, defaultTip, git, hardened, SAFE } from "./isolation.ts";
 import { type ChangedFile, EMPTY, PICTURE_OR_FONT } from "./risk.ts";
 
+/** iStack doesn't take a run's change as trivial, so nothing of it was pushed (trivial.ts). Its message says why. */
+export class NotTrivial extends Error {}
+
 /** What a branch changes since it left the default branch. */
 export interface BranchChange {
   files: ChangedFile[];

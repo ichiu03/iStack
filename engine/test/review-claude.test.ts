@@ -201,6 +201,7 @@ async function hostileReview(answer: unknown) {
       transcript: `worker said: ${INJECTION}`,
       signal: new AbortController().signal,
     },
+    kinds: [],
   });
   const fake = await fakeClaude(root, answer);
   const env = {

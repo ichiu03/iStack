@@ -3,12 +3,15 @@
 // only memory, so a restarted engine carries on where the last one stopped, and the claim checks
 // its row inside its own transaction, so one approval never starts two runs. See
 // docs/architecture.md, "Starts".
+import type { RoutedTicket } from "../api.ts";
 import { errorWords } from "../gh-words.ts";
 import { plain } from "../review/plain.ts";
 import {
   type Limit,
   limitReached,
+  type MoneyLimit,
   misfit,
+  moneyLimit,
   moneyWords,
   NEVER_FITS,
   startLimits,
@@ -16,6 +19,7 @@ import {
 } from "./dispatch.ts";
 import { launch, type Workers } from "./launch.ts";
 import { pausedWait } from "./pause.ts";
+import { piecesWait } from "./piece-words.ts";
 import { routingInput } from "./route.ts";
 import type { QueuedStart, StartWait } from "./start-rows.ts";
 import { openStore, Refusal, type TicketStore } from "./store.ts";
@@ -228,15 +232,15 @@ export class Starts {
     const ticket = store.routedTicket(start.repo, start.number);
     const bodyHash = store.body(start.repo, start.number)?.hash ?? "";
     if (!ticket?.route?.agent || misfit(store, ticket, { input, bodyHash })) return false;
-    const waits = judgeWaits(store, ticket);
-    if (waits) {
-      if (waits.stuck || askDue(store, ticket, runner.now())) return false;
-      this.#waits(store, start, { wait: "ticket", why: waits.why });
-      return true;
-    }
-    const turn = waitsItsTurn(store, ticket);
-    if (turn) {
-      this.#waits(store, start, { wait: "ticket", why: turn });
+    const others = heldByOthers(
+      store,
+      ticket,
+      moneyLimit(store, limits, runner.now()),
+      runner.now(),
+    );
+    if (others === "ask") return false;
+    if (others) {
+      this.#waits(store, start, others);
       return true;
     }
     const limit = limitReached(store, ticket, { limits, cloud }, runner.now());
@@ -263,4 +267,25 @@ export class Starts {
     // Not awaited: setting a run up takes minutes, and the next start mustn't wait for it.
     this.#track(runner.start(run.attempt, run.ticket, run.body));
   }
+}
+
+/**
+ * What holds a start up besides the limits: its ticket's own small pull requests, whose check `limit` may hold
+ * up, or other tickets; "ask" when GitHub has to be asked about those again. Null for nothing.
+ */
+function heldByOthers(
+  store: TicketStore,
+  ticket: RoutedTicket,
+  limit: MoneyLimit | null,
+  now: Date,
+): StartWait | "ask" | null {
+  const pieces = piecesWait(store, ticket, limit);
+  if (pieces) return { wait: "piece", why: pieces };
+  const waits = judgeWaits(store, ticket);
+  if (waits) {
+    if (waits.stuck || askDue(store, ticket, now)) return "ask";
+    return { wait: "ticket", why: waits.why };
+  }
+  const turn = waitsItsTurn(store, ticket);
+  return turn ? { wait: "ticket", why: turn } : null;
 }

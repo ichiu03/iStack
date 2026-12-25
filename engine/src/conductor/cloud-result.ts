@@ -9,6 +9,7 @@ import { readPublicKey } from "./cloud-seal.ts";
 import { DECISIONS_LIMIT } from "./decision-log.ts";
 import { isShownPath, SHOWN_LIMITS } from "./evidence.ts";
 import { PR_LIMITS, PUSH_LIMITS } from "./isolation.ts";
+import { PIECE_LIMITS } from "./piece-take.ts";
 
 /**
  * What GitHub is given of a run, the workflow's inputs: ids, keys and nothing anyone could read. A run's
@@ -87,6 +88,8 @@ export interface CloudResult {
   drafts?: string | null;
   taste?: string | null;
   disputed?: string | null;
+  /** The small pull requests it handed in (piecesDir), each file's text by its number. */
+  pieces?: Record<string, string> | null;
   trivial?: string | null;
   /** The edit it drafted of the skill that proves a change (skillEditFile). */
   skill?: string | null;
@@ -192,6 +195,17 @@ const isEvidence: Check = (value) => {
   );
 };
 
+/** The most of the agent's pieces a result holds: one more than a run may hand in, so that the engine says so. */
+export const MOST_PIECES = PIECE_LIMITS.pieces + 1;
+
+const arePieces: Check = (value) => {
+  if (typeof value !== "object" || value === null) return false;
+  const all = Object.entries(value);
+  const isPiece = ([n, one]: [string, unknown]) =>
+    /^[1-9]\d?$/.test(n) && text(PR_LIMITS.body)(one);
+  return all.length <= MOST_PIECES && all.every(isPiece);
+};
+
 const isKey: Check = (value) => {
   try {
     return readPublicKey(String(value)).type === "public";
@@ -240,6 +254,7 @@ const RESULT: Record<keyof CloudResult, Check> = {
   drafts: optional(text(PR_LIMITS.body)),
   taste: optional(text(PR_LIMITS.body)),
   disputed: optional(text(PR_LIMITS.body)),
+  pieces: optional(arePieces),
   trivial: optional(text(PR_LIMITS.body)),
   skill: optional(text(PR_LIMITS.body)),
   looked: optional(text(PR_LIMITS.body)),

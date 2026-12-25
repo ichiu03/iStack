@@ -2,8 +2,23 @@
 // halfway, so it is done again from its start when there is room. What it cost counts; that it was stopped
 // doesn't, for no round of fixes, failure or stop. See docs/architecture.md, "The daily money limit".
 import { setTimeout as sleep } from "node:timers/promises";
+import type { TicketKey } from "../api.ts";
+import { dayStart } from "./day-spend.ts";
 import { goingLimit, type LimitFiles, moneyLimit } from "./dispatch.ts";
-import { inStore } from "./store.ts";
+import { inStore, type TicketStore } from "./store.ts";
+
+/** Why a check isn't started again and again, each day anew. */
+export const NO_DAY =
+  "doesn't fit in a day: it was stopped at the daily limit two days in a row, so raise the limit or switch it off";
+
+/**
+ * Notes that the check of a commit was stopped at the daily limit; answers whether it was the day before too. It
+ * would only ever spend each day's money again then, so it is the user's.
+ */
+export function noDayFor(store: TicketStore, of: TicketKey & { head: string }, now: Date): boolean {
+  const today = dayStart(now);
+  return store.limitReview(of, today, dayStart(new Date(Date.parse(today) - 1)));
+}
 
 /** Between two looks at what today has spent. */
 const LOOK_MS = 1_000;

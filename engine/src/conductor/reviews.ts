@@ -28,7 +28,7 @@ import { CLASH, OUTSIDE, type ReviewResult } from "../review/result.ts";
 import { reviewerNamed } from "../review/reviewers.ts";
 import { readNames } from "../settings.ts";
 import { keepPictures } from "../try/kept-pictures.ts";
-import { untilLimit } from "./check-limit.ts";
+import { NO_DAY, noDayFor, untilLimit } from "./check-limit.ts";
 import { readChecksChanged } from "./check-lines.ts";
 import { clashResult, KEPT, prClash } from "./clash-run.ts";
 import { settledFirst } from "./clash-turns.ts";
@@ -36,7 +36,7 @@ import { clashWaits, NO_CHECKS, ONLY_GITHUB } from "./clashes.ts";
 import { descendants, signal as signalAll } from "./claude-adapter.ts";
 import { toolEnv } from "./claude-worker.ts";
 import { removeTemp } from "./delete.ts";
-import { dayStart, startLimits } from "./dispatch.ts";
+import { startLimits } from "./dispatch.ts";
 import { disputeComment, disputeMarker } from "./dispute.ts";
 import { evidenceOf, keptFiles } from "./evidence-kept.ts";
 import { type Asking, groupFor, type Now, stillEnough } from "./group.ts";
@@ -54,6 +54,7 @@ import {
   waitFor,
   withSeat,
 } from "./outside-review.ts";
+import { piecesInCheck } from "./piece-words.ts";
 import { type Head, noteHead, prWaits } from "./pr-waits.ts";
 import { type Bill, failedReview, type Judged, judgeReview } from "./review-judge.ts";
 import type { Discard, NewReview, Review } from "./review-rows.ts";
@@ -131,10 +132,6 @@ const id = ({ repo, number }: TicketKey) => `${repo}#${number}`;
 /** Names a review: its ticket and commit. */
 const headId = (review: NewReview) => `${id(review)}@${review.head}`;
 const message = (error: unknown) => (error as Error).message;
-
-/** Why a check isn't started again and again, each day anew. */
-const NO_DAY =
-  "doesn't fit in a day: it was stopped at the daily limit two days in a row, so raise the limit or switch it off, then ask for another review";
 
 /** Why the daily limit holds a review up, and when it starts. */
 function cappedWords({ cap, unknown }: ClaimTerms): string {
@@ -905,7 +902,8 @@ export class Reviews {
     const ci = green ? "green" : "red";
     const none = { reviewer: { ...NONE, name: settings.adapter }, trial: false };
     const asked = green ? this.#toAsk(settings.adapter) : none;
-    if (!asked || this.#running.size >= settings.concurrency) return;
+    const checks = this.#withStore(piecesInCheck);
+    if (!asked || this.#running.size + checks >= settings.concurrency) return;
     const [review, context, { names }] = await Promise.all([
       this.#newReview(watched, pr, asked.reviewer.name),
       this.#verdictContext(),
@@ -955,18 +953,21 @@ export class Reviews {
   }
 
   /**
-   * One stopped at the daily limit is done again when there is room, from its start. Two days in a row it
-   * would only ever spend each day's money again: then it is the user's.
+   * One stopped at the daily limit is done again when there is room, from its start; the user's once that
+   * was so two days in a row.
    */
   #limited(review: NewReview): void {
-    const today = dayStart(this.#now());
-    const before = dayStart(new Date(Date.parse(today) - 1));
     this.#withStore((store) =>
       store.transaction(() => {
         const { repo, number, pr } = review;
-        if (store.review(review)?.verdict || !store.limitReview(review, today, before)) return;
+        if (store.review(review)?.verdict || !noDayFor(store, review, this.#now())) return;
         if (store.ticket(repo, number)?.state !== "in_review") return;
-        toUser(store, review, `the check of PR #${pr} ${NO_DAY}`, this.#now());
+        toUser(
+          store,
+          review,
+          `the check of PR #${pr} ${NO_DAY}, then ask for another review`,
+          this.#now(),
+        );
       }),
     );
   }

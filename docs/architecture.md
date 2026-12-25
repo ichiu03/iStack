@@ -94,7 +94,10 @@ process calls the engine.
   of it), `plan.ts`, `plan-rows.ts` and `brief-plan.ts` (a high-risk ticket's plan: its rules, its table
   and its brief), `taste.ts` and `taste-rows.ts` (questions of taste), `agent-words.ts` (what an agent
   wrote, as the user may read it), `planted.ts` (`Plants`: the final check tested with a change that is
-  wrong on purpose), `planted-rows.ts` (its `planted_checks` table), `look-rows.ts` (how long the user
+  wrong on purpose), `planted-rows.ts` (its `planted_checks` table), `pieces.ts` (`Pieces`: the watch that opens, checks and
+  lands a ticket's small pull requests, then opens its big one), `piece-rows.ts` (their tables), `piece-take.ts` (what a run
+  handed in, taken and checked), `piece-github.ts` (their branches and pull requests), `piece-check.ts` (the fresh agent's
+  look at one), `piece-next.ts` (what the ticket does after them), `piece-words.ts` and `piece-brief.ts` (what the user and the agent are told), `look-rows.ts` (how long the user
   looked at a finished ticket: the `looks` table), `review-minutes.ts` (`ReviewMinutes`: puts that in the
   ledger), `approvals.ts` (which of the changes they approved went wrong later), `history.ts` (whose
   lines each commit changed), `risky.ts` (what makes a merge risky, in words), `cli.ts` (`pnpm conductor
@@ -392,7 +395,7 @@ process calls the engine.
   `switched-off.ts`, `switched-off-rows.ts`, `risk.ts`, `reviews.ts`, `review-judge.ts`, `review-rows.ts`,
   `trivial.ts`, `trivial-rows.ts`, `outside-review.ts`, `outside-review-rows.ts`, `branch-files.ts`, `verdict.ts`, `group.ts`, `awake.ts`, `skill-edit.ts`, `proof-brief.ts`, `wanted-proof.ts`, `proof-desk.ts`, `prove-tool.ts`, `browser.ts`, `claude-worker.ts`, `secrets.ts`,
   `isolation.ts` (it runs the secret scan), `left-out.ts` and `put-back.ts` (what is saved of a killed run, and
-  how it comes back) and every `planted*.ts`, `evidence*.ts`, `cloud-*.ts` and `autopilot*.ts`; `engine/src/prove/`, what
+  how it comes back) and every `piece*.ts`, `planted*.ts`, `evidence*.ts`, `cloud-*.ts` and `autopilot*.ts`; `engine/src/prove/`, what
   proves a change in a web app; `engine/src/try/lock.ts`, the sandbox a pull request is
   tried in on the user's Mac, and `engine/src/try/web-app.ts`, which picks how tight that is), listed as `PROTECTED` in the script. `judged-lists.test.ts` ties these,
   `AGENTS.md` and `.istack/risk.yaml`, where each is high risk, to one another. Added files pass, except those in `ALWAYS`, which could fake or switch
@@ -970,6 +973,8 @@ is here keeps the others apart from it once it works on them too.
   (`namesFor`), and once more in `pushIncoming`; every `gh` call that writes in
   `guarded`; and drafts filed on a call in `whose.sh`. The reason never says the name, for a run's next agent
   is told it. A check's or a dispute's comment that is refused goes up without its words (`orShort`).
+- **Small pull requests** keep to it too: their words and commits as a run hands them in (`checkPieces`), and their commits once
+  more just before each push (`refuseNamed`), as they may wait for hours. The slot for checks and the two in CI are shared by all repos.
 - **What the guard doesn't do:** it catches the name, `owner/name` in any case and as addresses, JSON, Markdown
   and HTML write it. It doesn't look over an undo's push, whose code is on that repo already, nor what a cloud run
   is sent, which is encrypted. It doesn't catch the name without its owner, over two lines, or inside a compressed
@@ -1056,7 +1061,7 @@ is here keeps the others apart from it once it works on them too.
   effort, `minutes` and `usd_budget` (0; a cloud run's own limits), branch, worktree, log, session (Claude
   Code's session id), pid, `owner_pid` and `owner_started` (the engine that started it),
   `started_at`, `ended_at`, `outcome` (`running`, `pr`, `failed`, `killed`, `orphaned`,
-  `unstarted`, `stopped`, `superseded`, `ticket_problem`, `outside`, `paused` or `quiet`), `fix_pr` (migration 6: the PR a fix run continues), `reason`, `pr`, `usd` (live while it runs, then final), and `counted` (0 once the
+  `unstarted`, `stopped`, `superseded`, `ticket_problem`, `outside`, `paused`, `quiet` or `waiting`: "Small pull requests"), `fix_pr` (migration 6: the PR a fix run continues), `reason`, `pr`, `usd` (live while it runs, then final), and `counted` (0 once the
   ticket is requeued, so its failures start again from zero).
 - `saved_work` and `spotted` (`kept-rows.ts`, made when missing), keyed by the attempt: whether the
   work of a run that handed in no PR is saved, why some of it isn't, and whether it is `further` than what the run started from; and the other problems a run
@@ -1280,10 +1285,13 @@ is here keeps the others apart from it once it works on them too.
     of the save, else which files and why (`pausedWait`). What it left on this Mac stays ("Cleaning up").
   - A run that is still being set up (its clone, its packages) costs nothing and isn't stopped: it is paused as its
     agent starts.
-  - A check can't be paused halfway (`untilLimit`, `check-limit.ts`): a review or a planted check is stopped, what it
+  - A check can't be paused halfway (`untilLimit`, `check-limit.ts`): a review, a planted check or the check of a small pull request is stopped, what it
     cost counts, and it is done again from its start when there is room. That is no failure, no stop and no round of
     fixes. CI red is still sent back for a fix, as that asks no one. A review of the same commit that was stopped two days in
     a row (`limited_reviews`) doesn't fit in a day: it goes to the user, who may raise the limit and ask for it again.
+  - "Small pull requests" go on at the limit but for their checks: one is opened, and one that passed lands, as that costs
+    nothing. One whose check was stopped is as it was before: no try of it is used, and it isn't a no. It goes to the user by the
+    same rule of two days in a row.
   - The outside reviewer ("An outside reviewer") costs nothing. A pull request goes on waiting for it while the limit is
     reached: iStack still asks for its review and gives up after the same 2 hours. What it asks to change, and a check
     after it, wait for room like any other work.
@@ -1860,6 +1868,68 @@ still commented out. No other job in that file takes a dispatch, so none hands a
 - Engines: any engine still running takes over what one that is gone left (`Runner.recover`, every 30 s from
   `Starts`): an open run, and a run whose end was recorded but whose ticket hadn't moved.
 
+## Small pull requests
+A ticket's work may reach GitHub in parts: a run hands in small pull requests, the engine lands each in the
+ticket's own branch once CI and a fresh agent passed it, and then opens the one big pull request they add up to.
+Design: `docs/plans/istack-plus-pstack-big-pr.md`; this is its step 2, so they land after the run has ended.
+- **Handed in.** For each part the worker writes `<outbox>/pieces/<n>.json` (`commit`, `title`, `body`, 1 to 20
+  `checks`), and never pushes, opens, stacks or lands anything itself (`piece-brief.ts`). A run may hand in 20. In the
+  cloud they come back in the sealed result (`pieces`). A trivial change, or one part, hands in none, and
+  then all is as in "Runs".
+- **Taken** (`piece-take.ts`), as the run ends: each commit is on the run's branch and after the one below it, all it brings
+  is checked as every push is (`checkIncoming`: secrets, `.github/`), and so are its words, which can open no HTML comment (`noComment`), as that would hide the ticket from who checks the piece. Mentions
+  come out of the commit messages from where the run began, so each piece still descends from the one that landed. The first
+  that fails is a no, and those above it aren't looked at. What passed stands on
+  `refs/istack/pieces/<n>-<attempt>` in the mirror until the ticket is over ("Cleaning up"). When only the whole on top of them is refused,
+  they go in all the same, and the next run is told why (`problem`). Only what is `Refused` is a no: when the
+  look itself fails, as on a full disk, the run ends `outside`, no failed try, and the ticket goes on from what is saved of it.
+- **Kept** in two tables (`piece-rows.ts`, made when missing): `pieces`, one per piece, with its state, its PR, why it got a no,
+  its check's owner, and that check's cost, which counts on the days it was spent ("The daily money limit"; `earlier_piece_checks` keeps those of the checks before it); and `ticket_branches`: the ticket's branch, its
+  `landed` commit, whether it is `on_github`, and the title, text and commit of the whole once a run asked for the big PR. `attempts.pr` holds only that one,
+  so nothing else in iStack sees a small one.
+- **The run's outcome is `waiting`.** Its ticket is `approved` with the next start held as `piece`: nothing runs, and the ticket
+  says which part it waits for. An undone yes, a Stop, or a ticket that changed since its yes lands nothing: that is asked
+  again right before each push and each pull request (`GithubDeps.still`); only one GitHub has been sent already goes through.
+  A new yes goes on where it was. One that is held takes none of the two places in CI.
+- **A run stopped to go on later** (`paused` at the daily limit, or `quiet`; `pause.ts`) keeps that outcome, and the parts it had handed in are
+  seen to like any other's (`handedParts`): its next run waits for them, then goes on in the same conversation from what
+  landed, before all that hasn't begun if it was paused. It never asks for the big PR, so that is its next run's to do.
+- **Sent back and on again, or its issue closed**, it waits for nothing more (`dropWaiting`): what wasn't answered is closed.
+  Its next run takes the ticket's branch as GitHub has it then (`retake`), so also with what the user merged into it, squashed or
+  not, or took out (`has_work`, for the brief), and a big pull request that is no longer open isn't the ticket's any more (`closed`).
+  One that was opened but the ticket never went on with (`opened`) is closed with its issue.
+- **`Pieces`** (`pieces.ts`), the watch, takes one step of a ticket at each look, in the order below. It
+  notes each step before it asks GitHub, and looks for what is there first (`piece-github.ts`), so an engine that goes on
+  after a dead one opens nothing twice.
+  1. Open the lowest piece, from `istack/<ticket>/piece/<run>-<n>` into the ticket's branch: one a ticket, two in all. Its text says
+     "Part of #n", and closing words are taken out of its title, text and checks, so it closes nothing. While reviews are off or paused none is opened: all goes into the big one.
+  2. Once CI is green, one fresh agent checks it (`piece-check.ts`), in the reviews' own slot, once
+     the day has room ("The daily money limit"), told of the mistakes found before as any check is, by the piece's checks and two of the engine's: it does what its title says, and nothing that worked stopped. It has the whole
+     ticket beside it, and isn't given the worker's transcript.
+  3. A yes moves the ticket's branch to that very commit, with a lease on where iStack left it, if the PR still has that head and base
+     and the ticket still waits. GitHub then shows it as merged; one it doesn't is closed after 2 minutes.
+- **A no** (the agent's `fix`, or red CI) stops it and those above it, whose PRs are closed. The same agent goes on from
+  what landed, with the reason quoted in its brief (`piecesNews`). It counts as a failed try, but the count starts again
+  once something landed. After 10 runs of one yes that handed in parts, however they ended but for a pause, the user is asked again.
+- **No answer** (no CI after 20 minutes, CI cancelled or without an end after 90, the agent couldn't tell twice, or a step failed twice for a reason other than GitHub or the network being away) is no no:
+  that piece and those above go into the big one, whose checks are harder.
+- **Someone else's hand in it** (a push to a small PR, closing it, another base, or a push to the ticket's branch) gives the ticket to the user,
+  and nothing of theirs is overwritten. What they pushed to a small one isn't in the big one unless they merge it into the ticket's branch:
+  the ticket says so, and so does the next run's brief (`added`). That one stays open until the ticket is over. A run doesn't start on a ticket's branch someone moved; sent back
+  and on again, it goes on from there. A cloud run that ended while no engine ran is taken in from where it began, wherever that branch is by now.
+- **The big one** opens once every piece is answered with no no, and its run asked for it: the
+  ticket's branch moves on to the whole, and the ticket goes to review as any other. No commit heads both it and a small one, as CI's
+  results and `main`'s required checks go by commit: without more work after the last piece, the engine adds an empty commit. With no whole
+  asked for, the same agent goes on with the rest. One that can't be opened, twice, makes that run a failed try, whose reason
+  the next one is told; its branch, and its pull request while that is open, are gone on with. One someone closed gives the
+  ticket to the user.
+- **On GitHub** a small PR gets `ci.yml` alone. The test-change guard, the proof comment, the new-tests check and the others
+  run on the big one (`ci/small-pr.ts`: `isSmallPr` in the scripts, the same in each job's `if`). It goes by the branch a PR comes from,
+  so a PR into `build/…` stays guarded, and so does one from a piece's branch into anything but its ticket's.
+- Known limits: a piece whose branch changed a package file is checked without packages, and so are those after it; the
+  small PRs' branches stay on GitHub; the ledger's row of a run that waits is written as it ends, so it is `open` with no PR,
+  also once the big one is there.
+
 ## Cleaning up
 The rule: when iStack can't tell whether something would be missed, it keeps it and asks.
 - The watch (`Cleanups`, every 30 s in every engine) deletes, of every ended run the store knows, its temp
@@ -1879,6 +1949,7 @@ The rule: when iStack can't tell whether something would be missed, it keeps it 
   old leftovers" neither delete it nor ask about it, nor anything else of its run, such as its log and the note
   the save goes by. No saved work of its ticket goes meanwhile, merged or not. `#saveKept` goes on trying; once it
   is saved, or refused for good, the clone is looked at like any other.
+- What a run handed in as small pull requests (`refs/istack/pieces/…`) is saved work too: a part may wait for days, and be nowhere else.
 - After a merge the saved work goes unasked, its rows (`saved_work`, `save_points`) with its refs. After a close without one it may be the only copy, so what of it
   GitHub doesn't have is a question on the ticket (`left_saved`). Its refs go first; an hour later `git gc`
   frees the room, under the mirror's lock (`pruneMirror`). The hour spares what a fetch or push has just
@@ -1886,7 +1957,7 @@ The rule: when iStack can't tell whether something would be missed, it keeps it 
 - A clone goes only when `unsavedIn` (`unsaved.ts`) finds nothing in it that is nowhere else:
   - a commit GitHub doesn't have: on any ref, on none, or only in git's own logs (a reset, an amend, a deleted
     branch); a stash, also one under another. GitHub is what a fetch into a throwaway repo gets right then:
-    its branches, and `refs/pull/<n>/*` of the ticket's own pull requests, which outlive their branches. What
+    its branches, and `refs/pull/<n>/*` of the ticket's own pull requests, small ones too, which outlive their branches. What
     only a fetch brought in (`FETCH_HEAD`) counts too, and a tag that is more than a commit's name (it has a
     message, or is on a file), unless GitHub has that very tag. The mirror's branches count for nothing, as
     one may have been deleted on GitHub since. A commit whose message the engine reworded before it pushed it
@@ -2348,6 +2419,10 @@ skips nothing else: CI, the fresh agent, the newest code and the high-risk list 
   half of one is of no use to a later run, so nothing of it is saved. The ticket's next run starts by itself
   as after a failed try (`again.ts`), so the engine may stop at any moment in between: the same agent, in the same
   conversation, is told why in one sentence and does all of it with pstack.
+- A change taken as trivial has no small pull requests: what its run handed in as such isn't taken, and it goes straight into
+  the big one (`#straight`, `claude-adapter.ts`), which its run has to ask for. iStack answers it before it takes any ("Small
+  pull requests"). Small ones that went in before never count as trivial: the ticket's page then says that part of the work went
+  without pstack, whichever run opened the big one.
 - That happens once a ticket. After it no brief offers the way round pstack, and a second `trivial.md`
   isn't heard: that change goes in as any other.
 - Being taken as trivial settles nothing about the merge: the PR's real files and the ticket's label are read
@@ -3087,7 +3162,7 @@ seen on a real PR of iStack's.
 - *Only words* on the newest commit, and none of those: no code can tell praise from a problem, so they are the user's
   to judge. The ticket quotes them.
 - It is judged by what stands now: a dismissed review says nothing, an edited one says what it says now.
-- A PR that doesn't go into the default branch never waits for it. While GitHub doesn't say which branch that is, it waits.
+- A PR that doesn't go into the default branch never waits for it, so a ticket's small ones land without it. While GitHub doesn't say which branch that is, it waits.
 
 **The seat** (`conductor/outside-review.ts`). `readiness` asks it last, so with the setting, on autopilot and for a
 trivial change alike, no merge goes past it. `#merge` reads the setting once more under its lock, and lets go when the
@@ -3100,7 +3175,8 @@ it: it brings back code that was there, and main stays broken meanwhile. The rev
   for services that answer in minutes and limit reviews by the hour, and as long as a turn lasts, so its silence holds
   no other PR for longer.
 - *Without it* (`outside_skips`) holds for that commit and iStack's own updates of its branch on top. Everything else
-  still holds the PR.
+  still holds the PR. No small pull request lands under it: they all have before the big one is opened, and a run afresh has a
+  branch and a big one of its own.
 - *Asked again*, words the user has had are no answer any more; it has 2 hours anew.
 - *It asks for changes.* A `fix` by adapter `outside` takes the place of iStack's pass: the same agent, within the same
   rounds and tries as a finding of iStack's own, then the user, who can have it go on without. The builder's dispute of
@@ -3193,6 +3269,7 @@ merging by itself is set to. How to work through a night is pstack's (`autonomou
   code that writes it, so one that is reworded fails there. A ticket that hangs
   in review or on GitHub counts for 3 hours since its last run or finished review, so checks that hang, or a
   review that fails again and again, don't keep it on. So does one that waits for a ticket autopilot doesn't cover.
+  A ticket whose small pull requests are out counts anew with each that is answered (`onPieces`).
   Waits for tomorrow's money, a covered ticket or a free reviewer don't count, and a review that runs when the time is up may finish. Then the catch-up
   report is made (`night_end`), once: a night whose engine died before that gets it from the next engine.
 - **The Mac.** From "going to bed", and never for the switch, the engine runs `caffeinate -i -w <its own
@@ -3931,7 +4008,9 @@ call that ends changes nothing.
   iStack's own folders ever ("Cleaning up"). A new delete of a copy goes through `delete.ts`.
 - The engine changes the default branch only by asking GitHub to merge a PR: one a review shipped
   (`Merges`), or its own exact undo of one of those (`Undos`). It never pushes to it, and never by force
-  to any branch but a run's own fix, with a lease.
+  to any branch but a run's own fix, with a lease. A ticket's own branch moves only forward, from where iStack left it.
+- Every small pull request passed the same scan as a big one before any of it was pushed, lands only after CI and an
+  agent that didn't write it, and only in its ticket's own branch, never in `main` or `build/…`.
 - The engine owns state; the app never reads or writes the settings file itself.
 - A board shows each ticket as it stood at one moment: `readBoard` reads all the store has of it without
   waiting for anything in between, and its files after that.

@@ -80,6 +80,7 @@ import {
   saveWork,
   serial,
 } from "./isolation.ts";
+import { piecesDir } from "./piece-take.ts";
 import { PSTACK } from "./playbooks.ts";
 import { writePrivate } from "./private-file.ts";
 import { makeRoom } from "./unsaved.ts";
@@ -103,6 +104,13 @@ const TIMING = { findMs: 3_000, finds: 20, pollMs: 15_000, againMs: AGAIN_MS, go
 const TRIES = 4;
 /** How many lines of what a run printed are read before anything else gets a turn. */
 const LINES = 500;
+
+/** Where each small pull request the job handed in goes, with its text. */
+const pieceFiles = (log: string, { pieces }: Pick<OpenedResult, "pieces">) =>
+  Object.entries(pieces ?? {}).map(([n, text]): [string, string] => [
+    join(piecesDir(log), `${n}.json`),
+    text,
+  ]);
 
 /** Thrown to leave what is being done: the user stopped the run, or its engine is going. */
 class Halt extends Error {}
@@ -482,9 +490,16 @@ class CloudRun extends ClaudeRun {
   async #cloneAgain(base: string): Promise<Clone> {
     const { attempt, deps, log } = this.context;
     const env = toolEnv(deps.env);
-    const older = await makeRoom(deps.isolation, attempt, env, true);
+    const older = await makeRoom(
+      deps.isolation,
+      { ...attempt, small: this.context.own?.small },
+      env,
+      true,
+    );
     if (older) log(older);
-    return isolatedClone(deps.isolation, attempt, env, base);
+    // Its ticket's branch may have moved since: that is seen to before anything is pushed (pieces.ts).
+    const own = this.onItsBranch && { landed: null };
+    return isolatedClone(deps.isolation, attempt, env, base, own);
   }
 
   /** Puts what the job handed back where a local agent would have left it. */
@@ -504,6 +519,7 @@ class CloudRun extends ClaudeRun {
       [lookFile(attempt.log), result.looked],
       [planFile(attempt.log), result.plan],
       [decisionsFile(attempt.log), result.decisions],
+      ...pieceFiles(attempt.log, result),
     ];
     for (const [file, text] of files) {
       if (typeof text === "string") await writePrivate(box, file, asHere(text, clone.dir));

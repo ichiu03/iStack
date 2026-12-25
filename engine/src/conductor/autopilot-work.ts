@@ -6,6 +6,7 @@ import { leftOpenBy } from "./clashes.ts";
 import * as limits from "./dispatch.ts";
 import { NO_GROUP } from "./group.ts";
 import { DRAFT, goesElsewhere, MISSED, OTHER_BRANCH } from "./merges.ts";
+import { piecesInCheck, piecesWaiting, type Waiting } from "./piece-words.ts";
 import { risky } from "./pr-waits.ts";
 import { isLevel } from "./risk.ts";
 import type { TicketStore } from "./store.ts";
@@ -90,6 +91,8 @@ function behind(
 function starting(store: TicketStore, ticket: RoutedTicket, facts: WorkFacts, via: Via): Standing {
   const start = store.start(ticket.repo, ticket.number);
   if (!start || !ticket.route?.agent) return "theirs"; // nothing will start it
+  const pieces = piecesWaiting(store, ticket);
+  if (pieces) return onPieces(store, pieces, facts);
   // As the store has it now, not as the start last said: what it waits for may just have merged.
   const waits = judgeWaits(store, ticket);
   // Only once its start was looked at, which asks GitHub: until then a ticket it names counts as open.
@@ -101,6 +104,18 @@ function starting(store: TicketStore, ticket: RoutedTicket, facts: WorkFacts, vi
     : "works";
 }
 
+/** One that waits for its checks, then for a fresh agent's, which may have to wait for the next day's money. */
+function toCheck(store: TicketStore, facts: WorkFacts): Standing {
+  const held = limited(limits.moneyLimit(store, facts.limits, facts.now));
+  return held === "works" ? "outside" : held;
+}
+
+/** One whose small pull requests are out (pieces.ts): on GitHub, or in their check, which costs money. */
+function onPieces(store: TicketStore, { piece }: Waiting, facts: WorkFacts): Standing {
+  if (piece?.state === "checking") return "works";
+  return piece?.state === "open" ? toCheck(store, facts) : "outside";
+}
+
 function inReview(store: TicketStore, ticket: RoutedTicket, facts: WorkFacts, via: Via): Standing {
   const { repo, number } = ticket;
   const open = store.openReviews().some((one) => one.repo === repo && one.number === number);
@@ -108,9 +123,7 @@ function inReview(store: TicketStore, ticket: RoutedTicket, facts: WorkFacts, vi
   if (!facts.reviews) return "theirs";
   const last = store.latestReview(repo, number);
   if (last?.verdict !== "ship" || last.stale) {
-    // Its checks, then its review, which may have to wait for the next day's money.
-    const held = limited(limits.moneyLimit(store, facts.limits, facts.now));
-    return held === "works" ? "outside" : held;
+    return toCheck(store, facts);
   }
   return merging(store, ticket, last.head, facts, via);
 }
@@ -178,11 +191,15 @@ export function progress(store: TicketStore, ticket: RoutedTicket, most: number)
   const running = store.openReviews();
   const mine = running.find((one) => one.repo === repo && one.number === number);
   const last = store.latestReview(repo, number);
-  const waits = state === "in_review" && !mine && (last?.verdict !== "ship" || last.stale);
+  const small = state === "approved" ? piecesWaiting(store, ticket) : undefined;
+  const big = state === "in_review" && !mine && (last?.verdict !== "ship" || last.stale);
+  const waits = big || small?.piece?.state === "open";
+  const checked = small?.piece?.state === "checking" ? small.piece.started_at : null;
+  const at = small ? ` ${small.piece?.n ?? "whole"}` : "";
   return {
-    to: `${state} ${store.attempts(repo, number).length} ${last?.started_at}`,
-    review: mine?.started_at ?? null,
-    queued: waits && running.length >= most,
+    to: `${state} ${store.attempts(repo, number).length} ${last?.started_at}${at}`,
+    review: mine?.started_at ?? checked,
+    queued: waits && running.length + piecesInCheck(store) >= most,
   };
 }
 

@@ -220,6 +220,24 @@ export const namesFor =
   async () =>
     (await apart?.(repo)) ?? null;
 
+/**
+ * The same for a branch only the engine writes to: refused unless GitHub still has it at `from`, or, for null,
+ * has none. `tip` must descend from there, so nothing is ever taken out of it.
+ */
+export async function pushFrom(
+  mirror: string,
+  tip: string,
+  { branch, from }: { branch: string; from: string | null },
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
+  const safe = hardened(env);
+  const g = (...args: string[]) => git(["-C", mirror, ...SAFE, ...args], safe);
+  if (from && !(await isIn(g, from, tip))) throw new Error(`${tip} doesn't come after ${from}`);
+  const lease = `--force-with-lease=refs/heads/${branch}:${from ?? ""}`;
+  const push = ["push", "--quiet", "--no-verify", lease, "origin", `${tip}:refs/heads/${branch}`];
+  await git(["-C", mirror, ...SAFE, ...CREDENTIALS, ...push], safe, 300_000);
+}
+
 /** A run's private clone, as the engine made it: what harvest checks before it trusts it. */
 export interface Clone {
   mirror: string;
@@ -255,32 +273,40 @@ export interface Clone {
  * A clone that shares a file with anything (`find -links +1`) is refused. Then the run's temp
  * folder (runTemp), with a `pnpm` that runs the repo's pinned pnpm through npm. `at` is an earlier commit
  * of that branch to start from: where a run on another machine did; or saved work, whose own start it
- * takes when the branch still has it (stillThere).
+ * takes when the branch still has it (stillThere). `own`: the run's branch is its ticket's, on GitHub already
+ * with the small pull requests that landed (pieces.ts), so the clone is of that, while it is as iStack left it.
  */
 export async function isolatedClone(
   places: IsolationPlaces,
   attempt: Attempt,
   env: NodeJS.ProcessEnv,
   at?: string | SavePoint,
+  own?: { landed: string | null },
 ): Promise<Clone> {
   const mirror = mirrorOf(places, attempt.repo);
   const url = (places.remote ?? github)(attempt.repo);
   const dir = attempt.worktree;
   const safe = hardened(env);
   await removeRunTemp(places, attempt); // what a crashed engine left; its copy's path is for makeRoom
-  const { defaultBranch, baseBranch } = await serial(mirror, async () => {
+  const { defaultBranch, baseBranch, from } = await serial(mirror, async () => {
     const defaultBranch = await refreshMirror(mirror, url, env);
-    const baseBranch = attempt.fix_pr ? attempt.branch : defaultBranch;
+    if (own?.landed) await asLeft(mirror, attempt.branch, own.landed, safe);
+    const baseBranch = attempt.fix_pr || own ? attempt.branch : defaultBranch;
+    const from = own?.landed === null ? defaultBranch : baseBranch; // its own may be gone
     await mkdir(dirname(dir), { recursive: true, mode: 0o700 });
-    const clone = ["clone", "--quiet", "--no-local", "--single-branch", "-b", baseBranch];
+    const clone = ["clone", "--quiet", "--no-local", "--single-branch", "-b", from];
     await git([...SAFE, ...clone, "--config", "core.hooksPath=/dev/null", mirror, dir], safe);
-    return { defaultBranch, baseBranch };
+    // Wherever the branch is by now: the mirror has had this commit since the run began from it.
+    if (from !== baseBranch) {
+      await git(["-C", dir, ...SAFE, "fetch", "--quiet", "--no-tags", mirror, at as string], safe);
+    }
+    return { defaultBranch, baseBranch, from };
   });
   const g = (...args: string[]) => git(["-C", dir, ...SAFE, ...args], safe);
-  if (baseBranch !== attempt.branch) await g("switch", "--quiet", "-c", attempt.branch);
+  if (from !== attempt.branch) await g("switch", "--quiet", "-c", attempt.branch);
   await g("remote", "remove", "origin");
-  const from = typeof at === "object" ? await stillThere(g, at, attempt.fix_pr != null) : at;
-  if (from) await g("reset", "--quiet", "--hard", `${from}^{commit}`);
+  const start = typeof at === "object" ? await stillThere(g, at, attempt.fix_pr != null) : at;
+  if (start) await g("reset", "--quiet", "--hard", `${start}^{commit}`);
   const base = (await g("rev-parse", "HEAD")).trim();
   const shared = await linkedFile(dir);
   if (shared) throw new Error(`its clone shares a file with another (${shared})`);
@@ -291,6 +317,15 @@ export async function isolatedClone(
   const apart = namesFor(places, attempt.repo);
   const made = { mirror, dir, gitDir, defaultBranch, baseBranch, base, apart };
   return { ...made, identity: { dev, ino }, config, tmp };
+}
+
+/** Throws when a ticket's own branch isn't at the commit iStack last put there. */
+async function asLeft(mirror: string, branch: string, landed: string, env: NodeJS.ProcessEnv) {
+  const ref = ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`];
+  const now = (await git(["-C", mirror, ...SAFE, ...ref], env).catch(() => "")).trim();
+  if (now === landed) return;
+  const is = now ? `is at ${now}` : "is gone";
+  throw new Error(`its branch ${branch} ${is} on GitHub, not at ${landed} where iStack left it`);
 }
 
 /**
@@ -620,16 +655,21 @@ export async function fetchFrom(
 export const savedRef = ({ number, attempt }: TicketKey & { attempt: number }) =>
   `refs/istack/saved/${number}-${attempt}`;
 
-/** Deletes the ref of a run's saved work. */
+/** The ref that keeps what a run handed in as small pull requests in the mirror (piece-take.ts). */
+export const handedRef = ({ number, attempt }: TicketKey & { attempt: number }) =>
+  `refs/istack/pieces/${number}-${attempt}`;
+
+/** Deletes the ref of a run's saved work, or `ref`. */
 export async function dropSavedRef(
   places: IsolationPlaces,
   run: TicketKey & { attempt: number },
   env: NodeJS.ProcessEnv,
+  ref = savedRef(run),
 ): Promise<void> {
   const mirror = mirrorOf(places, run.repo);
   if (!(await lstat(join(mirror, "HEAD")).catch(orNull))) return;
-  await serial(mirror, () => unlockSaved(mirror, run));
-  await unname(mirror, savedRef(run), env);
+  if (ref === savedRef(run)) await serial(mirror, () => unlockSaved(mirror, run));
+  await unname(mirror, ref, env);
 }
 
 /**
@@ -1089,6 +1129,23 @@ export async function checkIncoming(clone: Clone, tip: string, env: NodeJS.Proce
 async function namedIn(clone: Clone, range: string[], env: NodeJS.ProcessEnv) {
   const check = await clone.apart?.();
   return check ? scanObjects(clone.mirror, range, env, clone.merged, check) : null;
+}
+
+/**
+ * Looks once more, just before a push for a ticket's own branch, whether what it adds to `landed` names another
+ * repo that may be private: there may be one more than when the run handed it in. Throws, saying so.
+ */
+export async function refuseNamed(
+  places: IsolationPlaces,
+  { repo, landed }: { repo: string; landed: string },
+  tip: string,
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
+  const check = await places.apart?.(repo);
+  if (!check) return;
+  const range = [tip, `^${landed}`];
+  const named = await scanObjects(mirrorOf(places, repo), range, env, undefined, check);
+  if (named) throw new Error(`its commits name ${named}, so nothing was pushed`);
 }
 
 /** For git, the commits up to `tip` that are the run's: none that its base has, or the one it merges in. */

@@ -28,6 +28,8 @@ jobs:
   # The real job of a cloud run, with a made-up login: its agent opens, uses and films the window, and
   # the app it opened can't find that login (test-support/cloud-app-proof.ts).
   github:
+    # Not for a ticket's small pull requests (ci/small-pr.ts): it runs on the big one they add up to.
+    if: "!(startsWith(github.head_ref, 'istack/') && contains(github.head_ref, '/piece/') && startsWith(github.base_ref, 'istack/'))"
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # Actions are pinned to commit SHAs (tag in the comment), as in ci.yml.
@@ -57,6 +59,8 @@ jobs:
 
   # A worker on a Mac, whose window the engine opens for it (test-support/shown/mac-proof.ts).
   mac:
+    # Not for a ticket's small pull requests (ci/small-pr.ts): it runs on the big one they add up to.
+    if: "!(startsWith(github.head_ref, 'istack/') && contains(github.head_ref, '/piece/') && startsWith(github.base_ref, 'istack/'))"
     strategy:
       fail-fast: false
       matrix:

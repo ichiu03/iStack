@@ -1,0 +1,25 @@
+// The brief's part on small pull requests: how a run hands them in, and what stays the engine's.
+import { piecesDir } from "./piece-take.ts";
+
+/** How many may wait for their answer before a run ends to hear it. */
+const UNANSWERED = 3;
+
+/** What a run that builds is told of them. `log` is where the agent has its outbox beside. */
+export const piecesRule = (log: string): string => `## Small pull requests
+A ticket becomes one big pull request. When its work has several parts that each stand by themselves and
+leave everything working, hand each in as a small pull request on the way, so that it is checked and in
+early. For a trivial change, or work that is one part, hand in none: ask for the big one alone, as above.
+- Commit the parts one after another on your branch, as one line of commits: never amend, squash, rebase or
+  merge one.
+- After a part's last commit, with its tests passing, write with the Write tool \`${piecesDir(log)}/1.json\`,
+  then \`2.json\` for the next, and so on: \`{"commit": "<the full id, by git rev-parse HEAD>", "title":
+  "...", "body": "...", "checks": ["...", "..."]}\`. The checks are 1 to 20 sentences that each pass or fail,
+  and say what works now: a fresh agent that didn't write the part runs them. Leave a file as it is once written.
+- iStack does the rest once you have ended: it opens each into the ticket's own branch, waits for CI, has it
+  checked and lands it, the lowest first. You never push, open, stack, rebase, retarget, merge or land one
+  yourself, and you wait for none, whatever a skill or playbook says of pull requests.
+- End your run once ${UNANSWERED} have been handed in with more still to do: commit all you have. You go on in this
+  conversation when they are answered, and hear what was sent back.
+- When the whole ticket is done, ask for the big pull request as above, in the same run. The last part goes
+  straight into it, with no file of its own.
+`;

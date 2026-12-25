@@ -8,19 +8,17 @@ import type { Gh } from "../gh.ts";
 import { isOwnRepo } from "../repos.ts";
 import { plain } from "../review/plain.ts";
 import { agentLine } from "./agent-words.ts";
-import type { BranchChange } from "./branch-files.ts";
+import { type BranchChange, NotTrivial } from "./branch-files.ts";
 import { handedText } from "./handed-in.ts";
 import { GithubFiles } from "./isolation.ts";
 import { inQuotes } from "./last-try.ts";
 import { guardedFiles, isUnseen } from "./okayed-tests.ts";
+import { handedParts } from "./piece-words.ts";
 import { changeRisk, PICTURE_OR_FONT, pathsOf, rulesOf, whyFinal } from "./risk.ts";
 import type { TicketStore } from "./store.ts";
 
 /** The most characters kept of an agent's reason. */
 const LONG = 300;
-
-/** iStack doesn't take a run's change as trivial, so nothing of it was pushed. Its message says why. */
-export class NotTrivial extends Error {}
 
 /** What a ticket's next run goes by: why its change isn't trivial, or that it was taken as that. */
 export type TrivialAnswer = { refused: string } | { taken: true };
@@ -138,18 +136,33 @@ export function answered(store: TicketStore, attempt: Attempt): TrivialAnswer | 
 const notOvertaken = (store: TicketStore, { repo, number }: TicketKey) =>
   store.attempts(repo, number).filter(({ outcome }) => outcome !== "superseded");
 
+/** The ticket's runs on the branch that `pr` was opened from, which several may have handed in to (pieces.ts). */
+function onItsBranch(store: TicketStore, key: TicketKey, pr: number) {
+  const runs = notOvertaken(store, key);
+  const opened = runs.find((run) => run.pr === pr)?.branch;
+  return runs.filter(({ branch }) => branch === opened);
+}
+
 /** The claims iStack took of runs whose work the pull request `pr` holds, in order. */
 function taken(store: TicketStore, { repo, number }: TicketKey, pr: number) {
-  const runs = notOvertaken(store, { repo, number }).filter((run) => run.pr === pr);
+  // Also of one that couldn't open it from the ticket's own branch, which had its work by then.
+  const before = onItsBranch(store, { repo, number }, pr).filter((run) => store.hasPushed(run));
+  const its = notOvertaken(store, { repo, number }).filter((run) => run.pr === pr);
+  const runs = [...its, ...before];
   const mine = new Set(runs.map(({ attempt }) => attempt));
   return store.trivials(repo, number).filter((one) => !one.refused && mine.has(one.attempt));
 }
 
 /** What of the pull request's work went without pstack, by which of the runs that pushed to it claimed that. */
 function whatWent(store: TicketStore, { repo, number }: TicketKey, pr: number, claimed: number[]) {
-  const pushed = notOvertaken(store, { repo, number })
-    .filter((run) => (run.pr === pr || run.fix_pr === pr) && store.hasPushed(run))
-    .map(({ attempt }) => attempt);
+  const runs = notOvertaken(store, { repo, number }).filter(
+    (run) => (run.pr === pr || run.fix_pr === pr) && store.hasPushed(run),
+  );
+  const before = onItsBranch(store, { repo, number }, pr).filter(
+    (run) => handedParts(store, run) || store.hasPushed(run),
+  );
+  const all = [...runs, ...before];
+  const pushed = all.map(({ attempt }) => attempt);
   const withIt = pushed.filter((attempt) => !claimed.includes(attempt));
   const found = "its agent found the change trivial.";
   if (!withIt.length) return `It went without pstack: ${found}`;

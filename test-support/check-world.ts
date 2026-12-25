@@ -102,6 +102,7 @@ export async function checkWorld(how: CheckerScript, given: CheckedPr = {}) {
   const from = { repo: REPO, pr: 7, url: origin.url, gh: fakePrGh(world) };
   const told = {
     transcript: "THE BUILDER'S TRANSCRIPT",
+    kinds: [],
   };
   const ticket = { ...TICKET, risk: given.risk ?? "low", ...given.ticket };
   const dir = join(root, "copy");

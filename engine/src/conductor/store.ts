@@ -32,6 +32,7 @@ import { MERGE_FACTS_TABLE, MERGES_TABLE, type MergeStore, mergeStore } from "./
 import { NAMES_TABLE, type NameStore, nameStore } from "./name-rows.ts";
 import { ONE_WAYS_TABLE, type OneWayStore, oneWayStore } from "./one-way-rows.ts";
 import { OUTSIDE_TABLES, type OutsideStore, outsideStore } from "./outside-review-rows.ts";
+import { PIECE_TABLES, type PieceStore, pieceStore } from "./piece-rows.ts";
 import { PLAN_TABLES, type PlanStore, planStore } from "./plan-rows.ts";
 import { PLANTED_TABLE, type PlantStore, plantStore } from "./planted-rows.ts";
 import { RETESTS_TABLE, type RetestStore, retestStore } from "./retest-rows.ts";
@@ -289,6 +290,7 @@ export interface TicketStore
     CatchUpStore,
     UndoStore,
     KeptStore,
+    PieceStore,
     ProblemStore,
     RoughStore,
     AgainStore,
@@ -442,6 +444,7 @@ function connect(file: string): DatabaseSync {
     db.exec(SENT_BACK_TABLE);
     db.exec(AWAITED_TABLE);
     db.exec(KEPT_TABLES);
+    db.exec(PIECE_TABLES);
     db.exec(CLEANUP_TABLES);
     db.exec(ONE_WAYS_TABLE);
     db.exec(LOOKS_TABLE);
@@ -543,6 +546,7 @@ export function openStore(file: string): TicketStore {
   const catchUps = catchUpStore(db);
   const agains = againStore(db);
   const undos = undoStore(db);
+  const pieces = pieceStore(db, day.beginDay);
   const tastes = tasteStore(db);
   /** What no longer holds of a ticket that is the user's or done: its yes, and a pick still to be made. */
   const letGo = (of: TicketKey, to: TicketState) => {
@@ -569,6 +573,13 @@ export function openStore(file: string): TicketStore {
 
   const attemptsOf = (repo: string, number: number) =>
     asAttempts(ticketAttempts.all({ repo, number }));
+  /** Those since its last small pull request landed: with that its tries start again. */
+  const failedRuns = (repo: string, number: number) => {
+    const since = pieces.lastLanded({ repo, number }) ?? "";
+    return asAttempts(failed.all({ repo, number })).filter(
+      ({ ended_at }) => (ended_at ?? "") > since,
+    );
+  };
   const routedTicket = (repo: string, number: number) => {
     const found = ticket(repo, number);
     const row = oneRoute.get({ repo, number });
@@ -592,6 +603,7 @@ export function openStore(file: string): TicketStore {
     ...nameStore(db),
     ...decisionStore(db),
     ...keptStore(db),
+    ...pieces,
     ...cleanupStore(db),
     ...problemStore(db),
     ...autopilotStore(db),
@@ -659,16 +671,17 @@ export function openStore(file: string): TicketStore {
       return Number(end.run({ ...keyOf(at), ...pick(how, ATTEMPT_END) }).changes) === 1;
     },
     forgetFailure: (at) => forgetOne.run({ ...keyOf(at) }),
-    failedAttempts: (repo, number) => failed.all({ repo, number }).length,
+    failedAttempts: (repo, number) => failedRuns(repo, number).length,
     failedTries(repo, number) {
       const runs = [
-        ...asAttempts(failed.all({ repo, number })),
+        ...failedRuns(repo, number),
         ...reviews.fixesAskedOf(repo, number),
         ...undos.brokeMain({ repo, number }),
+        ...pieces.refused({ repo, number }),
       ];
       return new Set(runs.map(({ attempt }) => attempt)).size;
     },
-    failedRuns: (repo, number) => asAttempts(failed.all({ repo, number })),
+    failedRuns,
     forgetFailures(repo, number) {
       forget.run({ repo, number });
       undos.forgetUndone({ repo, number });

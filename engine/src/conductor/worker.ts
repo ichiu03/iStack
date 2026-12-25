@@ -13,6 +13,7 @@ import type { BranchChange } from "./branch-files.ts";
 import type { PrClash } from "./clash-run.ts";
 import type { IsolationPlaces } from "./isolation.ts";
 import type { LeftOut } from "./left-out.ts";
+import type { NewPiece, TicketBranch, Whole } from "./piece-rows.ts";
 import type { TrivialAnswer } from "./trivial.ts";
 import type { Undone } from "./undo-words.ts";
 
@@ -126,6 +127,12 @@ export interface WorkerContext {
   fix?: Fix;
   /** The work an earlier try of the ticket left without handing it in, for this one to use. */
   saved?: SavedWork;
+  /**
+   * The ticket's own branch, which the run works on, once small pull requests of its earlier runs go into it;
+   * `some`: at least one has; `news`: what became of those, for its brief;
+   * `small`: their pull requests' numbers.
+   */
+  own?: TicketBranch & { some: boolean; news: string; small: number[] };
   /** The questions of taste already left on what the ticket's PR holds: none is to be left again. */
   left?: Left[];
   /**
@@ -148,9 +155,9 @@ export interface WorkerContext {
   /**
    * Called with what the run is about to push, once that passed every check and before any of it is pushed.
    * `read` answers the files its whole branch changes. Throws NotTrivial when the run says its change is
-   * trivial and iStack doesn't take it as that: then nothing is pushed.
+   * trivial and iStack doesn't take it as that: then nothing is pushed. Answers whether it was taken as that.
    */
-  weigh?(read: () => Promise<BranchChange>): Promise<void>;
+  weigh?(read: () => Promise<BranchChange>): Promise<boolean>;
   /** What an earlier run that called the ticket's change trivial was answered. */
   trivial?: TrivialAnswer;
   /**
@@ -359,6 +366,13 @@ export interface WorkerRun {
    * commit the run started from. `note` is what the engine has to say of the work in the PR's text.
    */
   pr(opened: boolean, note?: string): Promise<number | null>;
+  /**
+   * What it hands in for its ticket's own branch: the small pull requests it wrote, however it ended, and, if
+   * it ended well (`well`), the whole they add up to. Nothing of it is pushed: every commit is checked as `pr`
+   * checks one, and kept in the mirror. Null for a run that hands in none, whose work goes the way of `pr`.
+   * Read once, before `pr`; absent when its agent can't.
+   */
+  pieces?(well: boolean, note?: string): Promise<Handed | null>;
   /** What it said besides its PR. Read once, before `pr`; absent when its agent can't say any. */
   said?(): Promise<Said>;
   /**
@@ -396,6 +410,15 @@ export interface WorkerRun {
   discard(keepCopy?: boolean): Promise<string | null>;
   /** Its usage for the ledger; throws when there is none (it never got going). */
   usage(): Promise<WorkerUsage>;
+}
+
+/** What a run hands in for its ticket's own branch, and the commit it started from. */
+export interface Handed {
+  base: string;
+  pieces: NewPiece[];
+  whole: Whole | null;
+  /** Why the whole it asked for can't be taken, though its pieces can. */
+  problem?: string;
 }
 
 /** An agent the conductor can run: the one thing to add, beside its registry entry. */

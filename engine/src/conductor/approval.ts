@@ -17,6 +17,7 @@ import {
 } from "../api.ts";
 import { plain } from "../review/plain.ts";
 import { isAgain } from "./again.ts";
+import { piecesWaiting } from "./piece-words.ts";
 import { okayPlan, planPart, planStep, planView } from "./plan.ts";
 import { explainRoute, pickedEffort, pickedModel, type RoutingInput, toUser } from "./route.ts";
 import { onTicket, Refusal, type TicketStore } from "./store.ts";
@@ -240,10 +241,15 @@ export const stopTicket = (store: TicketStore, { repo, number }: TicketKey, now:
     const ticket = store.routedTicket(repo, number);
     if (!ticket) throw new Refusal(404, `no ticket ${repo}#${number}`);
     if (ticket.state === "running") store.dropYes(ticket);
-    else if (ticket.state === "approved" && isAgain(store, ticket)) takeBack(store, ticket, now);
+    else if (ticket.state === "approved" && goesOnAlone(store, ticket))
+      takeBack(store, ticket, now);
     else throw new Refusal(409, "no work is going on it now");
     return store.routedTicket(repo, number) as RoutedTicket;
   });
+
+/** Whether iStack goes on with an approved ticket by itself: with its next try, or its small pull requests. */
+const goesOnAlone = (store: TicketStore, ticket: TicketKey) =>
+  isAgain(store, ticket) || piecesWaiting(store, ticket) !== undefined;
 
 /** The model id of `agent`'s `model`, if the user may reassign a ticket to it. */
 function choice(input: RoutingInput, agent: string, model: string): string {
