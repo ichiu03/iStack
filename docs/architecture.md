@@ -1305,26 +1305,42 @@ even a line nothing reads now, like the `effort=` an older version saved.
     writing them. `Runner.saveNow` saves the commits at once, and answers when they are on the disk and noted.
   - In this order: the ref, written through to the disk (`core.fsync`), then its row, then the clone goes. So an
     engine killed anywhere between leaves either the clone, saved again by the next one, or a row whose ref is there.
+  - When a save fails: what is refused is given up, as no second look would change it (`Refused`). Anything else, a
+    full disk or a git that was cut off, never costs the work: the clone stays (`Saved.kept`), its commits are saved
+    if they can be, and the ticket and the log say so and where it is. It is tried again at the engine's next look
+    (`#saveKept`), then after a wait that doubles up to an hour, and at once as the ticket's next run starts; by any
+    engine, when the one that kept it is gone. It goes when it is saved, or the ticket's work has merged. A lock that
+    a power loss left on the save's own ref is cleared first. Commits that git's own check refuses, and a run whose
+    branch is gone, keep their clone in the same way: git fails on them, and nobody else has them.
+  - Two engines: one claims a run it takes over (`takeOver`), or a kept clone (`takeKept`), before it touches
+    anything of it, so neither deletes what the other is saving.
   - What isn't saved (`left-out.ts`): a file with what looks like a secret or that is named as one (`.npmrc`), one
     in `.github/`, a link, a file that is also another file (it could be one the worker may not read), a pipe or
     device, one whose name git's own folder could have on some disk, and the biggest when all of it is over 20 MB.
     Each is named with why, never with what it holds, on the ticket, in the log and to the next run; the rest is saved.
     A run's last commits that a push would be refused for are kept as uncommitted changes, without what is
     refused of them. Ignored files, `node_modules` and repositories inside the clone aren't saved either, nor
-    any file mode but whether it can be run, nor what was staged. With a submodule in the branch the commits alone are.
+    any file mode but whether it can be run, nor what was staged. With a submodule in the branch the commits alone are. A name that looks like a secret is
+    never written down either, a folder's included. An uncommitted `.gitattributes` or `.gitmodules` that git's own
+    check refuses is left out by itself. A file or folder renamed in upper and lower case alone is saved under its
+    new name, though git sees no change on a Mac's disk (`onlyCase`).
   - It is `further` when its files are neither those the run started from nor those any run of the ticket
     saved before. Only then does it keep a run from being a failed try, so one that stands still counts.
   - Back (`put-back.ts`): the work the next run goes on from is the last since the ticket's last PR
     (`goesOnFrom`). Its clone starts at the commit that work began from, not at the newest of the default
     branch, has its commits as commits and the rest uncommitted, and nothing staged. The brief says so, that the
-    ticket's text has changed since if it has, and that iStack brings the default branch in, as with any PR that is
+    ticket's text has changed since the work began if it has (a hash of it goes along with the save, from run to run), and that iStack brings the default branch in, as with any PR that is
     behind. Refused (`cantGoOn`): a ref that isn't that run's or doesn't hold what the row says, and work that adds
     a link or a submodule. A PR's branch must still be where that run found it or pushed it. Git writes the
     files, from its objects alone: it goes through no link and never into `.git`, and runs no filter.
   - When it can't be put back, the next run starts at its branch as it is and gets the work as the tag `saved-work` alone
     (`bringSaved`), with how to look at it; when that branch has moved on since, the brief says to make only the changes
     `git diff HEAD...saved-work` shows, for the tag's whole files would undo what was merged. So does one in the cloud, always. The
-    user can fetch the ref too: the run's log has the command.
+    user can fetch the ref too: the run's log has the command. It goes on with the ticket's conversation all the same: its
+    brief says that the clone it remembers is gone, with all it didn't hand in, and where that work is.
+  - Known gaps. A run that goes on from uncommitted files, commits something new and then loses its whole clone
+    leaves its commits alone: those files stay in the save of the run before, by its ref, but aren't put back. A save
+    that is dropped frees no disk, as nothing prunes the mirror.
   - It goes once its run hands in a PR after all, and once the ticket's PR has merged and nothing can undo that
     (`dropSaves`). A ticket closed without a merge keeps it: it may be all there is of the work.
 - pstack (`playbooks.ts`): each run gets its own copy of `vendor/pstack/` in `.playbooks/` beside its

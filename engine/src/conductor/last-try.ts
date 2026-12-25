@@ -204,9 +204,20 @@ const LOST: [RegExp, string][] = [
   [/, over \d+$/, "there is too much of it"],
 ];
 
+/** That a run's clone is kept, as its work couldn't be saved from it yet (saveAgain). */
+const keptWords = ({ saved }: Saved, { worktree }: Attempt) =>
+  `${
+    saved
+      ? "Only what it had committed is saved for the next try so far"
+      : "What it had done isn't saved yet"
+  }: something went wrong on this Mac. Nothing is lost: its folder is kept, ${worktree}, and iStack tries again by itself.`;
+
 /** `workWords`, by what is kept of its work. */
-function savedWords(work: Saved | undefined): string {
-  if (!work) return "";
+const savedWords = (work: Saved | undefined, run: Attempt): string =>
+  work?.kept ? keptWords(work, run) : work ? overWords(work) : "";
+
+/** The same of a run whose clone is gone. */
+function overWords(work: Saved): string {
   const why = LOST.find(([pattern]) => pattern.test(work.lost ?? ""))?.[1];
   const lost = `couldn't be saved: ${why ?? "iStack couldn't read it safely"}`;
   if (!work.saved && work.lost) return `What it had done ${lost}.`;
@@ -221,7 +232,7 @@ function savedWords(work: Saved | undefined): string {
 
 /** What became of the work of a run that handed in no PR, in a sentence; empty when it had none. */
 export const workWords = (store: TicketStore, run: Attempt): string =>
-  savedWords(store.savedBy(run));
+  savedWords(store.savedBy(run), run);
 
 /** Why a run ended, for the user: in its agent's own words when they are about the ticket. */
 function ended({ outcome, reason }: Attempt): string | null {
@@ -236,7 +247,7 @@ const mayRun = (store: TicketStore, run: Attempt) =>
 
 /** Why a run ended, and what became of its work, for the user. */
 const wentHow = (store: TicketStore, run: Attempt): string =>
-  [ended(run), mayRun(store, run), savedWords(store.savedBy(run))].filter(Boolean).join(" ");
+  [ended(run), mayRun(store, run), savedWords(store.savedBy(run), run)].filter(Boolean).join(" ");
 
 /** Whether the issue's body isn't the one approved, which the last run was given. */
 function issueChanged(store: TicketStore, { repo, number }: TicketKey): boolean {

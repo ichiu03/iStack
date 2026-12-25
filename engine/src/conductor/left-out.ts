@@ -7,6 +7,12 @@ import { dirname, join } from "node:path";
 import { plain } from "../review/plain.ts";
 import { findNewSecret, findSecret, isSecretFile } from "./secrets.ts";
 
+/**
+ * A run's work, or its clone, breaks a rule, so it is refused however often it is looked at. Any other error
+ * on the way to a save may be over the next time, and never costs the clone (saveWork).
+ */
+export class Refused extends Error {}
+
 /** Why something isn't in a save. */
 export type WhyLeft =
   | "secret"
@@ -18,6 +24,7 @@ export type WhyLeft =
   | "github"
   | "name"
   | "history"
+  | "rules"
   | "folder";
 
 /** A file, or some of the run's last commits, that a save leaves out. */
@@ -39,6 +46,7 @@ const WHY: Record<WhyLeft, string> = {
   github: "GitHub runs what is in .github",
   name: "its name is one iStack doesn't write",
   history: "it doesn't go on from where the run began",
+  rules: "git refuses it as it is",
   folder: "it is a folder iStack never saves",
 };
 
@@ -54,7 +62,7 @@ const WHY_COMMITS: Partial<Record<WhyLeft, string>> = {
 const MOST_NAMED = 5;
 
 const fileWords = ({ path, why }: LeftOut) =>
-  `${path === null ? "a file" : plain(path, 100)} (${WHY[why]})`;
+  `${path === null ? `a ${why === "folder" ? "folder" : "file"}` : plain(path, 100)} (${WHY[why]})`;
 
 /** The files left out, named, with why; "" for none. For the user, a folder that never is needs no name. */
 export function filesLeft(left: readonly LeftOut[], user = false): string {
@@ -100,10 +108,13 @@ function isGits(path: string): boolean {
   return names.some((name) => name === ".git" || name === "git~1");
 }
 
+/** A path to be named with why it is left out; null for one that holds what looks like a secret itself. */
+export const sayable = (path: string): string | null => (findSecret(path) ? null : path);
+
 /** Why a path can't be saved whatever it holds, a deleted one too: the check of what is pushed goes by names. */
 function badName(path: string): LeftOut | null {
+  if (sayable(path) === null) return { path: null, why: "secret" };
   if (path.includes("\ufffd") || isGits(path)) return { path, why: "name" };
-  if (findSecret(path)) return { path: null, why: "secret" };
   if (isSecretFile(path)) return { path, why: "secret" };
   return /^\.github(\/|$)/i.test(path) ? { path, why: "github" } : null;
 }
@@ -112,6 +123,21 @@ function badKind(info: Stats): WhyLeft | null {
   if (info.isSymbolicLink()) return "link";
   if (!info.isFile()) return "special";
   return info.nlink === 1 ? null : "shared";
+}
+
+/**
+ * The tracked files whose names now differ only in case, theirs or a folder's, each with the name the folders
+ * really `list`. On a disk that takes both for one name, as a Mac's does, git sees no change in them. Where
+ * the old name isn't there at all, git does see it: who calls this looks. None of a file that can't be saved.
+ */
+export function onlyCase(tracked: string[], listed: string[]): { was: string; now: string }[] {
+  const [there, known] = [new Set(listed), new Set(tracked)];
+  const fresh = listed.filter((path) => !known.has(path));
+  const names = new Map(fresh.map((path) => [path.toLowerCase(), path]));
+  return tracked.flatMap((was) => {
+    const now = there.has(was) ? undefined : names.get(was.toLowerCase());
+    return now === undefined || badName(was) || badName(now) ? [] : [{ was, now }];
+  });
 }
 
 export interface SortedOut {

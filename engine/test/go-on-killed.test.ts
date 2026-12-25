@@ -5,6 +5,7 @@ import { rm } from "node:fs/promises";
 import { afterEach, describe, expect, it } from "vitest";
 import { COMMITS } from "../../test-support/cant-do-world.ts";
 import { MARKER } from "../../test-support/fake-resuming-claude.ts";
+import { freePort } from "../../test-support/helpers.ts";
 import { type KilledWorld, killedWorld } from "../../test-support/killed-world.ts";
 
 let x: KilledWorld;
@@ -87,6 +88,18 @@ describe("the next run goes on from where a run was killed", { timeout: 90_000 }
     const saved = x.read((store) => store.savedBy({ repo: x.repo, number: 7, attempt: 1 }));
     expect(saved).toMatchObject({ lost: null, further: true });
     expect(x.read((store) => store.failedAttempts(x.repo, 7))).toBe(0);
+  });
+});
+
+describe("two engines that find the same run left behind", { timeout: 90_000 }, () => {
+  it.each([1, 2, 3])("save it once, and lose nothing of it: %i", async () => {
+    const left = await killedAt(async (engine) => {
+      await Promise.all([x.kill(engine), x.killAgent()]);
+      await Promise.all([x.engine(), x.engine(await freePort())]);
+    });
+    expect(x.state(2)).toEqual(left);
+    expect(x.attempts().map(({ outcome }) => outcome)).toEqual(["orphaned", "running"]);
+    expect(x.log(1).match(/saved its work/g)).toHaveLength(1);
   });
 });
 

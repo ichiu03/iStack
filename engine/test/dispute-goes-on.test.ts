@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { faultyGit } from "../../test-support/faulty-git.ts";
 import { type GroupWorld, groupWorld, PLAIN } from "../../test-support/group-world.ts";
 import { sqlOn } from "../../test-support/one-owner-world.ts";
 import { answer, fixClaude, PR_BODY } from "../../test-support/review-world.ts";
@@ -95,3 +96,35 @@ describe(
     );
   },
 );
+
+describe("a run that disputes and hands in nothing", FLOW, () => {
+  const disputesAnd = async (does: string) => {
+    g = await groupWorld([fail, ship, ship, ship], PLAIN, { realFixes: true });
+    await g.review();
+    await fixClaude(g.w, "", false, { made: "a file", disputed: FIRST });
+    const claude = join(g.w.bin, "claude");
+    await writeFile(claude, (await readFile(claude, "utf8")).replace(/^echo fixed .*$/m, does));
+    await g.w.run();
+    return g.w.ticket().attempts.at(-1);
+  };
+
+  it("answers with that when it did nothing else", async () => {
+    expect(await disputesAnd(":")).toMatchObject({ outcome: "pr" });
+  });
+
+  it("doesn't when it made a file, though that can't be saved", async () => {
+    const key = `echo 'key = "ghp_${"d".repeat(36)}"' > key.txt`;
+    expect(await disputesAnd(key)).toMatchObject({ outcome: "failed", pr: null });
+  });
+
+  it("doesn't while iStack can't tell what it made", async () => {
+    g = await groupWorld([fail, ship, ship, ship], PLAIN, { realFixes: true });
+    await g.review();
+    await fixClaude(g.w, "", false, { made: "nothing", disputed: FIRST });
+    faultyGit(g.w.bin).fails("init --quiet --bare");
+    await g.w.run();
+    const last = g.w.ticket().attempts.at(-1);
+    expect(last).toMatchObject({ outcome: "failed", pr: null });
+    expect(last?.reason).toContain("it ended without asking for its fixes to be pushed");
+  });
+});
