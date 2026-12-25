@@ -258,7 +258,9 @@ export async function mergedAll(b: BothRepos, repos: string[]) {
   await poll((repo) => b.attempts(repo).some(({ outcome }) => outcome === "pr"));
   await poll((repo) => b.inStore((s) => s.latestReview(repo, TICKET)));
   await poll((repo) => b.inStore((s) => s.merge(repo, PR))?.state === "merged");
-  await expect.poll(() => repos.map((repo) => b.state(repo)), SOON).toEqual(repos.map(() => "merged"));
+  await expect
+    .poll(() => repos.map((repo) => b.state(repo)), SOON)
+    .toEqual(repos.map(() => "merged"));
 }
 
 const going: BothRepos[] = [];
