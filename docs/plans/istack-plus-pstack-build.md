@@ -873,3 +873,5 @@ change 4.2; those stay as built until their replacement is in.
   `question-rows.ts`, which aren't in the guard's list or `risk.yaml`: the user's call. #185 joins it next, as it is ready second.
 - 2026-12-25, 08:21: #187's run at a1df8ff0 passed all five unit parts (none cut off) and four of five window parts. The fifth: `alfred-flow.spec.ts` measured the bar once right after a
   click, though it grows a moment later on purpose (nothing may move under a held press). The two checks that did so wait for it now; the window is unchanged.
+- 2026-12-25, 08:23: #185's join of #187 (437ae1cc, pushed as 3462a20e) read: a small pull request's check has no budget of its own, counts as it goes, waits for room, and is redone after a
+  stop at the limit with no try used; two days in a row make it the user's; what passed lands at the limit too; a paused run's parts go on, and its pause is no round. #189 joins next.
