@@ -202,7 +202,9 @@ process calls the engine.
   selected ticket), `dom.ts` (the element builder both use), `nav.ts` (the shell's section links,
   loaded by `renderer.ts`), `evidence.ts` (the evidence view), `evidence-links.ts` (the links an
   evidence page may open), `launch-mode.ts` (whether a launch may take focus), `issue-link.ts`
-  (the issue URLs the window may open).
+  (the issue URLs the window may open), `which.ts` (which repo a request is about), `reach.ts` (which
+  repos' pages the window may open). In `window/`: `repos.ts` (which repo shows), `frame.ts` (the page
+  its cores share), `core.ts` (one repo's window).
 - `app/static/`: the window's HTML and CSS. `tokens.css` holds the design tokens (colours, type,
   spacing, radii, shadows, motion) from `docs/design/direction-cb.html`, light and dark by
   `prefers-color-scheme`; `style.css` styles everything from them, and every animation or
@@ -334,7 +336,7 @@ process calls the engine.
   - Order, and what opens by itself: "The main page" below. A group's heading is a button to its
     first ticket (`looks/group-parts.ts`), or plain text while it has none.
   - The app opens on the ticket Alfred is at a change to, else the last one the user picked or did
-    something with (`last-ticket` beside the settings file, `app/src/kept.ts`), else as above
+    something with (`last-ticket` beside the settings file, `app/src/kept.ts`; another repo's: "More than one repo"), else as above
     (`takePlace` in `core.ts`). One that was only on show by itself isn't kept.
   - A ticket that is ready to try says what was done (`core-finished.ts`): its PR's title unless it
     is the ticket's, what the PR's description says changed, and whether its checks and review passed
@@ -948,7 +950,8 @@ on this Mac: this repo is public, so no other repo's name is ever written in it.
   versions, starts, reviews, planted checks, merges, undos, autopilot's watch, the user's minutes and "Try it".
   A new watch that acts on a repo goes in there. iStack's own set is made as the engine starts; `OtherRepos`
   (`other-repos.ts`) reads the settings every two seconds and makes one for each repo they turn on. The window
-  asks GitHub only about the repo it shows, so `OtherRepos` keeps the others' tickets up to date, every two minutes.
+  has GitHub asked about iStack's own and the repo it shows, so `OtherRepos` keeps the others' tickets up to date,
+  every two minutes.
 - **Turned off** (`off`), a repo keeps its set. What runs there goes on to its end: runs, reviews, planted checks,
   what is being filed, a merge GitHub was already asked for, and an undo. Nothing new starts, what was approved
   waits, autopilot there is over, and an app open to be tried is closed. A line in the settings that can't be read
@@ -975,6 +978,30 @@ on this Mac: this repo is public, so no other repo's name is ever written in it.
   the done check (`done-cli.ts`) and "Try it" (`try/cli.ts`). The ledger's rows say it by themselves.
 - **No cloud there yet:** the cloud key, workflow and machine are iStack's own, so another repo's runs are always on
   this Mac, and its cloud setting says so (`NO_CLOUD`, `server.ts`).
+
+In the window (`app/src/window/repos.ts`), with one repo the page is as it was: its name is a button that opens
+GitHub. Behind it the window asks every 15 seconds whether there is another one, and every 2 once there is.
+With another one on:
+- **The name opens a list** (`repo-name.ts`, words in `core-repos.ts`): each repo that is on, what waits there, how many
+  agents work there, what Alfred is at and what is wrong. Beside the name it says, in words, what waits elsewhere.
+- **Each repo has a core of its own** (`core.ts`), with its own board, bar, chat, open panel and place, and the page
+  is made anew at a switch. So a button only ever knows the repo it was drawn for, and an answer that comes late
+  lands in its own core, which draws nothing while another shows. A core out of sight takes no keys, moves no focus
+  and reads no board. What is the user's own (`Shared` in `core-state.ts`: look, voice, names, roles) is one for all.
+- **A request can't leave out its repo.** The window asks through a bridge made for one repo (`bridgeOf`, `preload.cts`),
+  which sends it with every request; the main process takes a request about a repo only through `about`, which gives its
+  handler an address for that repo and nothing else (`which.ts`), and every address the engine is called at is made in
+  one place (`addressOf`, `engine-client.ts`). A new channel is a `RepoChannel`, unless it is about no repo at all.
+- **For a second after a switch** A, S, a yes and "File it" do nothing: nobody has read that ticket yet.
+- **A repo that goes off while it is on show** (or settings that can't be read any more) makes way for iStack's own,
+  with the reason (`fallBack`). The user didn't ask for that, so what they were typing or pressing ends there: the
+  keyboard is on nothing, no letter is a shortcut until they have paused, and for a second a click counts
+  only on the repo's name and its list (`holdClicks`). What they typed is there again once the repo is back on.
+- **The pick is kept** (`calls/shown.repo`, a name no GitHub owner can have), as is what isn't sent and the last
+  ticket of each repo but iStack's own (`calls/<owner>/<name>/`, `kept.ts`): in `calls/`, since they name a repo and no agent may read there. If
+  the engine doesn't take that repo when the app opens, iStack's own shows with the reason; the pick stays.
+- **What may open** in the browser goes by the boards and reports of the repos (`reach.ts`), each link by its own repo's.
+- Autopilot that is on in a repo out of sight isn't said in the header; its settings and pill are in its own window.
 
 What keeps them apart:
 - **An odd line** (`repo.` with no repo's name, or neither on nor off) may be a private repo's. So until it is
@@ -4151,10 +4178,11 @@ call that ends changes nothing.
 - The app imports only `engine/src/api.ts` from the engine; everything else goes over HTTP.
 - The window has no Node and no network: sandboxed, context-isolated, strict CSP, no navigation
   and no new windows; it reaches the engine only through `window.istack` and the main process.
-  The exceptions open in the user's browser: a rough version's page on this Mac, whose path the engine
+  The exceptions (`app/src/reach.ts`) open in the user's browser, and only of the repos the window was
+  given a board of: a rough version's page on this Mac, whose path the engine
   gives the main process by its id, a link to a GitHub issue
   (`https://github.com/<owner>/<name>/issues/<n>`, exactly, by `isIssueUrl` in
-  `app/src/issue-link.ts`), the page of the last board's repo (exactly, by `isRepoPage` in
+  `app/src/issue-link.ts`), the page of a last board's repo (exactly, by `isRepoPage` in
   `app/src/evidence-links.ts`), and a pull request of the last board or catch-up
   report the main process relayed. It builds those links itself, from the board's repo and their PR
   numbers (`pullLinks` and `reportLinks` in `app/src/evidence-links.ts`, each checked by

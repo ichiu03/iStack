@@ -228,6 +228,12 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
 }
+[data-look="midnight"] .repo-switch + p {
+  grid-column: 1 / -1;
+}
+[data-look="midnight"] .repo-switch ~ p {
+  -webkit-line-clamp: 2;
+}
 [data-look="midnight"] .brand p[data-state="lost"] {
   color: var(--bad);
 }
@@ -1883,4 +1889,59 @@
 [data-look="midnight"] .autopilot-error {
   color: #ffb4a6;
   font-weight: 600;
+}
+
+/* The repos: the name as quiet as with one, with what waits in the others lit under it, and the list. */
+[data-look="midnight"] .repo-button.repo-shown {
+  flex-direction: column;
+}
+[data-look="midnight"] .repo-whole {
+  font-size: 15px;
+  line-height: 24px;
+  color: var(--body);
+}
+[data-look="midnight"] .repo-shown:hover .repo-whole {
+  color: var(--ink);
+}
+[data-look="midnight"] .repo-elsewhere {
+  font-size: 14px;
+  line-height: 18px;
+  color: #e8c793;
+}
+[data-look="midnight"] .brand:has(.repo-list) {
+  z-index: 7;
+}
+[data-look="midnight"] .repo-list {
+  border-radius: 14px;
+  background: #1e2b3b;
+  box-shadow:
+    inset 0 1px 0 rgb(200 225 250 / 0.2),
+    0 24px 48px rgb(0 0 0 / 0.6);
+}
+[data-look="midnight"] .repo-entry {
+  border-radius: 9px;
+}
+[data-look="midnight"] .repo-entry:not(:disabled):hover {
+  background: rgb(200 225 250 / 0.08);
+}
+[data-look="midnight"] .repo-named {
+  font-weight: 600;
+  color: var(--ink);
+}
+[data-look="midnight"] :is(.repo-says, .repo-now, .repo-of) {
+  color: var(--quiet);
+}
+[data-look="midnight"] .repo-wrong {
+  color: var(--bad);
+}
+[data-look="midnight"] .repo-of {
+  font-size: var(--small);
+}
+[data-look="midnight"] .sheet-top .repo-of {
+  flex: 1;
+  min-width: 0;
+  margin: 0 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

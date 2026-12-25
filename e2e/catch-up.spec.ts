@@ -12,6 +12,7 @@ import {
   seedInReview,
   seedSentBack,
 } from "../test-support/review-seed.ts";
+import { DEMO, twoRepos } from "../test-support/two-repos-window.ts";
 import { seedReady, seedShipped } from "../test-support/window-seed.ts";
 import { DOCS_TICKET } from "../test-support/worker-fake.ts";
 import { FITS, legible, misfits } from "./checks.ts";
@@ -358,6 +359,22 @@ test("the switch counts for the very next quit: off makes no report, on makes on
   await s.restart();
   await flip(true);
   expect(lastReport(s)).toMatchObject({ reason: "session_end", seen: false, empty: false });
+});
+
+test("quitting makes a report for each repo that is on", async ({ open }) => {
+  const second = "octo/second";
+  const s = await open({
+    look: "midnight",
+    async before(shown) {
+      await switchedOn(shown);
+      const issues = { own: WAITING, second: WAITING };
+      await twoRepos(shown, { second, issues });
+    },
+  });
+  await expect(s.by(IDS.repoElsewhere)).toHaveText("1 waits elsewhere", { timeout: 30_000 });
+  await quit(s);
+  const made = s.store((store) => [DEMO, second].map((repo) => store.lastCatchUp(repo)));
+  expect(made).toMatchObject([{ reason: "session_end" }, { reason: "session_end" }]);
 });
 
 /** Has the app wait with the next report the user asks for, until the function it gives is called. */

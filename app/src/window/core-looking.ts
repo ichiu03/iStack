@@ -65,8 +65,15 @@ const told = ({ name, ms, page: { repo, number, pr, waits } }: Named): Told => (
 /** The engine won't have it, so there is no use in telling it again. */
 const refused = (error: unknown) => /Engine answered 4\d\d/.test((error as Error).message);
 
+export interface LookingDeps {
+  state: State;
+  bridge: Pick<IstackBridge, "looked" | "present">;
+  /** Whether this repo is the one on show; it is when not said (frame.ts). */
+  shown?(): boolean;
+}
+
 /** Its `tick` is called about once a second. */
-export function lookingPart({ state, bridge }: { state: State; bridge: IstackBridge }) {
+export function lookingPart({ state, bridge, shown = () => true }: LookingDeps) {
   let visit: Named | null = null;
   /** What the engine hasn't been told yet, by the visit's name: as long as each is by now. */
   const untold = new Map<string, Told>();
@@ -90,9 +97,11 @@ export function lookingPart({ state, bridge }: { state: State; bridge: IstackBri
   const tell = ({ key, at }: Told): Promise<boolean> =>
     bridge.looked(key, at).then(() => true, refused);
 
+  const onShow = () => (shown() ? waitingPage(state) : null);
+
   return {
     async tick(): Promise<void> {
-      const page = waitingPage(state);
+      const page = onShow();
       const there = page !== null && (await bridge.present().catch(() => false));
       follow(there ? page : null, Date.now());
       for (const [name, one] of untold) {
