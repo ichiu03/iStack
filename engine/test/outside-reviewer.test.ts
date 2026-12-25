@@ -301,9 +301,12 @@ describe("nothing that merges by itself goes past it", FLOW, () => {
     await m.press();
     await m.look();
     waiting();
+    await m.night.poll();
+    expect(await m.isOn()).toBe(true); // that review may still come
     await m.look(121);
     theirs();
     await m.night.poll();
+    expect(await m.isOn()).toBe(false);
     await m.look();
     theirs();
   });
