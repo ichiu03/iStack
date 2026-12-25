@@ -1,8 +1,0 @@
-{
-  "path": ["."],
-  "format": ["typescript", "tsx", "javascript", "jsx", "css"],
-  "minTokens": 40,
-  "threshold": 0,
-  "reporters": ["console"],
-  "gitignore": true
-}
