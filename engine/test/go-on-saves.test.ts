@@ -78,6 +78,7 @@ describe("saving a run now", () => {
     expect(saved?.point).toEqual({
       ...{ commit: saved?.saved, tip: saved?.saved },
       base: expect.stringMatching(/^[0-9a-f]{40}$/),
+      ticket: expect.stringMatching(/^[0-9a-f]{64}$/),
     });
     expect(x.inMirror("rev-parse", "refs/istack/saved/7-1")).toBe(saved?.saved);
     expect(savedBy()).toEqual(saved);
@@ -97,22 +98,25 @@ describe("saving a run now", () => {
 
 describe("a save's packages", () => {
   const OURS = '{ "name": "x", "scripts": { "preinstall": "touch pwned" } }';
-  const installs = async () =>
-    (await readFile(x.file("installs"), "utf8")).split("--\n").filter(Boolean);
+  /** Beside `npm`, as a Mac's lock lets an install read no other folder of the test's. */
+  const pnpmFile = () => join(x.w.bin, "pnpm.sh");
+  /** What an attempt's install found, which its script has put aside: the install itself may write only in the clone. */
+  const found = (attempt: number) => readFile(x.file(`found-${attempt}`), "utf8");
+  const ASIDE = (attempt: number) => `mv node_modules/found "$here/found-${attempt}"\n`;
 
   /**
    * GitHub's repo has a lockfile, and `npm` gets a pnpm that notes every file it finds in the clone, with
-   * what the package files hold, and "installs" one package.
+   * what the package files hold, in the packages' own folder, and "installs" one package.
    */
   beforeEach(async () => {
     x.merges("pnpm-lock.yaml", "lockfileVersion: '9.0'\n");
     x.merges(".gitignore", "node_modules\n");
     const pnpm = `#!/bin/sh
-{ find . -path ./.git -prune -o -type f -print; cat package.json pnpm-lock.yaml; echo --; } >> '${x.file("installs")}'
-mkdir -p node_modules/dep && echo ours > node_modules/dep/index.js
+found=$(find . -path ./.git -prune -o -type f -print; cat package.json pnpm-lock.yaml)
+mkdir -p node_modules/dep && echo "$found" >> node_modules/found && echo ours > node_modules/dep/index.js
 `;
-    await writeFile(x.file("pnpm"), pnpm, { mode: 0o755 });
-    const npm = `#!/bin/sh\nmkdir -p node_modules/.bin && cp '${x.file("pnpm")}' node_modules/.bin/pnpm\n`;
+    await writeFile(pnpmFile(), pnpm, { mode: 0o755 });
+    const npm = `#!/bin/sh\nmkdir -p node_modules/.bin && cp '${pnpmFile()}' node_modules/.bin/pnpm\n`;
     await writeFile(join(x.w.bin, "npm"), npm, { mode: 0o755 });
   });
 
@@ -126,12 +130,13 @@ mkdir -p node_modules/dep && echo ours > node_modules/dep/index.js
   ])(
     "are those it began with, and none of what it changed: %s, %s",
     async (path, _how, commits) => {
-      await x.run(`mkdir -p app\necho '${OURS}' > ${path}\n${commits}${OUT_OF_MONEY}`);
-      await x.run(`cat ${path} node_modules/dep/index.js > "$here/seen"\n${ends()}`);
+      await x.run(`${ASIDE(1)}mkdir -p app\necho '${OURS}' > ${path}\n${commits}${OUT_OF_MONEY}`);
+      await x.run(`${ASIDE(2)}cat ${path} node_modules/dep/index.js > "$here/seen"\n${ends()}`);
       expect(await readFile(x.file("seen"), "utf8")).toBe(`${OURS}\nours\n`);
-      // Both times on the very files the branch began with.
-      const [first, second, ...more] = await installs();
-      expect([second, more]).toEqual([first, []]);
+      // Both times on the very files the branch began with, and once each.
+      const second = await found(2);
+      expect(second).toBe(await found(1));
+      expect(second.match(/lockfileVersion/g)).toHaveLength(1);
       expect(second).not.toContain("pwned");
       const brief = await x.brief();
       expect(brief).toContain("the engine installed the packages from pnpm-lock.yaml");
@@ -160,11 +165,8 @@ mkdir -p node_modules/dep && echo ours > node_modules/dep/index.js
   it("stay in the clone when the work can't be put back after all", async () => {
     await x.run(`${WORK}${OUT_OF_MONEY}`);
     // It can't write where an installed package has a folder.
-    const pnpm = await readFile(x.file("pnpm"), "utf8");
-    await writeFile(
-      x.file("pnpm"),
-      `${pnpm}mkdir uncommitted.txt; echo in > uncommitted.txt/way\n`,
-    );
+    const pnpm = await readFile(pnpmFile(), "utf8");
+    await writeFile(pnpmFile(), `${pnpm}mkdir uncommitted.txt; echo in > uncommitted.txt/way\n`);
     await x.run(`ls > "$here/seen"; git status --porcelain >> "$here/seen"\n${ends()}`);
     expect(await readFile(x.attempts()[1]?.log as string, "utf8")).toContain("couldn't put back");
     const files = (await readFile(x.file("seen"), "utf8")).split("\n");

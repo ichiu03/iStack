@@ -762,3 +762,28 @@ change 4.2; those stay as built until their replacement is in.
   the first that works of the code's own shape, types, a lint rule or a hook, and a test, with words last, and every worker is told the same
   order. It is read, and right. The second part, a mistake that the final check finds on two tickets, is being built there. A new repo that
   starts strict goes with 10.13. The fix for the proof tool's lock is read too, and opens once #169 is in.
+- 2026-12-25: Agents settling their own clashes is in (#146). It belongs to 8.2, which was counted already, so still 60 of 75. Its last check found nothing
+  that gets past the group; three small notes come as a follow-up. #168's last check found no way to merge what should have waited, but wrong
+  words (a change its files make medium was called high, and got the whole group) and checks paid for twice: fixed there with the join. After it, on its own: the
+  group is told the ticket's label and not what the files make of it, so for a high change nobody is asked what makes it safe.
+  "Try it" for web apps (#169) waits, though the required checks pass: a real Vite app didn't open on GitHub's macOS 26, where it had been tried once before and did.
+  On the user's Mac, also macOS 26, it opened 225 of 225 times behind the same lock, with Vite's packages there already. The test didn't print why; it does now. By itself it
+  opened 25 of 25 times on GitHub too, and its whole file 12 of 12. The cause was found by reading Vite: it opens its port for a moment to see whether it is
+  free, closes it, and only then serves, and iStack took that moment for the app. A port now has to answer twice (#169); a test does the same as Vite and
+  failed with the same words before.
+  GitHub's tests also caught that the checker of a planted mistake wasn't told the names of earlier ones, by which it could tell the two apart (#173): fixed.
+  The three small notes of #146 are up as #174.
+  Going on from the save (10.4, first step) is up as #172, and row 18's two parts, joined under one name, as #173 in place of #170 and #171. Each has one
+  fresh checker. The daily limit as the only limit (10.2) starts on top of #172. The trivial path (10.5) is read again and waits for #168.
+- 2026-12-25: Low and medium risk merge by themselves (8.1, #168): 61 of 75. A low label over medium files is checked as medium from the start. Two small ones
+  follow: the group is told when a change's files make it high risk (#175), and tests of rules that held before (#176). #174 is in too.
+  #173's check found a finding's file name and invisible characters reaching the public ticket, and a naming rule that could have made a checker call a dodge
+  something iStack doesn't know as one: both fixed, with a test for each rule that had none. #172's check found work lost when the last save fails, when two
+  engines take over one run, and when a run that did nothing yet saves over a fuller save: with its builder, before 10.2 goes on.
+  10.4's second step (small PRs into a ticket's branch) starts on top of #172, and 10.9 (a second repo) in two parts at once: each repo by its own
+  rules, and two repos that never mix. Not started: 10.6, 10.10, 10.11, 10.13.
+- 2026-12-25, later: #175 and #176 are in; still 61 of 75. The trivial path (10.5) is up as #177. Its fresh check found no way past a check or the
+  high-risk list; five small points go back: a picture was always refused, a fix run that pushed nothing counted as trivial, eight rules had no test.
+  A window test that failed now and then (`why-merged`) held up #164, #169 and #173: the check of contrast measured pages that still moved. #178 has it
+  measure only one that kept still, which showed that its own style moved scrolled lists: #164's fix for that goes in with it.
+  Autopilot (#156) is joined with the newest merge rules and has its last fresh check. 10.4's second step is pushed and still being tested.

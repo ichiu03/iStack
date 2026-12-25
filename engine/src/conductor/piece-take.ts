@@ -24,6 +24,7 @@ import {
   serial,
   takenBox,
 } from "./isolation.ts";
+import { Refused } from "./left-out.ts";
 import type { NewPiece, TicketBranch } from "./piece-rows.ts";
 import { publicText } from "./public-text.ts";
 import { findSecret } from "./secrets.ts";
@@ -108,7 +109,7 @@ export async function readPieces(log: string, dir: string): Promise<Asked[]> {
 /**
  * The pieces with the commit each is pushed as, given the run's branch as it was snapshotted (`made`): each
  * after the one below it on that one line, and all since the run's start checked as a push is. After the
- * first that can't be taken, none is looked at.
+ * first that can't be taken, none is looked at. Throws when that can't be told now, as on a full disk.
  */
 export async function checkPieces(
   clone: Clone,
@@ -117,13 +118,15 @@ export async function checkPieces(
   env: NodeJS.ProcessEnv,
 ): Promise<NewPiece[]> {
   const g = (...args: string[]) => git(["-C", clone.mirror, ...SAFE, ...args], hardened(env));
+  const line = await g("rev-list", `${clone.base}..${made}`);
+  const since = new Set([clone.base, ...line.split("\n")]);
   const taken: NewPiece[] = [];
   let below = clone.base;
   let stopped = false;
   const check = async (commit: string) => {
-    if (!(await isIn(g, commit, made))) throw new Error("its commit isn't on the run's branch");
-    if (commit === below || !(await isIn(g, below, commit))) {
-      throw new Error(
+    if (!since.has(commit)) throw new Refused("its commit isn't on the run's branch");
+    if (commit === below || (await g("merge-base", below, commit)).trim() !== below) {
+      throw new Refused(
         "its commit doesn't come after the piece below it, or after where the run started",
       );
     }
@@ -140,7 +143,8 @@ export async function checkPieces(
       taken.push({ ...piece, tip: await check(commit) });
       below = commit;
     } catch (error) {
-      taken.push({ ...piece, tip: null, problem: (error as Error).message });
+      if (!(error instanceof Refused)) throw error; // nothing is wrong with the piece
+      taken.push({ ...piece, tip: null, problem: error.message });
       stopped = true;
     }
   }
@@ -178,7 +182,7 @@ export async function savedOnLanded(
     const tip = point.tip === point.base ? point.base : await withoutMentions(at, point.tip, env);
     if (!(await isIn(g, landed, tip))) return tagged;
     await g("update-ref", savedRef(run), now);
-    const moved: SavePoint = { commit: now, tip, base: landed };
+    const moved: SavePoint = { ...point, commit: now, tip, base: landed };
     return { ...saved, saved: now, point: moved };
   });
 }

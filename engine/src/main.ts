@@ -129,13 +129,14 @@ try {
     checksDir,
     terms: () => roleTerms("checker", { registryFile, settingsFile }),
   });
-  const reviews = new Reviews({ runner: runs.runner, repo, reviewers: checkers });
+  const checks = { runner: runs.runner, repo, reviewers: checkers };
+  const reviews = new Reviews(checks);
   reviews.start();
   // Likewise: now and then, a change that is wrong on purpose, to see whether they catch it.
   const plants = new Plants({ runner: runs.runner, repo, reviewers: checkers });
   plants.start();
   // Likewise: opens, checks and lands the small pull requests that runs hand in, then the big one.
-  const pieces = new Pieces({ runner: runs.runner, repo, reviewers: checkers });
+  const pieces = new Pieces(checks);
   pieces.start();
   // Likewise, whether it reviews or not: what the fresh agent of an engine that died left behind.
   void dropLeft(checksDir).catch((error: Error) =>

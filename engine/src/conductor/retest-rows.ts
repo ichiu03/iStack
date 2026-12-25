@@ -24,7 +24,20 @@ export const RETESTS_TABLE = `CREATE TABLE IF NOT EXISTS retests (
     head TEXT NOT NULL,
     tip TEXT NOT NULL,
     PRIMARY KEY (repo, pr, base, head, tip)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS risk_checks (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    head TEXT NOT NULL,
+    risk TEXT NOT NULL,
+    PRIMARY KEY (repo, number, head, risk)
   ) STRICT`;
+
+/** A commit that is checked again because its change is riskier now than its check knew, and as what. */
+export interface RiskCheck extends TicketKey {
+  head: string;
+  risk: string;
+}
 
 export interface Retest extends TicketKey {
   pr: number;
@@ -60,6 +73,9 @@ export interface RetestStore {
   retests(repo: string, pr: number): Retest[];
   /** Those of all the repo's PRs from `at` to `now`, the first first: one of later is from a clock since set back. */
   retestsSince(repo: string, at: string, now: string): Retest[];
+  /** Keeps one, and answers whether it is new. The user's asking for another review forgets them (forgetReviews). */
+  keepRiskCheck(check: RiskCheck): boolean;
+  riskChecks(key: TicketKey): RiskCheck[];
 }
 
 /** The store's methods for it, on its connection. */
@@ -77,7 +93,14 @@ export function retestStore(db: DatabaseSync): RetestStore {
   const seen = db.prepare(
     "SELECT head, tip FROM seen_tips WHERE repo = :repo AND pr = :pr AND base = :base",
   );
+  const rate = db.prepare(
+    "INSERT OR IGNORE INTO risk_checks VALUES (:repo, :number, :head, :risk)",
+  );
+  const rated = db.prepare("SELECT * FROM risk_checks WHERE repo = :repo AND number = :number");
   return {
+    keepRiskCheck: ({ repo, number, head, risk }) =>
+      rate.run({ repo, number, head, risk }).changes === 1,
+    riskChecks: ({ repo, number }) => rated.all({ repo, number }) as unknown as RiskCheck[],
     keepRetest: (row) => keep.run({ ...row }).changes === 1,
     dropRetest: (repo, pr, head) => drop.run({ repo, pr, head }),
     seeTip: (repo, pr, base, { head, tip }) => see.run({ repo, pr, base, head, tip }),

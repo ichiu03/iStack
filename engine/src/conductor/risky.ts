@@ -23,7 +23,9 @@ export function riskyWords({ now, risk, one_way, asking }: RiskKnown): string[] 
     : "iStack couldn't read its changes on GitHub, so there may be more.";
   const why = [
     one_way && `it can't be undone (${one_way})`,
-    now?.risk.raised ?? (level === undefined ? "its ticket has no risk label iStack knows" : level),
+    now?.unsafe ??
+      now?.risk.raised ??
+      (level === undefined ? "its ticket has no risk label iStack knows" : level),
   ].flatMap((one) => (one ? [sentence(one)] : []));
   return now ? why : [...why, unread];
 }

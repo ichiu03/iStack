@@ -12,7 +12,7 @@ import type { Attempt, TicketKey } from "../api.ts";
 import { claudeTemp, outbox, RUN_TEMP_DIRS, runTemp } from "./claude-worker.ts";
 import { checkPaths } from "./commit-paths.ts";
 import { dropTree, isFolder, moveAway } from "./drop-tree.ts";
-import { type LeftOut, sortOut, whyRefused } from "./left-out.ts";
+import { type LeftOut, onlyCase, Refused, sayable, sortOut, whyRefused } from "./left-out.ts";
 import { findNewSecret, findSecret, isSecretFile } from "./secrets.ts";
 import type { Saved, SavePoint } from "./worker.ts";
 
@@ -77,6 +77,15 @@ export async function git(
   return (await gitBytes(args, env, timeoutMs, undefined, signal)).toString("utf8");
 }
 
+/** How a git command failed, by its `last` lines: Refused for what its own check of the objects refuses. */
+function gitFailed(what: string, last: string): Error {
+  const Failed = /fsck error/.test(last) ? Refused : Error;
+  return new Failed(`git ${what} failed${last ? `: ${last}` : ""}`);
+}
+
+/** The most git may answer, in bytes. */
+const MOST_SAID = 64 * 1024 * 1024;
+
 /** As git, with `input` on its stdin, answering stdout's bytes. `signal` kills its process group. */
 export function gitBytes(
   args: string[],
@@ -109,8 +118,9 @@ export function gitBytes(
     signal?.addEventListener("abort", kill, { once: true });
     child.stdout?.on("data", (chunk: Buffer) => {
       size += chunk.length;
-      if (size > 64 * 1024 * 1024) kill();
-      else out.push(chunk);
+      if (size <= MOST_SAID) return void out.push(chunk);
+      reject(new Refused(`git ${what} answered over ${MOST_SAID} bytes`)); // as it would again
+      kill();
     });
     child.stderr?.on("data", (chunk: Buffer) => {
       err = `${err}${chunk}`.slice(-4000);
@@ -122,7 +132,7 @@ export function gitBytes(
       const lines = err.split("\n").filter((line) => line.trim() && !line.startsWith("hint:"));
       const last = lines.slice(-3).join(" / ");
       if (code === 0) resolve(Buffer.concat(out));
-      else reject(new Error(`git ${what} failed${last ? `: ${last}` : ""}`));
+      else reject(gitFailed(what, last));
     });
   });
 }
@@ -229,6 +239,8 @@ export interface Clone {
   begun?: string;
   /** It started from the work an earlier run left, put back as it was (put-back.ts). */
   wentOn?: boolean;
+  /** A hash of the ticket's text as that work, or this run, began (SavePoint). */
+  ticket?: string;
 }
 
 /**
@@ -417,6 +429,7 @@ async function findAll(dir: string, test: string[]): Promise<string[]> {
       stdio: ["ignore", "pipe", "ignore"],
     });
     let out = "";
+    find.stdout.setEncoding("utf8"); // a name may be cut in two
     find.stdout.on("data", (chunk) => {
       out += chunk;
     });
@@ -517,12 +530,12 @@ async function checkCloneGit(clone: Clone): Promise<void> {
   const now = await lstat(clone.gitDir).catch(() => null);
   const same =
     now?.isDirectory() && now.dev === clone.identity.dev && now.ino === clone.identity.ino;
-  if (!same) throw new Error("its clone's .git was replaced");
+  if (!same) throw new Refused("its clone's .git was replaced");
   const config = await readOutboxFile(join(clone.gitDir, "config"), 64 * 1024).catch(() => null);
-  if (config !== clone.config) throw new Error("its clone's git config was changed");
+  if (config !== clone.config) throw new Refused("its clone's git config was changed");
   for (const name of NEVER_IN_CLONE_GIT) {
     if (await lstat(join(clone.gitDir, name)).catch(() => null)) {
-      throw new Error(`its clone has .git/${name}`);
+      throw new Refused(`its clone has .git/${name}`);
     }
   }
   // git makes only folders and regular files there; a link or a FIFO could hang or redirect it.
@@ -539,7 +552,7 @@ async function checkCloneGit(clone: Clone): Promise<void> {
     "d",
     ")",
   ]);
-  if (odd) throw new Error(`its clone's .git holds a link or special file (${odd})`);
+  if (odd) throw new Refused(`its clone's .git holds a link or special file (${odd})`);
 }
 
 /** git's own upload-pack, by full path: never one the worker's PATH or config names. */
@@ -609,8 +622,18 @@ export async function dropSavedRef(
   const mirror = mirrorOf(places, run.repo);
   if (!(await lstat(join(mirror, "HEAD")).catch(() => null))) return;
   const drop = ["-C", mirror, ...SAFE, "update-ref", "-d", ref];
-  await serial(mirror, () => git(drop, hardened(env)));
+  await serial(mirror, async () => {
+    if (ref === savedRef(run)) await unlockSaved(mirror, run);
+    await git(drop, hardened(env));
+  });
 }
+
+/**
+ * Clears git's lock on the ref of a run's saved work, left there by a git that was cut off, as a power loss does. Only
+ * the engine that has the run writes that ref, one git at a time (serial), so any lock on it is left over.
+ */
+const unlockSaved = (mirror: string, run: TicketKey & { attempt: number }) =>
+  rm(join(mirror, `${savedRef(run)}.lock`), { force: true });
 
 /** The tag an earlier try's saved work has in a run's clone. */
 export const SAVED_TAG = "saved-work";
@@ -641,6 +664,9 @@ async function quarantine(clone: Clone, attempt: Attempt, env: NodeJS.ProcessEnv
   return { ...clone, mirror };
 }
 
+/** What git itself reads of the files it keeps, and so refuses when it can't: a line too long, a bad address. */
+const GIT_READS = /(^|\/)\.git(attributes|modules)$/i;
+
 /** Rules git reads for a folder's files as it lists them: a pipe there would keep it waiting. */
 const RULES = /(^|\/)\.git(ignore|attributes)$/;
 
@@ -652,7 +678,7 @@ const RULES = /(^|\/)\.git(ignore|attributes)$/;
  * not read) or special file, and what there is no room for (sortOut); and what the repo ignores,
  * `node_modules` whatever it says, and any repository inside the clone. Of a clash not settled yet, it
  * is a commit of the merge, but for one nobody went on with. Refused as a whole: a tip with a
- * submodule, which git would run in.
+ * submodule, which git would run in. `without` is for files left out by name.
  */
 async function commitRest(
   { mirror, dir, base, merged, begun }: Clone,
@@ -660,19 +686,20 @@ async function commitRest(
   tip: string,
   env: NodeJS.ProcessEnv,
   timeoutMs: number,
+  without?: RegExp,
 ): Promise<{ commit: string; left: LeftOut[] }> {
   const own = { ...hardened(env), ...SAVER, GIT_INDEX_FILE: join(mirror, "saving.index") };
   const paths = [`--git-dir=${mirror}`, `--work-tree=${dir}`, "-c", "core.bare=false", ...SAFE];
   const g = async (...args: string[]) => (await git([...paths, ...args], own, timeoutMs)).trim();
   const files = async (...args: string[]) =>
     (await git([...paths, "ls-files", "-z", ...args], own, timeoutMs)).split("\0").filter(Boolean);
-  if (!(await lstat(dir)).isDirectory()) throw new Error("its clone was replaced");
+  if (!(await lstat(dir)).isDirectory()) throw new Refused("its clone was replaced");
   if (/^160000 /m.test(await g("ls-tree", "-r", tip)))
-    throw new Error("its branch has a submodule");
+    throw new Refused("its branch has a submodule");
   const packages = ["-name", "node_modules", "-prune", "-o"];
   const kinds = ["!", "-type", "f", "!", "-type", "d", "!", "-type", "l"];
   const special = await findAll(dir, [...packages, ...kinds]);
-  if (special.some((path) => RULES.test(path))) throw new Error("its ignore rules aren't a file");
+  if (special.some((path) => RULES.test(path))) throw new Refused("its ignore rules aren't a file");
   const found = await findAll(dir, ["-mindepth", "2", ...packages, "-iname", ".git"]);
   const inner = found.map(dirname);
   const but = inner.map((path) => `:(exclude,literal)${path}`);
@@ -682,6 +709,15 @@ async function commitRest(
   const changed = await files("--others", "--modified", "--exclude-standard", ...work);
   const kept = await files("--modified", "--deleted", "--", ":(glob)**/node_modules/**");
   const never = [...inner, ...(kept[0] ? [kept[0]] : [])];
+  const renamed = await newCase(dir, await files("--cached"));
+  const old = new Set(renamed.map(({ was }) => was));
+  const all = [
+    ...changed.filter((path) => !old.has(path)),
+    ...renamed.map(({ now }) => now),
+    ...special,
+  ];
+  const refused = all.filter((path) => without?.test(path));
+  const looked = all.filter((path) => !without?.test(path));
   const said = (
     await g("rev-list", "--disk-usage", "--objects", ...ownCommits({ base, merged }, tip))
   ).trim();
@@ -693,24 +729,42 @@ async function commitRest(
     return had?.toString("latin1") ?? null;
   };
   const read = (path: string) => readUntrusted(join(dir, path), room);
-  const { take, gone, left } = await sortOut(dir, [...changed, ...special], { room, read, known });
+  const { take, gone, left } = await sortOut(dir, looked, { room, read, known });
   const index = async (input: string[], ...how: string[]) => {
     const raw = { ...own, GIT_ATTR_SOURCE: await g("hash-object", "-t", "tree", "/dev/null") };
-    const args = [...paths, "update-index", "-z", ...how, "--stdin"];
+    const args = [...paths, "-c", "core.ignorecase=false", "update-index", "-z", ...how, "--stdin"];
     await gitBytes(args, raw, timeoutMs, input.map((path) => `${path}\0`).join(""));
   };
-  await index(gone, "--force-remove");
+  await index([...gone, ...old], "--force-remove");
   await index(take, "--add", "--replace");
-  const all = [...left, ...never.map((path): LeftOut => ({ path, why: "folder" }))];
+  const named = (some: string[], why: LeftOut["why"]) =>
+    some.map((path): LeftOut => ({ path: sayable(path), why }));
+  const out = [...left, ...named(refused, "rules"), ...named(never, "folder")];
   const tree = await g("write-tree");
   const none = [await g("rev-parse", `${tip}^{tree}`), ...(tip === base ? [begun] : [])];
-  if (none.includes(tree)) return { commit: tip, left: all };
+  if (none.includes(tree)) return { commit: tip, left: out };
   const what = `Unfinished work of attempt ${attempt.attempt} on #${attempt.number}`;
   const onto = await parentsOf(g, tip, merged);
   // Of the run's start, so that the same work saved again is the same commit, and takes up no more room.
   const at = attempt.started_at;
   Object.assign(own, { GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at });
-  return { commit: await g("commit-tree", tree, ...onto, "-m", what), left: all };
+  return { commit: await g("commit-tree", tree, ...onto, "-m", what), left: out };
+}
+
+/** The tracked files of `dir` whose names changed in case alone, where the disk still finds them by the old one. */
+async function newCase(dir: string, tracked: string[]): Promise<{ was: string; now: string }[]> {
+  const skip = (name: string) => ["-name", name, "-prune", "-o"];
+  const listed = await findAll(dir, [...skip("node_modules"), ...skip(".git"), "!", "-type", "d"]);
+  const same = onlyCase(tracked, listed);
+  const found = await Promise.all(
+    same.map(({ was }) =>
+      lstat(join(dir, was)).then(
+        () => true,
+        () => false,
+      ),
+    ),
+  );
+  return same.filter((_, i) => found[i]);
 }
 
 type InMirror = (...args: string[]) => Promise<string>;
@@ -753,7 +807,10 @@ async function lastGood(apart: Clone, tip: string, env: NodeJS.ProcessEnv) {
   const refused = async (one: string) =>
     checkIncoming(apart, one, env).then(
       () => null,
-      (error: Error) => error.message,
+      (error) => {
+        if (!(error instanceof Refused)) throw error;
+        return error.message;
+      },
     );
   const why = tip === base ? null : await refused(tip);
   if (why === null) return { tip, left: [] };
@@ -797,14 +854,16 @@ async function keepSave(
   const more = { ...(left.length && { left }), ...(wentOn && { wentOn }) };
   if (none && !wentOn)
     return lost === null && !left.length ? null : { saved: null, lost, further: false, ...more };
-  if (!none) await checkIncoming(apart, commit, env);
+  if (!none) await checkIncoming(apart, commit, env, Number(commit !== tip));
   await nameSave(clone, apart, attempt, commit, env, timeoutMs);
   const further = await isFurther(clone, attempt, env);
   return { saved: none ? null : commit, lost, further, ...pointOf(clone, commit, tip), ...more };
 }
 
-const pointOf = ({ base, merged }: Clone, commit: string, tip: string | null) =>
-  tip === null ? {} : { point: { commit, tip, base, ...(merged && { merged }) } };
+const pointOf = ({ base, merged, ticket }: Clone, commit: string, tip: string | null) =>
+  tip === null
+    ? {}
+    : { point: { commit, tip, base, ...(merged && { merged }), ...(ticket && { ticket }) } };
 
 /** Brings a commit from the quarantine into the mirror, as the run's saved work. */
 async function nameSave(
@@ -816,6 +875,7 @@ async function nameSave(
   timeoutMs: number,
 ): Promise<void> {
   const ref = savedRef(attempt);
+  await unlockSaved(clone.mirror, attempt);
   await git(["-C", apart.mirror, ...SAFE, "update-ref", ref, commit], hardened(env));
   // On the disk before it is said to be saved: the machine may stop at any time.
   const safely = ["-c", "core.fsync=committed"];
@@ -832,6 +892,8 @@ async function nameSave(
  * when it did nothing. All of it is read and checked in a quarantine, so the mirror never holds what is
  * refused, and nothing leaves this machine. With `whole`, all of it is committed already, but for what
  * that says of the rest.
+ * Only what is Refused is given up. When anything else goes wrong, a full disk say, it throws, or answers
+ * `kept` when its commits are saved all the same: the clone is then still needed, for another go.
  */
 export async function saveWork(
   clone: Clone,
@@ -844,23 +906,28 @@ export async function saveWork(
   const keep = (kept: Kept) => keepSave(clone, apart, attempt, kept, env, timeoutMs);
   try {
     const made = await harvest(apart, attempt, env, timeoutMs);
-    if (whole) {
-      return await keep({ commit: made, tip: null, lost: whole.left, left: [] }).catch(notSaved);
-    }
+    if (whole) return await keep({ commit: made, tip: null, lost: whole.left, left: [] });
     const { tip, left } = await lastGood(apart, made, env);
+    const all = async (without?: RegExp) => {
+      const rest = await commitRest(apart, attempt, tip, env, timeoutMs, without);
+      return keep({ ...rest, tip, lost: null, left: [...left, ...rest.left] });
+    };
     try {
-      const rest = await commitRest(apart, attempt, tip, env, timeoutMs);
-      return await keep({ ...rest, tip, lost: null, left: [...left, ...rest.left] });
+      return await all().catch((error: Error) => {
+        if (!/fsck error/.test(error.message)) throw error;
+        return all(GIT_READS);
+      });
     } catch (error) {
-      const { lost } = notSaved(error as Error);
-      return await keep({ commit: tip, tip, lost, left }).catch(notSaved);
+      const its = await keep({ commit: tip, tip, lost: (error as Error).message, left });
+      return error instanceof Refused || !its ? its : { ...its, kept: true };
     }
+  } catch (error) {
+    if (!(error instanceof Refused)) throw error;
+    return { saved: null, lost: error.message, further: false };
   } finally {
     await rm(apart.mirror, { recursive: true, force: true });
   }
 }
-
-const notSaved = ({ message }: Error): Saved => ({ saved: null, lost: message, further: false });
 
 /**
  * The same of the commits alone of a run that still works, which it may add to meanwhile: null when there are
@@ -911,34 +978,34 @@ export async function bringSaved(
 }
 
 /** A run asked for a PR, or for its fixes to be pushed, with no commit. */
-export class NoCommits extends Error {}
+export class NoCommits extends Refused {}
 
 /**
  * Checks the snapshot before it is pushed: at least one commit, descending from where the clone
  * started, no merges (a merge could bring in a whole other history) but the one of the newest base in a
  * run that settles a clash, within PUSH_LIMITS, and no secret in anything it pushes (scanObjects). What
- * that base has is on GitHub already, so it isn't the run's.
+ * that base has is on GitHub already, so it isn't the run's. `own` of the commits are iStack's, on top.
  */
-export async function checkIncoming(clone: Clone, tip: string, env: NodeJS.ProcessEnv) {
+export async function checkIncoming(clone: Clone, tip: string, env: NodeJS.ProcessEnv, own = 0) {
   const g = (...args: string[]) => git(["-C", clone.mirror, ...SAFE, ...args], hardened(env));
   const { base } = clone;
   const range = ownCommits(clone, tip);
   const commits = Number((await g("rev-list", "--count", ...range)).trim());
   if (commits === 0) throw new NoCommits("it asked for a PR but committed nothing");
   await g("merge-base", "--is-ancestor", clone.base, tip).catch(() => {
-    throw new Error(`its branch doesn't start from ${clone.baseBranch}`);
+    throw new Refused(`its branch doesn't start from ${clone.baseBranch}`);
   });
-  if (commits > PUSH_LIMITS.commits) {
-    throw new Error(`it made ${commits} commits, over ${PUSH_LIMITS.commits}`);
+  if (commits - own > PUSH_LIMITS.commits) {
+    throw new Refused(`it made ${commits} commits, over ${PUSH_LIMITS.commits}`);
   }
   const bytes = Number((await g("rev-list", "--disk-usage", "--objects", ...range)).trim());
   if (bytes > PUSH_LIMITS.bytes)
-    throw new Error(`its commits add ${bytes} bytes, over ${PUSH_LIMITS.bytes}`);
+    throw new Refused(`its commits add ${bytes} bytes, over ${PUSH_LIMITS.bytes}`);
   await checkMerges(clone, range, env);
   await countPaths(clone.mirror, base, range, env); // first: what follows lists every path
   await refuseGithubFiles(clone.mirror, range, env);
   const secret = await scanObjects(clone.mirror, range, env, clone.merged);
-  if (secret) throw new Error(`its commits hold what looks like a secret: ${secret}`);
+  if (secret) throw new Refused(`its commits hold what looks like a secret: ${secret}`);
 }
 
 /** For git, the commits up to `tip` that are the run's: none that its base has, or the one it merges in. */
@@ -956,7 +1023,7 @@ async function checkMerges({ mirror, merged }: Clone, range: string[], env: Node
   if (!merge) return;
   const [, , ...others] = merge.split(" ");
   const ours = !more.length && merged !== undefined && others.join(" ") === merged;
-  if (!ours) throw new Error("its branch has a merge");
+  if (!ours) throw new Refused("its branch has a merge");
 }
 
 /**
@@ -990,7 +1057,7 @@ async function refuseGithubFiles(mirror: string, range: string[], env: NodeJS.Pr
   const args = ["-C", mirror, ...SAFE, ...log, ...byHand(range), "--", ":(top,icase).github"];
   const [path] = (await git(args, hardened(env))).split("\0");
   if (!path) return;
-  throw new Error(
+  throw new Refused(
     `it changes ${path}. GitHub can run what is in .github as soon as it is pushed, before you have seen it, so nothing was pushed. Make that change yourself`,
   );
 }

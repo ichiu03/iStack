@@ -64,6 +64,43 @@ describe("a small pull request that may not be public", LONG, () => {
   });
 });
 
+describe("a small pull request iStack couldn't look at", LONG, () => {
+  /** Shell that has the engine's git fail once, as on a full disk, at its first command that has `what`. */
+  const gitFailsAt = (what: string) => `cat > "$here/bin/git" <<'END'
+#!/bin/sh
+if printf '%s' "$*" | grep -q -- '${what}' && rm "$(dirname "$0")/fails" 2> /dev/null; then
+  echo 'fatal: sha1 file write error: No space left on device' >&2
+  exit 128
+fi
+exec '${execFileSync("sh", ["-c", "command -v git"]).toString().trim()}' "$@"
+END
+touch "$here/bin/fails"
+chmod +x "$here/bin/git"
+`;
+
+  it.each([
+    ["the run's commits", "rev-list [0-9a-f]"],
+    ["what a piece comes after", "merge-base [0-9a-f]"],
+    ["what it adds", "disk-usage"],
+  ])("got no no, nor its run a failed try, when git can't read %s", async (_, what) => {
+    const w = await opened(`${part(1)}${part(2)}${WHOLE}${gitFailsAt(what)}`, WHOLE);
+    expect(w.exists("bin/fails")).toBe(false);
+    expect(w.attempts()).toMatchObject([{ outcome: "outside" }]);
+    expect(w.attempts()[0]?.reason).toContain("No space left on device");
+    expect(w.pieces()).toEqual([]);
+    expect(w.read((s) => s.failedTries(FAKE_REPO, 7))).toBe(0);
+    w.pass(10 * 60_000);
+    await w.go(); // from what was saved
+    expect(w.state()).toBe("in_review");
+    expect(w.subjects(w.attempts()[1]?.branch ?? "")).toEqual([
+      "Part 1",
+      "Part 2",
+      "The rest",
+      "The rest",
+    ]);
+  });
+});
+
 describe("what a small pull request brought", LONG, () => {
   it("never has the engine install its packages, outside any sandbox, for the next run", async () => {
     const w = await ranWorld([part(1, { file: "sub/package.json", text: "{}" }), WHOLE]);
