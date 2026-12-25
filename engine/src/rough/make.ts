@@ -13,6 +13,7 @@ import { toItsEnd } from "../conductor/claude-adapter.ts";
 import {
   claudeTemp,
   DENIED,
+  letIn,
   RUN_TEMP_DIRS,
   runEnv,
   sandboxFor,
@@ -38,6 +39,8 @@ export interface MakeDeps {
   url: string;
   command?: string | undefined;
   engineFiles: string[];
+  /** Folders its shell may not read but for its own places in them (kept-places.ts). */
+  shut: string[];
   /** What he runs on (roles.ts). */
   terms: RoleTerms;
   paid: ReturnType<typeof payFrom>;
@@ -52,9 +55,13 @@ export interface Made {
 }
 
 /** The workers' settings (workerSettings) with no host at all to reach. */
-function settings(desk: string, tmp: string, clone: string, engineFiles: string[]): string {
+function settings(
+  [desk, tmp, clone, temp]: [desk: string, tmp: string, clone: string, temp: string],
+  { engineFiles, shut }: Pick<MakeDeps, "engineFiles" | "shut">,
+): string {
+  const made = sandboxFor(desk, tmp, engineFiles, [clone]);
   const { sandbox, ...rest } = JSON.parse(
-    workerSettings(sandboxFor(desk, tmp, engineFiles, [clone])),
+    workerSettings(letIn(made, shut, [desk, tmp, clone, temp])),
   );
   return JSON.stringify({ ...rest, sandbox: { ...sandbox, network: { allowedDomains: [] } } });
 }
@@ -107,7 +114,7 @@ export async function make(rough: Rough, deps: MakeDeps, run: FilingRun): Promis
   await writeFile(join(tmp, "npmrc"), "", { mode: 0o600 });
   try {
     const rules = await system(rough.kind);
-    const set = settings(desk, tmp, clone, deps.engineFiles);
+    const set = settings([desk, tmp, clone, claudeTemp(session)], deps);
     const whole = { signal, started, dirs: [dir, claudeTemp(session)] };
     const raw = await deps.paid(async (usd) => {
       const out = await toItsEnd(whole, (how) =>

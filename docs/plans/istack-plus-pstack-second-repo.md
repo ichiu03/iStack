@@ -30,11 +30,12 @@ the code again before building. Delete this file when 10.9 ships. Paths start at
 | `app/src/kept.ts:8` | Last ticket and unsent words are kept once. Keep the last ticket per repo. |
 
 ### B. Traps with two repos at once
-1. **Reviews kill each other.** `src/conductor/reviews.ts:352-354` goes through every repo's open reviews and drops those not in its own list. Filter by repo.
-2. **Planted checks:** the same fault at `src/conductor/planted.ts:274-276`.
-3. **Too many reviews at once.** `src/conductor/reviews.ts:594` counts per instance. Count over all repos.
-4. **The ledger mixes numbers.** `src/ledger/ledger.ts:28-59, 88-96` has no repo and joins rows by PR number; so do `ledger/report.ts:~23` and `ledger/record.ts:34, 61`. Add an optional `repo` (absent means iStack), written at `run.ts:~960-977`.
-5. **Shared call files.** `~/.istack/agent-drafts.md` (`src/problems/for-call.ts:7-8`) and `~/.istack/rough.md` (`src/rough/for-call.ts:9`) would be overwritten by each repo in turn. `.claude/skills/alfred/agent-drafts.sh` prints its file whatever repo the call is about. One file per repo, picked by the call's folder.
+All five are done; `docs/architecture.md`, "More than one repo", says how.
+1. **Reviews kill each other.** `#leftToUs` in `src/conductor/reviews.ts` took every repo's open reviews of this engine for its own, and dropped those not in its list.
+2. **Planted checks:** the same fault in `#dropAbandoned`, `src/conductor/planted.ts`.
+3. **Too many reviews at once.** Counted per watch. `isTaken` in `src/conductor/verdict.ts` counts over all repos, in the claim's transaction.
+4. **The ledger mixes numbers.** Rows had no repo and were joined by PR number. They have an optional `repo` now (absent means iStack's own).
+5. **Shared call files.** `agent-drafts.md` and `rough.md` were one for all repos. `callFile` in `src/alfred/call-file.ts` gives each repo its own, and the scripts pick by the call's folder (`whose.sh`).
 
 ### C. This repo
 | Where | What must change |
@@ -85,9 +86,9 @@ the code again before building. Delete this file when 10.9 ships. Paths start at
 ## 3. Keeping private things private
 - **Already apart:** GitHub calls, pushes, PRs, issues, mirrors, clones, logs, conversations and the mistakes log all go by the run's own repo. A private repo's Actions logs and artifacts stay in that repo.
 - **The repo's name:** only in `~/.istack/settings`. iStack's docs, tests, tickets and commits use a pretend name.
-- **Agents on iStack:** the worker's denied list (`src/conductor/run.ts:371-380`) has the mirrors, store, ledger, checks, conversations and cloud, but not `work/`, `runs/`, `rough/`, `proofs/` or the two call files. Today only the general block on reading the home folder covers those (`claude-worker.ts:151`). Add every **other** repo's folders by name; denying `work/` whole would hide the run's own clone.
-- **Call files:** one per repo (trap 5). This is the clearest leak today: a call about iStack would read out private drafts.
-- **Last guard:** beside the secret scan (`src/conductor/secrets.ts`), refuse a push, PR, issue or comment to another repo that names a private repo on the list. It catches the name, not copied code; the denials are what protect code.
+- **Agents on any repo:** done, in `src/kept-places.ts`. Alfred and the reviewers are denied all the engine keeps; a worker is denied `work/`, `runs/` and the temp folders whole, with its own let back in, so that no list tells it another repo's name. The sandbox itself was tried on Linux only: try one run on the Mac before the second repo is turned on.
+- **Call files:** done, one set per repo (trap 5).
+- **Last guard:** done, in `src/private-names.ts`. It reads what goes out, not the repo's list alone: a repo in the settings counts as private unless GitHub says it is public. It catches the name, not copied code; the denials are what protect code.
 
 ## 4. Build pieces
 All wait for 10.4 and the open PRs that touch the same files (#143, #146, #150, #153, #156).
@@ -98,7 +99,7 @@ All wait for 10.4 and the open PRs that touch the same files (#143, #146, #150, 
 - Pass: a changed `.test.tsx` without the label fails the guard, on the real, still empty private repo.
 - Pass: with the setting off, iStack's tests pass unchanged.
 
-**2. Nothing private gets out.** Denials, call files per repo, the last guard.
+**2. Nothing private gets out.** Denials, call files per repo, the last guard. Built, on pretend repos.
 - Pass: a marker planted in the private repo's ticket, code, log, draft and rough version appears in no request to the public pretend repo, and in no prompt or call file for it.
 - Pass: a worker, a reviewer and Alfred on the public repo each fail to read every private folder.
 - Pass: a PR to the public repo that names the private one is refused, with the reason shown.

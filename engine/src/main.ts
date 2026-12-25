@@ -6,9 +6,6 @@ import { Alfred } from "./alfred/alfred.ts";
 import { rulesPath } from "./alfred/rules.ts";
 import { buildId, enginePort, settingsPath } from "./api.ts";
 import { AutopilotWatch } from "./conductor/autopilot-watch.ts";
-import { cloudBeside } from "./conductor/cloud-kept.ts";
-import { conversationsBeside } from "./conductor/conversations.ts";
-import { evidenceBeside } from "./conductor/evidence-kept.ts";
 import { Merges } from "./conductor/merges.ts";
 import { Plants } from "./conductor/planted.ts";
 import { ReviewMinutes } from "./conductor/review-minutes.ts";
@@ -18,12 +15,15 @@ import { Starts } from "./conductor/starts.ts";
 import { storePath } from "./conductor/store.ts";
 import { Undos } from "./conductor/undo.ts";
 import { runGh } from "./gh.ts";
+import { everyPlace, othersTemps } from "./kept-places.ts";
 import { ledgerPath } from "./ledger/ledger.ts";
 import { loadPrices } from "./ledger/prices.ts";
+import { type Apart, apart, guarded } from "./private-names.ts";
 import { Problems } from "./problems/problems.ts";
 import { PSTACK_URL } from "./pstack/copy.ts";
 import { Newest } from "./pstack/newest.ts";
 import { readRepo, registryPath } from "./registry.ts";
+import { readRepos } from "./repos.ts";
 import { dropLeft } from "./review/check-place.ts";
 import { reviewers } from "./review/reviewers.ts";
 import { roleTerms } from "./roles.ts";
@@ -37,11 +37,8 @@ const settingsFile = settingsPath(process.env);
 const registryFile = process.env.ISTACK_REGISTRY || registryPath(import.meta.dirname);
 const ticketsFile = storePath(process.env);
 const ledgerFile = ledgerPath(process.env);
-/** The engine's own files, which no reviewer may read. */
-const engineFiles = [
-  ...[settingsFile, ledgerFile, ticketsFile, `${ticketsFile}-wal`],
-  ...[conversationsBeside(ticketsFile), cloudBeside(ticketsFile), evidenceBeside(ticketsFile)],
-];
+/** All the engine keeps, which neither Alfred nor a reviewer may read. */
+const engineFiles = everyPlace({ ticketsFile, settingsFile, ledgerFile });
 
 /** The engine's home (`~/.istack`), and in it where the fresh agent works (review/check-place.ts). */
 const home = dirname(ticketsFile);
@@ -53,11 +50,12 @@ const checksDir = join(home, "checks");
  * never touches the user's checkout. ISTACK_REMOTE_URL, for tests, names the repo's origin
  * instead of GitHub.
  */
-function dispatch(gh: EngineOptions["gh"]): NonNullable<EngineOptions["dispatch"]> {
+function dispatch(gh: EngineOptions["gh"], names: Apart): NonNullable<EngineOptions["dispatch"]> {
   const remoteUrl = process.env.ISTACK_REMOTE_URL;
   const isolation = {
     mirrorsDir: join(home, "mirrors"),
     workDir: join(home, "work"),
+    apart: names,
     ...(remoteUrl && { remote: () => remoteUrl }),
   };
   const claudeHome = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
@@ -92,15 +90,18 @@ function leftOpen(runs: ReturnType<typeof dispatch>) {
 }
 
 try {
-  const gh = runGh();
-  const runs = dispatch(gh);
+  const repo = await readRepo(registryFile);
+  // Whatever goes to GitHub for one repo is looked over for the name of another that may be private.
+  const repos = () => readRepos(settingsFile, repo);
+  const names = apart(runGh(), repos);
+  const gh = guarded(runGh(), names);
+  const runs = dispatch(gh, names);
   // Runs a stopped engine left open, noted before listening but recovered only once this engine
   // holds the port, so an engine that fails to start never touches another's runs.
   const left = leftOpen(runs);
-  const repo = await readRepo(registryFile);
   const asAlfred = {
     ...{ storeFile: ticketsFile, registryFile, settingsFile, repo, gh, env: process.env },
-    ...{ rulesDir: rulesPath(import.meta.dirname), engineFiles },
+    ...{ own: repo, rulesDir: rulesPath(import.meta.dirname), engineFiles },
     owner: () => runs.runner.owner(),
     agents: runs.runner.agents,
     ...(process.env.ISTACK_REMOTE_URL && { url: process.env.ISTACK_REMOTE_URL }),
@@ -123,10 +124,17 @@ try {
     ...{ alfred, problems, rough },
     ...{ tries, autopilot },
   });
+  // Said once, as it starts: from then on whatever would write to GitHub refuses, saying the same.
+  await repos().then(
+    ({ others }) => others.length && console.log(`istack engine: other repos: ${others.length}`),
+    ({ message }: Error) =>
+      console.error(`istack engine: ${message}. Nothing goes to GitHub until it is put right`),
+  );
   console.log(`istack engine listening on http://127.0.0.1:${port} (settings: ${settingsFile})`);
   // Only once it holds the port, as for runs: reviews what comes into review from here on.
   const checkers = reviewers({
-    engineFiles: [...engineFiles, ...["mirrors", "work", "runs"].map((name) => join(home, name))],
+    engineFiles,
+    shut: () => othersTemps(repos),
     checksDir,
     terms: () => roleTerms("checker", { registryFile, settingsFile }),
   });

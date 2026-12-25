@@ -6,6 +6,7 @@
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Gh } from "../gh.ts";
+import { NamesOther } from "../private-names.ts";
 import { changedLines } from "./diff.ts";
 import { checkerLine } from "./group.ts";
 import type { Finding, ReviewResult } from "./result.ts";
@@ -266,6 +267,27 @@ async function addComment(gh: Gh, repo: string, pr: number, body: string): Promi
   const path = `repos/${repo}/issues/${pr}/comments`;
   const made = JSON.parse(await gh(["api", "--method", "POST", path, "-f", `body=${body}`]));
   return (made as IssueComment).id;
+}
+
+/** What stands in a comment for words that can't be posted. A stranger may read it, so it doesn't say why. */
+export const LEFT_OUT = "What it says isn't posted here: iStack's window has all of it.";
+
+/** A review's comment with none of the reviewer's words: its markers, which verdict it is, and LEFT_OUT. */
+export const wordless = (review: string): string =>
+  [...review.split("\n").slice(0, 3), "", LEFT_OUT].join("\n");
+
+/** Sends a comment, or `short` when its words name another of the user's repos: that is refused at every look. */
+export async function orShort<T>(
+  post: (body: string) => Promise<T>,
+  body: string,
+  short: string,
+): Promise<T> {
+  try {
+    return await post(body);
+  } catch (error) {
+    if (!(error instanceof NamesOther)) throw error;
+    return post(short);
+  }
 }
 
 /** Posts a comment that starts with `marker`, unless one is there: GitHub may have taken it, its answer lost. */
