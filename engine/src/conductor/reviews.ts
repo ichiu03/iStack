@@ -399,7 +399,9 @@ export class Reviews {
   async #leftToUs(review: Review): Promise<boolean> {
     const { pid, started } = await this.#deps.runner.owner();
     const ours = review.owner_pid === pid && review.owner_started === started;
-    return ours || !(await ownerRuns(review));
+    // Another repo's is on the list of that repo's own watch, beside this one, so it is none of ours.
+    if (ours) return review.repo === this.#deps.repo;
+    return !(await ownerRuns(review));
   }
 
   /**
@@ -821,7 +823,8 @@ export class Reviews {
     const seen = { head: pr.headRefOid, tip };
     this.#withStore((store) => store.seeTip(repo, watched.pr, pr.baseRefName, seen));
     const { daily_cap_usd: cap, hard_multiplier: hard } = await startLimits(this.#deps.runner.deps);
-    const terms = { usd, first, cap, hard, unpaused: !asked.trial, names };
+    const most = settings.concurrency;
+    const terms = { usd, first, cap, hard, most, unpaused: !asked.trial, names };
     this.#claim(
       { ...watched, ...asked, ...asking, ci, review, settings, context },
       green ? terms : FREE,

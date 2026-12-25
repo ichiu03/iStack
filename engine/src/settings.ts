@@ -1,7 +1,8 @@
 // The user's settings file, shared with Alfred's voice-mode.sh: `key=value` lines outside the repo.
 // Keys: `voice=on|off`, `look=arcade|kitchen|midnight`, `auto_merge=on|off`, `daily_limit=on|off`,
 // `planted=on|off`, `planted_every=<1 to 999>`, `cloud=on|off`, `cloud_at_once=<1 to 99>`, `cloud_key=<a public key>` (`pnpm cloud-key`),
-// `names=Bob,Ricky,…`, `agent.<name>=on|off`, `role.<role>.model=<a model id>`, `role.<role>.effort=low|medium|high`. Unknown lines are kept, like the `effort=`
+// `names=Bob,Ricky,…`, `agent.<name>=on|off`, `role.<role>.model=<a model id>`, `role.<role>.effort=low|medium|high`,
+// `repo.<owner>/<name>=on|off` (another repo to work on: read in repos.ts, written by hand). Unknown lines are kept, like the `effort=`
 // an older version saved.
 import { randomUUID } from "node:crypto";
 import { mkdir, open, rename, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";

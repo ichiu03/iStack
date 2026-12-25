@@ -2,7 +2,7 @@
 // and once they have said yes or no it goes in the ledger (`ReviewMinutes`), as `review_minutes` of the pull
 // request's attempt. See docs/architecture.md, "Review time and approvals".
 import type { RoutedTicket, TicketKey } from "../api.ts";
-import { appendRow, foldAttempts, readLedger } from "../ledger/ledger.ts";
+import { appendRow, foldAttempts, isOfPr, readLedger, rowRepo } from "../ledger/ledger.ts";
 import type { LookRow } from "./look-rows.ts";
 import type { Runner } from "./run.ts";
 import { openStore, Refusal, type TicketStore } from "./store.ts";
@@ -57,6 +57,8 @@ const minutesOf = (ms: number) => Math.round(ms / 600) / 100;
 export interface ReviewMinutesDeps {
   runner: Runner;
   repo: string;
+  /** iStack's own repo, whose ledger rows name none; `repo` when left out. */
+  own?: string;
   pollMs?: number;
 }
 
@@ -82,7 +84,7 @@ export class ReviewMinutes extends Watch<ReviewMinutesDeps> {
    * counts. Minutes that are there stay, as `pnpm ledger record` puts them there at the user's word.
    */
   async #look(): Promise<void> {
-    const { runner, repo } = this.deps;
+    const { runner, repo, own = repo } = this.deps;
     const { storeFile, ledgerFile } = runner.deps;
     const store = openStore(storeFile);
     let times: [number, number][];
@@ -93,8 +95,9 @@ export class ReviewMinutes extends Watch<ReviewMinutesDeps> {
     }
     if (!times.length) return;
     const rows = foldAttempts(await readLedger(ledgerFile));
+    const of = rowRepo(repo, own);
     for (const [pr, ms] of times) {
-      const row = rows.find((one) => one.pr === pr);
+      const row = rows.find((one) => isOfPr(one, pr, of));
       if (row?.review_minutes === null) {
         const recorded_at = runner.now().toISOString();
         await appendRow(ledgerFile, { ...row, recorded_at, review_minutes: minutesOf(ms) });

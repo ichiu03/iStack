@@ -6,9 +6,11 @@ import {
   type AttemptRow,
   appendRow,
   foldAttempts,
+  isOfPr,
   type Outcome,
   type OutcomeRow,
   readLedger,
+  rowRepo,
   SCHEMA_VERSION,
 } from "./ledger.ts";
 import { type PriceTable, priceUsage } from "./prices.ts";
@@ -26,12 +28,14 @@ export interface RecordOptions {
 export interface LedgerDeps {
   ledger: string;
   now: () => Date;
+  /** The GitHub repo, `owner/name`, named with `-R` on every gh call; see readRepo. */
+  repo: string;
+  /** iStack's own repo, whose rows name none; `repo` when left out. */
+  own?: string;
 }
 
 export interface RecordDeps extends LedgerDeps {
   gh: Gh;
-  /** The GitHub repo, `owner/name`, named with `-R` on every gh call; see readRepo. */
-  repo: string;
   reader: TranscriptReader;
   prices: PriceTable;
 }
@@ -70,6 +74,7 @@ export async function recordAttempt(options: RecordOptions, deps: RecordDeps): P
     recorded_at: deps.now().toISOString(),
     ticket,
     pr,
+    ...rowRepo(deps.repo, deps.own ?? deps.repo),
     ...(await labelsOf(gh, ticket)),
     agent: deps.reader.agent,
     models: priced.models,
@@ -92,8 +97,9 @@ export async function markOutcome(
   outcome: Outcome,
   deps: LedgerDeps,
 ): Promise<OutcomeRow> {
+  const of = rowRepo(deps.repo, deps.own ?? deps.repo);
   const attempts = foldAttempts(await readLedger(deps.ledger));
-  if (!attempts.some((attempt) => attempt.pr === pr)) {
+  if (!attempts.some((attempt) => isOfPr(attempt, pr, of))) {
     throw new Error(`The ledger has no attempt for PR ${pr}; record it first.`);
   }
   const line: OutcomeRow = {
@@ -101,6 +107,7 @@ export async function markOutcome(
     kind: "outcome",
     recorded_at: deps.now().toISOString(),
     pr,
+    ...of,
     outcome,
   };
   await appendRow(deps.ledger, line);

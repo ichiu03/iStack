@@ -10,10 +10,10 @@ import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promi
 import { rowOf } from "../alfred/correction-rows.ts";
 import type { Attempt, PlanWords, RoutedTicket, RunOutcome, TicketKey } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
-import { type AttemptRow, appendRow, SCHEMA_VERSION } from "../ledger/ledger.ts";
+import { type AttemptRow, appendRow, rowRepo, SCHEMA_VERSION } from "../ledger/ledger.ts";
 import type { PriceTable } from "../ledger/prices.ts";
 import { pstackHome, pstackInUse } from "../pstack/in-use.ts";
-import { type RunLimits, readRunLimits } from "../registry.ts";
+import { type RunLimits, readRepo, readRunLimits } from "../registry.ts";
 import { roughHome } from "../rough/kept.ts";
 import { forRun, namedIn } from "../rough/on-ticket.ts";
 import { readCloud, readCloudKey } from "../settings.ts";
@@ -1047,6 +1047,7 @@ export class Runner {
         recorded_at: ended.toISOString(),
         ticket: attempt.number,
         pr,
+        ...rowRepo(attempt.repo, await readRepo(this.deps.registryFile)),
         type: ticket?.type ?? null,
         risk: ticket?.risk ?? null,
         size: ticket?.size ?? null,

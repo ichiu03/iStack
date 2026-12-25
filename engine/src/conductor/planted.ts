@@ -184,7 +184,8 @@ export class Plants {
 
   #dueIn(store: TicketStore, { reviewer, every, budget, real, limits }: Due): boolean {
     const { repo } = this.#deps;
-    if (store.openPlants().some((one) => one.repo === repo) || isBusy(store, repo)) return false;
+    // One at a time over all repos: its check installs the packages, on the one Mac.
+    if (store.openPlants().length > 0 || isBusy(store, repo)) return false;
     if (store.checksSincePlant(repo, reviewer.name) < every) return false;
     // Its copy is main's newest commit: on a broken one, a check may fail it for what isn't its own.
     if (mainHolds(store, repo, this.#now()) !== null) return false;
@@ -275,6 +276,8 @@ export class Plants {
     const { pid, started } = await this.#deps.runner.owner();
     for (const plant of this.#withStore((store) => store.openPlants())) {
       const mine = plant.owner_pid === pid && plant.owner_started === started;
+      // Another repo's that this engine has is its own watch's, beside this one.
+      if (mine && plant.repo !== this.#deps.repo) continue;
       if (mine ? this.#running : await ownerRuns(plant)) continue;
       await stopLeft(plant);
       this.#end(plant.id, { outcome: "unknown", said: "iStack stopped while it ran", usd: null });

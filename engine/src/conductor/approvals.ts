@@ -2,7 +2,7 @@
 // were undone or fixed later. From what the ticket store, the ledger and the engine's mirror already hold;
 // what that misses is in docs/architecture.md, "Review time and approvals".
 import type { Approvals, ApprovedWrong, ReportWindow, Ticket } from "../api.ts";
-import { foldAttempts, type LedgerLine } from "../ledger/ledger.ts";
+import { foldAttempts, type LedgerLine, rowRepo } from "../ledger/ledger.ts";
 import type { Commit } from "./history.ts";
 import type { LookRow } from "./look-rows.ts";
 import type { TicketStore } from "./store.ts";
@@ -22,7 +22,9 @@ interface Approved {
 export interface ApprovalsSource {
   store: TicketStore;
   repo: string;
-  /** The ledger's lines. */
+  /** iStack's own repo, whose ledger rows name none; `repo` when left out. */
+  own?: string;
+  /** The ledger's lines, of whatever repo. */
   lines: LedgerLine[];
   /** The default branch's commits since `since`; null when they can't be read. */
   history: (since: Date) => Promise<Commit[] | null>;
@@ -77,6 +79,7 @@ function undoneBy(one: Approved, own: Commit | undefined, later: Commit[]): Comm
 interface Later {
   store: TicketStore;
   repo: string;
+  /** The repo's own. */
   lines: LedgerLine[];
   tickets: Ticket[];
   commits: Commit[];
@@ -124,7 +127,7 @@ function fixed(one: Approved, { store, repo, tickets, commits }: Later): Approve
 
 /** Those the user approved in the window up to `now`; undefined when there are none. */
 export async function approvals(
-  { store, repo, lines, history }: ApprovalsSource,
+  { store, repo, own = repo, lines: rows, history }: ApprovalsSource,
   window: ReportWindow,
   now: Date,
 ): Promise<Approvals | undefined> {
@@ -137,6 +140,8 @@ export async function approvals(
   // Its commit may be days older than the store's word of it: the engine was off when it merged.
   const commits = await history(new Date(first.at - LATER_MS));
   const tickets = store.tickets().filter((ticket) => ticket.repo === repo);
+  const { repo: of } = rowRepo(repo, own);
+  const lines = rows.filter((line) => line.repo === of);
   const later: Later = { store, repo, lines, tickets, commits: commits ?? [] };
   const times = shown.map((one) => lookedMs(one, all, looks)).filter((ms) => ms > 0);
   const sum = times.reduce((total, ms) => total + ms, 0);
