@@ -8,12 +8,10 @@ import {
   closeAll,
   FLOW,
   looksOf,
-  ON,
-  OWN,
-  SECOND,
   SOON,
   type Trouble,
 } from "../../test-support/both-repos-world.ts";
+import { ON, OWN, SECOND } from "../../test-support/repo-pair.ts";
 import { answer, TICKET } from "../../test-support/review-world.ts";
 import { type AutopilotView, ROUTES, UNDO_MS } from "../src/api.ts";
 import { Merges } from "../src/conductor/merges.ts";

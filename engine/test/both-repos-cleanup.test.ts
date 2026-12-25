@@ -10,11 +10,9 @@ import {
   bothGoing,
   closeAll,
   FLOW,
-  ON,
-  OWN,
-  SECOND,
   SOON,
 } from "../../test-support/both-repos-world.ts";
+import { ON, OWN, SECOND } from "../../test-support/repo-pair.ts";
 import { switchReviews, TICKET } from "../../test-support/review-world.ts";
 import { type CleanedLeftovers, type Leftovers, ROUTES, type Ticket } from "../src/api.ts";
 import { CLOSED_MS, Cleanups } from "../src/conductor/cleanup.ts";

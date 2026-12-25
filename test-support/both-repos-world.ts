@@ -4,7 +4,7 @@
 // Everything looks a few times a second, over a clock the test can move on. Nothing here touches ~/.istack or
 // ~/.claude.
 import { execFileSync } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { expect, vi } from "vitest";
@@ -22,12 +22,10 @@ import { startEngine } from "../engine/src/server.ts";
 import { isAlive } from "./alive.ts";
 import { FAKE_REPO } from "./github-fake.ts";
 import { Switches } from "./github-switches.ts";
-import { answer, ReviewGithub, switchReviews, TICKET, TICKET_BODY } from "./review-world.ts";
+import { askEngine, ON, OWN, ownRegistry, SECOND } from "./repo-pair.ts";
+import { answer, ReviewGithub, TICKET, TICKET_BODY } from "./review-world.ts";
 import { storeAt } from "./starts-world.ts";
-import { FAKE_LOGIN, REGISTRY, type RunWorld, runWorld } from "./worker-fake.ts";
-
-export const OWN = FAKE_REPO;
-export const SECOND = "octo/second";
+import { FAKE_LOGIN, type RunWorld, runWorld } from "./worker-fake.ts";
 
 /** What GitHub says of a repo it won't show, of an empty one, and of one with no lockfile. */
 export const TROUBLE = {
@@ -141,8 +139,6 @@ export interface BothOptions {
   /** Agents wait, once started, until the test lets them go (`go`). */
   held?: boolean;
 }
-
-export const ON = `repo.${SECOND}=on\n`;
 
 export async function bothRepos(options: BothOptions = {}) {
   const [w, w2] = [await runWorld(), await runWorld()];
@@ -310,19 +306,6 @@ export async function engineOver({ dir, gh, env, remote, now, reviewers }: Place
     },
   };
 }
-
-/** Asks an engine by HTTP. */
-export async function askEngine(port: number, method: string, path: string, body?: object) {
-  const headers = { "content-type": "application/json" };
-  const res = await fetch(`http://127.0.0.1:${port}${path}`, {
-    ...{ method, ...(body && { headers, body: JSON.stringify(body) }) },
-  });
-  return { status: res.status, body: await res.json() };
-}
-
-/** The registry's text with iStack's own repo the pretend one, and reviews on. */
-export const ownRegistry = async (): Promise<string> =>
-  switchReviews(await readFile(REGISTRY, "utf8"), true).replace(/^repo: .*$/m, `repo: ${OWN}`);
 
 /**
  * Counts the looks of every watch of a kind, such as `Reviews`, until `restoreAllMocks`: what it answers

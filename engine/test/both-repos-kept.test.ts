@@ -7,12 +7,10 @@ import {
   closeAll,
   FLOW,
   looksOf,
-  ON,
-  OWN,
-  SECOND,
   SOON,
 } from "../../test-support/both-repos-world.ts";
 import { TESTED } from "../../test-support/planted-world.ts";
+import { ON, OWN, SECOND } from "../../test-support/repo-pair.ts";
 import { answer, hanging, PR, TICKET } from "../../test-support/review-world.ts";
 import { Plants } from "../src/conductor/planted.ts";
 import { Reviews } from "../src/conductor/reviews.ts";

@@ -2,7 +2,8 @@
 // names, iStack's own when it names none, and none that isn't on.
 import { writeFile } from "node:fs/promises";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { type BothRepos, bothRepos, ON, OWN, SECOND } from "../../test-support/both-repos-world.ts";
+import { type BothRepos, bothRepos } from "../../test-support/both-repos-world.ts";
+import { ON, OWN, SECOND } from "../../test-support/repo-pair.ts";
 import { TICKET } from "../../test-support/review-world.ts";
 import { type AutopilotView, type Board, type CloudSetting, ROUTES } from "../src/api.ts";
 

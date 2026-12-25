@@ -5,14 +5,8 @@ import { rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { drafts, fakes } from "../../test-support/alfred-world.ts";
-import {
-  askEngine,
-  engineOver,
-  ON,
-  OWN,
-  ownRegistry,
-  SECOND,
-} from "../../test-support/both-repos-world.ts";
+import { engineOver } from "../../test-support/both-repos-world.ts";
+import { askEngine, ON, OWN, ownRegistry, SECOND } from "../../test-support/repo-pair.ts";
 import { storeAt } from "../../test-support/starts-world.ts";
 import { type AlfredState, ROUTES } from "../src/api.ts";
 

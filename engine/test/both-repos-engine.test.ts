@@ -5,9 +5,9 @@ import { copyFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { isAlive } from "../../test-support/alive.ts";
-import { askEngine, ON, OWN, ownRegistry, SECOND } from "../../test-support/both-repos-world.ts";
 import { issue, writeWorld } from "../../test-support/github-fake.ts";
 import { engineHealth, freePort } from "../../test-support/helpers.ts";
+import { askEngine, ON, OWN, ownRegistry, SECOND } from "../../test-support/repo-pair.ts";
 import { switchReviews } from "../../test-support/review-world.ts";
 import { gitIn } from "../../test-support/run-clone.ts";
 import { storeAt } from "../../test-support/starts-world.ts";
@@ -78,7 +78,10 @@ esac
   const attempts = (repo: string) => storeAt(file("conductor.db"), (s) => s.attempts(repo, TICKET));
   const shown = async (repo: string) =>
     (await get<Board>(`${ROUTES.conductorBoard}?repo=${repo}`)).tickets?.[0];
-  return { w, file, origin, engine, get, post, attempts, shown, said: () => said.join("") };
+  // By its address, which an engine from before it had one answers too: with an error, and no repos.
+  const repos = async () =>
+    (await get<Partial<ReposView>>("/repos")).repos?.map(({ repo, on }) => [repo, on]);
+  return { w, file, origin, engine, post, attempts, shown, repos, said: () => said.join("") };
 }
 
 it(
@@ -86,9 +89,7 @@ it(
   FLOW,
   async () => {
     const e = await world();
-    const repos = async () =>
-      (await e.get<ReposView>(ROUTES.repos)).repos.map(({ repo, on }) => [repo, on]);
-    expect(await repos()).toEqual([[OWN, true]]);
+    expect(await e.repos()).toEqual([[OWN, true]]);
     await e.post(ROUTES.conductorSync);
     await e.post(ROUTES.conductorRoute);
     await writeFile(e.file("settings"), ON);
@@ -103,7 +104,7 @@ it(
     const running = [OWN, SECOND].map((repo) => e.attempts(repo));
     expect(running).toMatchObject([[{ outcome: "running" }], [{ outcome: "running" }]]);
     await writeFile(e.file("settings"), `repo.${SECOND}=off\n`);
-    await expect.poll(repos, SOON).toEqual([
+    await expect.poll(e.repos, SOON).toEqual([
       [OWN, true],
       [SECOND, false],
     ]);

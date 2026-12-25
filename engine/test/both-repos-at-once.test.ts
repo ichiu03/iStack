@@ -9,11 +9,9 @@ import {
   closeAll,
   FLOW,
   looksOf,
-  ON,
-  OWN,
-  SECOND,
   SOON,
 } from "../../test-support/both-repos-world.ts";
+import { ON, OWN, SECOND } from "../../test-support/repo-pair.ts";
 import { seededReview, seedInReview } from "../../test-support/review-seed.ts";
 import { answer, PR, TICKET } from "../../test-support/review-world.ts";
 import { Reviews } from "../src/conductor/reviews.ts";
