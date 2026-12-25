@@ -394,8 +394,8 @@ export interface WorkerRun {
    * which of its files weren't taken. Null when nothing can be taken now, as of a run in the cloud.
    */
   goingPieces?(had: TakenFiles): Promise<GoingHanded | null>;
-  /** Tells it what became of them, and answers when, by the clock of its files; null when it can't be told. */
-  pieceNews?(text: string): Promise<number | null>;
+  /** Tells it what became of them. */
+  pieceNews?(text: string): Promise<void>;
   /** What it said besides its PR. Read once, before `pr`; absent when its agent can't say any. */
   said?(): Promise<Said>;
   /**

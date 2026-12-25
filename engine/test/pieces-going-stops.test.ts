@@ -189,16 +189,27 @@ describe("the daily limit as a run works", LONG, () => {
 });
 
 describe("a question for the user as parts land", LONG, () => {
-  it("goes its own way: the parts land, and the ticket waits for the answer at the end", async () => {
+  /** A run with a question, whose three parts were answered `ago` before it ended, once its ticket was looked at. */
+  async function endedAfter(ago: number) {
     const turn = `${asks({ ...ASKED, waits: ["C2"] })}${part(1)}${part(2)}${partThen(3, "end")}`;
     const w = await going([turn, ALL_IN], "end", { body: TICKET_BODY });
     await become(w, ["1 landed", "2 landed", "3 landed"]);
-    // As if that had been long ago: it ended for the question, not to hear of its part.
-    w.pass(HOUR);
+    w.pass(ago);
     await goOn(w, "end");
     await w.settle();
     expect(await questionsOf(w)).toHaveLength(1);
     await w.go();
+    return w;
+  }
+
+  it("has no wait when the run may have ended before it heard of all three", async () => {
+    const w = await endedAfter(110_000);
+    expect(w.attempts()).toHaveLength(2);
+  });
+
+  it("goes its own way: the parts land, and the ticket waits for the answer at the end", async () => {
+    // It ended for the question, not to hear of its part.
+    const w = await endedAfter(HOUR);
     expect(w.attempts()).toHaveLength(1);
     expect((await w.shown()).start?.state).toBe("question");
     answer(w, { choice: 0 });

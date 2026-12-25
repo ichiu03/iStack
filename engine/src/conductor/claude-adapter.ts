@@ -43,6 +43,7 @@ import {
   planFile,
   playbooksDir,
   prFiles,
+  rightsFile,
   runEnv,
   runTemp,
   type StreamEvent,
@@ -96,7 +97,14 @@ import { mistakesSection, readMistakes } from "./past-mistakes.ts";
 import { newsFile, piecesRule } from "./piece-brief.ts";
 import { GoingParts } from "./piece-going.ts";
 import type { TakenFiles, Whole } from "./piece-rows.ts";
-import { checkPieces, type HandedPiece, keepHanded, readPieces } from "./piece-take.ts";
+import {
+  checkPieces,
+  type HandedPiece,
+  holdsTaken,
+  keepHanded,
+  readPieces,
+  readRights,
+} from "./piece-take.ts";
 import {
   PSTACK,
   placePlaybooks,
@@ -1142,10 +1150,9 @@ export class ClaudeRun implements WorkerRun {
     return { base: clone.base, pieces, refused: going.refused };
   }
 
-  async pieceNews(text: string): Promise<number | null> {
+  async pieceNews(text: string): Promise<void> {
     const { log } = this.context.attempt;
     await writePrivate(playbooksDir(log), newsFile(log), text);
-    return writtenAt(newsFile(log));
   }
 
   async wrote(): Promise<number | null> {
@@ -1271,7 +1278,9 @@ export class ClaudeRun implements WorkerRun {
       const { message: why } = error as Error;
       if (error instanceof NotTrivial) throw error;
       const its = error instanceof Refused || /couldn't find remote ref/.test(why); // it renamed its branch
-      throw its ? error : new Outside(why);
+      if (!its) throw new Outside(why);
+      if (!had.size) throw error;
+      return { base: clone.base, pieces: [], whole: null, problem: why }; // what was taken of it stands
     });
   }
 
@@ -1285,7 +1294,7 @@ export class ClaudeRun implements WorkerRun {
     const bad = pieces.find((one) => one.problem !== undefined)?.problem;
     const { whole, problem = bad } =
       well && !bad
-        ? await this.#wholeOf(clone, made, pieces.length + had.size > 0, note)
+        ? await this.#wholeOf(clone, made, { taken: pieces.length, had }, note)
         : { whole: null };
     const tip = whole?.tip ?? pieces.findLast((one) => one.tip !== null)?.tip;
     // Not once parts of it are on their way: it then goes on as it began.
@@ -1293,7 +1302,7 @@ export class ClaudeRun implements WorkerRun {
       return this.#straight(clone, whole, well, problem);
     if (tip) await keepHanded(clone, attempt, tip, env);
     const handed = { base: clone.base, pieces, whole, ...(!bad && problem && { problem }) };
-    return pieces.length || whole ? handed : null;
+    return pieces.length || whole || handed.problem ? handed : null;
   }
 
   /**
@@ -1323,26 +1332,36 @@ export class ClaudeRun implements WorkerRun {
   }
 
   /** The whole, or why it can't be taken: that loses none of the pieces below it. Without any, it throws. */
-  async #wholeOf(clone: Clone, made: string, hasPieces: boolean, note?: string) {
+  async #wholeOf(
+    clone: Clone,
+    made: string,
+    { taken, had }: { taken: number; had: TakenFiles },
+    note?: string,
+  ) {
     try {
-      return { whole: await this.#whole(clone, made, note) };
+      const whole = await this.#whole(clone, made, note);
+      if (whole && !taken) await holdsTaken(clone, made, had, toolEnv(this.context.deps.env));
+      return { whole };
     } catch (error) {
       await this.#noGithub(error);
-      if (!hasPieces || !(error instanceof Refused)) throw error;
+      if (!(taken || had.size) || !(error instanceof Refused)) throw error;
       return { whole: null, problem: error.message };
     }
   }
 
   /** The big pull request its ticket's branch is to be, if it asked for one. */
   async #whole(clone: Clone, made: string, note?: string): Promise<Whole | null> {
-    const words = await this.#words().catch((error) => {
+    const { log } = this.context.attempt;
+    const its = (error: unknown) => {
       if (error instanceof Outside) throw error;
       throw new Refused((error as Error).message); // it is what its agent wrote
-    });
+    };
+    const words = await this.#words().catch(its);
     if (words === null) return null;
+    const rights = readRights(await readHanded(log, rightsFile(log), PR_LIMITS.title).catch(its));
     const skill = await this.#toPush(clone, made, { body: words.body, before: "" });
     const body = await readFile(await this.#toSend(words.body, note, skill), "utf8");
-    return { title: this.#titleOf(words.title), body, tip: skill.tip };
+    return { title: this.#titleOf(words.title), body, tip: skill.tip, rights };
   }
 
   #titleOf(title: string): string {

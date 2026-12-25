@@ -15,7 +15,7 @@ import { othersPlaces } from "../kept-places.ts";
 import { type AttemptRow, appendRow, rowRepo, SCHEMA_VERSION } from "../ledger/ledger.ts";
 import type { PriceTable } from "../ledger/prices.ts";
 import { pstackHome, pstackInUse } from "../pstack/in-use.ts";
-import { type RunLimits, readRepo, readRunLimits } from "../registry.ts";
+import { type RunLimits, readRepo } from "../registry.ts";
 import { reposOf } from "../repos.ts";
 import { roughHome } from "../rough/kept.ts";
 import { forRun, namedIn } from "../rough/on-ticket.ts";
@@ -53,7 +53,7 @@ import {
 } from "./pause.ts";
 import { takeBranch } from "./piece-github.ts";
 import type { NotTaken } from "./piece-going.ts";
-import { goingNews, shutFor, toTell } from "./piece-news.ts";
+import { goingNews, shutFor } from "./piece-news.ts";
 import { afterPieces, noteRetaken } from "./piece-next.ts";
 import { savedOnLanded } from "./piece-take.ts";
 import { handedParts, isNo, piecesNews, piecesOn } from "./piece-words.ts";
@@ -864,7 +864,7 @@ export class Runner {
     const { goingPieces, pieceNews } = work ?? {};
     if (parts.going || !takesParts(live) || !goingPieces || !pieceNews) return Promise.resolve();
     const look = async () => {
-      await this.#tellParts(live); // first: what it writes after that knows of it
+      await this.#tellParts(live);
       const had = this.#withStore((store) => store.pieceFiles(live.attempt));
       const got = await goingPieces.call(work, had);
       if (!got) return;
@@ -881,27 +881,29 @@ export class Runner {
   }
 
   /** Notes what a run hands in, on top of what it did, unless the user stopped it. */
-  async #noteParts(
-    live: Live,
-    { base, pieces, whole, problem }: Handed,
-    wrote: number | null = null,
-  ): Promise<void> {
+  async #noteParts(live: Live, { base, pieces, whole, problem }: Handed): Promise<void> {
     const { attempt } = live;
-    const shut = (await this.#shutFor(live)) !== null;
-    const from = { branch: attempt.branch, base, wrote, shut };
+    const most = await this.#mostTries(live);
     if (live.stopped?.outcome === "stopped") return;
     const at = this.now().toISOString();
     this.#withStore((store) =>
-      store.transaction(() => store.takePieces(attempt, from, pieces, whole, at, problem)),
+      store.transaction(() => {
+        const from = { branch: attempt.branch, base, shut: shutFor(store, attempt, most) !== null };
+        store.takePieces(attempt, from, pieces, whole, at, problem);
+      }),
     );
-    if (problem) this.#write(live, `couldn't take the whole: ${problem}`);
+    if (problem) {
+      live.prError = `couldn't take the whole: ${problem}`;
+      this.#write(live, live.prError);
+    }
     this.#write(live, `handed in ${pieces.length} small part(s)${whole ? " and the whole" : ""}`);
   }
 
-  /** shutFor, by the most failed tries there may be. */
-  async #shutFor({ attempt }: Live): Promise<ReturnType<typeof shutFor>> {
-    const { max_failed_attempts } = await readRunLimits(this.deps.registryFile);
-    return this.#withStore((store) => shutFor(store, attempt, max_failed_attempts));
+  /** The most failed tries there may be, for shutFor: read only once a part has a no, as nothing else asks for it. */
+  async #mostTries({ attempt }: Live): Promise<number> {
+    if (!this.#withStore((store) => store.piecesOf(attempt)).some(isNo)) return Infinity;
+    const { limits } = await limitsNow(this.deps.registryFile);
+    return limits?.max_failed_attempts ?? Infinity;
   }
 
   /** Tells a run what became of the parts it handed in, once that is something new. */
@@ -909,16 +911,15 @@ export class Runner {
     const { attempt, work, parts } = live;
     if (!parts) return;
     parts.refused = refused ?? parts.refused ?? [];
-    const pieces = this.#withStore((store) => store.piecesOf(attempt));
-    const shut = pieces.some(isNo) ? await this.#shutFor(live) : null;
+    const most = await this.#mostTries(live);
+    const [pieces, shut] = this.#withStore((store) => [
+      store.piecesOf(attempt),
+      shutFor(store, attempt, most),
+    ]);
     const news = goingNews(pieces, parts.refused, shut);
     if (news === parts.told || !news) return;
-    const at = (await work?.pieceNews?.(news)) ?? null;
-    if (at === null) return;
+    await work?.pieceNews?.(news);
     parts.told = news;
-    this.#withStore((store) =>
-      store.transaction(() => store.tellPieces(attempt, toTell(pieces), at)),
-    );
   }
 
   readonly #closeLog = (live: Live) =>
@@ -1523,8 +1524,7 @@ export class Runner {
     if (all) return true;
     const got = (await work?.pieces?.(well, live.unshown, had)) ?? null;
     if (!got) return live.handed;
-    const isMore = got.pieces.length > 0 || got.whole !== null || got.problem !== undefined;
-    if (isMore) await this.#noteParts(live, got, (await work?.wrote?.()) ?? null);
+    await this.#noteParts(live, got);
     live.handed = true;
     return true;
   }
@@ -2060,7 +2060,7 @@ function builtEnd(
   const { stopped, handed } = live;
   // One stopped to go on later still is, with parts handed in too: those are seen to meanwhile.
   if (handed && !isHalt(stopped?.outcome)) {
-    return { outcome: "waiting", reason: why(stopped?.why ?? failure ?? "") };
+    return { outcome: "waiting", reason: why(stopped?.why ?? failure ?? live.prError ?? "") };
   }
   if (stopped) return { outcome: stopped.outcome, reason: why(stopped.why) };
   if (failure) return { outcome: CAUSED[cause ?? "own"], reason: why(failure) };

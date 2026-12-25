@@ -1,6 +1,8 @@
 // The piece world (piece-world.ts) with a run that hands in small pull requests while it works on
 // (piece-going.ts): its agent waits where its shell says `until`, and goes on once the test makes that file.
-import { readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect } from "vitest";
 import { newsFile } from "../engine/src/conductor/piece-brief.ts";
 import { KEY } from "./cant-do-world.ts";
@@ -31,6 +33,14 @@ export async function going(turns: string[], at: string, options: PieceOptions =
   await w.engine.starts.poll();
   await w.engine.starts.idle();
   await reaches(w, at);
+  return w;
+}
+
+/** That world whose part 1 got a no, which the run was told of before the test lets it go on from `fix`. */
+export async function toFix(turns: string[], options: PieceOptions = {}) {
+  const w = await going(turns, "fix", { answers: { "Title 1": "fix" }, ...options });
+  await become(w, ["1 no"]);
+  await hears(w, "Put right what was found");
   return w;
 }
 
@@ -79,6 +89,25 @@ export async function nextKnowsTwo(w: PieceWorld) {
   expect(w.brief(2)).toContain("2 small parts of the work are in it already");
   await w.settle();
   expect(w.state()).toBe("in_review");
+}
+
+/**
+ * Holds the engine's next git call whose words match `pattern`, until the answered `letGo`; `held` waits for one. The
+ * agent's own git calls go through the same program, so a pattern is to match none of those.
+ */
+export function holdGit(w: PieceWorld, pattern: string) {
+  const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  const held = `#!/bin/sh
+if [ ! -e '${w.file("let-go")}' ] && printf '%s' "$*" | grep -qE -- '${pattern}'; then
+  echo > '${w.file("at-held")}'
+  until [ -e '${w.file("let-go")}' ]; do sleep 0.02; done
+fi
+exec '${real}' "$@"
+`;
+  const git = join(w.w.bin, "git");
+  writeFileSync(`${git}.new`, held, { mode: 0o755 });
+  renameSync(`${git}.new`, git);
+  return { held: () => reaches(w, "held"), letGo: () => writeFileSync(w.file("let-go"), "") };
 }
 
 /** The run's agent works still, undisturbed. */

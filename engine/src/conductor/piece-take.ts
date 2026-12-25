@@ -46,6 +46,7 @@ export interface Asked extends Omit<NewPiece, "tip" | "file"> {
 }
 /** The same with the file it came in. */
 export interface HandedPiece extends Asked {
+  /** `written`: when, so that one written again with the same words is seen as new. */
   file: { hash: string; written: number };
 }
 
@@ -58,8 +59,17 @@ const areChecks = (value: unknown): value is string[] =>
   value.length <= PIECE_LIMITS.checks &&
   value.every((one) => isText(one, PIECE_LIMITS.check));
 
-/** What is wrong with a piece as it was written; null when nothing is. */
-function wrongWith({ commit, title, body, checks }: Record<string, unknown>): string | null {
+/** Whether these are parts of a run, by number, each below `n`. */
+const areParts = (value: unknown, n: number): value is number[] =>
+  Array.isArray(value) &&
+  value.length <= PIECE_LIMITS.pieces &&
+  value.every((one) => Number.isInteger(one) && one > 0 && one < n);
+
+/** What is wrong with the piece `n` as it was written; null when nothing is. */
+function wrongWith(
+  n: number,
+  { commit, title, body, checks, rights = [] }: Record<string, unknown>,
+): string | null {
   if (typeof commit !== "string" || !/^[0-9a-f]{40}$/.test(commit))
     return "`commit` isn't a full commit id";
   if (!isText(title, PR_LIMITS.title)) return "it has no `title`, or one that is too long";
@@ -67,7 +77,19 @@ function wrongWith({ commit, title, body, checks }: Record<string, unknown>): st
   if (!areChecks(checks)) {
     return `\`checks\` isn't a list of 1 to ${PIECE_LIMITS.checks} checks, each a sentence of at most ${PIECE_LIMITS.check} characters`;
   }
+  if (!areParts(rights, n)) return "`rights` isn't a list of the numbers of parts below it";
   return null;
+}
+
+/** The parts the whole of a run says it puts right, as its agent wrote them; none for no file. */
+export function readRights(text: string | null): number[] {
+  if (!text?.trim()) return [];
+  let found: unknown;
+  try {
+    found = JSON.parse(text);
+  } catch {}
+  if (areParts(found, PIECE_LIMITS.pieces + 1)) return found;
+  throw new Refused(`pr-rights.json isn't a list of the numbers of your parts, as [1]`);
 }
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
@@ -81,16 +103,16 @@ export function readPiece(n: number, text: string, dir: string): Asked {
   } catch {
     return { ...none, problem: `pieces/${n}.json isn't JSON` };
   }
-  const wrong = wrongWith(found);
+  const wrong = wrongWith(n, found);
   if (wrong) return { ...none, problem: `pieces/${n}.json can't be used: ${wrong}` };
-  const { commit, title, body, checks } = found as unknown as Asked;
+  const { commit, title, body, checks, rights } = found as unknown as Asked;
   const secret = findSecret([title, body, ...checks].join("\n"));
   if (secret) return { ...none, problem: `its words hold what looks like a secret: ${secret}` };
   const words = (its: string) => noComment(publicText(its, dir)); // the engine's and the user's own come after them
   const said = (its: string) => oneLine(words(its));
   return {
     ...{ n, commit, title: said(title).slice(0, PIECE_LIMITS.title) },
-    ...{ body: words(body).trim(), checks: checks.map(said) },
+    ...{ body: words(body).trim(), checks: checks.map(said), ...(rights?.length && { rights }) },
   };
 }
 
@@ -134,7 +156,7 @@ export async function lateIn(folder: string, had: TakenFiles) {
   const newest = Math.max(0, ...had.keys());
   return (await filesIn(folder)).flatMap(({ n, file }) => {
     const was = had.get(n);
-    if (n > newest || was?.hash === file.hash) return [];
+    if (n > newest || was?.hash === file.hash || was?.hash === null) return [];
     const why = was
       ? "it changed after iStack took it, and what was taken stands"
       : `part ${newest} was taken before it came`;
@@ -152,6 +174,20 @@ const lastMade = (had: TakenFiles): string | undefined =>
     .sort(([a], [b]) => b - a)
     .flatMap(([, { made }]) => made ?? [])
     .at(0);
+
+const NOT_BELOW = "the commit of the piece below it is no longer on the run's branch";
+
+/** Throws unless the run's branch, as it was snapshotted (`made`), holds the last piece that was taken of it. */
+export async function holdsTaken(
+  clone: Clone,
+  made: string,
+  had: TakenFiles,
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
+  const below = lastMade(had);
+  const g = (...args: string[]) => git(["-C", clone.mirror, ...SAFE, ...args], hardened(env));
+  if (below && !(await isIn(g, below, made))) throw new Refused(NOT_BELOW);
+}
 
 /**
  * The pieces with the commit each is pushed as, given the run's branch as it was snapshotted (`made`): each
@@ -177,9 +213,7 @@ export async function checkPieces(
     const named = await names?.([title, body, ...checks].join("\n"));
     if (named) throw new Refused(`its words name ${named}`);
     if (!since.has(commit)) throw new Refused("its commit isn't on the run's branch");
-    if (!since.has(below)) {
-      throw new Refused("the commit of the piece below it is no longer on the run's branch");
-    }
+    if (!since.has(below)) throw new Refused(NOT_BELOW);
     // Empty when all of `below` is in `commit`; unlike a yes or no, it can't be mistaken for a git that failed.
     const missing = await g("rev-list", "--max-count=1", below, `^${commit}`);
     if (commit === below || missing.trim()) {
@@ -192,7 +226,8 @@ export async function checkPieces(
   };
   for (const one of asked) {
     const { commit, file, ...rest } = one;
-    const piece = { ...rest, file: { ...file, made: null } };
+    const { hash } = file;
+    const piece = { ...rest, file: { hash, made: null } };
     if (stopped || piece.problem !== undefined) {
       taken.push({ ...piece, tip: null });
       stopped = true;
@@ -200,7 +235,7 @@ export async function checkPieces(
     }
     try {
       const tip = await check(one);
-      taken.push({ ...piece, tip, file: { ...file, made: commit } });
+      taken.push({ ...piece, tip, file: { hash, made: commit } });
       below = commit;
     } catch (error) {
       if (!(error instanceof Refused)) throw error; // nothing is wrong with the piece

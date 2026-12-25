@@ -681,11 +681,10 @@ export function openStore(file: string): TicketStore {
         ...failedRuns(repo, number),
         ...reviews.fixesAskedOf(repo, number),
         ...undos.brokeMain({ repo, number }),
-        ...pieces.refused({ repo, number }),
       ];
-      // A run that puts a no right and gets another has failed as often as if each had ended it.
-      const more = pieces.refused({ repo, number }).reduce((sum, { times }) => sum + times - 1, 0);
-      return new Set(runs.map(({ attempt }) => attempt)).size + more;
+      // Each no by itself: a run that puts one right and fails after that has failed as often as if each had ended it.
+      const noes = pieces.refused({ repo, number }).length;
+      return new Set(runs.map(({ attempt }) => attempt)).size + noes;
     },
     failedRuns,
     forgetFailures(repo, number) {

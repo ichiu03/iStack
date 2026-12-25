@@ -46,6 +46,34 @@ it("tells the check of the big pull request each answer of the user, and not its
   expect(input.ticket?.criteria).toHaveLength(1);
 });
 
+it("tells the check of the big pull request what was found in a part that its whole puts right", async () => {
+  const opened = await openedWorld([answer("ship")]);
+  w = opened.w;
+  w.inStore((store) => {
+    const run = { ...w.key, attempt: 1 };
+    const from = { branch: "istack/7/pieces", base: "b".repeat(40) };
+    const words = { title: "Part 1", body: "", checks: ["It works."] };
+    store.takePieces(run, from, [{ n: 1, tip: "a".repeat(40), ...words }], null, AT);
+    store.changePiece({ ...run, n: 1 }, { state: "no", reason: "The price is <!-- wrong" });
+    const whole = { title: "T", body: "", tip: "c".repeat(40), rights: [1] };
+    store.takePieces(run, from, [], whole, AT);
+    store.changeBranch(
+      { repo: FAKE_REPO, branch: from.branch },
+      { pr: w.ticket().attempts[0]?.pr ?? null },
+    );
+  });
+  await w.review();
+  const [input] = opened.seen;
+  if (!input) throw new Error("no review");
+  expect(input.ticket?.criteria).toMatchObject([
+    { id: "C1" },
+    { id: "C2", text: expect.stringContaining("found in part 1"), own: true },
+  ]);
+  const text = read(input);
+  expect(text).toMatch(/## Found before[\s\S]*In part 1:[\s\S]*> The price is/);
+  expect(text).not.toContain("<!--");
+});
+
 it("hides nothing from who checks a small one, or from its agent", async () => {
   ({ w } = await openedWorld([]));
   w.inStore(asked);

@@ -25,7 +25,7 @@ it differs. Delete this file when 10.4 ships.
 7. **Check.** After green CI, `tryReview` runs the fresh agent. Its criteria are the piece's checks plus two of the engine's: it does what its title says, and nothing that worked stops. It sees the ticket's locked criteria too.
 8. **Answer.**
    - *Yes:* if the PR is still open at that head and base, and the ticket isn't held or stopped, the engine moves the ticket's branch to exactly that commit, with a lease on the old one.
-   - *No, or red CI:* the reason goes to `news.md` in the run's read-only playbooks folder. The lead fixes on top and hands in again, with the pieces above folded in. In the cloud, until step 4, the next run hears it in its brief.
+   - *No, or red CI:* the reason goes to `news.md` in the run's read-only playbooks folder. The lead fixes on top and hands in again, with the pieces above folded in, and names the piece it puts right (`"rights"`). In the cloud, until step 4, the next run hears it in its brief.
    - *No answer* (no CI run after 20 minutes, or one that was cancelled or has no end after 90, checker failed twice): the engine closes the small PR, and the rest goes into the big one.
 9. **Wait.** A run that ends with pieces unanswered is `waiting`: ticket `approved`, start held, nothing running. A no, or all landed without a final hand-in, resumes the conversation. Ending with nothing pending and no PR fails as today.
 10. **Big PR.** Once `pr-title.txt` and `pr-body.md` are in and nothing is pending, the engine pushes the last stretch and opens the PR to `main`. The rest is as built.
