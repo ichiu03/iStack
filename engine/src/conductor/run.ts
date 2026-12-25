@@ -1466,8 +1466,8 @@ export class Runner {
   /**
    * Saves what the ticket's run has committed so far, now, and answers once that is on the disk and noted:
    * what is saved of it then, or null when it has nothing, no run goes on, or it can't be saved while it
-   * works, as one in the cloud. What it hasn't committed is saved once it has stopped (`stop`): the agent
-   * may be writing it. For a run that is ending already, it answers with its last save.
+   * works. What it hasn't committed is saved once it has stopped (`stop`): the agent may be writing it. Of a
+   * run in the cloud it is the newest that has come, with what wasn't committed. For a run that is ending already, it answers with its last save.
    */
   async saveNow({ repo, number }: TicketKey): Promise<Saved | null> {
     const its = ({ attempt }: Live) => attempt.repo === repo && attempt.number === number;

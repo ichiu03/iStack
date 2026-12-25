@@ -10,6 +10,7 @@ levels:
     areas: [auth and security, payments, migrations or data deletion, public APIs, secrets, infrastructure]
     paths:
       - ".github/workflows/**"   # CI judges every change
+      - ".github/actions/send-saves/**"      # gets the token a cloud run's work is sent with
       - ".istack/risk.yaml"      # changes the rules that judge risk
       - ".istack/agents.yaml"    # the daily limit
       - ".istack/prices.yaml"    # what the daily limit counts in

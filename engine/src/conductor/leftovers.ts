@@ -7,7 +7,7 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readdir, stat, statfs } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import type { Attempt, CleanedLeftovers, LeftoverItem, Leftovers, Simulator } from "../api.ts";
 import { plain } from "../review/plain.ts";
@@ -134,13 +134,14 @@ class Scan {
     ];
   }
 
-  /** Temp folders of reviews and checks that were stopped. */
+  /** Temp folders of reviews and checks that were stopped, and of taking in what a cloud run sent. */
   async #reviewTemps(): Promise<Candidate[]> {
     const place = { in: this.#temp, named: TEMP };
     const found: Candidate[] = [];
     for (const path of await matching(place)) {
       if (!(await this.#isOver(undefined, path))) continue;
-      found.push({ path, what: "A review: temp files", delete: () => remove(path, place) });
+      const whose = basename(path).startsWith("istack-sent-") ? "A run on GitHub" : "A review";
+      found.push({ path, what: `${whose}: temp files`, delete: () => remove(path, place) });
     }
     return found;
   }

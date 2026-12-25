@@ -113,7 +113,7 @@ One small PR in CI per ticket, two in all: 10 jobs. B measured 44 machine-minute
 - Piece 1 lands while a pretend lead builds piece 3.
 - A no shows in `news.md` within a minute.
 
-**4. The same from a running cloud job** (try the upload on GitHub first)
+**4. The same from a running cloud job** (built: "Sent on the way" in `docs/architecture.md`; the last line waits for the real job)
 - A force-killed job loses at most 6 minutes.
 - The agent's user can't find the token, and `push-refused` passes.
 - The job ends within a minute of the agent.
@@ -129,7 +129,9 @@ All wait for 10.12, #146, #150, #153 and #156.
 - **New packages** that can't be installed in the sandbox end small landings for that run: the rest goes into the big PR.
 - **Weak checks by the lead** are caught only at the big PR.
 - **Helpers' copies aren't saved** until their work is on the lead's branch. 10.12 must say how: workers may not merge or cherry-pick.
-- **Unchecked:** the upload loop and how a cancel reaches it; that a small PR shows as merged off `main` (else the engine closes it); whether the upload token can write caches.
+- **The upload loop** was tried on GitHub: two names always leave one whole copy, and a cancel, a failed step and a time
+  limit all reach it. A forced cancel and a lost machine don't, and leave the copy.
+- **Unchecked:** that a small PR shows as merged off `main` (else the engine closes it); whether the upload token can write caches.
 
 ## Rejected
 - **A's branch name** (a redo after an undo collides) and **two pieces per run** (too many restarts).

@@ -165,6 +165,19 @@ describe("a job that is killed by force", LONG, () => {
     expect(saved(w)).toEqual(["half.md", "more.md"]);
   });
 
+  it("and leaves nothing to fetch at its end has what the engine saved on the way", async () => {
+    const w = await going([`${LEFT}${talks("never")}`], "never", { cloud: OFTEN });
+    await become(w, ["1 landed"]);
+    await sentAgain(w);
+    expect((await w.engine.runner.saveNow(KEY))?.saved).toBeTruthy(); // as it does every five minutes
+    writeFileSync(w.file("hub/upload-stuck"), "");
+    kill(w);
+    for (const file of uploads(w)) rmSync(file);
+    await w.engine.runner.idle();
+    expect(w.attempts()[0]?.reason).toContain("couldn't be fetched from GitHub");
+    expect(saved(w)).toEqual(["half.md", "more.md"]);
+  });
+
   it("before anything of it was sent says that nothing came back", async () => {
     const w = await going([`${LEFT}${talks("never")}`], "never", {
       cloud: { every: 60, soon: 60 },
