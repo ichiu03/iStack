@@ -248,6 +248,7 @@ describe("a run that plans", { timeout: 60_000 }, () => {
     const { timing } = w.runner.deps;
     Object.assign(timing ?? {}, { minuteMs: 5 }); // 40 of quiet are 200 ms
     await vi.waitFor(() => expect(outcomes()).toEqual(["planned"]), { timeout: 20_000 });
+    expect(await w.log(1)).toMatch(/^stopping: it said nothing for \d+ minutes$/m);
   });
 
   /** Has the plan's run have cost `usd`. */
