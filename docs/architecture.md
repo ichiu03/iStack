@@ -2764,7 +2764,8 @@ seen on a real PR of iStack's.
 
 **The seat** (`conductor/outside-review.ts`). `readiness` asks it last, so with the setting, on autopilot and for a
 trivial change alike, no merge goes past it. `#merge` reads the setting once more under its lock, and lets go when the
-user has named somebody else since. The review watch acts on it, once iStack's own check has passed the commit:
+user has named somebody else since. The exact undo of a merge that broke main ("When main breaks") doesn't wait for
+it: it brings back code that was there, and main stays broken meanwhile. The review watch acts on it, once iStack's own check has passed the commit:
 - *It waits.* The ticket isn't ready, and says for whom and since when (`outside_waits`). After 10 minutes iStack asks
   once, by the comment above or, for a person, by requesting their review. After 2 hours the ticket goes to the user:
   "Merge without it" ("Go on without it" while iStack merges nothing by itself) or "Ask it again". Two hours is room

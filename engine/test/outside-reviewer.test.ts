@@ -248,6 +248,22 @@ describe("what it asks to change", FLOW, () => {
     expect(m.state()).toBe("merged");
   });
 
+  it("counts as a round also once iStack updated a branch that had passed", async () => {
+    await passed(Array(5).fill(ship));
+    const head = await m.w.push({ "more.md": "More.\n" });
+    m.w.inStore((store) => store.keepOwnCommit(m.w.key, head, null));
+    await m.look();
+    expect(m.last()).toMatchObject({ verdict: "ship", head });
+    const said: string[] = [];
+    await rounds(() => {
+      said.push(reason());
+      m.outsider.review("CHANGES_REQUESTED", { body: "Again." });
+    });
+    expect(said[1]).toContain("fix round 1 of 2");
+    expect(reason()).toContain("fix round 2 of 2");
+    theirs();
+  });
+
   it("is the user's to settle when the agent disputes it, and no group's", async () => {
     await passed([ship], { realFixes: true });
     m.outsider.review("CHANGES_REQUESTED", { body: EVIL });
