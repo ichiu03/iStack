@@ -1329,10 +1329,14 @@ export class ClaudeRun implements WorkerRun {
 
   /**
    * Whether a run that asked for nothing, or made nothing, has answered all the same, by disputing what the
-   * check found. One that left work, committed or not, hasn't.
+   * check found. One that left work of its own, committed or not, hasn't; what an earlier run left and this
+   * one found in its clone, and left as it was, is none.
    */
   async #onlyDisputes(): Promise<boolean> {
-    return !(await this.save()) && this.context.onlyDisputes?.() === true;
+    const left = await this.save();
+    if (left && (left.further || left.lost !== null || left.left?.length)) return false;
+    if (left?.saved && left.point?.tip !== this.context.saved?.point?.tip) return false;
+    return this.context.onlyDisputes?.() === true;
   }
 
   /** Opens the PR the run asked for: `gh pr create` with its title and body. No labels, ever. */

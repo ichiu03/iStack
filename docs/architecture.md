@@ -2355,7 +2355,8 @@ pstack's text steers every agent, so a run works by the newest version, but neve
     the ticket: it goes to the user, with what was found and the builder's words side by side, whatever that
     run pushed, and also when the engine died once that was on its way to the PR.
   - A run cut short before it handed anything in hasn't had its last word: its dispute is kept, the whole
-    group looks next, and the next run may dispute again.
+    group looks next, and the next run may dispute again. That one has the work back too ("Saved work"): to
+    leave it as it was and dispute is to hand in no commit.
   - One by a run that settles a clash is none (`answered`): no check found the clash. The file isn't in that run's
     brief, and one it leaves all the same is neither kept nor told of, and doesn't stand in for the work.
 - One agent's `ship` is withdrawn, and the group asked, once the ticket turns high risk after it

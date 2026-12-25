@@ -10,6 +10,7 @@ import {
   LEAVES_IT,
   SHARED,
 } from "../../test-support/clash-world.ts";
+import { FAKE_REPO } from "../../test-support/github-fake.ts";
 
 let w: ClashWorld;
 afterEach(() => w?.close());
@@ -21,7 +22,7 @@ it("has what the last one settled back in its files, in the merge it was", async
   w = await clashWorld(
     {
       "7/1": CHANGES,
-      "7/2": `echo loose > loose.md\n${HALF}`,
+      "7/2": `echo loose > loose.md\necho "It is fine." > "$box/disputed.md"\n${HALF}`,
       "7/3": `${looks}${LEAVES_IT}`,
     },
     [7],
@@ -36,4 +37,6 @@ it("has what the last one settled back in its files, in the merge it was", async
   expect(w.state(7)).toBe("merged");
   expect(w.onMain(SHARED)).toBe(BOTH.trim());
   expect(w.onMain("loose.md")).toBe("loose");
+  // No check found the clash, so what the first of them wrote disputes nothing, then or later.
+  expect(w.read((store) => store.disputes(FAKE_REPO, 7))).toEqual([]);
 }, 60_000);
