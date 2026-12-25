@@ -966,3 +966,7 @@ change 4.2; those stay as built until their replacement is in.
 - 2026-12-25, 14:21: groups A to F are with their sessions, on `claude/check-merge`, `-parts`, `-alfred`, `-second-repo`, `-words` and `-lists`. Group H is #199: the dropped limits are out of AGENTS.md, and four settings no code read are gone.
   AGENTS.md keeps its long list of protected files: a test holds it to the guard's own, and making it shorter belongs with that list (group F).
   The second project's prepared first commit skips a ticket's small pull requests in its two slow checks, as iStack does (`new-repo-start`, 18b5e21e).
+- 2026-12-25, 14:45: merged #198 (tests on a Mac no longer fetch a browser), #195 (the window shows the repo you pick), #194 (small pull requests land while their agent works; squashed, see above) and #199 (dropped limits out of AGENTS.md).
+  Joined here first: types, lint, duplicates and 160 related tests, and the merged result is that tree. #194 went in with one Mac job that never got a machine and "New tests" unfinished; #130's own run covers both.
+  **10.9 is done, so 71 of 75 are in.** What the check found of a second repo is being fixed (groups C and D).
+  10.4 step 4 is handed over (3c2c78cb): its last failing test was the test's fault, made to happen on purpose and now waiting for what the engine has read. Joined with all of the above, 127 related tests pass; it is #200. Its session goes on with group G.
