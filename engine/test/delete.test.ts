@@ -376,6 +376,15 @@ const keptBy = (code: string, tool: string) => `import child from "node:child_pr
   };
   syncBuiltinESMExports();`;
 
+/** Has such a program do this with delete.ts; answers what it printed: the tools it called, by line. */
+async function onMac(code: string, tool: string, work: string): Promise<string> {
+  const file = join(import.meta.dirname, "../src/conductor/delete.ts");
+  const run = `const { remove, moveAway } = await import(${JSON.stringify(file)});\n${work}`;
+  const first = `data:text/javascript,${encodeURIComponent(keptBy(code, tool))}`;
+  const args = ["--import", first, "--input-type=module", "-e", run];
+  return (await promisify(execFile)(process.execPath, args)).stdout.trim();
+}
+
 describe("a delete", () => {
   it.each([
     ["EPERM", "/usr/bin/chflags"],
@@ -384,19 +393,23 @@ describe("a delete", () => {
     "on a Mac frees the folder itself, which can't get another name (%s, by %s)",
     async (code, tool) => {
       const copy = await copyAt(join(own, "issue-7-1"));
-      const file = join(import.meta.dirname, "../src/conductor/delete.ts");
-      const run = `const { remove } = await import(${JSON.stringify(file)});
-      await remove(${JSON.stringify(copy)}, { in: ${JSON.stringify(own)} });`;
-      const first = `data:text/javascript,${encodeURIComponent(keptBy(code, tool))}`;
-      const args = ["--import", first, "--input-type=module", "-e", run];
-      const { stdout } = await promisify(execFile)(process.execPath, args);
-      expect(stdout.trim().split("\n")).toEqual([
+      const work = `await remove(${JSON.stringify(copy)}, { in: ${JSON.stringify(own)} });`;
+      expect((await onMac(code, tool, work)).split("\n")).toEqual([
         `/usr/bin/chflags -h nouchg,nouappnd ${copy}`,
         `/bin/chmod -N ${copy}`,
       ]);
       expect(await readdir(own)).toEqual([]);
     },
   );
+
+  it("on a Mac takes no rights off what a link names, when the link can't get another name", async () => {
+    const link = join(own, "issue-7-1");
+    await symlink(theirs, link);
+    const work = `await moveAway(${JSON.stringify(link)}, ${JSON.stringify(`${link}.gone`)})
+      .catch((error) => console.log(error.message));`;
+    expect(await onMac("EPERM", "/bin/chmod", work)).toBe("EPERM: no, x");
+    expect(await readdir(own)).toEqual(["issue-7-1"]);
+  });
 
   it("deletes a folder of iStack's with all it holds, and says nothing of one that is gone", async () => {
     const copy = await copyAt(join(own, "o", "r", "issue-7-1"));

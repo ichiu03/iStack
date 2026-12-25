@@ -40,6 +40,8 @@ const git = (...args: string[]) => gitIn(run.clone.dir, ...args);
 /** What a question says of a work tree made from the copy. */
 const needs = (at: string) =>
   `1 work tree that stops working without it (${at.replace(run.dir, realpathSync(run.dir))})`;
+/** And of one in the copy. */
+const within = (at: string) => `1 work tree inside it, which is deleted with it (${at})`;
 
 /** Pushes the run's branch, as the engine does. */
 async function push() {
@@ -161,7 +163,11 @@ describe("a copy", HEAVY, () => {
   it("holds a work tree in it once, by the same print when it was given another name", async () => {
     git("worktree", "add", "-q", "--detach", join(run.clone.dir, "node_modules/one"));
     git("worktree", "add", "-q", "--detach", join(run.clone.dir, "trees/two"));
-    const what = "2 work trees that stop working without it (node_modules/one, trees/two)";
+    expect(await look()).toBeNull(); // with nothing in them
+    for (const tree of ["node_modules/one", "trees/two"]) await put(`${tree}/new.md`);
+    const what =
+      "2 changed or new files (node_modules/one/new.md, trees/two/new.md) and " +
+      "2 work trees inside it, which are deleted with it (node_modules/one, trees/two)";
     const before = await print();
     expect(await look()).toBe(what);
     const at = (worktree: string) => {
@@ -175,6 +181,35 @@ describe("a copy", HEAVY, () => {
     await rename(run.clone.dir, aside);
     expect(await at(aside)).toEqual({ what, print: before });
     await rename(aside, run.clone.dir);
+  });
+
+  it("holds a locked work tree whose folder is away, as on another disk, but none that was moved", async () => {
+    const beside = join(run.dir, "beside");
+    git("worktree", "add", "-q", "--detach", beside);
+    git("worktree", "lock", beside);
+    await rename(beside, join(run.dir, "away"));
+    expect(await look()).toBe(needs(beside));
+    git("worktree", "unlock", beside);
+    expect(await look()).toBeNull();
+  });
+
+  it("holds what only a ref of a work tree that is gone names", async () => {
+    const beside = join(run.dir, "beside");
+    const tip = await commitFiles(run.clone.dir, [["a.md", "a\n"]]);
+    git("worktree", "add", "-q", "--detach", beside, "HEAD~1");
+    gitIn(beside, "update-ref", "refs/worktree/x", tip);
+    git("reset", "-q", "--hard", "HEAD~1");
+    git("reflog", "expire", "--expire=now", "--all");
+    await rm(join(run.clone.dir, ".git/ORIG_HEAD"));
+    await rm(beside, { recursive: true });
+    expect(await look()).toBe("1 commit");
+  });
+
+  it("has another print once a work tree was made from it, so a yes from before is to less", async () => {
+    await put("a.md");
+    const before = await print();
+    git("worktree", "add", "-q", "--detach", join(run.dir, "beside"));
+    expect(await print()).not.toBe(before);
   });
 
   it("holds changed, deleted, staged and new files, but none that is made again", async () => {
@@ -542,7 +577,7 @@ describe("a copy an agent tampered with", HEAVY, () => {
 
   it("is kept for a work tree made in its git folder, and one beside it is named too", async () => {
     git("worktree", "add", "-q", "-b", "wt", inGit("my-tree"));
-    expect(await look()).toBe(`${theirs(".git/my-tree")}, and ${needs(".git/my-tree")}`);
+    expect(await look()).toBe(`${theirs(".git/my-tree")}, and ${within(".git/my-tree")}`);
     git("worktree", "remove", inGit("my-tree"));
     git("branch", "-qD", "wt");
     const beside = join(run.dir, "beside");
@@ -613,6 +648,30 @@ describe("a copy an agent tampered with", HEAVY, () => {
     await rm(object);
     expect(await look()).toBe(odd("its commits can't be read"));
   });
+
+  it("is kept when only a ref with a bad name, which git passes over, names a commit", async () => {
+    const tip = await commitFiles(run.clone.dir, [["a.md", "a\n"]]);
+    git("reset", "-q", "--hard", "HEAD~1");
+    git("reflog", "expire", "--expire=now", "--all");
+    await rm(inGit("ORIG_HEAD"));
+    expect(await look()).toBeNull();
+    await writeFile(inGit("refs/heads/a..b"), `${tip}\n`);
+    expect(await look()).toBe(odd("not all of its commits can be read"));
+  });
+
+  // root may look into it, so for root git says nothing.
+  it.skipIf(process.getuid?.() === 0)(
+    "is kept when git passes over a folder whose name it says so that iStack can't tell which",
+    async () => {
+      const folder = join(run.clone.dir, "it's 'x'\ny");
+      await mkdir(folder);
+      await chmod(folder, 0);
+      expect(await look()).toMatch(
+        /^work iStack can't list, because git can't read all of it, and 1 folder/,
+      );
+      await chmod(folder, 0o700);
+    },
+  );
 
   it("runs nothing of its own, and is kept", async () => {
     const ran = join(run.dir, "ran");

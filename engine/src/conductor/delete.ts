@@ -115,7 +115,8 @@ function rest(child: Child): void {
 
 /** Has a child delete what is at `real`. Throws what it said when it couldn't, and then it has ended. */
 function emptied(real: string): Promise<void> {
-  const [idle] = waiting.keys();
+  // Only one that runs on what this program would start now.
+  const idle = [...waiting.keys()].find((one) => one.spawnfile === process.execPath);
   const child = idle ?? started();
   return new Promise((resolve, reject) => {
     child.once("error", reject);

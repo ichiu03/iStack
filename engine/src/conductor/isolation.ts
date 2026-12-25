@@ -11,6 +11,7 @@ import type { Attempt, TicketKey } from "../api.ts";
 import { claudeTemp, claudeTemps, outbox, RUN_TEMP_DIRS, runTemp } from "./claude-worker.ts";
 import { checkPaths } from "./commit-paths.ts";
 import { isFolder, moveAway, type Place, remove, removeAll } from "./delete.ts";
+import { findPackages, trackedPackages } from "./packages.ts";
 import { findSecret, isSecretFile } from "./secrets.ts";
 import type { Saved } from "./worker.ts";
 
@@ -127,7 +128,8 @@ export function gitBytes(
       if (code === 0) {
         heard?.(err);
         resolve(Buffer.concat(out));
-      } else reject(new Error(`git ${what} failed${last ? `: ${last}` : ""}`));
+      } else
+        reject(Object.assign(new Error(`git ${what} failed${last ? `: ${last}` : ""}`), { code }));
     });
   });
 }
@@ -356,11 +358,19 @@ async function findAll(dir: string, test: string[]): Promise<string[]> {
   return paths.map((path) => relative(dir, path));
 }
 
-const NO_PACKAGES = ["-name", "node_modules", "-prune", "-o"];
+/** For `git ls-files`, the files the repo tracks in a `node_modules`. */
+export const IN_PACKAGES = ["--", ":(glob)**/node_modules/**"];
+
+/** Leaves out the folders below `dir` that an install makes, for `git add` and `ls-files` after `--`. */
+export async function butPackages(dir: string, tracked: ReadonlySet<string>): Promise<string[]> {
+  const found = await findAll(dir, [...findPackages(dir, tracked), "-prune"]);
+  return found.map((path) => `:(exclude,literal)${path}`);
+}
 
 /** The folders below `dir` that are repositories of their own, but for packages. */
-export async function innerRepos(dir: string): Promise<string[]> {
-  const found = await findAll(dir, [...NO_PACKAGES, "-iname", ".git"]);
+export async function innerRepos(dir: string, tracked: ReadonlySet<string>): Promise<string[]> {
+  const packages = [...findPackages(dir, tracked), "-prune", "-o"];
+  const found = await findAll(dir, [...packages, "-iname", ".git"]);
   const own = (path: string) => path === "." || path.startsWith(".git/");
   return found
     .map(dirname)
@@ -602,7 +612,7 @@ async function quarantine(clone: Clone, attempt: Attempt, env: NodeJS.ProcessEnv
 /**
  * A commit on `tip` of the clone's files as they are, or `tip` when nothing is uncommitted. Made in
  * the quarantine, with an index there, so nothing in the clone's git folder is read and nothing in its
- * files runs. Left out: what the repo ignores, `node_modules` whatever it says, and any repository
+ * files runs. Left out: what the repo ignores, any `node_modules` it has no file in, and any repository
  * inside the clone; `left` says so when that leaves out files of the branch. Refused: a tip with a
  * submodule (git would run in it), a file with another link to it, which could be one the worker may
  * not read, and more than PUSH_LIMITS allows.
@@ -623,13 +633,15 @@ async function commitRest(
   if (!(await lstat(dir)).isDirectory()) throw new Error("its clone was replaced");
   if (/^160000 /m.test(await g("ls-tree", "-r", tip)))
     throw new Error("its branch has a submodule");
-  const linked = await findFirst(dir, [...NO_PACKAGES, "-type", "f", "-links", "+1"]);
-  if (linked) throw new Error(`its clone shares a file with another (${linked})`);
-  const inner = await innerRepos(dir);
-  const but = inner.map((path) => `:(exclude,literal)${path}`);
-  const work = ["--", ".", ":(exclude,glob)**/node_modules/**", ...but];
-
   await g("read-tree", tip);
+  const tracked = trackedPackages(await files(...IN_PACKAGES));
+  const packages = [...findPackages(dir, tracked), "-prune", "-o"];
+  const linked = await findFirst(dir, [...packages, "-type", "f", "-links", "+1"]);
+  if (linked) throw new Error(`its clone shares a file with another (${linked})`);
+  const inner = await innerRepos(dir, tracked);
+  const but = inner.map((path) => `:(exclude,literal)${path}`);
+  const work = ["--", ".", ...(await butPackages(dir, tracked)), ...but];
+
   const changed = await files("--others", "--modified", "--exclude-standard", ...work);
   let bytes = 0;
   for (const path of new Set(changed)) {
@@ -638,13 +650,8 @@ async function commitRest(
   if (bytes > PUSH_LIMITS.bytes)
     throw new Error(`what it hadn't committed holds ${bytes} bytes, over ${PUSH_LIMITS.bytes}`);
   const within = inner.map((path) => `:(literal)${path}`);
-  const skipped = [
-    ...(within.length ? await files("--", ...within) : []),
-    ...(await files("--modified", "--deleted", "--", ":(glob)**/node_modules/**")),
-  ];
-  const left = skipped[0]
-    ? `left out files of its branch in a folder never saved: ${skipped[0]}`
-    : null;
+  const [skipped] = within.length ? await files("--", ...within) : [];
+  const left = skipped ? `left out files of its branch in a folder never saved: ${skipped}` : null;
   await g("add", "-A", ...work);
   const tree = await g("write-tree");
   if (tree === (await g("rev-parse", `${tip}^{tree}`))) return { commit: tip, left };

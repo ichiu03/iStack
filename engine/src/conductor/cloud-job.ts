@@ -69,7 +69,9 @@ import { DECISIONS_LIMIT, decisionsFile } from "./decision-log.ts";
 import { ELECTRON } from "./electron.ts";
 import { evidenceDir, isShownPath } from "./evidence.ts";
 import {
+  butPackages,
   hardened,
+  IN_PACKAGES,
   PR_LIMITS,
   PUSH_LIMITS,
   pnpmProgram,
@@ -77,6 +79,7 @@ import {
   SAVED_TAG,
   SAVER,
 } from "./isolation.ts";
+import { trackedPackages } from "./packages.ts";
 import { readPlaybooks } from "./playbooks.ts";
 import { readTool } from "./prove-tool.ts";
 
@@ -512,7 +515,7 @@ class Work {
 
   /**
    * Reads what the agent left uncommitted, as a commit on its last: with an index of its own, and
-   * without what the repo ignores and its packages. The engine saves it for the ticket's next try
+   * without what the repo ignores and what an install makes. The engine saves it for the ticket's next try
    * (saveWork in isolation.ts), past the same checks as any other work. A run that may change nothing leaves none.
    */
   async #readRest(): Promise<void> {
@@ -522,7 +525,8 @@ class Work {
     const g = (...args: string[]) => said(args, {}, repo, own);
     if (this.#indexed !== tip) await g("read-tree", tip);
     this.#indexed = tip;
-    await g("add", "-A", "--", ".", ":(exclude,glob)**/node_modules/**");
+    const tracked = trackedPackages((await g("ls-files", "-z", ...IN_PACKAGES)).split("\0"));
+    await g("add", "-A", "--", ".", ...(await butPackages(repo, tracked)));
     const tree = await g("write-tree");
     if (tree === this.#tree) return;
     const same = tree === (await g("rev-parse", `${tip}^{tree}`));

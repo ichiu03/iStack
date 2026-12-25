@@ -98,27 +98,36 @@ export interface Tree {
   kept: string;
   /** Where git says it is, as it says it. */
   said: string;
-  /** Where it is, if it is still there: in the copy by its path in it. */
+  /** Where it is, if it is still there or is locked, as one on a disk that is away: in the copy by its path in it. */
   at: string | null;
+  /** It is in the copy, so it goes with it. */
+  inside: boolean;
 }
 
 /** Whether the work tree git keeps by this name is at `path`. */
-async function isTree(path: string, name: string): Promise<boolean> {
+export async function isTree(path: string, name: string): Promise<boolean> {
   const text = await readOutboxFile(join(path, ".git"), 4096).catch(() => null);
   return text?.trim().endsWith(`/worktrees/${name}`) === true;
 }
 
 /** Where a work tree is: one in the copy moved with it, when that got another name. */
-async function whereIs(copy: string, name: string, said: string): Promise<string | null> {
-  const at = dirname(resolve(copy, ".git", "worktrees", name, said));
-  if (at.startsWith(`${copy}${sep}`)) return (await there(at)) ? at.slice(copy.length + 1) : null;
-  if (await there(at).catch(() => true)) return at; // also one that can't be looked at
+async function whereIs(
+  copy: string,
+  name: string,
+  said: string,
+): Promise<Pick<Tree, "at" | "inside">> {
+  const folder = join(copy, ".git", "worktrees", name);
+  const at = dirname(resolve(folder, said));
+  const inside = at.startsWith(`${copy}${sep}`);
+  // Also one that can't be looked at.
+  if (await there(at).catch(() => true))
+    return { at: inside ? at.slice(copy.length + 1) : at, inside };
   const parts = at.split(sep);
   for (let from = 1; from < parts.length; from += 1) {
     const path = parts.slice(from).join(sep);
-    if (await isTree(join(copy, path), name)) return path;
+    if (await isTree(join(copy, path), name)) return { at: path, inside: true };
   }
-  return null;
+  return { at: (await there(join(folder, "locked"))) ? at : null, inside: false };
 }
 
 /** The work trees git keeps something of, also ones that were deleted without its knowing. */
@@ -135,7 +144,8 @@ export async function treesOf(copy: string): Promise<Tree[]> {
       const text = await readOutboxFile(join(folder, name, "gitdir"), 4096).catch(() => null);
       const said = text?.trim() ?? "";
       // One that says nothing of where it is may be anywhere.
-      return { kept, said, at: said ? await whereIs(real, name, said) : "a place git doesn't say" };
+      if (!said) return { kept, said, at: "a place git doesn't say", inside: false };
+      return { kept, said, ...(await whereIs(real, name, said)) };
     });
   return Promise.all(trees);
 }
