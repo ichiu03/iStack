@@ -69,6 +69,8 @@ import { claudeFailure, dollars, log, orSay, Shown, scriptFailure, wordsOf } fro
 export const LIMITS = { ms: 10 * 60_000 };
 /** The share of it after which he makes his first drafts instead of asking, so what is left covers them. */
 const ASKING_SHARE = 0.5;
+/** Less than this left is too little for another answer. */
+const LEAST_MS = 10_000;
 /** The longest one press of File it may take. */
 const FILING_MS = 5 * 60_000;
 /** The longest message the user may send. */
@@ -404,12 +406,11 @@ export class Alfred {
 
   /** The request without the change he is making: its drafts, and only what was said up to them. */
   #unchanged(current: AlfredRequest): AlfredRequest {
-    const { messages, drafted, ms, work, tries } = current;
-    const from = this.#running.get(work ?? "")?.from ?? Date.now();
+    const { messages, drafted, tries } = current;
     return {
       ...{ ...current, ...ENDED, phase: "drafted", question: null, error: null },
-      ...{ messages: messages.slice(0, drafted), ms: ms + Date.now() - from },
-      // The stopped run is charged all this request had left, so a new one makes the next change.
+      ...{ messages: messages.slice(0, drafted), ms: this.#msUsed(current) },
+      // The next change is a request of its own, with all of the minutes again.
       ...(tries === 0 && { id: randomUUID(), ms: 0 }),
     };
   }
@@ -521,6 +522,11 @@ export class Alfred {
       noting.push(processStart(pid).then(note).catch(log));
     };
     return { started, noted: () => Promise.all(noting) };
+  }
+
+  /** The milliseconds of his time that the request has used, with what he is at now. */
+  #msUsed({ ms, work }: AlfredRequest): number {
+    return ms + Date.now() - (this.#running.get(work ?? "")?.from ?? Date.now());
   }
 
   /** Throws a `Refusal` when the request's time is used up, or the day's money. */
@@ -869,6 +875,10 @@ export class Alfred {
     const { public_repo, base } = request;
     if ("question" in answer) {
       const { text } = answer.question;
+      // Too little is left to answer him, and drafts can't be filed while he asks: they come back.
+      if (request.drafts.length > 0 && this.#msUsed(request) > this.#limits.ms - LEAST_MS) {
+        return { ...failed(request, this.#usedUp()), messages: say(text), public_repo };
+      }
       const question = { id: randomUUID(), ...answer.question };
       const roughs = this.#began(request, answer.rough);
       return { phase: "asking", messages: say(text), question, public_repo, roughs };

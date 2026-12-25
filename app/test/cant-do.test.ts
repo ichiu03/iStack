@@ -125,6 +125,7 @@ describe("a part its agent says it couldn't prove", () => {
 });
 
 describe("a run that has gone quiet", () => {
+  const AT_40 = "At 40 iStack saves its work and starts it again from there";
   const going = (minutes: number) => {
     const last_word = new Date(NOW - minutes * 60_000 - 5000).toISOString();
     const attempt = { started_at: "2026-12-22T11:00:00Z", usd: 0.8, model: "m" };
@@ -133,21 +134,23 @@ describe("a run that has gone quiet", () => {
   };
 
   it("says for how long, on its card and its page, and can still only be stopped by the user", () => {
-    const { card, page } = going(12);
-    expect(card).toMatchObject({ line: "No word from it for 12 minutes", tone: "live" });
-    expect(page?.latest).toBe("No word from it for 12 minutes. The last: Reading the code.");
+    const { card, page } = going(22);
+    expect(card).toMatchObject({ line: `No word from it for 22 minutes. ${AT_40}`, tone: "live" });
+    expect(page?.latest).toBe(
+      `No word from it for 22 minutes. ${AT_40}. The last: Reading the code.`,
+    );
     expect(page?.actions).toMatchObject([{ action: "stop" }]);
-    expect(going(10).card?.line).toBe("No word from it for 10 minutes");
-    expect(going(9).card?.line).toBe("Reading the code.");
+    expect(going(20).card?.line).toBe(`No word from it for 20 minutes. ${AT_40}`);
+    expect(going(19).card?.line).toBe("Reading the code.");
   });
 
   it.each(LOOKS)("says so in %s", (look) => {
-    const { view, page } = going(12);
+    const { view, page } = going(22);
     const sample = lookViews(look).working;
     if (!sample?.ticket || !page) throw new Error("no ticket");
     const on = { ...sample.ticket, latest: page.latest };
     const { by } = drawView({ ...sample, groups: view.groups, ticket: on });
-    expect(JSON.stringify(by(IDS.latest))).toContain("No word from it for 12 minutes");
-    expect(JSON.stringify(by(IDS.card))).toContain("No word from it for 12 minutes");
+    expect(JSON.stringify(by(IDS.latest))).toContain("No word from it for 22 minutes");
+    expect(JSON.stringify(by(IDS.card))).toContain("No word from it for 22 minutes");
   });
 });

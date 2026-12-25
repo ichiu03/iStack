@@ -309,7 +309,7 @@ export class Rough extends ByItself {
       ? `it took longer than the ${Math.round(ms / 60_000)} minutes it may.`
       : wordsOf(error).replace(/ (?:Try again|Say it another way)\.$/, "");
     const note = `Alfred couldn't finish it: ${why}`;
-    const free = store.alfredSpend(spendOf(now)).usd === 0;
+    const free = !signal.aborted && store.alfredSpend(spendOf(now)).usd === 0;
     if (!free || now.misses + 1 >= MOST.misses) return this.#failed(note);
     const later = new Date(this.now().getTime() + RETRY_MS).toISOString();
     const again = `${note} iStack tries again by itself.`;

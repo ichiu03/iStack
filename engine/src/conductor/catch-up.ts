@@ -746,11 +746,9 @@ function toSettle(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
   };
 }
 
-/** Whether work that isn't over can never start under the daily limit. */
-function neverFits({ state, start, run }: BoardTicket): boolean {
-  const waits = state === "in_review" && !run?.review ? run?.review_wait : null;
-  return ((state === "approved" ? start?.why : waits) ?? "").endsWith(NEVER_FITS);
-}
+/** Whether its run in the cloud can never start under the daily limit. */
+const neverFits = ({ state, start }: BoardTicket): boolean =>
+  state === "approved" && (start?.why ?? "").endsWith(NEVER_FITS);
 
 /** Whether a PR's checks can't run on it, before its first review, as it clashes. */
 const unchecked = ({ state, run }: BoardTicket) =>
@@ -809,14 +807,12 @@ function toProve(reading: Reading, ticket: BoardTicket, left: string[]): CatchUp
   };
 }
 
-/** Work whose most dollars are more than the daily limit: `todo` says how to take back a yes. */
+/** Work that may cost more in the cloud than a whole day's limit: `todo` says how to take back a yes. */
 function toFit(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
-  const { state, start, again, run } = ticket;
-  const review = state === "in_review";
-  const why = told((review ? run?.review_wait : start?.why) ?? "", reading.input);
-  const todo = review ? "limit" : again ? "limit_again" : "limit_undo";
+  const why = told(ticket.start?.why ?? "", reading.input);
+  const todo = ticket.again ? "limit_again" : "limit_undo";
   return {
-    ...{ ...entryOf(reading, ticket), for: "limit", what: WHAT[review ? "limit_review" : "limit"] },
+    ...{ ...entryOf(reading, ticket), for: "limit", what: WHAT.limit },
     ...{ todo: todoFor(todo, "open"), recommended: pickOf("limit"), why: sentence(why) },
   };
 }

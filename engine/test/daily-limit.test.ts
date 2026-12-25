@@ -1,6 +1,7 @@
-// The daily money limit: a run sets its whole budget aside as it starts, so runs that start at once can't
-// pass the limit between them; the user may switch the limit off; and what it holds up says so. In
-// startsWorld the limit is $200, and a run of these tickets may cost $15: $10 × `hard_multiplier`.
+// The daily money limit, the only limit there is: work starts while the day has any room, what it has spent
+// counts as it goes, and at the limit all that is going is paused; the user may switch the limit off; and
+// what it holds up says so. In startsWorld the limit is $200. How a run is saved and goes on is in
+// daily-limit-pause.test.ts.
 import { readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -54,150 +55,149 @@ async function eightWaitsForNine() {
   w.clock.now = new Date(2100, 0, 1, 12);
 }
 
-it("a ticket that waits for another sets nothing aside, and says that rather than the limit", async () => {
+it("a ticket that waits for another says that rather than the limit", async () => {
   const waits = "waiting for #9; it starts by itself once that has merged";
   await eightWaitsForNine();
-  await spentAlready(175);
+  await spentAlready(200);
   await start(8);
   await w.poll();
   expect((await w.shown(8)).start).toMatchObject({ state: "ticket", why: waits });
-  expect(await setting()).toMatchObject({ today_usd: 175, held_usd: 0 });
-  await start(10); // so the $15 left are free for it
   await start(9);
-  expect(startedRuns()).toEqual([7, 10]);
+  expect(startedRuns()).toEqual([7]);
   expect((await w.shown(9)).start).toMatchObject({ state: "daily_limit" });
   expect((await w.shown(8)).start).toMatchObject({ state: "ticket", why: waits });
   const run = await w.run(8);
   expect(run.status).toBe(409);
   expect(run.body.error).toContain(waits);
-  await w.end(10); // for $1
+  costs(7, 199);
   await w.poll();
-  await w.end(9);
-  costs(9, 14);
+  await w.end(9); // for $1
   w.inStore((store) => store.setState(REPO, 9, "merged", w.clock.now));
   await w.poll();
   await w.poll();
-  expect((await w.shown(8)).start).toMatchObject({ state: "daily_limit" }); // $190, and its $15
-  expect(startedRuns()).toEqual([7, 10, 9]);
+  expect((await w.shown(8)).start).toMatchObject({ state: "daily_limit" });
+  expect(startedRuns()).toEqual([7, 9]);
 });
 
-describe("with the limit on, a run sets its whole budget aside as it starts", () => {
-  const NO_ROOM_YET =
-    "$175.00 is spent today, $15.00 is set aside for work going on, and it may cost up to $15.00, which would pass the daily limit of $200; it starts when there is room, or tomorrow";
+/** What today has cost, with the limit reached: no more starts. */
+const FULL = "$200.00 is spent today and the daily limit is $200";
 
-  it("so of two that start at once, the one that doesn't fit waits, saying so, until there is room", async () => {
-    await spentAlready(175);
+describe("with the limit on", () => {
+  it("work starts while the day has any room, whatever is going beside it", async () => {
+    await spentAlready(199.99);
     await start(8, 9);
-    expect(startedRuns()).toEqual([7, 8]);
-    expect((await w.shown(9)).start).toMatchObject({ state: "daily_limit", why: NO_ROOM_YET });
-    await w.end(8); // for $1, so the rest of its $15 is free again
-    await w.poll();
     expect(startedRuns()).toEqual([7, 8, 9]);
+    expect(await setting()).toMatchObject({ today_usd: 199.99, limit_usd: 200 });
   });
 
-  it("also when two engines start them at the same moment", async () => {
-    await spentAlready(175);
+  it("nothing starts once it is reached, by two engines that look at the same moment either", async () => {
+    await spentAlready(200);
     for (const number of [8, 9]) await w.approve(number);
     w.pass(UNDO_MS);
     await Promise.all([w.poll(), w.poll(w.newEngine().starts)]);
-    expect(startedRuns()).toHaveLength(2);
+    expect(startedRuns()).toEqual([7]);
+    expect((await w.shown(8)).start).toMatchObject({
+      state: "daily_limit",
+      why: `${FULL}; it starts tomorrow`,
+    });
   });
 
-  it("so of ten medium tickets, which may cost $37.50 each, five start at once and not ten", async () => {
+  it("ten medium tickets start at once, and at the limit all ten are paused and go on, the oldest first", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     await w.close();
     const medium = DOCS_TICKET.map((label) => (label === "size:S" ? "size:M" : label));
     const numbers = Array.from({ length: 10 }, (_, i) => 11 + i);
     w = await startsWorld(...numbers.map((number) => issue(number, medium)));
     const registryFile = w.file("agents.yaml");
     const registry = await readFile(REGISTRY, "utf8");
-    await writeFile(registryFile, registry.replace("concurrency: 2", "concurrency: 10")); // Claude Code's
+    const many = registry.replace("concurrency: 2", "concurrency: 10"); // Claude Code's
+    await writeFile(registryFile, many);
     Object.assign(w.runner.deps, { registryFile });
-    await start(...numbers);
-    expect(startedRuns()).toHaveLength(5);
-    const states = await Promise.all(numbers.map(async (n) => (await w.shown(n)).start?.state));
-    expect(states.filter((state) => state === "daily_limit")).toHaveLength(5);
+    const order = numbers.toReversed();
+    for (const number of order) await start(number); // each a while after the one before it
+    expect(startedRuns()).toEqual(order);
+    for (const { context } of w.runs) context.spent(19);
+    vi.advanceTimersByTime(MINUTE);
+    await vi.waitFor(async () => expect(await setting()).toMatchObject({ today_usd: 190 }));
+    expect(numbers.map(w.state)).toEqual(numbers.map(() => "running"));
+
+    for (const { context } of w.runs) context.spent(20);
+    await vi.waitFor(() => {
+      vi.advanceTimersByTime(MINUTE);
+      expect(numbers.map((n) => w.attempts(n)[0]?.outcome)).toEqual(numbers.map(() => "paused"));
+    }, 20_000);
+    await w.runner.idle();
+    expect(numbers.map(w.state)).toEqual(numbers.map(() => "approved"));
+    const none = numbers.map((n) => w.inStore((store) => store.failedAttempts(REPO, n)));
+    expect(none).toEqual(numbers.map(() => 0));
+
+    const one = many.replace("concurrency: 10", "concurrency: 1");
+    await writeFile(registryFile, one);
+    w.pass(24 * 60 * MINUTE);
+    await w.poll();
+    expect(startedRuns()).toEqual([...order, order[0]]);
+    await writeFile(registryFile, one.replace("concurrency: 1", "concurrency: 2"));
+    await w.poll();
+    expect(startedRuns()).toEqual([...order, ...order.slice(0, 2)]);
   });
 
-  it("starts those that fit to the dollar, and the day is then full", async () => {
-    await spentAlready(170);
-    await start(8, 9);
-    expect(startedRuns()).toEqual([7, 8, 9]);
-    expect(await setting()).toMatchObject({ today_usd: 170, held_usd: 30, limit_usd: 200 });
-  });
-
-  it("counts a run past what it set aside at what it has spent", async () => {
+  it("counts a run that goes on at what it has spent so far", async () => {
     await spentAlready(169);
     await start(8);
     costs(8, 17);
-    expect(await setting()).toMatchObject({ today_usd: 186, held_usd: 0 });
+    expect(await setting()).toMatchObject({ today_usd: 186 });
+    costs(8, 31);
     await start(9);
     expect(startedRuns()).toEqual([7, 8]);
   });
 
-  it("waits for tomorrow, saying so, when what is spent leaves no room for it", async () => {
-    await spentAlready(190);
-    await start(8);
-    expect(startedRuns()).toEqual([7]);
-    expect((await w.shown(8)).start).toMatchObject({
-      state: "daily_limit",
-      why: "$190.00 is spent today and it may cost up to $15.00, which would pass the daily limit of $200; it starts tomorrow",
-    });
-  });
-
   it("tells the user's own Run why it can't start", async () => {
-    await spentAlready(175);
-    await start(8);
+    await spentAlready(200);
     await w.approve(9, {});
     const refused = await w.run(9);
     expect(refused.status).toBe(409);
     expect(refused.body.error).toBe(
-      "$175.00 is spent today, $15.00 is set aside for work going on, and it may cost up to $15.00, which would pass the daily limit of $200: try again once some of it ends, or tomorrow",
+      "$200.00 spent today, the daily cap is $200: no new runs until tomorrow",
     );
     expect(w.state(9)).toBe("approved");
   });
 
-  it("waits only for Alfred to finish, saying so, when what he may cost is what leaves no room", async () => {
-    await spentAlready(183);
-    const alfred = w.inStore((store) =>
-      store.startAlfredRun("a request", 3, w.clock.now.toISOString()),
-    );
-    expect(await setting()).toMatchObject({ today_usd: 183, held_usd: 3 });
+  it("counts what an answer of Alfred's has cost so far, and nothing beforehand", async () => {
+    await spentAlready(198);
+    const at = () => w.clock.now.toISOString();
+    const alfred = w.inStore((store) => store.startAlfredRun("a request", 0, at()));
+    expect(await setting()).toMatchObject({ today_usd: 198 });
+    w.inStore((store) => store.setAlfredSpent(alfred, 2, at()));
+    expect(await setting()).toMatchObject({ today_usd: 200 });
     await start(8);
-    expect((await w.shown(8)).start?.why).toBe(
-      "$183.00 is spent today, $3.00 is set aside for work going on, and it may cost up to $15.00, which would pass the daily limit of $200; it starts when there is room, or tomorrow",
-    );
-    w.inStore((store) => store.endAlfredRun(alfred, 0.5, w.clock.now.toISOString()));
-    expect(await setting()).toMatchObject({ today_usd: 183.5, held_usd: 0 });
+    expect((await w.shown(8)).start?.why).toBe(`${FULL}; it starts tomorrow`);
+    w.inStore((store) => store.endAlfredRun(alfred, 1.5, at()));
     await w.poll();
     expect(startedRuns()).toEqual([7, 8]);
   });
 
-  it("never says tomorrow of a run that may cost more than a whole day", () => {
-    const limit = { usd: 37.5, spent: 0, held: 0, cap: 20 };
-    expect(moneyWords(limit)).toEqual({
-      why: "it may cost up to $37.50 and the daily limit is $20",
+  it("never says tomorrow of a run in the cloud that may cost more than a whole day", () => {
+    expect(moneyWords({ usd: 37.5, spent: 0, cap: 20 })).toEqual({
+      why: "it may cost up to $37.50 in the cloud and the daily limit is $20",
       room: "never",
     });
   });
 
-  it("and a review leaves room for it, as it does for a review", async () => {
-    await spentAlready(175);
-    await start(8);
-    const claim = (usd: number, number: number) =>
+  it("a review waits for it too, and only for it", async () => {
+    await spentAlready(200);
+    const claim = () =>
       w.inStore((store) => {
-        const key = { repo: REPO, number, head: "a".repeat(40), attempt: 1, pr: 1 };
+        const key = { repo: REPO, number: 7, head: "a".repeat(40), attempt: 1, pr: 1 };
         const owner = { owner_pid: process.pid, owner_started: "now" };
         const review = { ...key, ...owner, adapter: "claude" };
-        const terms = { usd, cap: 200, hard: 1.5 };
         const at = w.clock.now;
-        return claimReview(store, { ...review, started_at: at.toISOString() }, terms, at);
+        return claimReview(store, { ...review, started_at: at.toISOString() }, { cap: 200 }, at);
       });
     expect(w.state(7)).toBe("in_review");
-    expect(claim(11, 7)).toBe("capped"); // $175 spent and #8's $15
-    expect(claim(10, 7)).toBe("claimed");
-    await w.end(8); // for $1: $176, and the review's $10
-    await start(9);
-    expect((await w.shown(9)).start?.why).toContain("$10.00 is set aside for work going on");
+    expect(claim()).toBe("capped");
+    costs(7, 199);
+    expect(claim()).toBe("claimed");
+    expect(await setting()).toMatchObject({ today_usd: 199 });
   });
 });
 
@@ -225,27 +225,22 @@ describe("the switch", () => {
     expect(startedRuns()).toEqual([7]);
   });
 
-  it("off leaves each ticket's own budget of time and money as it was", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
-    await put("off");
-    expect((await setting()).daily_limit).toBe("off");
-    await start(7, 8);
-    const seven = w.runs.find(({ context }) => context.attempt.number === 7); // either may be first
-    seven?.context.spent(15.01);
-    vi.advanceTimersByTime(MINUTE);
-    await vi.waitFor(() => expect(w.state(7)).not.toBe("running"));
-    expect(w.state(8)).toBe("running");
-    vi.advanceTimersByTime(67 * MINUTE); // past 45 min × 1.5
-    await vi.waitFor(() => expect(w.state(8)).not.toBe("running"));
-    expect(w.attempts(7)[0]).toMatchObject({
-      outcome: "killed",
-      reason: "past its dollar budget, $15.01 > $10 × 1.5",
-    });
-    expect(w.attempts(8)[0]).toMatchObject({
-      outcome: "killed",
-      reason: "past its time budget, 45 min × 1.5",
-    });
-  });
+  it.each(["on", "off"])(
+    "%s, a ticket has no limit of its own, of time or of money",
+    async (how) => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+      await put(how);
+      await start(7);
+      const [{ context }] = w.runs as [(typeof w.runs)[0]];
+      context.spent(150); // ten times what a small ticket once could cost
+      for (let half = 1; half <= 6; half++) {
+        for (let minute = 1; minute <= 30; minute++) vi.advanceTimersByTime(MINUTE);
+        context.log("still at it");
+      }
+      await vi.waitFor(async () => expect(await setting()).toMatchObject({ today_usd: 150 }));
+      expect(w.state(7)).toBe("running");
+    },
+  );
 
   it("is on when nothing, or nothing it knows, is saved, or the file can't be read", async () => {
     expect((await setting()).daily_limit).toBe("on");
@@ -266,11 +261,11 @@ describe("the switch", () => {
 });
 
 describe("what the window is told", () => {
-  it("is the amount, today's spend, what is set aside, and that it is plan usage", async () => {
+  it("is the amount, today's spend, and that it is plan usage", async () => {
     await spentAlready(20);
     await start(8);
     costs(8, 4);
-    const told = { daily_limit: "on", limit_usd: 200, today_usd: 24, held_usd: 11, cost: "plan" };
+    const told = { daily_limit: "on", limit_usd: 200, today_usd: 24, cost: "plan" };
     expect(await setting()).toEqual(told);
     expect((await w.get<Board>(ROUTES.conductorBoard)).daily_limit).toEqual(told);
   });

@@ -98,7 +98,7 @@ const dollars = (usd: number) => `$${usd.toFixed(2)}`;
 
 /** What a run in the cloud counts for: all it may cost, since only its own agent says what it used. */
 const counted = (usd: number, { about_usd: about }: CloudRunView) =>
-  `counts as ${dollars(usd)}, the most it may cost${about === null ? "" : ` (by its own word, about ${dollars(about)})`}`;
+  `counts as ${dollars(usd)}, its whole budget${about === null ? "" : ` (by its own word, about ${dollars(about)})`}`;
 
 /** Why the last run ended, and what it cost. */
 const tried = ({ why, usd, cloud }: LastTry) =>

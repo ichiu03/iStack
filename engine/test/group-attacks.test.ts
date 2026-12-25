@@ -16,6 +16,7 @@ import { answer, hanging, PR } from "../../test-support/review-world.ts";
 import { groupPassed } from "../src/conductor/group.ts";
 import { Runner } from "../src/conductor/run.ts";
 import type { TicketStore } from "../src/conductor/store.ts";
+import type { ReviewInput } from "../src/review/port.ts";
 
 const FLOW = { timeout: 60_000 };
 const ship = answer("ship");
@@ -293,7 +294,7 @@ describe("what a check counts toward the day", FLOW, () => {
     return g.w.watch(runner);
   };
 
-  it("is one agent's budget, after a crash before the first of them was asked", async () => {
+  it("is nothing, after a crash before the first of them was asked", async () => {
     g = await groupWorld([hanging().hang]);
     const before = spent();
     const crashed = gone();
@@ -301,24 +302,28 @@ describe("what a check counts toward the day", FLOW, () => {
     const next = g.w.watch();
     g.w.github.ci = "pending"; // so nothing starts again
     await next.poll();
-    expect(spent() - before).toBe(5);
+    expect(spent() - before).toBe(0);
     await Promise.all([crashed.stop(), next.stop()]);
   });
 
-  it("is what was spent and the one that was running, after a crash", async () => {
+  it("is what was spent and what was seen of the one that was running, after a crash", async () => {
     const { hang, reviewing } = hanging();
-    g = await groupWorld([ship, crashes, hang]);
+    const seen = (input: ReviewInput) => {
+      input.spent?.(0.5);
+      return hang(input);
+    };
+    g = await groupWorld([ship, crashes, seen]);
     const before = spent();
     const crashed = gone();
     await crashed.poll();
     await reviewing;
-    expect(spent() - before).toBe(30); // all it may cost, while it runs
+    expect(spent() - before).toBe(1 + 2 + 0.5);
     const next = g.w.watch();
     g.w.github.ci = "pending"; // so nothing starts again
     await next.poll();
-    expect(spent() - before).toBe(1 + 2 + 5);
+    expect(spent() - before).toBe(1 + 2 + 0.5);
     await Promise.all([crashed.stop(), next.stop()]);
-    expect(spent() - before).toBe(1 + 2 + 5);
+    expect(spent() - before).toBe(1 + 2 + 0.5);
   });
 
   it("counts on the day of each check, for a commit checked again on a later one", async () => {

@@ -9,6 +9,9 @@ import { changedSinceYes, isAgain } from "./again.ts";
 import { settledFirst, settles } from "./clash-turns.ts";
 import { cloudLimits } from "./cloud-limits.ts";
 import { dayStart } from "./day-spend.ts";
+
+export { dayStart } from "./day-spend.ts";
+
 import { planStep } from "./plan.ts";
 import { macNeed, type RoutingInput, refreshTerms, toUser } from "./route.ts";
 import { type NewAttempt, onTicket, Refusal, type TicketStore } from "./store.ts";

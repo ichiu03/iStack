@@ -40,6 +40,7 @@ async function watchLimit(deps: LimitWatch, over: AbortSignal, stop: () => void)
 /** Whether the daily limit is reached now; never while the user has it off. */
 export async function isReached(deps: LimitWatch): Promise<boolean> {
   const limits = await startLimits(deps);
+  if (limits.daily_cap_usd === null) return false;
   const now = deps.now?.() ?? new Date();
   return inStore(deps.storeFile, (store) => moneyLimit(store, limits, now) !== null);
 }

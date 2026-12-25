@@ -609,12 +609,14 @@ export class Runner {
   async #watch(live: Live, ended: Promise<void>): Promise<void> {
     let saved = 0;
     live.hearing.heard(); // it was being set up until now
+    const count = () => {
+      if (live.usd === saved) return;
+      saved = live.usd;
+      this.#withStore((store) => store.setAttemptUsd(keyOf(live.attempt), saved, this.now()));
+    };
     const ticker = setInterval(() => {
       void this.#look(live);
-      if (live.usd !== saved) {
-        saved = live.usd;
-        this.#withStore((store) => store.setAttemptUsd(keyOf(live.attempt), saved, this.now()));
-      }
+      count();
     }, this.#timing.tickMs);
     const saver = setInterval(() => {
       if (!live.saving) void this.#saveGoing(live);
@@ -630,6 +632,7 @@ export class Runner {
       .finally(() => {
         clearInterval(ticker);
         clearInterval(saver);
+        count();
       });
     if (noCloud) await this.#toMac(live, noCloud.message);
     else await this.#end(live, {});
@@ -700,6 +703,7 @@ export class Runner {
 
   /** How the daily limit holds up all runs now; null while there is room. */
   #overLimit(limits: StartLimits) {
+    if (limits.daily_cap_usd === null) return null;
     return this.#withStore((store) => moneyLimit(store, limits, this.now()));
   }
 

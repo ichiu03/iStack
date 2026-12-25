@@ -227,8 +227,9 @@ describe("the old reader", FLOW, () => {
     await m.w.push({ "app/show.mts": SHOW });
     await agent.place(m.w, { plan, acts, answer: pass });
     await m.w.review();
-    const budgets = agent.calls().map(({ args }) => args[args.indexOf("--max-budget-usd") + 1]);
-    expect(budgets).toEqual(["1.25", "4.50"]); // of an S ticket's $5, the first having cost $0.50
+    const calls = agent.calls().map(({ args }) => args);
+    expect(calls).toHaveLength(2);
+    for (const args of calls) expect(args).not.toContain("--max-budget-usd");
     const [comment] = m.w.github.comments;
     expect(comment?.body).toContain("### iStack review: PASS\n");
     expect(comment?.body).toContain("by `fresh-agent`");

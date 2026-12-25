@@ -432,7 +432,6 @@ describe("a fix of red CI", FLOW, () => {
     const input = await gatherInput({
       ...{ gh, repo: REPO, pr: 7, dir: join(root, "copy"), url: origin.url, env: process.env },
       ...{ transcript: null, signal: new AbortController().signal },
-      budgetFor: () => ({ minutes: 20, usd: 5 }),
     });
     expect(calls.flat().filter((arg) => arg.includes("jobs/6"))).toEqual([]);
     const review = await runReview(fakeReviewer(), input);

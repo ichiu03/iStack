@@ -215,14 +215,15 @@ process.exit(version.endsWith("before") ? 1 : 0);`;
     },
   );
 
-  it("asks nobody more once the review is stopped, and counts the one that was cut off whole", async () => {
+  it("asks nobody more once the review is stopped, and counts what was seen of the one that was cut off", async () => {
     const w = await checkWorld(script());
     const stop = new AbortController();
     let asked = 0;
     const reviewer: Reviewer = {
       name: "claude",
-      review: async () => {
+      review: async ({ spent }) => {
         asked += 1;
+        spent?.(0.5);
         stop.abort();
         throw new Error("stopped");
       },
@@ -232,6 +233,6 @@ process.exit(version.endsWith("before") ? 1 : 0);`;
       { ...w.input, signal: stop.signal },
       ASKED,
     );
-    expect([asked, usd, all.verdict]).toEqual([1, w.input.budget.usd, "error"]);
+    expect([asked, usd, all.verdict]).toEqual([1, 0.5, "error"]);
   });
 });

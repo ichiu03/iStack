@@ -304,7 +304,6 @@ describe("the Claude Code adapter's start", () => {
       attempt,
       title: "Issue 7",
       body: "The body.",
-      hard: 1.5,
       log: (...more) => lines.push(...more),
       spent: () => {},
       engineFiles: [],

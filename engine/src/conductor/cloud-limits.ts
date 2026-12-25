@@ -11,7 +11,7 @@ export interface CloudLimits {
   usd: number;
 }
 
-const SMALL: CloudLimits = { minutes: 67.5, usd: 15 };
+const SMALL: CloudLimits = { minutes: 68, usd: 15 };
 const USUAL: CloudLimits = { minutes: 180, usd: 37.5 };
 /** For one that builds nothing: a plan, or the last look. */
 const READS: CloudLimits = { minutes: 15, usd: 3 };

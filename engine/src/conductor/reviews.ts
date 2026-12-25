@@ -822,7 +822,9 @@ export class Reviews {
     if (claimed.ci === "green") this.#trial = false;
     const abort = new AbortController();
     const stop = () => abort.abort();
-    const end = untilLimit(this.#deps.runner.deps, stop, this.#run(claimed, abort.signal))
+    const run = this.#run(claimed, abort.signal);
+    // One of red CI costs nothing, so the limit doesn't stop it either.
+    const end = (terms === FREE ? run : untilLimit(this.#deps.runner.deps, stop, run))
       .catch((error) => this.#say(id(review), message(error))) // the next poll discards it
       .finally(() => this.#running.delete(id(review)));
     this.#running.set(id(review), { head: review.head, base: review.base, abort, end });

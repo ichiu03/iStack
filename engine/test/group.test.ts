@@ -276,13 +276,17 @@ describe("after a fix", FLOW, () => {
 describe("what the group may spend", FLOW, () => {
   const charge = () => g.w.spent();
 
-  it("counts all of it, with each asked twice, before the first starts", async () => {
+  it("counts what each is seen to cost as it goes", async () => {
     const { hang, reviewing } = hanging();
-    g = await groupWorld([hang]);
+    const seen = (input: ReviewInput) => {
+      input.spent?.(0.5);
+      return hang(input);
+    };
+    g = await groupWorld([ship, seen]);
     const before = charge();
     await g.w.reviews.poll();
     await reviewing;
-    expect(charge() - before).toBe(3 * 2 * 5);
+    expect(charge() - before).toBe(1 + 0.5);
     await g.w.reviews.stop();
   });
 
@@ -294,23 +298,24 @@ describe("what the group may spend", FLOW, () => {
     expect(g.last()?.result?.costUsd).toBe(5);
   });
 
-  it("counts the whole budget of one that never said what it cost, and no more", async () => {
-    const lost = () => {
+  it("counts one that never said what it cost at what was seen of it", async () => {
+    const lost = ({ spent }: ReviewInput) => {
+      spent?.(0.5);
       throw new Error("the connection closed");
     };
     g = await groupWorld([ship, lost, ship, ship]);
     const before = charge();
     await g.review();
-    expect(charge() - before).toBe(1 + 5 + 1 + 1);
+    expect(charge() - before).toBe(1 + 0.5 + 1 + 1);
   });
 
-  it("waits, and starts none, when that would pass the daily limit", async () => {
-    const registry = (text: string) => text.replace(/daily_cap_usd: \d+/, "daily_cap_usd: 25");
+  it("waits, and starts none, once the daily limit is reached", async () => {
+    const registry = (text: string) => text.replace(/daily_cap_usd: \d+/, "daily_cap_usd: 2"); // what the run cost
     g = await groupWorld([ship, ship, ship], undefined, { registry });
     await g.review();
     expect(g.seen).toHaveLength(0);
     const waits = (await g.shown())?.run?.review_wait;
-    expect(waits).toContain("$30");
+    expect(waits).toContain("the daily limit of $2 is reached");
   });
 
   it("asks one at a time", async () => {
