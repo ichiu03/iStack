@@ -768,8 +768,15 @@ change 4.2; those stay as built until their replacement is in.
   group is told the ticket's label and not what the files make of it, so for a high change nobody is asked what makes it safe.
   "Try it" for web apps (#169) waits, though the required checks pass: a real Vite app didn't open on GitHub's macOS 26, where it had been tried once before and did.
   On the user's Mac, also macOS 26, it opened 225 of 225 times behind the same lock, with Vite's packages there already. The test didn't print why; it does now. By itself it
-  opened 25 of 25 times on GitHub too, so a throwaway branch now runs its whole file many times there.
+  opened 25 of 25 times on GitHub too, and its whole file 12 of 12. The cause was found by reading Vite: it opens its port for a moment to see whether it is
+  free, closes it, and only then serves, and iStack took that moment for the app. A port now has to answer twice (#169); a test does the same as Vite and
+  failed with the same words before.
   GitHub's tests also caught that the checker of a planted mistake wasn't told the names of earlier ones, by which it could tell the two apart (#173): fixed.
   The three small notes of #146 are up as #174.
   Going on from the save (10.4, first step) is up as #172, and row 18's two parts, joined under one name, as #173 in place of #170 and #171. Each has one
   fresh checker. The daily limit as the only limit (10.2) starts on top of #172. The trivial path (10.5) is read again and waits for #168.
+- 2026-12-25: Low and medium risk merge by themselves (8.1, #168): 61 of 75. A low label over medium files is checked as medium from the start. Two small ones
+  follow: the group is told when a change's files make it high risk (#175), and tests of rules that held before (#176). #174 is in too.
+  #173's check found a finding's file name and invisible characters reaching the public ticket, and a naming rule that could have made a checker call a dodge
+  something iStack doesn't know as one: both fixed, with a test for each rule that had none. #172's check found work lost when the last save fails, when two
+  engines take over one run, and when a run that did nothing yet saves over a fuller save: with its builder, before 10.2 goes on.
