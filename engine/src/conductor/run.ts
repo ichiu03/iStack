@@ -30,6 +30,7 @@ import { takeDecisions } from "./decision-log.ts";
 import type { KeptLog } from "./decision-rows.ts";
 import { removeAll } from "./delete.ts";
 import type { CloudRoom, Owner } from "./dispatch.ts";
+import { disputeOf, noteDispute, usersToSettle } from "./dispute.ts";
 import { NOT_SHOWN, showsFix, takenDir, takeShown } from "./evidence.ts";
 import { type Evidence, evidenceOf } from "./evidence-kept.ts";
 import { type Draft, handedText, MOST_DRAFTS, problemText, readDrafts } from "./handed-in.ts";
@@ -53,6 +54,7 @@ import {
   Outside,
   type PlanAgain,
   type Resume,
+  type Said,
   type Saved,
   type SavedWork,
   Superseded,
@@ -177,6 +179,8 @@ interface Live {
   okayed?: PlanWords;
   /** What that look found, in its agent's words. */
   found?: string;
+  /** It disputes what the check that it answers found; `only` once it handed in nothing else. */
+  disputes?: "too" | "only";
   /** Why a fix run's PR moved on without it (Superseded). */
   superseded?: string;
   started: number;
@@ -385,6 +389,10 @@ export class Runner {
       resumed: (yes) => this.#withStore((s) => s.setResumed(attempt, yes)),
       pushing: (commit) =>
         this.#withStore((s) => s.keepOwnCommit(attempt, commit, attempt.attempt)),
+      onlyDisputes: () => {
+        if (live.disputes) live.disputes = "only";
+        return live.disputes === "only";
+      },
       provedOnly: (head) => {
         live.provedAt = head;
       },
@@ -790,8 +798,7 @@ export class Runner {
       store.transaction(() => {
         if (!store.endAttempt(keyOf(attempt), end)) return false;
         keepSaid(store, live, { outcome: end.outcome, picked, decisions, saved, holds });
-        const { provedAt: head } = live;
-        if (head && end.outcome === "pr") store.reviewAnew({ ...keyOf(attempt), head });
+        if (pr !== null) checkAgain(store, live, end);
         return true;
       }),
     );
@@ -812,7 +819,12 @@ export class Runner {
   async #said(live: Live): Promise<void> {
     if (live.look) return this.#looked(live);
     const { worktree } = live.attempt;
-    const { problem = null, drafts = null, taste = null } = (await live.work?.said?.()) ?? {};
+    const said = (await live.work?.said?.()) ?? {};
+    const { problem = null, drafts = null, taste = null, disputed = null }: Partial<Said> = said;
+    if (disputed !== null && this.#withStore((s) => noteDispute(s, live.attempt, disputed))) {
+      live.disputes = "too";
+      this.#write(live, "it disputes what the check found");
+    }
     if (problem !== null) {
       live.problem = problemText(problem, worktree);
       this.#write(live, "it says the ticket has a problem");
@@ -996,7 +1008,8 @@ export class Runner {
     } catch (error) {
       return this.#noPr(live, error);
     }
-    if (pr !== null && !live.provedAt) await this.#notePushed(live, pr);
+    const same = live.provedAt !== undefined || live.disputes === "only";
+    if (pr !== null && !same) await this.#notePushed(live, pr);
     // A fix pushed by an engine that is gone isn't this run's to hand in, but it is on GitHub.
     const scanned = pr ?? this.#pushedFix(live);
     return scanned === null || (await this.#isClean(live, scanned)) ? pr : null;
@@ -1436,6 +1449,21 @@ function builtEnd(
   return pr === null ? noPr(live, why) : { outcome: "pr", reason: why("") };
 }
 
+/**
+ * Has the same commit checked again, after a run that made no new one. With a dispute the group settles, the
+ * check it disputes no longer counts, nor as a failed try, whether or not proof came with it; with one that
+ * is the user's, nothing changes. Without any, the proof it handed in is looked at.
+ */
+function checkAgain(store: TicketStore, { attempt, provedAt, disputes }: Live, end: Verdict): void {
+  const { repo, number } = attempt;
+  const own = disputes && disputeOf(store, attempt);
+  if (own) {
+    const same = disputes === "only" || provedAt !== undefined;
+    if (!same || usersToSettle(store, attempt) !== null) return;
+    store.withdrawReview({ repo, number, head: own.head, started_at: own.at });
+  } else if (provedAt && end.outcome === "pr") store.reviewAnew({ repo, number, head: provedAt });
+}
+
 /** Why the user is needed at once after a run that ended so (Next.stops), or null. */
 const stopsBy = ({ reason }: Verdict) =>
   STOPS.find(([pattern]) => pattern.test(reason ?? ""))?.[1] ?? null;
@@ -1494,6 +1522,14 @@ function noteUnshown(store: TicketStore, { repo, number, route }: RoutedTicket, 
   store.setRoute(repo, number, { ...route, reason: unshown ? `${own}; ${NOT_SHOWN}` : own });
 }
 
+/**
+ * Whether a run got to its own end, so that what it disputes is its last word: also one whose commit was on
+ * its way to the PR as its engine died, however its end is recorded. Not when its PR holds a secret.
+ */
+const cameToAnEnd = (store: TicketStore, attempt: Attempt, end: Verdict & { pr: number | null }) =>
+  end.pr !== null ||
+  (!SECRET_IN_PR.test(end.reason ?? "") && (end.outcome === "failed" || store.hasPushed(attempt)));
+
 /** Moves a ticket whose run just ended; answers whether the issue needs the needs-user label. */
 function nextState(
   store: TicketStore,
@@ -1507,6 +1543,11 @@ function nextState(
   if (end.outcome === "ticket_problem") {
     const says = `attempt ${attempt.attempt} says the ticket is wrong, unclear or impossible`;
     toUser(store, ticket, `${says}: ${end.reason}`, now);
+    return true;
+  }
+  const disputed = cameToAnEnd(store, attempt, end) ? usersToSettle(store, attempt) : null;
+  if (disputed !== null) {
+    toUser(store, ticket, disputed, now);
     return true;
   }
   if (end.outcome === "pr" || end.pr !== null) {

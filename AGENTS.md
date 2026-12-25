@@ -64,8 +64,8 @@ Run all four before you push; CI runs the same ones.
   The same goes for test helpers and config, `package.json`, CI workflows (new ones too), the guard
   itself, and the rules you work under: this file, `REVIEW.md`, `.istack/` `agents.yaml`,
   `risk.yaml` and `prices.yaml`, the code that applies them (`engine/src/registry.ts` and the
-  conductor's `dispatch.ts`, `merges.ts`, `clashes.ts`, `undo.ts`, `undo-git.ts`, `undo-words.ts`,
-  `main-checks.ts`, `pr-waits.ts`, `named-tests.ts`, `okayed-tests.ts`, `check-lines.ts`,
+  conductor's `dispatch.ts`, `merges.ts`, `latest.ts`, `clashes.ts`, `settled.ts`, `undo.ts`, `undo-git.ts`,
+  `undo-words.ts`, `main-checks.ts`, `pr-waits.ts`, `named-tests.ts`, `okayed-tests.ts`, `check-lines.ts`,
   `switched-off.ts`, `switched-off-rows.ts`, `risk.ts`, `reviews.ts`, `review-judge.ts`,
   `review-rows.ts`, `verdict.ts`, `skill-edit.ts`, `proof-brief.ts`, `wanted-proof.ts`, `proof-desk.ts`,
   `prove-tool.ts`, `browser.ts`, `claude-worker.ts`, `secrets.ts` and `isolation.ts`, and every

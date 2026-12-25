@@ -72,6 +72,31 @@ describe("one that can't go in holds up no other", () => {
     ]);
   });
 
+  it("when a check of it is in dispute, for as long as only one agent has passed it", async () => {
+    q = await queueWorld([8, 9]);
+    await q.review();
+    const key = { repo: FAKE_REPO, number: 8 };
+    q.w.inStore((store) => {
+      const { head = "", result } = store.latestReview(FAKE_REPO, 8) ?? {};
+      if (!result) throw new Error("it wasn't checked");
+      const dispute = { attempt: 0, at: "2020-01-01T00:00:00.000Z", words: "It is right." };
+      store.keepDispute(key, { ...dispute, head, review: result });
+    });
+    await q.look();
+    const now = await q.w.inStore((store) => store.merge(FAKE_REPO, 108));
+    expect(now?.why).toContain("in dispute");
+    expect([merged(), q.updated]).toEqual([[107], [109]]);
+    const asked = q.checks().length;
+    await goesOn(); // the group looks at #108, and one agent at #109
+    expect([merged(), q.updated]).toEqual([[107, 109], [109]]);
+    expect(q.checks().slice(asked).toSorted()).toEqual([108, 108, 108, 109]);
+    await q.look();
+    expect([q.updated, q.why(108)]).toEqual([[109, 108], expect.stringMatching(AGAIN)]);
+    await goesOn(); // on the newest code it is the whole group's again
+    expect(q.checks().slice(-3)).toEqual([108, 108, 108]);
+    expect(merged()).toEqual([107, 109, 108]);
+  });
+
   it("when it is the user's once it was checked again", async () => {
     await started([8, 9]);
     isDraft(8);

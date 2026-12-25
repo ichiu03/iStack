@@ -45,14 +45,15 @@ jobs:
       # Not "pnpm test" at the end: one part passing isn't that command passing (done-check.ts).
       - run: pnpm test --shard=${{ matrix.part }}/3
 
-  # The window tests take over 10 minutes one after another, so three machines share them.
+  # The window tests take about 40 minutes one after another, so five machines share them: with three, one
+  # that had passed them all was still cut off at the limit below.
   windows:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        part: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -65,7 +66,7 @@ jobs:
       # on the runner rather than turning the app's sandbox off.
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # Not "pnpm e2e" at the end: one part passing isn't that command passing (done-check.ts).
-      - run: xvfb-run --auto-servernum pnpm e2e --shard=${{ matrix.part }}/3
+      - run: xvfb-run --auto-servernum pnpm e2e --shard=${{ matrix.part }}/5
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

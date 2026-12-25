@@ -186,6 +186,17 @@ export function systemPrompt(input: ReviewInput): string {
   ].join("\n");
 }
 
+/** What is said of clash.md, which only a PR that settled a clash has. */
+export const clashNote = ({ pr }: ReviewInput): string[] =>
+  pr.settled?.length
+    ? [
+        `- clash.md: this PR clashed with what others had merged into ${pr.baseRef}, and its worker settled it in`,
+        "  a merge. Look there for others' work undone, which shows in the diff only as a change taken back: what",
+        "  the ticket doesn't ask for and the PR doesn't explain is a blocker. It names the files that clashed,",
+        "  those handed in just as the merge left them, and those changed by hand, or since, though they didn't clash",
+      ]
+    : [];
+
 /** The brief on stdin: what to review, and where each input is. */
 export function brief(input: ReviewInput, clone: string): string {
   const { pr } = input;
@@ -197,6 +208,7 @@ export function brief(input: ReviewInput, clone: string): string {
     "  the decisions already made: following one is never a finding, going against one is",
     "- pr.md: the PR's title and body, as the worker wrote them (its claims)",
     "- diff.patch: the diff from the base to the head",
+    ...clashNote(input),
     "- ci.json: CI's jobs and steps for the head, and test-guard's status",
     `- transcript.txt: the worker's transcript tail${input.transcript ? "" : " (none given)"}`,
     "",
@@ -231,6 +243,8 @@ export async function writeReviewFolder(dir: string, input: ReviewInput): Promis
   await write("ticket.md", ticketText(input));
   await write("pr.md", `# ${input.pr.title}\n\n${input.pr.body}\n`);
   await copyFile(input.pr.diff, join(dir, "diff.patch"));
+  const settled = input.pr.settled ?? [];
+  if (settled.length) await write("clash.md", settled.map((one) => `- ${one}\n`).join(""));
   const { ci, testGuard } = input.proof;
   await write("ci.json", `${JSON.stringify({ ci, testGuard }, null, 2)}\n`);
   await write("transcript.txt", input.transcript ?? "");

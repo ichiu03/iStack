@@ -1,10 +1,23 @@
-import { chmod, lstat, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { fakePrGh, prWorld } from "../../test-support/github-pr-fake.ts";
-import { BASE_AGENTS, originWithPr, REPO } from "../../test-support/review-fixtures.ts";
-import { claudeReviewer, reviewArgs, reviewEnv, reviewerSettings } from "../src/review/claude.ts";
+import {
+  BASE_AGENTS,
+  originWithPr,
+  REPO,
+  reviewInput,
+} from "../../test-support/review-fixtures.ts";
+import { checkBrief } from "../src/review/check-words.ts";
+import {
+  brief,
+  claudeReviewer,
+  reviewArgs,
+  reviewEnv,
+  reviewerSettings,
+  writeReviewFolder,
+} from "../src/review/claude.ts";
 import { gatherInput } from "../src/review/gather.ts";
 import { runReview } from "../src/review/port.ts";
 import { REVIEWER_OUTPUT_SCHEMA } from "../src/review/result.ts";
@@ -276,5 +289,30 @@ describe("the Claude reviewer on a hostile PR", { timeout: 60_000 }, () => {
     const { result } = await hostileReview(forged);
     expect(result).toMatchObject({ verdict: "error", adapter: "claude", costUsd: 0.42 });
     expect(result.summary).toMatch(/failed the schema/);
+  });
+});
+
+describe("the reviewer of a PR that settled a clash", () => {
+  it("is told so, with its files, and to look for others' work undone", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "istack-claude-test-"));
+    try {
+      const settled = ["a.md: Changed on main by PR #55."];
+      const told = await reviewInput();
+      const input = { ...told, pr: { ...told.pr, settled } };
+      expect(brief(input, dir)).toMatch(
+        /clash\.md: this PR clashed with .*\n.*others' work undone/,
+      );
+      await writeReviewFolder(dir, input);
+      expect(await readFile(join(dir, "clash.md"), "utf8")).toBe(`- ${settled[0]}\n`);
+      const none = { ...input, pr: { ...input.pr, settled: [] } };
+      expect(brief(none, dir)).not.toContain("clash");
+      // The one that runs the change too.
+      const place = { before: dir, given: dir, scratch: dir, packages: "" };
+      const runs = (one: typeof input) => checkBrief(one, { checks: [], files: [] }, place);
+      expect(runs(input)).toMatch(/clash\.md: .*\n.*others' work undone/);
+      expect(runs(none)).not.toContain("clash");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

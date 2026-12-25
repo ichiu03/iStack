@@ -58,9 +58,9 @@ process calls the engine.
   `cloud-words.ts` (a conversation cut to its words), `needs-mac.ts` (how a ticket says it needs the Mac), `cloud-rows.ts` (the `cloud_runs` and `cloud_refusals` tables), `cloud-run.ts` (GitHub
   asked to start, find, stop and hand over a run), `cloud-job.ts` (the script GitHub runs), `cloud-result.ts`
   and `cloud-seal.ts` (what the two send each other, and its encryption), `brief-again.ts` (the brief of a run that goes on with one, and of a last
-  look), `pr-waits.ts` (what makes a PR the user's own to settle, and `alwaysAsks`, what always does), `group.ts` (who gets several fresh agents, and whether they passed), `commit-words.ts` (a run's commit messages, with no mention), `review-judge.ts` (one claimed review, input to comment), `verdict.ts` (claiming a
+  look), `pr-waits.ts` (what makes a PR the user's own to settle, and `alwaysAsks`, what always does), `group.ts` (who gets several fresh agents, and whether they passed), `dispute.ts` (what a builder disputes of what a check found, and whose it is to settle), `commit-words.ts` (a run's commit messages, with no mention), `review-judge.ts` (one claimed review, input to comment), `verdict.ts` (claiming a
   review, and what a verdict or the user's Review again does to its ticket), `review-rows.ts` (the
-  `reviews`, `review_pauses`, `review_waits`, `ci_results`, `contested` and `earlier_rounds` tables), `launch.ts` (a run from
+  `reviews`, `review_pauses`, `review_waits`, `ci_results`, `disputes`, `said_disputes`, `review_costs`, `earlier_reviews`, `failed_heads` and `earlier_rounds` tables), `launch.ts` (a run from
   issue to claim, shared by Run and by an approval that starts the work), `starts.ts` (`Starts`:
   the watch of those approvals), `start-rows.ts` (their `starts` table), `waits.ts` (the tickets a
   ticket waits for: read and judged), `wait-rows.ts` (the `awaited` table), `watch.ts` (the watches'
@@ -72,7 +72,9 @@ process calls the engine.
   `okayed-tests.ts` (a finished PR compared with them),
   `check-lines.ts` (what a change does to the tests and checks, line by line),
   `switched-off.ts` (checks switched off on GitHub) and `switched-off-rows.ts` (its `checks_off` table),
-  `clashes.ts` (open PRs that changed the same file), `latest.ts` (whether a PR's verdict still stands on the
+  `clashes.ts` (open PRs that changed the same file, whose clash is settled first), `clash-run.ts` (what a PR
+  clashes on or settled, and the merge its agent ends), `settled.ts` (whether it is settled, and what was done by hand),
+  `clash-turns.ts` (whose clash is settled next), `latest.ts` (whether a PR's verdict still stands on the
   newest code), `turns.ts` (what is done about one that doesn't, and whose turn it is), `retest-rows.ts` (its `retests` and `seen_tips` tables),
   `gh-problem.ts` (a gh failure in plain words), `catch-up.ts` (the catch-up report),
   `page.ts` and `live-reads.ts` (the main page's lists, and what GitHub last showed of each PR),
@@ -221,7 +223,7 @@ process calls the engine.
 - `.claude/skills/verify-istack/`: runs the real app on the tests' fakes and drives it by command, for
   agents and QA passes. `features/` maps what a user can do; each run's evidence is in `.verify/`
   (not committed). `prove.ts` does all of it in one command, for a run's own proof. Unlike the e2e tests, Alfred's requests go through the real engine, with a fake `claude`.
-- `.github/`: `workflows/` (`ci.yml`: `code` for lint and duplicates; `units` and `windows`, the unit and the window tests, each shared by three machines; then the
+- `.github/`: `workflows/` (`ci.yml`: `code` for lint and duplicates; `units` and `windows`, the unit and the window tests, shared by three and by five machines; then the
   required `check`, which passes only if all of them did and joins Playwright's output into the one
   `e2e-results` artifact; `proof.yml`, the CI proof comment below; `test-guard-trigger.yml` and `test-guard.yml`, the
   test-change guard; `new-tests.yml`, the new-tests check; `shown.yml`, the app opened in an agent's run),
@@ -369,7 +371,7 @@ process calls the engine.
   (test config, `package.json`, `ci/`), and the rules
   agents work under (`.istack/` `agents.yaml`, `prices.yaml` and `risk.yaml`, `AGENTS.md`,
   `engine/src/registry.ts`, `engine/src/review/`, `engine/src/pstack/` and, in
-  `engine/src/conductor/`, `dispatch.ts`, `merges.ts`, `clashes.ts`, `latest.ts`, `turns.ts`, `merge-rows.ts`,
+  `engine/src/conductor/`, `dispatch.ts`, `merges.ts`, `clashes.ts`, `settled.ts`, `latest.ts`, `turns.ts`, `merge-rows.ts`,
   `retest-rows.ts`, `undo.ts`, `undo-git.ts`,
   `undo-words.ts`, `main-checks.ts`, `pr-waits.ts`, `named-tests.ts`, `okayed-tests.ts`, `check-lines.ts`,
   `switched-off.ts`, `switched-off-rows.ts`, `risk.ts`, `reviews.ts`, `review-judge.ts`, `review-rows.ts`,
@@ -1353,7 +1355,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
   overwrites a push made meanwhile nor recreates a branch deleted by a merge; then
   `gh pr edit --body-file` updates the body. If the PR merged, closed or moved, nothing is pushed,
   the outcome is `superseded` (not a failure) and the ticket goes back to review. A fix that CI
-  asked for isn't started once CI passes on that commit: the ticket goes back to review.
+  asked for isn't started once CI passes on that commit: the ticket goes back to review. A fix may hand in
+  a dispute (`disputed.md`), with a commit or without ("The group").
   - The PR's tree was written by an earlier worker, so what the engine does outside the sandbox
     can't trust it: no pre-install when the PR changes a file pnpm reads, adds a link or holds a
     `node_modules` (`unsafeToInstall`), and `AGENTS.md` comes from the default branch.
@@ -1468,7 +1471,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
   - Known gaps: whether an agent notices that it broke a step is up to it and to the fresh agent, as nothing
     runs the steps by itself. A new page for a new feature still goes in `drafts.md`.
 - What else a run may hand in there, as files the brief names (`saidFiles`), read like the PR's when it
-  ends, however it ended: `plan.md` and `taste.json` ("High risk: a plan first", "Questions of taste"), `ticket-problem.md`, why the ticket is wrong, unclear or impossible, and
+  ends, however it ended: `plan.md` and `taste.json` ("High risk: a plan first", "Questions of taste"), `ticket-problem.md`, why the ticket is wrong, unclear or impossible, `disputed.md` ("The group"), and
   `drafts.md`, other problems it spotted, one per `## ` heading (at most 50 are kept). Both are untrusted text:
   made plain, with no path of this Mac, and left out whole if they hold what looks like a secret
   (`handedText`). A run with a ticket problem opens no PR, even if it asked for one; its work is saved.
@@ -1616,8 +1619,9 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   try is used up, and the ticket starts on the Mac. What the claim was for goes with it (`dropRun`: its rows in
   `plans` and `taste_runs`), as the next claim has its number. `cloud_refusals` keeps it there, and says why on the
   ticket (`not_cloud`), until the user's next yes, a pick of another answer included. So does a job that can't open its parcel, since `CLOUD_JOB_KEY`
-  isn't the other half of `cloud_key` or the two are of different versions: it starts no agent, and hands back which
-  of the two it was (`unopened`), sealed as a result is.
+  isn't the other half of `cloud_key` or the two are of different versions, and one whose Claude login
+  (`CLAUDE_CODE_OAUTH_TOKEN` in `istack-agents`) is missing or isn't one line: it starts no agent, and hands back which
+  of the three it was (`unopened`), sealed as a result is.
 - Trust: a conversation that comes back is the agent's to write, and a later run on the Mac may go on with it.
   Only what was said comes back (`onlyWords`): `user`, `assistant` and `system` entries, linked past the ones left
   out and without a permission mode; one with a line that isn't JSON, but for a last one cut off, isn't kept. That run has the Mac's own sandbox and allowed list, as any run has with text it reads.
@@ -1659,7 +1663,8 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   at most, or whose merge broke the default branch (`failedTries`). They and the rounds of fixes count from the
   newest run that changed the PR to an answer the user picked, if any (`SINCE_PICK`), as the work had passed
   before it. What is no failed try goes on too, up to that cap: `orphaned`, `unstarted`, `outside`,
-  `superseded`, a crash, `killed` with new work saved, and a clash (`clashes`: a `fix` on a PR whose same run had a
+  `superseded`, a crash, `killed` with new work saved, and a clash (`clashes`: a `fix` because the PR clashes
+  with what merged since, or on a PR whose same run had a
   `ship` before, so what came into its branch since broke it). After `unstarted` or `outside` the next
   start waits 10 minutes, then 1 hour, then 5.
 - Last look: at `max_failed_attempts` one more run (`last_looks`), in `LAST_LOOK`'s fixed budget, is asked
@@ -1761,7 +1766,10 @@ The rule: when iStack can't tell whether something would be missed, it keeps it 
     anything in it, of which git says nothing, and what git keeps of one in `.git/modules`, which stays there
     with its commits when the submodule is taken out.
   - a rebase, merge, cherry-pick or revert that isn't finished, in it or a work tree of it, with the changes
-    `--autostash` set aside, which no ref names. One is always asked about, whatever GitHub has.
+    `--autostash` set aside, which no ref names. One is asked about, whatever GitHub has, but for the merge
+    iStack itself began ("Settling a clash"), known by its commit, which is the clone's `newest-base` tag: that
+    one says nothing once the saved work goes on from it, or while the files are just as git's own merge,
+    tried again, leaves them. Files or staged words beyond that are asked about, and so is any other merge.
   - As a run ends, work saved in the mirror counts as kept; once that goes too, it doesn't. The clone is read
     through a throwaway repo, with none of its config, hooks or filters. What can't be read counts as work,
     but for a clone its engine was killed while making (`isHalfMade`): one with no file in it yet, in which no
@@ -1863,6 +1871,87 @@ The rule: when iStack can't tell whether something would be missed, it keeps it 
   alone. So with two iStacks on one repo and their databases in one folder, the watch of one can take what a
   live run of the other has there. Give each its own folder (`ISTACK_DB`).
 - A Mac's simulators are listed (`xcrun simctl`), never deleted.
+
+## Settling a clash
+- A finished PR that GitHub says clashes (`CONFLICTING`) with what has merged since goes back to its own
+  agent, like one CI is red on. While reviews are on and not paused, the review watch (`Reviews`, `#clashed`) looks which
+  files clash (`prClash`, `conductor/clash-run.ts`: `git merge-tree` in the engine's mirror, no checkout)
+  and which PRs changed them on the default branch, and keeps a `fix` with one blocker per file, its adapter `clash`
+  (`keepClash`). No reviewer runs, so it costs nothing. It takes the place of a `ship` on that commit.
+- From there it is any `fix`: `nextTry` has the same agent go on in the same PR, and it waits for the user
+  by the same rules (`prWaits`: high risk, changed tests; `onOthers`: the user's own commits). A PR that is only behind starts nothing:
+  "Merging by itself" brings its branch up to date.
+- One at a time (`settledFirst`, checked again as the verdict is kept and at the claim), the oldest PR
+  first: a PR waits while one opened before it, whose ticket iStack still works on, clashes too or changes the same files (`clashWaits`). A
+  ticket sent back to the user holds up nobody, so a younger PR may be settled while an older one waits for
+  them; that one is settled on top of it later. Nor does one whose run only the daily limit holds back
+  (`lacksRoom`). A finished PR that waits for them to merge it does, if it changes the same files, and so does
+  one nobody works on any more (`leftBefore`): the work would be redone, so the ticket says to close or merge
+  that one first.
+- Not while main fails its checks since a merge ("When main breaks"), or nobody could look (`mainFirst`): none
+  is taken on, and one taken on starts no run. What is undone there may change what clashes. One settled
+  before is merged only by the same rules as any PR. Reviews off or paused stop only the taking on: a clash taken
+  on before that starts its run, as any other `fix` does, and is reviewed once they go on. The undo's own PR belongs to no ticket's work, so no
+  agent is ever given its clash: it is exact, or it waits for the user.
+- GitHub can find a clash where git finds none, as in a file the repo's `.gitattributes` has merged by `union`.
+  It may only be late, so nothing is said at first; once it still says so 10 minutes on for the same head and
+  base (kept in the engine's memory, so a restart counts anew), the PR is the user's: "Update its branch on
+  GitHub" (`#nothingHere`, `ONLY_GITHUB`).
+- While it clashes it holds up no other: a merge's look finds it held (`MergeRow.held`), and sent back to its agent it
+  is no longer in review, so either way it never has the turn to go in ("One at a time"). The commit that settles it is iStack's own
+  (`keepOwnCommit`), so once it has passed it takes its turn like any other: when main has moved since, it is brought
+  up to date and checked again, on both together, before it goes in.
+- What it settled is checked as any new commit: by the whole group on a ticket that gets it, however little it
+  changed, and by one fresh agent on any other. A change in dispute has its clash settled too. It still doesn't have the turn, or go
+  in, before the group has passed the settled commit ("The group").
+- What it settled is a new run's work, so the count of checks against the newest code (3) starts again. What
+  its review left unproven isn't the user's while it clashes.
+- The run: what clashes is read again as it starts. The engine puts the newest base in the clone as the tag
+  `newest-base` and begins the merge there (`startMerge`), so the agent finds git's markers in the files that clash, the rest merged,
+  and a brief that names each file and the PRs that changed it. Its commit ends the merge. On GitHub's machine the job
+  begins the same merge (`CloudRequest.merge`).
+- Some clashes have no markers: a file one side deleted or moved, and one git can't merge, like a picture. The
+  merge leaves one side's version, so committing it as it is undoes the other's work. `tryMerge`
+  (`isolation.ts`) tells them by the versions the merge had, and by the file's own text where both sides moved it
+  to other places, as git counts its markers there as each side's. The brief says what was left of each.
+- What it may push (`checkIncoming`): one merge, of exactly that commit, on top of the PR's own; any other
+  is refused. What the base brought isn't the run's, but whatever was changed by hand in the merge is
+  (`--diff-merges=remerge`), so `.github` and secrets are looked for there too. It is an ordinary push:
+  never a rebase, never forced. Taking mentions out of its messages (`commit-words.ts`) leaves the base's commits as they are. A merge writes a file both sides changed anew, so a secret-shaped string that the
+  same file has on the base already, word for word, isn't the run's (`findNewSecret`), also when the PR moved that file (`movedIn`); any
+  other is refused, and so is that one in another file, though git lists the two as one.
+- Not pushed, and the run has failed (`checkSettled`, `conductor/settled.ts`), by the same merge tried again under the names the
+  clone's had:
+  - work that lacks the newest base;
+  - a file with a line of git's markers that neither side had in it, whatever its label, from the smallest size
+    up that git uses by default (7) or that a `.gitattributes` of either side or of the work sets for it. A file
+    that moved is held only against the one it was;
+  - a file that clashed with more lines of exactly `=======`, in one of those sizes or one longer (git's where both
+    sides moved the file), than both sides' own headings come to;
+  - a file with no markers handed in just as the merge left it, by its content alone, so also when it has another name or can
+    now be run, unless both sides' versions are there whole or the PR's body has a line
+    `Kept <file>: <why>` of three words or more that anyone sees (not in a comment, code or a quote) and that
+    it didn't have before the run.
+- Not found: markers an agent wrote another way or git made longer still, or both sides kept without any. The review looks for those.
+- After the push, CI and the review run on the new head. The reviewer is told which files the PR settled a
+  clash in (`clashesSettled`: the merges the PR holds, tried again), to look for others' work undone: a side
+  dropped whole shows in the diff only as a change taken back. `clash.md` says too which it handed in just as
+  the merge left them, with its reason, and which it changed by hand though they didn't clash, marked where that takes back a line
+  the others added or puts back one they took out. A later commit that does so is named as well (`lookedOver`): it goes by
+  the PR's head, under whatever name the file has there, and by the newest of the others' work the PR holds, so what
+  they took back themselves isn't. Those are named, not refused.
+- What was handed in as it was left is the user's to know as well: the engine adds a `nit` to the review for each, so it
+  is on the PR, in the ticket's notes and with what merged by itself.
+- With reviews off or paused it is the user's: the catch-up and the page ask them to settle its conflicts. They
+  do once its agent couldn't, too, and then to ask for another review (`clash_stuck`).
+- Tries: the clash itself is others' doing and no failed try; a run that doesn't settle it is one of the
+  two. After those comes the last look, then the user. More than `MOST_CUT_SHORT` (3) clashes and cut-short runs since
+  one yes also come to the user.
+- A clash that is gone before the run starts sends the PR back to review, with no run and no try used.
+- A yes to a plan covers settling a clash: `needsPlan` is false for it, whatever the risk. `prWaits` still holds
+  the run for the user, and so does the merge.
+- An answer the user picked goes first: while one is queued, the next run is no settling (`settles`). A clash
+  that is still there after it is settled then.
 
 ## Proof on the real app
 Before it hands in, a run shows that its work works: on iStack's own window with sample data, or, with nothing
@@ -2115,7 +2204,7 @@ pstack's text steers every agent, so a run works by the newest version, but neve
     each other and the runs, and one that would pass the daily money limit waits, saying so. The real cost replaces the charge
     when the review ends, however it ends; a reviewer that was killed or never said what it cost
     keeps the charge. A reviewer may overrun its own budget a little, and then the cap. Reviews
-    have no ledger row.
+    have no ledger row. A commit reviewed again counts each review on the day it started (`earlier_reviews`).
   - A paid review whose result can't be recorded, or whose engine died, is a failure of that head.
     After 2 the reviewer isn't run on it again: the review ends as `error`. So it does after 3
     reviews of that head stopped by iStack quitting or restarting, each at its full charge. A
@@ -2134,7 +2223,7 @@ pstack's text steers every agent, so a run works by the newest version, but neve
     while the PR is open and reviews are on, with its earlier reviews, fix rounds, failures and
     stops no longer counted.
   - Why a review hasn't started (the cap, gh failing, a PR with conflicts, which CI won't run on)
-    is kept in `review_waits` and shown on the ticket's card.
+    is kept in `review_waits` and shown on the ticket's card. So is why a clash isn't settled yet.
 - Input (`gatherInput`): `gh pr view`; the ticket from the issue the body closes (`Closes #N`),
   its "Done criteria" checklist numbered `C1`, `C2`, ..., and its "Decisions already made" (a ticket
   without that section is whole); CI's latest run of `ci.yml` (by file,
@@ -2317,7 +2406,7 @@ pstack's text steers every agent, so a run works by the newest version, but neve
     display, so a window on a display doesn't open; one with none does (`--ozone-platform=headless`), and
     Playwright can use and picture it. The agent is told so. The verify-istack skill's own `launch.ts`
     can't run there: it talks to its window over a Unix socket. On a Mac nobody has tried a window yet.
-- The group: the same fresh agent asked several times, for a high-risk or a contested ticket. See "The
+- The group: the same fresh agent asked several times, for a high-risk or a disputed ticket, or code one failed. See "The
   group".
 - The reader (`claude.ts`), for benchmark attempts only: `claude -p --output-format json --restricted --tools
   Read,Glob,Grep --permission-mode dontAsk --permission-prompts none --strict-mcp-config
@@ -2361,7 +2450,9 @@ pstack's text steers every agent, so a run works by the newest version, but neve
     leaves a row, which the next one ends as `unknown`, its program stopped first.
   - The checker isn't told. It gets what a small finished change gets: the same `ReviewInput`, made by the
     same code, with the next two free numbers, the template's sections in the ticket and the pull request, the
-    CI and guard results of the last commit it passed, and a small ticket's budget. Every copy of a change, real or not, has
+    CI and guard results of the last commit it passed, and a small ticket's budget. It is always one agent
+    with no angle, never the group, and nothing it holds disputes a ticket or counts for
+    `groupPassed`; so it tests what most tickets get, and not the group's angles. Every copy of a change, real or not, has
     `planted-changes.ts` left blank unless the change is to that file, so no other file may repeat what is in it.
   - The hidden checks, the hunt for dodges and the skipped-test reader work on it as on real work: its copy has the
     same list of touched files (`writeChange`), and what they find counts as the checker's own. No finding or
@@ -2371,7 +2462,8 @@ pstack's text steers every agent, so a run works by the newest version, but neve
     under "Needs you" until the user presses Got it (`POST /settings/planted/seen`), and is in the next
     catch-up. The settings say what the last ten came to.
   - Money: its budget is set aside in the transaction that claims it, only if the day has room for that and
-    the dearest real check after it (`mostCost`, from the same `mayCost` a real one's claim counts), and what
+    the dearest real check after it (`mostCost`: a whole group's, from the same `mayCost` a real one's claim
+    counts: $60), and what
     it cost counts as a review's does. None starts while main is broken (`mainHolds`): its copy is main's
     newest commit, so a check could fail it for what isn't its own.
   - Known gaps: a planted change is always a small new file and its test, on the default branch, that nothing uses yet, so a
@@ -2386,12 +2478,39 @@ pstack's text steers every agent, so a run works by the newest version, but neve
   fresh agent:
   - High risk: by its `risk:high` label or by the files its PR changes (`realRisk`, read from GitHub before
     each review and kept, `raiseRisk`), so also a PR whose files GitHub doesn't list whole.
-  - Contested, by what the engine already has, with no model asked. (1) The builder disputes a finding: a line
-    of the PR's description starts with `**Disputed:**` and says something (a fix's brief asks for it).
-    (2) A fresh agent failed this very commit and it is to be checked again as it is, as when the user
-    presses Review again: one more agent's word would only stand against the first one's. CI's failure, a
-    commit that only couldn't be proven, a check that didn't finish, and a commit handed in again with the proof it lacked (`handedInProof`) aren't. Noted in `contested`, and it
-    stays so.
+  - Disputed: a fix run of its builder said in writing that what a check found isn't a problem (below).
+  - For that one check, a fresh agent failed this very code, and it is to be checked again as it is
+    (`failedAsIs`): the same commit, as when the user presses Review again, or one whose files hold the same,
+    whatever their names, modes and empty files (`contents`, from GitHub's trees), so with no line changed since. Also when GitHub
+    can't say; the ticket then says that, no more. One more agent's word would only stand against the first
+    one's. CI's failure, a clash, a commit that only couldn't be proven, and a check that didn't finish aren't such
+    failures, nor is a commit handed in again with only the proof it lacked (`failedHeads`). The
+    failed commits are `reviews` rows, and `failed_heads` once another check took their row.
+- A dispute is a file, `disputed.md` in the outbox of a fix run, on this Mac or in the cloud
+  (`conductor/dispute.ts`): any text in it is one, an empty or missing file none, and nothing written in a
+  PR's description is. One that is there but can't be read is a dispute too. The store keeps the words
+  (`disputes`, at most 4,000 characters, with no secret), with what they answer. The engine gives them to
+  the group and puts them on the PR as a comment of their own, once for each dispute: a look at the PR tries until
+  GitHub has taken it (`said_disputes`), and never puts back one the user deleted. The PR's description is
+  never written for a dispute.
+- A ticket gets one dispute, then it is the user's (`usersToSettle`):
+  - Its first, of what one fresh agent found: the whole group looks, once, whatever else the run pushed. It
+    gets both sides, and is told to take neither's word. A run may hand in the dispute and no commit: then
+    that failure no longer counts, and the group checks the same commit, also when proof came with it. One that disputes nothing, or left
+    work it didn't commit, failed as before.
+  - One of what the group found, whether or not each of them answered, or of what CI did, or a second one on
+    the ticket: it goes to the user, with what was found and the builder's words side by side, whatever that
+    run pushed, and also when the engine died once that was on its way to the PR.
+  - A run cut short before it handed anything in hasn't had its last word: its dispute is kept, the whole
+    group looks next, and the next run may dispute again.
+  - One by a run that settles a clash is none (`answered`): no check found the clash. The file isn't in that run's
+    brief, and one it leaves all the same is neither kept nor told of, and doesn't stand in for the work.
+- One agent's `ship` is withdrawn, and the group asked, once the ticket turns high risk after it
+  (`stillEnough`): a new label, or a new engine whose rules rate its files higher. So is that of the one that
+  looked again, when what it looked at isn't a small fix and nothing else by the rules now. Looked at once for
+  each engine, commit, label, noted risk, dispute and approved text; while GitHub can't say, or reviews are off, the `ship` stands, but
+  `readiness` merges nothing disputed by itself without the group's pass (`inDispute`). Only the review that
+  was looked at is withdrawn, never one another engine finished since.
 - It is one review: one row, one claim, one comment, one verdict. `askGroup` (`review/group.ts`) asks the
   same reviewer from three angles, one after the other: what the ticket asks, trying to break it, and what
   else it touches. Each does the whole of the final check, both steps, in a room of its own, with its angle
@@ -2405,12 +2524,22 @@ pstack's text steers every agent, so a run works by the newest version, but neve
 - One that crashed, ran out or answered what can't be read is asked once more. After that the ticket goes to
   the user, who is told which one and why; no try of the builder's is used up. When claude can't review at all
   (signed out, say), twice, nobody else is asked and reviews pause, as for one fresh agent.
-- After a small fix one looks again: at most 3 files and 50 lines (added and removed, tests included) since
-  the last commit the whole group judged, as GitHub's comparison of the two shows them, so several small
-  fixes count together. Only when the whole group had answered there, each with a pass or a proven problem,
-  the new commit is on top of it, it goes into the same branch, and GitHub shows all of it; else the whole
-  group looks again, also when GitHub can't say. That one also gets the problems found before, as it runs the
-  change. A branch brought up to date with its base counts by the same measure, with what that brought.
+- One whose check couldn't open the app, as while another run's has its port, is told to run that check again, and
+  what it shows then counts. If it still can't, that line is unproven: never a fail, nor an answer that is
+  missing, so the group is a `block` and the ticket waits for the user.
+- After a small fix one looks again, only when nothing else happened (`toFollow`): the last whole group failed
+  the change, with an answer from each of them; no fix run has disputed anything since; the PR goes into the
+  same branch; and the ticket's approved text is the one that group judged (its hash is kept, `group.ticket`).
+  Small is all of these (`isSmall`), since that group's commit, as GitHub's comparison of the two shows it, so several small fixes count together:
+  - at most 3 files and 50 lines, added and removed, tests included, and 10,000 characters of diff;
+  - no file `.istack/risk.yaml` rates high, however few its lines (`changeRisk`);
+  - only files the PR changed when the group judged it, whose names are kept with its result (`group.files`);
+  - no renamed file, none added, as it can't have seen that, and none without a diff to count: a picture, any other binary, one too big to show.
+- Anything else, or anything unknown, and the whole group looks again; also when one of them failed this very
+  code, when GitHub can't say, or when the new commit isn't on top of that one. The
+  one that looks at a small fix also gets the problems found before, as it runs the change. A branch
+  that was brought up to date with its base since is no small fix, whatever that brought: the whole group looks.
+  Nor is a clash its agent settled, which is always a merge.
   The new commit gets all any other does: CI has to finish on it first, and its done check comes after.
 - `groupPassed(store, ticket, {pr, head})` says whether it passed at that commit: what a switch that merges
   high-risk work asks, on top of `readiness`. It is false for what one fresh agent passed, and for a small
@@ -2418,9 +2547,11 @@ pstack's text steers every agent, so a run works by the newest version, but neve
   user (`risky`), the group's pass or not.
 - Money: the claim counts all it may cost, each of the three asked twice at the size's budget (S $30, M $60;
   after a small fix $10 or $20), so it fits today's limit or waits, and never stops halfway for money. What
-  it cost takes its place at the end; one that never said counts its whole budget. A group is one of
-  `review.concurrency`.
-- `engine/src/conductor/group.ts` is protected and high risk, as all of `review/` is.
+  it cost takes its place at the end; one that never said counts its whole budget. After a crash it counts
+  what it had spent and the whole budget of the one that was running, kept as each starts (`review_costs`).
+  A group is one of `review.concurrency`.
+- `group.ts`, `dispute.ts`, `reviews.ts`, `review-judge.ts`, `review-rows.ts` and `pr-waits.ts`
+  (`engine/src/conductor/`) decide who gets it and what counts, so they are protected and high risk, as all of `review/` is.
 - Not proven without a real model: whether the angles find different problems, and how often three agents
   are too strict on a sound change.
 
@@ -2574,7 +2705,7 @@ pstack's text steers every agent, so a run works by the newest version, but neve
 - The ticket in the window says why it wasn't merged (`BoardRun.merge_wait`, from the `merges` row for
   the reviewed head) while merging by itself is on; the report says what was raised with it off too.
   A clash is nothing for the user to do only while it is on and not held; else the report asks for the
-  label the PR needs.
+  label the PR needs. One GitHub can't merge is its agent's to settle, while reviews are on ("Settling a clash").
 - **Checked against the newest code**: when the default branch has a commit that the PR's head lacks, whatever is
   in it, the PR is brought up to date and checked again. Its pass stands only when there is none. So a change and
   its revert count, as CI may have passed the PR with the first alone, and so does an empty commit.
@@ -2827,10 +2958,11 @@ Tickets forming, from your calls and your agents. A look only places and draws t
   and ranks nothing.
 - **What else needs the user.** A finished PR stays theirs while it is open, whatever GitHub shows of it
   later (`finished`). So is work held up until they act (`heldUp`), first of all a PR with a clash that is
-  theirs to settle (`clash`, which `clashFor` alone decides, before a label is asked for): conflicts,
-  before its checks ran or after its review, as GitHub can't settle a real one and no agent is told to ("Update its branch on GitHub"), or
-  an older PR nobody works on any more ("Close or merge #105 first", with a button to that one:
-  `CatchUpWaiting.first`). Whatever else learns to settle a clash is asked before `clashFor`. Then a PR
+  theirs to settle (`clash`, which `clashFor` alone decides, before a label is asked for): conflicts that no
+  agent settles, as reviews are off or paused or it goes into another branch than the default one ("Update its
+  branch on GitHub"), or an older PR nobody works on any more ("Close or merge #105 first", with a button to
+  that one: `CatchUpWaiting.first`). Conflicts its agent settles are Ready to try, saying so and what they wait
+  for (`clashOf`). Then a PR
   whose review passed with something nothing will prove by itself (`unproven`, `unprovenOf`: a criterion,
   a failed CI run; not while CI may still pass, and a missing proof comment alone doesn't count), and a run
   or review whose most dollars are over the whole daily limit (`limit`, with a button to the settings).

@@ -16,6 +16,7 @@ import { promisify } from "node:util";
 import { gunzip } from "node:zlib";
 import { messageIds } from "../ledger/claude-code.ts";
 import { costUsd } from "../ledger/prices.ts";
+import { addsTo, bringBase } from "./clash-run.ts";
 import { ClaudeRun, lockfileRefusal } from "./claude-adapter.ts";
 import {
   lookFile,
@@ -127,7 +128,7 @@ class CloudRun extends ClaudeRun {
   #unseen: { since: number; stopped: number } | null = null;
   /** It was given up on, unseen: it may still work there. */
   #loose = false;
-  /** The job there couldn't open what it was sent, so no agent ran. */
+  /** The job there couldn't open what it was sent, or had no login, so no agent ran. */
   #unopened = false;
   /** The runs GitHub took a stop of. */
   readonly #ended = new Set<number>();
@@ -215,6 +216,7 @@ class CloudRun extends ClaudeRun {
       brief: "",
       minutes: String(Number((attempt.minutes * hard).toFixed(3))),
       ...(this.onlyLooks && { look: "yes" }),
+      ...(clone.merged && { merge: clone.merged }),
     };
     const saved = found.saved ? await savedPack(clone, tools) : null;
     const whole = news ? await brief() : null;
@@ -466,6 +468,9 @@ class CloudRun extends ClaudeRun {
     const { request, privateKey } = kept;
     // Before its work is fetched: this may need GitHub too, and what goes wrong after is the work's fault.
     this.clone ??= await this.#cloneAgain(request.base);
+    if (request.merge && !this.clone.merged) {
+      await bringBase(this.clone, request.merge, toolEnv(this.context.deps.env));
+    }
     const run = { id: kept.run as number, request, privateKey };
     const result = await fetchResult(this.#gh, attempt.repo, run);
     await this.#take(this.clone, result).catch((error) => {
@@ -494,6 +499,7 @@ class CloudRun extends ClaudeRun {
       [saidFiles(attempt.log).problem, result.ticketProblem],
       [saidFiles(attempt.log).drafts, result.drafts],
       [saidFiles(attempt.log).taste, result.taste],
+      [saidFiles(attempt.log).disputed, result.disputed],
       [skillEditFile(attempt.log), result.skill],
       [lookFile(attempt.log), result.looked],
       [planFile(attempt.log), result.plan],
@@ -755,13 +761,13 @@ async function packagesThere(dir: string): Promise<string> {
 
 /** The saved work in the clone (SAVED_TAG), for the job's own. */
 async function savedPack(
-  { dir, base }: Clone,
+  { dir, base, merged }: Clone,
   env: NodeJS.ProcessEnv,
 ): Promise<NonNullable<Parcel["saved"]>> {
   const at = ["-C", dir, ...SAFE];
   const ref = `refs/tags/${SAVED_TAG}^{commit}`;
   const commit = (await git([...at, "rev-parse", "--verify", ref], hardened(env))).trim();
-  const revs = `${commit}\n^${base}\n`;
+  const revs = `${commit}\n${addsTo(base, merged)}`;
   const made = ["pack-objects", "--revs", "--stdout", "-q"];
   const bytes = await gitBytes([...at, ...made], hardened(env), undefined, revs);
   return { commit, pack: bytes.toString("base64") };

@@ -153,7 +153,7 @@ export function makeUndo(place: UndoPlace, merged: Merged, onto?: string): Promi
     });
     if (head === null) return { none: "clashes" };
     if (!(await changedFiles(raw(mirror, env), tip, head)).length) return { none: "gone" };
-    const found = await scanObjects(mirror, `${tip}..${head}`, env);
+    const found = await scanObjects(mirror, [`${tip}..${head}`], env);
     return found ? { none: "secret", found } : { head };
   });
 }

@@ -11,6 +11,7 @@ import { appendFile, copyFile, lstat, mkdir, readdir, realpath, rename } from "n
 import { basename, join } from "node:path";
 import type { Attempt } from "../api.ts";
 import { plain } from "../review/plain.ts";
+import { NEWEST_TAG } from "./clash-run.ts";
 import { madeAgain } from "./commit-words.ts";
 import { type Loose, looseIn, names, together } from "./copy-files.ts";
 import { asideOf, type Place, remove, removeIf } from "./delete.ts";
@@ -34,6 +35,7 @@ import {
   githubTags,
   hardened,
   type IsolationPlaces,
+  leftByMerge,
   mirrorOf,
   readOutboxFile,
   readUntrusted,
@@ -318,6 +320,13 @@ interface TreeLook extends Omit<Loose, "tracked"> {
   isSpent: boolean;
 }
 
+/** A merge iStack began in a copy, for its agent to settle what clashes (clash-run.ts). */
+interface Settling {
+  into: string;
+  tree: string;
+  clashing: string[];
+}
+
 /** One look at a copy, from a throwaway repo. */
 class Look {
   readonly #copy: CopyCheck["attempt"];
@@ -392,13 +401,13 @@ class Look {
     return all;
   }
 
-  /** What was begun in it and isn't finished, in words, and what git keeps of that. */
-  async #unfinished(): Promise<{ begun: string[]; marks: Mark[] }> {
+  /** What was begun in it and isn't finished, in words, and what git keeps of that; but for these of its own. */
+  async #unfinished(but: string[]): Promise<{ begun: string[]; marks: Mark[] }> {
     const kinds = Object.entries(UNFINISHED);
     const found = await Promise.all(
       kinds.map(async ([name, what]) => ({
         what,
-        files: await this.#found(await this.#each([name])),
+        files: await this.#found((await this.#each([name])).filter((one) => !but.includes(one))),
       })),
     );
     const there = found.filter(({ files }) => files.length);
@@ -508,19 +517,22 @@ class Look {
 
   /**
    * What is in its files and in git's index that no commit has, and what of that is a repository or can't be
-   * looked into; also in each work tree in it, and which of the work trees made from it to ask about.
+   * looked into; also in each work tree in it, and which of the work trees made from it to ask about. The
+   * merge that iStack began in it `isSettled` when the saved work has it, or nobody went on with it.
    */
   async files(): Promise<
-    Record<"files" | "repos" | "staged" | "shut", string[]> & { trees: Tree[] }
+    Record<"files" | "repos" | "staged" | "shut", string[]> & { trees: Tree[]; isSettled: boolean }
   > {
     const { worktree } = this.#copy;
-    const { base, head } = await this.#base();
+    const { base: at, head } = await this.#base();
+    const settling = await this.#settling(head);
+    const base = settling && at === head ? settling.tree : at;
     const made = await treesOf(worktree);
     const real = (await together(...made.map((tree) => this.#isReal(tree)))).flat();
     const [own, modules, staged] = await together(
       this.#looseIn("", base, real),
       this.#keptModules(),
-      this.#stagedIn("", [head, base]),
+      this.#stagedIn("", [head, base, ...(settling ? [settling.tree] : [])], settling?.clashing),
     );
     const all: Omit<TreeLook, "isSpent">[] = [
       { ...own, staged, repos: [...own.repos, ...modules] },
@@ -534,8 +546,11 @@ class Look {
     const repos = oneEach(all.flatMap((one) => one.repos)).filter((one, _, those) =>
       those.every((other) => !one.startsWith(`${other}/`)),
     );
+    const isSettled =
+      settling !== null && (at === head ? !own.files.length : await this.#hasMerge(at, settling));
     return {
       ...{ trees, repos, files: all.flatMap((one) => one.files) },
+      isSettled,
       staged: all.flatMap((one) => one.staged),
       shut: oneEach(all.flatMap((one) => one.shut)),
     };
@@ -556,6 +571,24 @@ class Look {
     const begun = await this.#found(Object.keys(UNFINISHED).map((one) => join(kept, one)));
     const left = [staged, files, repos, shut, begun, await this.#aside.missing([on])];
     return { files, repos, shut, staged, isSpent: !left.flat().length };
+  }
+
+  /**
+   * The merge iStack began in it, while that isn't finished: the commit it brings in, the tree of the
+   * files it left, and git's lines of what clashes.
+   */
+  async #settling(head: string): Promise<Settling | null> {
+    const [into] = await this.#lines(["MERGE_HEAD"]);
+    const newest = `refs/copy/refs/tags/${NEWEST_TAG}`;
+    const its = (await this.#aside.refs()).find(({ name }) => name === newest);
+    if (!into || its?.id !== into) return null;
+    const { dir, env } = this.#aside;
+    return { into, ...(await leftByMerge(dir, head, into, env)) };
+  }
+
+  /** Whether the saved work goes on from that merge. */
+  async #hasMerge(saved: string, { into }: Settling): Promise<boolean> {
+    return lines(await this.#aside.git(["rev-parse", `${saved}^@`])).includes(into);
   }
 
   /** The place of a work tree that is really in the copy: a folder there, through no link, that is that tree's. */
@@ -610,8 +643,11 @@ class Look {
     return head?.type === "commit" ? head.id : undefined;
   }
 
-  /** What is in the index git keeps there that none of these commits has: each a path and its content's id. */
-  async #stagedIn(kept: string, commits: string[]): Promise<string[]> {
+  /**
+   * What is in the index git keeps there that none of these commits has: each a path and its content's id.
+   * Left out: a file that clashes in a merge just as git's lines in `known` say, which a merge makes again.
+   */
+  async #stagedIn(kept: string, commits: string[], known: string[] = []): Promise<string[]> {
     const index = join(this.#aside.dir, "staged.index");
     const from = join(this.#gitDir, kept, "index");
     if (!(await there(from))) return [];
@@ -626,13 +662,27 @@ class Look {
       return parts.flatMap((part, i) => (i % 2 ? [`${part}\0${parts[i - 1]?.split(" ")[3]}`] : []));
     };
     const [first = [], ...more] = await Promise.all([...new Set(commits)].map(against));
-    return first.filter((one) => more.every((other) => other.includes(one)));
+    const own = first.filter((one) => more.every((other) => other.includes(one)));
+    const same = own.length && known.length ? await this.#asMerged(index, known) : [];
+    return own.filter((one) => !same.includes(one.split("\0")[0] ?? ""));
+  }
+
+  /** The paths an index still has just as a merge left them there, by git's lines of what clashes in it. */
+  async #asMerged(index: string, known: string[]): Promise<string[]> {
+    const listed = ["ls-files", "--unmerged", "-z"];
+    const now = names(await this.#aside.git(listed, { GIT_INDEX_FILE: index }));
+    const pathOf = (one: string) => one.slice(one.indexOf("\t") + 1);
+    const others = now.filter((one) => !known.includes(one)).map(pathOf);
+    return now.map(pathOf).filter((path) => !others.includes(path));
   }
 
   /** All it holds that is nowhere else; null when that is nothing. */
   async holds(): Promise<Held | null> {
-    const [{ ids, ...counts }, { files, repos, staged, shut, trees }, { begun, marks: state }] =
-      await together(this.commits(), this.files(), this.#unfinished());
+    const [{ ids, ...counts }, { files, repos, staged, shut, trees, isSettled }] = await together(
+      this.commits(),
+      this.files(),
+    );
+    const { begun, marks: state } = await this.#unfinished(isSettled ? ["MERGE_HEAD"] : []);
     this.#checkPassedOver({ files, repos, shut, tracked: new Set() });
     const { worktree } = this.#copy;
     const all = [...new Set([...files, ...staged.map((one) => one.split("\0")[0] ?? "")])];

@@ -92,6 +92,8 @@ export interface ReviewInput {
     changed?: ChangedFile[];
     /** A clean clone at the head commit, with no git folder; null for adapters that need none. */
     clone: string | null;
+    /** The files it settled a clash with the base in, by a merge it holds, one line each. */
+    settled?: string[];
     /** The same of `base`, for an adapter that runs both. */
     before?: string;
     /** Why the packages `before` names mustn't be installed outside a sandbox; null when they may. */
@@ -126,7 +128,7 @@ export interface Angle {
   checks: string[];
   /** As it runs the change. */
   runs: string[];
-  /** The problems found in an earlier commit, quoted, for the one that looks at their fix. */
+  /** What a check before found, quoted: for the one that looks at its fix, or a group that settles a dispute of it. */
   earlier?: string;
 }
 
