@@ -391,10 +391,11 @@ process calls the engine.
   and reads it with `git diff --name-status -z -M` from the merge base (NUL-separated, so odd file
   names can't slip past; names print JSON-quoted). A PR that modifies, renames or deletes a
   protected file fails until the user approves it with the `tests-approved` label. Protected:
-  tests (`.test` and `.spec` files in TypeScript or JavaScript, `.tsx` too, `__snapshots__/` folders, `e2e/`, `test/` folders, `test-*.sh`, `test-support/`) and what judges them
-  (test config, `package.json`, `ci/`), and the rules
+  tests (`.test` and `.spec` files in TypeScript or JavaScript, `.tsx` too, and all in an `e2e/`, `test/`, `tests/`, `spec/`, `specs/` or
+  `__tests__/` folder: `TESTS` in `ci/check-files.ts`, which the reviewer's hunt for dodges goes by too; `__snapshots__/` folders, `test-*.sh`, `test-support/`) and what judges them
+  (`package.json`, `ci/`), and the rules
   agents work under (`.istack/` `agents.yaml`, `prices.yaml` and `risk.yaml`, `AGENTS.md`,
-  `engine/src/registry.ts`, `engine/src/lines.ts` and `engine/src/gh.ts` (they read the rules that rate a change),
+  `engine/src/registry.ts`, `engine/src/lines.ts` and `engine/src/gh.ts` (they read the rules that rate a change), `engine/src/work-skills.ts` (the checkers' rules),
   `engine/src/review/`, `engine/src/pstack/` and, in
   `engine/src/conductor/`, `dispatch.ts`, `merges.ts`, `clashes.ts`, `settled.ts`, `latest.ts`, `turns.ts`, `merge-rows.ts`,
   `retest-rows.ts`, `undo.ts`, `undo-git.ts`,
@@ -408,7 +409,8 @@ process calls the engine.
   tried in on the user's Mac, and `engine/src/try/web-app.ts`, which picks how tight that is), listed as `PROTECTED` in the script. `judged-lists.test.ts` ties these,
   `AGENTS.md` and `.istack/risk.yaml`, where each is high risk, to one another. Added files pass, except those in `ALWAYS`, which could fake or switch
   off a check or steer an agent (all of `.github/`, `.node-version`; `.gitignore` and
-  `.ignore`, `.gitattributes` (it can hide what changed), Biome config, `tsconfig*.json` and `jsconfig*.json`, in any folder, since the nearest one counts;
+  `.ignore`, `.gitattributes` (it can hide what changed), the settings of Vitest, Jest, Playwright, ESLint and Biome by any
+  ending (`vitest.config.mts`, `jest.setup.js`, `.eslintrc`), `tsconfig*.json` and `jsconfig*.json`, in any folder and any repo, since the nearest one counts;
   `REVIEW.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.mcp.json` and `.claude/`; pnpm's `pnpm-workspace.yaml`, `.npmrc` and `.pnpmfile.cjs`, any script in `ci/` outside
   `ci/test/`, and anything under a `node_modules/`, which a script beside it would load first), and
   a path that would take a protected one's place on a Mac's
@@ -3234,6 +3236,11 @@ skips nothing else: CI, the fresh agent, the newest code and the high-risk list 
   `.istack/risk.yaml` (`rulesOf`), which gh reads from its default branch at each look; one that is missing or
   can't be read makes every change high. `*` in a path
   also matches `/`, as in `file-drafts.sh`. The rules' `areas:` are words, so no code judges them.
+  - iStack's rate all of `engine/src/conductor/` high, so a new file there is, whoever forgets to list it, but for those
+    under `high:`'s `except:`, which only tell the user something or measure it. That names each file whole: a
+    glob there makes the rules unreadable. A file that decides whether something is checked, tried, merged, paid,
+    said yes to or deleted is never put there, nor is one that such a file goes by (`gh-problem.ts` says whether a
+    merge may have gone through). High risk alone needs no label: only what is in the guard's `PROTECTED` does.
 - A change that can't be undone waits for the user whatever its risk ("What always asks the user").
   `cantBeUndone` (`risk.ts`) goes by the `**Door:**` line
   of the ticket (as approved, or as it is now) or of the PR's description, and by what each part of a
