@@ -3944,9 +3944,9 @@ A mistake the user corrects is kept, and the second of its kind is offered as a 
   in the repo before, by name only (40 at most, 5 of one review), so that the same kind gets the same name. The user sees both cases and says whether
   they are the same. From then on both are kept like corrections, and go in the log with the check. Known gaps: a dispute doesn't say which finding it is
   over, so none of the kinds in that review count; two names for one kind aren't seen as one, and a kind that comes back after its check is in isn't offered again.
-- What the check is to be has an order, the strongest first (`STOPS`, `work-skills.ts`): code that leaves no way to
-  make the mistake, types, a lint rule or a hook, a test. Its pull request says why each before the one it took can't
-  work, and shows the real mistake refused. The same order is in every worker's brief, for what must stay true.
+- What the check is to be goes by a ladder, the strongest first (`STOPS`, `work-skills.ts`): the code itself (its design
+  and types), a lint rule or a hook, a test. It is a guide, not a strict order. The pull request says why not a higher rung
+  than the one it took, and shows the real mistake refused. The same ladder is in every worker's brief, for what must stay true.
 - A second of its kind has one ticket, for its check, which also adds those of the two rows that wait, with
   its own number as their check, and puts that in the row that is logged. Either ticket waits for every open
   one of both kinds, so one at a time writes at the end of the file. One closed without merging puts the

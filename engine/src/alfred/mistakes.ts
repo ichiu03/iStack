@@ -9,7 +9,7 @@ import { findSecret } from "../conductor/secrets.ts";
 import type { TicketStore } from "../conductor/store.ts";
 import { MISTAKES_FILE, type Row, readRows, rowLine, shortRow } from "../mistakes.ts";
 import { BLOCK, LINE, plain } from "../review/plain.ts";
-import { STOPS_IN_ORDER } from "../work-skills.ts";
+import { LADDER } from "../work-skills.ts";
 import type { Drafted } from "./answer.ts";
 import { type Correction, type KeptCorrection, rowOf } from "./correction-rows.ts";
 import { type Found, foundTwice } from "./found-twice.ts";
@@ -269,13 +269,13 @@ const checkDraft = ({ kind, by }: Twice, cases: string, about: OfCheck, after: n
           "\n\n",
         ),
         "Done criteria": [
-          `- [ ] This kind of mistake is stopped by the first of these that works: ${STOPS_IN_ORDER}. Check: the PR names the one it took and, for each before it, why that can't work here.`,
+          `- [ ] This kind of mistake is stopped as high on this ladder as fits: ${LADDER}. Check: the PR names the rung it took and, for one below the first, why not a higher one.`,
           "- [ ] It fails on the real mistake, as it was made in case 2: the compiler, lint or a test refuses that, and passes once it is put right. Check: both outputs, under Evidence in the PR.",
         ].join("\n"),
         "Proof wanted":
           "The real output of what refuses it (the compiler, lint or a test) on case 2, and of the same passing once that is put right.",
         Limits:
-          "Out of scope: the words of `AGENTS.md`, `CLAUDE.md`, a skill or a playbook, everything in `vendor/pstack`, and a redesign that reaches far past the files of both cases: take the next that works here. If one should change too, list it as a draft ticket.",
+          "Out of scope: the words of `AGENTS.md`, `CLAUDE.md`, a skill or a playbook, everything in `vendor/pstack`, and a redesign that reaches far past the files of both cases: take the next rung that fits here. If one should change too, list it as a draft ticket.",
         ...{ Risk: "medium", "Risk reason": "Any test change is medium. Can be undone." },
         "Depends on": waitsFor(after),
       }),
