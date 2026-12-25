@@ -40,15 +40,18 @@ export class Switches {
   /** The paths asked for, about any of it. */
   asked: string[] = [];
   readonly #repo: string;
+  readonly #now: () => Date;
 
-  constructor(repo: string) {
+  /** `now` is the clock of the world it is part of. */
+  constructor(repo: string, now = () => new Date()) {
     this.#repo = repo;
+    this.#now = now;
   }
 
   /** A pull request pushed to `hours` before `now`, whose runs have ended with these checks reported;
    * `more` says what is otherwise about them. */
   ran(sha: string, checks: string[], hours = 2, more: Partial<PullRun> = {}): void {
-    const created_at = new Date(Date.now() - hours * HOUR).toISOString();
+    const created_at = new Date(this.#now().getTime() - hours * HOUR).toISOString();
     const head_repository = { full_name: this.#repo };
     const about = { head_branch: `branch-${sha}`, head_sha: sha, status: "completed" };
     this.runs.push({ ...about, created_at, head_repository, ...more });

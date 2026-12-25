@@ -62,7 +62,7 @@ export async function mergeWorld(
     mergedAt: null as string | null,
     guard: { state: "success", description: "No existing tests or checks changed." },
     /** Which of its checks are on. */
-    switches: new Switches(FAKE_REPO),
+    switches: new Switches(FAKE_REPO, now),
     calls: [] as string[][],
     /** Runs before each call: throws to fail it, or changes what it will find. */
     before: async (_args: string[]): Promise<unknown> => undefined,
