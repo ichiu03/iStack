@@ -236,9 +236,9 @@ describe("a run", () => {
     const later = await commit([FILE, `${HELD}${SECOND}\nmore\n`]);
     gitIn(run.clone.mirror, "fetch", "-q", run.clone.dir, `+${later}:${savedRef(run.attempt)}`);
     await expect(startRun({ attempt: 3 }, tip)).rejects.toThrow();
-    for (const fix of [{}, { branch: BRANCH, fix_pr: PR }]) {
-      if ("fix_pr" in fix) gitIn(x.machine, "push", "-q", "origin", `main:${BRANCH}`);
-      await startRun({ attempt: 4, ...fix }, { commit: later, tip: later, base: tip });
+    for (const own of [{ attempt: 4 }, { attempt: 5, branch: BRANCH, fix_pr: PR }]) {
+      if ("fix_pr" in own) gitIn(x.machine, "push", "-q", "origin", `main:${BRANCH}`);
+      await startRun(own, { commit: later, tip: later, base: tip });
       expect(run.clone.base).toBe(onGithub("main"));
     }
   });
