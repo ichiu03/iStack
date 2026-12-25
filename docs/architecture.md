@@ -1958,8 +1958,7 @@ those of a cloud run once it has ended.
 - **A piece that brings packages** is checked with them, and so are those after it ("New packages"). When they can't be
   installed that is no answer, not a no. The ticket names a piece that went into the big one, and why (`unchecked_part`, `foldedWords`).
 - Known limits: a run in the cloud hears of a no only in its next run's brief; an engine that dies between a no and telling the run of it takes what that run handed
-  in since as not knowing of it, so its next run does that part again; the
-  small PRs' branches stay on GitHub; the ledger's row of a run that waits is written as it ends, so it is `open` with no PR,
+  in since as not knowing of it, so its next run does that part again; the small PRs' branches stay on GitHub; the ledger's row of a run that waits is written as it ends, so it is `open` with no PR,
   also once the big one is there.
 
 ## New packages
