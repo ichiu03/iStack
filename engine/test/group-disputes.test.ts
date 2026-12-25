@@ -13,6 +13,7 @@ import {
   RISKY,
 } from "../../test-support/group-world.ts";
 import { diesAtTheText } from "../../test-support/one-owner-world.ts";
+import { safely } from "../../test-support/proven-change.ts";
 import {
   answer,
   BRANCH,
@@ -27,7 +28,7 @@ import { Runner } from "../src/conductor/run.ts";
 import { openStore, type TicketStore } from "../src/conductor/store.ts";
 
 const FLOW = { timeout: 60_000 };
-const ship = answer("ship");
+const ship = safely();
 const fail = answer("fix", ["major"]);
 const block = answer("block");
 const WORDS = "Problem 1. The page never said that.";

@@ -119,7 +119,8 @@ async function whyGroup(store: TicketStore, gh: Gh, { repo, number }: TicketKey,
     ? "its builder says that a problem a check found isn't one"
     : null;
   const high = risk === null ? "its ticket says it is high risk" : `it is high risk: ${risk}`;
-  return { why: risk === null && level !== "high" ? doubt : high, files, level };
+  if (risk === null && level !== "high") return { why: doubt, files, level };
+  return { why: high, files, level: "high" }; // also for a risk noted before, whatever the files are now
 }
 
 /**
