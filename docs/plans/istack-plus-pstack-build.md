@@ -871,3 +871,5 @@ change 4.2; those stay as built until their replacement is in.
 - 2026-12-25, 08:14: 10.6 (product questions) is joined with #187 (7e68a21b) and open as the draft #189. Added in the join: a whole handed in while its question is still open is checked
   but doesn't merge by itself; the user merges it to keep the agent's answer, or picks another ("Let it decide" and autopilot hold nothing). That is decided in `taste.ts` and
   `question-rows.ts`, which aren't in the guard's list or `risk.yaml`: the user's call. #185 joins it next, as it is ready second.
+- 2026-12-25, 08:21: #187's run at a1df8ff0 passed all five unit parts (none cut off) and four of five window parts. The fifth: `alfred-flow.spec.ts` measured the bar once right after a
+  click, though it grows a moment later on purpose (nothing may move under a held press). The two checks that did so wait for it now; the window is unchanged.
