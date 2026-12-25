@@ -71,9 +71,11 @@ export function labelValue(labels: { name: string }[], prefix: string): string |
 const RISKS = ["low", "medium", null, "high"];
 const rankOf = (risk: string) => RISKS.indexOf(RISKS.includes(risk) ? risk : null);
 
-/** A ticket's risk: the highest of its `risk:` labels, whatever order GitHub lists them in. */
+const RISK_LABEL = /^\s*risk\s*:(.*)$/is;
+
+/** A ticket's risk: the highest of its `risk:` labels, in any spelling, whatever order GitHub lists them in. */
 function riskLabel(labels: { name: string }[]): string | null {
-  const all = labels.flatMap((one) => labelValue([one], "risk") ?? []);
+  const all = labels.flatMap(({ name }) => RISK_LABEL.exec(name)?.[1]?.trim().toLowerCase() ?? []);
   return all.sort((a, b) => rankOf(b) - rankOf(a))[0] ?? null;
 }
 

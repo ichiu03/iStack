@@ -37,12 +37,20 @@ describe("a ticket whose pull request is merged", () => {
           .by(IDS.because)
           .map(words),
       ).toEqual([WHY]);
+      expect(viewOf({}).ticket?.because).toBeNull(); // the user merged that one
     },
   );
+});
 
-  it("says nothing of it when the user merged it", () => {
-    expect(viewOf({}).ticket?.because).toBeNull();
-  });
+it.each([
+  ["waits for that", null],
+  ["is being checked", { verdict: null, head: "a", adapter: "fresh-agent", done: null, notes: [] }],
+])("a ticket whose change got riskier says that it is checked again for it: it %s", (_, review) => {
+  const merge_wait = "it is medium risk now, so iStack checks it again as that";
+  const attempt = { attempt: 1, agent: "a", model: "m", outcome: "pr", started_at: "" };
+  const run = { attempt, log_tail: [], review, review_wait: null, merge_wait, ci: null };
+  const { ticket } = viewOf({ state: "in_review", category: "working", run });
+  expect(ticket?.because).toBe(`Not merged: ${merge_wait}.`);
 });
 
 it("the report says it too, by the risk the change really had", () => {

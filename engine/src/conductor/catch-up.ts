@@ -29,7 +29,7 @@ import {
 } from "../api.ts";
 import type { Gh } from "../gh.ts";
 import { readCostKinds } from "../registry.ts";
-import { staysUndone } from "../review/done-check.ts";
+import { ciFailed, staysUndone } from "../review/done-check.ts";
 import { BLOCK, plain } from "../review/plain.ts";
 import { prOf } from "./approval.ts";
 import { type BoardTickets, clockTime, plainNames, readBoard } from "./board.ts";
@@ -72,7 +72,7 @@ import {
 import { firstSentences, lastWords } from "./last-words.ts";
 import { type LiveReads, liveReads } from "./live-reads.ts";
 import type { MergeRow } from "./merge-rows.ts";
-import { whyMerged } from "./merged-words.ts";
+import { brokeMain, whyMerged } from "./merged-words.ts";
 import {
   autoMergeSetting,
   GOING_IN,
@@ -213,12 +213,6 @@ function proofOf(store: TicketStore, repo: string, pr: number | null, at: string
   return row.state === "merged" || soon ? row.proof : null;
 }
 
-/** Whether a merge broke main and is being undone, or was: the report says so instead of calling it merged. */
-function broke(store: TicketStore, repo: string, pr: number | null): boolean {
-  const state = pr === null ? undefined : store.mainWatch(repo, pr)?.state;
-  return state === "broke" || state === "undone";
-}
-
 /**
  * The tickets merged in the period: by the engine, with what it went by, and by the user. One whose
  * merge broke main or was undone since isn't, nor twice when it was merged again.
@@ -232,9 +226,11 @@ function shipped({ store, board, tickets, since, until }: Reading) {
     const ticket = tickets.find((one) => one.number === number);
     if (ticket?.state !== "merged" || last.get(number) !== at) continue;
     const entry = { ...about(store, ticket), at };
-    if (broke(store, board.repo, entry.pr)) continue;
-    const proof = proofOf(store, board.repo, entry.pr, at);
-    if (proof) merged.push({ ...entry, risk: ticket.risk, ...proof, ...whyMerged(proof) });
+    const { pr } = entry;
+    if (pr !== null && brokeMain(store, board.repo, pr)) continue; // the report says that instead
+    const proof = proofOf(store, board.repo, pr, at);
+    const why = whyMerged(store, board.repo, pr);
+    if (proof) merged.push({ ...entry, risk: ticket.risk, ...proof, ...why });
     else byUser.push(entry);
   }
   return { merged, shipped: byUser };
@@ -412,9 +408,9 @@ function mergeRow({ store, board, live }: Reading, { number, pr }: BoardTicket) 
 /** CI on a finished PR's head: as GitHub shows it, or as it last was. */
 function ciWord({ run }: BoardTicket, live: Readiness | undefined): string {
   if (!live) return `CI ${run?.ci?.passed ? "passed" : "failed"} when iStack last looked`;
-  const { state } = live.page.ci;
-  if (state === "success") return "CI passed";
-  return state === "failure" ? "CI failed" : "CI hasn't finished";
+  const { ci } = live.page;
+  if (ci.state === "success") return "CI passed";
+  return ci.state === "failure" ? ciFailed(ci) : "CI hasn't finished";
 }
 
 /** The done check's flag on a done criterion, as a review's notes keep it. */

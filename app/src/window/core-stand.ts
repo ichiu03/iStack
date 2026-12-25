@@ -373,7 +373,7 @@ const REVIEWS: Record<ReviewsState["state"], string> = {
 
 /** Why a ticket in review isn't ready yet. */
 function reviewWait({ run }: BoardTicket, { board }: State): string {
-  const { review, review_wait } = run ?? {};
+  const { review, review_wait, merge_wait } = run ?? {};
   if (review_wait) {
     const what = board?.reviews.state === "off" ? "It" : "Its review";
     return `${what} is waiting: ${review_wait}`;
@@ -382,6 +382,7 @@ function reviewWait({ run }: BoardTicket, { board }: State): string {
     const left = review.notes.join("; ") || "the last checks are still running";
     return `The review passed. Not ready yet: ${left}`;
   }
+  if (merge_wait) return `Not merged: ${merge_wait}.`; // it is checked again for that
   if (review) return "Its pull request is being reviewed.";
   return REVIEWS[board?.reviews.state ?? "on"];
 }

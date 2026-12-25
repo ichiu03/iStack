@@ -41,6 +41,7 @@ import { ownerRuns, processStart, type Runner } from "./run.ts";
 import { secretInPr } from "./secrets.ts";
 import { inStore, openStore, type TicketStore } from "./store.ts";
 import { changeOf, queuedTastes } from "./taste.ts";
+import { asRated } from "./turns.ts";
 import {
   applyVerdict,
   type ClaimTerms,
@@ -807,6 +808,7 @@ export class Reviews {
   #judge(claimed: Claimed, dir: string, signal: AbortSignal, bill: Bill): Promise<Judged> {
     const { review } = claimed;
     const approved = this.#withStore((store) => store.approvedBody(review.repo, review.number));
+    const ticket = this.#withStore((store) => asRated(store, claimed.ticket));
     const save = (pid: number, started: string) =>
       this.#withStore((store) => store.setReviewPid(review, pid, started));
     const started = (pid: number) => {
@@ -816,7 +818,7 @@ export class Reviews {
     };
     return judgeReview(
       this.#deps.runner.deps,
-      { ...claimed, approved, dir, signal, started },
+      { ...claimed, ticket, approved, dir, signal, started },
       bill,
     );
   }

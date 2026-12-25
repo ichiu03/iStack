@@ -26,6 +26,7 @@ import { notUsual } from "../roles.ts";
 import { roughOn } from "../rough/on-ticket.ts";
 import { isAgain } from "./again.ts";
 import { agentChoices, isSentBack, prOf, waitingOn } from "./approval.ts";
+import { AS_RISKY } from "./clashes.ts";
 import { ticketDecisions } from "./decision-log.ts";
 import { checkersView } from "./group.ts";
 import { againView, lastLookView, lastTry, notStarted, reasonWords } from "./last-try.ts";
@@ -127,19 +128,17 @@ function startView(store: TicketStore, { repo, number }: TicketKey, now: Date): 
   return { state: wait ?? "starting", at, why };
 }
 
-/** Why the engine last left the ticket's reviewed PR unmerged; null for another commit's reason. */
+/**
+ * Why the engine last left the ticket's reviewed PR unmerged, also while it is checked again for that; null for
+ * another commit's reason.
+ */
 function mergeWait(store: TicketStore, ticket: TicketKey): string | null {
   const pr = prOf(store, ticket);
   const row = pr === null ? undefined : store.merge(ticket.repo, pr);
+  if (row?.state !== "waiting") return null;
   const now = store.latestReview(ticket.repo, ticket.number)?.head;
-  return row?.state === "waiting" && row.head === now ? row.why : null;
-}
-
-/** Why iStack merged the ticket's PR by itself, if it did. */
-function mergedView(store: TicketStore, ticket: RoutedTicket): { why_merged?: string } {
-  const pr = ticket.state === "merged" ? prOf(store, ticket) : null;
-  const row = pr === null ? undefined : store.merge(ticket.repo, pr);
-  return row?.state === "merged" ? whyMerged(row.proof) : {};
+  const again = now === undefined && row.why?.endsWith(AS_RISKY);
+  return again || row.head === now ? row.why : null;
 }
 
 /** The run of a ticket on the board, as the store has it: see lastRun. */
@@ -242,7 +241,7 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
     start: startView(store, ticket, now),
     run,
     pr: prOf(store, ticket),
-    ...mergedView(store, ticket),
+    ...(state === "merged" && whyMerged(store, ticket.repo, prOf(store, ticket))),
     ...lastTry(store, ticket),
     ...againView(store, ticket, most),
     ...againWhy(store, ticket, named),

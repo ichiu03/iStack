@@ -53,6 +53,8 @@ import {
   inTurn,
   type Recheck,
   recheckOf,
+  riskStep,
+  type Step,
   shipReview,
   stepOf,
   turnBefore,
@@ -173,6 +175,8 @@ export interface Readiness extends Pick<AlwaysAsks, "label" | "label_why" | "one
   always: string | null;
   /** What `why` says is that it has to be checked again, with its base's newest changes, and iStack does. */
   recheck: boolean;
+  /** What `why` says is that it has to be checked again as the risk it has now (`riskStep`), and iStack does. */
+  rejudge: boolean;
   /** It waits for the user, or for another PR to be out of its way, so it holds up no other (turns.ts). */
   held: boolean;
   /** Nothing but its base's newest code, or its turn, is still to come. */
@@ -233,6 +237,29 @@ async function compared(
   if (standing.moved === null) return { latest, recheck: null, old: null };
   await noteUpdate(store, gh, review, { headRefOid: head, baseRefName: base });
   return { latest, recheck: recheckOf(store, review, { ...standing, base }), old: null };
+}
+
+/** What nobody but iStack has to do before a PR goes in, each in plain words or null, and what holds it first. */
+interface ToDo extends Pick<Step, "after" | "again"> {
+  held: string | null;
+  old: string | null;
+}
+
+/**
+ * Why a PR isn't merged, by what comes first, given what its risk asks for (`riskStep`). A check for that costs
+ * money, so it is for one that nothing else holds. One on the newest code comes before it, as that is a check of
+ * the risk there is now too.
+ */
+function leftToDo(more: Recheck | null, { held, after, again, old }: ToDo) {
+  const stuck = held === null && more?.again === false;
+  const reason = stuck ? more.why : held;
+  const asRisky = held === null && more?.again ? more.why : null;
+  const why = first([reason, after, again, old, asRisky]);
+  return {
+    ...{ why, alone: first([reason, again, old]), held: stuck },
+    ...{ recheck: why !== null && why === again, rejudge: why !== null && why === asRisky },
+    ready: reason === null && asRisky === null,
+  };
 }
 
 /**
@@ -297,7 +324,7 @@ export async function readiness(
   });
   const mine = { repo, number, pr, head: view.headRefOid };
   const { stuck, again, after } = stepOf(store, mine, recheck, terms.now());
-  const reason = first([
+  const held = first([
     gone,
     // Before the label: the user moves its head, which the label is for.
     stuck,
@@ -308,14 +335,12 @@ export async function readiness(
     asks.final,
     risky(risk),
   ]);
-  // Last: a check on the newest code is for one that nothing else holds, or it would soon be old again.
-  const why = reason ?? after ?? again ?? old;
+  const todo = leftToDo(judged && riskStep(store, judged, risk), { held, after, again, old });
   return {
     conflicts: view.mergeable === "CONFLICTING",
     ...{ page, base, state: view.state, label, label_why, risk, one_way, always: asks.why },
-    ...{ latest, recheck: why !== null && why === again, why, alone: reason ?? again ?? old },
-    held: first([gone, stuck, asks.why, risky(risk)]) !== null,
-    ready: reason === null,
+    ...{ latest, ...todo },
+    held: todo.held || first([gone, stuck, asks.why, risky(risk)]) !== null,
   };
 }
 
@@ -450,6 +475,12 @@ function claim(
     store.putMerge(row);
     return row;
   });
+}
+
+/** How long to leave a PR that wasn't merged: one checked again at this commit goes in as soon as it has passed. */
+function nextLook({ why, rejudge }: Readiness): number {
+  if (rejudge) return 0;
+  return why === WORKING_IT_OUT ? SOON_MS : AGAIN_MS;
 }
 
 /** Has the ticket go to the user when no wait will settle what its open PR leaves unproven (leftToUser). */
@@ -590,16 +621,16 @@ export class Merges extends Watch<MergesDeps> {
       const clock = () => this.deps.runner.now();
       const terms = { now: clock, riskFile: this.deps.riskFile };
       const now = await readiness(store, this.#with.gh, candidate, candidate.pr, terms);
-      const { base, why, recheck, latest } = now;
+      const { base, why, latest } = now;
+      const again = now.recheck || now.rejudge;
       const proof = proofOf(store, candidate, now);
       const goes = why === null && latest;
-      // An update is for a check on the newest code, which is no use while nothing may go in.
-      const off = goes || recheck ? await checks() : null;
+      // Another check is no use while nothing may go in.
+      const off = goes || again ? await checks() : null;
       if (off) return this.#waits(candidate, off, SOON_MS, now);
       if (goes) return await this.#merge(candidate, { base, proof, at: latest.at }, now);
-      const ms = why === WORKING_IT_OUT ? SOON_MS : AGAIN_MS;
-      this.#waits(candidate, why ?? WORKING_IT_OUT, ms, now);
-      if (recheck) return await this.#refresh(candidate, now);
+      this.#waits(candidate, why ?? WORKING_IT_OUT, nextLook(now), now);
+      if (again) return await this.#checkAgain(candidate, now);
       settleUnproven(store, candidate, now, clock());
     } catch (error) {
       this.#say(id(candidate), (error as Error).message);
@@ -607,6 +638,28 @@ export class Merges extends Watch<MergesDeps> {
     } finally {
       store.close();
     }
+  }
+
+  #checkAgain(candidate: Candidate, now: Readiness): Promise<void> {
+    return now.rejudge ? this.#judgeAgain(candidate, now) : this.#refresh(candidate, now);
+  }
+
+  /**
+   * Has a PR checked again at the same commit, as the risk it has now: the review that passed it counts no
+   * more, so the review watch starts another. Written down with that, so that it happens once.
+   */
+  async #judgeAgain(candidate: Candidate, { risk }: Readiness): Promise<void> {
+    const { pr, head } = candidate;
+    await this.#whileOn(() =>
+      this.#inStore((store) =>
+        store.transaction(() => {
+          const ship = shipReview(store, candidate, pr);
+          if (ship?.head !== head || riskStep(store, ship, risk)?.again !== true) return;
+          store.keepRiskCheck({ ...candidate, risk: risk.level ?? "" });
+          store.withdrawReview(ship);
+        }),
+      ),
+    );
   }
 
   /**
