@@ -30,7 +30,13 @@ async function brought(version: string, ...turns: string[]) {
   const found = (run: number) => readFileSync(w.file(`found-${run}`), "utf8");
   /** The brief without its line ends. */
   const told = (run: number) => w.brief(run).replace(/\s+/g, " ");
-  return { ...w, outside, found, told };
+  /** Nothing ran outside a sandbox, and the big one opened. */
+  const finishes = async () => {
+    expect(await outside()).toEqual([]);
+    await w.settle();
+    expect(w.state()).toBe("in_review");
+  };
+  return { ...w, outside, found, told, finishes };
 }
 
 describe("the run after a part that brought a package", LONG, () => {
@@ -39,9 +45,7 @@ describe("the run after a part that brought a package", LONG, () => {
     await w.go();
     expect(w.found(2)).toContain("brought 2.0.0");
     expect(w.told(2)).toContain("in a sandbox that reaches only the package registry");
-    expect(await w.outside()).toEqual([]);
-    await w.settle();
-    expect(w.state()).toBe("in_review");
+    await w.finishes();
   });
 
   it.runIf(HAS_LOCK)(
@@ -65,9 +69,7 @@ describe("the run after a part that brought a package", LONG, () => {
     expect(w.told(2)).toContain(
       "the engine couldn't install the packages in a sandbox, where they have to be",
     );
-    expect(await w.outside()).toEqual([]);
-    await w.settle();
-    expect(w.state()).toBe("in_review");
+    await w.finishes();
   });
 });
 

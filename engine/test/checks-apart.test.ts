@@ -13,6 +13,7 @@ import {
   PLAN,
   said,
   script,
+  writeVersions,
 } from "../../test-support/check-world.ts";
 import type { CheckerScript } from "../../test-support/fake-checker.ts";
 import type { CheckPlan } from "../src/review/check-answer.ts";
@@ -38,14 +39,7 @@ async function changed(
   given: CheckedPr = {},
 ) {
   const w = await checkWorld(script(how), given);
-  for (const [dir, files] of [
-    [w.input.pr.before, before],
-    [w.input.pr.clone, after],
-  ] as const)
-    for (const [name, text] of Object.entries(files)) {
-      await mkdir(join(dir ?? "", name, ".."), { recursive: true });
-      await writeFile(join(dir ?? "", name), text);
-    }
+  await writeVersions(w.input.pr, before, after);
   return { ...w, ...(await tryReview(w.agent, w.input)) };
 }
 

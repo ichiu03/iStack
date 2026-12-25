@@ -9,8 +9,8 @@
 // sockets in the temp folder in it, and with too long a path every command is refused.
 //   plan/     the first step's working folder: the ticket, and nothing of the change
 //   work/     the second's: `before/` and `after/`, the two versions, with their packages, which
-//             nothing that runs there can write (check-packages.ts). The first can read neither: `after/` is
-//             there by then when it brings packages of its own
+//             nothing that runs there can write (check-packages.ts). The first reads `before/` alone: `after/`
+//             is there by then when it brings packages of its own, and is denied to it
 //   run.given/ what it is handed, which its shell can't write: the change's data, its own checks and
 //             what runs each of them alone (check-alone.ts); in it `prove/`, what opens a web app
 //   run.out/  its scratch folder; in it `own/`, for the programs it writes as it goes, which only its
@@ -178,7 +178,7 @@ export async function dropLeft(checksDir: string): Promise<void> {
  * The first step's settings: it reads its working folders and nothing else of the machine, so not
  * the change either, wherever that is.
  */
-const planSettings = (engineFiles: string[]) =>
+const planSettings = (engineFiles: string[], after: string) =>
   JSON.stringify({
     permissions: {
       deny: [
@@ -186,6 +186,7 @@ const planSettings = (engineFiles: string[]) =>
         "Skill",
         ...HOME_SECRETS.flatMap((name) => [`Read(~/${name})`, `Read(~/${name}/**)`]),
         ...engineFiles.map((file) => `Read(/${file})`),
+        `Read(/${after}/**)`,
       ],
       blockReadsOutsideWorkingDirectories: true,
       disableBypassPermissionsMode: "disable",
@@ -301,6 +302,14 @@ const NOT_FOUND =
 
 /** What Electron says without its own download, which the engine can't always bring (installApart). */
 const NO_ELECTRON = "Electron failed to install correctly";
+
+/** The package a run's output says it can't find, of those asked for, and that isn't in `modules`. */
+function lackedIn(output: string, modules: string, asked: Set<string>): string | undefined {
+  const noElectron = output.includes(NO_ELECTRON);
+  if (noElectron && !existsSync(join(modules, "electron", "dist"))) return "electron";
+  const named = [...output.matchAll(NOT_FOUND)].map(([, name, program]) => name ?? program ?? "");
+  return named.find((name) => asked.has(name) && !existsSync(join(modules, name)));
+}
 
 /** The packages a version asks for itself, by name: its package.json as it was given. */
 async function listed(dir: string): Promise<Set<string>> {
@@ -477,7 +486,7 @@ class Room implements CheckPlace {
     return this.#stoppable((run) =>
       askClaude({
         ...{ clone: this.before, model, effort, usd, system, engineFiles, command, ...run },
-        ...{ schema: PLAN_SCHEMA, settings: planSettings(engineFiles) },
+        ...{ schema: PLAN_SCHEMA, settings: planSettings(engineFiles, this.#after) },
         ...{ cwd: join(this.#dir, "plan"), env: this.#env, stdin: brief },
       }),
     );
@@ -669,12 +678,8 @@ class Room implements CheckPlace {
     const version: Version = /\bafter\b/.test(command) ? "after" : "before";
     const asked = await listed(this.#asGiven(version));
     const modules = join(this.#work, version, "node_modules");
-    if (output.includes(NO_ELECTRON) && !existsSync(join(modules, "electron", "dist")))
-      return { lacks: "electron" };
-    for (const [, named, program] of output.matchAll(NOT_FOUND)) {
-      const lacks = named ?? program ?? "";
-      if (asked.has(lacks) && !existsSync(join(modules, lacks))) return { lacks };
-    }
+    const lacks = lackedIn(output, modules, asked);
+    if (lacks) return { lacks };
     return asked.size && this.#bare.includes(version) ? { lacks: ALL_PACKAGES } : {};
   }
 

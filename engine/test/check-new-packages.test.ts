@@ -1,11 +1,19 @@
 // A change that brings packages, checked with them (engine/src/review/check-place.ts): each version gets its own,
 // those nobody vouches for in a sandbox alone, and without them nobody says yes. The pretend npm notes every
 // install that ran outside one (test-support/packages-fake.ts).
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { both, checkWorld, GREETS, script } from "../../test-support/check-world.ts";
+import {
+  both,
+  checkWorld,
+  GREETS,
+  PASS,
+  said,
+  script,
+  writeVersions,
+} from "../../test-support/check-world.ts";
 import type { CheckerScript } from "../../test-support/fake-checker.ts";
 import {
   fakePackages,
@@ -43,14 +51,7 @@ async function review(
   ];
   const env = { ...process.env, PATH: `${kept}/bin:${process.env.PATH}` };
   const w = await checkWorld(script({ acts, ...how }), { env });
-  for (const [dir, files] of [
-    [w.input.pr.before, before],
-    [w.input.pr.clone, after],
-  ] as const)
-    for (const [name, text] of Object.entries(files)) {
-      await mkdir(join(dir ?? "", name, ".."), { recursive: true });
-      await writeFile(join(dir ?? "", name), text);
-    }
+  await writeVersions(w.input.pr, before, after);
   const pr = { ...w.input.pr, unsafePackages: base };
   const input = { ...w.input, pr, budget: { minutes, usd: 4 } };
   const { result } = await tryReview(w.agent, input);
@@ -81,6 +82,13 @@ describe.runIf(HAS_LOCK)("a change that brings a package", LONG, () => {
   it("shows nothing of itself to whoever writes the checks", async () => {
     const { calls } = await review();
     expect(calls()[0]?.files.filter((path) => path.includes("brought"))).toEqual([]);
+    // It is there by then, beside the old version, which it may read.
+    const args = calls()[0]?.args ?? [];
+    const { deny, blockReadsOutsideWorkingDirectories: shut } = JSON.parse(
+      args[args.indexOf("--settings") + 1] ?? "",
+    ).permissions;
+    const after = args[args.indexOf("--add-dir") + 1]?.replace(/before$/, "after");
+    expect([shut, deny]).toEqual([true, expect.arrayContaining([`Read(/${after}/**)`, "Bash"])]);
   });
 
   it("may be the repo's first", async () => {
@@ -99,6 +107,19 @@ describe.runIf(HAS_LOCK)("a change that brings a package", LONG, () => {
     expect(result.verdict).toBe("ship");
     expect(outside).toEqual([]);
     expect([made[0], made[1]]).toEqual([expect.any(String), made[0]]); // one install, for both
+  });
+
+  it("isn't blamed for an Electron this machine hasn't downloaded", async () => {
+    const after = {
+      ...lists({ electron: "45.0.0" }),
+      "pnpm-lock.yaml": `${LOCKFILE}\n  electron@45.0.0: {}\n`,
+      "greet.mjs": 'throw new Error("Electron failed to install correctly");',
+    };
+    const criteria = PASS.criteria.map((one) => ({ ...one, status: "unmet" as const }));
+    const answer = said({ verdict: "FAIL", criteria });
+    const { result, calls } = await review({ before: {}, after }, { how: { answer } });
+    expect(calls()[1]?.brief).toContain("Electron isn't there, so the app can't be opened");
+    for (const { status } of result.criteria) expect(status).toBe("unproven");
   });
 
   it("has none of its tree changed by what it installs", async () => {
