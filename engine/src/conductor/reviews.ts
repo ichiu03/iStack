@@ -55,7 +55,7 @@ import {
   waitFor,
   withSeat,
 } from "./outside-review.ts";
-import { foundIn } from "./piece-check.ts";
+import { foundIn, foundLast } from "./piece-check.ts";
 import { piecesInCheck } from "./piece-words.ts";
 import { type Head, noteHead, prWaits } from "./pr-waits.ts";
 import { withAnswers } from "./questions.ts";
@@ -1102,7 +1102,10 @@ export class Reviews {
       return body && { ...body, text: withAnswers(store, review, body.text) };
     });
     const ticket = this.#withStore((store) => asRated(store, claimed.ticket, claimed.level));
-    const found = this.#withStore((store) => foundIn(store.openNoes(review)));
+    const found = this.#withStore((store) => [
+      ...foundIn(store.openNoes(review)),
+      ...foundLast(store, review, claimed.group?.earlier),
+    ]);
     const save = (pid: number, started: string) =>
       this.#withStore((store) => store.setReviewPid(review, pid, started));
     const started = (pid: number) => {

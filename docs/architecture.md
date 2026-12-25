@@ -59,9 +59,9 @@ process calls the engine.
   `cloud-words.ts` (a conversation cut to its words), `needs-mac.ts` (how a ticket says it needs the Mac), `cloud-rows.ts` (the `cloud_runs` and `cloud_refusals` tables), `cloud-run.ts` (GitHub
   asked to start, find, stop and hand over a run), `cloud-job.ts` (the script GitHub runs), `cloud-result.ts`
   and `cloud-seal.ts` (what the two send each other, and its encryption), `brief-again.ts` (the brief of a run that goes on with one, and of a last
-  look), `pr-waits.ts` (what makes a PR the user's own to settle, and `alwaysAsks`, what always does), `group.ts` (who gets several fresh agents, and whether they passed), `dispute.ts` (what a builder disputes of what a check found, and whose it is to settle), `commit-words.ts` (a run's commit messages, with no mention), `review-judge.ts` (one claimed review, input to comment), `verdict.ts` (claiming a
+  look), `pr-waits.ts` (what makes a PR the user's own to settle, and `alwaysAsks`, what always does), `group.ts` (who gets several fresh agents, and whether they passed), `dispute.ts` (what a builder disputes of what a check found, and whose it is to settle), `commit-words.ts` (a run's commit messages, with no mention and no closing word), `review-judge.ts` (one claimed review, input to comment), `verdict.ts` (claiming a
   review, and what a verdict or the user's Review again does to its ticket), `review-rows.ts` (the
-  `reviews`, `review_pauses`, `review_waits`, `ci_results`, `disputes`, `said_disputes`, `review_costs`, `earlier_reviews`, `failed_heads`, `limited_reviews` and `earlier_rounds` tables), `launch.ts` (a run from
+  `reviews`, `review_pauses`, `review_waits`, `ci_results`, `disputes`, `said_disputes`, `review_costs`, `earlier_reviews`, `failed_heads`, `limited_reviews`, `earlier_rounds` and `last_failures` tables), `launch.ts` (a run from
   issue to claim, shared by Run and by an approval that starts the work), `starts.ts` (`Starts`:
   the watch of those approvals), `start-rows.ts` (their `starts` table), `waits.ts` (the tickets a
   ticket waits for: read and judged), `wait-rows.ts` (the `awaited` table), `watch.ts` (the watches'
@@ -1130,6 +1130,8 @@ What keeps them apart:
   review), and the done check after `ship` (`done`, `notes`, `checked_at`).
 - `earlier_rounds` (made when missing), one per commit and run whose `fix` asked for nothing but proof, once that
   proof was handed in with no new commit: that verdict, while the commit's own row holds the review made since.
+- `last_failures` (made when missing), one per ticket: the last `fix` its fresh agents gave the whole pull request,
+  for whoever checks it next. A pass drops it. CI's failures and clashes aren't kept.
 - `review_pauses` (migration 6), one per repo while its automatic reviews are paused: why and when.
   `review_waits` (migration 6), one per ticket in review: why its review hasn't started.
 - `starts` (migration 7), one per approval that starts the work, until its run is claimed: a random
@@ -1252,6 +1254,7 @@ What keeps them apart:
   | `needs_user` | `in_review` | the user's Review again, while its PR is open; or its PR merged (then `merged`, in one transaction) |
   | `running` | `awaiting_approval` | a run that ended without a PR, whose next try needs a new yes (4) |
   | `running` | `awaiting_approval` | the user's Stop (4) |
+  | `running` | `needs_user` | the user's Stop as the run handed in its PR, which stays open |
   | `running` | `needs_user` | its agent says the ticket is wrong, unclear or impossible, on the first run too |
   | `running`, `in_review` | `needs_user` | its last look is over, or the failure that reaches `max_failed_attempts` (2 in `agents.yaml`) when it can have none (4) |
   | `running` | `needs_user` | a run that ended without a PR, the user's Stop included, when no agent can take the retry (4) |
@@ -1715,7 +1718,8 @@ What keeps them apart:
   answers once its end is recorded: outcome `stopped`, which isn't a failure, with what it cost.
   Nothing is pushed and the ticket waits for a yes again, or goes to `needs_user` when no agent can
   take it. A run already handing in its PR is let
-  finish, and a second Stop waits for the same end. 409 when nothing runs, or another engine's does.
+  finish, and a second Stop waits for the same end. Its yes is gone, so nothing checks or merges that PR
+  (`stoppedLate`, `run.ts`): it stays open and its ticket goes to `needs_user`, where Review again is the way on. 409 when nothing runs, or another engine's does.
 - End: the engine works out what the run cost (`#cost`), claims the attempt's end in the store with
   it (so only one engine writes its ledger row), then the ledger row, then moves the ticket only if it is still `running` (the
   user may have moved it). It asks `gh pr list --head <branch> --state all` and takes only a PR
@@ -1962,6 +1966,9 @@ those of a cloud run once it has ended.
   right or isn't in this work. One left unanswered never ships. What a part's check is told is noted as it is claimed (`piece_told`), and its landing puts
   those right: nothing goes by the clock, or by what the agent says. Until then the reason stays, in the brief of each next run too, which
   puts it right first and names nothing, as its numbers start again at 1. A no to a file that couldn't be taken is only told: no check found that.
+- **The big pull request's check is told what its last failed check found**, too, in the same way (`foundLast`, `piece-check.ts`), with
+  one line to answer for all of it, until one passes. Not what the builder disputes, or what the one that looks again after a
+  small fix hears already: the group gets those with both sides ("A dispute").
 - **Kept** in four tables (`piece-rows.ts`, made when missing): `piece_files` and `piece_told` (above); `pieces`, one per piece, with its state, its PR, why it got a no,
   its check's owner, and that check's cost, which counts on the days it was spent ("The daily money limit"; `earlier_piece_checks` keeps those of the checks before it); and `ticket_branches`: the ticket's branch, its
   `landed` commit, whether it is `on_github`, and the title, text and commit of the whole once a run asked for the big PR. `attempts.pr` holds only that one,
@@ -2266,7 +2273,7 @@ The rule: when iStack can't tell whether something would be missed, it keeps it 
 - What it may push (`checkIncoming`): one merge, of exactly that commit, on top of the PR's own; any other
   is refused. What the base brought isn't the run's, but whatever was changed by hand in the merge is
   (`--diff-merges=remerge`), so `.github` and secrets are looked for there too. It is an ordinary push:
-  never a rebase, never forced. Taking mentions out of its messages (`commit-words.ts`) leaves the base's commits as they are. A merge writes a file both sides changed anew, so a secret-shaped string that the
+  never a rebase, never forced. Taking mentions and closing words out of its messages (`commit-words.ts`) leaves the base's commits as they are. A merge writes a file both sides changed anew, so a secret-shaped string that the
   same file has on the base already, word for word, isn't the run's (`findNewSecret`), also when the PR moved that file (`movedIn`); any
   other is refused, and so is that one in another file, though git lists the two as one.
 - Not pushed, and the run has failed (`checkSettled`, `conductor/settled.ts`), by the same merge tried again under the names the
@@ -3168,6 +3175,13 @@ skips nothing else: CI, the fresh agent, the newest code and the high-risk list 
   change, and says under "Look closely" what its check hasn't shown (`Readiness.unsafe`). With reviews off or
   paused its ticket says that, not that it is checked again.
 - A change whose issue was closed or lost `status:triage`, by the store or by GitHub now, waits too.
+- A ticket that changes while it is in review: the user's yes was for its old title and text, so its pull request
+  waits for them (`wordsChanged`, `again.ts`). `readiness` holds GitHub's words now against the yes, so it
+  makes no difference whether iStack has synced the edit, and the claim holds the store's against it once
+  more. The ticket and the report say so (`CHANGED`, `pr-waits.ts`): its old text put back lets it merge,
+  or the user merges it. Its check goes on, but no other is paid for meanwhile. Labels don't count here: the risk is
+  read by itself. After Review again there is no yes on the store, so only the text is compared. What is left is an
+  edit between that last read of GitHub and the merge, a few seconds, unless a sync has seen it.
 - Its risk (`changeRisk`, `conductor/risk.ts`) is the higher of the ticket's label and what
   `.istack/risk.yaml`'s `paths:` make of the files GitHub lists for the PR, a rename by both its names.
   The files only raise it, and `why` names the one that did. It is high when the rules can't be read
@@ -3601,6 +3615,8 @@ merging by itself is set to. How to work through a night is pstack's (`autonomou
 - What it hands in messages nobody either: a mention in its PR's title or body (`public-text.ts`) or in a
   commit's message (`commit-words.ts`, which makes that commit again, the same but for those words) has a
   zero-width space after its `@`.
+- Nor does it close another ticket: closing words are taken out of its commit messages and its PR's title, so
+  "fixes #31" is "#31" there. Its own ticket is closed by the PR's text alone.
 - The brief (`forTheUser`, `brief.ts`) has the agent finish the rest and leave that part in `drafts.md` as
   `## Needs your yes: <what>`, with its criterion
   `Inconclusive: it waits for the user's yes` in the PR. A review has such a criterion unproven, whatever the
@@ -3647,7 +3663,8 @@ Tickets forming, from your calls and your agents. A look only places and draws t
   closes them.
 - **One button.** The open ticket says the pick and why, and the button for it stands out (`pressFor`
   in `catch-up-picks.ts`, `pressed` in `core-stand.ts`): in its place, or first when the ticket had
-  none. None does for "Leave it" and "Don't merge it yet". For Alfred's corrected ticket (`draft`)
+  none. None does for "Leave it" and "Don't merge it yet". Finished work with that last pick says "It isn't ready
+  to merge." in the report, and one next step (`notReady`), in place of asking the user to try and merge it. For Alfred's corrected ticket (`draft`)
   it is the button to his draft, where that already stands. A run whose PR holds something like a secret
   failed, so its ticket has no `pr`: what waits names that PR (`secretPr`), and the button opens it. A
   new pick that a ticket's first button isn't the way to needs a line in `PRESS`.

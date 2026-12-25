@@ -7,7 +7,7 @@ import type { Gh } from "../gh.ts";
 import { type Asked, checkerLine, GROUP } from "../review/group.ts";
 import { plain } from "../review/plain.ts";
 import { type Checker, OUTSIDE } from "../review/result.ts";
-import { findings, quoted } from "./brief.ts";
+import { quotedFindings } from "./brief.ts";
 import { bothSides } from "./dispute.ts";
 import { realRisk, risky } from "./pr-waits.ts";
 import type { Review } from "./review-rows.ts";
@@ -173,7 +173,7 @@ export async function groupFor(
   }
   const all = store.judgedReviews(repo, number);
   const review = all.find((one) => one.verdict === "fix" && one.result?.group)?.result;
-  const earlier = review && quoted(findings({ review }), 20_000);
+  const earlier = review && quotedFindings({ review });
   const group = { angles: ["fix" as const], why, after: whole.head, ...(earlier && { earlier }) };
   return { group, level };
 }

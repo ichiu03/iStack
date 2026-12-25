@@ -4,15 +4,16 @@
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { RoutedTicket } from "../api.ts";
+import type { RoutedTicket, TicketKey } from "../api.ts";
 import { type Found, gatherInput, type TicketText } from "../review/gather.ts";
 import { noComment } from "../review/markdown.ts";
 import { type Reviewer, tryReview } from "../review/port.ts";
-import { findings, quoted, quotedWords } from "./brief.ts";
+import { findings, quoted, quotedFindings, quotedWords } from "./brief.ts";
 import { removeTemp } from "./delete.ts";
 import { EVERY } from "./piece-github.ts";
 import type { PieceRow } from "./piece-rows.ts";
 import type { RunnerDeps } from "./run.ts";
+import type { TicketStore } from "./store.ts";
 
 /** What a check came to: a yes; a no, with why; or none, with why nobody could tell. */
 export type Answer = { is: "yes" } | { is: "no" | "none"; why: string };
@@ -23,6 +24,24 @@ export const foundIn = (noes: readonly PieceRow[]): Found[] =>
     part: `part ${n} of attempt ${attempt}`,
     why: quotedWords(reason ?? "no reason given", 12_000),
   }));
+
+/**
+ * What the last failed check of the big pull request found, for who checks it next; not what its builder says
+ * isn't a problem, nor what the group is told of already (`earlier`): that goes its own way (group.ts).
+ */
+export function foundLast(
+  store: TicketStore,
+  { repo, number, pr }: TicketKey & { pr: number },
+  earlier = "",
+): Found[] {
+  const last = store.lastFailure(repo, number);
+  if (!last || last.pr !== pr) return [];
+  if (store.disputes(repo, number).some(({ at }) => at === last.at)) return [];
+  const all = quotedFindings(last);
+  if (earlier.includes(all)) return [];
+  const part = `this pull request at ${last.head.slice(0, 7)}`;
+  return [{ part, why: noComment(all) }];
+}
 
 /** The piece as a ticket of its own, whose done criteria are its checks; `noes`, those open on its branch. */
 export function pieceTicket(

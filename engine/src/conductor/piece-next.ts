@@ -3,7 +3,7 @@
 // ticket has, or the user has it. Always inside the caller's write transaction, as every other next step.
 import { randomUUID } from "node:crypto";
 import type { Attempt, RoutedTicket } from "../api.ts";
-import { changedSinceYes, nextTry } from "./again.ts";
+import { nextTry, noYes } from "./again.ts";
 import type { Taken } from "./piece-github.ts";
 import type { PieceRow, TicketBranch } from "./piece-rows.ts";
 import { piecesReason, piecesWait, theirsWords } from "./piece-words.ts";
@@ -20,12 +20,6 @@ export interface AfterPieces {
   input: RoutingInput;
   now: Date;
 }
-
-/** Why nothing more of the ticket may go in by itself; null while its yes covers that. */
-export const piecesHeld = (store: TicketStore, ticket: RoutedTicket, input: RoutingInput) =>
-  store.yes(ticket.repo, ticket.number)
-    ? changedSinceYes(store, ticket, input)
-    : "it has no yes to go on";
 
 /** Has a ticket whose small pull requests may not go in now wait for a new yes, and say why. */
 export function askAgain(store: TicketStore, ticket: RoutedTicket, why: string, now: Date): void {
@@ -54,7 +48,7 @@ export function afterPieces(store: TicketStore, ticket: RoutedTicket, after: Aft
   const { repo, number } = ticket;
   const { most, input, now } = after;
   const waits = piecesWait(store, ticket);
-  const held = piecesHeld(store, ticket, input);
+  const held = noYes(store, ticket, input);
   if (waits && held) {
     askAgain(store, ticket, held, now);
     return false;

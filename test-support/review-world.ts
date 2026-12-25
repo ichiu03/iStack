@@ -444,6 +444,21 @@ export function hanging(usd = 0) {
   return { hang, reviewing };
 }
 
+/** The lines iStack has a checker answer of what the last failed check of the whole found. */
+export const foundLines = ({ ticket }: ReviewInput): string[] =>
+  (ticket?.criteria ?? []).flatMap(({ id, own, text }) =>
+    own && text.includes("found in this pull request") ? [id] : [],
+  );
+
+/** An answer that says of those what it says of its own last line; one that names them stays as it is. */
+export function answersAll<T>(raw: T, input: ReviewInput): T {
+  const { criteria = [] } = (raw ?? {}) as { criteria?: { id: string }[] };
+  const last = criteria.at(-1);
+  if (!last) return raw;
+  const left = foundLines(input).filter((id) => !criteria.some((one) => one.id === id));
+  return { ...raw, criteria: [...criteria, ...left.map((id) => ({ ...last, id }))] };
+}
+
 /** A reviewer called `name` giving each of `answers` in turn (functions are called), at $1 each. */
 export function scripted(name: string, answers: unknown[]) {
   const seen: ReviewInput[] = [];
@@ -452,7 +467,10 @@ export function scripted(name: string, answers: unknown[]) {
     review: async (input: ReviewInput, started?: Started): Promise<AdapterAnswer> => {
       seen.push(input);
       const next = answers[seen.length - 1];
-      const raw = typeof next === "function" ? await (next as Script)(input, started) : next;
+      const raw =
+        typeof next === "function"
+          ? await (next as Script)(input, started)
+          : answersAll(next, input);
       return { raw, model: "fake-1", costUsd: 1 };
     },
   };

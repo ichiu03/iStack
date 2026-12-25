@@ -73,7 +73,7 @@ export interface ReviewTicket {
   answered?: string;
   /** The proof the user wants to see; left out for a ticket that doesn't say. */
   wanted?: string;
-  /** What earlier checks found in parts of this work, which it says it puts right. */
+  /** What earlier checks found in this work, or in parts of it that it says it puts right. */
   found?: string;
   /** Its `type:` label, where whoever asks knows it. */
   type?: string | null;

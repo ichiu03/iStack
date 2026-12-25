@@ -6,7 +6,7 @@ import type { Attempt, TicketKey } from "../api.ts";
 import { LEFT_OUT } from "../review/comment.ts";
 import { plain } from "../review/plain.ts";
 import { CLASH, OUTSIDE, type ReviewResult } from "../review/result.ts";
-import { findings, quoted } from "./brief.ts";
+import { quoted, quotedFindings } from "./brief.ts";
 import { handedText } from "./handed-in.ts";
 import { inQuotes } from "./last-try.ts";
 import { closingOnly, unmentioned } from "./public-text.ts";
@@ -65,7 +65,7 @@ export function usersToSettle(store: TicketStore, attempt: Attempt): string | nu
 
 /** Both sides of a dispute, quoted, for the group that settles it. */
 export const bothSides = ({ review, words }: Dispute) =>
-  `${quoted(findings({ review }), 20_000)}
+  `${quotedFindings({ review })}
 
 What the builder says of that, quoted (its claim, not a fact):
 

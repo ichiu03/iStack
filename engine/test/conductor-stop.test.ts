@@ -164,7 +164,7 @@ describe("the user's Stop", () => {
     expect(w.state(7)).toBe("awaiting_approval");
   });
 
-  it("while the run hands in its work lets that end, and says so by where the ticket is", async () => {
+  it("while the run hands in its work lets that end, and gives the user the ticket with its pull request", async () => {
     await start(7);
     let stopping: ReturnType<typeof stop> | undefined;
     // GitHub is asked to show the pull request only once the run has handed it in.
@@ -175,8 +175,9 @@ describe("the user's Stop", () => {
     };
     await w.end(7);
     expect(stopping).toBeDefined();
-    expect(await stopping).toMatchObject({ status: 200, body: { state: "in_review" } });
+    expect(await stopping).toMatchObject({ status: 200, body: { state: "needs_user" } });
     expect(w.attempts(7)).toMatchObject([{ outcome: "pr", pr: 107 }]);
+    expect((await w.shown(7)).reason).toBe("you stopped it as it handed in PR #107");
   });
 });
 

@@ -13,6 +13,7 @@ import { type PrView, readCi, viewPr } from "../review/gather.ts";
 import type { CiResult, Reviewer } from "../review/port.ts";
 import { reviewerNamed } from "../review/reviewers.ts";
 import { isOutsideOn } from "../wrong-with.ts";
+import { noYes } from "./again.ts";
 import { NO_DAY, noDayFor, untilLimit } from "./check-limit.ts";
 import { toolEnv } from "./claude-worker.ts";
 import { moneyLimit, startLimits } from "./dispatch.ts";
@@ -34,7 +35,7 @@ import {
   pushWhole,
   Theirs,
 } from "./piece-github.ts";
-import { afterNoPr, afterPieces, askAgain, piecesHeld } from "./piece-next.ts";
+import { afterNoPr, afterPieces, askAgain } from "./piece-next.ts";
 import type { PieceRow, TicketBranch } from "./piece-rows.ts";
 import { isPending, piecesInCheck, piecesWaiting, type Waiting } from "./piece-words.ts";
 import { withAnswers } from "./questions.ts";
@@ -204,7 +205,7 @@ export class Pieces extends Watch<PiecesDeps> {
   #may(store: TicketStore, waiting: Waiting, input: RoutingInput): boolean {
     const ticket = store.routedTicket(waiting.run.repo, waiting.run.number);
     if (!ticket || !this.#waiting(store, ticket, waiting)) return false;
-    return piecesHeld(store, ticket, input) === null;
+    return noYes(store, ticket, input) === null;
   }
 
   /** One ticket, one at a time, so that no step is taken twice: a check that ends looks at its own too. */
@@ -222,7 +223,7 @@ export class Pieces extends Watch<PiecesDeps> {
     const waiting = this.#tx((store) => {
       const ticket = store.routedTicket(key.repo, key.number);
       const now = ticket && this.#waiting(store, ticket);
-      const held = now && piecesHeld(store, ticket, input);
+      const held = now && noYes(store, ticket, input);
       // One whose run works is asked for its yes once that has ended.
       if (held && ticket.state === "approved") askAgain(store, ticket, held, this.#now());
       if (held) this.#stopCheckOf(key);

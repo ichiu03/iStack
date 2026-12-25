@@ -18,6 +18,7 @@ import type { Holds } from "../repos.ts";
 import { leftToUser } from "../review/done-check.ts";
 import { plain } from "../review/plain.ts";
 import { readAutoMerge, withLock } from "../settings.ts";
+import { wordsChanged } from "./again.ts";
 import { prOf } from "./approval.ts";
 import { autopilotMerges, unasked } from "./autopilot.ts";
 import { checksChanged } from "./check-lines.ts";
@@ -31,6 +32,7 @@ import { outsiderOf, seatOf, seatWhy, withSeat } from "./outside-review.ts";
 import {
   type AlwaysAsks,
   alwaysAsks,
+  CHANGED,
   FOR_LABEL,
   guarded,
   isOurs,
@@ -402,7 +404,8 @@ export async function readiness(
     left,
     conflicts(view),
   ]);
-  const judged = gone === null ? shipped : null;
+  const changed = first([[wordsChanged(store, ticket, { title: facts.title, body }), CHANGED]]);
+  const judged = first([gone, changed]) === null ? shipped : null; // else no other check is paid for
   const { latest, recheck, old } = await compared(store, gh, judged, {
     ...{ base, files, now: terms.now },
   });
@@ -419,6 +422,7 @@ export async function readiness(
     // Being behind is what the check on the newest code settles.
     again && view.mergeStateStatus === "BEHIND" ? null : blocked(view),
     asks.final,
+    changed,
     pilot.waits,
   ]);
   const more = judged && riskStep(store, judged, risk);
@@ -431,7 +435,7 @@ export async function readiness(
     ...{ base, state: view.state, label, label_why, risk, one_way, always: asks.why },
     ...{ covered: pilot.covered, edited: pilot.edited, autopilot: pilot.autopilot, ours },
     ...{ latest, ...todo, unsafe: (risk.level === "medium" && more?.what) || null },
-    held: todo.held || first([gone, stuck, asks.why, pilot.waits]) !== null,
+    held: todo.held || first([gone, changed, stuck, asks.why, pilot.waits]) !== null,
   };
 }
 
@@ -569,7 +573,8 @@ function stillMay(
 
 /**
  * Claims a PR's merge in one write transaction, so two engines never both ask GitHub: its ticket is
- * open and still in review with that PR, whose head a finished review shipped as a change to `base`,
+ * open, says what the user said yes to and is still in review with that PR, whose head a finished review
+ * shipped as a change to `base`,
  * reviews aren't paused, the default branch isn't broken, no pick of the user's is left unmade, the user was
  * asked nothing they haven't answered, no merge of it was ever asked for that GitHub hasn't answered, no other
  * PR's turn has begun, and no merge of another was asked for since its verdict was compared with that branch;
@@ -586,7 +591,7 @@ function claim(
     const ticket = store.ticket(repo, number);
     const inReview = ticket?.state === "in_review" && ticket.github === "open";
     if (!inReview || prOf(store, of) !== pr || missedPick(store, of)) return false;
-    if (isUnanswered(store, of)) return false;
+    if (isUnanswered(store, of) || wordsChanged(store, of)) return false;
     if (!stillMay(store, { ...of, head }, ready)) return false;
     const judged = unreviewed(shipReview(store, of, pr), head, base) === null;
     return judged && store.reviewPause(repo) === undefined && mainHolds(store, repo, now) === null;

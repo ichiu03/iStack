@@ -73,6 +73,10 @@ export async function isOurs(store: TicketStore, gh: Gh, key: TicketKey, now: He
   return store.isOwnCommit(key, now.headRefOid);
 }
 
+/** Why a PR isn't merged whose ticket no longer says what the user said yes to. */
+export const CHANGED =
+  "its ticket changed since you said yes, so it waits: put its old text back, or merge it yourself if it still fits";
+
 /** Why a PR that ends in a commit iStack didn't put there is the user's to merge. */
 export const PUSHED = "you pushed to it, so merging waits for your yes";
 

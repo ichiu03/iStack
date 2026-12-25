@@ -338,6 +338,20 @@ describe("a finished run's words", () => {
     const handed = await readFile(attempt.log.replace(/\.log$/, ".pr-body.md"), "utf8");
     expect(handed).toContain("cc @\u200bocto/core");
   });
+
+  it("close no other ticket: not in its commits, nor in its pull request's title", async () => {
+    const says = COMMITS.replace("Its work", "Tidy up, and fixes #31 and octo/core#5 too");
+    const asks = ASKS.replace("Its title", "Closes: #31, for the page");
+    const attempt = await x.run(`echo a > a.txt\n${says}${asks}${ends()}`);
+    expect(attempt).toMatchObject({ outcome: "pr", pr: 107 });
+    const pushed = ["-C", x.w.origin, "log", "-1", "--format=%B", attempt.branch];
+    const message = execFileSync("git", pushed, { encoding: "utf8" }).trim();
+    expect(message).toBe("Tidy up, and #31 and octo/core#5 too");
+    const create = x.calls.find((args) => args.includes("create")) ?? [];
+    expect(create[create.indexOf("--title") + 1]).toBe("#31, for the page");
+    const handed = await readFile(attempt.log.replace(/\.log$/, ".pr-body.md"), "utf8");
+    expect(handed).toMatch(/^Closes #7$/m); // its own still is
+  });
 });
 
 describe("a done criterion its agent says it couldn't prove", () => {

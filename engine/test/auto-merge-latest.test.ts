@@ -106,6 +106,13 @@ describe("main moved after a PR passed", () => {
     expect(await notes()).toContain(`It was checked again before it went in: ${USED}.`);
   });
 
+  it("by a file, once its ticket changed too: another check of it isn't paid for", async () => {
+    m.w.github.issue.body += "\nAnd what nobody has built.";
+    m.w.github.gain(used(1));
+    expect(await look()).toMatch(/^its ticket changed since you said yes, so it waits: /);
+    expect([updates, m.asked().length]).toEqual([0, 0]);
+  });
+
   it.each<[string, Record<string, string | null>[], string]>([
     [
       "one file it has nothing to do with",
