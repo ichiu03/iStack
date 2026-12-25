@@ -5,12 +5,15 @@
 // can only give a wrong verdict, which the engine checks against the schema and the verdict rule.
 // Flags checked against Claude Code 2.1.347 (`claude --help`) and
 // https://code.claude.com/docs/en/cli-reference, /permissions and /skills (2026-12-17).
+
 import { spawn } from "node:child_process";
-import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, join } from "node:path";
 import type { RoleTerms } from "../api.ts";
+import { atWork } from "../conductor/at-work.ts";
 import { HOME_SECRETS } from "../conductor/claude-worker.ts";
+import { removeTemp } from "../conductor/delete.ts";
 import { ghPath } from "../gh.ts";
 import { registryPath } from "../registry.ts";
 import { usualTerms } from "../roles.ts";
@@ -315,12 +318,9 @@ function gather(line: GroupRun["line"]): (chunk: string) => string {
  */
 export function runGroup({ command, args, cwd, env, stdin, signal, started, line }: GroupRun) {
   return new Promise<string>((resolve, reject) => {
-    const child = spawn(command, args, {
-      cwd,
-      env,
-      detached: true,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
+    const child = atWork(
+      spawn(command, args, { cwd, env, detached: true, stdio: ["pipe", "pipe", "pipe"] }),
+    );
     let out = "";
     let err = "";
     const gathered = gather(line);
@@ -466,7 +466,7 @@ export function claudeReviewer(options: ClaudeOptions = {}): Reviewer {
           ...{ env: reviewEnv(options.env ?? process.env), stdin, signal: input.signal, started },
         });
       } finally {
-        await rm(dir, { recursive: true, force: true });
+        await removeTemp(dir, options.tempDir);
       }
     },
   };

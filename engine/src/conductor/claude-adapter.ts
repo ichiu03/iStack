@@ -19,8 +19,10 @@ import {
   Totals,
 } from "../ledger/claude-code.ts";
 import { costUsd } from "../ledger/prices.ts";
+import { OF_PR, refuseNames } from "../private-names.ts";
 import { CLASH } from "../review/result.ts";
 import { type LockPlaces, locked } from "../try/lock.ts";
+import { atWork, claudesAtWork } from "./at-work.ts";
 import { branchChange, NotTrivial } from "./branch-files.ts";
 import { type BriefInput, buildBrief, clashOf } from "./brief.ts";
 import { lookBrief, type News, newPlace, resumedBrief } from "./brief-again.ts";
@@ -33,6 +35,7 @@ import {
   claudeTemp,
   denial,
   deniedActions,
+  letIn,
   logLines,
   lookFile,
   outbox,
@@ -50,9 +53,9 @@ import {
   toolEnv,
 } from "./claude-worker.ts";
 import { withoutMentions } from "./commit-words.ts";
-import { isFolder } from "./drop-tree.ts";
+import { isFolder, orNull, remove } from "./delete.ts";
 import { ELECTRON, electronVars } from "./electron.ts";
-import { evidenceDir, PROVE } from "./evidence.ts";
+import { evidenceDir } from "./evidence.ts";
 import { type Holders, holders } from "./holders.ts";
 import {
   bringSaved,
@@ -76,6 +79,7 @@ import {
   pushIncoming,
   readHanded,
   readOutboxFile,
+  runsDirOf,
   SAFE,
   saveCommits,
   saveWork,
@@ -100,7 +104,7 @@ import {
 import { writePrivate } from "./private-file.ts";
 import { type ProofInput, proofAgain, proofSection, toolFor } from "./proof-brief.ts";
 import { answersDir, Desk, dropDesk } from "./proof-desk.ts";
-import { opensApp, placeTool } from "./prove-tool.ts";
+import { defaultTool, opensApp, placeTool } from "./prove-tool.ts";
 import { pstackSteps, stepsAgain } from "./pstack-steps.ts";
 import { closingOnly, publicText } from "./public-text.ts";
 import { cantGoOn, putBack } from "./put-back.ts";
@@ -182,7 +186,8 @@ async function isRealFolder(path: string): Promise<boolean> {
  * folders that are still the real folders at those paths: a worker could swap one for a link to
  * `/`, and every process would be found. And any whose environment says that its Claude Code's own
  * temp folder is one of `dirs` (marked), which finds one that left and holds nothing. Answers how
- * many it killed. Best effort: a process that holds nothing there and dropped its environment
+ * many it killed. Never a claude of another run that is still at work, nor what runs below it (at-work.ts):
+ * it only looks into the folder. Best effort: a process that holds nothing there and dropped its environment
  * survives until runs get a container.
  */
 export async function sweep(dirs: string[], tree: number[] = [], look = holders): Promise<number> {
@@ -204,9 +209,19 @@ async function sweepHolders(dirs: string[], gone: number[], look: Holders): Prom
   const holding = await look(real, roots);
   // A folder swapped for a link meanwhile: the answer may name anything, so drop it.
   if ((await realFolders(real)).length !== real.length) return 0;
-  const found = holding.filter((one) => one !== process.pid && !gone.includes(one));
+  const left = holding.filter((one) => one !== process.pid && !gone.includes(one));
+  // The run's own claude is among those gone, so it shelters nothing here.
+  const others = claudesAtWork().filter((one) => !gone.includes(one));
+  const found = await notBelow(others, left);
   signal(found, "SIGKILL");
   return found.length;
+}
+
+/** Those of `pids` that are none of `claudes`, nor below one. */
+async function notBelow(claudes: number[], pids: number[]): Promise<number[]> {
+  if (!pids.length || !claudes.length) return pids;
+  const spared = [...claudes, ...(await Promise.all(claudes.map(descendants))).flat()];
+  return pids.filter((pid) => !spared.includes(pid));
 }
 
 /** The variable every program of a run inherits, naming a folder that is that run's alone (runEnv). */
@@ -469,11 +484,14 @@ interface StartNote {
   whole?: { left: string | null };
 }
 
-const readNote = (log: string): Promise<StartNote> =>
-  readFile(startFile(log), "utf8").then(
-    (text) => JSON.parse(text) as StartNote,
-    () => ({}),
-  );
+async function readNote(log: string): Promise<StartNote> {
+  const text = await readFile(startFile(log), "utf8").catch(orNull);
+  try {
+    return JSON.parse(text ?? "{}") as StartNote;
+  } catch {
+    return {}; // half written, as an engine that was killed leaves it
+  }
+}
 
 /** The commit a run's clone started at; undefined when it never got one. */
 export const startedAt = async (log: string) => (await readNote(log)).base;
@@ -485,6 +503,10 @@ export const saving = (work: Promise<Saved | null> | undefined): Promise<Saved |
     (error): Saved => ({ saved: null, lost: message(error), further: false, kept: true }),
   );
 
+/** Why a change its agent calls trivial can't come as small pull requests alone. */
+const NO_PARTS =
+  "it called its change trivial, which has no small parts: such a change is one pull request, asked for by its title and body";
+
 /** One run of headless Claude Code in its private clone. */
 export class ClaudeRun implements WorkerRun {
   protected readonly context: WorkerContext;
@@ -494,6 +516,8 @@ export class ClaudeRun implements WorkerRun {
   /** Stops its pre-install and the question of its ticket's type; aborted by stop(), after which claude never starts. */
   protected readonly install = new AbortController();
   protected clone?: Clone;
+  /** Whether its repo has a tool of its own that opens its app: asked once, of its default branch. */
+  #ownTool = false;
   /** Claude was started in it, by this engine or the one before, so its files are the run's. */
   #worked = false;
   /** Its last commit that is saved. */
@@ -556,8 +580,10 @@ export class ClaudeRun implements WorkerRun {
     const desk =
       process.platform === "darwin" && !look ? await this.#openDesk(clone, playbooks) : [];
     Object.assign(env, desk[0] ? { PROVE_DESK: desk[0] } : browserHere(deps.env));
-    const { engineFiles } = this.context;
-    const sandbox = sandboxFor(clone.dir, clone.tmp, engineFiles, readOnly, desk);
+    const { engineFiles, shut = [] } = this.context;
+    const own = [clone.dir, clone.tmp, outbox(attempt.log), playbooks, claudeTemp(attempt.session)];
+    const made = sandboxFor(clone.dir, clone.tmp, engineFiles, readOnly, desk);
+    const sandbox = letIn(made, shut, own);
     const start = async (told?: News) => {
       const text = await brief(told);
       const options = { playbooks, plugin: true, look, resume: told && resume?.file };
@@ -602,10 +628,11 @@ export class ClaudeRun implements WorkerRun {
     const { attempt, deps, log } = this.context;
     const places = { log: attempt.log, clone: dir, session: attempt.session, env: deps.env };
     const web = { playbooks, tmp, browser: () => getBrowser(deps.env) };
-    this.#desk = new Desk({ ...places, web, say: log });
+    this.#desk = new Desk({ ...places, ...(!this.#ownTool && { web }), say: log });
     await this.#desk.open();
     // Meanwhile, so that it is there once the agent asks; why it isn't is said then, in the proof.
-    if (opensApp(dir)) web.browser().catch((error) => log(`no browser yet: ${message(error)}`));
+    if (opensApp(dir, this.#ownTool))
+      web.browser().catch((error) => log(`no browser yet: ${message(error)}`));
     return [answersDir(attempt.log)];
   }
 
@@ -633,6 +660,7 @@ export class ClaudeRun implements WorkerRun {
     const { deps, attempt } = this.context;
     const made = await isolatedClone(deps.isolation, attempt, tools, from, this.onItsBranch);
     this.clone = { ...made, ticket: this.#ticketHash() };
+    this.#ownTool = await defaultTool(this.clone, tools);
     return this.clone;
   }
 
@@ -733,9 +761,8 @@ export class ClaudeRun implements WorkerRun {
     const files = findings.map(({ file }) => file ?? "");
     const touched = [title, body, ...files].join("\n");
     const type = await this.#ticketType();
-    const own = (await lstat(join(clone.dir, PROVE)).catch(() => null))?.isFile() === true;
     const proof: ProofInput = {
-      ...{ log: seen.log, base: clone.base, tool: toolFor(own, playbooks) },
+      ...{ log: seen.log, base: clone.base, tool: toolFor(this.#ownTool, playbooks) },
       ...{ bug: type === "bugfix", fixes: attempt.fix_pr != null },
     };
     await this.#noteStart({ bug: proof.bug && !this.onlyLooks });
@@ -787,7 +814,7 @@ export class ClaudeRun implements WorkerRun {
     await this.#noteStart({ clone });
     this.#worked = true;
     log(`run ${id}: claude in ${clone.dir} on ${attempt.branch} from ${clone.base}`);
-    const child = spawn("claude", args, { cwd: clone.dir, env, detached: true });
+    const child = atWork(spawn("claude", args, { cwd: clone.dir, env, detached: true }));
     this.#child = child; // at once, so a stop while it starts finds it
     await new Promise<void>((resolve, reject) => {
       child.once("spawn", resolve);
@@ -1281,7 +1308,8 @@ export class ClaudeRun implements WorkerRun {
     if (this.onlyLooks) return null; // whatever its outbox holds
     // Its PR is already there, so only a push makes it this run's.
     if (fix_pr) return opened ? this.#pushFix(fix_pr, note) : null;
-    const found = await this.#findPr();
+    // One from its ticket's own branch is an earlier run's, maybe closed: pieces.ts finds or opens that.
+    const found = this.context.own ? null : await this.#findPr();
     if (found !== null || !opened) return found;
     return this.#openPr(note);
   }
@@ -1307,7 +1335,7 @@ export class ClaudeRun implements WorkerRun {
 
   /** What it hands in for its ticket's own branch (WorkerRun.pieces). */
   async pieces(well: boolean, note?: string): Promise<Handed | null> {
-    const { attempt, deps, own } = this.context;
+    const { attempt, own } = this.context;
     const clone = this.clone;
     if (this.onlyLooks || attempt.fix_pr || !clone) return null;
     const asked = await readPieces(attempt.log, clone.dir);
@@ -1327,12 +1355,13 @@ export class ClaudeRun implements WorkerRun {
     const { attempt, deps } = this.context;
     const env = toolEnv(deps.env);
     const made = await harvest(clone, attempt, env, deps.fetchMs);
-    const pieces = await checkPieces(clone, made, asked, env);
+    const pieces = await checkPieces(clone, made, asked, env, (error) => this.#noGithub(error));
     const bad = pieces.find((one) => one.problem !== undefined)?.problem;
     const { whole, problem = bad } =
       well && !bad ? await this.#wholeOf(clone, made, pieces.length > 0, note) : { whole: null };
     const tip = whole?.tip ?? pieces.findLast((one) => one.tip !== null)?.tip;
-    if (tip && (await this.#isTrivial(clone, tip))) return this.#straight(clone, whole, problem);
+    if (tip && (await this.#isTrivial(clone, tip)))
+      return this.#straight(clone, whole, well, problem);
     if (tip) await keepHanded(clone, attempt, tip, env);
     const handed = { base: clone.base, pieces, whole, ...(!bad && problem && { problem }) };
     return pieces.length || whole ? handed : null;
@@ -1342,8 +1371,9 @@ export class ClaudeRun implements WorkerRun {
    * A change taken as trivial goes straight through, with no small pull request: as the whole of its ticket's
    * branch, or, before there is one, as any other run's (`pr`).
    */
-  async #straight(clone: Clone, whole: Whole | null, problem?: string): Promise<Handed | null> {
+  async #straight(clone: Clone, whole: Whole | null, well: boolean, problem?: string) {
     const { attempt, deps, own } = this.context;
+    if (well && !whole && !problem) throw new Refused(NO_PARTS);
     if (!own) return null;
     if (problem) throw new Refused(problem);
     if (!whole) return null;
@@ -1358,11 +1388,17 @@ export class ClaudeRun implements WorkerRun {
     return weigh(() => branchChange(clone, tip, toolEnv(deps.env)));
   }
 
+  /** Has a change that is called trivial and holds something in `.github/` answered: it isn't (`weigh`). */
+  async #noGithub(error: unknown): Promise<void> {
+    if (error instanceof GithubFiles) await this.context.weigh?.(() => Promise.reject(error));
+  }
+
   /** The whole, or why it can't be taken: that loses none of the pieces below it. Without any, it throws. */
   async #wholeOf(clone: Clone, made: string, hasPieces: boolean, note?: string) {
     try {
       return { whole: await this.#whole(clone, made, note) };
     } catch (error) {
+      await this.#noGithub(error);
       if (!hasPieces || !(error instanceof Refused)) throw error;
       return { whole: null, problem: error.message };
     }
@@ -1371,6 +1407,7 @@ export class ClaudeRun implements WorkerRun {
   /** The big pull request its ticket's branch is to be, if it asked for one. */
   async #whole(clone: Clone, made: string, note?: string): Promise<Whole | null> {
     const words = await this.#words().catch((error) => {
+      if (error instanceof Outside) throw error;
       throw new Refused((error as Error).message); // it is what its agent wrote
     });
     if (words === null) return null;
@@ -1438,7 +1475,7 @@ export class ClaudeRun implements WorkerRun {
       const { weigh } = this.context;
       const skill = await this.#toPush(clone, made, { body: words.body, before }).catch(
         async (error) => {
-          if (error instanceof GithubFiles) await weigh?.(() => Promise.reject(error));
+          await this.#noGithub(error);
           throw error;
         },
       );
@@ -1465,6 +1502,8 @@ export class ClaudeRun implements WorkerRun {
     const title = (await readHanded(attempt.log, files.title, PR_LIMITS.title)) ?? "";
     const secret = findSecret(`${title}\n${body}`);
     if (secret) throw new Error(`its PR's title or body holds what looks like a secret: ${secret}`);
+    const check = (await github(Promise.resolve(this.clone?.apart?.()))) ?? null;
+    await refuseNames(check, OF_PR, `${title}\n${body}`);
     const dir = this.clone?.dir ?? "";
     return { title: publicText(title, dir), body: publicText(body, dir) };
   }
@@ -1555,10 +1594,10 @@ export class ClaudeRun implements WorkerRun {
     return pr;
   }
 
-  async discard(): Promise<string | null> {
+  async discard(keepCopy = false): Promise<string | null> {
     const { attempt, deps } = this.context;
-    const left = await discard(deps.isolation, attempt, toolEnv(deps.env));
-    const copy = rm(playbooksDir(attempt.log), { recursive: true, force: true });
+    const left = await discard(deps.isolation, attempt, toolEnv(deps.env), keepCopy);
+    const copy = remove(playbooksDir(attempt.log), { in: runsDirOf(deps.isolation) });
     const kept = await copy.then(() => dropDesk(attempt.log)).then(() => null, message);
     return left ?? kept;
   }

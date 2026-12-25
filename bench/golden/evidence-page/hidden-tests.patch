@@ -1,0 +1,1406 @@
+diff --git a/test/__golden__/done-check.test.ts b/test/__golden__/done-check.test.ts
+new file mode 100644
+index 0000000..af02672
+--- /dev/null
++++ b/test/__golden__/done-check.test.ts
+@@ -0,0 +1,372 @@
++// Layer 6's done check, rule by rule, read from a fake GitHub through the same gh calls as for real.
++import { truncate } from "node:fs/promises";
++import { join } from "node:path";
++import { describe, expect, it } from "vitest";
++import { type Approval, judge } from "../../ci/test-guard.ts";
++import {
++  greenWorld,
++  HEAD,
++  PR_BODY,
++  PR_REPO,
++  type PrWorld,
++  prFakeGh,
++} from "./pr-fake.ts";
++import type { EvidencePage } from "../../engine/src/api.ts";
++import { doneCheck } from "../../engine/src/review/done-check.ts";
++import { readFacts } from "../../engine/src/review/facts.ts";
++import type { ReviewResult } from "../../engine/src/review/verdict.ts";
++
++const ship = (overrides: Partial<ReviewResult> = {}): ReviewResult => ({
++  verdict: "ship",
++  findings: [],
++  criteria: [
++    { id: "C1", status: "met", proof: "engine/test/answer.test.ts", why: "it answers" },
++    { id: "C2", status: "met", proof: "answer.png", why: "it shows" },
++  ],
++  summary: "Looks right.",
++  reviewedHead: HEAD,
++  adapter: "fake",
++  model: "fake-1",
++  costUsd: 0,
++  minutes: 1,
++  ...overrides,
++});
++
++async function check(
++  change: (world: PrWorld) => void = () => {},
++  verdict: ReviewResult | string | null = ship(),
++): Promise<EvidencePage> {
++  const world = greenWorld();
++  change(world);
++  return doneCheck(
++    await readFacts(
++      prFakeGh(() => world),
++      PR_REPO,
++      world.pr.number,
++    ),
++    verdict,
++  );
++}
++
++const status = (page: EvidencePage, id: string) => page.criteria.find((c) => c.id === id)?.status;
++
++const guardSays = (state: string, description: string) => (world: PrWorld) => {
++  world.statuses = [{ ...(world.statuses[0] as PrWorld["statuses"][number]), state, description }];
++};
++
++describe("the done check", () => {
++  // GitHub filters runs by head_sha, but the check doesn't trust it to: a run for another commit
++  // must never stand in for the head's.
++  it("ignores a CI run GitHub returns for another commit", async () => {
++    const world = greenWorld();
++    const other = {
++      ...(world.runs[0] as PrWorld["runs"][number]),
++      id: 950,
++      head_sha: "b".repeat(40),
++    };
++    const base = prFakeGh(() => world);
++    const gh = async (args: string[]) => {
++      const answer = await base(args);
++      if (!args.some((one) => one.includes("/actions/runs?head_sha="))) return answer;
++      const runs = JSON.parse(answer) as { workflow_runs: unknown[] };
++      return JSON.stringify({ workflow_runs: [...runs.workflow_runs, other] });
++    };
++    const page = doneCheck(await readFacts(gh, PR_REPO, 5), ship());
++    expect(page.ci.summary).toMatch(/^run 900 /);
++  });
++
++  it.each(["abc", "A".repeat(40), `${HEAD}0`, ""])(
++    "refuses a head commit that isn't 40 hex digits: %j",
++    async (head) => {
++      const world = greenWorld();
++      world.pr.headRefOid = head;
++      await expect(
++        readFacts(
++          prFakeGh(() => world),
++          PR_REPO,
++          5,
++        ),
++      ).rejects.toThrow(/gh gave PR #5 no head commit/);
++    },
++  );
++
++  it("all green with a ship verdict on the head: done, nothing flagged", async () => {
++    const page = await check();
++    expect(page).toMatchObject({ done: true, reasons: [], flags: [] });
++    expect(page.criteria.map((c) => c.status)).toEqual(["proven", "proven"]);
++    expect(page.ci.state).toBe("success");
++    expect(page.guard.state).toBe("success");
++    expect(page.proofComment.state).toBe("current");
++  });
++
++  it.each<[string, (world: PrWorld) => void, RegExp]>([
++    [
++      "CI failed",
++      (w) => Object.assign(w.runs[0] as object, { conclusion: "failure" }),
++      /CI hasn't passed on the head: run 900 concluded failure/,
++    ],
++    [
++      "CI still running",
++      (w) => Object.assign(w.runs[0] as object, { status: "in_progress", conclusion: null }),
++      /CI hasn't passed on the head: run 900 is in_progress/,
++    ],
++    ["CI never ran on the head", (w) => (w.runs = []), /CI hasn't run on aaaaaaa/],
++    [
++      "only another workflow named CI ran (matched by path, not name)",
++      (w) => Object.assign(w.runs[0] as object, { path: ".github/workflows/fake-ci.yml" }),
++      /CI hasn't run on aaaaaaa/,
++    ],
++    [
++      "CI ran on a fork's branch",
++      (w) => Object.assign(w.runs[0] as object, { head_repository: { full_name: "fork/repo" } }),
++      /CI hasn't run/,
++    ],
++    [
++      "the guard failed for another reason",
++      guardSays("failure", "The guard failed: HTTP 500"),
++      /test-guard hasn't passed on the head \(failure\): The guard failed: HTTP 500/,
++    ],
++    [
++      "the guard is pending",
++      guardSays("pending", "Checking."),
++      /test-guard hasn't passed.*pending/,
++    ],
++    ["the guard never reported", (w) => (w.statuses = []), /no test-guard status on aaaaaaa/],
++    ["the proof comment is missing", (w) => (w.comments = []), /proof comment is missing/],
++    [
++      "the proof comment is for an older commit",
++      (w) =>
++        Object.assign(w.comments[0] as object, {
++          body: "<!-- istack:ci-proof -->\n[CI run 800](x) on `bbbbbbb`",
++        }),
++      /proof comment is for an older commit/,
++    ],
++    [
++      "the proof comment is for the head but an older CI run",
++      (w) =>
++        Object.assign(w.comments[0] as object, {
++          body: "<!-- istack:ci-proof -->\n[CI run 899](x) on `aaaaaaa`: **success**.",
++        }),
++      /proof comment is for an older commit/,
++    ],
++    [
++      "the only marked comment isn't the bot's",
++      (w) => Object.assign(w.comments[0] as object, { user: { login: "someone" } }),
++      /proof comment is missing/,
++    ],
++    ["the PR closes no ticket", (w) => (w.pr.closes = []), /closes no ticket/],
++    [
++      "the PR closes an issue in another repo only",
++      (w) => (w.pr.closes = ["other/repo#7"]),
++      /closes no ticket/,
++    ],
++    [
++      "the PR closes two tickets",
++      (w) => {
++        w.pr.closes.push(`${PR_REPO}#8`);
++      },
++      /closes 2 tickets \(#7, #8\); the done check reads one/,
++    ],
++    [
++      "the ticket has no done criteria",
++      (w) => Object.assign(w.issues[0] as object, { body: "### Goal\nSomething.\n" }),
++      /ticket #7 has no done criteria/,
++    ],
++  ])("not done when %s", async (_name, change, reason) => {
++    const page = await check(change);
++    expect(page.done).toBe(false);
++    expect(page.reasons.join("\n")).toMatch(reason);
++  });
++
++  describe("the guard failing only for want of tests-approved still reaches the user, flagged", () => {
++    const changed = ["engine/test/old.test.ts"];
++    // The guard's own messages, so a change to its wording breaks this test, not the user's inbox.
++    const lastLine = (approval: Approval) =>
++      judge(changed, approval).message.split("\n").at(-1) ?? "";
++    it.each<[string, Approval]>([
++      ["never labelled", { kind: "unlabeled" }],
++      ["labelled before protected changes", { kind: "changed", sha: HEAD, since: changed }],
++      ["labelled at a rewritten commit", { kind: "rewritten", sha: HEAD }],
++    ])("%s", async (_name, approval) => {
++      const description = lastLine(approval);
++      const page = await check(guardSays("failure", `PR #5: ${description}`));
++      expect(page.guard.state).toBe("needs-label");
++      expect(page).toMatchObject({ done: true, reasons: [] });
++      expect(page.flags[0]).toBe(`needs your test approval: PR #5: ${description}`);
++    });
++  });
++
++  describe("criteria and their proof", () => {
++    const row = (c1: string) => (w: PrWorld) => {
++      w.pr.body = PR_BODY.replace(/^- C1 .*$/m, c1);
++    };
++
++    it.each<[string, string, RegExp]>([
++      [
++        "names no proof",
++        "- C1 The engine answers: I checked by hand.",
++        /names no test file, CI step or screenshot/,
++      ],
++      ["has no row", "", /has no row for it/],
++      [
++        "names a test not at the head",
++        "- C1 `engine/test/gone.test.ts` passes.",
++        /gone\.test\.ts: not in the head commit/,
++      ],
++      [
++        "names a screenshot CI didn't capture",
++        "- C1 see `nope.png`.",
++        /nope\.png: not in CI's e2e-results on run 900/,
++      ],
++    ])(
++      "a criterion whose row %s is unproven: done, flagged, never counted as proven",
++      async (_n, c1, why) => {
++        const page = await check(row(c1));
++        expect(status(page, "C1")).toBe("unproven");
++        expect(page.criteria[0]?.why).toMatch(why);
++        expect(page.done).toBe(true);
++        expect(page.flags.join("\n")).toMatch(/C1 is unproven/);
++      },
++    );
++
++    it.each([
++      ["a file whose name only ends the same", "engine/test/my-answer.test.ts"],
++      ["a folder whose name only ends the same", "engine/xtest/answer.test.ts"],
++    ])("a test name matches whole path segments, not %s", async (_n, file) => {
++      const page = await check((w) => {
++        w.files = [file];
++        w.pr.body = PR_BODY.replace("`engine/test/answer.test.ts`", "`test/answer.test.ts`");
++      });
++      expect(page.criteria[0]?.proof[0]).toMatchObject({
++        ok: false,
++        note: "not in the head commit",
++      });
++    });
++
++    // The artifact's zip is capped before download; this caps what it unzips to (a zip bomb).
++    it("a screenshot artifact that unzips too large proves nothing", async () => {
++      const world = greenWorld();
++      const base = prFakeGh(() => world);
++      const gh = async (args: string[]) => {
++        const answer = await base(args);
++        if (args[1] === "download") {
++          const dir = args[args.indexOf("-D") + 1] as string;
++          await truncate(join(dir, "answer-shows/answer.png"), 300 * 1024 * 1024); // sparse: no real disk
++        }
++        return answer;
++      };
++      const page = doneCheck(await readFacts(gh, PR_REPO, 5), ship());
++      expect(page.criteria[1]?.status).toBe("unproven");
++      expect(page.criteria[1]?.why).toMatch(/e2e-results artifact unzips to more than 200 MB/);
++    });
++
++    it("a test counts only if the step that runs it passed", async () => {
++      const page = await check((w) => {
++        Object.assign(w.jobs[900]?.[0]?.steps?.[0] as object, { conclusion: "failure" });
++      });
++      expect(status(page, "C1")).toBe("unproven");
++      expect(page.criteria[0]?.proof[0]).toMatchObject({
++        ok: false,
++        note: expect.stringMatching(/`Run pnpm test` didn't pass/),
++      });
++    });
++
++    it("a CI step named in the row is proof when it passed", async () => {
++      const page = await check(row("- C1 `pnpm test` passes on CI."));
++      expect(page.criteria[0]).toMatchObject({
++        status: "proven",
++        proof: [{ kind: "ci", ok: true }],
++      });
++      expect(page.criteria[0]?.proof[0]?.link).toBe(
++        `https://github.com/${PR_REPO}/actions/runs/900/job/31#step:8:1`,
++      );
++    });
++
++    it("a criterion the PR marks inconclusive stays so, even with proof", async () => {
++      const page = await check(
++        row("- C1 `engine/test/answer.test.ts`: inconclusive, it needs a merge."),
++      );
++      expect(status(page, "C1")).toBe("inconclusive");
++      expect(page.flags.join("\n")).toMatch(/C1 is inconclusive/);
++    });
++
++    // The word anywhere in the row keeps the criterion inconclusive: a false inconclusive only
++    // sends the PR to the user flagged, a missed one could count unclear proof as proven.
++    it.each([
++      "- C1 Inconclusive: it needs a merge. `engine/test/answer.test.ts`",
++      "- C1 **inconclusive** `engine/test/answer.test.ts`",
++      "- C1 `engine/test/answer.test.ts` passes. Inconclusive.",
++      "| C1 | `engine/test/answer.test.ts` | inconclusive |",
++      "- C1 `engine/test/answer.test.ts` \u2014 inconclusive",
++      "- C1 `engine/test/answer.test.ts` \u2013 inconclusive",
++      "- C1 `engine/test/answer.test.ts` (inconclusive)",
++      "- C1 `engine/test/answer.test.ts` \u26a0\ufe0finconclusive",
++      "- C1 `engine/test/answer.test.ts` \ud83d\udfe1 inconclusive",
++      "- C1 `engine/test/answer.test.ts`. Status \u2014 inconclusive",
++      "- C1 `engine/test/answer.test.ts` covers proven; inconclusive; unmet.",
++    ])("the word inconclusive anywhere in C1's row keeps it so: %s", async (c1) => {
++      expect(status(await check(row(c1)), "C1")).toBe("inconclusive");
++    });
++
++    it("rows without criterion numbers are matched by order, and that is flagged", async () => {
++      const page = await check((w) => {
++        w.pr.body = w.pr.body.replace("- C1 ", "- ").replace("- C2 ", "- ");
++      });
++      expect(page.criteria.map((c) => c.status)).toEqual(["proven", "proven"]);
++      expect(page.flags).toContain(
++        "the PR names no criterion numbers (C1, C2, …), so its rows were matched to criteria by order",
++      );
++    });
++  });
++
++  describe("the review verdict, when given", () => {
++    it.each<[string, ReviewResult | string, RegExp]>([
++      ["fix", ship({ verdict: "fix" }), /the review verdict is fix, not ship/],
++      ["block", ship({ verdict: "block" }), /the review verdict is block, not ship/],
++      [
++        "stale (judged another head)",
++        ship({ reviewedHead: "b".repeat(40) }),
++        /stale: it judged bbbbbbb, the head is aaaaaaa/,
++      ],
++      [
++        "unparseable",
++        "verdict.verdict is missing or malformed",
++        /doesn't fit the ReviewResult schema/,
++      ],
++    ])("not done when it is %s", async (_name, verdict, reason) => {
++      const page = await check(undefined, verdict);
++      expect(page.done).toBe(false);
++      expect(page.reasons.join("\n")).toMatch(reason);
++    });
++
++    it("a ship verdict with an unmet criterion is not done", async () => {
++      const verdict = ship();
++      Object.assign(verdict.criteria[1] as object, { status: "unmet", why: "nothing on screen" });
++      const page = await check(undefined, verdict);
++      expect(status(page, "C2")).toBe("unmet");
++      expect(page.done).toBe(false);
++      expect(page.reasons).toContain("C2 is unmet: the reviewer marks it unmet: nothing on screen");
++    });
++
++    // Plan rule 4: a given verdict is ship on the head, so no verdict is never done.
++    it("without one, the PR is not done, though its gates pass", async () => {
++      const page = await check(undefined, null);
++      expect(page).toMatchObject({
++        done: false,
++        gatesPass: true,
++        reasons: ["no review verdict yet"],
++        flags: [],
++        verdict: null,
++      });
++    });
++
++    it("without one and with a failing gate, the gates don't pass either", async () => {
++      const page = await check(
++        (w) => Object.assign(w.runs[0] as object, { conclusion: "failure" }),
++        null,
++      );
++      expect(page).toMatchObject({ done: false, gatesPass: false });
++      expect(page.reasons).toContain("no review verdict yet");
++    });
++  });
++});
+diff --git a/test/__golden__/evidence-escaping.test.ts b/test/__golden__/evidence-escaping.test.ts
+new file mode 100644
+index 0000000..399c954
+--- /dev/null
++++ b/test/__golden__/evidence-escaping.test.ts
+@@ -0,0 +1,111 @@
++// Hostile PR text on the evidence page and in `pnpm done-check`: plain text only, no terminal
++// escapes or reversed lines, length capped, and no link that the engine didn't build from IDs.
++import { describe, expect, it } from "vitest";
++import { greenWorld, PR_REPO, type PrWorld, prFakeGh } from "./pr-fake.ts";
++import type { EvidencePage } from "../../engine/src/api.ts";
++import { renderText } from "../../engine/src/review/cli.ts";
++import { doneCheck, plain } from "../../engine/src/review/done-check.ts";
++import { readFacts } from "../../engine/src/review/facts.ts";
++
++const ESC = "\u001b[31m\u001b]8;;https://evil.example\u0007";
++const HOSTILE = `${ESC}<img src=x onerror=alert(1)> <script>alert(1)</script> \u202eevil\u202c [click](https://evil.example) <!-- istack:ci-proof --> @someone`;
++
++function hostileWorld(): PrWorld {
++  const world = greenWorld();
++  world.pr.title = `Title ${HOSTILE}`;
++  world.pr.body = world.pr.body
++    .replace("- C1 The engine answers:", `- C1 ${HOSTILE} ${"x".repeat(5000)}`)
++    .replace("- Added", `- ${HOSTILE}\u0000\u0008 Added`);
++  Object.assign(world.issues[0] as object, {
++    title: `Ticket ${HOSTILE}`,
++    body: (world.issues[0]?.body ?? "").replace("The engine answers.", `The engine ${HOSTILE}.`),
++  });
++  world.statuses = [
++    {
++      context: "test-guard",
++      state: "success",
++      description: `ok ${ESC}`,
++      target_url: "https://evil.example/actions/runs/1",
++    },
++  ];
++  return world;
++}
++
++const page = async (world: PrWorld) =>
++  doneCheck(
++    await readFacts(
++      prFakeGh(() => world),
++      PR_REPO,
++      world.pr.number,
++    ),
++    null,
++  );
++
++/** Every string anywhere in `value`, with the key it sits under. */
++function strings(value: unknown, key = ""): [string, string][] {
++  if (typeof value === "string") return [[key, value]];
++  if (Array.isArray(value)) return value.flatMap((item) => strings(item, key));
++  if (value && typeof value === "object") {
++    return Object.entries(value).flatMap(([k, v]) => strings(v, k));
++  }
++  return [];
++}
++
++describe("hostile PR text", () => {
++  it("reaches the page with no control or bidi-override characters (newlines only in blocks)", async () => {
++    const all = strings(await page(hostileWorld()));
++    expect(all.length).toBeGreaterThan(20);
++    for (const [key, text] of all) {
++      expect(text, key).not.toMatch(/[\u202a-\u202e\u2066-\u2069]/u);
++      const allowed = key === "testChanges" ? /[^\P{Cc}\n]/u : /\p{Cc}/u;
++      expect(text, key).not.toMatch(allowed);
++    }
++  });
++
++  it("is cut to length", async () => {
++    const result = await page(hostileWorld());
++    expect(result.pr.title.length).toBeLessThanOrEqual(300);
++    expect(result.criteria[0]?.claim?.length).toBeLessThanOrEqual(4000);
++    expect(result.criteria[0]?.claim?.endsWith("…")).toBe(true);
++  });
++
++  it("never becomes a link: every link is this repo's, built by the engine", async () => {
++    const links = strings(await page(hostileWorld())).filter(([key]) => key === "link");
++    expect(links.length).toBeGreaterThan(3);
++    for (const [, link] of links)
++      expect(link.startsWith(`https://github.com/${PR_REPO}/`)).toBe(true);
++    expect((await page(hostileWorld())).guard.link).toBeNull(); // its target_url was elsewhere
++  });
++
++  it("can't drive the terminal through pnpm done-check", async () => {
++    const text = renderText(await page(hostileWorld()));
++    expect(text).toContain("<img src=x onerror=alert(1)>"); // shown as text, never interpreted
++    expect(text).not.toMatch(/[^\P{Cc}\n]|[\u202a-\u202e\u2066-\u2069]/u);
++  });
++
++  it("plain() removes every C0 and C1 control and bidi override, whatever the character", () => {
++    const controls = [
++      ...Array.from({ length: 0x20 }, (_, i) => i),
++      ...Array.from({ length: 0x21 }, (_, i) => 0x7f + i),
++      0x202a,
++      0x202b,
++      0x202c,
++      0x202d,
++      0x202e,
++      0x2066,
++      0x2067,
++      0x2068,
++      0x2069,
++    ];
++    for (const code of controls) {
++      const char = String.fromCodePoint(code);
++      expect(plain(`a${char}b`), code.toString(16)).toBe("a b");
++    }
++    expect(plain("a\nb", 10, true)).toBe("a\nb");
++  });
++
++  it("in a PR whose page is fine otherwise still leaves its gates passing", async () => {
++    const result: EvidencePage = await page(hostileWorld());
++    expect(result).toMatchObject({ gatesPass: true, reasons: ["no review verdict yet"] });
++  });
++});
+diff --git a/test/__golden__/evidence-links.test.ts b/test/__golden__/evidence-links.test.ts
+new file mode 100644
+index 0000000..1b9d7a9
+--- /dev/null
++++ b/test/__golden__/evidence-links.test.ts
+@@ -0,0 +1,64 @@
++import { describe, expect, it } from "vitest";
++import type { EvidencePage } from "../../engine/src/api.ts";
++import { isRepoLink, pageLinks } from "../../app/src/evidence-links.ts";
++
++const REPO = "owner/repo";
++const SITE = `https://github.com/${REPO}`;
++const SHA = "a".repeat(40);
++
++describe("the links an evidence page may open", () => {
++  it.each([
++    `${SITE}/pull/5`,
++    `${SITE}/pull/5#issuecomment-41`,
++    `${SITE}/issues/7`,
++    `${SITE}/actions/runs/900`,
++    `${SITE}/actions/runs/900/job/31`,
++    `${SITE}/actions/runs/900/job/31#step:8:1`,
++    `${SITE}/actions/runs/900/artifacts/77`,
++    `${SITE}/blob/${SHA}/engine/test/a.test.ts`,
++    `${SITE}/blob/${SHA}/odd%20name.test.ts`,
++  ])("allows %s", (url) => {
++    expect(isRepoLink(url, REPO)).toBe(true);
++  });
++
++  it.each([
++    "https://github.com/other/repo/pull/5",
++    `${SITE}/pull/5?x=1`,
++    `${SITE}/pull/05`,
++    `${SITE}/pull/5#evil`,
++    `${SITE}/settings`,
++    `${SITE}/blob/main/README.md`,
++    `${SITE}/blob/${SHA}/../../other/repo/x`,
++    `${SITE}/blob/${SHA}/a/./b`,
++    `${SITE}/blob/${SHA}/%2e%2e/%2E%2e/other/repo/x`,
++    `${SITE}/actions/runs/900\n${SITE}/issues/1`,
++    `http://github.com/${REPO}/pull/5`,
++    `https://github.com.evil.example/${REPO}/pull/5`,
++    `https://user@github.com/${REPO}/pull/5`,
++    `javascript:alert(1)//${SITE}/pull/5`,
++  ])("refuses %s", (url) => {
++    expect(isRepoLink(url, REPO)).toBe(false);
++  });
++
++  it("refuses everything for a repo name that isn't owner/name", () => {
++    expect(isRepoLink("https://github.com/a/b/c/pull/5", "a/b/c")).toBe(false);
++  });
++
++  it("are the page's own links, only those of its repo", () => {
++    const page = {
++      repo: REPO,
++      pr: { link: `${SITE}/pull/5` },
++      ticket: { link: `${SITE}/issues/7` },
++      ci: { link: `${SITE}/actions/runs/900` },
++      guard: { link: null },
++      proofComment: { link: "https://evil.example/x" },
++      criteria: [{ proof: [{ link: `${SITE}/actions/runs/900/artifacts/77` }, { link: null }] }],
++    } as unknown as EvidencePage;
++    expect(pageLinks(page)).toEqual([
++      `${SITE}/pull/5`,
++      `${SITE}/issues/7`,
++      `${SITE}/actions/runs/900`,
++      `${SITE}/actions/runs/900/artifacts/77`,
++    ]);
++  });
++});
+diff --git a/test/__golden__/evidence-route.test.ts b/test/__golden__/evidence-route.test.ts
+new file mode 100644
+index 0000000..63db694
+--- /dev/null
++++ b/test/__golden__/evidence-route.test.ts
+@@ -0,0 +1,149 @@
++// The engine's evidence route and the done-check CLI, over the fake GitHub; and the verdict schema.
++import type { Server } from "node:http";
++import type { AddressInfo } from "node:net";
++import { join } from "node:path";
++import { afterEach, describe, expect, it } from "vitest";
++import { tempSettingsFile } from "../../test-support/helpers.ts";
++import { greenWorld, HEAD, PR_REPO, prFakeGh } from "./pr-fake.ts";
++import { type EvidencePage, ROUTES } from "../../engine/src/api.ts";
++import { parseVerdict } from "../../engine/src/review/verdict.ts";
++import { startEngine } from "../../engine/src/server.ts";
++
++let server: Server | undefined;
++
++afterEach(() => server?.close());
++
++async function engine(watch: (args: string[]) => void = () => {}) {
++  const settingsFile = await tempSettingsFile();
++  const dir = join(settingsFile, "..");
++  server = await startEngine({
++    port: 0,
++    settingsFile,
++    ledgerFile: join(dir, "ledger.jsonl"),
++    registryFile: join(dir, "agents.yaml"),
++    ticketsFile: join(dir, "conductor.db"),
++    gh: (args) => {
++      watch(args);
++      return prFakeGh(greenWorld)(args);
++    },
++    repo: PR_REPO,
++    build: "test",
++  });
++  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
++}
++
++/** POST /evidence with `pr` in a JSON body, the way the app asks. */
++const ask = async (pr: unknown) =>
++  fetch(`${await engine()}${ROUTES.evidence}`, {
++    method: "POST",
++    headers: { "content-type": "application/json" },
++    body: JSON.stringify({ pr }),
++  });
++
++describe("POST /evidence", () => {
++  it("answers the done check on that PR of the engine's repo", async () => {
++    const res = await ask(5);
++    expect(res.status).toBe(200);
++    const page = (await res.json()) as EvidencePage;
++    expect(page).toMatchObject({
++      repo: PR_REPO,
++      pr: { number: 5, head: HEAD, link: `https://github.com/${PR_REPO}/pull/5` },
++      done: false,
++      gatesPass: true,
++      reasons: ["no review verdict yet"],
++    });
++  });
++
++  it.each<unknown>(["5", "abc", 0, -1, 1.5, null])("answers 400 for pr=%j", async (pr) => {
++    const res = await ask(pr);
++    expect(res.status).toBe(400);
++  });
++
++  it("answers 500 with gh's error for a PR GitHub doesn't have", async () => {
++    const res = await ask(99);
++    expect(res.status).toBe(500);
++    expect(((await res.json()) as { error: string }).error).toMatch(/Could not resolve/);
++  });
++
++  // The check runs gh with the user's login, so a web page must not be able to start one: an
++  // <img> or link sends a GET, and a cross-site form can only send form or text bodies; a JSON
++  // body from another origin needs a CORS preflight, which the engine never grants.
++  it.each<[string, RequestInit, number]>([
++    ["a GET, as an <img> or link sends", { method: "GET" }, 404],
++    [
++      "a POST with a form body, as a cross-site form sends",
++      {
++        method: "POST",
++        headers: { "content-type": "application/x-www-form-urlencoded" },
++        body: "pr=5",
++      },
++      415,
++    ],
++    [
++      "a POST with a text body",
++      { method: "POST", headers: { "content-type": "text/plain" }, body: '{"pr":5}' },
++      415,
++    ],
++  ])("refuses %s, and never runs gh", async (_name, init, code) => {
++    const calls: string[][] = [];
++    const url = await engine((args) => calls.push(args));
++    const res = await fetch(`${url}${ROUTES.evidence}?pr=5`, init);
++    expect(res.status).toBe(code);
++    expect(calls).toEqual([]);
++  });
++});
++
++describe("the verdict schema", () => {
++  const valid = {
++    verdict: "ship",
++    findings: [
++      { file: "a.ts", line: 3, severity: "minor", title: "t", body: "b", category: "naming" },
++    ],
++    criteria: [{ id: "C1", status: "met", proof: "a.test.ts", why: "ok" }],
++    summary: "fine",
++    reviewedHead: HEAD,
++    adapter: "claude",
++    model: "m",
++    costUsd: 0.5,
++    minutes: 3,
++  };
++
++  it("accepts a ReviewResult as the plan defines it", () => {
++    expect(parseVerdict(valid)).toEqual(valid);
++  });
++
++  it("accepts a finding about no one file, the engine's inDiff, and null cost fields", () => {
++    const finding = { ...valid.findings[0], file: null, line: null, inDiff: false };
++    const result = { ...valid, findings: [finding], model: null, costUsd: null, minutes: null };
++    expect(parseVerdict(result)).toEqual(result);
++  });
++
++  it.each<[string, unknown, RegExp]>([
++    ["not an object", [], /verdict is not an object/],
++    ["an unknown verdict", { ...valid, verdict: "lgtm" }, /verdict\.verdict/],
++    ["a short head", { ...valid, reviewedHead: "abc123" }, /verdict\.reviewedHead/],
++    ["no findings list", { ...valid, findings: undefined }, /findings is not a list/],
++    ...["", "a//b", "./a", "a/../b", ".."].map((file): [string, unknown, RegExp] => [
++      `the finding path ${JSON.stringify(file)}`,
++      { ...valid, findings: [{ ...valid.findings[0], file }] },
++      /findings\[0\]\.file/,
++    ]),
++    [
++      "a bad severity",
++      { ...valid, findings: [{ ...valid.findings[0], severity: "P1" }] },
++      /findings\[0\]\.severity/,
++    ],
++    [
++      "a bad criterion id",
++      { ...valid, criteria: [{ ...valid.criteria[0], id: "1" }] },
++      /criteria\[0\]\.id/,
++    ],
++    [
++      "a bad criterion status",
++      { ...valid, criteria: [{ ...valid.criteria[0], status: "ok" }] },
++      /criteria\[0\]\.status/,
++    ],
++  ])("refuses %s, naming the field", (_name, value, why) => {
++    expect(parseVerdict(value)).toMatch(why);
++  });
++});
+diff --git a/test/__golden__/fixtures/pr-35.md b/test/__golden__/fixtures/pr-35.md
+new file mode 100644
+index 0000000..305339a
+--- /dev/null
++++ b/test/__golden__/fixtures/pr-35.md
+@@ -0,0 +1,110 @@
++## What and why
++
++Several tests passed alone but hit Vitest's 5 s timeout in full `pnpm test` runs while other agents kept the machine busy (load average 20-110 on 8 cores). Under that load a Vitest worker gets roughly a tenth of a core, so any test with a few hundred ms of work, or a real wait, crossed 5 s. This PR makes that work cheaper, removes the real waits, fixes one real race that load exposed, and, only for four tests or blocks that do heavy work by design, raises the timeout with the measured reason in a comment. No sleeps, retries or skips.
++
++Causes found (measured, not guessed):
++
++- **`test-voice-mode.sh`** (run by `pnpm test:alfred` and again by the Vitest test "Alfred's own voice-mode tests pass"): 2.3 s of its 3.0 s was waiting. One check waited 1-2 s for a whole-second `date +%s` deadline, and another used `sleep 0.3`.
++- **Sync idempotency property:** 300 fresh SQLite stores (each one migrated) and 900 syncs, about 0.24 s of CPU alone. Under load it used 0.55 s of CPU over 5.3 s of wall time.
++- **CLI tests (`pnpm conductor sync`/`route`) and anything else that spawns `node`:** over half of each process's start-up went to loading Node's type stripper and stripping the engine's TypeScript again (CPU profile). User CPU per CLI run was 0.16 s, and 0.07 s with the compile cache.
++- **Test guard real-repo tests (rebuilt in #36 on an in-memory GitHub and real git):** each test runs git 20-40 times. Push and fetch to a local bare repo each start 5-6 git processes, plus an automatic `git maintenance run --auto` after every commit, push and fetch. Each guard run also did two separate fetches. Under load a test took up to 5.5 s and timed out.
++- **`conductor-concurrency` "waits out another process's write lock"** (found while measuring): the lock holder's `COMMIT` had no busy timeout, so under load it sometimes hit the opener's brief read of the file and exited with "database is locked". It failed 2 in 80 runs under load before the fix (1 in 120 with the compile cache off, so the cache didn't cause it) and 0 in 80 after.
++
++## Done criteria and proof
++
++| Criterion                                                                                                          | Proof                                                                                                                                                                                                                                                                                                                                                                                                                    | Seen failing before?   |
++| ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------- |
++| Under a reproducible synthetic load that made the timeouts happen before, 5 consecutive full `pnpm test` runs pass | `main` at a2ebf4c under the load: 3 of 3 runs failed (idempotency property, "two quick pushes" and "judges each head" timed out every time). This branch: 5 of 5 consecutive `pnpm test` runs passed (307/307 each, load average 52-118). After merging main with #36: main's guard tests timed out in 1 of 2 loaded runs, and this branch passed 5 of 5 consecutive runs at bd8bd44 (373/373 each, load average 53-172) | Yes                    |
++| Each changed test still catches what it caught before                                                              | Mutation runs, below: the same mutants fail the same tests before and after                                                                                                                                                                                                                                                                                                                                              | Yes, each mutant fails |
++| Timing for each test before and after                                                                              | Tables below                                                                                                                                                                                                                                                                                                                                                                                                             | n/a                    |
++| `pnpm test`, `pnpm lint`, `pnpm dupes` pass                                                                        | All three pass locally                                                                                                                                                                                                                                                                                                                                                                                                   | n/a                    |
++
++**Synthetic load** (reproducible): 2 busy `node -e 'for(;;){}'` per core plus 1 `while :; do /usr/bin/true; done` spawn loop per core, alongside other agents' normal load. `yes > /dev/null` burners alone did not reproduce the failures: the scheduler favours Node over syscall-heavy processes, and spawn contention matters. The harness:
++
++```bash
++cpus=$(sysctl -n hw.ncpu 2>/dev/null || nproc); pids=()
++for _ in $(seq $((cpus * 2))); do node -e 'for(;;){}' & pids+=($!); done
++for _ in $(seq $cpus); do bash -c 'while :; do /usr/bin/true; done' & pids+=($!); done
++trap 'kill "${pids[@]}"' EXIT; pnpm test
++```
++After merging #36, the 5-run check passed 5 of 5 again on head `bd8bd44` (373/373 each, load average 53-172). Earlier rounds of the 5-run check failed twice, once on a guard test and once on the property test, while other agents pushed the load average to 110. That led to the measured timeout raises below. The final 5-run sequence ran after those changes.
++
++**Strength (mutation runs):**
++
++- Sync idempotency property, with mutants of `store.ts`/`sync.ts`:
++  - M1, upsert always writes: caught, before at seed 1, after at walk 1 step 0.
++  - M2, a deleted issue's ticket is rechecked and changed on every sync: caught, before at seed 1, after at walk 1 step 1.
++  - M3, the result hides gone tickets (a deletion): caught, before at seed 1, after at walk 1 step 1.
++  - M5, a rare label mix (about 2% of issues) rewritten on every sync: caught, before at seed 13, after at walk 1 step 0.
++- `test-voice-mode.sh`, with mutants of `voice-mode.sh`. Old and new suites fail the same checks:
++  - V1, ignores a held lock: fails "waits while another writer holds the lock" and the stale-lock deadline check.
++  - V2, breaks a stale lock with files in it: fails the deadline check.
++  - V3, writes unlocked at the deadline: fails the deadline check.
++- Test guard real-repo tests (#36's version), with mutants of `ci/test-guard.ts`. main's test file and this PR's fail exactly the same tests (outputs compared with `diff`):
++  - G1, judges only the latest push: 6 tests fail.
++  - G2, never removes the label: 17 tests fail.
++  - G3, approves the latest run even after the label: 15 tests fail.
++  - G4, trusts a label added by a bot: 2 tests fail.
++  - G5, diffs against the base tip instead of the merge base: 1 test fails.
++
++## Proof table
++
++<!-- CI fills this in -->
++
++## Screenshots or video
++
++<!-- CI fills this in -->
++
++## Test changes
++
++- **`.claude/skills/alfred/test-voice-mode.sh`, "on waits while another writer holds the lock":**
++  - Change: a fake `sleep` on PATH replaces the background writer plus `sleep 0.3`. It records the file while the writer waits, then frees the lock.
++  - Reason: it removes a real wait. The check is also deterministic now: under load the old one could pass before the writer had even started.
++- **Same file, "a stale lock it can't remove fails at the deadline…":**
++  - Change: a fake clock (`date` on PATH, one second later on every call) replaces 1-2 s of real waiting. It still makes one real attempt to break the lock before the deadline.
++  - Reason: it removes a real wait.
++- **`engine/test/conductor-store.test.ts`, sync idempotency property:**
++  - Change: 30 walks of 10 random worlds on one store each, instead of 300 fresh stores with 2 worlds each. It makes the same 300 once-versus-twice checks, now including the first sync from an empty store, and most checks start from a store with history.
++  - Reason: about half the CPU. The describe gets a 20 s timeout, because 600 real SQLite syncs still took 3.2-5.6 s under load.
++- **`engine/test/alfred-interop.test.ts`, "Alfred's own voice-mode tests pass":**
++  - Change: 20 s timeout. Nothing else changed.
++  - Reason: it runs the whole shell suite, about 45 runs of `voice-mode.sh`. That takes 1.0-1.6 s alone (down from 2.3-3.0 s), but 4.0-5.1 s under load.
++- **`engine/test/ledger.test.ts`, "round-trips any valid row… (500 cases)":**
++  - Change: 20 s timeout. Nothing else changed.
++  - Reason: it was not reported, but it reached 4.2 s under the same load before this PR and 5.5 s in the final runs. Each case is a real append of four thread-pool file-system calls, so there's no cheaper way that keeps the property.
++- **`engine/test/conductor-concurrency.test.ts`, "waits out another process's write lock":**
++  - Change: the holder process opens its connection with a 10 s busy timeout.
++  - Reason: it fixes the "database is locked" race described above. The opener under test is unchanged.
++- **`ci/test/test-guard.test.ts`, "the guard on a real repo" (#36's version; the earlier sh fake `gh` is gone, because #36 replaced `gh` with an in-memory GitHub):**
++  - Change: the test's git env turns off `maintenance.auto` and `gc.auto`, so every commit, push and fetch starts one process fewer. Each guard run fetches main and the `base-*` branches in one `git fetch` instead of two; the refs are the same. The describe gets a 30 s timeout with the measured reason.
++  - Reason: under load, main's file took 1.0-5.5 s per test and timed out once in two runs. In interleaved A/B runs it peaked at 4.0 s, against 2.8 s for this version. In the final 5 runs (load average up to 172) it peaked at 4.2 s, still near 5 s, hence the timeout.
++- **`vitest.config.ts`:**
++  - Change: sets `NODE_COMPILE_CACHE` (in the OS temp folder) for processes the tests spawn. Node caches the stripped TypeScript and checks it against each file's content: an edited file misses the cache (checked by hand on Node 26.15). Docs: https://nodejs.org/api/module.html#module-compile-cache
++  - Reason: it cuts the CPU of every node process the tests spawn.
++
++## Timings
++
++Under load: the synthetic load above, full `pnpm test`. Before: `main` at a2ebf4c, 3 runs. After: final code, 5 consecutive runs. Alone: the files run one at a time (`--maxWorkers=1`), 3 runs each, at a background load average of about 33, so alone numbers are noisy. All values are median (max), in ms.
++
++| Test                                            | Alone, before | Alone, after | Under load, before                             | Under load, after | Timeout    |
++| ----------------------------------------------- | ------------- | ------------ | ---------------------------------------------- | ----------------- | ---------- |
++| Alfred's own voice-mode tests pass              | 2817 (4606)   | 1566 (1588)  | 3708 (3980)                                    | 4159 (5108)       | 5 s → 20 s |
++| sync idempotency (property)                     | 318 (421)     | 221 (352)    | **timed out 3/3**                              | 4972 (5608)       | 5 s → 20 s |
++| `pnpm conductor sync` CLI                       | 862 (1191)    | 493 (578)    | 4188 (4422)                                    | 3283 (3660)       | 5 s        |
++| `pnpm conductor route` CLI                      | 391 (838)     | 179 (254)    | 3354 (3479)                                    | 2105 (2427)       | 5 s        |
++| guard (#36): two quick pushes, second run first | 1038-1069     | 711-1041     | up to 3.5 s; a sibling test timed out at 5.5 s | 2426-4115         | 5 s → 30 s |
++| guard (#36): slowest test per run               | 1060          | 750-1117     | 4.0-5.5 s                                      | 2.1-4.2 s         | 5 s → 30 s |
++| ledger round-trip property                      | 72 (145)      | 100 (104)    | 2987 (3017)                                    | 4649 (5511)       | 5 s → 20 s |
++| waits out another process's write lock          | 452 (484)     | 410 (436)    | 978 (1052)                                     | 1105 (1568)       | 5 s        |
++
++The "after, under load" runs saw heavier external load (load average 52-118) than the "before" runs (49-63). That is why some after-under-load numbers are higher than the before ones even though each test's own work went down.
++
++## Risk and rollback
++
++Low: test-only changes, plus `NODE_COMPILE_CACHE` in the Vitest config. Rollback: revert this PR. If the compile cache ever misbehaves, `NODE_DISABLE_COMPILE_CACHE=1` turns it off without a code change.
++
++## Out of scope
++
++- The 150-trial race test in `alfred-interop.test.ts` (already 60 s) still takes 20-36 s under load and adds load of its own. I left it alone.
++- `pnpm test` runs `test-voice-mode.sh` twice: once in `test:alfred` and once from Vitest. Removing the Vitest copy would mean deleting a test, which needs the user's OK.
++- Product code (`voice-mode.sh`, `sync.ts`, `store.ts`, `ledger.ts`) is unchanged. Cheaper product paths, such as fewer spawns in `voice-mode.sh`, would cut more test time but change behaviour.
+diff --git a/test/__golden__/fixtures/pr-56.md b/test/__golden__/fixtures/pr-56.md
+new file mode 100644
+index 0000000..2fea826
+--- /dev/null
++++ b/test/__golden__/fixtures/pr-56.md
+@@ -0,0 +1,44 @@
++## What and why
++
++The e2e suite failed at random with "Port <n> is in use by something that is not the iStack engine" (runs 50091468955 and 50093646345). There were two causes. This PR fixes both, and each fix has a new test that failed before it. Closes #52.
++
++1. **Port race (the cause in run 50091468955).** `freePort` released a port from the OS's ephemeral range. Every Electron launch then binds port 0 twice, because Playwright 1.66 adds `--inspect=0` and `--remote-debugging-port=0`. So the inspector or DevTools server could land on the engine's port. It answers `/health` with something that isn't the engine, and the app correctly calls it foreign. `freePort` now picks from 20000–32767. That is below every OS's ephemeral range (Linux starts at 32768; macOS and Windows at 49152), so no port-0 bind can take the port.
++2. **A stall looked like a foreign port.** `probe` used a wall-clock `AbortSignal.timeout(2 s)`. If the app's event loop stalls past 2 s while a probe is in flight (cold start, loaded machine), the timer fires before the engine's answer, which is already waiting on the socket, is read. A live engine then looks foreign. The timeout now counts only time the loop was free to read an answer. A port that accepts connections but never answers is still called foreign after `probeTimeoutMs`.
++
++## Done criteria and proof
++
++- **The cause is shown with evidence.** Pass.
++  - In run 50091468955, test 8 failed in 5.2 s in total, against a 5 s expect timeout. Every poll saw `error` ("14 × … data-state=error"), never `connecting`. So the error appeared within about 0.2 s of launch, which rules out the 2 s timeout there. Something answered on the port at once.
++  - Forced repro through the real app (Playwright launch with the inspector put on the `freePort` port): status `error`, "Not connected: Port 53038 is in use by something that is not the iStack engine", about 450 ms after launch. This is the CI message and timing.
++  - On this Mac, a plain port-0 bind lands on the port the old `freePort` released after about 16,360 binds every time. macOS hands ports out in turn. Linux picks at random from the same pool as Playwright's binds.
++  - Stall repro with the real `ensureEngine` and a live engine: a 0 ms or 1.5 s stall connects; a 2.5 s stall gives "Port … is in use by something that is not the iStack engine". Run 50093646345 failed on the cold first launch, where either cause fits.
++- **The fix removes the cause.** Pass.
++  - `app/test/free-port.test.ts`: failed 3/3 before the fix ("expected [ 52872 ] to deeply equal []") and passes after. After the fix it cannot fail, because the kernel never hands out a port from 20000–32767 for port 0.
++  - `app/test/probe-stall.test.ts`: failed 3/3 before ("promise rejected 'Error: Port 26796 is in use by something …'") and passes after. The existing "accepts connections but never answers" test still passes.
++- **`pnpm e2e` passes 3 times in a row; `pnpm test`, `pnpm lint` and `pnpm dupes` pass.** Pass on the final code: 17/17 three times in a row. The runs were under heavy machine load (load average 47–152), not normal load. `pnpm test` 375/375, lint clean, 0 clones.
++- **CI `check`.** See CI's comment.
++
++## Proof table
++
++<!-- CI fills this in. -->
++
++## Screenshots or video
++
++<!-- CI fills this in. -->
++
++## Test changes
++
++- Added `app/test/free-port.test.ts`: no port-0 listener gets the port `freePort` handed out (100,000 draws).
++- Added `app/test/probe-stall.test.ts`: an event-loop stall longer than the probe timeout doesn't make a live engine look foreign.
++- **Changed `test-support/helpers.ts` (`freePort`)**, a test helper, so the guard needs `tests-approved`. Its contract is unchanged: it still returns a port nothing listens on. Only the range changed, so the OS can't give the port away before the engine binds it.
++- No existing test was changed.
++
++## Risk and rollback
++
++Medium (a test-helper change and a small app change). The `probe` change affects how the real app tells a slow engine from a foreign port: a stalled loop no longer counts toward the 2 s. Rollback: revert this PR.
++
++## Out of scope
++
++- **A different flake seen locally under heavy load,** not fixed here. In "default effort … survives a restart", after `restart()` the window showed the engine it started (pid 79390), but `/health` on the port answered another engine (pid 79323). It was seen once in 13 local runs that included the `freePort` change, at load average 30–150. The cause is not found yet; it needs its own ticket.
++- **Under extreme load (load average about 140), a test can hit Playwright's 60 s test timeout.** Seen once; that is the separate test-timeouts work.
++- **The default engine port 47474** is inside Linux's ephemeral range (upper half). A user's machine could in principle have it taken by a port-0 bind. That is unchanged here.
+diff --git a/test/__golden__/fixtures/ticket-52.md b/test/__golden__/fixtures/ticket-52.md
+new file mode 100644
+index 0000000..8210475
+--- /dev/null
++++ b/test/__golden__/fixtures/ticket-52.md
+@@ -0,0 +1,96 @@
++### Type
++
++bugfix
++
++### Goal
++
++The e2e suite no longer fails at random with "Port <n> is in use by something that is not the
++iStack engine". The cause is found, shown with a reproduction and removed.
++
++### Why
++
++It failed an e2e test on CI on PR #39's first push (run 50091468955) and on run 50093646345 (main
++plus one test change), so it lives on main. A flaky check teaches agents to re-run instead of fix,
++so the user wants the cause fixed: no retries, no sleeps, no skipping.
++
++### Done criteria
++
++- [ ] The cause is shown with evidence: a reproduction through the real code path that fails
++      reliably before the fix. Check: the reproduction, run before and after.
++- [ ] The fix removes the cause with the smallest change, and says why. Check: the reproduction
++      passes after the fix.
++- [ ] `pnpm e2e` passes 3 times in a row locally under normal machine load; `pnpm test`,
++      `pnpm lint` and `pnpm dupes` pass; CI `check` is green. Check: the runs and the PR's CI.
++
++### Scope
++
++In: `test-support/`, the e2e harness, `app/src/engine-client.ts` if the cause is there, new tests.
++Out: retries, sleeps or skips; other e2e specs' behaviour; `docs/vision.md`.
++
++### Decisions already made
++
++- Fix the cause; no retries, sleeps or skips (the user).
++- Minimal change only; no restructuring (the user).
++
++### Context
++
++- `test-support/helpers.ts` (`freePort`), `e2e/app.spec.ts`, `app/src/engine-client.ts` (`probe`)
++- Failing runs: 50091468955, 50093646345
++
++### Files likely touched
++
++`test-support/helpers.ts`, `app/test/free-port.test.ts`
++
++### Depends on
++
++none
++
++### Risk
++
++medium
++
++### Risk reason
++
++Medium area "any test change": it changes a test helper (test-support). No path rule matches.
++
++### Complexity
++
++low
++
++### Complexity reason
++
++D (1): correctness depends on child processes and OS port allocation. Total 1.
++
++### Size
++
++S
++
++### Blockers and approvals
++
++Stop and report if: the cause can't be reproduced, or the fix needs product code beyond the probe.
++Push through: slow local e2e runs.
++Needs the user's approval before: merging; the `tests-approved` label for the test-support change.
++
++### Working setup
++
++### Readiness
++
++Score: 13/13 against Alfred's readiness checklist. Cold read: clear; cause open, outcome fixed.
++<details><summary>Item by item</summary>
++
++| Item                     | Met | Where                          |
++| ------------------------ | --- | ------------------------------ |
++| 1 Goal and why           | yes | Goal, Why                      |
++| 2 Testable criteria      | yes | Done criteria                  |
++| 3 Verification named     | yes | Done criteria checks           |
++| 4 Scope                  | yes | Scope                          |
++| 5 Code ownership         | yes | Decisions                      |
++| 6 Effort                 | yes | `AGENTS.md` defaults           |
++| 7 Time and spend         | yes | `AGENTS.md` (S: 45 min, $10)   |
++| 8 Blockers and approvals | yes | Blockers and approvals         |
++| 9 Context                | yes | Context                        |
++| 10 Subagents             | yes | `AGENTS.md`                    |
++| 11 Tools available       | yes | all checks run from the branch |
++| 12 Rules with reasons    | yes | Decisions, Why                 |
++| 13 Report format         | yes | `AGENTS.md`                    |
++</details>
+diff --git a/test/__golden__/pr-fake.ts b/test/__golden__/pr-fake.ts
+new file mode 100644
+index 0000000..3615f82
+--- /dev/null
++++ b/test/__golden__/pr-fake.ts
+@@ -0,0 +1,211 @@
++// A fake GitHub for the done check: one PR, the issues it may close, CI's runs and jobs, the head's
++// statuses, the PR's comments, the head's files and CI's e2e-results artifact, answering the `gh`
++// calls `engine/src/review/facts.ts` makes. Every gh command but `api` must end `-R <repo>`, and
++// every `api` endpoint must start `repos/<repo>/`, so a call that names another repo fails.
++// Run as a command (see prFakeBin), it answers from a world file read on every call.
++import { readFileSync } from "node:fs";
++import { mkdir, writeFile } from "node:fs/promises";
++import { tmpdir } from "node:os";
++import { dirname, join } from "node:path";
++import type { Job, Run } from "../../ci/proof-comment.ts";
++import type { Gh } from "../../engine/src/gh.ts";
++import type { CommitStatus, IssueComment } from "../../engine/src/review/facts.ts";
++
++export const PR_REPO = "owner/repo";
++export const HEAD = "a".repeat(40);
++
++export interface PrWorld {
++  repo: string;
++  pr: { number: number; title: string; body: string; headRefOid: string; closes: string[] };
++  issues: { number: number; title: string; body: string }[];
++  runs: Run[];
++  jobs: Record<string, Job[]>;
++  statuses: CommitStatus[];
++  comments: IssueComment[];
++  files: string[];
++  artifact: { id: number; files: string[]; size_in_bytes?: number } | null;
++}
++
++export const TICKET_BODY = `### Type
++feature
++
++### Goal
++The thing works.
++
++### Done criteria
++- [ ] The engine answers. Check: \`engine/test/answer.test.ts\`
++- [ ] The window shows it. Check: an e2e test with a screenshot
++
++### Scope
++In: everything.
++`;
++
++export const PR_BODY = `## What and why
++Closes #7.
++
++## Done criteria and proof
++- C1 The engine answers: \`engine/test/answer.test.ts\` failed before, passes now.
++- C2 The window shows it: \`e2e/answer.spec.ts\`, screenshot \`answer.png\`.
++
++## Test changes
++- Added \`engine/test/answer.test.ts\`.
++`;
++
++const step = (number: number, name: string) => ({
++  number,
++  name,
++  status: "completed",
++  conclusion: "success",
++});
++
++/** A green PR: CI and the guard pass on the head, both criteria have proof, the comment is current. */
++export function greenWorld(repo = PR_REPO): PrWorld {
++  const run: Run = {
++    id: 900,
++    event: "pull_request",
++    path: ".github/workflows/ci.yml",
++    head_sha: HEAD,
++    run_attempt: 1,
++    status: "completed",
++    conclusion: "success",
++    head_repository: { full_name: repo },
++  };
++  const steps = [step(8, "Run pnpm test"), step(10, "Run xvfb-run --auto-servernum pnpm e2e")];
++  return {
++    repo,
++    pr: {
++      number: 5,
++      title: "Make it work",
++      body: PR_BODY,
++      headRefOid: HEAD,
++      closes: [`${repo}#7`],
++    },
++    issues: [{ number: 7, title: "Make the thing work", body: TICKET_BODY }],
++    runs: [run],
++    jobs: { 900: [{ id: 31, name: "check", status: "completed", conclusion: "success", steps }] },
++    statuses: [
++      {
++        context: "test-guard",
++        state: "success",
++        description: "No existing tests or checks changed.",
++        target_url: `https://github.com/${repo}/actions/runs/901`,
++      },
++    ],
++    comments: [
++      {
++        id: 41,
++        user: { login: "github-actions[bot]" },
++        body: `<!-- istack:ci-proof -->\n## Proof from CI\n\n[CI run 900](x) (attempt 1) on \`${HEAD.slice(0, 7)}\`: **success**.`,
++      },
++    ],
++    files: ["engine/test/answer.test.ts", "e2e/answer.spec.ts", "README.md"],
++    artifact: { id: 77, files: ["answer-shows/answer.png", "answer-shows/trace.zip"] },
++  };
++}
++
++function closing(world: PrWorld) {
++  return world.pr.closes.map((ref) => {
++    const [repo = "", number = ""] = ref.split("#");
++    const [login, name] = repo.split("/");
++    return { number: Number(number), repository: { name, owner: { login } } };
++  });
++}
++
++/** The endpoints answered, each with its answer from the world and the endpoint's match. */
++const ENDPOINTS: [RegExp, (world: PrWorld, match: RegExpExecArray) => unknown][] = [
++  [
++    /^actions\/runs\?head_sha=(\w+)/,
++    (world, match) => ({ workflow_runs: world.runs.filter((run) => run.head_sha === match[1]) }),
++  ],
++  [/^actions\/runs\/(\d+)\/jobs/, (world, match) => ({ jobs: world.jobs[match[1] ?? ""] ?? [] })],
++  [
++    /^actions\/runs\/\d+\/artifacts/,
++    ({ artifact }) => ({
++      artifacts: artifact
++        ? [{ size_in_bytes: 1000, ...artifact, name: "e2e-results", expired: false }]
++        : [],
++    }),
++  ],
++  [/^commits\/\w+\/status$/, (world) => ({ statuses: world.statuses })],
++  [/^issues\/\d+\/comments/, (world) => [world.comments]],
++  [
++    /^git\/trees\/\w+\?recursive=1$/,
++    (world) => ({ tree: world.files.map((path) => ({ path, type: "blob" })), truncated: false }),
++  ],
++];
++
++/** The answer to `gh api repos/<repo>/<endpoint>`. */
++function api(world: PrWorld, endpoint: string): unknown {
++  for (const [pattern, answer] of ENDPOINTS) {
++    const match = pattern.exec(endpoint);
++    if (match) return answer(world, match);
++  }
++  throw new Error(`unexpected gh api endpoint: ${endpoint}`);
++}
++
++async function download(world: PrWorld, args: string[]): Promise<string> {
++  const dir = args[args.indexOf("-D") + 1] ?? "";
++  for (const file of world.artifact?.files ?? []) {
++    await mkdir(dirname(join(dir, file)), { recursive: true });
++    await writeFile(join(dir, file), "");
++  }
++  return "";
++}
++
++function view(world: PrWorld, kind: string, number: number): unknown {
++  if (kind === "pr" && number === world.pr.number) {
++    return { ...world.pr, closingIssuesReferences: closing(world) };
++  }
++  const found = kind === "issue" && world.issues.find((one) => one.number === number);
++  if (found) return found;
++  throw new Error(
++    `GraphQL: Could not resolve to an issue or pull request with the number of ${number}.`,
++  );
++}
++
++/** `gh api <endpoint>`, refused unless the endpoint names the world's repo. */
++function answerApi(world: PrWorld, args: string[]): string {
++  const endpoint = args.at(-1) ?? "";
++  const prefix = `repos/${world.repo}/`;
++  if (!endpoint.startsWith(prefix)) throw new Error(`gh api on another repo: ${endpoint}`);
++  return JSON.stringify(api(world, endpoint.slice(prefix.length)));
++}
++
++/** Any other gh command, refused unless it ends `-R <repo>`. */
++async function answerCommand(world: PrWorld, args: string[]): Promise<string> {
++  if (args.slice(-2).join(" ") !== `-R ${world.repo}`) {
++    throw new Error(`gh call without -R ${world.repo} last: gh ${args.join(" ")}`);
++  }
++  if (args[0] === "run" && args[1] === "download") return download(world, args);
++  if (args[1] !== "view") throw new Error(`unexpected gh call: ${args.join(" ")}`);
++  return JSON.stringify(view(world, args[0] ?? "", Number(args[2])));
++}
++
++/** gh answering from `world()`, read on every call. */
++export function prFakeGh(world: () => PrWorld): Gh {
++  return async (args) =>
++    args[0] === "api" ? answerApi(world(), args) : answerCommand(world(), args);
++}
++
++/** Puts this fake as `gh` in `bin`, answering from the world in `worldFile`. */
++export async function prFakeBin(bin: string, worldFile: string, world: PrWorld): Promise<void> {
++  const command = [process.execPath, import.meta.filename, worldFile].map((a) => JSON.stringify(a));
++  await mkdir(bin, { recursive: true });
++  await writeFile(worldFile, JSON.stringify(world));
++  // Node's compile cache spares each call stripping the TypeScript again, as vitest.config.ts does.
++  const cache = JSON.stringify(join(tmpdir(), "istack-test-compile-cache"));
++  const script = `#!/bin/sh\nNODE_COMPILE_CACHE=${cache} exec ${command.join(" ")} "$@"\n`;
++  await writeFile(join(bin, "gh"), script, { mode: 0o755 });
++}
++
++if (import.meta.main) {
++  const [worldFile = "", ...args] = process.argv.slice(2);
++  const world = () => JSON.parse(readFileSync(worldFile, "utf8")) as PrWorld;
++  prFakeGh(world)(args).then(
++    (out) => process.stdout.write(out),
++    (error: Error) => {
++      process.stderr.write(`${error.message}\n`);
++      process.exitCode = 1;
++    },
++  );
++}
+diff --git a/test/__golden__/review-markdown.test.ts b/test/__golden__/review-markdown.test.ts
+new file mode 100644
+index 0000000..e253217
+--- /dev/null
++++ b/test/__golden__/review-markdown.test.ts
+@@ -0,0 +1,175 @@
++// Reading tickets and PR bodies as they really are: fixtures are issue #52 and PRs #56 and #35,
++// copied from GitHub.
++import { readFileSync } from "node:fs";
++import { join } from "node:path";
++import { describe, expect, it } from "vitest";
++import {
++  matchRows,
++  parseCriteria,
++  parseGoal,
++  proofRefs,
++  proofRows,
++  testChanges,
++} from "../../engine/src/review/markdown.ts";
++
++const fixture = (name: string) => readFileSync(join(import.meta.dirname, "fixtures", name), "utf8");
++const ticket = fixture("ticket-52.md");
++const pr56 = fixture("pr-56.md");
++
++describe("a ticket's done criteria", () => {
++  it("are read from a real ticket body, numbered, each with its check, wrapped lines joined", () => {
++    expect(parseCriteria(ticket)).toEqual([
++      {
++        id: "C1",
++        text: "The cause is shown with evidence: a reproduction through the real code path that fails reliably before the fix.",
++        check: "the reproduction, run before and after.",
++      },
++      {
++        id: "C2",
++        text: "The fix removes the cause with the smallest change, and says why.",
++        check: "the reproduction passes after the fix.",
++      },
++      {
++        id: "C3",
++        text: "`pnpm e2e` passes 3 times in a row locally under normal machine load; `pnpm test`, `pnpm lint` and `pnpm dupes` pass; CI `check` is green.",
++        check: "the runs and the PR's CI.",
++      },
++    ]);
++  });
++
++  it("read the same from the issue form's CRLF line endings", () => {
++    expect(parseCriteria(ticket.replace(/\n/g, "\r\n"))).toEqual(parseCriteria(ticket));
++  });
++
++  it("stop at the next section, keep ticked boxes, and allow a criterion with no check", () => {
++    const body =
++      "### Done criteria\n- [x] Done already.\n- [ ] No check here\n\n### Scope\n- [ ] not a criterion\n";
++    expect(parseCriteria(body)).toEqual([
++      { id: "C1", text: "Done already.", check: null },
++      { id: "C2", text: "No check here", check: null },
++    ]);
++  });
++
++  it("are none when the section is missing, or only holds the form's hint comment", () => {
++    expect(parseCriteria("### Goal\nx\n")).toEqual([]);
++    expect(parseCriteria("### Done criteria\n<!-- - [ ] hint -->\n### Scope\n")).toEqual([]);
++  });
++
++  it("skip a template's hint comment over several lines, and one left open to the end", () => {
++    const body =
++      "### Done criteria\n<!--\n- [ ] a hint\n-->\n- [ ] Real one.\n<!-- open\n- [ ] hidden\n";
++    expect(parseCriteria(body)).toEqual([{ id: "C1", text: "Real one.", check: null }]);
++  });
++
++  it("come with the ticket's goal", () => {
++    expect(parseGoal(ticket)).toMatch(/^The e2e suite no longer fails at random .* removed\.$/);
++  });
++});
++
++describe("a PR body's proof rows", () => {
++  it("are its top-level items, sub-items joined on", () => {
++    const rows = proofRows(pr56);
++    expect(rows).toHaveLength(4);
++    expect(rows[1]).toMatch(
++      /^\*\*The fix removes the cause\.\*\* Pass\. - `app\/test\/free-port\.test\.ts`/,
++    );
++  });
++
++  it("are a table's body rows when the section has a table", () => {
++    const rows = proofRows(fixture("pr-35.md"));
++    expect(rows).toHaveLength(4);
++    expect(rows[3]).toBe(
++      "`pnpm test`, `pnpm lint`, `pnpm dupes` pass | All three pass locally | n/a",
++    );
++  });
++
++  it("name test files, screenshots and code spans", () => {
++    expect(
++      proofRefs(
++        "`app/test/a.test.ts` and e2e/b.spec.ts, `test-x.sh`, shot `ui/c.png`, CI `pnpm e2e`",
++      ),
++    ).toEqual({
++      tests: ["app/test/a.test.ts", "e2e/b.spec.ts", "test-x.sh"],
++      screenshots: ["ui/c.png"],
++      spans: ["pnpm e2e"],
++    });
++  });
++
++  // A search that backtracks takes minutes on this (quadratic: 15 s for 20,000 characters); the
++  // bounded one takes milliseconds. It runs synchronously, so a test timeout can't cut it short:
++  // the test times it instead, with a wide margin for a loaded machine.
++  it("are found in a long run of text without backtracking", () => {
++    const row = `${"x".repeat(50_000)} \`a.test.ts\` ${"y/".repeat(5_000)}z.png`;
++    const start = performance.now();
++    expect(proofRefs(row).tests).toEqual(["a.test.ts"]);
++    expect(performance.now() - start).toBeLessThan(2_000);
++  });
++
++  it("are matched to criteria by their numbers when any row has one, else by order", () => {
++    const criteria = parseCriteria(ticket);
++    expect(matchRows(criteria, ["C2: x", "C1 and C3: y"])).toEqual({
++      byId: true,
++      claims: new Map([
++        ["C1", "C1 and C3: y"],
++        ["C2", "C2: x"],
++        ["C3", "C1 and C3: y"],
++      ]),
++    });
++    expect(matchRows(criteria, ["a", "b"])).toEqual({
++      byId: false,
++      claims: new Map([
++        ["C1", "a"],
++        ["C2", "b"],
++      ]),
++    });
++  });
++
++  // Found on this PR's own run: its C4 row said "(C1 there is unproven …)" and was read as C1's.
++  it("belong to the criteria a row starts with, not ones it mentions later", () => {
++    const criteria = parseCriteria(ticket);
++    const rows = ["**C1 First.** Pass.", "- C2, C3: both. Unlike C1, these…", "| C3 | see C2 |"];
++    expect(matchRows(criteria, rows).claims).toEqual(
++      new Map([
++        ["C1", "**C1 First.** Pass."],
++        ["C2", "- C2, C3: both. Unlike C1, these…"],
++        ["C3", "- C2, C3: both. Unlike C1, these… / | C3 | see C2 |"],
++      ]),
++    );
++    expect(matchRows(criteria, ["Mentions C2 midway", "b"]).byId).toBe(false);
++  });
++
++  it("expand ranges of criteria (C1–C3, C4 - C6) to each criterion in them", () => {
++    const criteria = [1, 2, 3, 4, 5, 6].map((n) => ({ id: `C${n}`, text: "x", check: null }));
++    const { claims } = matchRows(criteria, ["- C1\u2013C3: x", "- C4 - C6: y"]);
++    expect([...claims.keys()]).toEqual(["C1", "C2", "C3", "C4", "C5", "C6"]);
++    expect(claims.get("C2")).toBe("- C1\u2013C3: x");
++    expect(claims.get("C5")).toBe("- C4 - C6: y");
++  });
++
++  // A fenced example (in a hint, or quoting a template) is not the PR's own proof.
++  it("skip fenced code blocks, both for the section heading and for its rows", () => {
++    const fenced = [
++      "## What and why",
++      "```md",
++      "## Done criteria and proof",
++      "- C1 `engine/test/fake.test.ts` passes.",
++      "```",
++      "## Done criteria and proof",
++      "- C1 real: `engine/test/answer.test.ts`.",
++      "~~~",
++      "- C2 `engine/test/fake.test.ts`",
++      "~~~",
++      "- C2 shown: `answer.png`.",
++      "## Test changes",
++    ].join("\n");
++    expect(proofRows(fenced)).toEqual([
++      "C1 real: `engine/test/answer.test.ts`.",
++      "C2 shown: `answer.png`.",
++    ]);
++  });
++
++  it("come with the Test changes section, as written", () => {
++    expect(testChanges(pr56)).toMatch(/^- Added `app\/test\/free-port\.test\.ts`/);
++    expect(testChanges(pr56)).toMatch(/No existing test was changed\.$/);
++  });
++});
+diff --git a/test/__golden__/vitest.config.ts b/test/__golden__/vitest.config.ts
+new file mode 100644
+index 0000000..04cbd78
+--- /dev/null
++++ b/test/__golden__/vitest.config.ts
+@@ -0,0 +1,14 @@
++// The hidden tests of one golden case (bench/golden/<id>/hidden-tests.patch), run on their own
++// from the checkout root, whatever the checkout's own vitest.config.ts includes. The longer
++// timeout is for a machine busy with other benchmark runs: it judges behaviour, not speed.
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { defineConfig } from "vitest/config";
++
++export default defineConfig({
++  test: {
++    include: ["test/__golden__/**/*.test.ts"],
++    testTimeout: 30_000,
++    env: { NODE_COMPILE_CACHE: join(tmpdir(), "istack-test-compile-cache") },
++  },
++});

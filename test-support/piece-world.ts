@@ -15,6 +15,7 @@ import { Pieces } from "../engine/src/conductor/pieces.ts";
 import { requeue, routeTickets, routingInput } from "../engine/src/conductor/route.ts";
 import { Runner } from "../engine/src/conductor/run.ts";
 import { Starts } from "../engine/src/conductor/starts.ts";
+import { apart } from "../engine/src/private-names.ts";
 import type { Reviewer, ReviewInput } from "../engine/src/review/port.ts";
 import type { ReviewerOutput } from "../engine/src/review/result.ts";
 import { KEY, storeAt } from "./cant-do-world.ts";
@@ -95,7 +96,12 @@ export function enginesOf(
     ...{ storeFile: file("conductor.db"), registryFile: file("agents.yaml"), gh: github.gh, env },
     ...{ settingsFile: file("settings"), ledgerFile: file("ledger.jsonl"), sandbox: true },
     ...{ claudeProjects: join(dir, "claude", "projects"), prices: async () => ({}) as never },
-    isolation: { mirrorsDir: file("mirrors"), workDir: file("work"), remote: () => github.origin },
+    isolation: {
+      ...{ mirrorsDir: file("mirrors"), workDir: file("work"), remote: () => github.origin },
+      apart: apart(github.gh, async () => ({
+        ...{ own: FAKE_REPO, others: github.others.map((repo) => ({ repo, on: true })) },
+      })),
+    },
     timing: { minuteMs: 60_000, tickMs: 20, graceMs: 300, fetchMs: 10_000, scanRetryMs: 1 },
     now: how.now,
   });
@@ -110,6 +116,8 @@ export function enginesOf(
 
 export interface PieceOptions {
   answers?: Answers;
+  /** The user's other repos, for `ranWorld`. */
+  others?: string[];
   /** The registry's text changed. */
   registry?: (text: string) => string;
   /** The ticket's text. */
@@ -306,6 +314,7 @@ const ran: PieceWorld[] = [];
 /** That world with its first run done, until `closeWorlds`. */
 export async function ranWorld(turns: string[], options?: PieceOptions): Promise<PieceWorld> {
   const w = await pieceWorld(turns, options);
+  w.github.others.push(...(options?.others ?? []));
   ran.push(w);
   await w.go();
   return w;

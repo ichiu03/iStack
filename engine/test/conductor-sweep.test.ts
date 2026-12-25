@@ -21,7 +21,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { isAlive } from "../../test-support/alive.ts";
+import { atWork, claudesAtWork } from "../src/conductor/at-work.ts";
 import { sweep } from "../src/conductor/claude-adapter.ts";
 import { holders, lsofHolders } from "../src/conductor/holders.ts";
 
@@ -104,6 +106,64 @@ describe("sweep, by what this machine says", () => {
     symlinkSync(real, link);
     const daemon = await holder(run, join(run, "held"));
     await expectKilled(join(link, "run"), daemon);
+  });
+});
+
+describe("sweep, beside another run's claude", () => {
+  it("spares it while it is at work, though it holds the folder", async () => {
+    const run = folder("run-");
+    writeFileSync(join(run, "file"), "");
+    const claude = atWork(await holder(tmpdir(), join(run, "file")));
+    await expectSpared(run, claude);
+    expect(claudesAtWork()).toContain(claude.pid);
+    const exit = once(claude, "exit");
+    claude.kill("SIGKILL");
+    await exit;
+    expect(claudesAtWork()).not.toContain(claude.pid);
+  });
+
+  it("spares what it started, and kills what the run left there all the same", async () => {
+    const run = folder("run-");
+    writeFileSync(join(run, "file"), "");
+    // The shell stays, holding nothing in the folder: what it started does.
+    const child = spawn(
+      "sh",
+      ["-c", '(exec 3<"$1"; echo $$; exec sleep 30); true', "sh", join(run, "file")],
+      {
+        cwd: tmpdir(),
+        stdio: ["ignore", "pipe", "inherit"],
+        detached: true,
+      },
+    );
+    atWork(child);
+    started.push(child);
+    await once(child.stdout as NodeJS.ReadableStream, "data");
+    await expectSpared(run, child);
+    await expectKilled(run, await holder(tmpdir(), join(run, "file")));
+    expect(child.exitCode).toBeNull();
+    process.kill(-(child.pid as number), "SIGKILL");
+  });
+});
+
+describe("sweep of a run whose own claude hasn't ended", () => {
+  it("kills it and what it started, which dropped its environment and holds the folder", async () => {
+    const run = folder("run-");
+    writeFileSync(join(run, "file"), "");
+    const holds = `require("node:child_process").spawn("sh", ["-c", 'exec 3<"$1"; echo $$; exec sleep 30', "sh", ${JSON.stringify(join(run, "file"))}], { env: { PATH: process.env.PATH }, detached: true, stdio: ["ignore", "inherit", "inherit"] })`;
+    const claude = atWork(
+      spawn(process.execPath, ["-e", holds], {
+        cwd: tmpdir(),
+        env: { PATH, CLAUDE_CODE_TMPDIR: run },
+        stdio: ["ignore", "pipe", "inherit"],
+      }),
+    );
+    started.push(claude);
+    const exit = once(claude, "exit");
+    const [below] = await once(claude.stdout as NodeJS.ReadableStream, "data");
+    // Its claude goes first, and what it started is found by what it holds.
+    expect(await sweep([run])).toBe(2);
+    expect(await exit).toEqual([null, "SIGKILL"]);
+    await vi.waitFor(() => expect(isAlive(Number(below))).toBe(false));
   });
 });
 

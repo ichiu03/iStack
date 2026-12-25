@@ -20,7 +20,8 @@ const sum = (values: number[]) => values.reduce((total, value) => total + value,
 /** What a group of attempts comes to: every figure the report prints and the window shows. */
 function numbers(attempts: AttemptRow[]): ResultNumbers {
   const merged = attempts.filter((attempt) => attempt.outcome === "merged");
-  const shipped = new Set(merged.map((attempt) => attempt.ticket ?? `pr ${attempt.pr}`)).size;
+  const what = ({ repo = "", ticket, pr }: AttemptRow) => `${repo} ${ticket ?? `pr ${pr}`}`;
+  const shipped = new Set(merged.map(what)).size;
   const undone = attempts.filter((attempt) => attempt.outcome === "reverted").length;
   const everMerged = merged.length + undone;
   const minutes = attempts.map((attempt) => attempt.review_minutes);

@@ -62,11 +62,8 @@ Table `questions`: run, place, words, criteria, the ticket text's hash, answer, 
 
 ## At the join with the clean-up (#164)
 What a ticket needs while it waits, however long, and what #164 does with it:
-- **Handed-in parts are lost.** They stand at `refs/istack/pieces/<ticket>-<run>` in the mirror. `inMirror` (`traces.ts`) takes any
-  `refs/istack/<word>/<ticket>-<run>` but the saved work for what a stopped engine left, so the first look after the run ends drops it, and
-  `pruneMirror` frees the commits an hour later. Tried on `build/pstack`: one look, and the ref is gone. It hits every ticket whose
-  parts have yet to land, with a question or without. **To fix there:** list them as `saved` (removed with `dropSavedRef` and
-  `handedRef`), so that they stay until the ticket is over, with a test that looks while a part waits.
+- **Handed-in parts stay** until the ticket is over. They stand at `refs/istack/pieces/<ticket>-<run>` in the mirror, and the first
+  look after a run used to drop them, with a question or without. Fixed with the small pull requests (`inMirror`, `traces.ts`).
 - **The saved work stays** (tried in the same look), as the ticket isn't over: it goes only after a merge, or a day after its issue closed.
 - **The conversation stays** by the same rule, and **the question and its answer** are rows that nothing deletes (both read in the code, not tried).
 - **The copy, its temp folders and `answers.md` go.** Nothing needs them: the next run gets a new copy, and the answer in its brief.

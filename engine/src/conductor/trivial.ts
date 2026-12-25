@@ -4,6 +4,8 @@
 // take as trivial goes back to the same agent, once a ticket, to be done with pstack whole. See
 // docs/architecture.md, "A trivial change".
 import type { Attempt, TicketKey } from "../api.ts";
+import type { Gh } from "../gh.ts";
+import { isOwnRepo } from "../repos.ts";
 import { plain } from "../review/plain.ts";
 import { agentLine } from "./agent-words.ts";
 import { type BranchChange, NotTrivial } from "./branch-files.ts";
@@ -11,7 +13,7 @@ import { handedText } from "./handed-in.ts";
 import { GithubFiles } from "./isolation.ts";
 import { inQuotes } from "./last-try.ts";
 import { guardedFiles, isUnseen } from "./okayed-tests.ts";
-import { changeRisk, PICTURE_OR_FONT, pathsOf, whyFinal } from "./risk.ts";
+import { changeRisk, PICTURE_OR_FONT, pathsOf, rulesOf, whyFinal } from "./risk.ts";
 import type { TicketStore } from "./store.ts";
 
 /** The most characters kept of an agent's reason. */
@@ -33,24 +35,29 @@ const github = (path: string) =>
 const UNREAD = "iStack can't read all of what it changes";
 
 /** What a change does to the tests that were there and to what judges them, by the guard's own rule. */
-function touchesChecks({ files, before, links }: BranchChange): string | null {
-  const [first] = guardedFiles(files, before, links);
+function touchesChecks({ files, before, links }: BranchChange, isOwn: boolean): string | null {
+  const [first] = guardedFiles(files, before, links, isOwn);
   if (!first) return null;
   const { did, path, other } = first;
   return `it ${did} ${named(path)}${other ? "" : ", which is a test or judges the work"}`;
 }
 
-/** Why a change isn't trivial, by its files alone, or null. */
-async function byFiles(change: BranchChange, tickets: string[]): Promise<string | null> {
+/** Why a change isn't trivial, by its files and its repo's rules alone, or null. */
+async function byFiles(
+  gh: Gh,
+  repo: string,
+  change: BranchChange,
+  tickets: string[],
+): Promise<string | null> {
   const { files } = change;
   const inGithub = files.flatMap(pathsOf).find((path) => IN_GITHUB.test(path));
   if (inGithub) return github(inGithub);
   const hidden = (one: (typeof files)[number]) =>
     isUnseen(one) && !PICTURE_OR_FONT.test(one.filename);
   if (!files.length || files.some(hidden)) return UNREAD;
-  const checks = touchesChecks(change);
+  const checks = touchesChecks(change, await isOwnRepo(repo));
   if (checks) return checks;
-  const { level, raised } = await changeRisk(null, files);
+  const { level, raised } = await changeRisk(null, files, await rulesOf(gh, repo));
   if (level === "high") return raised;
   const final = whyFinal({ tickets, body: null, files });
   return final && `it can't be undone (${final})`;
@@ -70,6 +77,7 @@ type WithStore = <T>(work: (store: TicketStore) => T) => T;
 /** iStack's answer to a run that says its change is trivial: why it isn't, or null. */
 async function answer(
   withStore: WithStore,
+  gh: Gh,
   attempt: Attempt,
   read: () => Promise<BranchChange>,
 ): Promise<string | null> {
@@ -82,7 +90,7 @@ async function answer(
     ),
   );
   try {
-    return await byFiles(await read(), tickets);
+    return await byFiles(gh, repo, await read(), tickets);
   } catch (error) {
     return error instanceof GithubFiles ? github(error.path) : UNREAD;
   }
@@ -95,6 +103,7 @@ async function answer(
  */
 export async function weighTrivial(
   withStore: WithStore,
+  gh: Gh,
   attempt: Attempt,
   why: string,
   read: () => Promise<BranchChange>,
@@ -102,7 +111,7 @@ export async function weighTrivial(
   const { repo, number } = attempt;
   const before = withStore((store) => refusal(store, attempt));
   if (before && before.attempt !== attempt.attempt) return false;
-  const refused = before?.refused ?? (await answer(withStore, attempt, read));
+  const refused = before?.refused ?? (await answer(withStore, gh, attempt, read));
   withStore((store) =>
     store.keepTrivial({ repo, number }, { attempt: attempt.attempt, why, refused }),
   );
@@ -126,18 +135,21 @@ export function answered(store: TicketStore, attempt: Attempt): TrivialAnswer | 
 const notOvertaken = (store: TicketStore, { repo, number }: TicketKey) =>
   store.attempts(repo, number).filter(({ outcome }) => outcome !== "superseded");
 
-/** The claims iStack took of runs whose work the pull request `pr` holds, in order. */
-function taken(store: TicketStore, { repo, number }: TicketKey, pr: number) {
-  const runs = notOvertaken(store, { repo, number }).filter((run) => run.pr === pr);
-  const mine = new Set(runs.map(({ attempt }) => attempt));
-  return store.trivials(repo, number).filter((one) => !one.refused && mine.has(one.attempt));
+/** The ticket's runs on the branch that `pr` was opened from, which several may have handed in to (pieces.ts). */
+function onItsBranch(store: TicketStore, key: TicketKey, pr: number) {
+  const runs = notOvertaken(store, key);
+  const opened = runs.find((run) => run.pr === pr)?.branch;
+  return runs.filter(({ branch }) => branch === opened);
 }
 
-/** Those that handed in small pull requests before the run that opened `pr` from the same branch (pieces.ts). */
-function handedInBefore(store: TicketStore, key: TicketKey, pr: number) {
-  const runs = store.attempts(key.repo, key.number);
-  const opened = runs.find((run) => run.pr === pr)?.branch;
-  return runs.filter(({ outcome, branch }) => outcome === "waiting" && branch === opened);
+/** The claims iStack took of runs whose work the pull request `pr` holds, in order. */
+function taken(store: TicketStore, { repo, number }: TicketKey, pr: number) {
+  // Also of one that couldn't open it from the ticket's own branch, which had its work by then.
+  const before = onItsBranch(store, { repo, number }, pr).filter((run) => store.hasPushed(run));
+  const its = notOvertaken(store, { repo, number }).filter((run) => run.pr === pr);
+  const runs = [...its, ...before];
+  const mine = new Set(runs.map(({ attempt }) => attempt));
+  return store.trivials(repo, number).filter((one) => !one.refused && mine.has(one.attempt));
 }
 
 /** What of the pull request's work went without pstack, by which of the runs that pushed to it claimed that. */
@@ -145,7 +157,10 @@ function whatWent(store: TicketStore, { repo, number }: TicketKey, pr: number, c
   const runs = notOvertaken(store, { repo, number }).filter(
     (run) => (run.pr === pr || run.fix_pr === pr) && store.hasPushed(run),
   );
-  const all = [...runs, ...handedInBefore(store, { repo, number }, pr)];
+  const before = onItsBranch(store, { repo, number }, pr).filter(
+    (run) => run.outcome === "waiting" || store.hasPushed(run),
+  );
+  const all = [...runs, ...before];
   const pushed = all.map(({ attempt }) => attempt);
   const withIt = pushed.filter((attempt) => !claimed.includes(attempt));
   const found = "its agent found the change trivial.";

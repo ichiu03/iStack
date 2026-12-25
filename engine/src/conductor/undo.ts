@@ -22,6 +22,7 @@ import { APPROVED } from "../../../ci/test-guard.ts";
 import type { RoutedTicket } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
 import { readRunLimits } from "../registry.ts";
+import { isOwnRepo } from "../repos.ts";
 import { NEEDS_LABEL } from "../review/done-check.ts";
 import { plain } from "../review/plain.ts";
 import { readAutoMerge, withLock } from "../settings.ts";
@@ -322,9 +323,12 @@ export class Undos extends Watch<MergesDeps> {
     const tip = await this.#tip();
     const checks = await this.#checks(tip.sha, tip.branch);
     if (checks.state === "green") return this.#passes(row);
-    const alone = this.#stuck(checks, tip);
-    const isSaid = !alone || checks.todo === REQUIRE_THEM;
-    const stuck = isSaid ? alone : await this.#offFirst(alone);
+    // Only iStack's own repo is known to have had them required: another's plan may not let it.
+    const isOff = checks.unrequired === true && (await isOwnRepo(row.repo));
+    const alone = isOff
+      ? `GitHub requires no checks on ${tip.branch}, so ${REQUIRE_THEM}`
+      : this.#stuck(checks, tip);
+    const stuck = !alone || isOff ? alone : await this.#offFirst(alone);
     return { stuck, ...(await this.#stillFails(row, undo, checks.state, tip)) };
   }
 
@@ -439,7 +443,9 @@ export class Undos extends Watch<MergesDeps> {
   }
 
   /** Pushes the undo noted; what to note when that can't be done, else null. */
-  async #push({ pr }: WatchRow, head: string): Promise<Change | null> {
+  async #push({ repo, pr }: WatchRow, head: string): Promise<Change | null> {
+    // Nothing goes to GitHub while the settings' line on another repo can't be read, this branch neither.
+    await this.#place.isolation.apart?.(repo);
     const pushed = await pushUndo(this.#place, pr, head, (push) => this.#do(push));
     if (pushed === "refused") return {};
     if (pushed === "lost") return { undo_head: null, next_at: this.#in(0) };

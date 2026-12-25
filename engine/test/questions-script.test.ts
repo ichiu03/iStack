@@ -1,9 +1,12 @@
 // The user's answer to an agent's question about the product, over HTTP: as the window sends it, and as the
 // /alfred skill does on a call (agent-questions.sh). The agent's words are only ever quoted.
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { type ApprovalsWorld, approvalsWorld } from "../../test-support/autopilot-world.ts";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { ASKED } from "../../test-support/question-file.ts";
+import { callCopy } from "../../test-support/rough-claude.ts";
 import { runSkillScript } from "../../test-support/skill-script.ts";
 import { type OpenQuestions, ROUTES } from "../src/api.ts";
 import { takeQuestions } from "../src/conductor/questions.ts";
@@ -67,6 +70,22 @@ it("has the agent decide on the user's word", async () => {
   expect((await script("--decide", "7-1-0")).code).toBe(0);
   expect(await answers()).toEqual([undefined]);
   expect(await open()).toMatchObject([{ place: 1 }]);
+});
+
+it("tells a call about another repo none of these, and takes no answer to one there", async () => {
+  const [copy, settings] = [w.file("theirs"), w.file("call-settings")];
+  await callCopy(copy, "Octo/Second");
+  const there = { GIT_DIR: join(copy, ".git"), ISTACK_SETTINGS: settings };
+  const call = (...args: string[]) => runSkillScript("agent-questions.sh", args, w.port, there);
+  await writeFile(settings, "repo.octo/second=on\n");
+  expect(await call()).toEqual({ code: 0, said: "no questions from agents waiting" });
+  expect((await call("--pick", "7-1-0", "1")).code).toBe(1);
+  await writeFile(settings, "repo.octo=on\n");
+  expect(await call()).toEqual({
+    ...{ code: 1, said: expect.stringMatching(/^line 1 of the settings file/) },
+  });
+  expect((await call("--decide", "7-1-0")).code).toBe(1);
+  expect(await open()).toHaveLength(2);
 });
 
 it("does nothing when it isn't told which, or what", async () => {

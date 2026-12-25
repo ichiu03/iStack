@@ -25,7 +25,7 @@ const TABLE_RULE = /^\|[\s:|-]+$/;
 // PR text can't make the search backtrack for minutes.
 const PATH = String.raw`(?<![\w./-])(?:[\w.-]{1,100}\/){0,20}`;
 const TEST_FILE = new RegExp(
-  String.raw`${PATH}(?:[\w.-]{1,100}\.(?:test|spec)\.ts|test-[\w-]{1,100}\.sh)\b`,
+  String.raw`${PATH}(?:[\w.-]{1,100}\.(?:test|spec)\.tsx?|test-[\w-]{1,100}\.sh)\b`,
   "g",
 );
 const SCREENSHOT = new RegExp(String.raw`${PATH}[\w.-]{1,100}\.png\b`, "gi");

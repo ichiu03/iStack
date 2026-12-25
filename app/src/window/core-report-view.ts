@@ -15,6 +15,7 @@ import type {
   TicketState,
 } from "../../../engine/src/api.ts";
 import { when } from "./core-checks.ts";
+import { asksOfCopy } from "./core-leftovers.ts";
 import { quoted as inQuotes, plainProof } from "./core-names.ts";
 import { missGroup } from "./core-planted.ts";
 import { pstackGroup } from "./core-pstack.ts";
@@ -29,7 +30,7 @@ import type {
 } from "./view.ts";
 
 /** The state a ticket waits in, by what it waits for: with any other, it has moved on. */
-const WAITS_IN: Record<Exclude<CatchUpWaiting["for"], "main">, TicketState[]> = {
+const WAITS_IN: Record<Exclude<CatchUpWaiting["for"], "copy" | "main">, TicketState[]> = {
   ...{ yes: ["awaiting_approval"], stopped: ["needs_user"], sent_back: ["needs_user"] },
   ...{ check: ["in_review"], label: ["in_review"], resume: ["in_review"], clash: ["in_review"] },
   unproven: ["in_review"],
@@ -155,12 +156,19 @@ export const adviceOf = ({ recommended: { pick, why } }: CatchUpWaiting) => ({
 const stillWaits = ({ board }: State, one: CatchUpWaiting) =>
   board?.waiting.some((now) => now.number === one.number && now.for === one.for);
 
+/** The same of one that asked about a copy. */
+function settled(state: State, one: CatchUpWaiting): string | null {
+  const ticket = onBoard(state, one);
+  const asks = !state.board || (ticket && asksOfCopy(ticket));
+  return asks ? null : "It has been settled since this report.";
+}
 const mainOver = ({ board }: State): string | null =>
   board && !board.main ? "That is over: nothing is wrong with main now." : null;
 
 /** Where a ticket that waited has got to since, null while it still waits. */
 function movedOn(state: State, one: CatchUpWaiting): string | null {
   const wants = one.for;
+  if (wants === "copy") return settled(state, one);
   if (wants === "main") return mainOver(state);
   const now = onBoard(state, one)?.state;
   if (now && !WAITS_IN[wants].includes(now)) return SINCE[now];

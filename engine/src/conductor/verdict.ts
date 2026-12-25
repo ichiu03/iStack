@@ -9,6 +9,7 @@ import { CLASH, type ReviewResult } from "../review/result.ts";
 import { lastClashed, nextTry, onOthers } from "./again.ts";
 import { settledFirst } from "./clash-turns.ts";
 import { moneyLimit } from "./dispatch.ts";
+import { piecesInCheck } from "./piece-words.ts";
 import type { NewReview, Review, ReviewEnd } from "./review-rows.ts";
 import { type RoutingInput, toUser } from "./route.ts";
 import { onTicket, Refusal, type TicketStore } from "./store.ts";
@@ -111,9 +112,24 @@ export interface ClaimTerms {
   cap: number | null;
   /** `hard_multiplier`: a run going on counts at its budget times this. */
   hard: number;
+  /** The most reviews at once, over all repos; no limit when left out. */
+  most?: number;
   unpaused?: boolean;
   /** The names agents go by (NamesSetting), for a reviewer; none when no agent reviews. */
   names?: readonly string[];
+}
+
+/**
+ * Whether a head has a verdict that stands, its ticket is being reviewed, or `most` tickets are, of whatever
+ * repo: they are all checked on one Mac.
+ */
+function isTaken(store: TicketStore, review: NewReview, most = Number.POSITIVE_INFINITY): boolean {
+  const had = store.review(review);
+  if (had?.verdict && !had.stale && had.counted) return true;
+  const going = store.openReviews();
+  const { repo, number } = review;
+  const all = going.length + piecesInCheck(store);
+  return all >= most || going.some((one) => one.repo === repo && one.number === number);
 }
 
 /**
@@ -121,20 +137,19 @@ export interface ClaimTerms {
  * review one ticket at once: the ticket is in review, nothing reviews it now, and this head has no
  * verdict that stands. Its whole budget, `usd`, counts toward the day's dollars from here on, so
  * reviews and runs going on at once see each other; one that would pass the daily `cap` (null while
- * the user has it off) waits, and one with `unpaused` set isn't claimed while reviews are paused.
+ * the user has it off) waits, and so does one with `most` going on already, in whatever repo; one with
+ * `unpaused` set isn't claimed while reviews are paused.
  */
 export function claimReview(
   store: TicketStore,
   review: NewReview,
-  { usd, first = usd, cap, hard, unpaused, names = [] }: ClaimTerms,
+  { usd, first = usd, cap, hard, most, unpaused, names = [] }: ClaimTerms,
   now: Date,
 ): "claimed" | "busy" | "capped" {
   const { repo, number } = review;
   return store.transaction(() => {
-    const had = store.review(review);
-    const judged = had?.verdict && !had.stale && had.counted;
-    const open = store.openReviews().some((one) => one.repo === repo && one.number === number);
-    if (store.ticket(repo, number)?.state !== "in_review" || judged || open) return "busy";
+    if (store.ticket(repo, number)?.state !== "in_review") return "busy";
+    if (isTaken(store, review, most)) return "busy";
     if (unpaused && store.reviewPause(repo) !== undefined) return "busy";
     if (moneyLimit(store, usd, { daily_cap_usd: cap, hard_multiplier: hard }, now)) return "capped";
     store.startReview(review, usd);

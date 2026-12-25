@@ -103,6 +103,7 @@ export async function checkWorld(how: CheckerScript, given: CheckedPr = {}) {
   const told = {
     transcript: "THE BUILDER'S TRANSCRIPT",
     budgetFor: () => ({ minutes: 5, usd: 4 }),
+    kinds: [],
   };
   const ticket = { ...TICKET, risk: given.risk ?? "low", ...given.ticket };
   const dir = join(root, "copy");

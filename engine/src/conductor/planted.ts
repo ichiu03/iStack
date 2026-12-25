@@ -6,7 +6,7 @@
 // It can't be merged or pushed, count as a ticket's work or move a ticket: there is no branch and no pull
 // request, and this file writes to no table but its own and nothing to GitHub. It gives way to real work
 // that needs a check. See docs/architecture.md, "Reviewer".
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { kindsFound } from "../alfred/found-twice.ts";
@@ -19,6 +19,7 @@ import { type Reviewer, type ReviewInput, tryReview } from "../review/port.ts";
 import type { Verdict } from "../review/result.ts";
 import { reviewerNamed } from "../review/reviewers.ts";
 import { readPlanted } from "../settings.ts";
+import { removeTemp } from "./delete.ts";
 import { moneyLimit, type StartLimits, startLimits } from "./dispatch.ts";
 import type { NewPlant, PlantEnd, PlantOutcome } from "./planted-rows.ts";
 import { mostCost, type ReviewsDeps, stopLeft } from "./reviews.ts";
@@ -185,7 +186,8 @@ export class Plants {
 
   #dueIn(store: TicketStore, { reviewer, every, budget, real, limits }: Due): boolean {
     const { repo } = this.#deps;
-    if (store.openPlants().some((one) => one.repo === repo) || isBusy(store, repo)) return false;
+    // One at a time over all repos: its check installs the packages, on the one Mac.
+    if (store.openPlants().length > 0 || isBusy(store, repo)) return false;
     if (store.checksSincePlant(repo, reviewer.name) < every) return false;
     // Its copy is main's newest commit: on a broken one, a check may fail it for what isn't its own.
     if (mainHolds(store, repo, this.#now()) !== null) return false;
@@ -222,7 +224,7 @@ export class Plants {
       const id = signal.aborted ? null : this.#claim(due, plant);
       if (id !== null) await this.#check(id, due.reviewer, input);
     } finally {
-      await rm(dir, { recursive: true, force: true });
+      await removeTemp(dir);
     }
   }
 
@@ -277,6 +279,8 @@ export class Plants {
     const { pid, started } = await this.#deps.runner.owner();
     for (const plant of this.#withStore((store) => store.openPlants())) {
       const mine = plant.owner_pid === pid && plant.owner_started === started;
+      // Another repo's that this engine has is its own watch's, beside this one.
+      if (mine && plant.repo !== this.#deps.repo) continue;
       if (mine ? this.#running : await ownerRuns(plant)) continue;
       await stopLeft(plant);
       this.#end(plant.id, { outcome: "unknown", said: "iStack stopped while it ran", usd: null });

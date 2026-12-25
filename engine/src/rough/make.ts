@@ -13,17 +13,20 @@ import { toItsEnd } from "../conductor/claude-adapter.ts";
 import {
   claudeTemp,
   DENIED,
+  letIn,
   RUN_TEMP_DIRS,
   runEnv,
   sandboxFor,
   workerSettings,
 } from "../conductor/claude-worker.ts";
+import { removeAll } from "../conductor/delete.ts";
+import { CLAUDE_TEMP } from "../conductor/isolation.ts";
 import { findSecret } from "../conductor/secrets.ts";
 import { ghPath } from "../gh.ts";
 import { readClaudeResult, runGroup } from "../review/claude.ts";
 import { copyBranch, tipOf } from "../review/clone.ts";
 import { schemaErrors } from "../review/result.ts";
-import { filesIn, type RoughFile, removeTemp } from "./kept.ts";
+import { filesIn, type RoughFile } from "./kept.ts";
 import { brief, PAGE, system, WORDS } from "./prompt.ts";
 import type { Rough } from "./rows.ts";
 
@@ -38,6 +41,8 @@ export interface MakeDeps {
   url: string;
   command?: string | undefined;
   engineFiles: string[];
+  /** Folders its shell may not read but for its own places in them (kept-places.ts). */
+  shut: string[];
   /** What he runs on (roles.ts). */
   terms: RoleTerms;
   paid: ReturnType<typeof payFrom>;
@@ -52,9 +57,13 @@ export interface Made {
 }
 
 /** The workers' settings (workerSettings) with no host at all to reach. */
-function settings(desk: string, tmp: string, clone: string, engineFiles: string[]): string {
+function settings(
+  [desk, tmp, clone, temp]: [desk: string, tmp: string, clone: string, temp: string],
+  { engineFiles, shut }: Pick<MakeDeps, "engineFiles" | "shut">,
+): string {
+  const made = sandboxFor(desk, tmp, engineFiles, [clone]);
   const { sandbox, ...rest } = JSON.parse(
-    workerSettings(sandboxFor(desk, tmp, engineFiles, [clone])),
+    workerSettings(letIn(made, shut, [desk, tmp, clone, temp])),
   );
   return JSON.stringify({ ...rest, sandbox: { ...sandbox, network: { allowedDomains: [] } } });
 }
@@ -107,7 +116,7 @@ export async function make(rough: Rough, deps: MakeDeps, run: FilingRun): Promis
   await writeFile(join(tmp, "npmrc"), "", { mode: 0o600 });
   try {
     const rules = await system(rough.kind);
-    const set = settings(desk, tmp, clone, deps.engineFiles);
+    const set = settings([desk, tmp, clone, claudeTemp(session)], deps);
     const whole = { signal, started, dirs: [dir, claudeTemp(session)] };
     const raw = await deps.paid(async (usd) => {
       const out = await toItsEnd(whole, (how) =>
@@ -126,6 +135,6 @@ export async function make(rough: Rough, deps: MakeDeps, run: FilingRun): Promis
     if (!files) throw new Shown("what he made is too big to keep.");
     return read(raw, rough, foldersOf(dir, clone), files);
   } finally {
-    await removeTemp(claudeTemp(session));
+    await removeAll(claudeTemp(session), CLAUDE_TEMP);
   }
 }

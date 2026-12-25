@@ -9,22 +9,22 @@
 // those. Once any of it has run, iStack opens nothing in its two folders, nor the paths of these: a
 // link may be there.
 import { type ChildProcess, execFile, spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { closeSync, constants, existsSync, openSync } from "node:fs";
-import { open, readFile, rm, writeFile } from "node:fs/promises";
+import { open, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { preinstall, preinstallEnv } from "../conductor/claude-adapter.ts";
-import { claudeTemp, runEnv } from "../conductor/claude-worker.ts";
+import { runEnv } from "../conductor/claude-worker.ts";
 import { ELECTRON, electronVars } from "../conductor/electron.ts";
 import { makeTemp } from "../conductor/isolation.ts";
 import type { Gh } from "../gh.ts";
+import { type WebSetting, webSetting } from "../prove/web-setting.ts";
 import { packageRoot } from "../registry.ts";
 import { copyPr } from "../review/clone.ts";
-import { endLeft } from "./left.ts";
 import { type LockPlaces, locked } from "./lock.ts";
+import { markOf, removeTry } from "./owner.ts";
 import { TRY_LOOK } from "./pictures.ts";
 import type { TryPull } from "./pull.ts";
 
@@ -45,13 +45,16 @@ export interface CopyRequest {
   /** Where git fetches from; GitHub when not given. */
   url?: string;
   env: NodeJS.ProcessEnv;
-  /** An empty folder everything goes in. */
+  /** The folder everything goes in, and the session it is named after (newTry). */
   dir: string;
+  session: string;
   /** Stops whatever is running for it. */
   signal: AbortSignal;
   say: (line: string) => void;
   /** More folders its code may use, for tests. */
   more?: string[];
+  /** Its repo is not iStack itself (isIstack), so it is a web app, behind the tighter lock. */
+  web: boolean;
 }
 
 export interface Copy {
@@ -65,6 +68,8 @@ export interface Copy {
   lock: LockPlaces;
   /** The file its programs print to. */
   log: string;
+  /** How it is started when it is a web app; null for iStack's own. */
+  web: WebSetting | null;
 }
 
 export interface OpenOptions {
@@ -197,23 +202,33 @@ async function step(what: string, command: string[], copy: Copy, signal: AbortSi
   if (code !== 0) throw new Error(`${what} failed: ${await lastLines(copy)}`);
 }
 
+/** Whether a package.json names packages the version needs. */
+function needsPackages(text: string): boolean {
+  const { dependencies, devDependencies } = JSON.parse(text) as Record<string, object | undefined>;
+  return Object.keys({ ...dependencies, ...devDependencies }).length > 0;
+}
+
 /** The commit's files with their packages, no script of theirs run but Electron's own download (electron.ts). */
-async function install(copy: Copy, tmp: string, signal: AbortSignal): Promise<void> {
+async function install(copy: Copy, says: string, tmp: string, signal: AbortSignal): Promise<void> {
   const said = await preinstall(
     { dir: copy.root, tmp, lock: copy.lock, keep: false },
     copy.env,
     signal,
   );
   const electron = join(copy.root, ELECTRON);
-  if (!existsSync(electron)) throw new Error(`Its packages couldn't be installed: ${said}`);
+  const wanted = copy.web ? join(copy.root, "node_modules") : electron;
+  if ((!copy.web || needsPackages(says)) && !existsSync(wanted)) {
+    throw new Error(`Its packages couldn't be installed: ${said}`);
+  }
+  if (copy.web) return;
   const env = { ...copy.env, ...(await electronVars(tmp)) };
   await step("Getting Electron", [copy.node, electron], { ...copy, env }, signal);
 }
 
 /** The pull request's commit, copied, installed and built in `dir`; `clean` ends and removes it. */
-export function appCopy({ gh, repo, pull, url, env, dir, signal, say, more = [] }: CopyRequest) {
-  const session = randomUUID();
-  const mark = join(dir, "mark");
+export function appCopy(request: CopyRequest) {
+  const { gh, repo, pull, url, env, dir, session, signal, say, more = [] } = request;
+  const mark = markOf(dir);
   return {
     async make(): Promise<Copy> {
       const node = await findNode(env);
@@ -225,35 +240,25 @@ export function appCopy({ gh, repo, pull, url, env, dir, signal, say, more = [] 
         ...{ baseRef: branch, defaultBranch: branch, dir, env, signal },
       });
       signal.throwIfAborted();
+      // As it was committed: none of its code has run, and copyPr leaves no links.
+      const says = await readFile(join(root, "package.json"), "utf8").catch(() => "{}");
+      const web = request.web ? webSetting(says) : null;
       const tmp = await makeTemp({ log: join(dir, "a.log"), session }, HERE, "");
       await writeFile(mark, "", { flag: "wx" });
       const own = copyEnv(env, tmp, root, session);
       // npm is found on the PATH it runs with, so the lock is told that one.
       const engine = { ...env, PATH: own.PATH };
       const lock = { env: engine, own: [root, tmp, ...more], read: [dir], mark, node };
-      const copy = { root, env: own, node, lock, log: join(dir, "app.log") };
+      const copy = { root, env: own, node, lock, log: join(dir, "app.log"), web };
       say("Installing its packages from the lockfile (a few minutes) …");
-      await install(copy, tmp, signal);
+      await install(copy, says, tmp, signal);
+      if (web) return copy; // its script builds what it needs
       say("Building it …");
       await step("The build", ["pnpm", "run", "build"], copy, signal);
       return copy;
     },
-    /**
-     * Ends whatever it left running, then deletes it. Answers null, or in plain words what is still
-     * there: with one of its programs running, nothing is deleted, since it could put a link to the
-     * user's files in the way.
-     */
-    async clean(): Promise<string | null> {
-      const left = existsSync(mark) ? await endLeft(mark) : null;
-      if (left) return `${left} Its copy is still in ${dir}.`;
-      // From the window this runs on Electron's node, which takes a .asar file, as Electron itself in
-      // the copy has, for a folder: it could never delete it.
-      Object.assign(process, { noAsar: true });
-      const gone = { recursive: true, force: true, maxRetries: 10, retryDelay: 200 };
-      await rm(claudeTemp(session), gone);
-      await rm(dir, gone);
-      return null;
-    },
+    /** Ends whatever it left running, then deletes it. Answers null, or what is still there (removeTry). */
+    clean: () => removeTry(dir),
   };
 }
 

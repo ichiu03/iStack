@@ -200,6 +200,7 @@ async function hostileReview(answer: unknown) {
       signal: new AbortController().signal,
     },
     budgetFor: () => ({ minutes: 5, usd: 2 }),
+    kinds: [],
   });
   const fake = await fakeClaude(root, answer);
   const env = {

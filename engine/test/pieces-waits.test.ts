@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { asLeftByADeadEngine, sqlOn } from "../../test-support/one-owner-world.ts";
 import {
+  type Answers,
   closeWorlds,
   OWN,
   type PieceWorld,
@@ -13,7 +14,10 @@ import {
   WHOLE,
 } from "../../test-support/piece-world.ts";
 import { answer, reviewWorld, scripted } from "../../test-support/review-world.ts";
+import { LEFT_OUT } from "../src/conductor/piece-github.ts";
+import { MOST_ROUNDS } from "../src/conductor/piece-next.ts";
 import { NEEDS_USER_LABEL } from "../src/conductor/run.ts";
+import { claimReview } from "../src/conductor/verdict.ts";
 
 afterEach(closeWorlds);
 const LONG = { timeout: 60_000 };
@@ -126,8 +130,53 @@ describe("a ticket whose small pull requests aren't answered", LONG, () => {
     expect(w.pieces()).toEqual(["1 landed"]);
   });
 
+  it("shares that slot with the small ones of the user's other repos", async () => {
+    const w = await ranWorld([`${part(1)}${WHOLE}`]);
+    w.another(8);
+    const db = w.file("conductor.db");
+    const elsewhere = (state: string, { pid, started }: { pid: number; started: string }) =>
+      sqlOn(
+        db,
+        `PRAGMA foreign_keys = OFF;
+          UPDATE pieces SET repo = 'octo/second', number = 7, state = '${state}', owner_pid = ${pid},
+            owner_started = '${started}' WHERE number = 8 OR repo <> '${FAKE_REPO}'`,
+      );
+    // Another repo's watch in this engine sees to that one.
+    elsewhere("checking", await w.engine.runner.owner());
+    await w.look(3);
+    expect(w.pieces()).toEqual(["1 open"]);
+    // Nobody does once its engine is gone, so it doesn't hold the slot for good.
+    elsewhere("checking", { pid: 2 ** 30, started: "x" });
+    await w.look(2);
+    expect(w.pieces()).toEqual(["1 landed"]);
+  });
+
+  it("holds up the claim of a review too, also when its check began meanwhile", async () => {
+    const w = await ranWorld([`${part(1)}${WHOLE}`]);
+    await w.settle();
+    expect(w.state()).toBe("in_review");
+    w.another(8);
+    sqlOn(w.file("conductor.db"), "UPDATE pieces SET state = 'checking' WHERE number = 8");
+    const { pid, started } = await w.engine.runner.owner();
+    const claim = (most: number) =>
+      w.read((store) =>
+        claimReview(
+          store,
+          {
+            ...{ repo: FAKE_REPO, number: 7, attempt: 1, pr: 202, head: "h", base: "main" },
+            ...{ adapter: "claude", owner_pid: pid, owner_started: started },
+            started_at: w.clock.now.toISOString(),
+          },
+          { usd: 1, cap: null, hard: 1, most },
+          w.clock.now,
+        ),
+      );
+    expect(claim(1)).toBe("busy");
+    expect(claim(2)).toBe("claimed");
+  });
+
   it("goes on by one yes for ten runs that handed in parts, and then asks for another", async () => {
-    const after = async (runs: number) => {
+    const after = async (runs: number, handed = true) => {
       const w = await ranWorld([part(1), WHOLE]);
       // As if it were the last of that many.
       const others = Array.from({ length: runs - 1 }, (_, i) => `SELECT ${i + 1} AS a`).join(
@@ -141,7 +190,10 @@ describe("a ticket whose small pull requests aren't answered", LONG, () => {
         `PRAGMA foreign_keys = OFF;
           UPDATE attempts SET attempt = ${runs}; UPDATE pieces SET attempt = ${runs};
           INSERT INTO attempts (attempt, ${columns}, ${rest})
-            SELECT a, ${columns}, ${rest} FROM attempts, (${others})`,
+            SELECT a, ${columns}, ${rest} FROM attempts, (${others});
+          CREATE TEMP TABLE part AS SELECT * FROM pieces;
+          UPDATE part SET state = 'landed', over = 1;
+          ${handed ? others.replaceAll(/SELECT (\d+) AS a( UNION )?/g, "UPDATE part SET attempt = $1; INSERT INTO pieces SELECT * FROM part;") : ""}`,
       );
       await w.settle();
       expect(w.pieces(runs)).toEqual(["1 landed"]);
@@ -149,6 +201,39 @@ describe("a ticket whose small pull requests aren't answered", LONG, () => {
     };
     expect(await after(9)).toBe("approved");
     expect(await after(10)).toBe("awaiting_approval");
+    // The others only asked the user something (questions.ts).
+    expect(await after(10, false)).toBe("approved");
+  });
+
+  it("counts those of them whose big pull request couldn't be opened, and asks at that too", async () => {
+    const turns = Array.from({ length: MOST_ROUNDS + 1 }, (_, i) => `${part(i + 1)}${WHOLE}`);
+    const w = await ranWorld(turns);
+    w.github.before = (args) => {
+      if (args[1] === "create" && !args.includes("--base")) throw new Error("body is too long");
+    };
+    for (let run = 1; run <= MOST_ROUNDS; run++) {
+      expect(w.state()).toBe("approved");
+      await w.settle();
+      await w.go();
+    }
+    expect(w.state()).toBe("awaiting_approval");
+    expect(w.attempts()).toHaveLength(MOST_ROUNDS);
+  }, 300_000);
+
+  it("counts what each check of a part cost in the day it began", async () => {
+    const answers: Answers = { "Title 1": "block" };
+    const w = await ranWorld([`${part(1)}${WHOLE}`], { answers });
+    const runs = w.attempts().reduce((sum, { usd }) => sum + (usd ?? 0), 0);
+    await w.look(2);
+    expect(w.rows()).toMatchObject([{ state: "open", tries: 1, usd: 1 }]);
+    const before = w.clock.now.toISOString();
+    w.pass(24 * 60 * 60_000);
+    const today = w.clock.now.toISOString();
+    answers["Title 1"] = "ship";
+    await w.look();
+    expect(w.pieces()).toEqual(["1 landed"]);
+    const since = (at: string) => w.read((store) => store.spentSince(at));
+    expect([since(today), since(before) - runs]).toEqual([1, 2]);
   });
 
   it("asks for a new yes when the ticket changed since the last, and lands nothing meanwhile", async () => {
@@ -182,7 +267,7 @@ describe("someone else's hand in it", LONG, () => {
   it("sends the ticket to the user when it is a push to a small pull request", async () => {
     const w = await first();
     w.github.push(pieceOf(1, 1));
-    await users(w, "pushed to small pull request #201");
+    await users(w, `pushed to small pull request #201. ${LEFT_OUT}`);
   });
 
   it("sends the ticket to the user when they closed one", async () => {

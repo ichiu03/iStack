@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { webSetting } from "../prove/web-setting.ts";
 import { packageRoot } from "../registry.ts";
 import { PROVE } from "./evidence.ts";
+import { type Clone, git, hardened, SAFE } from "./isolation.ts";
 
 const TOOL = join(packageRoot(import.meta.dirname), "engine/src/prove");
 
@@ -25,11 +26,27 @@ function isFile(path: string): boolean {
 }
 
 /**
- * Whether it is what opens the app in `dir`: a web app its package.json says how to start (web-setting.ts),
- * in a repo with no tool of its own. A link there is followed nowhere.
+ * Whether the repo has a tool of its own that opens its app: PROVE, as an ordinary file in `commit`, which is
+ * its default branch's newest. Never asked of a run's clone or a pull request's files: an agent could bring
+ * one, and it would run behind the wider lock (proof-desk.ts). Throws when git can't say.
  */
-export function opensApp(dir: string): boolean {
-  if (isFile(join(dir, PROVE)) || !isFile(join(dir, "package.json"))) return false;
+export async function hasOwnTool(git: (args: string[]) => Promise<string>, commit: string) {
+  return /^100(644|755) blob /.test(await git(["ls-tree", "--full-tree", commit, "--", PROVE]));
+}
+
+/** The same of a run's repo, as the engine's mirror has its default branch. */
+export const defaultTool = ({ mirror, defaultBranch }: Clone, env: NodeJS.ProcessEnv) =>
+  hasOwnTool(
+    (args) => git(["-C", mirror, ...SAFE, ...args], hardened(env)),
+    `refs/heads/${defaultBranch}`,
+  );
+
+/**
+ * Whether it is what opens the app in `dir`: a web app its package.json says how to start (web-setting.ts),
+ * in a repo with no tool of its `own` (hasOwnTool). A link there is followed nowhere.
+ */
+export function opensApp(dir: string, own: boolean): boolean {
+  if (own || !isFile(join(dir, "package.json"))) return false;
   try {
     webSetting(readFileSync(join(dir, "package.json"), "utf8"));
     return true;

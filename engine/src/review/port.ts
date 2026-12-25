@@ -100,6 +100,8 @@ export interface ReviewInput {
     before?: string;
     /** Why the packages `before` names mustn't be installed outside a sandbox; null when they may. */
     unsafePackages?: string | null;
+    /** Whether the repo has a tool of its own that opens its app, by its default branch. */
+    ownTool?: boolean;
   };
   ticket: ReviewTicket | null;
   proof: {

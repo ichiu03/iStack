@@ -15,6 +15,7 @@ import { askingParts, checkersPart, tastePart } from "./agent-parts.ts";
 import { decisionLine } from "./decision-parts.ts";
 import { adviceLine, noFoot, noteLine } from "./group-parts.ts";
 import { button, choices, icon, part } from "./kitchen-parts.ts";
+import { copyNotes } from "./leftover-parts.ts";
 import { toDrafts } from "./problem-parts.ts";
 import { askedParts, noPstackPart, PART, readingOrder } from "./review-parts.ts";
 import { toRough } from "./rough-parts.ts";
@@ -91,6 +92,7 @@ function drawText(ticket: TicketView, act: Act): Child[] {
         h("p", { "data-testid": IDS.because }, because),
         ticket.hasLog && openLog(act),
       ),
+    ...copyNotes(ticket, act, { note: "k-because", button: "k-soft" }),
     ...askingParts(ticket, act, "k-soft"),
     toDrafts(ticket, act, "k-soft", "k-go"),
     ...drawFinished(ticket, act),

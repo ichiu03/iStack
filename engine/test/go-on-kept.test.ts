@@ -4,6 +4,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ASKS,
@@ -20,6 +21,8 @@ import { cloudWorld } from "../../test-support/cloud-world.ts";
 import { faultyGit } from "../../test-support/faulty-git.ts";
 import { asLeftByADeadEngine, sqlOn } from "../../test-support/one-owner-world.ts";
 import type { Attempt } from "../src/api.ts";
+import { Cleanups } from "../src/conductor/cleanup.ts";
+import { cleanLeftovers, findLeftovers } from "../src/conductor/leftovers.ts";
 import { Runner } from "../src/conductor/run.ts";
 
 const wait = { timeout: 10_000, interval: 20 };
@@ -51,6 +54,15 @@ const hanging = async (script: string) => {
   await expect.poll(() => existsSync(x.file("hanging")), wait).toBe(true);
 };
 
+/** The clean-up's look at everything, with a temp folder of the test's own. */
+async function cleanUp() {
+  const temp = x.file("temp");
+  await mkdir(temp, { recursive: true });
+  await new Cleanups({ runner: x.runner, temp }).look();
+  return temp;
+}
+const MERGED = "UPDATE tickets SET state = 'merged', github = 'closed'";
+
 /** The first run over, with nothing of its work saved. */
 async function kept() {
   git.fails(NAME);
@@ -63,6 +75,12 @@ const isSaved = () => {
   expect(saved()).toMatchObject({ lost: null, further: true });
   expect(saved()?.kept).toBeUndefined();
   expect(existsSync(first().worktree)).toBe(false);
+};
+
+/** Its folder is all there is of what was refused: that is the user's to say, not iStack's to delete. */
+const isAsked = () => {
+  expect(existsSync(first().worktree)).toBe(true);
+  expect(x.read((store) => store.keptCopies(KEY))).toMatchObject([{ attempt: 1, choice: null }]);
 };
 
 it.each([
@@ -160,6 +178,20 @@ describe("a run whose work couldn't be saved", FLOW, () => {
     isSaved();
   });
 
+  it("stays kept when its folder can't be looked at, which isn't one that is gone", async () => {
+    const { worktree } = await kept();
+    git.works();
+    const work = join(worktree, "../../..");
+    await rename(work, x.file("aside"));
+    await writeFile(work, ""); // any look below it fails now
+    await x.runner.recover();
+    expect(saved()).toMatchObject({ saved: null, kept: true });
+    await rm(work);
+    await rename(x.file("aside"), work);
+    await new Runner(x.runner.deps).recover(); // to which it is due at once
+    isSaved();
+  });
+
   it("is let go of when its folder is gone by hand", async () => {
     const { worktree } = await kept();
     await rm(worktree, { recursive: true });
@@ -197,7 +229,7 @@ describe("a run whose work couldn't be saved", FLOW, () => {
     await x.run(`${WORK}${does}\n${OUT_OF_MONEY}`);
     expect(saved()).toMatchObject({ saved: null, lost: expect.stringContaining(lost) });
     expect(saved()?.kept).toBeUndefined();
-    expect(existsSync(first().worktree)).toBe(false);
+    isAsked();
   });
 
   it.each([
@@ -214,7 +246,7 @@ git commit -qm Sub`,
     expect(saved()?.lost).toBeTruthy();
     expect(saved()?.kept).toBeUndefined();
     expect(x.saved()).toContain("committed.txt");
-    expect(existsSync(first().worktree)).toBe(false);
+    isAsked();
   });
 
   it.each([
@@ -250,7 +282,7 @@ git update-ref HEAD $(git commit-tree -p HEAD -m "$i" HEAD^{tree}); done`,
     });
     expect(saved()?.kept).toBeUndefined();
     expect(x.saved()).toContain("uncommitted.txt");
-    expect(existsSync(first().worktree)).toBe(false);
+    isAsked();
   });
 
   it("isn't when its branch is back before where it began", async () => {
@@ -265,7 +297,7 @@ git update-ref HEAD $(git commit-tree -p HEAD -m "$i" HEAD^{tree}); done`,
     const big = "head -c 22000000 /dev/urandom > big.bin; git add -A";
     await x.run(`${WORK}${big}\n${COMMITS}${OUT_OF_MONEY}`);
     expect(saved()?.kept).toBeUndefined();
-    expect(existsSync(first().worktree)).toBe(false);
+    isAsked();
   });
 
   it("isn't when git's own check refuses its commits", async () => {
@@ -273,15 +305,33 @@ git update-ref HEAD $(git commit-tree -p HEAD -m "$i" HEAD^{tree}); done`,
     await x.run(`${WORK}${rules}${COMMITS}${OUT_OF_MONEY}`);
     expect(saved()).toMatchObject({ saved: null, lost: expect.stringContaining("fsck error") });
     expect(saved()?.kept).toBeUndefined();
-    expect(existsSync(first().worktree)).toBe(false);
+    isAsked();
   });
 
-  it("loses its folder too once its ticket's work is merged", async () => {
-    const { worktree } = await kept();
-    sql("UPDATE tickets SET state = 'merged', github = 'closed'");
-    await x.runner.dropSaves();
-    expect(existsSync(worktree)).toBe(false);
-    expect(saved()).toBeUndefined();
+  it("stays while a clean-up is due, unasked, and goes with all of its work once that is saved", async () => {
+    git.fails(REST); // so the work it had committed is saved, and the rest is only in its folder
+    await x.run(`${WORK}${OUT_OF_MONEY}`);
+    const { worktree, log: logged } = first();
+    const asked = () => x.read((store) => [store.keptCopies(KEY), store.keptSaved(KEY)]);
+    const refs = () => x.inMirror("for-each-ref", "refs/istack/saved");
+    sql(MERGED); // so all that is left of the ticket is due
+    const temp = await cleanUp();
+    const deps = { runner: x.runner, temp };
+    const { items } = await findLeftovers(deps);
+    expect(items).toEqual([]);
+    await cleanLeftovers(deps, { shown: [], yes: [] });
+    expect(await readFile(join(worktree, "uncommitted.txt"), "utf8")).toBe("rest\n");
+    expect([asked(), saved()?.kept, refs() !== ""]).toEqual([[[], undefined], true, true]);
+    expect(existsSync(logged)).toBe(true); // beside it is what the save goes by
+    git.works();
+    await x.runner.recover();
+    isSaved();
+    await cleanUp();
+    expect([asked(), saved(), refs()]).toEqual([[[], undefined], undefined, ""]);
+    const db = new DatabaseSync(x.file("conductor.db"));
+    expect(db.prepare("SELECT * FROM save_points").all()).toEqual([]);
+    db.close();
+    expect(x.read((store) => store.keptClones())).toEqual([]);
   });
 });
 
@@ -291,8 +341,8 @@ describe("a clone another engine kept", () => {
     git.works();
     sql(`UPDATE attempts SET owner_pid = ${process.ppid}, owner_started = ''`);
     await x.runner.recover();
-    sql("UPDATE tickets SET state = 'merged', github = 'closed'");
-    await x.runner.dropSaves();
+    sql(MERGED);
+    await cleanUp();
     expect(existsSync(worktree)).toBe(true);
     expect(saved()?.kept).toBe(true);
   });

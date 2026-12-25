@@ -23,6 +23,7 @@ import { autopilotPill } from "./autopilot-parts.ts";
 import { callCard } from "./call-parts.ts";
 import { decisionLine } from "./decision-parts.ts";
 import { adviceLine, groupBox, groupHeading, noteLine, parts } from "./group-parts.ts";
+import { copyNotes } from "./leftover-parts.ts";
 import { toDrafts } from "./problem-parts.ts";
 import { repoName } from "./repo-name.ts";
 import { askedParts, noPstackPart, PART, readingOrder } from "./review-parts.ts";
@@ -344,6 +345,7 @@ const text = (ticket: TicketView, act: Act): Child[] => [
       h("p", { "data-testid": IDS.because }, ticket.because),
       ticket.hasLog && fullLog(act),
     ),
+  ...copyNotes(ticket, act, { note: "arc-because", button: "arc-button arc-small" }),
   ...askingParts(ticket, act, "arc-button arc-small"),
   tastePart(ticket.taste, act, "arc-button arc-small"),
   toDrafts(ticket, act, "arc-button arc-small", "arc-button arc-main"),

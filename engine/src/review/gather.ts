@@ -186,8 +186,8 @@ export interface GatherRequest {
   ticket?: TicketText;
   /** The files kept of what the ticket's runs showed (keptFiles); left out when that isn't known. */
   kept?: string[];
-  /** The kinds of mistake found in the repo before; left out where nobody kept them, as in `pnpm review`. */
-  kinds?: string[];
+  /** The kinds of mistake found in the repo before; none where nobody kept them, as in `pnpm review`. */
+  kinds: string[];
   /** The review's budget for a ticket of this size (null: no ticket, or no `size:` label). */
   budgetFor: (size: string | null) => ReviewInput["budget"];
   signal: AbortSignal;
@@ -229,6 +229,7 @@ export async function gatherInput(request: GatherRequest): Promise<ReviewInput> 
       ...{ repo, number, title: pr.title, body: pr.body, baseRef: pr.baseRefName },
       ...{ base: copy.mergeBase, head, diff: copy.diff, clone: copy.clone, changed: copy.changed },
       ...{ before: copy.before, unsafePackages: copy.unsafePackages },
+      ownTool: copy.ownTool,
     },
     ticket,
     proof: {
@@ -240,7 +241,7 @@ export async function gatherInput(request: GatherRequest): Promise<ReviewInput> 
     transcript: request.transcript,
     rules: copy.rules,
     budget: request.budgetFor(ticket?.size ?? null),
-    kinds: request.kinds ?? [],
+    kinds: request.kinds,
     signal: request.signal,
   };
 }

@@ -1,7 +1,7 @@
 // How a small pull request is judged: by a fresh agent that didn't write it, on what its author says it does
 // and what the engine asks of every piece, with the ticket the user approved beside it. It decides nothing of
 // what happens next; pieces.ts does.
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RoutedTicket } from "../api.ts";
@@ -9,6 +9,7 @@ import { type ReviewSettings, reviewBudget } from "../registry.ts";
 import { gatherInput, type TicketText } from "../review/gather.ts";
 import { type Reviewer, tryReview } from "../review/port.ts";
 import { findings, quoted } from "./brief.ts";
+import { removeTemp } from "./delete.ts";
 import { EVERY } from "./piece-github.ts";
 import type { PieceRow } from "./piece-rows.ts";
 import type { RunnerDeps } from "./run.ts";
@@ -49,6 +50,8 @@ export interface Check {
   ticket: RoutedTicket;
   piece: PieceRow & { pr: number; tip: string };
   approved: string | null;
+  /** The kinds of mistake found in the repo before (kindsFound). */
+  kinds: string[];
   settings: ReviewSettings;
   reviewer: Reviewer;
   signal: AbortSignal;
@@ -61,14 +64,14 @@ export interface Check {
  */
 export async function checkPiece(
   { gh, env, isolation }: RunnerDeps,
-  { ticket, piece, approved, settings, reviewer, signal, started }: Check,
+  { ticket, piece, approved, kinds, settings, reviewer, signal, started }: Check,
 ): Promise<{ answer: Answer; usd: number | null }> {
   const dir = await mkdtemp(join(tmpdir(), "istack-review-"));
   try {
     const { repo, pr } = piece;
     const input = await gatherInput({
       ...{ gh, repo, pr, dir, env, signal, url: isolation.remote?.(repo) },
-      ...{ ticket: pieceTicket(ticket, piece, approved), transcript: null },
+      ...{ ticket: pieceTicket(ticket, piece, approved), transcript: null, kinds },
       budgetFor: (size) => reviewBudget(settings, size),
     });
     if (input.pr.head !== piece.tip) throw new Error(`its head moved to ${input.pr.head}`);
@@ -80,6 +83,6 @@ export async function checkPiece(
     }
     return { answer: { is: "none", why: summary }, usd: costUsd };
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await removeTemp(dir);
   }
 }

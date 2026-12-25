@@ -203,6 +203,8 @@ export interface WorkerContext {
   pstack?(began?: string): Promise<string>;
   /** The engine's own files a worker may neither read nor write. */
   engineFiles: string[];
+  /** Folders it may not read but for its own places in them: other repos' work is there (kept-places.ts). */
+  shut?: string[];
   /** The engine's places, tools and environment (see RunnerDeps). */
   deps: WorkerDeps;
   /** The GitHub login gh is signed in as: whose PRs count as the engine's. */
@@ -409,8 +411,11 @@ export interface WorkerRun {
    * null when it hasn't. Absent when its agent can't go on with one.
    */
   conversation?(): Promise<string | null>;
-  /** Removes its isolation; answers what couldn't be removed, or null. */
-  discard(): Promise<string | null>;
+  /**
+   * Removes its isolation, but not its copy when `keepCopy`: that holds something nowhere else. Answers
+   * what couldn't be removed, or null.
+   */
+  discard(keepCopy?: boolean): Promise<string | null>;
   /** Its usage for the ledger; throws when there is none (it never got going). */
   usage(): Promise<WorkerUsage>;
 }

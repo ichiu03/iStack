@@ -12,6 +12,7 @@ import {
 import { askingParts, checkersPart, tastePart } from "./agent-parts.ts";
 import { decisionLine } from "./decision-parts.ts";
 import { adviceLine, noFoot, noteLine } from "./group-parts.ts";
+import { copyNotes } from "./leftover-parts.ts";
 import { type Icon, icon } from "./midnight-art.ts";
 import { button, part, segments } from "./midnight-parts.ts";
 import { toDrafts } from "./problem-parts.ts";
@@ -180,6 +181,7 @@ export const ticketPage = (ticket: TicketView, away: boolean, act: Act): VNode =
       ...readingOrder(
         ticket,
         [
+          ...copyNotes(ticket, act, { note: "because", button: "soft small" }),
           toDrafts(ticket, act, "soft small", "go"),
           ...askingParts(ticket, act, "soft small"),
           written(PART.built, IDS.finished, ticket.finished ?? null),

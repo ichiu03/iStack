@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Attempt } from "../api.ts";
 import type { Gh } from "../gh.ts";
+import { OF_PR, refuseNames } from "../private-names.ts";
 import { checkPack } from "./cloud-pack.ts";
 import {
   type Check,
@@ -421,6 +422,7 @@ export async function pushWork(
   if (result.body === null) return null;
   const secret = findSecret(`${result.title ?? ""}\n${result.body}`);
   if (secret) throw new Error(`its PR's title or body holds what looks like a secret: ${secret}`);
+  await refuseNames((await clone.apart?.()) ?? null, OF_PR, `${result.title}\n${result.body}`);
   await takeIn(clone, attempt, result, env);
   return serial(clone.mirror, async () => {
     const made = await harvest(clone, attempt, env);

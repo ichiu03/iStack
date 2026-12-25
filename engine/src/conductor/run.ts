@@ -10,10 +10,12 @@ import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promi
 import { rowOf } from "../alfred/correction-rows.ts";
 import type { Attempt, PlanWords, RoutedTicket, RunOutcome, TicketKey } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
-import { type AttemptRow, appendRow, SCHEMA_VERSION } from "../ledger/ledger.ts";
+import { othersPlaces } from "../kept-places.ts";
+import { type AttemptRow, appendRow, rowRepo, SCHEMA_VERSION } from "../ledger/ledger.ts";
 import type { PriceTable } from "../ledger/prices.ts";
 import { pstackHome, pstackInUse } from "../pstack/in-use.ts";
-import { type RunLimits, readRunLimits } from "../registry.ts";
+import { type RunLimits, readRepo, readRunLimits } from "../registry.ts";
+import { reposOf } from "../repos.ts";
 import { roughHome } from "../rough/kept.ts";
 import { forRun, namedIn } from "../rough/on-ticket.ts";
 import { readCloud, readCloudKey } from "../settings.ts";
@@ -23,25 +25,19 @@ import { agentLine, readPlan } from "./agent-words.ts";
 import { type BranchChange, NotTrivial } from "./branch-files.ts";
 import { isOver } from "./clashes.ts";
 import { CLONE_GONE, claudeCode, command, saving, startedAt } from "./claude-adapter.ts";
+import { toolEnv } from "./claude-worker.ts";
 import { cloudBeside, forgetOthers } from "./cloud-kept.ts";
 import { endStray } from "./cloud-strays.ts";
 import { type Conversations, conversationsBeside, conversationsIn } from "./conversations.ts";
 import { takeDecisions } from "./decision-log.ts";
 import type { KeptLog } from "./decision-rows.ts";
+import { removeAll } from "./delete.ts";
 import type { CloudRoom, Owner } from "./dispatch.ts";
 import { disputeOf, noteDispute, usersToSettle } from "./dispute.ts";
-import { dropTree } from "./drop-tree.ts";
 import { NOT_SHOWN, showsFix, takenDir, takeShown } from "./evidence.ts";
 import { type Evidence, evidenceOf } from "./evidence-kept.ts";
 import { type Draft, handedText, MOST_DRAFTS, problemText, readDrafts } from "./handed-in.ts";
-import {
-  dropSavedRef,
-  handedRef,
-  type IsolationPlaces,
-  mirrorOf,
-  savedRef,
-  savedRuns,
-} from "./isolation.ts";
+import { dropSavedRef, type IsolationPlaces, mirrorOf, savedRef } from "./isolation.ts";
 import { CALLED_TRIVIAL, plainWhy, triesOf } from "./last-try.ts";
 import { commitsLeft, filesLeft } from "./left-out.ts";
 import { isOutside } from "./outside.ts";
@@ -66,6 +62,7 @@ import { afterTaste, keepLeft, leftOf, picksOf, queuedTastes, readTastes } from 
 import type { Asked } from "./taste-rows.ts";
 import { answered, trivialWhy, weighTrivial } from "./trivial.ts";
 import { undoneFor } from "./undo-words.ts";
+import { type Held, makeRoom, removeHeld, unsavedIn, unsavedInMirror } from "./unsaved.ts";
 import {
   type BuiltPlan,
   type CloudPlaces,
@@ -230,6 +227,8 @@ interface Live {
   refused?: string;
   /** Why a fix run's PR moved on without it (Superseded). */
   superseded?: string;
+  /** Other repos' folders, which it may not read. */
+  shut: string[];
   started: number;
 }
 
@@ -256,26 +255,42 @@ const id = (attempt: Attempt) => `${attempt.repo}#${attempt.number}/${attempt.at
 const message = (error: unknown) => (error as Error).message;
 
 /**
- * When the process `pid` started, as `ps -o lstart` prints it in UTC (so engines with different
- * time zones agree); null when there is no such process, or ps can't say.
+ * When the process `pid` started, as `ps -o lstart` prints it in UTC and in no language's own way (so
+ * engines with different time zones and languages agree); null when there is no such process, or ps
+ * can't say.
  */
 export async function processStart(pid: number): Promise<string | null> {
-  const env = { ...process.env, TZ: "UTC" };
+  const env = { ...process.env, TZ: "UTC", LC_ALL: "C" };
   const started = await command("ps", ["-o", "lstart=", "-p", String(pid)], env).catch(() => "");
   return started.trim() || null;
 }
 
+/** How processStart writes it: "Thu Dec 24 09:38:12 2026". */
+const STARTED = /^[A-Z][a-z]{2} [A-Z][a-z]{2} +\d{1,2} [\d:]{8} \d{4}$/;
+
+/** Whether a process has this pid, someone else's too. */
+function isAlive(pid: number): boolean {
+  try {
+    return process.kill(pid, 0);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+
 /**
  * Whether the engine that owns an attempt (or a review) still runs: its pid runs a process that
- * started when the owner did. An owner whose start time was never known ("") counts as running while its pid
- * runs, so an unknown start never makes a live engine's runs look orphaned.
+ * started when the owner did. What can't be told counts as running while its pid runs: a start time never
+ * known (""), one that `ps` wrote in the user's language, or `ps` not answering. So no live engine's runs
+ * look orphaned, and nothing that is still used is deleted.
  */
 export async function ownerRuns({
   owner_pid,
   owner_started,
 }: Pick<Attempt, "owner_pid" | "owner_started">): Promise<boolean> {
+  if (!isAlive(owner_pid)) return false;
+  if (!STARTED.test(owner_started)) return true;
   const started = await processStart(owner_pid);
-  return started !== null && (owner_started === "" || started === owner_started);
+  return started === null || started === owner_started;
 }
 
 /** Logs and briefs hold the issue and the run's output: readable by the user only. */
@@ -397,6 +412,7 @@ export class Runner {
       over,
       drafts: [],
       tastes: [],
+      shut: [],
     };
   }
 
@@ -476,6 +492,7 @@ export class Runner {
         this.evidence.folder,
         this.#cloudFolder,
       ],
+      shut: live.shut,
       deps: {
         gh: deps.gh,
         env: deps.env,
@@ -532,14 +549,7 @@ export class Runner {
     this.live.set(id(attempt), live);
     let ended: Promise<void> | undefined;
     try {
-      await this.#openLog(live);
-      if (this.#withStore((store) => store.keptClones()).some(isOf(attempt)))
-        await this.#saveKept(attempt);
-      live.saved = this.#withStore((store) => savedFor(store, attempt));
-      live.hard = (await readRunLimits(this.deps.registryFile)).hard_multiplier;
-      await this.#retake(live);
-      await this.#ontoLanded(live);
-      await this.#resume(live);
+      await this.#ready(live);
       if (!live.stopped) {
         const work = this.#work(live, body);
         ({ ended } = await work.start());
@@ -553,6 +563,22 @@ export class Runner {
     }
     if (!ended) return this.#end(live, {}); // stopped before it had a worker: it never gets one
     this.#track(this.#watch(live, ended));
+  }
+
+  async #ready(live: Live): Promise<void> {
+    await this.#openLog(live);
+    // First: this run is to go on from what is saved now.
+    if (this.#withStore((store) => store.keptClones()).some(isOf(live.attempt)))
+      await this.#saveKept(live.attempt);
+    live.saved = this.#withStore((store) => savedFor(store, live.attempt));
+    live.hard = (await readRunLimits(this.deps.registryFile)).hard_multiplier;
+    await this.#retake(live);
+    await this.#ontoLanded(live);
+    live.shut = await this.#shut(live.attempt);
+    await this.#resume(live);
+    // Before there is any work, whose clone could be deleted: its path may hold someone's.
+    const older = await makeRoom(this.deps.isolation, live.attempt, toolEnv(this.deps.env));
+    if (older) this.#write(live, older);
   }
 
   /** Takes its ticket's own branch as GitHub has it, for the first run since the user sent the ticket on. */
@@ -581,6 +607,12 @@ export class Runner {
     if (!now) return;
     this.#withStore((store) => store.transaction(() => store.keepSaved(run, now)));
     live.saved = this.#withStore((store) => savedFor(store, attempt));
+  }
+
+  /** The folders that other repos' work is in, too. */
+  async #shut(attempt: Attempt): Promise<string[]> {
+    const { settingsFile, registryFile } = this.deps;
+    return othersPlaces(attempt, settingsFile, await reposOf(settingsFile, registryFile));
   }
 
   /**
@@ -719,13 +751,14 @@ export class Runner {
   /**
    * GitHub clearly won't run it, or its job couldn't open what it was sent, and nothing has run: the claim is taken back, as if it had never been, and
    * the ticket goes on by itself on the Mac, once there is room there. It says so once: the ticket
-   * keeps why, and GitHub isn't asked again for it before the user's next yes.
+   * keeps why, and GitHub isn't asked again for it before the user's next yes. A copy that holds something
+   * stays, for the run on the Mac to move out of its way (makeRoom).
    */
   async #toMac(live: Live, why: string): Promise<void> {
     const { attempt } = live;
     const { repo, number } = attempt;
     this.#write(live, `runs on the Mac instead: ${why}`);
-    await live.work?.discard();
+    await this.#clear(live);
     const now = this.now();
     const stopped = this.#withStore((store) =>
       store.transaction(() => {
@@ -921,7 +954,7 @@ export class Runner {
     const picked = await this.#picksMade(live, pr);
     const saved = await this.#keepWork(live, verdict.outcome, pr);
     await this.#keepConversation(live);
-    if (!saved?.kept) await this.#discard(live);
+    const holds = saved?.kept ? null : await this.#clear(live);
     const cost = await this.#cost(live, outcome);
     const ended_at = this.now().toISOString();
     const end = { ...verdict, pr, usd: cost.usd, ended_at };
@@ -929,7 +962,7 @@ export class Runner {
       store.transaction(() => {
         if (!store.endAttempt(keyOf(attempt), end)) return false;
         const well = !live.stopped && !outcome.failure;
-        const how = { outcome: end.outcome, pr: pr !== null, well, picked, decisions };
+        const how = { outcome: end.outcome, pr: pr !== null, well, picked, decisions, holds };
         keepSaid(store, live, { ...how, now: ended_at });
         if (pr !== null) checkAgain(store, live, end);
         return true;
@@ -943,11 +976,6 @@ export class Runner {
     const said = verdict.reason ? ` (${verdict.reason})` : "";
     this.#write(live, claimed ? `ended: ${verdict.outcome}${said}` : "ended elsewhere");
     await this.#closeLog(live);
-  }
-
-  async #discard(live: Live): Promise<void> {
-    const left = (await live.work?.discard()) ?? null;
-    if (left) this.#write(live, `couldn't remove its clone: ${left}`);
   }
 
   /**
@@ -991,14 +1019,84 @@ export class Runner {
     const { text = null, committed = null } = (await live.work?.planned?.()) ?? {};
     live.planned = { ...readPlan(text, live.attempt.worktree), committed: committed === true };
     if (live.planned.words) this.#write(live, "it handed in its plan");
-    if (committed)
-      this.#write(live, "it committed changes too, which are thrown away: it only plans");
+    if (committed) this.#write(live, "it committed changes too, which aren't used: it only plans");
   }
 
   /** Reads what a last look found. */
   async #looked(live: Live): Promise<void> {
     const said = await live.work?.looked?.();
     if (said) live.found = handedText(said, live.attempt.worktree) || undefined;
+  }
+
+  /**
+   * What an ended run's copy holds that isn't on GitHub, for the user (unsavedIn); null when nothing, or
+   * unless it stands `alone`, when all of it is saved in the mirror. An agent that never `begun` left
+   * nothing. Throws when that can't be told now.
+   */
+  async holds(attempt: Attempt, alone: boolean, begun = true): Promise<Held | null> {
+    const elsewhere = this.#isInCloud(attempt);
+    const check = { ...this.#check(attempt), attempt, begun, elsewhere };
+    // The saved work goes too once the ticket is over: what is asked about is all that GitHub lacks.
+    if (!alone && (await unsavedIn({ ...check, saved: true })) === null) return null;
+    return unsavedIn({ ...check, saved: false });
+  }
+
+  /** Deletes a run's copy, which `holds` found to hold just this; false when it holds something else by now, and stays. */
+  removeCopy(attempt: Attempt, held: Held | null, alone: boolean, begun = true): Promise<boolean> {
+    const place = { in: this.deps.isolation.workDir };
+    const now = (worktree: string) => this.holds({ ...attempt, worktree }, alone, begun);
+    return removeHeld(attempt.worktree, place, held, now);
+  }
+
+  /** What of the work a ticket's tries saved in the mirror isn't on GitHub; throws as `holds` does. */
+  savedOnly(ticket: TicketKey): Promise<Held | null> {
+    return unsavedInMirror({ ...this.#check(ticket), attempt: ticket });
+  }
+
+  #check({ repo, number }: TicketKey) {
+    const { isolation: places, env } = this.deps;
+    const { fetchMs: timeoutMs = TIMING.fetchMs } = this.#timing;
+    const key = { repo, number };
+    const [runs, pieces] = this.#withStore((store) => [
+      store.attempts(repo, number),
+      store.ticketPieces(key),
+    ]);
+    const all = [...runs.flatMap(({ pr, fix_pr }) => [pr, fix_pr]), ...pieces.map(({ pr }) => pr)];
+    const prs = all.filter((one) => one != null);
+    return { places, env: toolEnv(env), prs: [...new Set(prs)], timeoutMs };
+  }
+
+  /**
+   * Removes what an ended run leaves on this machine, but its copy only when that holds nothing that is
+   * nowhere else. Answers what it holds, for the user to decide on.
+   */
+  async #clear(live: Live): Promise<Held | null> {
+    const held = await this.#clearCopy(live);
+    const left = await live.work?.discard(true);
+    if (left) this.#write(live, `couldn't remove its clone: ${left}`);
+    return held;
+  }
+
+  /** Deletes its copy, unless it holds something, which is answered, or can't be checked. */
+  async #clearCopy(live: Live): Promise<Held | null> {
+    const { attempt, worked } = live;
+    const held = await this.holds(attempt, false, worked).catch((error) => {
+      this.#write(live, `its copy stays, as iStack couldn't check it: ${message(error)}`);
+      return undefined;
+    });
+    // Not what: a file's path may name another repo, which a log never says. The window tells the user.
+    if (held)
+      this.#write(
+        live,
+        `its copy stays, for it holds work that is nowhere else: ${attempt.worktree}`,
+      );
+    if (held !== null) return held ?? null;
+    const said = await this.removeCopy(attempt, null, false, worked).then(
+      (gone) => (gone ? null : "its copy stays, for something was only just saved in it"),
+      (error) => `couldn't remove its clone: ${message(error)}`,
+    );
+    if (said) this.#write(live, said);
+    return null;
   }
 
   /**
@@ -1041,7 +1139,7 @@ export class Runner {
       this.#write(live, `couldn't keep what it showed: ${message(error)}`);
     }
     await takenDir(attempt.log)
-      .then(dropTree)
+      .then((dir) => removeAll(dir, { in: dirname(attempt.log) }))
       .catch(() => {});
   }
 
@@ -1097,7 +1195,7 @@ export class Runner {
   /**
    * Tries again to save the work of runs that are over whose clone was kept, as that failed: of all of them, each
    * after a while that grows with its tries, or at once of the one ticket `of`, whose next run is about to
-   * start. Then the clone goes.
+   * start. Then the clone goes, but for one that holds something else: about that the user is asked.
    */
   #saveKept(of?: TicketKey): Promise<void> {
     const now = this.#savingKept.then(async () => {
@@ -1121,14 +1219,15 @@ export class Runner {
   readonly #isDue = (run: Attempt) => (this.#tried.get(id(run))?.due ?? 0) <= Date.now();
 
   async #saveAgain(run: Attempt): Promise<void> {
-    const live = this.#newLive(run, "");
+    const live = { ...this.#newLive(run, ""), worked: true };
     live.work = this.#work(live, "", true);
     await this.#openLog(live);
     try {
       const got = await saving(live.work.saveAgain?.());
       await this.#noteLast(live, got);
       if (!got?.kept) {
-        await this.#discard(live);
+        const holds = await this.#clear(live);
+        if (holds) this.#withStore((store) => store.askAboutCopy(run, holds));
         return;
       }
       const times = (this.#tried.get(id(run))?.times ?? 0) + 1;
@@ -1164,7 +1263,7 @@ export class Runner {
 
   /**
    * Forgets what was saved of a run while it worked: it handed that in, or took it back. The row goes last,
-   * and stays when the ref can't go: dropSaves then has both.
+   * and stays when the ref can't go: the clean-up then has both.
    */
   async #dropSaved(attempt: Attempt): Promise<null> {
     if (!this.#withStore((store) => store.savedBy(attempt))) return null;
@@ -1207,40 +1306,6 @@ export class Runner {
     await (live.ending ? live.over.promise : this.#saveGoing(live));
     if (live.ending) await live.over.promise;
     return this.#withStore((store) => store.savedBy(live.attempt)) ?? null;
-  }
-
-  /**
-   * Deletes the saved work of tickets whose work has merged, also what an engine that died never noted. A
-   * ticket closed without that keeps it: it may be all there is of it.
-   */
-  async dropSaves(): Promise<void> {
-    const over = this.#withStore((store) =>
-      store.tickets().filter((one) => one.state === "merged" && isOver(store, one)),
-    );
-    for (const repo of new Set(over.map((ticket) => ticket.repo))) {
-      const its = new Set(over.flatMap((ticket) => (ticket.repo === repo ? [ticket.number] : [])));
-      await this.#dropSavesOf(repo, its).catch((error) =>
-        console.error(`istack engine: couldn't delete saved work of ${repo}: ${message(error)}`),
-      );
-    }
-  }
-
-  async #dropSavesOf(repo: string, numbers: Set<number>): Promise<void> {
-    const { isolation, env } = this.deps;
-    const kept = this.#withStore((store) => store.keptClones());
-    for (const run of kept.filter((one) => one.repo === repo && numbers.has(one.number))) {
-      if (await this.#claimKept(run)) await this.#work(this.#newLive(run, ""), "", true).discard();
-      else numbers.delete(run.number); // the engine that has it does all this
-    }
-    for (const run of await savedRuns(isolation, repo, env)) {
-      if (numbers.has(run.number)) await dropSavedRef(isolation, run, env);
-    }
-    for (const run of await savedRuns(isolation, repo, env, "pieces")) {
-      if (numbers.has(run.number)) await dropSavedRef(isolation, run, env, handedRef(run));
-    }
-    this.#withStore((store) => {
-      for (const number of numbers) store.dropSaved({ repo, number });
-    });
   }
 
   /**
@@ -1300,7 +1365,7 @@ export class Runner {
   async #weigh(live: Live, read: () => Promise<BranchChange>): Promise<boolean> {
     if (live.trivial === undefined) return false;
     const withStore = <T>(work: (store: TicketStore) => T) => this.#withStore(work);
-    const took = await weighTrivial(withStore, live.attempt, live.trivial, read);
+    const took = await weighTrivial(withStore, this.deps.gh, live.attempt, live.trivial, read);
     live.withoutPstack = took;
     const said = took
       ? "iStack takes it as that"
@@ -1427,6 +1492,7 @@ export class Runner {
         recorded_at: ended.toISOString(),
         ticket: attempt.number,
         pr,
+        ...rowRepo(attempt.repo, await readRepo(this.deps.registryFile)),
         type: ticket?.type ?? null,
         risk: ticket?.risk ?? null,
         size: ticket?.size ?? null,
@@ -1628,7 +1694,7 @@ const STOPS: [RegExp, string][] = [
   ],
   [
     BRANCH_MOVED,
-    "someone else changed or deleted its own branch on GitHub, so put that back first",
+    "someone else changed or deleted its own branch on GitHub. Send the ticket back and then on again, to go on from the branch as it is now",
   ],
 ];
 
@@ -1728,6 +1794,8 @@ interface Leaves {
   picked: boolean;
   decisions: KeptLog | null;
   now: string;
+  /** What its copy, which stays, holds. */
+  holds: Held | null;
 }
 
 const NOT_ASKED: KeptLog = { log: null, note: "It went without pstack, so it kept none." };
@@ -1743,12 +1811,13 @@ function keepAsked(store: TicketStore, { attempt, tastes, handed }: Live, how: L
 /** Keeps what a run handed in besides its work, by how it ended. */
 function keepSaid(store: TicketStore, live: Live, how: Leaves): void {
   const { attempt, drafts, planned } = live;
-  const { outcome, picked, decisions } = how;
+  const { outcome, picked, decisions, holds } = how;
   if (picked) store.madeTastes(attempt);
   if (decisions) {
     const spared = live.withoutPstack && decisions.log === null;
     store.keepDecisions(keyOf(attempt), spared ? NOT_ASKED : decisions);
   }
+  if (holds) store.askAboutCopy(attempt, holds);
   store.keepSpotted(attempt, drafts);
   keepAsked(store, live, how);
   if (outcome === "planned" && planned?.words) {

@@ -49,4 +49,40 @@ describe("a change called trivial that comes in parts", { timeout: 60_000 }, () 
     ]);
     expect((await w.shown()).without_pstack).toContain("Part of it went without pstack");
   });
+
+  it("still says so when a later run is the one to open the big pull request", async () => {
+    const w = await ranWorld([part(1), `${WHOLE}${TRIVIAL}`, ALL_IN]);
+    await w.settle();
+    await w.go();
+    w.github.before = (args) => {
+      if (args[1] === "create") throw new Error("body is too long");
+    };
+    await w.look(3);
+    w.github.before = () => {};
+    await w.go();
+    await w.settle();
+    expect(w.attempts().map(({ outcome }) => outcome)).toEqual(["waiting", "failed", "pr"]);
+    expect((await w.shown()).without_pstack).toContain("Part of it went without pstack");
+  });
+
+  it.each([
+    ["alone", ""],
+    ["after a good part", part(2)],
+    ["in a part too", part(2, { file: ".github/y.yml" })],
+  ])("isn't trivial, nor a failed try, with something in .github/ %s", async (_, before) => {
+    const secretly = "mkdir -p .github && echo x > .github/x.yml\n";
+    const w = await ranWorld([part(1), `${before}${secretly}${WHOLE}${TRIVIAL}`]);
+    await w.settle();
+    await w.go();
+    expect(w.attempts()[1]).toMatchObject({ outcome: "not_trivial" });
+    expect(w.attempts()[1]?.reason).toContain(".github");
+    expect(w.subjects("--all")).toEqual(["Part 1"]);
+  });
+
+  it("is told to ask for one pull request when it came as parts alone", async () => {
+    const w = await ranWorld([`${part(1)}${TRIVIAL}`]);
+    expect(w.attempts()).toMatchObject([{ outcome: "failed" }]);
+    expect(w.attempts()[0]?.reason).toContain("such a change is one pull request");
+    expect(w.pieces()).toEqual([]);
+  });
 });

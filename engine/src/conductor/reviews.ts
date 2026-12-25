@@ -3,7 +3,7 @@
 // (review-judge.ts), acts on the verdict (verdict.ts), and posts the one review comment. Also notices a PR merged or closed while its
 // ticket waits on it. Everything that reaches GitHub is this file's plain code; the reviewer only
 // answers. See docs/architecture.md, "Reviewer".
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Attempt, EvidencePage, RoutedTicket, TicketKey } from "../api.ts";
@@ -14,7 +14,14 @@ import {
   readRunLimits,
   reviewBudget,
 } from "../registry.ts";
-import { markStale, postOnce, postReview, renderReview } from "../review/comment.ts";
+import {
+  markStale,
+  orShort,
+  postOnce,
+  postReview,
+  renderReview,
+  wordless,
+} from "../review/comment.ts";
 import { doneCheck, leftToUser } from "../review/done-check.ts";
 import { readFacts } from "../review/facts.ts";
 import { type PrView, readCi, viewPr } from "../review/gather.ts";
@@ -31,12 +38,14 @@ import { settledFirst } from "./clash-turns.ts";
 import { clashWaits, NO_CHECKS, ONLY_GITHUB } from "./clashes.ts";
 import { descendants, signal as signalAll } from "./claude-adapter.ts";
 import { toolEnv } from "./claude-worker.ts";
+import { removeTemp } from "./delete.ts";
 import { NEVER_FITS, startLimits } from "./dispatch.ts";
 import { disputeComment, disputeMarker } from "./dispute.ts";
 import { evidenceOf, keptFiles } from "./evidence-kept.ts";
 import { type Asking, groupFor, mayCost, type Now, stillEnough } from "./group.ts";
 import { defaultTip, mirrorNow } from "./isolation.ts";
 import { testsNote } from "./okayed-tests.ts";
+import { piecesInCheck } from "./piece-words.ts";
 import { type Head, noteHead, prWaits } from "./pr-waits.ts";
 import { withAnswers } from "./questions.ts";
 import { type Bill, failedReview, type Judged, judgeReview } from "./review-judge.ts";
@@ -397,7 +406,9 @@ export class Reviews {
   async #leftToUs(review: Review): Promise<boolean> {
     const { pid, started } = await this.#deps.runner.owner();
     const ours = review.owner_pid === pid && review.owner_started === started;
-    return ours || !(await ownerRuns(review));
+    // Another repo's is on the list of that repo's own watch, beside this one, so it is none of ours.
+    if (ours) return review.repo === this.#deps.repo;
+    return !(await ownerRuns(review));
   }
 
   /**
@@ -461,8 +472,9 @@ export class Reviews {
     if (!unsaid.length || !(await this.#enabled())) return;
     try {
       for (const one of unsaid) {
-        const comment = disputeComment(ticket, one);
-        await postOnce(this.#gh, repo, pr, { marker: disputeMarker(ticket, one), body: comment });
+        const marker = disputeMarker(ticket, one);
+        const post = (body: string) => postOnce(this.#gh, repo, pr, { marker, body });
+        await orShort(post, disputeComment(ticket, one), disputeComment(ticket, one, false));
         this.#withStore((store) => store.saidDispute(ticket, one.attempt));
       }
     } catch (error) {
@@ -800,8 +812,7 @@ export class Reviews {
     const ci = green ? "green" : "red";
     const none = { reviewer: { ...NONE, name: settings.adapter }, trial: false };
     const asked = green ? this.#toAsk(settings.adapter) : none;
-    const pieces = this.#withStore((store) => store.openPieces(repo)); // they share its slot
-    const checks = pieces.filter((one) => one.state === "checking").length;
+    const checks = this.#withStore(piecesInCheck);
     if (!asked || this.#running.size + checks >= settings.concurrency) return;
     const [review, context, { names }] = await Promise.all([
       this.#newReview(watched, pr, asked.reviewer.name),
@@ -821,7 +832,8 @@ export class Reviews {
     const seen = { head: pr.headRefOid, tip };
     this.#withStore((store) => store.seeTip(repo, watched.pr, pr.baseRefName, seen));
     const { daily_cap_usd: cap, hard_multiplier: hard } = await startLimits(this.#deps.runner.deps);
-    const terms = { usd, first, cap, hard, unpaused: !asked.trial, names };
+    const most = settings.concurrency;
+    const terms = { usd, first, cap, hard, most, unpaused: !asked.trial, names };
     this.#claim(
       { ...watched, ...asked, ...asking, ci, review, settings, context },
       green ? terms : FREE,
@@ -958,7 +970,7 @@ export class Reviews {
       this.#discard(review, { usd: bill.usd, failed: bill.ran }); // only if it is still open
       this.#waits(review, why);
     } finally {
-      if (dir) await rm(dir, { recursive: true, force: true });
+      if (dir) await removeTemp(dir);
     }
   }
 
@@ -1037,7 +1049,8 @@ export class Reviews {
     if (!review.comment) return;
     try {
       if (!(await this.#enabled())) return; // the poll after they are on again posts it
-      const { id: comment } = await postReview(this.#gh, review.repo, review.pr, review.comment);
+      const post = (body: string) => postReview(this.#gh, review.repo, review.pr, body);
+      const { id: comment } = await orShort(post, review.comment, wordless(review.comment));
       this.#withStore((store) => store.setReviewComment(review, comment));
     } catch (error) {
       this.#say(id(review), `couldn't post its comment: ${message(error)}`); // the next poll tries

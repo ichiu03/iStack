@@ -1,6 +1,8 @@
 // Whether one of the engine's own calls (gh, git push) failed for a reason outside the run: the
-// network, GitHub down or limiting, gh missing or signed out. Such a run isn't a failed try. Only for
+// network, GitHub down or limiting, gh missing or signed out, or a line of the settings that can't be read. Such a run isn't a failed try. Only for
 // the engine's own errors, never for text a worker could have written.
+
+import { OddSettings } from "../repos.ts";
 
 /** By what gh, git or Node says of it. Anything else counts as the run's own failure. */
 const OUTSIDE: RegExp[] = [
@@ -24,7 +26,7 @@ function said(error: unknown): string {
 const REJECTED = /\[(?:remote )?rejected\]/;
 
 export function isOutside(error: unknown): boolean {
-  if ((error as { killed?: boolean }).killed) return true;
+  if ((error as { killed?: boolean }).killed || error instanceof OddSettings) return true;
   const words = said(error);
   return !REJECTED.test(words) && OUTSIDE.some((pattern) => pattern.test(words));
 }

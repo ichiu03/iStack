@@ -22,6 +22,7 @@ import { ROUGH_TABLE, type RoughStore, roughStore } from "../rough/rows.ts";
 import { AGAIN_TABLES, type AgainStore, againStore } from "./again-rows.ts";
 import { AUTOPILOT_TABLES, type AutopilotStore, autopilotStore } from "./autopilot-rows.ts";
 import { CATCH_UP_TABLES, type CatchUpStore, catchUpStore } from "./catch-up-rows.ts";
+import { CLEANUP_TABLES, type CleanupStore, cleanupStore } from "./cleanup-rows.ts";
 import { CLOUD_TABLES, type CloudStore, cloudStore } from "./cloud-rows.ts";
 import { DECISIONS_TABLE, type DecisionStore, decisionStore } from "./decision-rows.ts";
 import { KEPT_TABLES, type KeptStore, keptStore } from "./kept-rows.ts";
@@ -275,6 +276,7 @@ export interface TicketStore
     StartStore,
     WaitStore,
     SentBackStore,
+    CleanupStore,
     AlfredStore,
     NameStore,
     MergeStore,
@@ -450,6 +452,7 @@ function connect(file: string): DatabaseSync {
     db.exec(AWAITED_TABLE);
     db.exec(KEPT_TABLES);
     db.exec(PIECE_TABLES);
+    db.exec(CLEANUP_TABLES);
     db.exec(ONE_WAYS_TABLE);
     db.exec(LOOKS_TABLE);
     db.exec(RETESTS_TABLE);
@@ -531,6 +534,7 @@ export function openStore(file: string): TicketStore {
       UNION ALL SELECT usd, 0, started_at FROM earlier_reviews
       UNION ALL SELECT usd - charge, charge, started_at FROM planted_checks
       UNION ALL SELECT usd - charge, charge, started_at FROM pieces WHERE started_at IS NOT NULL
+      UNION ALL SELECT usd, 0, started_at FROM earlier_piece_checks
       UNION ALL SELECT usd - charge, charge, started_at FROM pstack_updates
       UNION ALL SELECT iif(ended_at IS NULL, 0, usd), iif(ended_at IS NULL, usd, 0), started_at
         FROM alfred_runs) WHERE started_at >= :since`,
@@ -618,6 +622,7 @@ export function openStore(file: string): TicketStore {
     ...decisionStore(db),
     ...keptStore(db),
     ...pieces,
+    ...cleanupStore(db),
     ...problemStore(db),
     ...autopilotStore(db),
     ...roughStore(db),

@@ -4,7 +4,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readdir, readFile, writeFile } from "node:fs/promises";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type CantDoWorld,
   COMMITS,
@@ -14,6 +14,8 @@ import {
   OUT_OF_MONEY,
   WORK,
 } from "../../test-support/cant-do-world.ts";
+
+vi.setConfig({ testTimeout: 60_000 }); // whole runs with real git, up to three a test
 
 let x: CantDoWorld;
 const again = async () => (await x.shown()).again;

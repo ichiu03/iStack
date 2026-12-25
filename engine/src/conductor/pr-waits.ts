@@ -6,7 +6,14 @@ import { APPROVAL_LABEL, type LabelEvent } from "../../../ci/test-guard.ts";
 import type { TicketKey } from "../api.ts";
 import { forRepo, type Gh, listed } from "../gh.ts";
 import { changedFiles, guardedChanges, testsWhy, unokayed } from "./okayed-tests.ts";
-import { type ChangedFile, type ChangeRisk, cantBeUndone, changeRisk, leftOut } from "./risk.ts";
+import {
+  type ChangedFile,
+  type ChangeRisk,
+  cantBeUndone,
+  changeRisk,
+  leftOut,
+  rulesOf,
+} from "./risk.ts";
 import type { TicketStore } from "./store.ts";
 
 /** Whether a person put `tests-approved` on last: a workflow of the PR's own could add it too. */
@@ -162,7 +169,8 @@ export async function realRisk(
   pr: number,
 ) {
   const files = await changedFiles(gh, repo, pr);
-  const risk = await changeRisk(store.ticket(repo, number)?.risk ?? null, files);
+  const label = store.ticket(repo, number)?.risk ?? null;
+  const risk = await changeRisk(label, files, await rulesOf(gh, repo));
   if (risk.level === "high" && risk.raised) store.raiseRisk({ repo, number }, risk.raised);
   return { ...risk, files };
 }

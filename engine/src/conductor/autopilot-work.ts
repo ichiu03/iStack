@@ -6,7 +6,7 @@ import { leftOpenBy } from "./clashes.ts";
 import * as limits from "./dispatch.ts";
 import { NO_GROUP } from "./group.ts";
 import { DRAFT, goesElsewhere, MISSED, OTHER_BRANCH } from "./merges.ts";
-import { piecesWaiting, type Waiting } from "./piece-words.ts";
+import { piecesInCheck, piecesWaiting, type Waiting } from "./piece-words.ts";
 import { risky } from "./pr-waits.ts";
 import { isLevel } from "./risk.ts";
 import type { TicketStore } from "./store.ts";
@@ -212,14 +212,15 @@ export function progress(store: TicketStore, ticket: RoutedTicket, most: number)
   const running = store.openReviews();
   const mine = running.find((one) => one.repo === repo && one.number === number);
   const last = store.latestReview(repo, number);
-  const waits = state === "in_review" && !mine && (last?.verdict !== "ship" || last.stale);
   const small = state === "approved" ? piecesWaiting(store, ticket) : undefined;
+  const big = state === "in_review" && !mine && (last?.verdict !== "ship" || last.stale);
+  const waits = big || small?.piece?.state === "open";
   const checked = small?.piece?.state === "checking" ? small.piece.started_at : null;
   const at = small ? ` ${small.piece?.n ?? "whole"}` : "";
   return {
     to: `${state} ${store.attempts(repo, number).length} ${last?.started_at}${at}`,
     review: mine?.started_at ?? checked,
-    queued: waits && running.length >= most,
+    queued: waits && running.length + piecesInCheck(store) >= most,
   };
 }
 

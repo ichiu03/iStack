@@ -9,6 +9,8 @@ export interface FakeIssue {
   labels: string[];
   state: "OPEN" | "CLOSED";
   createdAt: string;
+  /** When it was closed, for the cleanup's `gh issue view`. */
+  closedAt?: string;
 }
 
 export type FakeWorld = Map<number, FakeIssue>;
@@ -32,6 +34,14 @@ const asJson = (one: FakeIssue) => ({ ...one, labels: one.labels.map((name) => (
 
 export const FAKE_REPO = "owner/repo";
 
+/** Which `gh` command a call is, such as "issue view"; it must name `repo` last. */
+export function commandFor(repo: string, args: readonly string[]): string {
+  if (args.slice(-2).join(" ") !== `-R ${repo}`) {
+    throw new Error(`gh call without -R ${repo} last: gh ${args.join(" ")}`);
+  }
+  return args.slice(0, 2).join(" ");
+}
+
 /**
  * Answers `gh issue list --label status:triage --state open` and `gh issue view <n>`, which fails
  * as gh does for an issue not in the world (deleted). Every call must end `-R <repo>`, so gh's
@@ -40,10 +50,7 @@ export const FAKE_REPO = "owner/repo";
 export function fakeGh(github: () => FakeWorld, calls: string[][] = [], repo = FAKE_REPO): Gh {
   return async (args) => {
     calls.push(args);
-    if (args.slice(-2).join(" ") !== `-R ${repo}`) {
-      throw new Error(`gh call without -R ${repo} last: gh ${args.join(" ")}`);
-    }
-    const command = args.slice(0, 2).join(" ");
+    const command = commandFor(repo, args);
     if (command === "issue list") {
       const open = [...github().values()].filter(
         (one) => one.state === "OPEN" && one.labels.includes("status:triage"),

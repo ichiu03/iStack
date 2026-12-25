@@ -4,6 +4,7 @@
 import { type Child, h, type VNode } from "../window/h.ts";
 import { type Act, IDS, type TicketView } from "../window/view.ts";
 import { CHECKERS } from "./agent-parts.ts";
+import { isCopyNote } from "./leftover-parts.ts";
 import { CHECKS, checksBody, SEE } from "./see-parts.ts";
 import { TESTS, testsPart } from "./tests-part.ts";
 import { askedParts, WANTED } from "./wanted-part.ts";
@@ -20,11 +21,11 @@ const RISKY = "The risky parts";
 
 /**
  * The parts that come first, by their keys: why it needs the user, in sight without a scroll (midnight has
- * that under its title), what was built, whether that went without pstack and how to try it, then the proof: `done`, the proof the user
- * wanted and what fresh agents found.
+ * that under its title), with what it asks about a copy, what was built, whether that went without pstack and how
+ * to try it, then the proof: `done`, the proof the user wanted and what fresh agents found.
  */
 const FIRST = [
-  ...[PART.because, PART.built, PART.noPstack, PART.see],
+  ...[PART.built, PART.noPstack, PART.see],
   ...[PART.done, PART.wanted, PART.checkers],
 ];
 /** What `riskyBody` says, so it isn't said by itself as well. */
@@ -44,7 +45,11 @@ export function readingOrder(
   part: (heading: string, body: VNode) => VNode,
 ): Child[] {
   if (!ticket.review) return parts;
-  const first = FIRST.map((key) => parts.find((one) => keyOf(one) === key));
+  const first = [
+    ...parts.filter((one) => keyOf(one) === PART.because),
+    ...parts.filter((one) => isCopyNote(keyOf(one))),
+    ...FIRST.map((key) => parts.find((one) => keyOf(one) === key)),
+  ];
   const rest = parts.filter((one) => !first.includes(one) && !IN_RISKY.includes(keyOf(one) ?? ""));
   return [...first, part(RISKY, riskyBody(ticket, act)), ...rest];
 }

@@ -85,6 +85,7 @@ import { piecesDir } from "./piece-take.ts";
 import { PSTACK } from "./playbooks.ts";
 import { writePrivate } from "./private-file.ts";
 import { questionsFile } from "./question-brief.ts";
+import { makeRoom } from "./unsaved.ts";
 import {
   type CloudPlaces,
   NoCloud,
@@ -465,7 +466,7 @@ class CloudRun extends ClaudeRun {
 
   /** One look: passes on a stop, notes where the run is, and once it is over takes in its work. */
   async #look(kept: KeptRun): Promise<"going" | "over"> {
-    const { attempt, deps } = this.context;
+    const { attempt } = this.context;
     // Whether or not GitHub shows it, and again at the next look when it didn't hear.
     if (kept.stop) await this.#cancel(kept.run as number).catch((error) => this.#trouble(error));
     const state = await this.#seen(kept);
@@ -474,12 +475,10 @@ class CloudRun extends ClaudeRun {
       return "going";
     }
     const { request, privateKey } = kept;
-    const { isolation } = deps;
     // Before its work is fetched: this may need GitHub too, and what goes wrong after is the work's fault.
-    const [tools, own] = [toolEnv(deps.env), this.onItsBranch];
-    this.clone ??= await isolatedClone(isolation, attempt, tools, request.base, own);
+    this.clone ??= await this.#cloneAgain(request.base);
     if (request.merge && !this.clone.merged) {
-      await bringBase(this.clone, request.merge, toolEnv(deps.env));
+      await bringBase(this.clone, request.merge, toolEnv(this.context.deps.env));
     }
     const run = { id: kept.run as number, request, privateKey };
     const result = await fetchResult(this.#gh, attempt.repo, run);
@@ -495,6 +494,17 @@ class CloudRun extends ClaudeRun {
   }
   override async answers(): Promise<boolean> {
     return false;
+  }
+
+  /** Its clone as the engine that started it made it, which left its own at the path. */
+  async #cloneAgain(base: string): Promise<Clone> {
+    const { attempt, deps, log } = this.context;
+    const env = toolEnv(deps.env);
+    const older = await makeRoom(deps.isolation, attempt, env, true);
+    if (older) log(older);
+    // Its ticket's branch may have moved since: that is seen to before anything is pushed (pieces.ts).
+    const own = this.onItsBranch && { landed: null };
+    return isolatedClone(deps.isolation, attempt, env, base, own);
   }
 
   /** Puts what the job handed back where a local agent would have left it. */
