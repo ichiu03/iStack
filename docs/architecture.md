@@ -238,7 +238,7 @@ process calls the engine.
   `bench-host-check.ts` is `run.sh check`.
 - `engine/src/prove/`: what proves a change in one command, for any repo: `proof.ts` (the steps or script, the
   proof, the ask of the Desk) and `video.ts`, which iStack's own `prove.ts` uses too, `web.ts` (opens a web
-  app), `web-script.ts` (starts one and waits for its port, for "Try it" too), `web-setting.ts` (what its package.json says) and `README.md` (its guide for agents). Copied whole into a run, so it imports nothing outside it but types.
+  app), `web-script.ts` (starts one and waits for its port, for "Try it" too), `web-setting.ts` (what its package.json says) and `README.md` (its guide for agents). Copied whole into a run, so it imports nothing outside it but types (lint holds it: `biome.json`).
 - `.claude/skills/verify-istack/`: runs the real app on the tests' fakes and drives it by command, for
   agents and QA passes. `features/` maps what a user can do; each run's evidence is in `.verify/`
   (not committed). `prove.ts` does all of it in one command, for a run's own proof. Unlike the e2e tests, Alfred's requests go through the real engine, with a fake `claude`.
@@ -4224,7 +4224,9 @@ call that ends changes nothing.
 - The engine owns state; the app never reads or writes the settings file itself.
 - A board shows each ticket as it stood at one moment: `readBoard` reads all the store has of it without
   waiting for anything in between, and its files after that.
-- The app imports only `engine/src/api.ts` from the engine; everything else goes over HTTP.
+- Lint holds who may import what (`overrides` in `biome.json`, proven by `ci/test/import-rules.test.ts`). The app
+  imports only `engine/src/api.ts` from the engine; everything else goes over HTTP. The engine imports no package,
+  only `node:` built-ins. The window imports neither, and only types from `api.ts`.
 - The window has no Node and no network: sandboxed, context-isolated, strict CSP, no navigation
   and no new windows; it reaches the engine only through `window.istack` and the main process.
   The exceptions (`app/src/reach.ts`) open in the user's browser, and only of the repos the window was
