@@ -68,6 +68,7 @@ import {
   isIn,
   isolatedClone,
   mirrorOf,
+  NoCommits,
   PR_LIMITS,
   packageJson,
   pushIncoming,
@@ -93,7 +94,7 @@ import { type ProofInput, proofAgain, proofSection, toolFor } from "./proof-brie
 import { answersDir, Desk, dropDesk } from "./proof-desk.ts";
 import { opensApp, placeTool } from "./prove-tool.ts";
 import { pstackSteps, stepsAgain } from "./pstack-steps.ts";
-import { publicText } from "./public-text.ts";
+import { closingOnly, publicText } from "./public-text.ts";
 import { cantGoOn, putBack } from "./put-back.ts";
 import { findSecret } from "./secrets.ts";
 import { checkSettled } from "./settled.ts";
@@ -1142,10 +1143,11 @@ export class ClaudeRun implements WorkerRun {
         (error) => `${what} iStack couldn't read: ${message(error)}`,
       );
     const problem = await read(files.problem, "It gave a reason");
+    const disputed = await read(files.disputed, "It disputes what the check found, in words");
     const taste = await readHanded(this.context.attempt.log, files.taste, PR_LIMITS.body).catch(
       () => null,
     );
-    return { problem, drafts: await read(files.drafts, "It listed problems"), taste };
+    return { problem, disputed, drafts: await read(files.drafts, "It listed problems"), taste };
   }
 
   async looked(): Promise<string | null> {
@@ -1269,8 +1271,8 @@ export class ClaudeRun implements WorkerRun {
    * changes counts. Then its outbox, read untrusted; the snapshot checked (checkIncoming: commits,
    * ancestry, size, secrets; checkSettled, by the body its PR has `before`); its edit of the skill that proves a change, put on top (skill-edit.ts);
    * `ready`, for a last check; and the push from the mirror. Answers the title it wrote and the file
-   * holding the PR body to send (withNote, prBody), recorded beside the log, out of the worker's reach,
-   * and the commit its PR stays at when it handed in proof alone; null when it asked for nothing.
+   * holding the PR body to send (#toSend, with `note`), and the commit its PR stays at when it handed in
+   * proof alone; null when it asked for nothing.
    */
   async #pushAsked(
     note?: string,
@@ -1281,17 +1283,12 @@ export class ClaudeRun implements WorkerRun {
     const { attempt, deps, log } = this.context;
     if (!clone) throw new Error("it has no clone");
     const env = toolEnv(deps.env);
-    const files = prFiles(attempt.log);
-    const asked = await serial(mirrorOf(deps.isolation, attempt.repo), async () => {
+    return serial(mirrorOf(deps.isolation, attempt.repo), async () => {
       const made = await harvest(clone, attempt, env, deps.fetchMs);
       log(`snapshot: ${made}`);
-      const body = await readHanded(attempt.log, files.body, PR_LIMITS.body);
-      if (body === null) return null;
-      const title = (await readHanded(attempt.log, files.title, PR_LIMITS.title)) ?? "";
-      const secret = findSecret(`${title}\n${body}`);
-      if (secret)
-        throw new Error(`its PR's title or body holds what looks like a secret: ${secret}`);
-      const skill = await this.#toPush(clone, made, { body, before });
+      const words = await this.#words();
+      if (words === null) return null;
+      const skill = await this.#toPush(clone, made, { body: words.own, before });
       const { tip } = skill;
       await ready(clone);
       const same = tip === clone.base;
@@ -1300,15 +1297,42 @@ export class ClaudeRun implements WorkerRun {
         this.context.pushing?.(tip);
         await github(pushIncoming(clone, attempt, tip, env));
       }
-      const words = publicText(body, clone.dir);
-      const { repo, number } = attempt;
-      const sent = withSkillNote(words, skill, (own) => prBody(withNote(own, note), repo, number));
-      return { title: publicText(title, clone.dir), body: sent, same: same ? tip : null };
+      const sent = await this.#toSend(words.body, note, skill);
+      return { title: words.title, sent, same: same ? tip : null };
     });
-    if (!asked) return null;
-    const sent = attempt.log.replace(/\.log$/, ".pr-body.md");
-    await writeFile(sent, asked.body, { mode: 0o600 });
-    return { title: asked.title, sent, same: asked.same };
+  }
+
+  /**
+   * The PR's title and body it wrote in its outbox, read untrusted, as they may be public, and the body as it
+   * is its `own`; null when it asked for nothing.
+   */
+  async #words(): Promise<{ title: string; body: string; own: string } | null> {
+    const { attempt } = this.context;
+    const files = prFiles(attempt.log);
+    const body = await readHanded(attempt.log, files.body, PR_LIMITS.body);
+    if (body === null) return null;
+    const title = (await readHanded(attempt.log, files.title, PR_LIMITS.title)) ?? "";
+    const secret = findSecret(`${title}\n${body}`);
+    if (secret) throw new Error(`its PR's title or body holds what looks like a secret: ${secret}`);
+    const dir = this.clone?.dir ?? "";
+    return { title: publicText(title, dir), body: publicText(body, dir), own: body };
+  }
+
+  /** The file holding the PR body to send (withNote, prBody), beside the log, out of the worker's reach. */
+  async #toSend(words: string, note?: string, skill?: SkillEdit): Promise<string> {
+    const { log, repo, number } = this.context.attempt;
+    const own = (body: string) => prBody(withNote(body, note), repo, number);
+    const sent = log.replace(/\.log$/, ".pr-body.md");
+    await writeFile(sent, skill ? withSkillNote(words, skill, own) : own(words), { mode: 0o600 });
+    return sent;
+  }
+
+  /**
+   * Whether a run that asked for nothing, or made nothing, has answered all the same, by disputing what the
+   * check found. One that left work, committed or not, hasn't.
+   */
+  async #onlyDisputes(): Promise<boolean> {
+    return !(await this.save()) && this.context.onlyDisputes?.() === true;
   }
 
   /** Opens the PR the run asked for: `gh pr create` with its title and body. No labels, ever. */
@@ -1325,10 +1349,11 @@ export class ClaudeRun implements WorkerRun {
   }
 
   /**
-   * Pushes a fix run's commits onto its PR's branch, then updates the PR's body. Throws Superseded,
-   * with nothing pushed, when the PR is no longer open at the commit the run started from: asked
-   * of GitHub just before the push, and again if the push is refused (pushIncoming's lease). A run that
-   * handed in proof alone pushes nothing: the body is then all it hands in, so it must be updated.
+   * Pushes a fix run's commits onto its PR's branch, then updates the PR's body: only that, if it wrote one,
+   * for a run whose answer is a dispute (#onlyDisputes). Throws Superseded, with nothing pushed, when the PR
+   * is no longer open at the commit the run started from: asked of GitHub just before the push, and again if
+   * the push is refused (pushIncoming's lease). A run that handed in proof alone pushes nothing: the body
+   * is then all it hands in, so it must be updated.
    */
   async #pushFix(pr: number, note?: string): Promise<number | null> {
     const { attempt, deps, log } = this.context;
@@ -1345,19 +1370,31 @@ export class ClaudeRun implements WorkerRun {
     const settles = this.clone?.merged !== undefined;
     const said = settles ? await github(gh(["pr", "view", String(pr), "--json", "body"])) : "{}";
     const { body = "" } = JSON.parse(said) as { body?: string };
-    const asked = await this.#pushAsked(note, still, body).catch(async (error) => {
+    let did = `pushed its fixes to PR #${pr}`;
+    const only = async () => {
+      if (!this.clone || !(await this.#onlyDisputes())) return null;
+      await still(this.clone);
+      did = `it changed nothing, and disputes what the check of PR #${pr} found`;
+      const words = await this.#words();
+      return { sent: words && (await this.#toSend(words.body, note)), same: null };
+    };
+    const pushed = await this.#pushAsked(note, still, body).catch(async (error) => {
+      const answer = error instanceof NoCommits ? await only() : null;
+      if (answer) return answer;
       const moved = this.clone && (await still(this.clone).catch((one) => one));
       throw moved instanceof Superseded ? moved : error;
     });
+    const asked = pushed ?? (await only());
     if (!asked) return null;
-    const edit = () => gh(["pr", "edit", String(pr), "--body-file", asked.sent]);
-    if (asked.same) {
+    const { sent, same } = asked;
+    const edit = async () => sent && gh(["pr", "edit", String(pr), "--body-file", sent]);
+    if (same) {
       await github(edit());
       log(`handed in its proof for PR #${pr}, with no new commit`);
-      this.context.provedOnly?.(asked.same);
+      this.context.provedOnly?.(same);
       return pr;
     }
-    log(`pushed its fixes to PR #${pr}`);
+    log(did);
     // The fixes are up already: a body that can't be updated is no reason to fail the run.
     await edit().catch((error) => log(`couldn't update PR #${pr}'s body: ${message(error)}`));
     return pr;
@@ -1388,27 +1425,10 @@ export class ClaudeRun implements WorkerRun {
 /** What a run's own changes are looked at against: where it started, or the base it merges in. */
 const scopeOf = ({ base, merged }: Clone) => merged ?? base;
 
-/** GitHub's closing keywords, then the issue they close: `#N`, `owner/repo#N` or its URL. */
-const CLOSER =
-  /\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?)(:?\s+)((?:[\w.-]+\/[\w.-]+)?#(\d+)|https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/(\d+))\b/gi;
-
-/**
- * The PR body to send: closing keywords for any issue but the run's own (in its repo) dropped,
- * keeping the reference, so a PR can't close other issues; then "Closes #N" if it lacks it.
- */
+/** The PR body to send: it closes the run's own issue, whether it says so or not, and no other (closingOnly). */
 export function prBody(body: string, repo: string, number: number): string {
-  let closesOwn = false;
-  const kept = body.replace(
-    CLOSER,
-    (whole, _word, _gap, ref: string, short, urlRepo, urlNumber) => {
-      const target = urlRepo ?? (ref.includes("/") ? ref.split("#")[0] : repo);
-      const own =
-        target.toLowerCase() === repo.toLowerCase() && Number(short ?? urlNumber) === number;
-      closesOwn ||= own;
-      return own ? whole : ref;
-    },
-  );
-  return `${kept.trimEnd()}${closesOwn ? "" : `\n\nCloses #${number}`}\n`;
+  const { text, closes } = closingOnly(body, repo, number);
+  return `${text.trimEnd()}${closes ? "" : `\n\nCloses #${number}`}\n`;
 }
 
 const NOTE = "## A note from iStack";

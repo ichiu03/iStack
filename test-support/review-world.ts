@@ -36,6 +36,8 @@ import {
 /** The ticket every test works on, and the PR its run opens. */
 export const TICKET = 7;
 export const PR = 107;
+/** What GitHub calls what git says became of a file. */
+const STATUS: Record<string, string> = { A: "added", M: "modified", D: "removed" };
 export const BRANCH = `istack/${TICKET}/claude-code/1`;
 
 export const TICKET_BODY = `### Goal
@@ -274,8 +276,10 @@ export class ReviewGithub {
   /** A commit as GitHub shows it; a 404 for one it hasn't got. */
   #commitOf(ref: string) {
     try {
-      const [sha, login] = this.git("log", "-1", "--format=%H%n%cn", ref).split("\n");
-      return { sha, committer: { login } };
+      const said = this.git("log", "-1", "--format=%H%n%cn%n%P", ref).split("\n");
+      const [sha, login, parents = ""] = said;
+      const on = parents.split(" ").filter(Boolean);
+      return { sha, committer: { login }, parents: on.map((one) => ({ sha: one })) };
     } catch {
       throw new Error("gh: Not Found (HTTP 404)");
     }
@@ -285,15 +289,32 @@ export class ReviewGithub {
   #compare(from: string, to: string) {
     this.#commitOf(from);
     this.#commitOf(to);
-    const [behind, ahead] = this.git("rev-list", "--left-right", "--count", `${from}...${to}`)
+    const [behind = 0, ahead = 0] = this.git(
+      "rev-list",
+      "--left-right",
+      "--count",
+      `${from}...${to}`,
+    )
       .split("\t")
       .map(Number);
     const news = this.git("rev-list", "--reverse", `${from}..${to}`).split("\n").filter(Boolean);
+    const one = behind ? "behind" : "identical";
     return {
       ...{ ahead_by: ahead, behind_by: behind, total_commits: ahead },
-      ...{ commits: news.map((sha) => this.#commitOf(sha)), files: this.#changed(from, to) },
+      status: ahead ? (behind ? "diverged" : "ahead") : one,
+      ...{ commits: news.map((sha) => this.#commitOf(sha)), files: this.#counted(from, to) },
       merge_base_commit: this.#commitOf(this.git("merge-base", from, to)),
     };
+  }
+
+  /** What `to` changed since it and `from` parted, with how many lines of each file. */
+  #counted(from: string, to: string) {
+    const lines = this.git("diff", "--numstat", "--no-renames", `${from}...${to}`).split("\n");
+    return this.changed(from, to).map((file, i) => {
+      const [added, removed] = (lines[i] ?? "").split("\t").map(Number);
+      const patch = `@@ -1 +1 @@${"\n+a".repeat(added || 0)}${"\n-a".repeat(removed || 0)}`;
+      return { ...file, changes: (added || 0) + (removed || 0), patch };
+    });
   }
 
   #read(path: string): unknown {
@@ -307,13 +328,14 @@ export class ReviewGithub {
     const sha = /[0-9a-f]{40}/.exec(path)?.[0] ?? "";
     if (path.startsWith("actions/runs?")) return { workflow_runs: [this.#run(sha)] };
     if (path.startsWith("actions/runs/900/jobs")) return { jobs: this.#jobs(this.head) };
-    if (path === `commits/${sha}`) {
-      const parents = this.git("rev-list", "--parents", "-n1", sha).split(" ").slice(1);
-      return { ...this.#commitOf(sha), parents: parents.map((one) => ({ sha: one })) };
-    }
+    if (path === `commits/${sha}`) return this.#commitOf(sha);
     if (path === `git/trees/${sha}?recursive=1`) {
-      const files = this.git("ls-tree", "-r", "--name-only", sha).split("\n");
-      return { truncated: false, tree: files.map((file) => ({ type: "blob", path: file })) };
+      const files = this.git("ls-tree", "-r", sha).split("\n");
+      const tree = files.map((line) => {
+        const [mode, type, blob, path] = line.split(/\s/);
+        return { mode, type, sha: blob, path };
+      });
+      return { truncated: false, tree };
     }
     if (path === `commits/${sha}/status`) {
       return { statuses: [{ context: "test-guard", target_url: "", ...this.guard }] };
@@ -323,9 +345,9 @@ export class ReviewGithub {
         ...(this.proofPosted ? [this.#proofComment()] : []),
         ...this.comments,
       ],
-      [`pulls/${this.number}/files`]: () => this.#changed(),
+      [`pulls/${this.number}/files`]: () => this.changed(),
       // Another ticket's, which a test puts at this one's commit.
-      [`pulls/${this.number + 1}/files`]: () => this.#changed(),
+      [`pulls/${this.number + 1}/files`]: () => this.changed(),
       [`issues/${this.number}/events`]: () =>
         this.labels.map(({ name, by }) => ({
           ...{ event: "labeled", label: { name }, actor: { type: by } },
@@ -337,12 +359,11 @@ export class ReviewGithub {
   }
 
   /** What the PR changes, or `to` since it and `from` parted, as GitHub lists files. */
-  #changed(from = "main", to = this.head) {
-    const status: Record<string, string> = { A: "added", M: "modified", D: "removed" };
+  changed(from = "main", to = this.head) {
     const lines = this.git("diff", "--name-status", "--no-renames", `${from}...${to}`);
     return lines.split("\n").flatMap((line) => {
       const [letter = "", filename] = line.split("\t");
-      return filename ? [{ filename, status: status[letter] ?? "changed" }] : [];
+      return filename ? [{ filename, status: STATUS[letter] ?? "changed" }] : [];
     });
   }
 
@@ -489,7 +510,7 @@ export async function reviewWorld(options: WorldOptions = {}) {
       await writeFile(join(work, name), text);
     }
     git("add", ".");
-    git("commit", "-qm", "a change");
+    git("commit", "-qm", "a change", "--allow-empty");
     git("push", "-q", "origin", `HEAD:refs/heads/${BRANCH}`);
     return github.head;
   };
@@ -643,23 +664,39 @@ export async function openedWorld(answers: unknown[], options: WorldOptions = {}
   return { w, seen: claude.seen };
 }
 
+/** What a real fix run makes, a commit of fix.md if nothing is said, and what it writes in its file of disputes. */
+export interface Handed {
+  made?: "a commit" | "a file" | "nothing";
+  disputed?: string;
+  /** It goes on once it has written all that, and says so in the world's file `handed`. */
+  hangs?: boolean;
+}
+
 /**
  * Puts a `claude` on the world's PATH for real fix runs. It waits for the file it answers (write it
  * to let the run go on), commits fix.md and asks for its push with `body`.
  */
-export async function fixClaude(w: World, body: string, held = false): Promise<string> {
+export async function fixClaude(
+  w: World,
+  body: string,
+  held = false,
+  { made = "a commit", disputed, hangs }: Handed = {},
+): Promise<string> {
   const go = w.file("go");
   if (!held && !existsSync(go)) await writeFile(go, "");
   await writeFile(w.file("fixed-body.md"), body);
+  await writeFile(w.file("disputed.md"), disputed ?? "");
   const script = `#!/bin/sh
 cat > /dev/null
 box=
 while [ $# -gt 0 ]; do [ "$1" = --add-dir ] && box=$2; shift; done
 echo started > '${w.file("started")}'
 while [ ! -e '${go}' ]; do sleep 0.05; done
-echo fixed > fix.md
-git add . && git -c user.name=f -c user.email=f@example.com commit -qm 'Fix what the review found'
-cat '${w.file("fixed-body.md")}' > "$box/pr-body.md"
+${made === "nothing" ? "" : "echo fixed >> fix.md"}
+${made === "a commit" ? "git add . && git -c user.name=f -c user.email=f@example.com commit -qm 'Fix what the review found'" : ""}
+${body && `cat '${w.file("fixed-body.md")}' > "$box/pr-body.md"`}
+${disputed === undefined ? "" : `cat '${w.file("disputed.md")}' > "$box/disputed.md"`}
+${hangs ? `echo handed > '${w.file("handed")}'; while :; do sleep 0.05; done` : ""}
 echo '{"type":"result","subtype":"success","is_error":false,"result":"done","permission_denials":[]}'
 `;
   await writeFile(join(w.bin, "claude"), script, { mode: 0o755 });

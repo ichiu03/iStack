@@ -164,7 +164,8 @@ describe("a finished PR that clashes with what merged since", { timeout: 60_000 
     expect(w.state(7)).toBe("merged");
     // No agent had judged that commit wrong, so one is enough: nobody's word stands against another's.
     expect(w.read((store) => store.latestReview(FAKE_REPO, 7))).toMatchObject({ verdict: "ship" });
-    expect(w.read((store) => store.contested(FAKE_REPO, 7))).toBeNull();
+    expect(w.read((store) => store.failedHeads(FAKE_REPO, 7, "main"))).toEqual([]);
+    expect(w.seen.every(({ angle }) => angle === undefined)).toBe(true);
   });
 });
 
@@ -550,19 +551,14 @@ describe("PRs that would redo each other's work", { timeout: 60_000 }, () => {
     w = await clashWorld({ "7/2": SETTLES, "8/1": eight("8"), "8/2": eight("both") });
     await w.finish(7, 8);
     await w.push("eight.md", "someone\n", "Say eight (#55)");
-    await reviewsLook();
+    await w.checks();
     expect([w.state(7), w.state(8)]).toEqual(["in_review", "approved"]);
   }
-  const reviewsLook = async () => {
-    w.clock.now = new Date(w.clock.now.getTime() + 11 * 60_000);
-    await w.reviews.poll();
-    await w.reviews.idle();
-  };
 
   it("are settled one at a time, also when the younger one clashed first", async () => {
     await youngerClashes();
     await w.push(SHARED, someones("someone"), "Say it better (#56)");
-    await reviewsLook();
+    await w.checks();
     expect([w.state(7), w.waits(7)]).toEqual([
       "in_review",
       expect.stringMatching(/ticket #8's clash is being settled, and iStack settles one at a time/),
@@ -577,7 +573,7 @@ describe("PRs that would redo each other's work", { timeout: 60_000 }, () => {
     w = await clashWorld({ "7/2": SETTLES, "8/1": eight, "8/2": eight });
     await w.finish(7, 8);
     await w.push(SHARED, someones("someone"), "Say it better (#55)");
-    await reviewsLook();
+    await w.checks();
     put(7, "awaiting_approval");
     await w.push("eight.md", "someone\n", "Say eight (#56)");
   }
@@ -599,7 +595,7 @@ describe("PRs that would redo each other's work", { timeout: 60_000 }, () => {
   it("are settled one at a time, also when two engines take one on at once", async () => {
     await bothClash();
     const did = meanwhile(() => put(7, "approved"));
-    await reviewsLook();
+    await w.checks();
     did();
     expect([w.state(7), w.state(8)]).toEqual(["approved", "in_review"]);
     expect(w.waits(8)).toMatch(/ticket #7's clash is being settled/);
@@ -607,7 +603,7 @@ describe("PRs that would redo each other's work", { timeout: 60_000 }, () => {
 
   it("start one at a time, also when two engines start one at once", async () => {
     await bothClash();
-    await reviewsLook();
+    await w.checks();
     expect(w.state(8)).toBe("approved");
     const did = meanwhile(() => put(7, "approved", "running"));
     await w.run();
@@ -663,14 +659,14 @@ describe("PRs that would redo each other's work", { timeout: 60_000 }, () => {
     w = await clashWorld({ "7/2": SETTLES, "8/2": SETTLES });
     await w.finish(7, 8);
     await w.push(SHARED, someones("someone"), "Say it better (#55)");
-    await reviewsLook();
-    await reviewsLook();
+    await w.checks();
+    await w.checks();
     expect([w.state(7), w.state(8)]).toEqual(["approved", "in_review"]);
     w.read((store) => {
       const { id = "" } = store.start(FAKE_REPO, 7) ?? {};
       store.setStartWait(id, { wait: "daily_limit", why: "no room today" });
     });
-    await reviewsLook();
+    await w.checks();
     expect([w.state(7), w.state(8)]).toEqual(["approved", "approved"]);
   });
 });

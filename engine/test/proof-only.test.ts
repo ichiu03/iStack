@@ -106,7 +106,7 @@ describe("a pull request sent back for nothing but its proof", FLOW, () => {
     expect(reasons).toEqual([]);
     expect((await w.inReview())?.review).toMatchObject({ verdict: "ship", done: true, head });
     // One agent's look at new proof is no word against another's, so it takes no group of them.
-    expect(w.inStore((store) => store.contested(w.key.repo, w.key.number))).toBeNull();
+    expect(w.inStore((store) => store.failedHeads(w.key.repo, w.key.number, "main"))).toEqual([]);
     await w.review(); // once for each time it was handed in
     expect(seen).toHaveLength(2);
     expect(rounds(w)).toEqual({ rounds: 1, asked: [1], tries: 1, said: 1 });

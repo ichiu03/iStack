@@ -171,11 +171,12 @@ class ClashGithub {
 /** What claude does, by ticket and attempt (`7/1`), in shell; CHANGES in a first one that isn't named. */
 export type Acts = Record<string, string>;
 
-/** `files` are on main before any ticket. */
+/** `files` are on main before any ticket; `answers` are the first of its fresh agents', who pass all after. */
 export async function clashWorld(
   acts: Acts,
   tickets = [TICKET, TICKET + 1],
   files: Record<string, string> = {},
+  answers: unknown[] = [],
 ) {
   const w = await runWorld();
   const file = (name: string) => join(w.dir, name);
@@ -238,7 +239,7 @@ esac
   });
   const places = { workDir: file("work"), runsDir: file("runs") };
   const starts = new Starts({ runner, places, repo: FAKE_REPO });
-  const always = scripted("claude", Array(20).fill(answer("ship")));
+  const always = scripted("claude", [...answers, ...Array(20).fill(answer("ship"))]);
   const reviews = new Reviews({ runner, repo: FAKE_REPO, reviewers: [always.reviewer] });
   const merges = new Merges({ runner, repo: FAKE_REPO });
   const { read, using } = storeAt(file("conductor.db"));
@@ -262,16 +263,25 @@ esac
     await starts.idle();
     await runner.idle();
   };
+  const later = () => {
+    clock.now = new Date(clock.now.getTime() + 11 * 60_000);
+  };
+  /** The review watch looks once, a while later, and what it starts ends. */
+  const checks = async () => {
+    later();
+    await reviews.poll();
+    await reviews.idle();
+  };
   /** One look of each watch in turn, a while later, and all that starts to its end. */
   const look = async () => {
-    clock.now = new Date(clock.now.getTime() + 11 * 60_000);
+    later();
     await run();
     await reviews.poll();
     await reviews.idle();
     await merges.poll();
   };
   return {
-    ...{ w, file, github, push, runner, starts, reviews, merges, read, clock, run, look },
+    ...{ w, file, github, push, runner, starts, reviews, merges, read, clock, run, look, checks },
     seen: always.seen,
     /** The user's yes to each ticket, and its first run to its end: its PR is open. */
     async finish(...numbers: number[]) {

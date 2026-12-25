@@ -874,6 +874,9 @@ export async function bringSaved(
   return !(await has(base)) || (merged !== undefined && !(await has(merged)));
 }
 
+/** A run asked for a PR, or for its fixes to be pushed, with no commit. */
+export class NoCommits extends Error {}
+
 /**
  * Checks the snapshot before it is pushed: at least one commit, descending from where the clone
  * started, no merges (a merge could bring in a whole other history) but the one of the newest base in a
@@ -885,7 +888,7 @@ export async function checkIncoming(clone: Clone, tip: string, env: NodeJS.Proce
   const { base } = clone;
   const range = ownCommits(clone, tip);
   const commits = Number((await g("rev-list", "--count", ...range)).trim());
-  if (commits === 0) throw new Error("it asked for a PR but committed nothing");
+  if (commits === 0) throw new NoCommits("it asked for a PR but committed nothing");
   await g("merge-base", "--is-ancestor", clone.base, tip).catch(() => {
     throw new Error(`its branch doesn't start from ${clone.baseBranch}`);
   });

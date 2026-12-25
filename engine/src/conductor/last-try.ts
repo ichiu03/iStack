@@ -154,9 +154,12 @@ const WITHOUT_PR: readonly RunOutcome[] = [
 /** What iStack writes in place of what an agent said of its ticket, when it has none of it. */
 export const UNSAID = /^(?:It gave a reason iStack couldn't read: |It didn't say what is wrong\.$)/;
 
+/** Somebody else's words in quotation marks that only iStack closes, so that none are taken for its own. */
+export const inQuotes = (words: string): string => `“${words.replace(/[“”]/g, '"')}”`;
+
 /** Somebody else's words for the user, never to be taken for iStack's: named, and closed only by iStack. */
 export const ownWords = (who: "agent" | "reviewer", words: string): string =>
-  `The ${who}'s own words: “${words.replace(/[“”]/g, '"')}”`;
+  `The ${who}'s own words: ${inQuotes(words)}`;
 
 /** What iStack says of a ticket its agent says can't be done; the agent's own words are apart from it. */
 export const CANT_DO = "Its agent says this ticket can't be done as it is written.";

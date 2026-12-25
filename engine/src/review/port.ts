@@ -128,7 +128,7 @@ export interface Angle {
   checks: string[];
   /** As it runs the change. */
   runs: string[];
-  /** The problems found in an earlier commit, quoted, for the one that looks at their fix. */
+  /** What a check before found, quoted: for the one that looks at its fix, or a group that settles a dispute of it. */
   earlier?: string;
 }
 
