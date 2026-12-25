@@ -1,16 +1,18 @@
 // The user's corrections: what Alfred may say of them in public, and the two tickets the engine writes
 // from them. One logs the rows that wait for `docs/mistakes.md`, one asks for a check on a mistake made
-// twice. Both are drafts until the user's yes. See docs/architecture.md, "Corrections".
+// twice, by the user's word or the final check's (found-twice.ts). Both are drafts until the user's yes. See docs/architecture.md, "Corrections".
 import { lstatSync } from "node:fs";
 import { lstat, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { noPaths } from "../conductor/review-words.ts";
+import { findSecret } from "../conductor/secrets.ts";
 import type { TicketStore } from "../conductor/store.ts";
 import { MISTAKES_FILE, type Row, readRows, rowLine, shortRow } from "../mistakes.ts";
-import { BLOCK, LINE } from "../review/plain.ts";
+import { BLOCK, LINE, plain } from "../review/plain.ts";
 import { STOPS_IN_ORDER } from "../work-skills.ts";
 import type { Drafted } from "./answer.ts";
 import { type Correction, type KeptCorrection, rowOf } from "./correction-rows.ts";
+import { type Found, foundTwice } from "./found-twice.ts";
 import { offered } from "./requests.ts";
 import type { AlfredRequest, Draft } from "./rows.ts";
 
@@ -228,17 +230,35 @@ function withRows(draft: Draft, { mistakes = [], adds = [], fills = [] }: OfChec
 const firstWithRows = (drafts: Draft[], about: OfCheck): Draft[] =>
   drafts.map((one, i) => (i === 0 ? withRows(one, about) : one));
 
+/** Two cases of what looks like one mistake, and who caught both. */
+interface Twice {
+  kind: string;
+  cases: [Row, Row];
+  by: "user" | "check";
+}
+
+/** What there is to say of it, by who caught it: to the user, and in the ticket. */
+const CAUGHT = {
+  user: {
+    say: "You may have corrected the same kind of mistake before.",
+    why: "The user corrected it twice",
+  },
+  check: {
+    say: "The final check may have found the same kind of mistake on two tickets.",
+    why: "The final check found it on two tickets",
+  },
+};
+
 /** The ticket for a check on a mistake made twice; `after` are the open ones that write in the log too. */
-const checkDraft = (kind: string, cases: string, about: OfCheck, after: number[]): Draft =>
+const checkDraft = ({ kind, by }: Twice, cases: string, about: OfCheck, after: number[]): Draft =>
   withRows(
     {
       ...{ title: `Add a check for: ${kind}`, type: "chore" },
       body: body({
         Goal: `This mistake can't be made again, or a check catches it before the user has to: ${kind}.`,
-        Why: [
-          "The user corrected it twice, so it gets a check, not another line of advice.",
-          cases,
-        ].join("\n\n"),
+        Why: [`${CAUGHT[by].why}, so it gets a check, not another line of advice.`, cases].join(
+          "\n\n",
+        ),
         "Done criteria": [
           `- [ ] This kind of mistake is stopped by the first of these that works: ${STOPS_IN_ORDER}. Check: the PR names the one it took and, for each before it, why that can't work here.`,
           "- [ ] It fails on the real mistake, as it was made in case 2: the compiler, lint or a test refuses that, and passes once it is put right. Check: both outputs, under Evidence in the PR.",
@@ -372,6 +392,42 @@ function logOffer(store: TicketStore, repo: string, asked: boolean) {
   return { say, drafts: [logDraft(mistakes, open)], mistakes, log: true };
 }
 
+/** What the user is asked of one made twice: the ticket for its check, with both cases side by side. */
+function offerCheck(twice: Twice, about: OfCheck & { adds: number[] }, open: number[]) {
+  const cases = sideBySide(twice.cases, twice.kind);
+  const say = `${CAUGHT[twice.by].say}\n\n${cases}\n\nIf they are the same, file this ticket for a check that catches it. If not, cancel it.`;
+  return { say, drafts: [checkDraft(twice, cases, about, open)], ...about };
+}
+
+const EXPECTED = /^What should have happened: (.+)$/m;
+
+/** One as a correction, fit for a public file; null when its words aren't. */
+function asCorrection({ title, body, category, file, number, at }: Found): Correction | null {
+  const expected = EXPECTED.exec(body)?.[1] ?? "do what the ticket asks";
+  const texts = [plain(title, 300), plain(expected, 200)];
+  if (texts.some(namesPath) || findSecret(texts.join("\n"))) return null;
+  const [what = "", fix = ""] = texts.map(inert);
+  if (!what || !fix) return null;
+  return {
+    ...{ date: today(new Date(at)), by: `the final check, on #${number}`, what, fix },
+    ...{ kind: category.replaceAll("-", " "), files: file ? [file] : [], ticket: number },
+    like: null,
+  };
+}
+
+/** One the final check found on two tickets. Both cases are kept from here on, as corrections are. */
+function foundOffer(store: TicketStore, repo: string) {
+  const twice = foundTwice(store, repo, asCorrection);
+  if (!twice) return null;
+  store.askedKind(repo, twice.kind);
+  for (const one of twice.cases) store.putCorrection(repo, one);
+  const mistakes = store.corrections(repo).slice(-2);
+  const [first, last] = twice.cases;
+  const about = { mistakes, adds: mistakes.map(({ id }) => id), fills: [] };
+  const cases: Twice["cases"] = [rowOf(first), rowOf(last)];
+  return offerCheck({ kind: first.kind, cases, by: "check" }, about, kept(store, repo).open);
+}
+
 /** The first correction that Alfred takes for a repeat and the user wasn't asked about. */
 function checkOffer(store: TicketStore, repo: string) {
   const { all, waiting, open } = kept(store, repo);
@@ -386,10 +442,8 @@ function checkOffer(store: TicketStore, repo: string) {
     .map((one) => (one === second ? now : one));
   const adds = [...new Set([...mistakes, now])].map(({ id }) => id);
   const fills = [first, now].flatMap((one, i) => (one && mistakes.includes(one) ? [] : [i + 1]));
-  const cases = sideBySide([first ? rowOf(first) : second.like, rowOf(second)], second.kind);
-  const say = `You may have corrected the same kind of mistake before.\n\n${cases}\n\nIf they are the same, file this ticket for a check that catches it. If not, cancel it.`;
-  const about = { mistakes, adds, fills };
-  return { say, drafts: [checkDraft(second.kind, cases, about, open)], ...about };
+  const cases: Twice["cases"] = [first ? rowOf(first) : second.like, rowOf(second)];
+  return offerCheck({ kind: second.kind, cases, by: "user" }, { mistakes, adds, fills }, open);
 }
 
 /**
@@ -401,15 +455,16 @@ export function nextOffer(
   done: AlfredRequest,
   at: string,
 ): AlfredRequest | null {
-  const { repo, id, revises, filed, log_next = false } = done;
+  const { repo, id, revises, filed, logs = false, log_next = false } = done;
   const offer =
     (log_next ? logOffer(store, repo, true) : null) ??
     checkOffer(store, repo) ??
+    (logs ? foundOffer(store, repo) : null) ??
     logOffer(store, repo, false);
   if (!offer) return null;
   const { say, drafts, ...more } = offer;
   const numbers = Object.values(filed).sort((a, b) => a - b);
   const ended = `${revises === null ? "Filed" : "Changed"} ${waitsFor(numbers)}.`;
   const after = { request: id, revises, filed: numbers };
-  return { ...offered(done, { say: `${ended} ${say}`, drafts, at }), ...more, after };
+  return { ...offered(done, { say: `${ended} ${say}`, drafts, at }), ...more, logs, after };
 }

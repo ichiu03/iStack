@@ -177,9 +177,8 @@ Per-test results (which test passed, not just which job) need CI to upload Vites
 Playwright's JSON reports; that's phase 4 below. Until then a criterion's proof is "its test file
 is in the PR and the job that runs it passed", which the page says plainly.
 
-**Repeat mistakes:** every finding carries a `category`. When one category is flagged on two
-different PRs, the app shows it under "repeat mistakes" with a ready ticket draft ("make
-<category> a lint rule, else a hook") for the user to file through Alfred. Strongest fix first:
+**Repeat mistakes:** (built, `engine/src/alfred/found-twice.ts`) every finding carries a `category`. When one category
+sends back two different tickets, Alfred offers a ready ticket draft for a check, after the user's next request is filed. Strongest fix first:
 code that leaves no way to make it, types, a lint rule or a hook, a test, a reviewer rule in `REVIEW.md`, rules-file line last.
 
 ### 5. Security (slow-down area)

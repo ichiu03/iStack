@@ -2985,6 +2985,12 @@ A mistake the user corrects is kept, and the second of its kind is offered as a 
   the most of one ticket and of one answer). Its draft is the engine's own, made anew from the list, never his text; what the user takes
   out of the list is dropped, and with an empty list the request ends. Cancel leaves them waiting: unasked,
   iStack offers only rows it hasn't offered before (`offered`), once there are ten of those.
+- A kind of mistake the final check found on two tickets gets the same ticket (`found-twice.ts`), offered after the user's
+  next request is filed and asked about once per kind (`kinds_asked`), whatever they say. Only what sent a ticket back
+  as serious counts, not a dodge or iStack's own words. The kind is the finding's `category`: a checker is told those found
+  in the repo before, by name only, so that the same kind gets the same name. The user sees both cases and says whether
+  they are the same. From then on both are kept like corrections, and go in the log with the check. Known gaps: two names for one kind
+  aren't seen as one, and a kind that comes back after its check is in isn't offered again.
 - What the check is to be has an order, the strongest first (`STOPS`, `work-skills.ts`): code that leaves no way to
   make the mistake, types, a lint rule or a hook, a test. Its pull request says why each before the one it took can't
   work, and shows the real mistake refused. The same order is in every worker's brief, for what must stay true.
