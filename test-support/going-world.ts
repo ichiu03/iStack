@@ -45,12 +45,12 @@ export const reaches = (w: PieceWorld, name: string) =>
   expect.poll(() => w.exists(`at-${name}`), wait).toBe(true);
 
 /** Looks at the ticket's parts until this run's are these. */
-export const become = (w: PieceWorld, pieces: string[], run = 1) =>
+export const become = (w: PieceWorld, pieces: string[], run = 1, long = wait) =>
   expect
     .poll(async () => {
       await w.look();
       return w.pieces(run);
-    }, wait)
+    }, long)
     .toEqual(pieces);
 
 /** What the run was told so far of what it handed in; "" for nothing. */

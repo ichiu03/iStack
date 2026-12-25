@@ -13,7 +13,7 @@ import {
   killFile,
   uploadsDir,
 } from "../../test-support/cloud-github.ts";
-import { become, going, goOn, isGoing, partThen } from "../../test-support/going-world.ts";
+import { going, goOn, isGoing, partThen, become as soon } from "../../test-support/going-world.ts";
 import {
   ALL_IN,
   closeWorlds,
@@ -28,6 +28,9 @@ import {
 
 const OFTEN = { every: 0.2, soon: 0.1 };
 const LONG = { timeout: 120_000 };
+/** What it hands in goes by way of a save, an upload and a look first. */
+const become = (w: PieceWorld, pieces: string[]) =>
+  soon(w, pieces, 1, { timeout: 60_000, interval: 20 });
 
 const hubs: CloudHub[] = [];
 const hubOf = (w: PieceWorld) => {
@@ -100,18 +103,51 @@ describe("a small pull request of a run in the cloud", LONG, () => {
   });
 
   it("is taken once it is whole, and none after one that isn't", async () => {
-    const half = `mkdir -p "$box/pieces"\nprintf '{"commit": "' > "$box/pieces/1.json"\n`;
-    const w = await going(
-      [`${half}${part(2)}${talks("whole")}${part(1)}${talks("end")}`],
-      "whole",
-      {
-        cloud: OFTEN,
-      },
-    );
+    const half = `mv "$box/pieces/1.json" "$here/1"\nprintf '{"commit": "' > "$box/pieces/1.json"\n`;
+    const whole = `mv "$here/1" "$box/pieces/1.json"\n`;
+    const turn = `${part(1)}${half}${part(2)}${talks("whole")}${whole}${talks("end")}`;
+    const w = await going([turn], "whole", { cloud: OFTEN });
     await sentAgain(w);
     await w.look();
     expect(w.pieces()).toEqual([]);
+    await goOn(w, "whole", "end");
+    await become(w, ["1 landed", "2 landed"]);
     works(w);
+  });
+
+  it("isn't taken while it is being written, though each time it could be read", async () => {
+    const retitles = `sed "s/Title 1/Title $i/" "$here/1" > "$here/2" && cp "$here/2" "$box/pieces/1.json"`;
+    const turn = `${part(1)}cp "$box/pieces/1.json" "$here/1"
+${talks("enough").replace("; sleep", `; ${retitles}; sleep`)}${talks("end")}`;
+    const w = await going([turn], "enough", { cloud: OFTEN });
+    await sentAgain(w);
+    await sentAgain(w); // by then what came with the one before is taken in
+    await w.look();
+    expect(w.pieces()).toEqual([]);
+    await goOn(w, "enough", "end");
+    await become(w, ["1 landed"]);
+    works(w);
+  });
+
+  it("handed in after a no, which its run can't be told of, waits for the next run, which hears why", async () => {
+    const turn = `${part(1)}${talks("two")}${part(2)}${talks("end")}`;
+    const w = await going([turn, ALL_IN], "two", {
+      ...{ cloud: OFTEN, answers: { "Title 1": "fix" } },
+    });
+    await become(w, ["1 no"]);
+    await goOn(w, "two", "end");
+    await sentAgain(w);
+    await w.look(3);
+    works(w);
+    await goOn(w, "end");
+    await w.settle();
+    expect(w.pieces()).toEqual(["1 no", "2 stopped"]);
+    expect(w.github.writes).toEqual([opened(1), "closes #201"]);
+    expect(w.seen).toHaveLength(1);
+    w.pass(60 * 60_000);
+    await w.go();
+    expect(w.brief(2)).toContain('- 1, "Title 1", got a no.');
+    expect(w.brief(2)).toContain("It is wrong");
   });
 
   it("goes nowhere when it holds what looks like a password, and no more does its commit", async () => {
