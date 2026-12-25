@@ -883,3 +883,8 @@ change 4.2; those stay as built until their replacement is in.
   the same code passed in #189's run. #190 gives the unit tests one limit of 30 seconds, and brings #187's last test fix and the held press that a late release ended. #189's "New tests" was red for one
   file it couldn't judge (`ci/test/small-pr.test.ts`), and its Mac job never got a machine. #185's join of product questions (55c3c4f4) is read, with nothing to redo: a pause keeps open questions, an
   answer starts nothing over the limit, and the two waits are told apart. Step 5 (new packages in a part) may push now.
+- 2026-12-25, 09:26: #190 (the unit tests' time limit, the held press) is in (b57a7a87); its "New tests" was red for one test that pins what didn't change. 10.4's step 5, new packages in a part, is up as
+  the draft #191: what an agent's part brings is installed behind a lock that reaches only the package registry, and only `node_modules` folders come out. Read by me, and its lock tests pass on this Mac
+  behind the real lock, a hard link to a file outside included. Three of its tests failed on a Mac for the test's own sake (there every install has a lock, so none could say it ran outside one) and
+  tell by another mark now. The lock's files are protected and high risk now too. One fresh check of it runs. #185 (10.2) holds all of this but #191, has its text, and waits for GitHub; whichever of
+  the two is second joins the other, as a check's budget, which #191 measures an install by, is gone in #185.
