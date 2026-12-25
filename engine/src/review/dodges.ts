@@ -5,6 +5,7 @@
 // constant, or an error caught and told, from a dodge, so one counts only when a program that tried it
 // failed (check-proof.ts).
 import { join } from "node:path";
+import { TESTS } from "../../../ci/check-files.ts";
 import { readUntrusted } from "../conductor/isolation.ts";
 import { safePath } from "./comment.ts";
 import type { ChangedFile } from "./diff.ts";
@@ -37,8 +38,9 @@ export const dodgesIn = (findings: Pick<Finding, "category" | "title">[]): strin
     ),
   ].map((category) => DODGES[category] as string);
 
-const TEST_FILE = /(?:\.(?:test|spec)|(?:^|\/)(?:__tests__|tests?|specs?|e2e)\/.*)\.[cm]?[jt]sx?$/;
-const isTestFile = (path: string | null) => path !== null && TEST_FILE.test(path);
+/** A test, or what one uses, that is a script. */
+const isTestFile = (path: string | null) =>
+  path !== null && TESTS.some((one) => one.test(path)) && /\.[cm]?[jt]sx?$/.test(path);
 /** The most of a test file that is read. */
 const MOST_BYTES = 2 ** 20;
 /** The most that is read of all a change touches, as they were and as they are. */
