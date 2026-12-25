@@ -194,7 +194,7 @@ await import("./server.mjs");
       await vi.waitFor(() => expect(tries.state?.phase).not.toBe("preparing"), {
         ...{ timeout: 300_000, interval: 500 },
       });
-      expect(tries.state).toMatchObject({ phase: "open" });
+      expect(tries.state, tries.state?.says).toMatchObject({ phase: "open" });
       const address = world.opened()[1] ?? "";
       expect(await get(address)).toContain("/@vite/client"); // served by Vite, at the name it was opened at
       expect(await get(`${address}main.js`)).toContain("Built by Vite");
