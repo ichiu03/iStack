@@ -907,3 +907,6 @@ change 4.2; those stay as built until their replacement is in.
   like `timeout.yml` counted as a network failure, so no failed try and another paid run), fixed with a test, and put its four files on the guard's and the risk list. No second fresh check: the fixes are small and
   each has a test. 10.4 step 3 (3cebc7be): the fresh check says fix first, two blockers: a no counted as put right by any file written after it, read or not, and a paid check could start after Stop. All nine went to
   its session. Decided: a part names the noes it puts right and its check is told them, in place of comparing times. 10.4 step 4 is being built on it; its trial on GitHub said uploads beside a working step do work.
+- 2026-12-25, 11:23: `units (2)` on #192 went red in "pauses nothing while it is switched off", which #192 didn't touch. Not a slow machine: a look reads the limit first and the day's cost after it, so a limit
+  switched off in between still paused the run (and stopped a check). Reproduced here with the gap made wide, the same numbers. Fixed in #192 rather than asked for again: a limit that looks reached is read once more
+  before anything stops, with a test for runs and one for checks, each seen failing without it.
