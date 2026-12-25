@@ -913,3 +913,13 @@ change 4.2; those stay as built until their replacement is in.
 - 2026-12-25, 11:40: #192 (035184b0) and #193 (aa04c41c) are in, `check` green on both. `mac-lock (macos-15)` passed on #192; it was red on #193 for the fault #192 fixes, and `macos-26` there got no machine. "New tests
   prove something" was still running on #193. #193 was joined with #192 here first: types, lint, duplicates and 64 related tests pass, and what landed is that very tree. 10.9 has one piece left, the window's switch
   between repos (piece 4), briefed to the session that built piece 3. Still 70 of 75.
+- 2026-12-25, 11:58: 10.4 step 3 is up as a draft, #194 (d26d9b3a), with all nine findings fixed. I read the fixes and found nothing wrong; a second fresh check runs on them, as the rule for a no is new. 10.4 step 4 is handed over
+  (6652fe1c on claude/wonderful-einstein-09sitk, on top of #194): a cloud run's file goes up every 4 minutes and 30 s after a small pull request, by a step beside the agent's. Tried on GitHub: a job killed by force was
+  picked up from an upload 3 min 51 s old, the job ends 1 s after its agent, and the agent's user can't find the token. It also fixes cloud runs losing all uncommitted files where the repo ignores its packages, as
+  iStack does. I read it and found nothing wrong; its fresh check starts once the Mac is free. For the user, before the cloud is switched on: GitHub's own machine has a token any user on it can read
+  (`/opt/hca/.settings`), so an agent there could too; it isn't ours, and what it allows is unknown.
+- 2026-12-25, 12:08: #194's CI is red for one of its own new tests ("is what red CI is, told within a minute by a real engine's times"): at the real pace a part is taken after two looks 5 s apart, so 10 of
+  the 15 s it waited were gone before anything could happen. The product is right; its session fixes the wait in that test, not by running it again. Its two macos-26 jobs never got a machine.
+- 2026-12-25, 12:18: 10.4 step 3's hand-over is in (56708660): the test at the real pace now waits the minute it claims and was seen failing with the news held back; the shared wait is as it was. Its session's own
+  run: 271 related files, 4586 tests, pass. Decided: a run with a part taken and a refused last hand-in ends as waiting, no failed try, with the reason in the next brief. One merge commit in it (3cebc7be) has
+  Claude as its author, so #194 and step 4, which holds it too, go in as one commit each under Ivan's name.
