@@ -30,6 +30,7 @@ import { LOOKS_TABLE, type LookStore, lookStore } from "./look-rows.ts";
 import { MERGE_FACTS_TABLE, MERGES_TABLE, type MergeStore, mergeStore } from "./merge-rows.ts";
 import { NAMES_TABLE, type NameStore, nameStore } from "./name-rows.ts";
 import { ONE_WAYS_TABLE, type OneWayStore, oneWayStore } from "./one-way-rows.ts";
+import { OUTSIDE_TABLES, type OutsideStore, outsideStore } from "./outside-review-rows.ts";
 import { PIECE_TABLES, type PieceStore, pieceStore } from "./piece-rows.ts";
 import { PLAN_TABLES, type PlanStore, planStore } from "./plan-rows.ts";
 import { PLANTED_TABLE, type PlantStore, plantStore } from "./planted-rows.ts";
@@ -296,6 +297,7 @@ export interface TicketStore
     UpdateStore,
     PlanStore,
     TrivialStore,
+    OutsideStore,
     TasteStore,
     CloudStore {
   /** The file it is in, which the engine's other places are beside. */
@@ -460,6 +462,7 @@ function connect(file: string): DatabaseSync {
     db.exec(AGAIN_TABLES);
     db.exec(PLAN_TABLES);
     db.exec(TRIVIAL_TABLE);
+    db.exec(OUTSIDE_TABLES);
     db.exec(GROUP_TABLES);
     db.exec(TASTE_TABLES);
     db.exec(PROBLEM_TABLE);
@@ -626,6 +629,7 @@ export function openStore(file: string): TicketStore {
     ...agains,
     ...planStore(db),
     ...trivialStore(db),
+    ...outsideStore(db),
     ...tastes,
     ...cloudStore(db),
     ...plantStore(db),

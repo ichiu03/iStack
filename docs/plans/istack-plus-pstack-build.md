@@ -840,3 +840,11 @@ change 4.2; those stay as built until their replacement is in.
 - 2026-12-25, 06:25: the fresh check of 10.6 found that an agent's question could hide the user's answer from the checkers with an HTML comment, or put another answer
   under it. The same trick hides the whole ticket from the checker of a small pull request (#187); its own check had missed that. Both get one helper for it. Eight
   more points on 10.6 are with its session: a run could end with nothing done by asking, a late answer counted as heard, and a double click could answer twice.
+- 2026-12-25, 06:45: the fresh check of #186 got a made-up token past the scan: in a file that already shows an auth line with a variable in quotes, a real value in its
+  place compared as unchanged. Its session closes that, and makes the scan look at each commit's files once (it took 28 s at 58 commits). #188 (10.10, the outside
+  reviewer's seat) is open with its eight findings fixed; #187 waits for the fix of the hidden ticket.
+- 2026-12-25, 06:45: 10.13 has begun with what needs nothing from the user: the strict first commit of a new web app repo (row 18 b), on the carrier branch
+  `claude/bold-rubin-xrocij`, which is never merged here. Vite, React and an empty page; storage, login and a server are for its first ticket.
+- 2026-12-25, 06:57: #188 is in (5117d0ba): the outside reviewer's seat, off until the user names one. That makes 68 of 75. The strict first commit of a new web app repo
+  is ready on `claude/bold-rubin-xrocij` (acd2ced3, folder `new-repo/`), read by me; its own session ran it from nothing. It still needs the iStack commit it trusts,
+  set after #130, and the user's yes to its risk rules and to `as` being an error everywhere. Being built or checked: 10.2, 10.4, 10.6, 10.9, 10.13.

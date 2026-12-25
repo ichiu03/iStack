@@ -51,6 +51,8 @@ levels:
       - "engine/src/conductor/risk.ts"       # judges a finished change's risk
       - "engine/src/conductor/trivial.ts"    # says whether a change may go without pstack
       - "engine/src/conductor/trivial-rows.ts"    # keeps what it said
+      - "engine/src/conductor/outside-review.ts"  # says whether a merge waits for the outside reviewer
+      - "engine/src/conductor/outside-review-rows.ts"  # keeps since when, and what goes on without
       - "engine/src/conductor/branch-files.ts"    # reads what a branch changed, for that
       - "engine/src/conductor/claude-worker.ts"   # sign-in and what an agent may do
       - "engine/src/conductor/secrets.ts"    # the secret scan

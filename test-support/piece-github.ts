@@ -40,6 +40,8 @@ export class PieceGithub {
   readonly writes: string[] = [];
   /** The user's other repos, which GitHub shows nobody. */
   readonly others: string[] = [];
+  /** What it answers of a pull request's reviews; nothing asks for them unless the user named a reviewer. */
+  outside: (() => unknown) | null = null;
   /** Runs before a call is answered, and after: a test's hand in it. */
   before: (args: string[]) => void = () => {};
   after: (args: string[]) => void = () => {};
@@ -225,8 +227,19 @@ export class PieceGithub {
     }));
   }
 
+  /** What a merge is weighed by: a commit, its files and CI's runs, of which it shows none. */
+  #code(path: string): object | null {
+    if (/\/actions\/runs\?head_sha=/.test(path)) return { workflow_runs: [] };
+    if (/\/git\/trees\/\w+\?/.test(path)) return { tree: [], truncated: false };
+    const [, of] = /\/commits\/(\w+)$/.exec(path) ?? [];
+    return of ? { sha: this.git("rev-parse", of) } : null;
+  }
+
   #api(path: string): string {
+    if (path === "graphql" && this.outside) return JSON.stringify(this.outside());
     if (path === `repos/${FAKE_REPO}`) return "main\n";
+    const code = this.#code(path);
+    if (code) return JSON.stringify(code);
     const [, pr] = /\/pulls\/(\d+)\/files\?/.exec(path) ?? [];
     if (pr) return JSON.stringify([this.#files(this.#pr(pr))]);
     if (/\/comments\?/.test(path)) return "[[]]"; // nobody has written anything on them
