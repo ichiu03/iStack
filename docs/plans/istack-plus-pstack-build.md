@@ -438,7 +438,7 @@ change 4.2; those stay as built until their replacement is in.
 - Proof: a test for each refusal, and one real trivial merge.
 - Risk: high, it merges without you. Waits for: 8.1, 10.12. Reviewer: yes. Lock: yes.
 
-**10.6 A product question comes to you**
+**10.6 A product question comes to you** (in, #189)
 - Passes when: (a) a real product question pauses only that piece, and Alfred asks you; (b) your answer reaches the running work; (c) on autopilot it works as built (5.5).
 - Proof: a test with a pretend worker that asks one while two other pieces go on.
 - Risk: medium. Waits for: 10.4. Reviewer: yes. Lock: likely.
@@ -877,3 +877,8 @@ change 4.2; those stay as built until their replacement is in.
   stop at the limit with no try used; two days in a row make it the user's; what passed lands at the limit too; a paused run's parts go on, and its pause is no round. #189 joins next.
 - 2026-12-25, 08:29: the bar's test race is confirmed on a real window in the cloud: with the page's timers 300 ms late the old test fails as on GitHub in all three looks, the new one passes,
   and it still fails when the bar never grows. Found with it: a late release of one press can end the next one while it is held, and the bar moves under it; being fixed on its own.
+- 2026-12-25, 09:06: 10.6 (product questions) is in with #189 (2b6419cd): 69 of 75. It was built on #187, so 10.4's second step (small pull requests) went in with it, and #187 is closed; 10.4
+  stays open, with steps 3, 4 and 5 to come. #187's own last run had failed on time limits alone: three tests and a hook that run a real engine and real git went over Vitest's own 5 and 10 seconds, though
+  the same code passed in #189's run. #190 gives the unit tests one limit of 30 seconds, and brings #187's last test fix and the held press that a late release ended. #189's "New tests" was red for one
+  file it couldn't judge (`ci/test/small-pr.test.ts`), and its Mac job never got a machine. #185's join of product questions (55c3c4f4) is read, with nothing to redo: a pause keeps open questions, an
+  answer starts nothing over the limit, and the two waits are told apart. Step 5 (new packages in a part) may push now.
