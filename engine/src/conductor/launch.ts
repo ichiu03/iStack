@@ -2,6 +2,7 @@
 // share. See docs/architecture.md, "Runs".
 import type { Attempt, RoutedTicket, TicketKey } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
+import type { Holds } from "../repos.ts";
 import { type PrView, readCi, viewPr } from "../review/gather.ts";
 import { CLASH, OUTSIDE } from "../review/result.ts";
 import { readNames } from "../settings.ts";
@@ -27,6 +28,8 @@ export interface LaunchDeps extends Workers {
   gh: Gh;
   registryFile: string;
   settingsFile: string;
+  /** What keeps new work from the ticket's repo; nothing when left out. */
+  holds?: Holds | undefined;
 }
 
 /** What a launch is for, when it isn't the user's own Run. */
@@ -53,6 +56,12 @@ export function canRun(workers: Workers | undefined): Workers {
     503,
     "workers run only in Claude Code's sandbox, and this engine has it off (ISTACK_WORKER_SANDBOX=0)",
   );
+}
+
+/** Refuses while the repo takes no new work. */
+async function mayStart(holds?: Holds): Promise<void> {
+  const why = await holds?.();
+  if (why) throw new Refusal(503, why);
 }
 
 /** Where a ticket that couldn't start a run went, in words; one still `approved` waits for others. */
@@ -130,6 +139,7 @@ export async function launch(
   { start, signal, since }: LaunchFor = {},
 ): Promise<Launched | null> {
   const { runner, places } = canRun(deps);
+  await mayStart(deps.holds);
   const asking = { now: () => runner.now(), since: since ?? runner.now(), signal };
   const { repo, number } = key;
   if (!store.ticket(repo, number)) throw new Refusal(404, `no ticket ${repo}#${number}`);
@@ -141,7 +151,7 @@ export async function launch(
     runner.owner(),
     runner.login(),
     readNames(deps.settingsFile),
-    runner.cloudRoom(),
+    runner.cloudRoom(repo),
   ]);
   const trusted = [repo.split("/")[0] as string, ...(login ? [login] : [])];
   const bodyHash = bodyFacts(issue.body).hash;
@@ -150,6 +160,7 @@ export async function launch(
   const pr = await changedPr(store, deps.gh, key, { now: runner.now(), outsider });
   await askAwaited(store, deps.gh, key, asking);
   const limits = await startLimits(deps); // last: the user may have switched the daily limit on since
+  await mayStart(deps.holds); // or this repo off
   if (signal?.aborted) return null;
   const { author } = issue;
   const run = { input, limits, places, owner, author, trusted, bodyHash, pr, start, names, cloud };

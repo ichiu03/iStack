@@ -8,14 +8,15 @@ import { kindsFound } from "../alfred/found-twice.ts";
 import type { RoutedTicket, TicketKey } from "../api.ts";
 import { forRepo } from "../gh.ts";
 import { type ReviewSettings, readReviewSettings, readRunLimits } from "../registry.ts";
+import type { Holds } from "../repos.ts";
 import { type PrView, readCi, viewPr } from "../review/gather.ts";
 import type { CiResult, Reviewer } from "../review/port.ts";
 import { reviewerNamed } from "../review/reviewers.ts";
+import { isOutsideOn } from "../wrong-with.ts";
 import { NO_DAY, noDayFor, untilLimit } from "./check-limit.ts";
 import { toolEnv } from "./claude-worker.ts";
 import { moneyLimit, startLimits } from "./dispatch.ts";
 import { NOT_SHOWN } from "./evidence.ts";
-import { isOutside } from "./outside.ts";
 import { type Answer, checkPiece } from "./piece-check.ts";
 import {
   branchOf,
@@ -51,7 +52,10 @@ const NO_CI_MS = 20 * 60_000;
 const LONG_CI_MS = 90 * 60_000;
 /** How long GitHub gets to show a landed one as merged, before the engine closes it. */
 const MERGED_MS = 2 * 60_000;
-/** The most small pull requests in CI or a check at once, over all tickets. A ticket has one. */
+/**
+ * The most small pull requests in CI or a check at once, over all tickets of a repo: those of one that is off,
+ * or that GitHub refuses, stay open, and would take the places of every other's. A ticket has one.
+ */
 const MOST_OPEN = 2;
 /** How often one step may come to nothing for a reason that isn't GitHub or the network being away. */
 const MOST_TRIES = 2;
@@ -65,6 +69,8 @@ export interface PiecesDeps {
   repo: string;
   /** The reviewers this engine can run, as the big pull request's. */
   reviewers: readonly Reviewer[];
+  /** Why it takes no next step now; one that is under way goes on to its end. */
+  holds?: Holds;
   /** Shorter in tests. */
   pollMs?: number;
 }
@@ -202,6 +208,7 @@ export class Pieces extends Watch<PiecesDeps> {
 
   /** The next step of the one thing the ticket waits for. */
   async #next(key: TicketKey): Promise<void> {
+    if (await this.deps.holds?.()) return;
     const what = `#${key.number}`;
     const input = await this.#input();
     const waiting = this.#tx((store) => {
@@ -241,13 +248,14 @@ export class Pieces extends Watch<PiecesDeps> {
    */
   async #failed(waiting: Waiting, error: unknown): Promise<void> {
     const { run, piece } = waiting;
+    const { gh } = this.deps.runner.deps;
     const why = message(error);
     if (error instanceof Theirs) {
       if (piece) await this.#over(waiting, { state: "theirs", reason: why });
       else await this.#toUser(waiting, `attempt ${run.attempt} waiting: someone else ${why}`);
       return;
     }
-    if (isOutside(error)) return;
+    if (await isOutsideOn(gh, run.repo, error)) return;
     if (piece) {
       const tries = piece.tries + 1;
       this.#tx((store) => store.changePiece(piece, { tries }));
@@ -342,7 +350,9 @@ export class Pieces extends Watch<PiecesDeps> {
       // Not those of a ticket that is held: it may never go on.
       const others = store
         .openPieces()
-        .filter((one) => !isSame(one, piece) && this.#waiting(store, one));
+        .filter(
+          (one) => one.repo === piece.repo && !isSame(one, piece) && this.#waiting(store, one),
+        );
       if (others.length >= MOST_OPEN) return false;
       store.changePiece(piece, { state: "opening", over: false });
       return true;
@@ -483,7 +493,7 @@ export class Pieces extends Watch<PiecesDeps> {
     if (signal.aborted) return this.#again(piece, piece.tries);
     if (!got.answer) {
       this.#say(`#${number}`, message(got.error));
-      if (isOutside(got.error)) return this.#again(piece, piece.tries);
+      if (await isOutsideOn(deps.gh, repo, got.error)) return this.#again(piece, piece.tries);
     }
     await this.#answered(piece, waiting, got.answer ?? { is: "none", why: message(got.error) });
   }

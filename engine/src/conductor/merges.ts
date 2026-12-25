@@ -14,6 +14,7 @@ import type {
   TicketKey,
 } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
+import type { Holds } from "../repos.ts";
 import { leftToUser } from "../review/done-check.ts";
 import { plain } from "../review/plain.ts";
 import { readAutoMerge, withLock } from "../settings.ts";
@@ -80,6 +81,8 @@ export interface MergesDeps {
   runner: Runner;
   /** The GitHub repo the conductor works on. */
   repo: string;
+  /** What keeps the next merge from that repo, though one GitHub was asked for is settled; nothing when left out. */
+  holds?: Holds;
   /** How often to look; shorter in tests. */
   pollMs?: number;
   /** iStack's own rules that rate a change's files: the engine's `.istack/risk.yaml` unless a test says. */
@@ -674,9 +677,10 @@ export class Merges extends Watch<MergesDeps> {
 
   /**
    * What lets it merge this one, or any at all when none is named: the user's setting, or autopilot; null
-   * for neither, or while reviews, which every merge rests on, are off.
+   * for neither, or while reviews, which every merge rests on, are off, or the repo takes no new work.
    */
   async #may(candidate?: Candidate): Promise<LetsIn | null> {
+    if (await this.deps.holds?.()) return null;
     const store = openStore(this.#with.storeFile);
     try {
       const [{ repo, runner }, options] = [this.deps, this.#with];

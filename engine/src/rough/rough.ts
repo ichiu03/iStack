@@ -99,9 +99,10 @@ export class Rough extends ByItself {
     await this.#recover(); // first: what is asked of one an engine died at is then said of what it is now
     this.#elsewhere = [];
     this.#another = await this.#others();
-    await takeAsked(askedFolder(this.#deps.settingsFile), (one) => this.#take(one));
+    const held = await this.#deps.holds?.(); // what is asked meanwhile stays where the call left it
+    if (!held) await takeAsked(askedFolder(this.#deps.settingsFile), (one) => this.#take(one));
     this.#endStopped();
-    await this.#next();
+    if (!held) await this.#next();
     await this.#callFile.write(forCall(this.#deps.repo, this.#lately(), this.#leftNote()));
   }
 
@@ -145,14 +146,15 @@ export class Rough extends ByItself {
   /**
    * Whether an ask is for the repo this engine is on, by what is there of that name or, when that is
    * nothing yet, by the copy the call was in: one that is a copy of another of the user's repos too is not
-   * taken for ours. One that couldn't be read says it to whoever finds it.
+   * taken for ours. One that names no repo, as one that couldn't be read, is iStack's own to take.
    */
   #isOurs({ id, repos, does }: Asked): boolean {
     const row = inStore(this.#deps.storeFile, (store) => store.rough(id));
     if (row) return row.repo === this.#deps.repo;
+    const { repo, own = repo } = this.#deps;
+    if (!repos.length) return sameRepo(repo, own);
     const another = repos.some(this.#another);
-    const ours = repos.some((one) => sameRepo(one, this.#deps.repo));
-    if (!another && (ours || !repos.length)) return true;
+    if (!another && repos.some((one) => sameRepo(one, repo))) return true;
     // This is told on calls about our repo, which may be a public one: no name of the user's others.
     if (does === "make") this.#elsewhere.push(another ? ANOTHER : (repos[0] as string));
     return false;
@@ -367,7 +369,7 @@ export class Rough extends ByItself {
   /** Where the page of one is, for the app to show. */
   open({ id }: Body): { path: string } {
     const row = inStore(this.#deps.storeFile, (store) => store.rough(String(id)));
-    if (!row) throw new Refusal(404, NONE);
+    if (row?.repo !== this.#deps.repo) throw new Refusal(404, NONE);
     if (!row.page || row.state !== "done") throw new Refusal(409, "it has no page to open");
     return { path: pageOf(this.#home, row.id) };
   }
