@@ -750,3 +750,10 @@ change 4.2; those stay as built until their replacement is in.
   work tree, aren't asked about. 8.1 (#168): its check found that a change checked as low and raised later could merge unproven; it is checked
   again as what it is now. "Try it" for web apps is up as #169: its check found that a version could pick the looser lock by calling itself
   iStack; what a repo is, is now asked of its default branch. 10.4 has started with its first step, going on from the save.
+- 2026-12-24: The trivial path (10.5) has started, and its first version is read: the agent says why a change is trivial, iStack answers from
+  the files really changed before anything is pushed, and refuses once per ticket. It is proven with real engine runs once #168 is in, then
+  gets one fresh check. Going on from the save (10.4, first step) is read too, with nothing to redo: a killed run's successor starts where the
+  work began, with the packages of that commit. #168 now checks a change again as the risk it has now, once for each commit and risk. #146 has
+  joined the group: a settled clash is never a small fix, and a run that settles one has nothing to dispute. Both are with a fresh checker for
+  just that. "Try it" for web apps (#169) has its four points fixed and waits for GitHub's tests. Found on the way, in code that is in: another
+  repo's run could add a proof tool of its own and get the looser lock, as the clone was asked and not the default branch. Being fixed.
