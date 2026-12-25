@@ -4,6 +4,8 @@
 // take as trivial goes back to the same agent, once a ticket, to be done with pstack whole. See
 // docs/architecture.md, "A trivial change".
 import type { Attempt, TicketKey } from "../api.ts";
+import type { Gh } from "../gh.ts";
+import { isOwnRepo } from "../registry.ts";
 import { plain } from "../review/plain.ts";
 import { agentLine } from "./agent-words.ts";
 import type { BranchChange } from "./branch-files.ts";
@@ -11,7 +13,7 @@ import { handedText } from "./handed-in.ts";
 import { GithubFiles } from "./isolation.ts";
 import { inQuotes } from "./last-try.ts";
 import { guardedFiles, isUnseen } from "./okayed-tests.ts";
-import { changeRisk, PICTURE_OR_FONT, pathsOf, whyFinal } from "./risk.ts";
+import { changeRisk, PICTURE_OR_FONT, pathsOf, rulesOf, whyFinal } from "./risk.ts";
 import type { TicketStore } from "./store.ts";
 
 /** The most characters kept of an agent's reason. */
@@ -36,24 +38,29 @@ const github = (path: string) =>
 const UNREAD = "iStack can't read all of what it changes";
 
 /** What a change does to the tests that were there and to what judges them, by the guard's own rule. */
-function touchesChecks({ files, before, links }: BranchChange): string | null {
-  const [first] = guardedFiles(files, before, links);
+function touchesChecks({ files, before, links }: BranchChange, isOwn: boolean): string | null {
+  const [first] = guardedFiles(files, before, links, isOwn);
   if (!first) return null;
   const { did, path, other } = first;
   return `it ${did} ${named(path)}${other ? "" : ", which is a test or judges the work"}`;
 }
 
-/** Why a change isn't trivial, by its files alone, or null. */
-async function byFiles(change: BranchChange, tickets: string[]): Promise<string | null> {
+/** Why a change isn't trivial, by its files and its repo's rules alone, or null. */
+async function byFiles(
+  gh: Gh,
+  repo: string,
+  change: BranchChange,
+  tickets: string[],
+): Promise<string | null> {
   const { files } = change;
   const inGithub = files.flatMap(pathsOf).find((path) => IN_GITHUB.test(path));
   if (inGithub) return github(inGithub);
   const hidden = (one: (typeof files)[number]) =>
     isUnseen(one) && !PICTURE_OR_FONT.test(one.filename);
   if (!files.length || files.some(hidden)) return UNREAD;
-  const checks = touchesChecks(change);
+  const checks = touchesChecks(change, await isOwnRepo(repo));
   if (checks) return checks;
-  const { level, raised } = await changeRisk(null, files);
+  const { level, raised } = await changeRisk(null, files, await rulesOf(gh, repo));
   if (level === "high") return raised;
   const final = whyFinal({ tickets, body: null, files });
   return final && `it can't be undone (${final})`;
@@ -73,6 +80,7 @@ type WithStore = <T>(work: (store: TicketStore) => T) => T;
 /** iStack's answer to a run that says its change is trivial: why it isn't, or null. */
 async function answer(
   withStore: WithStore,
+  gh: Gh,
   attempt: Attempt,
   read: () => Promise<BranchChange>,
 ): Promise<string | null> {
@@ -85,7 +93,7 @@ async function answer(
     ),
   );
   try {
-    return await byFiles(await read(), tickets);
+    return await byFiles(gh, repo, await read(), tickets);
   } catch (error) {
     return error instanceof GithubFiles ? github(error.path) : UNREAD;
   }
@@ -98,6 +106,7 @@ async function answer(
  */
 export async function weighTrivial(
   withStore: WithStore,
+  gh: Gh,
   attempt: Attempt,
   why: string,
   read: () => Promise<BranchChange>,
@@ -105,7 +114,7 @@ export async function weighTrivial(
   const { repo, number } = attempt;
   const before = withStore((store) => refusal(store, attempt));
   if (before && before.attempt !== attempt.attempt) return false;
-  const refused = before?.refused ?? (await answer(withStore, attempt, read));
+  const refused = before?.refused ?? (await answer(withStore, gh, attempt, read));
   withStore((store) =>
     store.keepTrivial({ repo, number }, { attempt: attempt.attempt, why, refused }),
   );

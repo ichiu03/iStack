@@ -12,6 +12,7 @@ import { guardedChanges, guardedFiles } from "../src/conductor/okayed-tests.ts";
 import { prWaits } from "../src/conductor/pr-waits.ts";
 import { type ChangedFile, changeRisk, rulesOf } from "../src/conductor/risk.ts";
 import { openStore } from "../src/conductor/store.ts";
+import { weighTrivial } from "../src/conductor/trivial.ts";
 import type { Gh } from "../src/gh.ts";
 
 const FLOW = { timeout: 60_000 };
@@ -122,6 +123,34 @@ describe("a change in another repo", FLOW, () => {
     } finally {
       store.close();
     }
+  });
+});
+
+describe("a change called trivial in another repo", FLOW, () => {
+  let m: MergeWorld;
+  afterEach(() => m.close());
+
+  it.each<[string, Gh, string]>([
+    ["what they call high", async () => RULES, `it changes ${ITS_HIGH}, which is high risk`],
+    [
+      "anything while they can't be read",
+      async () => {
+        throw new Error("gh: Not Found (HTTP 404)");
+      },
+      "the risk rules (.istack/risk.yaml) can't be read",
+    ],
+  ])("is one only by that repo's own rules, so not %s", async (_what, gh, why) => {
+    vi.stubEnv("ISTACK_OWN_REPO", "octo/istack");
+    m = await mergeWorld([]);
+    const inStore = m.w.inStore;
+    const [run] = inStore((store) => store.attempts(FAKE_REPO, TICKET));
+    if (!run) throw new Error("no run");
+    const weigh = (path: string, rules: Gh) =>
+      weighTrivial(inStore, rules, run, "One word.", async () => ({
+        ...{ files: [added(path)], before: [], links: new Set() },
+      }));
+    expect(await weigh(OWN_HIGH, async () => RULES)).toBe(true);
+    await expect(weigh(ITS_HIGH, gh)).rejects.toThrow(why);
   });
 });
 

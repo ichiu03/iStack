@@ -2047,7 +2047,7 @@ skips nothing else: CI, the fresh agent, the newest code and the high-risk list 
   mirror since it left the default branch (`branchChange`, `branch-files.ts`, put as GitHub lists a PR's files so
   that the same rules read it), never by the agent's words. It refuses when:
   - the ticket is high risk, by its label, by what its files were found to be before, or by the files now
-    (`changeRisk`);
+    (`changeRisk`, by the repo's own rules: `rulesOf`);
   - an existing test or a check that judges tests changed, or anything else the test-change guard would ask
     the label for (`guardedFiles`);
   - anything in `.github/` changed;
