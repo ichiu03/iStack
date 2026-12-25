@@ -17,7 +17,7 @@ export function settles(store: TicketStore, { repo, number }: TicketKey): boolea
 
 /** Whether only the daily limit holds a ticket's approved run back, so that nobody should wait for it. */
 export const lacksRoom = (store: TicketStore, { repo, number }: TicketKey): boolean =>
-  store.start(repo, number)?.wait === "daily_limit";
+  ["daily_limit", "paused"].includes(store.start(repo, number)?.wait ?? "");
 
 /**
  * The other ticket whose clash is being settled, as why this one's waits; null when none is. One at a

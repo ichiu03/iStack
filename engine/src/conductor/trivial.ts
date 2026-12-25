@@ -13,6 +13,7 @@ import { handedText } from "./handed-in.ts";
 import { GithubFiles } from "./isolation.ts";
 import { inQuotes } from "./last-try.ts";
 import { guardedFiles, isUnseen } from "./okayed-tests.ts";
+import { handedParts } from "./piece-words.ts";
 import { changeRisk, PICTURE_OR_FONT, pathsOf, rulesOf, whyFinal } from "./risk.ts";
 import type { TicketStore } from "./store.ts";
 
@@ -158,7 +159,7 @@ function whatWent(store: TicketStore, { repo, number }: TicketKey, pr: number, c
     (run) => (run.pr === pr || run.fix_pr === pr) && store.hasPushed(run),
   );
   const before = onItsBranch(store, { repo, number }, pr).filter(
-    (run) => run.outcome === "waiting" || store.hasPushed(run),
+    (run) => handedParts(store, run) || store.hasPushed(run),
   );
   const all = [...runs, ...before];
   const pushed = all.map(({ attempt }) => attempt);

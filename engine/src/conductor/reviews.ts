@@ -8,12 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Attempt, EvidencePage, RoutedTicket, TicketKey } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
-import {
-  type ReviewSettings,
-  readReviewSettings,
-  readRunLimits,
-  reviewBudget,
-} from "../registry.ts";
+import { type ReviewSettings, readReviewSettings, readRunLimits } from "../registry.ts";
 import {
   markStale,
   orShort,
@@ -25,7 +20,7 @@ import {
 import { doneCheck, leftToUser } from "../review/done-check.ts";
 import { readFacts } from "../review/facts.ts";
 import { type PrView, readCi, viewPr } from "../review/gather.ts";
-import { type Asked, GROUP } from "../review/group.ts";
+import type { Asked } from "../review/group.ts";
 import { outsideComment, outsideResult } from "../review/outside.ts";
 import { plain } from "../review/plain.ts";
 import type { Reviewer } from "../review/port.ts";
@@ -33,6 +28,7 @@ import { CLASH, OUTSIDE, type ReviewResult } from "../review/result.ts";
 import { reviewerNamed } from "../review/reviewers.ts";
 import { readNames } from "../settings.ts";
 import { keepPictures } from "../try/kept-pictures.ts";
+import { NO_DAY, noDayFor, untilLimit } from "./check-limit.ts";
 import { readChecksChanged } from "./check-lines.ts";
 import { clashResult, KEPT, prClash } from "./clash-run.ts";
 import { settledFirst } from "./clash-turns.ts";
@@ -40,10 +36,10 @@ import { clashWaits, NO_CHECKS, ONLY_GITHUB } from "./clashes.ts";
 import { descendants, signal as signalAll } from "./claude-adapter.ts";
 import { toolEnv } from "./claude-worker.ts";
 import { removeTemp } from "./delete.ts";
-import { NEVER_FITS, startLimits } from "./dispatch.ts";
+import { startLimits } from "./dispatch.ts";
 import { disputeComment, disputeMarker } from "./dispute.ts";
 import { evidenceOf, keptFiles } from "./evidence-kept.ts";
-import { type Asking, groupFor, mayCost, type Now, stillEnough } from "./group.ts";
+import { type Asking, groupFor, type Now, stillEnough } from "./group.ts";
 import { defaultTip, mirrorNow } from "./isolation.ts";
 import { testsNote } from "./okayed-tests.ts";
 import {
@@ -100,7 +96,7 @@ const MOST_FAILURES = 2;
 /** How often one commit's review may be cut short by its engine stopping. */
 const MOST_STOPS = 3;
 /** A review that runs no reviewer, for CI red: it costs nothing, so no cap holds it. */
-const FREE: ClaimTerms = { usd: 0, cap: null, hard: 1 };
+const FREE: ClaimTerms = { cap: null };
 
 /** A ticket the watch looks at: in review, waiting on a fix of its PR, or sent to the user. */
 interface Watched {
@@ -137,6 +133,13 @@ const id = ({ repo, number }: TicketKey) => `${repo}#${number}`;
 /** Names a review: its ticket and commit. */
 const headId = (review: NewReview) => `${id(review)}@${review.head}`;
 const message = (error: unknown) => (error as Error).message;
+
+/** Why the daily limit holds a review up, and when it starts. */
+function cappedWords({ cap, unknown }: ClaimTerms): string {
+  if (unknown !== undefined) return `${unknown}; it starts once that is put right`;
+  if (cap === 0) return "the daily limit is $0, so nothing may run; it starts once you raise it";
+  return `the daily limit of $${cap} is reached; it starts when there is room, or tomorrow`;
+}
 
 /** The PR the watch follows for a ticket: its last run's, or the one it waits to change. */
 function prToWatch(store: TicketStore, { repo, number, state }: RoutedTicket): number | null {
@@ -225,13 +228,6 @@ export function unproven(
 const asNow = (number: number, { headRefOid, baseRefName }: PrView): Now => ({
   ...{ pr: number, head: headRefOid, base: baseRefName },
 });
-
-/**
- * The most that is set aside for any review, of a ticket of any size: a whole group's. A planted check, which
- * is always one agent, leaves room for it.
- */
-export const mostCost = ({ budgets }: ReviewSettings) =>
-  Math.max(...Object.values(budgets).map((budget) => mayCost(budget, { angles: GROUP })));
 
 /** Stands in where none is asked: CI red is a `fix` before any reviewer is. */
 const NONE: Reviewer = {
@@ -433,7 +429,7 @@ export class Reviews {
 
   /**
    * Discards the reviews an engine that is gone left open, so their heads are reviewed again: after
-   * stopping the reviewer's own process, and counting its whole budget, since nobody knows its cost.
+   * stopping the reviewer's own process. What was last seen of its cost stays counted.
    */
   async #dropAbandoned(): Promise<void> {
     for (const review of this.#withStore((store) => store.openReviews())) {
@@ -898,7 +894,7 @@ export class Reviews {
    * will need can't be read: nothing is spent on a review the engine couldn't act on.
    */
   async #begin(watched: Watched, pr: PrView): Promise<void> {
-    const { repo, size } = watched.ticket;
+    const { repo } = watched.ticket;
     const { registryFile } = this.#deps.runner.deps;
     const settings = await readReviewSettings(registryFile);
     if (!settings.enabled) return this.#noChecks(repo, pr);
@@ -922,13 +918,10 @@ export class Reviews {
     const { sha: tip } = JSON.parse(await this.#gh(["api", path])) as { sha: string };
     if (!(await this.#enabled())) return; // again, last: the user may have switched them off since
     if (this.#gaveUp(review, context)) return;
-    const budget = reviewBudget(settings, size);
-    const [usd, first] = [mayCost(budget, asking.group), budget.usd];
     const seen = { head: pr.headRefOid, tip };
     this.#withStore((store) => store.seeTip(repo, watched.pr, pr.baseRefName, seen));
-    const { daily_cap_usd: cap, hard_multiplier: hard } = await startLimits(this.#deps.runner.deps);
-    const most = settings.concurrency;
-    const terms = { usd, first, cap, hard, most, unpaused: !asked.trial, names };
+    const { daily_cap_usd: cap, unknown } = await startLimits(this.#deps.runner.deps);
+    const terms = { cap, unknown, most: settings.concurrency, unpaused: !asked.trial, names };
     this.#claim(
       { ...watched, ...asked, ...asking, ci, review, settings, context },
       green ? terms : FREE,
@@ -940,21 +933,44 @@ export class Reviews {
     const { review } = claimed;
     if (this.#stop.signal.aborted) return;
     const claim = this.#withStore((s) => claimReview(s, review, terms, this.#now()));
-    if (claim === "capped") {
-      const { usd, cap } = terms;
-      const never = cap !== null && usd > cap;
-      const when = never ? NEVER_FITS : "starts when there is room, or tomorrow";
-      throw new Error(
-        `its $${usd} budget would pass today's money limit: the daily cap is $${cap}; it ${when}`,
-      );
-    }
+    if (claim === "capped") throw new Error(cappedWords(terms));
     if (claim !== "claimed") return;
     if (claimed.ci === "green") this.#trial = false;
     const abort = new AbortController();
-    const end = this.#run(claimed, abort.signal)
+    const run = this.#run(claimed, abort.signal);
+    let limited = false;
+    const stop = () => {
+      limited = true;
+      abort.abort();
+    };
+    // One of red CI costs nothing, so the limit doesn't stop it either.
+    const end = (terms === FREE ? run : untilLimit(this.#deps.runner.deps, stop, run))
+      .then(() => {
+        if (limited) this.#limited(review);
+      })
       .catch((error) => this.#say(id(review), message(error))) // the next poll discards it
       .finally(() => this.#running.delete(id(review)));
     this.#running.set(id(review), { head: review.head, base: review.base, abort, end });
+  }
+
+  /**
+   * One stopped at the daily limit is done again when there is room, from its start; the user's once that
+   * was so two days in a row.
+   */
+  #limited(review: NewReview): void {
+    this.#withStore((store) =>
+      store.transaction(() => {
+        const { repo, number, pr } = review;
+        if (store.review(review)?.verdict || !noDayFor(store, review, this.#now())) return;
+        if (store.ticket(repo, number)?.state !== "in_review") return;
+        toUser(
+          store,
+          review,
+          `the check of PR #${pr} ${NO_DAY}, then ask for another review`,
+          this.#now(),
+        );
+      }),
+    );
   }
 
   /** Throws why a head's last try failed before the reviewer ran, until it is time for another. */
@@ -1083,10 +1099,11 @@ export class Reviews {
         .then((at) => at && save(pid, at))
         .catch((error) => this.#say(id(review), message(error)));
     };
-    const running = (usd: number) => this.#withStore((store) => store.setReviewCost(review, usd));
+    const spent = (usd: number) =>
+      this.#withStore((store) => store.setReviewSpent(review, usd, this.#now()));
     return judgeReview(
       this.#deps.runner.deps,
-      { ...claimed, ticket, approved, dir, signal, started, running },
+      { ...claimed, ticket, approved, dir, signal, started, spent },
       bill,
     );
   }

@@ -66,6 +66,7 @@ import {
   ticketText,
   writeReviewFolder,
 } from "./claude.ts";
+import { meter } from "./meter.ts";
 import { codeIn, isProgram } from "./own-checks.ts";
 import type { AdapterAnswer, ReviewInput } from "./port.ts";
 
@@ -73,7 +74,8 @@ import type { AdapterAnswer, ReviewInput } from "./port.ts";
 export interface Step {
   system: string;
   brief: string;
-  usd: number;
+  /** Hears what the step has cost so far. */
+  spent?: ((usd: number) => void) | undefined;
 }
 
 /** What the second step answered, with what it really did, as Claude Code recorded it. */
@@ -481,11 +483,11 @@ class Room implements CheckPlace {
     if (this.stuck === null) await this.#installNew();
   }
 
-  async plan({ system, brief, usd }: Step): Promise<AdapterAnswer> {
+  async plan({ system, brief, spent }: Step): Promise<AdapterAnswer> {
     const { model, effort, command, engineFiles } = this.#options;
     return this.#stoppable((run) =>
       askClaude({
-        ...{ clone: this.before, model, effort, usd, system, engineFiles, command, ...run },
+        ...{ clone: this.before, model, effort, spent, system, engineFiles, command, ...run },
         ...{
           schema: PLAN_SCHEMA,
           settings: planSettings(engineFiles, this.#hasOwn ? [this.#after] : []),
@@ -566,8 +568,8 @@ class Room implements CheckPlace {
   /** Installs a version's packages in a sandbox; null, or why there are none, for the user. */
   async #apart(dir: string, whose: string): Promise<string | null> {
     const { signal, budget } = this.#input;
-    // So that what is said is why, and not that the review took too long.
-    const ms = Math.min(INSTALL_MS, budget.minutes * 20_000);
+    // So that what is said is why, and not that the review took too long, where it has a limit.
+    const ms = Math.min(INSTALL_MS, (budget?.minutes ?? Infinity) * 20_000);
     try {
       this.#electronNote = await installApart({ dir, tmp: this.#tmp }, this.#env, signal, { ms });
       return null;
@@ -622,9 +624,10 @@ class Room implements CheckPlace {
     browser().catch((error: Error) => say(`no browser yet: ${error.message}`));
   }
 
-  async check({ system, brief, usd }: Step): Promise<Checked> {
+  async check({ system, brief, spent }: Step): Promise<Checked> {
     const { model, effort, command, engineFiles, shut, confine } = this.#options;
     const heard = new Heard(this.wrote);
+    const count = spent && meter(spent);
     const run = { model, effort: effort as never, session: this.#session, log: this.#log };
     const { allowWrite = [], denyWrite = [] } = this.#packages ?? {};
     const own = [this.given, this.#own, ...denyWrite];
@@ -634,18 +637,22 @@ class Room implements CheckPlace {
     const open = { ...worker, allowWrite: [...worker.allowWrite, ...allowWrite] };
     const sandbox = letIn(open, (await shut?.()) ?? [], mine);
     const args = [
-      ...claudeArgs(run, usd, await this.#scripts(), confine?.(sandbox, this.#work) ?? sandbox, {
+      ...claudeArgs(run, await this.#scripts(), confine?.(sandbox, this.#work) ?? sandbox, {
         web: false,
         agents: false,
         playbooks: this.given,
       }),
       ...["--json-schema", JSON.stringify(CHECK_SCHEMA), "--append-system-prompt", system],
       ...["--disable-slash-commands", "--no-session-persistence"],
+      "--include-partial-messages",
     ];
     const out = await this.#stoppable((how) =>
       runGroup({
         ...{ command, args, cwd: this.#work, env: this.#env, stdin: brief, ...how },
-        line: heard.line,
+        line: (line) => {
+          count?.(line);
+          return heard.line(line);
+        },
       }),
     );
     const result = out.trim().split("\n").at(-1);

@@ -26,7 +26,7 @@ import { draftsView } from "./view.ts";
 import { type Draftable, writeDraft } from "./write.ts";
 
 /** What one draft may take: its time and dollars, with a second answer when the first fails the checks. */
-export const DRAFT_LIMITS = { ms: 5 * 60_000, usd: 1 };
+export const DRAFT_LIMITS = { ms: 5 * 60_000 };
 const FILING_MS = 5 * 60_000;
 /** How long after a failure that cost nothing, such as GitHub being out of reach, he tries again. */
 const RETRY_MS = 5 * 60_000;
@@ -58,6 +58,7 @@ const spendOf = ({ id, writes }: Problem) => `${id}/${writes}`;
 const ROOM = {
   never: "Alfred writes it up once the limit is raised or off",
   tomorrow: "Alfred writes it up tomorrow",
+  righted: "Alfred writes it up once that is put right",
   sooner: "Alfred writes it up when there is room, or tomorrow",
 };
 
@@ -123,7 +124,7 @@ export class Problems extends ByItself {
       const all = store.problems(repo);
       const next = due(all);
       if (!next || all.some(({ state }) => state === "writing")) return null;
-      const over = moneyLimit(store, this.#limits.usd, day, this.now());
+      const over = moneyLimit(store, day, this.now());
       if (!over) return { ...next, writes: next.writes + 1 };
       const note = limitNote(over);
       const at = this.now().toISOString();
@@ -192,11 +193,7 @@ export class Problems extends ByItself {
         from: store.ticket(repo, problem.number)?.title ?? "",
         earlier: earlier(store.problems(repo), problem),
       }));
-      const purse = {
-        ...{ key: spendOf(problem), usd: this.#limits.usd },
-        over: "it cost more than one draft may.",
-      };
-      const paid = payFrom(this.#deps, purse, signal, this.now);
+      const paid = payFrom(this.#deps, spendOf(problem), signal, this.now);
       const terms = await roleTerms("drafts", this.#deps);
       const deps = { repo, url, command, engineFiles, terms, paid };
       const written = await this.#inTemp(problem, signal, (run) =>
@@ -228,7 +225,7 @@ export class Problems extends ByItself {
       ? "he took too long."
       : wordsOf(error).replace(/ (?:Try again|Say it another way)\.$/, "");
     const note = `Alfred couldn't write this up: ${why.replace(/\.?$/, ".")} ${OWN_WORDS}`;
-    if (store.alfredSpend(spendOf(now)).charged > 0) return { state: "raw", note };
+    if (signal.aborted || store.alfredSpend(spendOf(now)).usd > 0) return { state: "raw", note };
     const later = new Date(this.now().getTime() + RETRY_MS).toISOString();
     return { state: "waiting", later, note: `${note} iStack tries again by itself.` };
   }

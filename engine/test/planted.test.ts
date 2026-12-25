@@ -11,10 +11,8 @@ import { MINUTE } from "../../test-support/merge-world.ts";
 import { onPlant, type PlantedWorld, plantedWorld } from "../../test-support/planted-world.ts";
 import { hanging, switchReviews, TICKET } from "../../test-support/review-world.ts";
 import { type Board, type PlantedSetting, ROUTES } from "../src/api.ts";
-import { mostCost } from "../src/conductor/reviews.ts";
 import { processStart } from "../src/conductor/run.ts";
-import { readReviewSettings } from "../src/registry.ts";
-import { ReviewFailure } from "../src/review/port.ts";
+import { ReviewFailure, type ReviewInput } from "../src/review/port.ts";
 import { readPlanted } from "../src/settings.ts";
 
 // As it is in every copy of iStack that is being checked (clone.ts): nothing here may need the real list.
@@ -39,10 +37,16 @@ async function reviewing(on: boolean) {
   const file = p.w.file("agents.yaml");
   await writeFile(file, switchReviews(await readFile(file, "utf8"), on));
 }
+/** A reviewer's answer, seen to cost $0.50 before it comes. */
+const seenAt = (how: (input: ReviewInput) => unknown) => (input: ReviewInput) => {
+  input.spent?.(0.5);
+  return how(input);
+};
+
 /** A world whose planted check is at work, and doesn't end by itself. */
 async function atWork(): Promise<void> {
   const { hang, reviewing: begun } = hanging();
-  p = await plantedWorld([hang]);
+  p = await plantedWorld([seenAt(hang)]);
   await p.plants.poll();
   await begun;
 }
@@ -203,7 +207,7 @@ describe("how often", FLOW, () => {
 
   it("is never while the user has them off, and one that runs then stops", async () => {
     const { hang, reviewing: begun } = hanging();
-    p = await plantedWorld([hang]);
+    p = await plantedWorld([seenAt(hang)]);
     const off = await p.ask("PUT", ROUTES.planted, { planted: "off" });
     expect(off).toMatchObject({ status: 200, body: { planted: "off", every: 1 } });
     expect((await p.ask("PUT", ROUTES.planted, { planted: "maybe" })).status).toBe(400);
@@ -214,7 +218,7 @@ describe("how often", FLOW, () => {
     await begun;
     await p.ask("PUT", ROUTES.planted, { planted: "off" });
     await p.plant();
-    expect(p.rows()).toMatchObject([{ outcome: "unknown", usd: 5, charge: 0 }]);
+    expect(p.rows()).toMatchObject([{ outcome: "unknown", usd: 0.5 }]);
   });
 
   it("is never while reviews are off or paused", async () => {
@@ -247,12 +251,12 @@ describe("real work", FLOW, () => {
     expect(p.state()).toBe("in_review");
   });
 
-  it("that needs a check stops the one that runs, which counts its whole budget and isn't tried again", async () => {
+  it("that needs a check stops the one that runs, which counts what was seen of it and isn't tried again", async () => {
     await atWork();
-    expect(p.rows()).toMatchObject([{ outcome: null, usd: 5, charge: 5 }]);
+    expect(p.rows()).toMatchObject([{ outcome: null, usd: 0.5 }]);
     another("in_review");
     await p.plant();
-    expect(p.rows()).toMatchObject([{ outcome: "unknown", usd: 5, charge: 0 }]);
+    expect(p.rows()).toMatchObject([{ outcome: "unknown", usd: 0.5 }]);
     expect(p.rows()[0]?.said).toContain("real work needed its check");
     p.w.inStore((store) => store.setState(FAKE_REPO, 50, "merged", new Date()));
     await p.plant();
@@ -261,27 +265,26 @@ describe("real work", FLOW, () => {
 });
 
 describe("the daily limit", FLOW, () => {
-  it("counts what one may cost while it runs, and what it cost after", async () => {
+  it("counts what one is seen to cost while it runs, and that after it is stopped", async () => {
     const { hang, reviewing: begun } = hanging();
-    p = await plantedWorld([hang]);
+    p = await plantedWorld([seenAt(hang)]);
     const spent = p.w.spent();
     await p.plants.poll();
     await begun;
-    const held = () => p.w.inStore((store) => store.heldSince("2000-01-01"));
-    expect([p.w.spent() - spent, held()]).toEqual([5, 5]);
+    expect(p.w.spent() - spent).toBeCloseTo(0.5);
     await p.plants.stop();
-    expect([p.w.spent() - spent, held()]).toEqual([5, 0]);
+    expect(p.w.spent() - spent).toBeCloseTo(0.5);
   });
 
-  it("keeps one from starting when a real check would have no room after it", async () => {
+  it("keeps one from starting once it is reached", async () => {
     p = await plantedWorld([onPlant("fix")]);
     const spend = (usd: number) =>
       p.w.inStore((store) => {
         const at = p.now().toISOString();
-        store.endAlfredRun(store.startAlfredRun(`spent ${usd}`, usd, at), usd, at);
+        store.endAlfredRun(store.startAlfredRun(`spent ${usd}`, 0, at), usd, at);
       });
     const { limit_usd } = (await board()).daily_limit ?? { limit_usd: 0 };
-    spend(limit_usd - p.w.spent() - 9.5);
+    spend(limit_usd - p.w.spent());
     await p.plant();
     expect(p.rows()).toEqual([]);
     await settings("planted_every=1\ndaily_limit=off\n");
@@ -317,50 +320,6 @@ it("waits while main is broken, when a catch would say nothing of the check", FL
   expect(p.rows()).toMatchObject([{ outcome: "caught" }]);
 });
 
-describe("the room a planted check leaves", FLOW, () => {
-  /** The first pull request passed; its ticket is a medium one from now on. */
-  async function medium(...answers: unknown[]) {
-    p = await plantedWorld(answers, { open: true });
-    p.w.github.issue.labels = p.w.github.issue.labels.map((one) => one.replace("size:S", "size:M"));
-    await p.w.sync();
-    expect(p.w.ticket()).toMatchObject({ size: "M" });
-  }
-  /** Its agent pushes again, so it is due for another check, and the watch looks. */
-  async function again() {
-    const head = await p.w.push({ "more.md": "More.\n" });
-    p.w.inStore((store) => store.keepOwnCommit(p.w.key, head, null));
-    await p.w.reviews.poll();
-  }
-
-  it("is a medium ticket's check, not only a small one's", async () => {
-    await medium(onPlant("fix"));
-    const { limit_usd } = (await board()).daily_limit ?? { limit_usd: 0 };
-    p.w.inStore((store) => {
-      const [at, usd] = [p.now().toISOString(), limit_usd - p.w.spent() - 12];
-      store.endAlfredRun(store.startAlfredRun("the day so far", usd, at), usd, at);
-    });
-    await p.plant();
-    expect(p.rows()).toEqual([]);
-    await again();
-    await p.w.reviews.idle();
-    expect(p.seen[1]?.budget.usd).toBe(10);
-  });
-
-  it("is as much as a real check sets aside, whatever its risk brings with it", async () => {
-    const { hang, reviewing: begun } = hanging();
-    await medium(hang);
-    p.github.files = [{ filename: "engine/src/registry.ts", status: "modified" }]; // high risk
-    Object.assign(p.w.runner.deps, { gh: p.gh });
-    await again();
-    await begun;
-    const held = p.w.inStore((store) => store.heldSince("2000-01-01"));
-    expect(held).toBeGreaterThanOrEqual(10);
-    expect(mostCost(await readReviewSettings(p.w.file("agents.yaml")))).toBeGreaterThanOrEqual(
-      held,
-    );
-  });
-});
-
 describe("an engine that stops", FLOW, () => {
   it("before it is claimed leaves nothing of it", async () => {
     p = await plantedWorld([onPlant("fix")]);
@@ -380,7 +339,7 @@ describe("an engine that stops", FLOW, () => {
   it("while it runs ends it, and the next one starts none in its place", async () => {
     await atWork();
     await p.plants.stop();
-    expect(p.rows()).toMatchObject([{ outcome: "unknown", usd: 5, charge: 0 }]);
+    expect(p.rows()).toMatchObject([{ outcome: "unknown", usd: 0.5 }]);
     await p.plant(p.newPlants());
     expect(p.rows()).toHaveLength(1);
   });
@@ -393,13 +352,13 @@ describe("an engine that stops", FLOW, () => {
     const started = (await processStart(pid)) ?? "";
     const started_at = p.now().toISOString();
     p.w.inStore((store) =>
-      store.setPlantPid(store.startPlant({ ...LEFT, started_at }, 5), pid, started),
+      store.setPlantPid(store.startPlant({ ...LEFT, started_at }, 0.5), pid, started),
     );
     const was = p.everythingElse();
     await p.w.review(); // the real watch starts too, and makes nothing of it
     await p.plant();
     await gone;
-    expect(p.rows()).toMatchObject([{ outcome: "unknown", usd: 5, charge: 0 }]);
+    expect(p.rows()).toMatchObject([{ outcome: "unknown", usd: 0.5 }]);
     expect(p.everythingElse()).toEqual(was);
     expect((await setting()).missed).toEqual([]);
     expect(p.seen).toHaveLength(1);
@@ -434,9 +393,9 @@ describe("an engine that stops", FLOW, () => {
     child = spawn("sleep", ["300"], { stdio: "ignore" });
     const owner_pid = child.pid as number;
     const owner_started = (await processStart(owner_pid)) ?? "";
-    p.w.inStore((store) => store.startPlant({ ...LEFT, owner_pid, owner_started }, 5));
+    p.w.inStore((store) => store.startPlant({ ...LEFT, owner_pid, owner_started }, 0.5));
     await p.plant();
-    expect(p.rows()).toMatchObject([{ outcome: null, charge: 5 }]);
+    expect(p.rows()).toMatchObject([{ outcome: null, usd: 0.5 }]);
   });
 });
 

@@ -165,6 +165,7 @@ export interface Notice {
     | "paused"
     | "main"
     | "checks"
+    | "limits"
     | "left"
     | "report"
     | "off";
@@ -179,6 +180,14 @@ function mainNotice({ board }: State, broken: boolean): Notice | null {
     kind: "main",
     notice: { text: main.says, tone: broken ? "error" : "info", action: null },
   };
+}
+
+/** That a file iStack's limits come from is wrong, so that nothing new starts. */
+function limitsNotice(state: State): Notice | null {
+  const why = state.board?.limits_wrong;
+  if (!why) return null;
+  const text = plainText(state, `Nothing new starts until this is put right: ${why}`);
+  return { kind: "limits", notice: { text, tone: "error", action: null } };
 }
 
 /** That private conversations no longer needed are still on this Mac. */
@@ -240,6 +249,7 @@ function troubles(state: State): Notice | null {
   // A broken main first: its words say so too once only a check that is off holds its undo.
   return (
     mainNotice(state, true) ??
+    limitsNotice(state) ??
     (off ? { kind: "checks", notice: error(off, null) } : null) ??
     leftNotice(state) ??
     lesserNotice(state, because)

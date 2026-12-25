@@ -34,7 +34,7 @@ const WAITS_IN: Record<Exclude<CatchUpWaiting["for"], "copy" | "main">, TicketSt
   ...{ yes: ["awaiting_approval"], stopped: ["needs_user"], sent_back: ["needs_user"] },
   ...{ check: ["in_review"], label: ["in_review"], resume: ["in_review"], clash: ["in_review"] },
   unproven: ["in_review"],
-  limit: ["approved", "in_review"],
+  limit: ["approved"],
   question: ["approved", "running"],
 };
 

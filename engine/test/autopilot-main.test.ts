@@ -102,7 +102,7 @@ describe("a night in which main breaks", { timeout: 90_000 }, () => {
 });
 
 describe("the check of a small fix", { timeout: 90_000 }, () => {
-  it("keeps the Mac awake while today's money has room for that alone, for hours at most", async () => {
+  it("waits for tomorrow's money however long, once today's is spent", async () => {
     const g = await groupWorld([safely(), answer("fix", ["major"]), safely(), safely()], RISKY);
     try {
       const pilot = switchOf(g);
@@ -111,18 +111,18 @@ describe("the check of a small fix", { timeout: 90_000 }, () => {
       const head = await g.w.push({ "fixed.md": "Fixed.\n" });
       g.w.inStore((store) => {
         store.keepOwnCommit(g.w.key, head, null);
-        store.setAttemptUsd({ ...g.w.key, attempt: 1 }, 180);
+        store.setAttemptUsd({ ...g.w.key, attempt: 1 }, 200);
       });
       g.w.github.ci = "pending";
       await g.w.reviews.poll();
       expect((await pilot.turnOn({ bed: true })).status).toBe(200);
       await g.night.poll();
-      expect((await pilot.view()).on?.mac).toContain("stays awake until the work ends");
+      expect((await pilot.view()).on?.mac).toMatch(/^Your Mac may sleep now/);
       for (let ms = 0; ms <= MOST_HANGING_MS; ms += MINUTE) {
         g.pass(MINUTE);
         await g.night.poll();
       }
-      expect(await pilot.isOn()).toBe(true); // the whole group's money may come tomorrow
+      expect(await pilot.isOn()).toBe(true);
     } finally {
       await g.close();
     }

@@ -12,7 +12,7 @@ import { Awake } from "../engine/src/conductor/awake.ts";
 import { Runner } from "../engine/src/conductor/run.ts";
 import { Starts } from "../engine/src/conductor/starts.ts";
 import { openStore, type TicketStore } from "../engine/src/conductor/store.ts";
-import type { WorkerAdapter, WorkerContext } from "../engine/src/conductor/worker.ts";
+import type { WorkerAdapter, WorkerContext, WorkerRun } from "../engine/src/conductor/worker.ts";
 import type { Gh } from "../engine/src/gh.ts";
 import { startEngine } from "../engine/src/server.ts";
 import { fakeCaffeinate } from "./caffeinate-fake.ts";
@@ -60,6 +60,14 @@ function heldAdapter(runs: GivenRun[]): WorkerAdapter {
       };
     },
   };
+}
+
+/** Each run of `runner` from now on is the one it would be, but for what `over` changes of it. */
+export function runsWith({ deps }: Runner, over: Partial<WorkerRun>) {
+  const [held] = deps.adapters ?? [];
+  if (!held) throw new Error("no adapter");
+  const run: typeof held.run = (context) => ({ ...held.run(context), ...over });
+  Object.assign(deps, { adapters: [{ ...held, run }] });
 }
 
 /** What `work` makes of the store at `path`, opened for it alone. */

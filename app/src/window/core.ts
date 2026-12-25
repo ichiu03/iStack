@@ -864,6 +864,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     main: () => {},
     report: () => showPanel("report"),
     checks: () => {}, // it has no button: only GitHub's settings can switch a check back on
+    limits: () => {}, // nor has this one: the file is put right by hand
     left: () => {},
     off: () => {},
   };

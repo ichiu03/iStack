@@ -1,8 +1,7 @@
 // Overnight: while autopilot is on, looks at how far its tickets are, keeps the Mac awake for the user
 // who went to bed, and once nothing is left turns it off and has the catch-up report made. What is on is
 // in the store, so an engine that starts again carries on. See docs/architecture.md, "Autopilot".
-import type { RoutedTicket } from "../api.ts";
-import { readReviewSettings, reviewBudget } from "../registry.ts";
+import { readReviewSettings } from "../registry.ts";
 import { readAutoMerge } from "../settings.ts";
 import { turnOff } from "./autopilot.ts";
 import type { Autopilot } from "./autopilot-rows.ts";
@@ -17,7 +16,6 @@ import {
 import { Awake } from "./awake.ts";
 import { catchUp } from "./catch-up.ts";
 import { dayStart, startLimits } from "./dispatch.ts";
-import { nextCost } from "./group.ts";
 import { reviewsHold } from "./merges.ts";
 import type { Runner } from "./run.ts";
 import { openStore, type TicketStore } from "./store.ts";
@@ -66,9 +64,6 @@ function toMidnight(now: Date): number {
   const noon = new Date(new Date(dayStart(now)).getTime() + 36 * HOUR); // tomorrow, whatever the clocks do
   return Date.parse(dayStart(noon)) - now.getTime();
 }
-
-/** What a ticket may hang on for no longer than that. */
-const HANGS: readonly Standing[] = ["outside", "perhaps"];
 
 /** What the time between two looks counts for. */
 const stepOf = (ms: number) => Math.min(Math.max(ms, 0), MOST_STEP_MS);
@@ -184,8 +179,6 @@ export class AutopilotWatch {
     const facts = {
       ...{ limits, cloud, now, reviews: held === null },
       main: mainFor(store, repo, now, setting === "on"),
-      reviewUsd: (one: RoutedTicket) => nextCost(store, one, reviewBudget(review, one.size)),
-      pieceUsd: (one: RoutedTicket) => reviewBudget(review, one.size).usd,
       undoes: setting === "on",
       merges: on.merges || setting === "on",
     };
@@ -218,18 +211,17 @@ export class AutopilotWatch {
   #hangs(number: number, now: Standing, { to, review, queued }: Got, step: number): Standing {
     const had = this.#hanging.get(number);
     const was = had?.to === to ? had : { ms: 0, last: null };
-    const hangs = HANGS.includes(now) || review !== null;
+    const hangs = now === "outside" || review !== null;
     const counts = hangs && !queued;
     const ms = was.ms + Number(counts) * step;
     const over = hangs && ms >= MOST_HANGING_MS;
     const last = was.last ?? (over ? (review ?? "none") : null);
     this.#hanging.set(number, { to, ms, last });
-    if (!over || review === last) return now;
-    return now === "perhaps" ? "tomorrow" : "theirs";
+    return !over || review === last ? now : "theirs";
   }
 
   #keepsAwake(left: Standing[]): boolean {
-    if (left.some((one) => one === "works" || HANGS.includes(one))) return true;
+    if (left.some((one) => one === "works" || one === "outside")) return true;
     return toMidnight(this.#deps.runner.now()) <= MOST_TO_MIDNIGHT_MS;
   }
 

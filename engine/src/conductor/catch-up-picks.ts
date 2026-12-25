@@ -206,7 +206,7 @@ const HELD_UP: Record<"clash" | "clash_late" | "limit", CatchUpPick> = {
   ),
   limit: pick(
     "Raise or switch off the daily limit in the settings.",
-    "It may cost more than a whole day's limit, so waiting won't help.",
+    "In the cloud it may cost more than a whole day's limit, so waiting won't help.",
   ),
 };
 export const pickOf = (what: keyof typeof HELD_UP): CatchUpPick => HELD_UP[what];
@@ -273,6 +273,13 @@ const STOPPED: [RegExp, CatchUpPick][] = [
   [
     /^the review of PR #\d+ didn't complete: /,
     pick("Ask for another review.", "This one never reached a verdict on the work."),
+  ],
+  [
+    /^the check of PR #\d+ doesn't fit in a day: /,
+    pick(
+      "Raise or switch off the daily limit in the settings, then ask for another review.",
+      "Its check costs more than a day has left for it, so waiting won't help.",
+    ),
   ],
   [/, after \d+ fix rounds, /, pick(CHANGE, "It still needed fixes after every round it gets.")],
   [
@@ -552,7 +559,7 @@ export function todoFor(what: keyof typeof TODO, github: GithubStatus): string {
 /** What each thing that waits is, in a sentence. */
 export const WHAT: Record<
   | CatchUpWaiting["for"]
-  | ("again" | "saved" | "fix" | "problem" | "corrected" | "limit_review")
+  | ("again" | "saved" | "fix" | "problem" | "corrected")
   | ("clash_late" | "clash_left" | "plan" | "pick" | "missed" | "unanswered" | "words_only"),
   string
 > = {
@@ -577,7 +584,6 @@ export const WHAT: Record<
   clash_left: "It is built, but another pull request that is still open changes the same files.",
   unproven: "Its review passed, but not all of it is proven, and nothing will prove it by itself.",
   limit: "You said yes to it, but it can never start under the daily limit.",
-  limit_review: "It is built, but its review can never start under the daily limit.",
   sent_back: "You sent it back, and it waits for you to say what to change.",
   question:
     "Its agent asked you what the product should do, and some of the work waits for your answer.",

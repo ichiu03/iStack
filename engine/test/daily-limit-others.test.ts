@@ -11,10 +11,9 @@ import {
   REPO,
 } from "../../test-support/alfred-world.ts";
 import { type MergeWorld, mergeWorld } from "../../test-support/merge-world.ts";
-import { seededReview, seedInReview } from "../../test-support/review-seed.ts";
+import { seedInReview } from "../../test-support/review-seed.ts";
 import { answer, openedWorld } from "../../test-support/review-world.ts";
 import { ROUTES } from "../src/api.ts";
-import { claimReview } from "../src/conductor/verdict.ts";
 import type { Gh } from "../src/gh.ts";
 
 const FLOW = { timeout: 60_000 };
@@ -39,11 +38,11 @@ async function reviewing(cap: number) {
 
 describe("a review", FLOW, () => {
   it("waits at the limit, saying what for and until when, and goes once the limit is off", async () => {
-    const { w, seen, wait } = await reviewing(6);
+    const { w, seen, wait } = await reviewing(2);
     await w.review();
     expect(seen).toHaveLength(0);
     expect(await wait()).toBe(
-      "its $5 budget would pass today's money limit: the daily cap is $6; it starts when there is room, or tomorrow",
+      "the daily limit of $2 is reached; it starts when there is room, or tomorrow",
     );
     await writeFile(w.file("settings"), OFF);
     await w.review();
@@ -52,8 +51,8 @@ describe("a review", FLOW, () => {
     expect(w.ticket().state).toBe("in_review");
   });
 
-  it("leaves room for all that a run still going may cost: its budget times `hard_multiplier`", async () => {
-    const { w, seen, wait } = await reviewing(20);
+  it("goes while the day has any room, whatever a run beside it may still cost", async () => {
+    const { w, seen } = await reviewing(3);
     w.inStore((store) => {
       const { number, title } = { number: 8, title: "Another" };
       seedInReview(store, REPO, w.dir, number, title);
@@ -64,21 +63,8 @@ describe("a review", FLOW, () => {
         store.setState(REPO, number, state, new Date());
       }
     });
-    await w.review(); // $2 spent, $15 set aside, and the review's $5
-    expect(seen).toHaveLength(0);
-    expect(await wait()).toContain("the daily cap is $20; it starts when there is room");
-    w.inStore((store) => {
-      const end = { ended_at: isoNow(), outcome: "failed" as const, reason: null, pr: null };
-      store.endAttempt({ repo: REPO, number: 8, attempt: 2 }, { ...end, usd: 1 });
-    });
     await w.review();
     expect(seen).toHaveLength(1);
-  });
-
-  it("isn't told of tomorrow when its budget is more than a whole day", async () => {
-    const { w, wait } = await reviewing(4);
-    await w.review();
-    expect(await wait()).toContain("it can't start while the limit is on");
   });
 });
 
@@ -120,7 +106,7 @@ describe("Alfred", FLOW, () => {
         fill = () => {};
         a.store((store) => {
           const now = isoNow();
-          store.endAlfredRun(store.startAlfredRun("other", 199, now), 199, now);
+          store.endAlfredRun(store.startAlfredRun("other", 0, now), 200, now);
         });
       };
       expect((await ask(settings, () => {})).status).toBe(200);
@@ -130,33 +116,33 @@ describe("Alfred", FLOW, () => {
       expect(await a.claudeCalls()).toHaveLength(calls);
       if (settings === "") {
         expect(now.error).toBe(
-          "$199.00 of today's $200.00 limit is spent, and Alfred may need $3.00: try again tomorrow",
+          "$200.00 of today's $200.00 limit is spent: try again tomorrow, or raise the limit",
         );
       }
     },
   );
 
-  it("has what the fresh reader of his drafts may cost counted too, set aside until it ends", async () => {
+  it("sets nothing aside for the fresh reader of his drafts, which counts at what it is seen to cost", async () => {
     a = await alfredWorld([{ answer: drafts("One"), usd: 0.25 }]);
     close = () => a.close();
     await a.reader({ hang: true });
     const { body } = await a.call(ROUTES.alfredSend, { text: "a thing" });
     await expect.poll(async () => (await a.readerCalls()).length, { timeout: 15_000 }).toBe(1);
-    const day = () => a.store((store) => [store.spentSince("2000"), store.heldSince("2000")]);
-    expect(day()).toEqual([1, 0.75]);
+    const day = () => a.store((store) => [store.spentSince("2000")]);
+    expect(day()).toEqual([0.25]);
     await a.call(ROUTES.alfredCancel, { request: body.request });
     await a.alfred.idle();
-    expect(day()).toEqual([1, 0]); // killed, so it keeps its whole budget
+    expect(day()).toEqual([0.25]);
   });
 
   it("isn't read by anyone once the day is full, and the user gets his drafts all the same", async () => {
     let full = false;
     const now = () => {
-      // Once he has been asked for drafts, another request's run costs $199.
+      // Once he has been asked for drafts, another request's run costs $200.
       if (!full && readFileSync(a.file("claude-calls.jsonl"), "utf8")) {
         full = true;
         a.store((store) => {
-          store.endAlfredRun(store.startAlfredRun("other", 199, isoNow()), 199, isoNow());
+          store.endAlfredRun(store.startAlfredRun("other", 0, isoNow()), 200, isoNow());
         });
       }
       return new Date();
@@ -167,20 +153,6 @@ describe("Alfred", FLOW, () => {
     expect(said).toMatchObject({ phase: "drafted", drafts: [{ title: "One" }] });
     expect(said.messages.at(-1)?.text).toContain("Nobody else has read these drafts.");
     expect(await a.readerCalls()).toEqual([]);
-  });
-
-  it("is told what is only set aside for work going on", async () => {
-    a = await alfredWorld([]);
-    close = () => a.close();
-    const spend = () =>
-      a.store((store) => {
-        seedInReview(store, REPO, a.w.dir, 7, "One");
-        const review = { ...seededReview(REPO, 7, "a".repeat(40)), started_at: isoNow() };
-        claimReview(store, review, { usd: 199, cap: null, hard: 1.5 }, new Date());
-      });
-    expect((await ask("", spend)).body.error).toBe(
-      "$199.00 of today's $200.00 limit is spent or set aside for work going on, and Alfred may need $3.00: try again once some of it ends, or tomorrow",
-    );
   });
 });
 

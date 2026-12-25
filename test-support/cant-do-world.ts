@@ -34,7 +34,7 @@ export const COMMITS =
   "git add . && git -c user.name=w -c user.email=w@example.com commit -qm 'Its work'\n";
 /** Shell that leaves half its work committed and the rest not. */
 export const WORK = `echo half > committed.txt\n${COMMITS}echo rest > uncommitted.txt\n`;
-/** Shell that ends as a run past its dollar budget, by Claude Code's own count. */
+/** Shell that ends as Claude Code does when a limit of its own stops it, as one in the cloud has. */
 export const OUT_OF_MONEY = `${ends({ subtype: "error_max_budget_usd", is_error: true })}exit 1\n`;
 /** Shell that asks for a PR. */
 export const ASKS = `echo 'Its title' > "$box/pr-title.txt"\necho 'Its body' > "$box/pr-body.md"\n`;

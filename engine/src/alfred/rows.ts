@@ -3,6 +3,7 @@
 // nowhere else: they are no ticket's, and never in the ledger. See docs/architecture.md, "Alfred".
 import type { DatabaseSync } from "node:sqlite";
 import type { AlfredMessage, AlfredPhase, AlfredQuestion } from "../api.ts";
+import type { BeginDay } from "../conductor/day-spend.ts";
 import type { TicketLabels } from "../gh.ts";
 import {
   CORRECTIONS_TABLE,
@@ -111,10 +112,10 @@ export interface AlfredRequest extends RequestData {
   owner_started: string;
 }
 
-/** Dollars of a request: known so far, and with the charge of what runs now. */
+/** Dollars of a request's runs of claude that have ended, and how many runs it had in all. */
 export interface AlfredSpend {
   usd: number;
-  charged: number;
+  runs: number;
 }
 
 export interface AlfredStore extends CorrectionStore {
@@ -122,16 +123,18 @@ export interface AlfredStore extends CorrectionStore {
   alfredRequest(repo: string): AlfredRequest | undefined;
   putAlfredRequest(request: AlfredRequest, at: string): void;
   alfredSpend(request: string): AlfredSpend;
-  /** Records a run of claude as started, `charge` (its whole budget) counted until it ends. */
-  startAlfredRun(request: string, charge: number, at: string): number;
-  /** Ends a run; what it cost takes the place of its charge, which a null cost leaves. */
+  /** Records a run of claude as started, with what it has cost so far. */
+  startAlfredRun(request: string, usd: number, at: string): number;
+  /** Keeps what a run has cost so far, at `at`. */
+  setAlfredSpent(run: number, usd: number, at: string): void;
+  /** Ends a run; what it cost takes the place of what it had cost so far, which a null cost leaves. */
   endAlfredRun(run: number, usd: number | null, at: string): void;
-  /** Ends the runs an engine that is gone left open, each at its charge. */
+  /** Ends the runs an engine that is gone left open, each at what it had cost so far. */
   endAlfredRuns(request: string, at: string): void;
 }
 
 /** The store's methods for Alfred, on its connection. */
-export function alfredStore(db: DatabaseSync): AlfredStore {
+export function alfredStore(db: DatabaseSync, beginDay: BeginDay): AlfredStore {
   const last = db.prepare(
     "SELECT * FROM alfred_requests WHERE repo = :repo ORDER BY rowid DESC LIMIT 1",
   );
@@ -142,11 +145,14 @@ export function alfredStore(db: DatabaseSync): AlfredStore {
       owner_started = excluded.owner_started, updated_at = excluded.updated_at`,
   );
   const spend = db.prepare(
-    `SELECT coalesce(sum(usd), 0) AS charged, coalesce(sum(CASE WHEN ended_at IS NULL THEN 0
-      ELSE usd END), 0) AS usd FROM alfred_runs WHERE request = :request`,
+    `SELECT count(*) AS runs, coalesce(sum(CASE WHEN ended_at IS NULL THEN 0 ELSE usd END), 0) AS usd
+      FROM alfred_runs WHERE request = :request`,
   );
   const start = db.prepare(
-    "INSERT INTO alfred_runs (request, usd, started_at) VALUES (:request, :charge, :at)",
+    "INSERT INTO alfred_runs (request, usd, started_at) VALUES (:request, :usd, :at)",
+  );
+  const spent = db.prepare(
+    "UPDATE alfred_runs SET usd = :usd WHERE id = :run AND ended_at IS NULL",
   );
   const end = db.prepare(
     "UPDATE alfred_runs SET usd = coalesce(:usd, usd), ended_at = :at WHERE id = :run",
@@ -166,9 +172,15 @@ export function alfredStore(db: DatabaseSync): AlfredStore {
       put.run({ id, repo, phase, owner_pid, owner_started, at, data: JSON.stringify(data) });
     },
     alfredSpend: (request) => ({ ...(spend.get({ request }) as unknown as AlfredSpend) }),
-    startAlfredRun: (request, charge, at) =>
-      Number(start.run({ request, charge, at }).lastInsertRowid),
-    endAlfredRun: (run, usd, at) => end.run({ run, usd, at }),
+    startAlfredRun: (request, usd, at) => Number(start.run({ request, usd, at }).lastInsertRowid),
+    setAlfredSpent(run, usd, at) {
+      beginDay(new Date(at));
+      spent.run({ run, usd });
+    },
+    endAlfredRun(run, usd, at) {
+      beginDay(new Date(at));
+      end.run({ run, usd, at });
+    },
     endAlfredRuns: (request, at) => endAll.run({ request, at }),
   };
 }

@@ -27,9 +27,6 @@ export interface OwnWork {
   owner_started: string;
 }
 
-/** Fewer dollars than this left are too little for another answer. */
-const LEAST_USD = 0.05;
-
 /**
  * The rows whose work nobody does any more, each once its processes are stopped and its folder is gone:
  * an engine's that is gone, or this one's (`me`) that it couldn't write the end of. `running`: what this
@@ -80,36 +77,32 @@ export async function inFolder<T>(
   }
 }
 
-/** What a piece of work may cost, counted under `key`; `over`: what to say once that is used up. */
-export interface Purse {
-  key: string;
-  usd: number;
-  over: string;
-}
+/** Hears what an answer has cost so far. */
+export type Spent = (usd: number) => void;
 
-/** Runs claude with what a purse has left, counted toward the daily limit however it ends. */
+/** Runs claude for the piece of work `key`; what it costs counts toward the daily limit as it goes. */
 export function payFrom(
-  deps: Pick<AlfredDeps, "storeFile" | "registryFile" | "settingsFile">,
-  { key, usd: most, over: usedUp }: Purse,
+  deps: Pick<AlfredDeps, "storeFile" | "registryFile" | "settingsFile" | "prices">,
+  key: string,
   signal: AbortSignal,
   now: () => Date,
 ) {
   const at = () => now().toISOString();
-  return async (ask: (usd: number) => Promise<AdapterAnswer>): Promise<unknown> => {
+  return async (ask: (spent: Spent) => Promise<AdapterAnswer>): Promise<unknown> => {
     const day = await startLimits(deps);
     signal.throwIfAborted();
-    const { usd, run } = inStore(deps.storeFile, (store) =>
+    const run = inStore(deps.storeFile, (store) =>
       store.transaction(() => {
-        const usd = most - store.alfredSpend(key).charged;
-        if (usd < LEAST_USD) throw new Shown(usedUp);
-        const over = moneyLimit(store, usd, day, now());
+        const over = moneyLimit(store, day, now());
         if (over) throw new Shown(`${moneyWords(over).why}.`);
-        return { usd, run: store.startAlfredRun(key, usd, at()) };
+        return store.startAlfredRun(key, 0, at());
       }),
     );
     let cost: number | null = null;
     try {
-      const answer = await ask(usd);
+      const answer = await ask((usd) =>
+        inStore(deps.storeFile, (store) => store.setAlfredSpent(run, usd, at())),
+      );
       cost = answer.costUsd;
       return answer.raw;
     } catch (error) {

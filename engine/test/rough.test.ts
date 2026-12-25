@@ -74,7 +74,7 @@ it("gives him no network, no login, no web and a repo he can't change", async ()
   const allowed = args.slice(args.indexOf("--allowedTools") + 1, args.indexOf("--disallowedTools"));
   expect(allowed).toEqual(["Edit(/**)", "Write(/**)", "Bash(node *)"]);
   expect(args.slice(args.indexOf("--disallowedTools"))).toContain(`Write(/${repo}/**)`);
-  expect(option(args, "--max-budget-usd")).toBe("3.00");
+  expect(args).not.toContain("--max-budget-usd");
   expect(env.filter((name) => /TOKEN|_KEY$|SECRET/.test(name))).toEqual([]);
   expect(clone).toContain(".istack");
   expect(cwd.startsWith(repo)).toBe(false);
@@ -182,21 +182,20 @@ it("notices that the Mac slept, starts it again once, and tells it when it happe
   expect(x.row(id)).toMatchObject({ state: "done", note: null });
 });
 
-it("stops at its time and its money, and says so", async () => {
-  x = await roughWorld([HANG], { limits: { ...ROUGH_LIMITS, ms: 1_500 } });
+it("stops at its time, and says so; another try has time of its own", async () => {
+  x = await roughWorld([HANG], { limits: { ms: 1_500 } });
   const id = await x.ask();
   expect(only(await x.look())).toMatchObject({ id, state: "failed" });
   expect(x.row(id)?.note).toContain("Alfred couldn't finish it: it took longer than the");
-  // Another try has a budget of its own, and what the first may have cost still counts.
-  await x.claude.plan([{ usd: 3, result: { is_error: true, subtype: "error_max_budget_usd" } }]);
+  await x.claude.plan([{ usd: 3 }]);
   x.rough.say("again", { id });
-  expect(only(await x.look())).toMatchObject({ state: "failed", says: null });
-  expect(spent()).toBeCloseTo(6);
+  expect(only(await x.look(x.engine({ limits: ROUGH_LIMITS })))).toMatchObject({ state: "done" });
+  expect(spent()).toBeCloseTo(3);
 });
 
-it("waits for the daily limit, and says at once when one can never fit it", async () => {
+it("waits for the daily limit", async () => {
   x = await roughWorld();
-  x.spend(199);
+  x.spend(200);
   const id = await x.ask();
   const waits = only(await x.look());
   expect(waits.state).toBe("waiting");
@@ -204,10 +203,6 @@ it("waits for the daily limit, and says at once when one can never fit it", asyn
   expect(await x.claude.calls()).toEqual([]);
   x.later(24 * 60 * 60_000);
   expect(only(await x.look()).state).toBe("done");
-  const never = await x.ask();
-  await x.look(x.engine({ limits: { ...ROUGH_LIMITS, usd: 300 } }));
-  expect(x.row(never)?.state).toBe("failed");
-  expect(x.row(never)?.note).toContain("It can't be made:");
   expect(x.row(id)?.state).toBe("done");
 });
 

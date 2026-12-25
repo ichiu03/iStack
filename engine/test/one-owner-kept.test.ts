@@ -66,20 +66,20 @@ describe("a run that goes on with a conversation", { timeout: 60_000 }, () => {
     },
   );
 
-  it("counts at all it set aside when its engine died and its model has no price", async () => {
+  it("counts at what was last seen when its engine died and its model has no price", async () => {
     await start("nothing", "nothing");
     await w.go();
     await w.go();
     asLeftByADeadEngine(w.file("conductor.db"), 2);
-    sql("UPDATE attempts SET usd = 0 WHERE attempt = 2"); // no price, so none was seen
+    sql("UPDATE attempts SET usd = 0.5 WHERE attempt = 2");
     const { runner } = w.newEngine();
     runner.deps.prices = () => Promise.reject(new Error("no price for its model"));
     await runner.recover();
     const [, two] = w.attempts();
     expect(two?.outcome).toBe("orphaned");
-    expect(two?.usd).toBeGreaterThanOrEqual(two?.usd_budget ?? Number.POSITIVE_INFINITY);
+    expect(two?.usd).toBe(0.5);
     expect(await w.log(2)).toMatch(
-      /no price for its model; it counts at \$[\d.]+, all it set aside/,
+      /no price for its model; it counts at \$0\.50, what was last seen of it/,
     );
   });
 

@@ -237,7 +237,7 @@ it("a change that failed is tried again on the same ticket, and files no new one
   ]);
   const { args, stdin } = (await a.claudeCalls())[1] ?? { args: [], stdin: "" };
   expect(stdin).toContain("The README says how to start."); // the ticket's own text
-  expect(args[args.indexOf("--max-budget-usd") + 1]).toBe("3.00");
+  expect(args).not.toContain("--max-budget-usd");
   expect((await a.fileIt()).now).toMatchObject({ phase: "filed", filed: [7] });
   expect(await a.count("issue create")).toBe(0);
 });

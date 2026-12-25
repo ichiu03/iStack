@@ -18,7 +18,7 @@ import {
   messageIds,
   Totals,
 } from "../ledger/claude-code.ts";
-import { costUsd } from "../ledger/prices.ts";
+import { costSoFar, costUsd } from "../ledger/prices.ts";
 import { OF_PR, refuseNames } from "../private-names.ts";
 import { CLASH } from "../review/result.ts";
 import { installApart, StillRuns } from "../try/packages.ts";
@@ -74,6 +74,7 @@ import {
   isolatedClone,
   mirrorOf,
   NoCommits,
+  namesFor,
   PR_LIMITS,
   packageJson,
   pushIncoming,
@@ -89,6 +90,7 @@ import {
   writtenAt,
 } from "./isolation.ts";
 import { Refused } from "./left-out.ts";
+import { LiveSpend } from "./live-spend.ts";
 import { isOutside } from "./outside.ts";
 import { mistakesSection, readMistakes } from "./past-mistakes.ts";
 import { piecesRule } from "./piece-brief.ts";
@@ -393,6 +395,8 @@ export class ClaudeRun implements WorkerRun {
   /** The process tree a stop signalled, for the SIGKILL that follows. */
   #tree?: number[];
   protected totals = new Totals();
+  /** What its transcripts say it used so far, once claude has started. */
+  #saved?: LiveSpend;
   /** The dollars of `totals`; undefined once they can't be priced. */
   #usd: number | undefined = 0;
   /** The messages of the conversation it goes on with, while it does: none of them is this run's. */
@@ -420,7 +424,7 @@ export class ClaudeRun implements WorkerRun {
    * Claude Code refuses it, claude starts afresh with the whole brief.
    */
   async start(): Promise<{ ended: Promise<void> }> {
-    const { attempt, deps, hard } = this.context;
+    const { attempt, deps } = this.context;
     const tools = toolEnv(deps.env);
     const point = await this.#pointToGoOnFrom(tools);
     const clone = await this.ownClone(tools, point);
@@ -455,7 +459,7 @@ export class ClaudeRun implements WorkerRun {
     const start = async (told?: News) => {
       const text = await brief(told);
       const options = { playbooks, plugin: true, look, resume: told && resume?.file };
-      const args = claudeArgs(attempt, attempt.usd_budget * hard, scripts, sandbox, options);
+      const args = claudeArgs(attempt, scripts, sandbox, options);
       return this.#spawn(clone, args, env, text);
     };
     const { ended } = await start(news);
@@ -635,7 +639,7 @@ export class ClaudeRun implements WorkerRun {
       rough?: string | undefined;
     },
   ): Promise<{ news?: News; brief: (told?: News) => Promise<string> }> {
-    const { attempt, deps, hard, title, body, undone, okayed, left } = this.context;
+    const { attempt, deps, title, body, undone, okayed, left } = this.context;
     const playbooks = playbooksDir(seen.log);
     const tools = toolEnv(deps.env);
     const { fix } = found;
@@ -651,7 +655,7 @@ export class ClaudeRun implements WorkerRun {
     const skill = await skillOf(clone, tools);
     const { trivial } = this.context;
     const input: BriefInput = {
-      ...{ attempt: { ...attempt, log: seen.log }, title, body, hardMultiplier: hard, ...found },
+      ...{ attempt: { ...attempt, log: seen.log }, title, body, ...found },
       ...{ okayed, left, undone },
       agents: await defaultRules(clone, tools),
       mistakes: mistakesSection(
@@ -773,6 +777,7 @@ export class ClaudeRun implements WorkerRun {
   #without(old: ReadonlySet<string> | undefined): void {
     this.old = old;
     this.totals = new Totals(old);
+    this.#saved = undefined;
     this.#usd = 0;
   }
 
@@ -961,20 +966,32 @@ export class ClaudeRun implements WorkerRun {
     } catch (error) {
       this.context.log(`can't count this message: ${message(error)}`);
     }
-    this.price();
+    void this.price();
   }
 
-  /** Prices the run so far. */
-  protected price(): void {
-    this.context
+  /** Counts what its transcripts and its helpers' have gained; answers whether they gained anything. */
+  async look(): Promise<boolean> {
+    const { attempt, deps } = this.context;
+    this.#saved ??= new LiveSpend(deps.claudeProjects, attempt.session, this.old);
+    const grew = await this.#saved.look();
+    if (grew) await this.price();
+    return grew;
+  }
+
+  /** Prices the run so far: by its transcripts, or by what it printed while that is more. */
+  protected price(): Promise<void> {
+    return this.context
       .prices()
       .then((prices) => {
-        this.#usd = costUsd(prices, this.totals.byModel);
+        const [said, saved] = [this.totals, this.#saved?.totals].map((one) =>
+          one ? costSoFar(prices, one.byModel) : 0,
+        ) as [number, number];
+        this.#usd = Math.max(said, saved);
         this.context.spent(this.#usd);
       })
       .catch((error) => {
         this.#usd = undefined;
-        // The time budget and --max-budget-usd still hold; say so once.
+        // It counts at what was seen before; say so once.
         if (this.#priceError) return;
         this.#priceError = true;
         this.context.log(`can't price this run: ${message(error)}`);
@@ -986,12 +1003,12 @@ export class ClaudeRun implements WorkerRun {
    * worker still runs (its command line carries the session id, so a reused pid is never killed).
    */
   async recover(): Promise<void> {
-    const { pid, session, log, usd } = this.context.attempt;
+    const { pid, session, log } = this.context.attempt;
     const { earlier, clone } = await readNote(log);
     if (clone) await this.#takeClone(clone);
     if (earlier) {
       this.#without(new Set(earlier));
-      this.#usd = usd > 0 ? usd : undefined; // as last seen live; $0 may be a cost nobody could tell
+      this.#usd = undefined; // nothing of it was seen by this engine: what its row has stands
     }
     if (!pid || !(await isWorker(pid, session))) return;
     const tree = [pid, ...(await descendants(pid))];
@@ -1010,7 +1027,8 @@ export class ClaudeRun implements WorkerRun {
     const disk = await lstat(deps.isolation.workDir).catch(() => null);
     const identity = { ino: clone.identity.ino, dev: disk?.dev ?? clone.identity.dev };
     const [mirror, dir] = [mirrorOf(deps.isolation, attempt.repo), attempt.worktree];
-    this.clone = { ...clone, identity, mirror, dir, gitDir: join(dir, ".git") };
+    const apart = namesFor(deps.isolation, attempt.repo); // which its note can't hold
+    this.clone = { ...clone, identity, mirror, dir, gitDir: join(dir, ".git"), apart };
     this.#worked = true;
     return this.clone;
   }

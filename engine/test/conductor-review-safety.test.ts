@@ -133,49 +133,51 @@ describe("a review that can't be acted on", FLOW, () => {
 });
 
 describe("what a review costs", FLOW, () => {
-  it("counts as its whole budget while it runs, then as what it cost", async () => {
-    let during = 0;
+  it("counts at what it is seen to cost while it runs, then as what it cost", async () => {
+    const during: number[] = [];
     await inReview([
-      () => {
-        during = w.spent();
+      ({ spent }: ReviewInput) => {
+        during.push(w.spent());
+        spent?.(0.4);
+        during.push(w.spent());
         return answer("ship");
       },
     ]);
     await reviewTimes(1);
-    expect([during, w.spent()]).toEqual([7, 3]); // $2 run + $5 budget, then + $1
+    expect([...during, w.spent()]).toEqual([2, 2.4, 3]); // the run's $2, then what it was seen at, then + $1
   });
 
-  it("stays its whole budget when the reviewer never says", async () => {
+  it("stays what it was last seen at when the reviewer never says", async () => {
     await inReview([
-      () => {
+      ({ spent }: ReviewInput) => {
+        spent?.(0.4);
         throw new Error("claude exited null: ");
       },
     ]);
     await reviewTimes(1);
-    expect(w.spent()).toBe(7);
+    expect(w.spent()).toBe(2.4);
   });
 
-  it("keeps two reviews at once from passing the daily cap between them", async () => {
+  it("starts beside another while the day has any room, and not once the cap is reached", async () => {
     w = await reviewWorld();
     const store = openStore(w.file("seeded.db"));
     for (const number of [21, 22]) seedInReview(store, FAKE_REPO, w.dir, number, "One");
     const claim = (number: number, cap: number) => {
       const review = seededReview(FAKE_REPO, number, "a".repeat(40));
-      return claimReview(store, review, { usd: 5, cap, hard: 1 }, SEEDED_AT);
+      return claimReview(store, review, { cap }, SEEDED_AT);
     };
-    expect(claim(21, 8)).toBe("claimed"); // $2 of runs, then this one's $5
-    expect(claim(22, 8)).toBe("capped");
-    expect(claim(22, 20)).toBe("claimed");
+    expect(claim(21, 2.5)).toBe("claimed"); // beside $2 of runs
+    expect(claim(22, 2)).toBe("capped");
+    expect(claim(22, 2.5)).toBe("claimed");
     store.close();
   });
 
-  it("waits, saying so, when its budget would pass the cap", async () => {
+  it("waits, saying so, once the cap is reached", async () => {
     const seen = await inReview([answer("ship")]);
-    // Lowered only now: a cap of $6 has no room for the run itself.
-    await editRegistry("daily_cap_usd: 200", "daily_cap_usd: 6");
+    await editRegistry("daily_cap_usd: 200", "daily_cap_usd: 2"); // what the run cost
     await reviewTimes(1);
     expect(seen).toHaveLength(0);
-    expect(await waitShown()).toContain("daily cap is $6");
+    expect(await waitShown()).toContain("the daily limit of $2 is reached");
   });
 });
 
@@ -227,21 +229,19 @@ describe("a reviewer that can't review at all", FLOW, () => {
   });
 });
 
-/** A review that goes on past its minutes; the engine stops it. */
-const tooLong: [string, unknown, string] = [
-  "runs past its minutes",
-  (input: ReviewInput) => hanging().hang(input),
-  "took over 0.01 min",
+/** A review whose agent went quiet, and was stopped for it (runGroup in review/claude.ts). */
+const tooQuiet: [string, unknown, string] = [
+  "goes quiet",
+  () => {
+    throw new ReviewFailure("claude said nothing for 20 minutes", null, null, true);
+  },
+  "said nothing for 20 minutes",
 ];
 const offSchema: [string, unknown, string] = ["answers off the schema", {}, "schema"];
 
-describe.each([tooLong, offSchema])("a reviewer that %s", FLOW, (_name, ending, why) => {
-  const shortly = {
-    registry: (text: string) => text.replace("S: {minutes: 20", "S: {minutes: 0.01"),
-  };
-
+describe.each([tooQuiet, offSchema])("a reviewer that %s", FLOW, (_name, ending, why) => {
   it("pauses reviews when a second ticket in a row ends so, leaving that one in review", async () => {
-    const seen = await inReview([ending, ending, answer("ship")], shortly);
+    const seen = await inReview([ending, ending, answer("ship")]);
     await reviewTimes(1);
     expect([w.ticket().state, (await reviewsNow()).state]).toEqual(["needs_user", "on"]);
     secondInReview();
@@ -258,7 +258,7 @@ describe.each([tooLong, offSchema])("a reviewer that %s", FLOW, (_name, ending, 
   });
 
   it("keeps the pause it was the one try of, and its ticket in review", async () => {
-    const seen = await inReview([ending, answer("ship")], shortly);
+    const seen = await inReview([ending, answer("ship")]);
     w.inStore((store) => store.pauseReviews(FAKE_REPO, "signed out", "2026-12-01"));
     await reviewTimes(3, w.watch());
     expect([seen.length, w.ticket().state]).toEqual([1, "in_review"]);
@@ -340,14 +340,18 @@ describe("a pause or a switch-off", FLOW, () => {
     expectNotRun(seen);
   });
 
-  it("stops the review that is running when reviews are switched off, its cost unknown", async () => {
+  it("stops the review that is running when reviews are switched off, and counts what was seen of it", async () => {
     const { hang, reviewing } = hanging();
-    const seen = await inReview([hang, answer("ship")]);
+    const counted = (input: ReviewInput) => {
+      input.spent?.(0.4);
+      return hang(input);
+    };
+    const seen = await inReview([counted, answer("ship")]);
     await w.reviews.poll();
     await reviewing;
     switchTo(false);
     await reviewTimes(2);
-    expect([seen.length, w.spent(), w.ticket().state]).toEqual([1, 7, "in_review"]);
+    expect([seen.length, w.spent(), w.ticket().state]).toEqual([1, 2.4, "in_review"]);
     expect(w.github.comments).toEqual([]);
     const review = { ...w.key, head: w.github.head };
     expect(w.inStore((store) => store.review(review))).toMatchObject({ failures: 0, stops: 0 });

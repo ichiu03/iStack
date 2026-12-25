@@ -866,11 +866,8 @@ async function runAll(
   const scripts = scriptsOf(await packageJson());
   const sandbox = await sandboxHere([playbooks, ...(look ? [repo] : [])]);
   const command = (resume?: string) => {
-    const options = { playbooks, plugin: true, look, resume };
-    return [
-      ...program,
-      ...claudeArgs({ model, effort, session, log }, Number(usd), scripts, sandbox, options),
-    ];
+    const options = { playbooks, plugin: true, look, resume, usd: Number(usd) };
+    return [...program, ...claudeArgs({ model, effort, session, log }, scripts, sandbox, options)];
   };
   const packages = await install();
   saved.resumed = Boolean(parcel.conversation);

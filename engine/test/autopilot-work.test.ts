@@ -31,7 +31,6 @@ const at = NOW.toISOString();
 const FACTS: WorkFacts = {
   ...{ limits: {} as never, cloud: undefined, now: NOW, main: null },
   ...{ reviews: true, merges: true, undoes: true },
-  reviewUsd: () => ({ most: 0, least: 0 }),
 };
 
 let store: TicketStore;
@@ -203,13 +202,14 @@ describe("one behind another that autopilot doesn't cover", () => {
 
   it("waits for tomorrow with one that does, so that the Mac may sleep", () => {
     seedInReview(store, FAKE_REPO, "/none", 5, "Ticket 5"); // not reviewed yet
-    store.setAttemptUsd({ ...key(5), attempt: 1 }, 6);
     const day = {
-      limits: { daily_cap_usd: 10, hard_multiplier: 1 } as never,
+      limits: { daily_cap_usd: 10 } as never,
       now: new Date(store.attempts(FAKE_REPO, 5)[0]?.started_at ?? ""),
     };
-    expect(stands(7, { ...day, reviewUsd: () => ({ most: 5, least: 5 }) })).toBe("tomorrow");
-    expect(stands(7, { ...day, reviewUsd: () => ({ most: 5, least: 1 }) })).toBe("perhaps");
-    expect(stands(7, { ...day, reviewUsd: () => ({ most: 11, least: 11 }) })).toBe("behind"); // no day has that
+    const spent = (usd: number) => store.setAttemptUsd({ ...key(5), attempt: 1 }, usd);
+    spent(1);
+    expect(stands(7, day)).toBe("outside");
+    spent(10);
+    expect(stands(7, day)).toBe("tomorrow");
   });
 });

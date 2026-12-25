@@ -10,7 +10,13 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { AlfredState, TicketKey } from "../api.ts";
 import { workerEnv } from "../conductor/claude-worker.ts";
-import { moneyLimit, type Owner, type StartLimits, startLimits } from "../conductor/dispatch.ts";
+import {
+  moneyLimit,
+  moneyWords,
+  type Owner,
+  type StartLimits,
+  startLimits,
+} from "../conductor/dispatch.ts";
 import { stopLeft } from "../conductor/reviews.ts";
 import { ownerRuns, processStart } from "../conductor/run.ts";
 import { findSecret } from "../conductor/secrets.ts";
@@ -72,12 +78,12 @@ import { listener } from "./speaking.ts";
 import { tickedIn, ticksOn } from "./ticks.ts";
 import { claudeFailure, dollars, log, orSay, Shown, scriptFailure, wordsOf } from "./words.ts";
 
-/** What one request may take, over all its questions and drafts: his own time, and dollars. */
-export const LIMITS = { ms: 10 * 60_000, usd: 3 };
-/** The share of either limit after which he makes his first drafts instead of asking, so what is left covers them. */
+/** What one request may take, over all its questions and drafts, of his own time. */
+export const LIMITS = { ms: 10 * 60_000 };
+/** The share of it after which he makes his first drafts instead of asking, so what is left covers them. */
 const ASKING_SHARE = 0.5;
-/** Fewer dollars than this left are too little for another answer. */
-const LEAST_USD = 0.05;
+/** Less than this left is too little for another answer. */
+const LEAST_MS = 10_000;
 /** The longest one press of File it may take. */
 const FILING_MS = 5 * 60_000;
 /** The longest message the user may send. */
@@ -115,13 +121,15 @@ export interface AlfredDeps {
   owner: () => Promise<Owner>;
   /** The agents this engine can run (Runner.agents), for routing what is filed. */
   agents: readonly string[];
+  /** What work is priced by: while it can't be read he starts nothing that the daily limit counts. */
+  prices?: () => Promise<unknown>;
   /** What makes a rough version for him; without it he can't have one made. */
   rough?: Pick<Rough, "askFor" | "of">;
   now?: () => Date;
   /** The `claude` to run, where the repo is fetched from, and shorter limits, in tests. */
   command?: string;
   url?: string;
-  limits?: { ms: number; usd: number };
+  limits?: { ms: number };
 }
 
 type Phase = AlfredRequest["phase"];
@@ -181,7 +189,7 @@ function cannotChange(filed: Record<string, number>): string {
 
 export class Alfred {
   readonly #deps: AlfredDeps;
-  readonly #limits: { ms: number; usd: number };
+  readonly #limits: { ms: number };
   /** The work under way, by its id. */
   readonly #running = new Map<string, Running>();
   /** Work that ended when the store couldn't be written, and how: written once it can be. */
@@ -415,12 +423,11 @@ export class Alfred {
 
   /** The request without the change he is making: its drafts, and only what was said up to them. */
   #unchanged(current: AlfredRequest): AlfredRequest {
-    const { messages, drafted, ms, work, tries } = current;
-    const from = this.#running.get(work ?? "")?.from ?? Date.now();
+    const { messages, drafted, tries } = current;
     return {
       ...{ ...current, ...ENDED, phase: "drafted", question: null, error: null },
-      ...{ messages: messages.slice(0, drafted), ms: ms + Date.now() - from },
-      // The stopped run is charged all this request had left, so a new one makes the next change.
+      ...{ messages: messages.slice(0, drafted), ms: this.#msUsed(current) },
+      // The next change is a request of its own, with all of the minutes again.
       ...(tries === 0 && { id: randomUUID(), ms: 0 }),
     };
   }
@@ -534,33 +541,30 @@ export class Alfred {
     return { started, noted: () => Promise.all(noting) };
   }
 
-  /** The dollars the request has left, or a `Refusal` when it, or the day, can't take more. */
-  #afford(store: TicketStore, { id, ms }: AlfredRequest, day: StartLimits): number {
-    const { usd, ms: most } = this.#limits;
-    const left = usd - store.alfredSpend(id).charged;
-    if (left < LEAST_USD || ms >= most) throw new Refusal(409, this.#usedUp());
-    const over = moneyLimit(store, left, day, this.#now());
-    if (!over) return left;
-    const { spent, held, cap } = over;
-    const today = `${dollars(spent + held)} of today's ${dollars(cap)} limit is spent`;
-    const [aside, sooner] = held
-      ? [" or set aside for work going on", "once some of it ends, or "]
-      : ["", ""];
-    const needs = `Alfred may need ${dollars(left)}: try again ${sooner}tomorrow`;
-    throw new Refusal(409, `${today}${aside}, and ${needs}`);
+  /** The milliseconds of his time that the request has used, with what he is at now. */
+  #msUsed({ ms, work }: AlfredRequest): number {
+    return ms + Date.now() - (this.#running.get(work ?? "")?.from ?? Date.now());
+  }
+
+  /** Throws a `Refusal` when the request's time is used up, or the day's money. */
+  #afford(store: TicketStore, { ms }: AlfredRequest, day: StartLimits): void {
+    if (ms >= this.#limits.ms) throw new Refusal(409, this.#usedUp());
+    const over = moneyLimit(store, day, this.#now());
+    if (!over) return;
+    if (over.unknown !== undefined || over.cap === 0) throw new Refusal(409, moneyWords(over).why);
+    const today = `${dollars(over.spent)} of today's ${dollars(over.cap)} limit is spent`;
+    throw new Refusal(409, `${today}: try again tomorrow, or raise the limit`);
   }
 
   #usedUp(): string {
-    const limit = `${dollars(this.#limits.usd)} or ${minutes(this.#limits.ms)}`;
-    const why = `Alfred has used up what one request may take (${limit})`;
+    const why = `Alfred has used up the time one request may take (${minutes(this.#limits.ms)})`;
     return `${why}: file what there is, or cancel and start a new one`;
   }
 
-  /** Whether a request with `left` dollars and no drafts yet has used up its share for questions. */
-  #limitNear({ ms, drafts }: AlfredRequest, left: number): boolean {
+  /** Whether a request with no drafts yet has used up its share for questions. */
+  #limitNear({ ms, drafts }: AlfredRequest): boolean {
     if (drafts.length > 0) return false; // it keeps those, so he may ask about a change
-    const { usd, ms: most } = this.#limits;
-    return ms >= most * ASKING_SHARE || usd - left >= usd * ASKING_SHARE;
+    return ms >= this.#limits.ms * ASKING_SHARE;
   }
 
   /**
@@ -700,18 +704,19 @@ export class Alfred {
     folders: string[],
     run: FilingRun,
   ): Promise<string[]> {
-    const spent = this.#withStore((store) => store.alfredSpend(request.id).charged);
-    // What it finds needs an answer from him too.
-    if (this.#limits.usd - spent < READER.usd + LEAST_USD) throw new Error(this.#usedUp());
     this.#speaking.set(request.work as string, READING);
     const late = new AbortController();
     const timer = setTimeout(() => late.abort(), READER.ms);
     try {
       const signal = AbortSignal.any([run.signal, late.signal]);
-      const raw = await this.#claude(request, { ...run, signal }, READER.usd, () => ({
-        ...{ clone, schema: GAPS_SCHEMA, system: readerPrompt(run.rules) },
-        stdin: readerBrief(request, clone),
-      }));
+      const raw = await this.#claude(
+        request,
+        { ...run, signal },
+        {
+          ...{ clone, schema: GAPS_SCHEMA, system: readerPrompt(run.rules) },
+          stdin: readerBrief(request, clone),
+        },
+      );
       return readGaps(raw, folders);
     } finally {
       clearTimeout(timer);
@@ -820,29 +825,25 @@ export class Alfred {
     this.#speaking.delete(work); // what he said in an answer that couldn't be used
     const show = (words: string) => this.#speaking.set(work, words);
     const makes = this.#deps.rough !== undefined;
-    return this.#claude(request, run, this.#limits.usd, (usd) => ({
+    return this.#claude(request, run, {
       ...{
         clone,
         schema: answerSchema(voice, past !== null, makes),
         system: systemPrompt(run.rules, { voice, revises, logs: past !== null, makes }),
       },
       stdin: brief(request, clone, {
-        ...{ ...about, past, limitNear: this.#limitNear(request, usd) },
+        ...{ ...about, past, limitNear: this.#limitNear(request) },
         roughs: this.#roughs(request),
       }),
       heard: listener(folders, show),
-    }));
+    });
   }
 
-  /**
-   * Runs claude once on what `ask` makes of the dollars it gets, at most `most`; its cost is counted
-   * however it ends.
-   */
+  /** Runs claude once; what it costs counts as it goes, however it ends. */
   async #claude(
     request: AlfredRequest,
     { dir, signal, started }: FilingRun,
-    most: number,
-    ask: (usd: number) => Pick<Ask, "clone" | "schema" | "system" | "stdin" | "heard">,
+    ask: Pick<Ask, "clone" | "schema" | "system" | "stdin" | "heard">,
   ): Promise<unknown> {
     const work = request.work as string;
     const day = await startLimits(this.#deps);
@@ -851,17 +852,18 @@ export class Alfred {
     await mkdir(cwd, { recursive: true, mode: 0o700 });
     signal.throwIfAborted();
     const at = () => this.#now().toISOString();
-    const { usd, id } = this.#transact((store) => {
-      const usd = Math.min(most, this.#afford(store, request, day));
-      return { usd, id: store.startAlfredRun(request.id, usd, at()) };
+    const id = this.#transact((store) => {
+      this.#afford(store, request, day);
+      return store.startAlfredRun(request.id, 0, at());
     });
+    const spent = (usd: number) => this.#withStore((s) => s.setAlfredSpent(id, usd, at()));
     let cost: number | null = null;
     try {
       const { command, env, engineFiles } = this.#deps;
       const answer = await askClaude({
-        ...{ command, cwd, usd, engineFiles, signal, started },
+        ...{ command, cwd, engineFiles, signal, started, spent },
         ...{ ...terms, env: workerEnv(env) },
-        ...ask(usd),
+        ...ask,
       });
       cost = answer.costUsd;
       return answer.raw;
@@ -891,9 +893,8 @@ export class Alfred {
     const { public_repo, base } = request;
     if ("question" in answer) {
       const { text } = answer.question;
-      const spent = this.#withStore((store) => store.alfredSpend(request.id).charged);
       // Too little is left to answer him, and drafts can't be filed while he asks: they come back.
-      if (request.drafts.length > 0 && this.#limits.usd - spent < LEAST_USD) {
+      if (request.drafts.length > 0 && this.#msUsed(request) > this.#limits.ms - LEAST_MS) {
         return { ...failed(request, this.#usedUp()), messages: say(text), public_repo };
       }
       const question = { id: randomUUID(), ...answer.question };

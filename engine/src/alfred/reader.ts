@@ -6,8 +6,8 @@ import { CAPS, clean } from "./answer.ts";
 import type { AlfredRequest } from "./rows.ts";
 import type { Rules } from "./rules.ts";
 
-/** The most it may take of what its request has left. */
-export const READER = { ms: 3 * 60_000, usd: 0.75 };
+/** The longest it may take. */
+export const READER = { ms: 3 * 60_000 };
 
 /** What the window shows while it reads, and what the user is told when it couldn't. */
 export const READING = "Someone fresh is reading the drafts.";

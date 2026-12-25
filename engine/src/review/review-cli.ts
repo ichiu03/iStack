@@ -16,7 +16,7 @@ import { type Gh, runGh } from "../gh.ts";
 import { everyPlace, othersTemps } from "../kept-places.ts";
 import { ledgerPath } from "../ledger/ledger.ts";
 import { apart, guarded } from "../private-names.ts";
-import { readRepo, readReviewSettings, registryPath, reviewBudget } from "../registry.ts";
+import { readRepo, registryPath } from "../registry.ts";
 import { type Repos, readRepos } from "../repos.ts";
 import { linkablePaths, markStale, postReview, renderReview } from "./comment.ts";
 import { fakeReviewer } from "./fake.ts";
@@ -85,11 +85,10 @@ export async function main(argv: string[], any: Gh = runGh()): Promise<string> {
   const pr = Number(values.pr);
   if (!Number.isSafeInteger(pr) || pr < 1) throw new Error(USAGE);
   const registry = registryPath(import.meta.dirname);
-  const [repo, settings] = await Promise.all([readRepo(registry), readReviewSettings(registry)]);
+  const repo = await readRepo(registry);
   const repos = () => readRepos(settingsPath(process.env), repo);
   const reviewer = adapter(values.adapter, values, repos);
   const gh = guarded(any, apart(any, repos));
-  const budgetFor = (size: string | null) => reviewBudget(settings, size);
   const transcript = values.transcript ? await readFile(values.transcript, "utf8") : null;
   const dir = await mkdtemp(join(tmpdir(), "istack-review-"));
   const stopping = new AbortController();
@@ -100,7 +99,7 @@ export async function main(argv: string[], any: Gh = runGh()): Promise<string> {
   try {
     const url = process.env.ISTACK_REMOTE_URL; // tests: a local repository standing in for GitHub
     const request = {
-      ...{ gh, repo, pr, dir, url, env: process.env, transcript, budgetFor, signal },
+      ...{ gh, repo, pr, dir, url, env: process.env, transcript, signal },
       kinds: [], // nobody keeps them here
     };
     const input = await gatherInput(request);

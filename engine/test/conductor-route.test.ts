@@ -163,10 +163,10 @@ describe(`POST ${ROUTES.conductorRoute}`, () => {
     expect(body.tickets[0]).toMatchObject({
       number: 7,
       state: "awaiting_approval",
-      route: { agent: "claude-code", effort: "medium", minutes: 45, usd: 10 },
+      route: { agent: "claude-code", effort: "medium", minutes: null, usd: null },
     });
     expect(body.tickets[0]?.route?.reason).toMatch(
-      /^any ticket → claude-code\/default \(rule default\); /,
+      /^any ticket → claude-code\/default \(rule default\)/,
     );
     expect(body.tickets[1]).toMatchObject({ state: "needs_user", route: { agent: null } });
   });
@@ -252,10 +252,8 @@ describe("pnpm conductor route", () => {
     const run = () => promisify(execFile)(process.execPath, [cli, "route"], { env });
     const { stdout } = await run();
     expect(stdout).toContain("Routed: 1 to approval, 0 to you, 0 withdrawn.");
-    expect(stdout).toMatch(
-      /#7 +awaiting_approval +claude-code +medium +45 min, \$10 +Fix the docs/,
-    );
-    expect(stdout).toContain("any ticket → claude-code/default (rule default); budget 45 min");
+    expect(stdout).toMatch(/#7 +awaiting_approval +claude-code +medium +Fix the docs/);
+    expect(stdout).toContain("any ticket → claude-code/default (rule default)");
     expect((await run()).stdout).toContain("Routed: 0 to approval, 0 to you, 0 withdrawn.");
   });
 });

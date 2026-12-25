@@ -98,7 +98,7 @@ describe(`GET ${ROUTES.conductorQueue}`, () => {
     expect(shown.awaiting_approval.map((t) => t.number)).toEqual([7]);
     expect(shown.awaiting_approval[0]).toMatchObject({
       title: "Issue 7",
-      route: { agent: "claude-code", model: OPUS, effort: "medium", minutes: 45, usd: 10 },
+      route: { agent: "claude-code", model: OPUS, effort: "medium", minutes: null, usd: null },
     });
     expect(shown.needs_user.map((t) => t.number)).toEqual([8]);
     expect(shown.needs_user[0]?.route?.reason).toBe("size L: too big: split it");
@@ -250,7 +250,7 @@ describe(`POST ${ROUTES.conductorReassign}`, () => {
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({
       state: "awaiting_approval",
-      route: { agent: "claude-code", model: FABLE, effort: "medium", minutes: 45, usd: 10 },
+      route: { agent: "claude-code", model: FABLE, effort: "medium", minutes: null, usd: null },
     });
     expect(res.body.route?.reason).toBe(
       `${before.route?.reason}; reassigned by the user to claude-code/hard_design`,
@@ -283,7 +283,7 @@ describe(`POST ${ROUTES.conductorEffort}`, () => {
     const before = await ticket(7);
     const res = await decide(ROUTES.conductorEffort, 7, { effort: "high" });
     expect(res.status).toBe(200);
-    expect(res.body.route).toMatchObject({ effort: "high", model: OPUS, minutes: 45 });
+    expect(res.body.route).toMatchObject({ effort: "high", model: OPUS, minutes: null });
     expect(res.body.route?.reason).toBe(`${before.route?.reason}; effort high, set by the user`);
     for (const effort of ["max", "xhigh", undefined]) {
       expect((await decide(ROUTES.conductorEffort, 7, { effort })).status).toBe(400);
@@ -363,7 +363,7 @@ describe("a route pass after a waiting ticket's labels changed", () => {
     const rerouted = await ticket(7);
     expect(rerouted).toMatchObject({
       state: "awaiting_approval",
-      route: { agent: "claude-code", effort: "medium", minutes: 120, usd: 25 },
+      route: { agent: "claude-code", effort: "medium", minutes: null, usd: null },
     });
     expect(rerouted.route?.reason).not.toContain("set by the user");
     expect((await syncAndRoute()).routed).toEqual([]); // and only once
@@ -397,7 +397,7 @@ describe("a store from before migration 4", () => {
       expect(first.routed).toEqual([7]);
       expect(first.tickets[0]).toMatchObject({
         state: "awaiting_approval",
-        route: { effort: "medium", minutes: 45, usd: 10 },
+        route: { effort: "medium", minutes: null, usd: null },
       });
       expect(routeTickets(store, FAKE_REPO, input, new Date()).routed).toEqual([]);
     } finally {

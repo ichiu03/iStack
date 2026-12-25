@@ -17,6 +17,7 @@ import {
 import { noComment } from "../review/markdown.ts";
 import { goesOn } from "./again.ts";
 import { agentLine } from "./agent-words.ts";
+import { handedParts } from "./piece-words.ts";
 import { isLate } from "./question-rows.ts";
 import type { RoutingInput } from "./route.ts";
 import { findSecret } from "./secrets.ts";
@@ -99,7 +100,7 @@ function tastesNow(store: TicketStore, key: TicketKey): Taste[] {
   // Its earlier runs left theirs on the small pull requests it is made of (pieces.ts).
   const runs = store
     .attempts(key.repo, key.number)
-    .filter(({ pr, outcome }) => (pr ? prs.includes(pr) : outcome === "waiting"));
+    .filter((run) => (run.pr ? prs.includes(run.pr) : handedParts(store, run)));
   const from = new Set(runs.map(({ attempt }) => attempt));
   const left = store.tastes(key.repo, key.number).filter(({ attempt }) => from.has(attempt));
   return [...new Map(left.map((one) => [same(one.question), one])).values()];
