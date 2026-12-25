@@ -950,3 +950,7 @@ change 4.2; those stay as built until their replacement is in.
   They go by the world's clock now (61ff6d38), and the same is joined into #194 (62b1d6a7) and #196 (fd1a7a3e). The session that runs every unit test at five times of day looks for the same mix elsewhere.
   New: #198, tests on a Mac fetch no browser any more: two test files asked for it 84 times before, none of eleven does now, and a test run has a store of its own.
   #195's nine findings are fixed (0619c8eb), read by me and right, each with a test. Its session's hand-over is still to come; then it is joined with #197 and tested once more. GitHub's machines are all busy, so nothing is merged yet.
+- 2026-12-25, 13:39: step 4 of 10.4: the check's eight findings are fixed (18783a9a) and read by me. After an upload that failed the sender goes on by a new name, and the engine reads past a file GitHub can't hand over.
+  Two of its new tests are being made steadier: one failed once here in 9 runs, one leans on a 5 s line. One trial on GitHub still waits for a machine.
+  All six open branches join: one small clash (`become` in `test-support/going-world.ts`, #194's stays), types, lint and duplicates clean, 193 of 194 related tests pass (the other is the one above).
+  The check of the whole has begun on that join, while GitHub is short of machines: seven reviewers (the way into main, a ticket's life with the carry-over of noes, what an agent can reach, two repos, the decisions, what the user sees, pstack), then one or two that try to refute what they find.
