@@ -8,6 +8,7 @@ import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Attempt, Effort } from "../api.ts";
+import { atWork } from "../conductor/at-work.ts";
 import {
   descendants,
   lockfileRefusal,
@@ -297,7 +298,8 @@ export async function runAttempt(input: LaunchInput, arm: PromptInput["arm"]): P
   const args = claudeArgs(attempt, scripts, sandbox, options);
   if (input.signal?.aborted) throw new Error("the run was stopped before it started");
   const watch = new Watch(input, attempt);
-  await watch.run(spawn(input.claude, args, { cwd: paths.clone, env, detached: true }), prompt);
+  const child = atWork(spawn(input.claude, args, { cwd: paths.clone, env, detached: true }));
+  await watch.run(child, prompt);
   if (LINUX) await dropPlaceholders(paths.clone);
   const asked = await readOutboxFile(askedFor(arm, paths.log), 64 * 1024).catch(() => null);
   return { paths, attempt, clone, ...watch.final(), askedPr: asked !== null };

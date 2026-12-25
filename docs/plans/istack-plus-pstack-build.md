@@ -807,3 +807,8 @@ change 4.2; those stay as built until their replacement is in.
 - 2026-12-25, 03:35: The trivial path (10.5, #177) is in: 64 of 75. Row 18's two parts are in as #173, which closes #170 and #171. The clean-up (#164) has its last
   check's points fixed: work an agent took back, and a file an amend took out, are asked about before their copy goes; it waits for GitHub's tests, as do
   #169, #179 and #181.
+- 2026-12-25, 03:40: 10.9's first part, each repo by its own rules, is ready as #182 and gets its fresh check. 10.4's second step joins what came in since.
+- 2026-12-25, 04:15: #181 is in: a run's end no longer kills another run's Claude. #182's check held on ratings, the guard, its token and iStack's own rules, and
+  found two ways to hide a skipped test in a page file; its session fixes those and five smaller points. #169's red window test had a real cause: after a start,
+  tickets missing from GitHub's list were asked about one after another, and new ones showed only then; six at a time now. #164 has two red tests, with its session.
+  #179 clashed on GitHub only and is joined. 10.2 (the daily limit as the only one) and 10.10 (the outside reviewer's seat) are pushed and end their last runs.
