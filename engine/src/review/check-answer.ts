@@ -83,6 +83,11 @@ export interface CheckAnswer {
   findings: CheckFinding[];
   planted: Planted[];
   safety?: SafetyFact & { shown?: Shown };
+  /**
+   * Where the ticket says what proof the user wants: whether that kind was handed in, or what was.
+   * `can't`: the pull request says why no agent could make it, and that is true.
+   */
+  proof?: { status: "as asked" | "other" | "can't"; why: string };
   summary: ReviewerOutput["summary"];
 }
 
@@ -151,9 +156,13 @@ export const CHECK_SCHEMA = object(
       },
       ["shown"],
     ),
+    proof: object({
+      status: { type: "string", enum: ["as asked", "other", "can't"] },
+      why: text(300),
+    }),
     summary: SUMMARY,
   },
-  ["safety"],
+  ["safety", "proof"],
 );
 
 const repeated = (ids: string[]) => ids.find((id, at) => ids.indexOf(id) !== at);
@@ -169,10 +178,15 @@ export function planProblem(raw: unknown): string | null {
   return checks.every(({ file }) => has.has(file)) ? null : "a check's program isn't in its answer";
 }
 
-/** The first way the second step's answer can't be used, or null: it doesn't fit, or says a line twice. */
-export function answerProblem(raw: unknown): string | null {
+/**
+ * The first way the second step's answer can't be used, or null: it doesn't fit, or says a line twice. `wanted`:
+ * the ticket says what proof the user wants, so it must say whether that is there.
+ */
+export function answerProblem(raw: unknown, wanted: boolean): string | null {
   const [first] = schemaErrors(CHECK_SCHEMA, raw, "answer");
   if (first) return first;
   const twice = repeated((raw as CheckAnswer).criteria.map(({ id }) => id));
-  return twice ? `answer has ${twice} twice` : null;
+  if (twice) return `answer has ${twice} twice`;
+  const silent = wanted && !(raw as CheckAnswer).proof;
+  return silent ? "answer doesn't say whether the proof the user wants was handed in" : null;
 }

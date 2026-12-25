@@ -9,6 +9,7 @@ import { NEEDS_YES } from "./handed-in.ts";
 import { SAVED_TAG } from "./isolation.ts";
 import { testsRule } from "./named-tests.ts";
 import type { Undone } from "./undo-words.ts";
+import { asksOnlyProof, proofRule } from "./wanted-proof.ts";
 import type { Fix, Left, Picked, ReviewFix, SavedWork } from "./worker.ts";
 
 export interface BriefInput {
@@ -152,10 +153,13 @@ export const askForPr = (pr: ReturnType<typeof prFiles>, number: number) =>
   pushes your branch and opens the PR from those two files, without labels. Nobody can edit it
   afterwards (this overrides \`AGENTS.md\`'s "open the PR, then fill in").`;
 
-export const askForPush = (pr: number, body: string) =>
+export const askForPush = (fix: Fix, body: string) =>
   `- To ask for your fixes to be pushed when you're done: commit everything, then with the Write tool
-  write PR #${pr}'s whole updated body to \`${body}\`. Once you finish, the engine pushes your commits
-  to the same PR and updates its body from that file.`;
+  write PR #${fix.pr}'s whole updated body to \`${body}\`. Once you finish, the engine pushes your commits
+  to the same PR and updates its body from that file.${"review" in fix && asksOnlyProof(fix.review) ? ONLY_PROOF : ""}`;
+
+const ONLY_PROOF = ` The review asks for nothing but proof, so if that takes
+  no change to the repo's files, commit nothing: make the proof, and name it in the body.`;
 
 const TAKE = `\`git restore --source=${SAVED_TAG} -- <path>\` takes a file from it.`;
 /** For work begun before what the branch now holds: its whole files would undo what came since. */
@@ -258,9 +262,9 @@ ${planned}
 ${packages ? `- Packages: ${packages} \`pnpm install\` can't run in your sandbox.\n` : ""}- Run each git command on its own: a command chained with \`&&\`, \`;\` or a pipe, or
   one starting with \`cd\`, is denied. Use Read, Glob and Grep to look at files, not \`ls\` or
   \`cat\`.
-${fix ? askForPush(fix.pr, pr.body) : askForPr(pr, number)}
+${fix ? askForPush(fix, pr.body) : askForPr(pr, number)}
 ${testsRule(body)}
-- No AI attribution anywhere: no Co-Authored-By trailer, no "Generated with" line.
+${proofRule(body)}- No AI attribution anywhere: no Co-Authored-By trailer, no "Generated with" line.
 - A small gap in the ticket, whose answer can be undone later: decide, and note it in the PR body.
 - If the ticket is wrong, impossible, or too unclear to build, don't guess. With the Write tool, say
   why in \`${said.problem}\`, so the user can fix the ticket, and ask for no PR. The user reads

@@ -23,7 +23,7 @@ import { decisionBody } from "./decision-parts.ts";
 import { modelRows } from "./model-rows.ts";
 import { nameForm } from "./name-form.ts";
 import { approvalsLine, makeReport, openReport, reportBody } from "./report-parts.ts";
-import { TESTS, testsPart } from "./tests-part.ts";
+import { askedParts } from "./wanted-part.ts";
 
 export const press = (act: Act, intent: Intent) => ({ type: "button", onclick: () => act(intent) });
 
@@ -385,7 +385,7 @@ const news = ({ status, error, filed = [] }: AlfredView, act: Act): Child[] => [
     ),
 ];
 
-const draftCard = ({ id, title, goal, reasoning, done, tests }: DraftView): VNode =>
+const draftCard = ({ id, title, goal, reasoning, done, ...asked }: DraftView): VNode =>
   h(
     "article",
     { key: id, class: "arc-draft", "data-testid": IDS.draft },
@@ -408,7 +408,7 @@ const draftCard = ({ id, title, goal, reasoning, done, tests }: DraftView): VNod
         ),
       ),
     ),
-    tests && section(TESTS, "arc-tests", testsPart(tests)),
+    ...askedParts(asked, (title, body) => section(title, "arc-tests", body)),
   );
 
 function alfredFoot(view: AlfredView, act: Act): VNode | null {
