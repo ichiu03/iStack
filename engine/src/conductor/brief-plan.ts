@@ -5,6 +5,7 @@ import {
   alreadyLeft,
   type BriefInput,
   findings,
+  part,
   quoted,
   quotedPlan,
   wasUndone,
@@ -73,6 +74,7 @@ simple lists: no code, tables, file names or paths. If you are unsure of somethi
 If the ticket is wrong, impossible or too unclear to plan, write no plan, and say why in
 \`${saidFiles(attempt.log).problem}\` with the Write tool.
 
+${part(input.pstack)}
 ## This run
 ${placeOf(news, branch)}
 - This clone is read-only and nothing in it is kept. Don't change, commit or build anything.

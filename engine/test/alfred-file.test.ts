@@ -295,7 +295,7 @@ describe("before filing", () => {
   });
 
   it("what the script would refuse goes back to Alfred: here, a ticket with no size", async () => {
-    const unsized = ticketBody().replace("### Size\nS", "");
+    const unsized = ticketBody().replace("### Size\nS", "### Size\n\n### Notes\nNone");
     a = await alfredWorld([
       { answer: { ...drafts("One"), drafts: [{ title: "One", body: unsized }] } },
       { answer: drafts("One") },

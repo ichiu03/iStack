@@ -19,7 +19,6 @@ import {
   PR,
   PR_BODY,
 } from "../../test-support/review-world.ts";
-import { withDisputes, withoutDisputes } from "../src/conductor/dispute.ts";
 import { groupPassed } from "../src/conductor/group.ts";
 import { readiness } from "../src/conductor/merges.ts";
 import { openStore, type TicketStore } from "../src/conductor/store.ts";
@@ -187,20 +186,20 @@ describe("a fix run that hands in a dispute and no commit", FLOW, () => {
     expect(body()).toContain(`> ${WORDS}`);
   });
 
-  it("is a failed try when it disputes nothing", async () => {
-    await failed([fail]);
-    const { attempts } = await fixes({ made: "nothing" });
-    expect(attempts.at(-1)).toMatchObject({ outcome: "failed", pr: null });
-    expect(attempts.at(-1)?.reason).toContain("committed nothing");
-    expect(body()).toBe(PR_BODY);
-  });
-
-  it("is a failed try when it left a commit that it didn't ask to have pushed", async () => {
+  it("is a failed try when it disputes nothing, or left a commit it didn't ask to have pushed, and else is none", async () => {
     await failed([fail]);
     const { head } = g.w.github;
-    const { attempts } = await fixes({ disputed: WORDS }, "");
-    expect(attempts.at(-1)).toMatchObject({ outcome: "failed", pr: null });
-    expect(g.w.github.head).toBe(head);
+    for (const [handed, words, why] of [
+      [{ made: "nothing" }, PR_BODY, "committed nothing"],
+      [{ disputed: WORDS }, "", ""],
+    ] as [Handed, string, string][]) {
+      const { attempts } = await fixes(handed, words);
+      expect(attempts.at(-1)).toMatchObject({ outcome: "failed", pr: null });
+      expect(attempts.at(-1)?.reason).toContain(why);
+    }
+    const { attempts } = await fixes({ disputed: WORDS, made: "nothing" }, "");
+    expect(attempts.at(-1)).toMatchObject({ outcome: "pr", pr: PR });
+    expect([g.w.github.head, body()]).toEqual([head, PR_BODY]);
   });
 
   it("doesn't make someone else's commit iStack's own", async () => {
@@ -209,8 +208,8 @@ describe("a fix run that hands in a dispute and no commit", FLOW, () => {
     const theirs = await g.w.push({ "theirs.md": "Theirs.\n" });
     await g.review();
     await g.review();
-    await fixes({ disputed: WORDS, made: "nothing" });
-    expect(disputes()).toHaveLength(1);
+    const { attempts } = await fixes({ disputed: WORDS, made: "nothing" });
+    expect(attempts.at(-1)).toMatchObject({ outcome: "pr", pr: PR });
     expect(read((store) => store.isOwnCommit(g.w.key, theirs))).toBe(false);
   });
 });
@@ -279,21 +278,48 @@ describe("a small fix of a high-risk change that one agent failed", FLOW, () => 
   });
 });
 
-describe("the disputes in a pull request's text", () => {
-  const KEY = { repo: "octo/demo", number: 7 };
-  const review = answer("fix") as never;
-  const one = (words: string) => ({ attempt: 2, head: "", at: "", review, words });
+describe("a check that asked for nothing but proof, handed in with no commit", FLOW, () => {
+  const proof = {
+    ...{ file: null, line: null, severity: "major" as const, category: "proof" },
+    ...{ title: "No video", body: "A test is no video." },
+  };
+  const noProof = answer("fix", [], { findings: [proof] });
+  const PROVED = `${PR_BODY}\nThe video is there now.\n`;
+  const handsIn = (handed: Handed = {}) => fixes({ made: "nothing", ...handed }, PROVED);
 
-  it("are one part at its end, and taken out whole, with no other word of it", () => {
-    const first = withDisputes("Mine.\r\n", KEY, [one("No.\n\n## Not a heading")]);
-    expect(first).toMatch(/^Mine\.\n\n## Disputed\n.*:\n\n> No\.\n> \n> ## Not a heading\n$/);
-    const both = withDisputes(`${first}\nAfter.\n`, KEY, [one("No."), one("No again.")]);
-    expect(both.match(/## Disputed/g)).toHaveLength(1);
-    expect(withDisputes(both.replaceAll("\n", "\r\n"), KEY, [one("No."), one("No again.")])).toBe(
-      both.replaceAll("\n", "\r\n"),
-    );
-    expect(withoutDisputes(both).split(/\n+/)).toEqual(["Mine.", "After.", ""]);
-    expect(withoutDisputes("## Disputed\nMy own.")).toBe("## Disputed\nMy own.");
+  it("is one agent's again, as the code didn't fail, and the group's when its builder also disputes it", async () => {
+    for (const [disputed, asked] of [
+      [undefined, 2],
+      [WORDS, 4],
+    ] as const) {
+      await failed([noProof, ship, ship, ship]);
+      const { head } = g.w.github;
+      expect((await handsIn(disputed ? { disputed } : {})).state).toBe("in_review");
+      await g.review();
+      await g.review();
+      expect(g.seen).toHaveLength(asked);
+      expect([g.w.github.head, g.last()?.verdict]).toEqual([head, "ship"]);
+      expect(body()).toContain("The video is there now.");
+      await g.close();
+    }
+  });
+
+  it("is the group's when an agent then failed that code, or had before", async () => {
+    await failed([noProof, fail, ship, ship, ship]);
+    await handsIn();
+    await g.review();
+    await pushed();
+    await g.review();
+    expect(g.seen).toHaveLength(5);
+    await g.close();
+
+    await failed([fail, noProof, ship, ship, ship, ship, ship]);
+    await g.again();
+    await g.review();
+    expect([g.seen.length, g.last()?.verdict]).toEqual([4, "fix"]);
+    await handsIn();
+    await g.review();
+    expect(g.seen).toHaveLength(7);
   });
 });
 
@@ -360,12 +386,16 @@ describe("code a fresh agent failed", FLOW, () => {
     expect(disputes()).toEqual([]);
   });
 
-  it("is one agent's when its commits were replaced by other work", async () => {
-    const asked = await failedThen(async () => {
-      g.w.github.git("update-ref", `refs/heads/${BRANCH}`, "refs/heads/main");
-      await pushed({ "other.md": "Other work.\n" });
-    });
-    expect(asked).toBe(2);
+  it("is one agent's when its commits were replaced by other work, and the group's once that failed", async () => {
+    g = await groupWorld([fail, fail, ship, ship, ship], PLAIN);
+    await g.review();
+    g.w.github.git("update-ref", `refs/heads/${BRANCH}`, "refs/heads/main");
+    await pushed({ "other.md": "Other work.\n" });
+    await g.review();
+    expect(g.seen).toHaveLength(2);
+    await pushed();
+    await g.review();
+    expect(g.seen).toHaveLength(5);
   });
 
   it("is the whole group's when it was the one that looked at a small fix that failed it", async () => {

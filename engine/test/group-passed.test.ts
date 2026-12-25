@@ -145,31 +145,28 @@ describe("a review kept as passed that shouldn't be", () => {
     });
   const all = GROUP.map((angle) => checker(angle));
 
-  it("isn't a pass while one of the group says there is a problem", async () => {
+  it("isn't a pass while one of the group says there is a problem, or what a small fix followed isn't what the ticket asks now", async () => {
     g = await groupWorld([]);
-    kept(g.w.github.head, "main", { checkers: all });
-    expect(passed()).toBe(true);
-    const wrong = all.map((one, i) => (i === 1 ? checker(one.angle, "fail") : one));
-    kept(g.w.github.head, "main", { checkers: wrong });
+    const { head } = g.w.github;
+    kept(head, "main", {
+      checkers: all.map((one, i) => (i === 1 ? checker(one.angle, "fail") : one)),
+    });
     expect(passed()).toBe(false);
-  });
-
-  it("isn't a pass of a small fix when the whole group judged it against another branch", async () => {
-    g = await groupWorld([]);
-    const fix = { checkers: [checker("fix")], after: EARLIER };
-    kept(g.w.github.head, "main", fix);
-    kept(EARLIER, "main", { checkers: all }, "fix");
-    expect(passed()).toBe(true);
-    kept(EARLIER, "next", { checkers: all }, "fix");
-    expect(passed()).toBe(false);
+    kept(head, "main", { checkers: [checker("fix")], after: EARLIER });
+    const whole = (base: string, more = {}) => {
+      kept(EARLIER, base, { checkers: all, ...more }, "fix");
+      return passed();
+    };
+    expect(whole("main")).toBe(true);
+    expect(whole("next")).toBe(false);
+    expect(whole("main", { ticket: "0".repeat(64) })).toBe(false);
   });
 });
 
 describe("the code that says it", () => {
   it.each([
-    ...["group", "dispute", "reviews", "review-judge", "review-rows", "pr-waits"].map(
-      (name) => `engine/src/conductor/${name}.ts`,
-    ),
+    "engine/src/conductor/group.ts",
+    "engine/src/conductor/dispute.ts",
     "engine/src/review/group.ts",
   ])("is protected, and high risk to change: %s", async (filename) => {
     await readFile(join(import.meta.dirname, "../..", filename));

@@ -49,6 +49,8 @@ export type Intent =
   | { do: "resultsWindow"; window: ReportWindow }
   | { do: "setLook"; look: Look }
   | { do: "toggle"; id: string }
+  | { do: "roleModel"; role: string; model: string }
+  | { do: "roleEffort"; role: string; effort: Effort }
   /** Every keystroke in the settings' name field: the core keeps the text. */
   | { do: "typeName"; text: string }
   /** Adds the typed name to the list. */
@@ -256,7 +258,7 @@ export interface Card {
   number: string;
   title: string;
   selected: boolean;
-  /** One short line: "Opus 5.5, low effort", "Starts in a moment", "Stopped". */
+  /** One short line: "Opus 5.6, low effort", "Starts in a moment", "Stopped". */
   line: string;
   /** A small mark: "Stopped", "Not reviewed", "Waiting for a free slot"; null for none. */
   tag: string | null;
@@ -277,6 +279,8 @@ export interface TicketView {
   where: string;
   goal: string | null;
   reasoning: string | null;
+  /** The proof the user wants to see; left out when the ticket doesn't say. */
+  wanted?: string;
   done: DoneRow[];
   /** The existing tests a yes to it okays; left out when it names none. */
   tests?: TestsView;
@@ -284,8 +288,15 @@ export interface TicketView {
   text: string | null;
   /** On finished work: what was done, and how far its checks, review and proof got. */
   finished?: string | null;
+  /** On finished work: what it does to the tests and checks; null for nothing, or not known yet. */
+  checks?: ChecksView | null;
   /** On finished work: how to see it for oneself; null or left out until that has been read. */
   see?: SeeView | null;
+  /**
+   * On finished work that waits for a yes: what else is risky about it, a sentence each. Its page is then
+   * read from top to bottom: `because` first, and `tests` and `checks` among the risky parts. Null or left out for any other.
+   */
+  review?: { risks: string[] } | null;
   /** What iStack would do, "Recommended: Say yes.", and why; null or left out when it isn't the user's. */
   advice?: { pick: string; why: string } | null;
   /** Why it stopped, or what it waits for; null otherwise. */
@@ -298,7 +309,7 @@ export interface TicketView {
   rough?: { id: string; label: string }[];
   /** `because` is the user's own doing, so it is said as a note, not as a problem. */
   calm?: boolean;
-  /** "Opus 5.5, low effort"; null when no model is chosen. */
+  /** "Opus 5.6, low effort"; null when no model is chosen. */
   model: string | null;
   why: WhyView | null;
   /** On a high-risk ticket until it is built: the plan the user okays first. Left out for none. */
@@ -327,6 +338,26 @@ export interface TicketView {
   still?: string | null;
   /** A write is on its way: buttons are disabled. */
   busy: boolean;
+}
+
+/** What a change does to the tests and checks: plain facts and its own lines, no word on which is
+ * looser. `says` quotes the agent that made it. */
+export interface ChecksView {
+  intro: string;
+  /** Empty when GitHub couldn't say. */
+  files: {
+    file: string;
+    facts: string[];
+    /** On the lines while they are folded away, for being many: how many. */
+    fold: string | null;
+    /** What the lines beside a change are called. */
+    beside: { above: string; below: string };
+    /** Each null for none; "" is one blank line. */
+    changes: Record<"above" | "before" | "after" | "below", string | null>[];
+  }[];
+  says: string | null;
+  /** The page on GitHub with all the pull request changes. */
+  link: string;
 }
 
 /** A plan and what is asked about it. Its okay is the ticket's Approve. */
@@ -529,6 +560,8 @@ export interface DraftView {
   title: string;
   goal: string;
   reasoning: string;
+  /** As TicketView's. */
+  wanted?: string;
   done: { id: string; text: string; check: string | null }[];
   /** As TicketView's. */
   tests?: TestsView;
@@ -539,6 +572,8 @@ export interface ResultsView {
   windows: Option[];
   /** Null while loading, or when nothing has been recorded: then `empty` says so. */
   figures: Figure[] | null;
+  /** How long the user looks before a yes, and which of those went wrong later; null while there are none. */
+  approvals?: string | null;
   empty: string | null;
 }
 
@@ -555,11 +590,30 @@ export interface SettingsView {
   looks: Option[];
   /** Voice mode, merging by itself, the daily money limit and each agent. */
   toggles: { id: string; label: string; hint: string | null; on: boolean; disabled: boolean }[];
+  /** Left out or null until they are read. */
+  models?: ModelsView | null;
   names: NamesView;
   /** "Checked GitHub 2 minutes ago". */
   synced: string;
   syncing: boolean;
   error: string | null;
+}
+
+/** What each of Claude's roles runs on, for the user to change. */
+export interface ModelsView {
+  /** What all of them run on unless the user changes it, and when a change holds. */
+  hint: string;
+  rows: {
+    id: string;
+    label: string;
+    /** What it covers. */
+    hint: string;
+    /** "Not the usual Opus 5.6, medium effort"; null while it is the usual. */
+    note: string | null;
+    models: Option[];
+    efforts: Option[];
+    disabled: boolean;
+  }[];
 }
 
 /** The names agents are given, for the user to edit. */
@@ -685,13 +739,22 @@ export const IDS = {
   where: "ticket-where",
   goal: "ticket-goal",
   reasoning: "ticket-reasoning",
+  /** The proof the user wants to see, in the ticket and in a draft. */
+  wanted: "proof-wanted",
   /** One per done item, with `data-proof`: the proof's state, or "none". */
   done: "ticket-done",
   /** One per existing test it changes, in the ticket and in a draft; or why they can't be read. */
   test: "changed-test",
+  /** All that is risky about a finished ticket. */
+  risky: "ticket-risky",
   testsWarning: "changed-tests-warning",
   text: "ticket-text",
   finished: "ticket-finished",
+  /** The tests and checks it changes: one `checksFile` each, then the agent's words. */
+  checks: "ticket-checks",
+  checksFile: "checks-file",
+  checksSays: "checks-says",
+  checksLink: "checks-link",
   /** How to see finished work for oneself, and in it how far trying it is, with `data-tone`. */
   see: "ticket-see",
   trying: "ticket-trying",
@@ -789,10 +852,17 @@ export const IDS = {
   resultsWindow: "results-window",
   /** With `data-id`. */
   figure: "results-figure",
+  approvals: "results-approvals",
   resultsEmpty: "results-empty",
   look: "settings-look",
   /** role="switch" with `data-id` and `aria-checked`. */
   toggle: "settings-toggle",
+  /** One per role, with `data-id`; it holds its two <select>s. */
+  role: "settings-role",
+  roleModel: "settings-role-model",
+  roleEffort: "settings-role-effort",
+  /** That a role runs on something else than the usual. */
+  roleNote: "settings-role-note",
   /** One per name on the list, with `data-id`, the name; it holds its button to remove it. */
   name: "settings-name",
   /** With `data-id`, the name; its accessible name says which one goes. */

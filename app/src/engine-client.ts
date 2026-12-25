@@ -23,6 +23,9 @@ import {
   type Results,
   type ReviewsState,
   ROUTES,
+  type Role,
+  type RolesSetting,
+  type RoleTerms,
   type RoughView,
   type RoutedTicket,
   type RunDecisions,
@@ -202,6 +205,11 @@ export const getCloud = (url: string) => call<CloudSetting>(url, ROUTES.cloud);
 export const putCloud = (url: string, cloud: Voice) =>
   call<CloudSetting>(url, ROUTES.cloud, { cloud });
 
+export const getRoles = (url: string) => call<RolesSetting>(url, ROUTES.roles);
+
+export const putRole = (url: string, role: Role, change: Partial<RoleTerms>) =>
+  call<RolesSetting>(url, ROUTES.roles, { role, ...change });
+
 export const putDailyLimit = (url: string, daily_limit: Voice) =>
   call<DailyLimitSetting>(url, ROUTES.dailyLimit, { daily_limit });
 
@@ -283,6 +291,7 @@ export const DECISIONS = [
   "conductorDispatch",
   "conductorReviewAgain",
   "conductorStop",
+  "conductorLooked",
 ] as const;
 export type Decision = (typeof DECISIONS)[number];
 

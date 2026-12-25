@@ -330,9 +330,9 @@ export function versionOf(request: AlfredRequest): string | null {
 export function shownDraft(request: AlfredRequest, index: number) {
   const { title = "" } = request.drafts[index] ?? {};
   const body = filedBody(request, index);
-  const { goal, reasoning, done } = ticketBrief(body);
+  const { goal, reasoning, text: _, ...rest } = ticketBrief(body);
   return {
-    ...{ title, goal: goal ?? "", reasoning: reasoning ?? "", done, body },
+    ...{ title, goal: goal ?? "", reasoning: reasoning ?? "", ...rest, body },
     ...shownTests(body),
     number: request.revises,
   };

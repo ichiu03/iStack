@@ -4,7 +4,7 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { type AgentSwitch, type CostKind, EFFORTS } from "./api.ts";
+import { type AgentSwitch, type CostKind, EFFORTS, type Effort, type RoleTerms } from "./api.ts";
 import { badYamlLine, uncomment, type YamlLine, yamlLines } from "./lines.ts";
 
 const FILE = ".istack/agents.yaml";
@@ -92,6 +92,8 @@ export interface Rule {
 export interface RoutingTable {
   /** Each agent's models: key to model id. */
   models: Record<string, Record<string, string>>;
+  /** How hard each agent thinks, whatever the ticket: its `effort:`. */
+  efforts: Record<string, Effort>;
   /** Each agent's `strengths:`, the kinds of work it is good at; [] when it lists none. */
   strengths: Record<string, string[]>;
   /** The agents whose entry says `fallback_only: true`: no rule need send them work. */
@@ -150,10 +152,24 @@ function agentFields(lines: YamlLine[]): Map<string, Map<string, string | undefi
   return agents;
 }
 
-/** Each agent's `strengths:` and whether it says `fallback_only: true`. */
-function parseProfiles(lines: YamlLine[]): Pick<RoutingTable, "strengths" | "fallbackOnly"> {
+/** How hard an agent thinks whose entry doesn't say. */
+const UNSAID: Effort = "medium";
+
+function effortOf(agent: string, said = UNSAID as string): Effort {
+  const effort = EFFORTS.find((one) => one === said);
+  if (effort) return effort;
+  throw new Error(`${FILE}: agent "${agent}" needs \`effort:\` ${EFFORTS.join(", ")}, not ${said}`);
+}
+
+/** Each agent's `effort:` and `strengths:`, and whether it says `fallback_only: true`. */
+function parseProfiles(
+  lines: YamlLine[],
+): Pick<RoutingTable, "efforts" | "strengths" | "fallbackOnly"> {
   const agents = [...agentFields(lines)];
   return {
+    efforts: Object.fromEntries(
+      agents.map(([agent, fields]) => [agent, effortOf(agent, fields.get("effort"))]),
+    ),
     strengths: Object.fromEntries(
       agents.map(([agent, fields]) => [agent, flowList(fields.get("strengths"))]),
     ),
@@ -161,6 +177,14 @@ function parseProfiles(lines: YamlLine[]): Pick<RoutingTable, "strengths" | "fal
       .filter(([, fields]) => fields.get("fallback_only") === "true")
       .map(([agent]) => agent),
   };
+}
+
+/** The default model and the effort of `agent`, from its entry alone: the other sections aren't read. */
+export async function readAgentTerms(file: string, agent: string): Promise<RoleTerms> {
+  const agents = section(yamlLines(await readFile(file, "utf8")), "agents");
+  const model = parseModels(agents)[agent]?.default;
+  if (!model) throw new Error(`${FILE}: agent "${agent}" needs a \`default\` under \`models:\``);
+  return { model, effort: parseProfiles(agents).efforts[agent] ?? UNSAID };
 }
 
 const COSTS: Record<string, CostKind> = { plan_share: "plan", charge: "charge" };

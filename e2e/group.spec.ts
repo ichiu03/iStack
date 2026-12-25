@@ -47,6 +47,8 @@ for (const look of LOOKS) {
     const group = s.by(IDS.checkers);
     await expect(group).toContainText(`3 fresh agents checked it, each by itself, because`);
     await expect(group).toContainText(RAISED);
+    // Its goal and done lines come after the first board, above these: they would push away what was scrolled to.
+    await expect(s.by(IDS.ticket)).toContainText("The window shows it.");
     // The page of a ticket may be shorter than all of it: each line can be scrolled to and read whole.
     for (const line of [group.locator("p"), ...(await s.by(IDS.checker).all())]) {
       await line.evaluate((one) => one.scrollIntoView({ block: "center" }));

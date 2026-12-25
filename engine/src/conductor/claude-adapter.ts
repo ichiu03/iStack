@@ -72,13 +72,14 @@ import {
 } from "./isolation.ts";
 import { isOutside } from "./outside.ts";
 import { mistakesSection, readMistakes } from "./past-mistakes.ts";
-import { placePlaybooks, playbookSection } from "./playbooks.ts";
+import { placePlaybooks, potetoMode, pstackReading, pstackSection } from "./playbooks.ts";
 import { type ProofInput, proofAgain, proofSection } from "./proof-brief.ts";
 import { answersDir, Desk, dropDesk } from "./proof-desk.ts";
 import { pstackSteps, stepsAgain } from "./pstack-steps.ts";
 import { closingOnly, publicText } from "./public-text.ts";
 import { findSecret } from "./secrets.ts";
 import { hasSkill, type SkillEdit, skillRule, withSkillEdit, withSkillNote } from "./skill-edit.ts";
+import { asksOnlyProof } from "./wanted-proof.ts";
 import {
   type Fix,
   Outside,
@@ -500,7 +501,7 @@ export class ClaudeRun implements WorkerRun {
     const sandbox = sandboxFor(clone.dir, clone.tmp, engineFiles, readOnly, desk);
     const start = async (told?: News) => {
       const text = await brief(told);
-      const options = { playbooks, look, resume: told && resume?.file };
+      const options = { playbooks, plugin: true, look, resume: told && resume?.file };
       const args = claudeArgs(attempt, attempt.usd_budget * hard, scripts, sandbox, options);
       return this.#spawn(clone, args, env, text);
     };
@@ -569,13 +570,14 @@ export class ClaudeRun implements WorkerRun {
         touched,
         this.context.corrected?.(),
       ),
-      playbook: await playbookSection(type, playbooks),
+      pstack: this.onlyLooks ? pstackReading(playbooks) : pstackSection({ dir: playbooks, type }),
       steps: `${pstackSteps({ dir: playbooks, log: seen.log, base: clone.base })}\n${proofSection(proof)}`,
       ...((await hasSkill(clone, tools)) && { skill: skillRule(seen.log) }),
     };
     const news = await this.#news(clone, seen, playbooks, proof);
     const brief = async (told?: News) => {
-      const text = [this.#brief(input, told), ...(rough ? [rough] : [])].join("\n");
+      const start = told ? "" : await potetoMode(playbooks); // a conversation has it already
+      const text = [`${start}${this.#brief(input, told)}`, ...(rough ? [rough] : [])].join("\n");
       await writeFile(attempt.log.replace(/\.log$/, ".brief.md"), text, { mode: 0o600 });
       return text;
     };
@@ -750,7 +752,7 @@ export class ClaudeRun implements WorkerRun {
 
   /**
    * The ticket's `type:` label as GitHub has it now; null when it has none or GitHub can't say: the
-   * run goes on without a playbook. A stop ends the call, and then claude never starts.
+   * run goes on without it. A stop ends the call, and then claude never starts.
    */
   async #ticketType(): Promise<string | null> {
     const { attempt, deps, log } = this.context;
@@ -760,7 +762,9 @@ export class ClaudeRun implements WorkerRun {
       const issue = await gh(view, this.install.signal);
       return ticketLabels(JSON.parse(issue).labels).type;
     } catch (error) {
-      log(`no playbook: couldn't read the ticket's type: ${message(error).split("\n")[0]}`);
+      log(
+        `the brief leaves its type out: couldn't read the ticket's type: ${message(error).split("\n")[0]}`,
+      );
       return null;
     }
   }
@@ -1008,6 +1012,12 @@ export class ClaudeRun implements WorkerRun {
     return login ? (ours?.number ?? null) : null;
   }
 
+  /** Whether this run may hand in with no commit: a fix run whose review asked for nothing but proof. */
+  get #mayOnlyProve(): boolean {
+    const { fix } = this.context;
+    return fix !== undefined && "review" in fix && asksOnlyProof(fix.review);
+  }
+
   /** The commits to push of a snapshot, checked, with the run's edit of the skill on top if it left one. */
   async #toPush(clone: Clone, made: string): Promise<SkillEdit> {
     const { attempt, deps, log } = this.context;
@@ -1017,7 +1027,8 @@ export class ClaudeRun implements WorkerRun {
     const own = await withoutMentions(clone, made, env);
     const skill = await withSkillEdit(clone, own, attempt.log, env);
     if (skill.problem) log(`its edit of the skill was left out: ${skill.problem}`);
-    if (skill.tip === clone.base) await check(); // which refuses a run that made nothing at all
+    // Refuses a run that made nothing at all, but one that only had proof to hand in.
+    if (skill.tip === clone.base && !this.#mayOnlyProve) await check();
     return skill;
   }
 
@@ -1027,7 +1038,8 @@ export class ClaudeRun implements WorkerRun {
    * changes counts. Then its outbox, read untrusted; the snapshot checked (checkIncoming: commits,
    * ancestry, size, secrets); its edit of the skill that proves a change, put on top (skill-edit.ts);
    * `ready`, for a last check; and the push from the mirror. Answers the title it wrote and the file
-   * holding the PR body to send (#toSend, with `note`); null when it asked for nothing.
+   * holding the PR body to send (#toSend, with `note`), and the commit its PR stays at when it handed in
+   * proof alone; null when it asked for nothing.
    */
   async #pushAsked(note?: string, ready: (clone: Clone) => Promise<void> = async () => {}) {
     const clone = this.clone;
@@ -1042,10 +1054,14 @@ export class ClaudeRun implements WorkerRun {
       const skill = await this.#toPush(clone, made);
       const { tip } = skill;
       await ready(clone);
-      await this.#noteStart({ pushed: tip });
-      this.context.pushing?.(tip);
-      await github(pushIncoming(clone, attempt, tip, env));
-      return { title: words.title, sent: await this.#toSend(words.body, note, skill) };
+      const same = tip === clone.base;
+      if (!same) {
+        await this.#noteStart({ pushed: tip });
+        this.context.pushing?.(tip);
+        await github(pushIncoming(clone, attempt, tip, env));
+      }
+      const sent = await this.#toSend(words.body, note, skill);
+      return { title: words.title, sent, same: same ? tip : null };
     });
   }
 
@@ -1096,7 +1112,8 @@ export class ClaudeRun implements WorkerRun {
    * Pushes a fix run's commits onto its PR's branch, then updates the PR's body: only that, if it wrote one,
    * for a run whose answer is a dispute (#onlyDisputes). Throws Superseded, with nothing pushed, when the PR
    * is no longer open at the commit the run started from: asked of GitHub just before the push, and again if
-   * the push is refused (pushIncoming's lease).
+   * the push is refused (pushIncoming's lease). A run that handed in proof alone pushes nothing: the body
+   * is then all it hands in, so it must be updated.
    */
   async #pushFix(pr: number, note?: string): Promise<number | null> {
     const { attempt, deps, log } = this.context;
@@ -1116,7 +1133,7 @@ export class ClaudeRun implements WorkerRun {
       await still(this.clone);
       did = `it changed nothing, and disputes what the check of PR #${pr} found`;
       const words = await this.#words();
-      return { sent: words && (await this.#toSend(words.body, note)) };
+      return { sent: words && (await this.#toSend(words.body, note)), same: null };
     };
     const pushed = await this.#pushAsked(note, still).catch(async (error) => {
       const answer = error instanceof NoCommits ? await only() : null;
@@ -1126,12 +1143,17 @@ export class ClaudeRun implements WorkerRun {
     });
     const asked = pushed ?? (await only());
     if (!asked) return null;
+    const { sent, same } = asked;
+    const edit = async () => sent && gh(["pr", "edit", String(pr), "--body-file", sent]);
+    if (same) {
+      await github(edit());
+      log(`handed in its proof for PR #${pr}, with no new commit`);
+      this.context.provedOnly?.(same);
+      return pr;
+    }
     log(did);
-    if (!asked.sent) return pr;
     // The fixes are up already: a body that can't be updated is no reason to fail the run.
-    await gh(["pr", "edit", String(pr), "--body-file", asked.sent]).catch((error) =>
-      log(`couldn't update PR #${pr}'s body: ${message(error)}`),
-    );
+    await edit().catch((error) => log(`couldn't update PR #${pr}'s body: ${message(error)}`));
     return pr;
   }
 

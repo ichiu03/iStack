@@ -75,6 +75,31 @@ export const CI_TABLE = `CREATE TABLE ci_results (
 export const REVIEW_BASE = "ALTER TABLE reviews ADD COLUMN base TEXT";
 
 /**
+ * What a commit was sent back for before it was reviewed again: with the proof its review asked for and no new
+ * commit, whose review takes the place of its row. `place` is that row's. Made when missing as a store is
+ * opened, as `sent_back` is: an engine without it opens the store.
+ */
+export const EARLIER_ROUNDS_TABLE = `CREATE TABLE IF NOT EXISTS earlier_rounds (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    head TEXT NOT NULL,
+    attempt INTEGER NOT NULL,
+    result TEXT NOT NULL,
+    counted INTEGER NOT NULL DEFAULT 1,
+    started_at TEXT NOT NULL,
+    ended_at TEXT NOT NULL,
+    place INTEGER NOT NULL,
+    PRIMARY KEY (repo, number, head, attempt),
+    FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
+  ) STRICT`;
+
+/** Every `fix` verdict, also one whose commit was reviewed again since. */
+export const SENT_BACK = `(SELECT repo, number, head, attempt, result, counted, started_at, ended_at,
+    rowid AS place FROM reviews WHERE verdict = 'fix'
+  UNION ALL SELECT repo, number, head, attempt, result, counted, started_at, ended_at, place
+    FROM earlier_rounds) AS reviews`;
+
+/**
  * Made when missing as a store is opened: what builders dispute of what a check found, a run each (dispute.ts); what a
  * running review will have cost at most once the agent that runs now ends; and what the earlier reviews of
  * a commit that is reviewed again came to, by when each started: its row's dollars hold those too; and the
@@ -117,6 +142,10 @@ export const GROUP_TABLES = `CREATE TABLE IF NOT EXISTS disputes (
 export const EARLIER = `coalesce((SELECT sum(earlier.usd) FROM earlier_reviews AS earlier
     WHERE earlier.repo = reviews.repo AND earlier.number = reviews.number
     AND earlier.head = reviews.head), 0)`;
+
+/** Whether what a `reviews` row asked for was proof alone, handed in since with no new commit. */
+const HANDED_IN = `EXISTS (SELECT 1 FROM earlier_rounds AS had WHERE had.repo = reviews.repo
+    AND had.number = reviews.number AND had.head = reviews.head AND had.attempt = reviews.attempt)`;
 
 export type ReviewKey = TicketKey & { head: string };
 
@@ -198,7 +227,7 @@ export interface ReviewStore {
   disputes(repo: string, number: number): Dispute[];
   /**
    * The commits a fresh agent failed, counted or not, as a change to `base`, or to a branch the store didn't
-   * keep yet. CI's failures aren't among them.
+   * keep yet. CI's failures aren't among them, nor is one whose proof was handed in since (reviewAnew).
    */
   failedHeads(repo: string, number: number, base: string): string[];
   /** This head's review, whatever became of it. */
@@ -235,6 +264,8 @@ export interface ReviewStore {
   fixRounds(repo: string, number: number): number;
   /** Those runs, oldest first, each with the last such verdict on it. */
   fixesAskedOf(repo: string, number: number): { attempt: number; result: ReviewResult }[];
+  /** Every review that sent the ticket's PR back, also one that no longer counts. */
+  allSentBack(repo: string, number: number): ReviewResult[];
   /**
    * The runs whose PR passed its review, and was then sent back all the same: what it clashes with came
    * in as iStack brought its branch up to date since. One entry for each such verdict, since it was last
@@ -246,6 +277,11 @@ export interface ReviewStore {
    * only while it is still that review, and not one that was asked since.
    */
   withdrawReview(key: ReviewKey & { started_at?: string }): void;
+  /**
+   * Has this head reviewed again, in full: its `fix` verdict no longer stands, but stays the round it was
+   * (EARLIER_ROUNDS_TABLE).
+   */
+  reviewAnew(key: ReviewKey): void;
   /** Stops counting every review of the ticket, failures included: the user asked for that. */
   forgetReviews(repo: string, number: number): void;
   /** Why the repo's automatic reviews are paused, or undefined when they aren't. */
@@ -337,13 +373,13 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
     `INSERT INTO earlier_reviews SELECT repo, number, head, usd - ${EARLIER}, started_at
       FROM reviews ${at}`,
   );
-  const failedOne = `FROM reviews ${at} AND verdict = 'fix' AND adapter <> 'ci'`;
+  const failedOne = `FROM reviews ${at} AND verdict = 'fix' AND adapter <> 'ci' AND NOT ${HANDED_IN}`;
   const keepFailed = db.prepare(
     `INSERT OR REPLACE INTO failed_heads SELECT repo, number, head, base ${failedOne}`,
   );
   const failed = db.prepare(
     `SELECT head FROM (SELECT head, base FROM reviews
-        WHERE ${ticket} AND verdict = 'fix' AND adapter <> 'ci'
+        WHERE ${ticket} AND verdict = 'fix' AND adapter <> 'ci' AND NOT ${HANDED_IN}
       UNION SELECT head, base FROM failed_heads WHERE ${ticket})
       WHERE base IS NULL OR base = :base`,
   );
@@ -364,6 +400,13 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
   const forget = db.prepare(
     `UPDATE reviews SET counted = 0, failures = 0, stops = 0 WHERE ${ticket}`,
   );
+  const forgetEarlier = db.prepare(`UPDATE earlier_rounds SET counted = 0 WHERE ${ticket}`);
+  const keepRound = db.prepare(
+    `INSERT OR REPLACE INTO earlier_rounds (repo, number, head, attempt, result, started_at, ended_at, place)
+      SELECT repo, number, head, attempt, result, started_at, ended_at, rowid FROM reviews
+      ${at} AND verdict = 'fix' AND counted = 1`,
+  );
+  const anew = db.prepare(`UPDATE reviews SET counted = 0, failures = 0, stops = 0 ${at}`);
   const pause = db.prepare("SELECT why, paused_at FROM review_pauses WHERE repo = :repo");
   const putPause = db.prepare("INSERT OR REPLACE INTO review_pauses VALUES (:repo, :why, :at)");
   const dropPause = db.prepare("DELETE FROM review_pauses WHERE repo = :repo");
@@ -386,16 +429,19 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
   const passed = `EXISTS (SELECT 1 FROM reviews AS before WHERE before.repo = reviews.repo
     AND before.number = reviews.number AND before.attempt = reviews.attempt AND before.counted = 1
     AND before.verdict = 'ship' AND before.started_at < reviews.started_at)`;
-  const asked = `FROM reviews WHERE ${ticket} AND verdict = 'fix' AND counted = 1
+  const asked = `FROM ${SENT_BACK} WHERE ${ticket} AND counted = 1
     AND EXISTS (SELECT 1 FROM own_commits AS own WHERE own.repo = reviews.repo
       AND own.number = reviews.number AND own.sha = reviews.head)`;
   const sentBack = `${asked} AND NOT ${passed} AND ${SINCE_PICK}`;
   const fixes = db.prepare(`SELECT count(DISTINCT attempt) AS n ${sentBack}`);
   const askedOf = db.prepare(
-    `SELECT attempt, result, max(rowid) AS last ${sentBack} GROUP BY attempt
+    `SELECT attempt, result, max(place) AS last ${sentBack} GROUP BY attempt
       ORDER BY attempt`,
   );
-  const clashes = db.prepare(`SELECT attempt ${asked} AND ${passed} ORDER BY rowid`);
+  const everSentBack = db.prepare(
+    `SELECT result FROM ${SENT_BACK} WHERE ${ticket} ORDER BY place, started_at`,
+  );
+  const clashes = db.prepare(`SELECT attempt ${asked} AND ${passed} ORDER BY place, started_at`);
   const key = ({ repo, number, head }: ReviewKey) => ({ repo, number, head });
   const owned = (review: NewReview) => ({
     ...key(review),
@@ -439,6 +485,10 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
       checked.run({ ...key(of), done: Number(done), notes: JSON.stringify(notes), checked_at }),
     staleReviews: (of, marked) => stale.run({ ...key(of), stale: marked ? 1 : 2 }),
     fixRounds: (repo, number) => (fixes.get({ repo, number }) as { n: number }).n,
+    allSentBack: (repo, number) =>
+      everSentBack
+        .all({ repo, number })
+        .map((row) => JSON.parse((row as { result: string }).result) as ReviewResult),
     fixesAskedOf: (repo, number) =>
       (askedOf.all({ repo, number }) as { attempt: number; result: string }[]).map((row) => ({
         attempt: row.attempt,
@@ -447,7 +497,14 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
     clashes: (repo, number) =>
       (clashes.all({ repo, number }) as { attempt: number }[]).map(({ attempt }) => attempt),
     withdrawReview: (of) => withdraw.run({ ...key(of), started_at: of.started_at ?? null }),
-    forgetReviews: (repo, number) => forget.run({ repo, number }),
+    reviewAnew(of) {
+      keepRound.run(key(of));
+      anew.run(key(of));
+    },
+    forgetReviews(repo, number) {
+      forget.run({ repo, number });
+      forgetEarlier.run({ repo, number });
+    },
     reviewPause: (repo) => why(pause.get({ repo })),
     reviewsPausedAt: (repo) =>
       (pause.get({ repo }) as { paused_at: string } | undefined)?.paused_at,

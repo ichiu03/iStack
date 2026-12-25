@@ -3,7 +3,15 @@
 // together by one rule. The steps are pstack's (vendor/pstack/, MIT, Lauren Tan): `interrogate` and
 // `swarm`, and `autopilot-full`'s "Swarm-verify once" and its single verifier after a minor fix.
 import { reviewWords } from "../conductor/review-words.ts";
-import { type Angle, type Reviewer, type ReviewInput, shortSummary, tryReview } from "./port.ts";
+import { type LinePicture, onOnePage } from "./check-pictures.ts";
+import {
+  type Angle,
+  type Reviewer,
+  type ReviewInput,
+  shortSummary,
+  type Tried,
+  tryReview,
+} from "./port.ts";
 import {
   type AngleId,
   type Checker,
@@ -40,6 +48,7 @@ export interface Asked extends Pick<GroupResult, "why" | "after" | "files" | "ti
 export interface Answer {
   angle: AngleId;
   result: ReviewResult;
+  pictures?: LinePicture[];
 }
 
 const APART = [
@@ -164,6 +173,15 @@ function allFindings(given: ReviewResult[]): Finding[] {
   return worstFirst([...found.values()]).slice(0, LIMITS.findings);
 }
 
+/** Of each line, the pictures of the one of them whose words of it are told: they belong together. */
+const picturesOf = (answers: Answer[], { criteria }: ReviewResult): LinePicture[] =>
+  onOnePage(
+    criteria.flatMap((line) => {
+      const told = answers.find(({ result }) => result.criteria.includes(line));
+      return (told?.pictures ?? []).filter(({ criterion }) => criterion === line.id);
+    }),
+  );
+
 const total = (numbers: number[]) => numbers.reduce((sum, n) => sum + n, 0);
 
 /** What all of them ran. */
@@ -249,7 +267,7 @@ export async function askGroup(
   input: ReviewInput,
   asked: Asked,
   { started, running }: { started?: (pid: number) => void; running?: (usd: number) => void } = {},
-): Promise<{ result: ReviewResult; broken: boolean; usd: number }> {
+): Promise<Tried & { usd: number }> {
   const answers: Answer[] = [];
   const costs: (number | null)[] = [];
   const spent = () => total(costs.map((cost) => cost ?? input.budget.usd));
@@ -268,12 +286,13 @@ export async function askGroup(
     return tried;
   };
   for (const angle of asked.angles) {
-    const { result, broken } = await answerOf(angle);
-    answers.push({ angle, result });
+    const { result, broken, pictures } = await answerOf(angle);
+    answers.push({ angle, result, pictures });
     const proven = answers.some((one) => one.result.verdict === "fix");
     if (broken && !proven) return { result, broken, usd: spent() };
     if (broken || input.signal.aborted) break;
   }
   const costUsd = costs.includes(null) ? null : spent();
-  return { result: { ...together(answers, asked), costUsd }, broken: false, usd: spent() };
+  const result = { ...together(answers, asked), costUsd };
+  return { result, broken: false, usd: spent(), pictures: picturesOf(answers, result) };
 }

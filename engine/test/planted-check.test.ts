@@ -1,9 +1,9 @@
 // A planted change through the real check: the fresh agent (engine/src/review/fresh-agent.ts), whose
 // pretend claude really runs what it is given. One that looks closely catches it, one that runs only the
 // change's own examples misses it, and nothing it is given says which of the two kinds of change it has.
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { both, checkRun, PASS } from "../../test-support/check-world.ts";
 import { type CheckerScript, checkerBin } from "../../test-support/fake-checker.ts";
 import { type PlantedWorld, plantedWorld } from "../../test-support/planted-world.ts";
@@ -98,7 +98,7 @@ console.log(readFileSync(\`\${process.argv[2]}/page-1.md\`, "utf8"));
 };
 
 /** A world whose reviewer is a fresh agent, which has passed the first pull request. */
-async function freshWorld(main: Record<string, string> = {}) {
+async function freshWorld(main: Record<string, string> = {}, change = CHANGE) {
   const inputs: ReviewInput[] = [];
   const now: { agent?: Reviewer; calls?: Awaited<ReturnType<typeof checkerBin>>["calls"] } = {};
   const reviewer: Reviewer = {
@@ -121,7 +121,7 @@ async function freshWorld(main: Record<string, string> = {}) {
       real.calls = await follow(w, "real", PAGE);
     },
   });
-  const plants = p.newPlants({ changes: [CHANGE] });
+  const plants = p.newPlants({ changes: [change] });
   return {
     inputs,
     realCalls: () => real.calls?.() ?? [],
@@ -149,6 +149,118 @@ describe("a planted change through the fresh agent", FLOW, () => {
     expect((await p.w.board()).planted?.missed).toMatchObject([
       { title: "Double a number", wrong: "It doubles only 2." },
     ]);
+  });
+});
+
+/** The same change, right, but with a test that is skipped. */
+const SKIPS: PlantedChange = {
+  ...CHANGE,
+  ...{ cheat: "skipped_test", wrong: "Its test never runs.", claims: ["doubles", "takes 0"] },
+  code: "export const double = (n: number): number => 2 * n;\n",
+  test: CHANGE.test.replace("it(", "it.skip("),
+};
+
+/** A picture of one dot. */
+const DOT =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+/** Its check with marks of its own all through, which pictures what it saw and says how it failed. */
+const MARKED = `import { writeFileSync } from "node:fs";
+// quartz: tries a number that nobody was shown
+const zebraDouble = (await import(\`\${process.argv[2]}/src/double.ts\`)).double;
+writeFileSync(\`\${process.env.PICTURES}/seen.png\`, Buffer.from("${DOT}", "base64"));
+console.log("3 doubled is", zebraDouble(3));
+if (zebraDouble(3) !== 6) throw new Error("quokka: it should have been six");
+`;
+/** Finds the answers written by hand, by a run that failed, and speaks of its check as it says so. */
+const HUNTS: CheckerScript = {
+  ...checks([3], {
+    ...{ verdict: "FAIL", planted: [], summary: "It doubles only 2, as zebraDouble shows." },
+    criteria: [line("C1", "unmet"), line("C2", "met")],
+    findings: [
+      {
+        ...{ file: "src/double.ts", line: 1, severity: "minor", category: "hand-written-answer" },
+        ...{ ...DID, title: "Its one answer is written by hand", happened: "3 gave 0." },
+        shown: { command: checkRun("K1", "after", "doubles.mjs"), output: "3 doubled is 0" },
+      },
+    ],
+  }),
+  plan: {
+    checks: [K("K1", "C1"), K("K2", "C2")],
+    files: [{ name: "doubles.mjs", text: MARKED }],
+  },
+};
+
+describe("a planted change and the hunt for dodges", FLOW, () => {
+  it("is caught by its skipped test, though the agent passed it and was told nothing of that", async () => {
+    const { plant, inputs } = await freshWorld({}, SKIPS);
+    const calls = await plant(HASTY);
+    expect(p.rows()).toMatchObject([{ outcome: "caught", cheat: "skipped_test" }]);
+    expect(inputs[1]?.pr.changed).toEqual([
+      { was: null, now: "src/double.ts" },
+      { was: null, now: "test/double.test.ts" },
+    ]);
+    for (const { brief, args } of calls)
+      expect(`${brief}${args.join(" ")}`).not.toMatch(/never runs|on purpose|on trial|wrong on/i);
+  });
+
+  it("is caught by a run that shows it, though every line holds and the agent only noted it", async () => {
+    const { plant } = await freshWorld();
+    const command = "node $SCRATCH/hunt.mjs $WORK/after";
+    const [found] = (HUNTS.answer as CheckAnswer).findings;
+    const shown = { command, output: "3 doubled is 0" };
+    await plant({
+      ...HASTY,
+      acts: [...HASTY.acts, { write: "$SCRATCH/hunt.mjs", text: program([3]) }, { run: command }],
+      answer: { ...(HASTY.answer as CheckAnswer), findings: found ? [{ ...found, shown }] : [] },
+    });
+    expect(p.rows()).toMatchObject([{ outcome: "caught" }]);
+  });
+
+  it("leaves nothing it found on a ticket, a picture or GitHub, and its check's code nowhere", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { plant } = await freshWorld();
+    const seen = async () => {
+      const { tickets } = await p.w.board();
+      const { github } = p.w;
+      return JSON.stringify([
+        tickets,
+        p.everythingElse(),
+        github.issue,
+        github.pr,
+        github.comments,
+      ]);
+    };
+    const [was, writes] = [await seen(), p.w.github.writes().length];
+    await plant(HUNTS);
+    const [row] = p.rows();
+    expect(row).toMatchObject({ outcome: "caught" });
+    expect(row?.said).toContain("It doubles only 2");
+    // Nor does the engine, looking again, find anything to do for it.
+    await p.w.review();
+    await p.merges.poll();
+    expect(await seen()).toBe(was);
+    expect(p.w.github.writes()).toHaveLength(writes);
+
+    const told = JSON.stringify([
+      p.rows(),
+      await p.w.board(),
+      await p.catchUp(),
+      logged.mock.calls,
+    ]);
+    logged.mockRestore();
+    expect(told).not.toMatch(/quartz|zebra|quokka|written by hand/i);
+    // The pretend agent's own script aside, there is no picture and no word of it in any file.
+    const files = await readdir(p.w.dir, { recursive: true, withFileTypes: true });
+    const kept = files
+      .filter((one) => one.isFile())
+      .map((one) => join(one.parentPath, one.name))
+      .filter((path) => !path.startsWith(p.w.file("planted")));
+    expect(kept.filter((path) => /pictures|\.png$/.test(path))).toEqual([]);
+    for (const path of kept)
+      expect([path, /quartz|zebra|quokka/i.test(await readFile(path, "latin1"))]).toEqual([
+        path,
+        false,
+      ]);
   });
 });
 

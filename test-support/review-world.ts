@@ -4,9 +4,9 @@
 // Reviews over them. Any gh call it doesn't know throws, so a label, status, review or merge fails.
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   type ApprovalQueue,
   type Board,
@@ -429,7 +429,10 @@ export async function reviewWorld(options: WorldOptions = {}) {
     git("fetch", "-q", "--prune", "origin");
     const there = git("branch", "-r", "--list", `origin/${BRANCH}`) !== "";
     git("checkout", "-q", "-B", "author", there ? `origin/${BRANCH}` : "origin/main");
-    for (const [name, text] of Object.entries(files)) await writeFile(join(work, name), text);
+    for (const [name, text] of Object.entries(files)) {
+      await mkdir(dirname(join(work, name)), { recursive: true });
+      await writeFile(join(work, name), text);
+    }
     git("add", ".");
     git("commit", "-qm", "a change", "--allow-empty");
     git("push", "-q", "origin", `HEAD:refs/heads/${BRANCH}`);

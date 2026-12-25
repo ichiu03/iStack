@@ -1,9 +1,10 @@
 // The watch that merges by itself, only while the user's `auto_merge` setting is on: a PR one of the
 // conductor's runs opened, once a finished review shipped its head and the done check and GitHub's own
 // checks pass, all read again right before (`readiness`), unless its own files make it risky, can't be
-// undone, or clash with a PR opened before it. It asks GitHub once: the merge is written
-// down (`merges`, merge-rows.ts) before gh is, and after that only what GitHub then shows of the PR
-// settles it, whichever engine looks. See docs/architecture.md, "Merging by itself".
+// undone or clash with a PR opened before it, or a check is switched off on GitHub. A change to the tests
+// or checks needs the user's label first. It asks GitHub once: the merge is written down (`merges`,
+// merge-rows.ts) before gh is, and after that only what GitHub then shows of the PR settles it, whichever
+// engine looks. See docs/architecture.md, "Merging by itself".
 import type {
   AutoMergeSetting,
   EvidencePage,
@@ -16,17 +17,25 @@ import { leftToUser } from "../review/done-check.ts";
 import { plain } from "../review/plain.ts";
 import { readAutoMerge, withLock } from "../settings.ts";
 import { prOf } from "./approval.ts";
+import { checksChanged } from "./check-lines.ts";
 import { CONFLICTS, clashOf, earlierThan, leftBefore } from "./clashes.ts";
 import { type GhProblem, ghProblem } from "./gh-problem.ts";
 import { inDispute } from "./group.ts";
 import type { MergeRow } from "./merge-rows.ts";
-import { listed } from "./okayed-tests.ts";
+import { changedFiles } from "./okayed-tests.ts";
 import { type AlwaysAsks, alwaysAsks, FOR_LABEL, guarded, risky } from "./pr-waits.ts";
 import type { Review } from "./review-rows.ts";
 import { evidence, settlePr, unproven } from "./reviews.ts";
-import { type ChangedFile, type ChangeRisk, changeRisk, MOST_FILES } from "./risk.ts";
+import { type ChangeRisk, changeRisk, MOST_FILES } from "./risk.ts";
 import type { Runner } from "./run.ts";
 import { openStore, type TicketStore } from "./store.ts";
+import {
+  checksDue,
+  checksOff,
+  heldByChecks,
+  isHeldByChecks,
+  lookAtChecks,
+} from "./switched-off.ts";
 import { fetchIssue, TRIAGE_LABEL } from "./sync.ts";
 import { missedPick } from "./taste.ts";
 import { mainHolds } from "./undo-words.ts";
@@ -185,8 +194,8 @@ export async function readiness(
   const agreed = store.approvedBody(repo, number)?.text;
   const others = { earlier: earlierThan(store, ticket, pr), left: leftBefore(store, ticket, pr) };
   const missed = missedPick(store, ticket);
-  const page = await evidence(store, gh, repo, pr);
-  const filesOf = (of: number) => listed<ChangedFile>(gh, `repos/${repo}/pulls/${of}/files`);
+  const checked = await evidence(store, gh, repo, pr);
+  const filesOf = (of: number) => changedFiles(gh, repo, of);
   const [named, files, { facts, body }] = await Promise.all([
     gh(["api", `repos/${repo}`, "--jq", ".default_branch"]),
     filesOf(pr),
@@ -194,6 +203,7 @@ export async function readiness(
   ]);
   const base = named.trim();
   const tests = await guarded(gh, repo, pr, base, files);
+  const page = { ...checked, checks: checksChanged(files, tests.changes, checked) };
   const risk = await changeRisk(facts.risk, files, riskFile);
   const clash = await clashOf(gh, { repo, files, head: page.pr.head, base }, others, filesOf);
   const view = await viewMerge(gh, repo, pr);
@@ -375,10 +385,7 @@ export class Merges extends Watch<MergesDeps> {
         if (this.#due(row)) await this.#settle(row);
       }
       if (!(await this.#on())) return;
-      for (const candidate of this.#inStore((store) => this.#candidates(store))) {
-        if (this.stopped) return;
-        await this.#look(candidate);
-      }
+      await this.#lookAtAll(this.#inStore((store) => this.#candidates(store)));
     } catch (error) {
       this.#say(repo, (error as Error).message);
     }
@@ -400,6 +407,40 @@ export class Merges extends Watch<MergesDeps> {
     }
   }
 
+  /**
+   * Looks at each PR that is due, and at the checks right before each merge, as one before it takes a
+   * while; first of all, once, while the last look found one off or unreadable. While they hold merging nothing is asked of
+   * GitHub for each PR, which only keeps that as why. With no PR to merge they are looked at less often,
+   * for the window.
+   */
+  async #lookAtAll(candidates: Candidate[]): Promise<void> {
+    const { repo, runner } = this.deps;
+    const store = openStore(this.#with.storeFile);
+    try {
+      const checks = async () => {
+        await lookAtChecks(store, this.#with.gh, repo, () => runner.now());
+        return heldByChecks(checksOff(store, repo));
+      };
+      const isDue = () => checksDue(store, repo, runner.now());
+      if (checksOff(store, repo) && isDue()) await checks();
+      for (const candidate of candidates) {
+        if (this.stopped) return;
+        const off = heldByChecks(checksOff(store, repo));
+        if (off) this.#holds(store.merge(repo, candidate.pr), candidate, off);
+        else await this.#look(candidate, checks);
+      }
+      if (isDue()) await checks();
+    } finally {
+      store.close();
+    }
+  }
+
+  /** Keeps that a PR waits for the checks, unless something of its own held it already. */
+  #holds(row: MergeRow | undefined, candidate: Candidate, off: string): void {
+    const own = row?.head === candidate.head && row.why !== null && !isHeldByChecks(row.why);
+    if (!own) this.#waits(candidate, off, SOON_MS);
+  }
+
   #due(row: MergeRow): boolean {
     return Date.parse(row.next_at) <= this.deps.runner.now().getTime();
   }
@@ -419,15 +460,19 @@ export class Merges extends Watch<MergesDeps> {
     });
   }
 
-  /** Merges one PR if everything holds now, else keeps why not. */
-  async #look(candidate: Candidate): Promise<void> {
+  /** Merges one PR if everything holds now, else keeps why not; `checks` says why they hold it, if they do. */
+  async #look(candidate: Candidate, checks: () => Promise<string | null>): Promise<void> {
     const store = openStore(this.#with.storeFile);
     try {
       const { gh } = this.#with;
       const now = await readiness(store, gh, candidate, candidate.pr, this.deps.riskFile);
       const { base, why, recheck } = now;
       const proof = proofOf(store, candidate, now);
-      if (why === null) return await this.#merge(candidate, { base, proof });
+      if (why === null) {
+        const off = await checks();
+        if (off) return this.#waits(candidate, off, SOON_MS);
+        return await this.#merge(candidate, { base, proof });
+      }
       this.#waits(candidate, why, why === WORKING_IT_OUT ? SOON_MS : AGAIN_MS);
       const open = now.state === "OPEN" && now.page.pr.head === candidate.head;
       const left = open ? leftToUser(now.page) : null;

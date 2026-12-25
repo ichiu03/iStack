@@ -16,6 +16,7 @@ import {
 } from "./brief.ts";
 import { lookFile, prFiles, saidFiles } from "./claude-worker.ts";
 import { SAVED_TAG } from "./isolation.ts";
+import { proofRule } from "./wanted-proof.ts";
 import type { Resume } from "./worker.ts";
 
 /** What is new to an agent that goes on with its own conversation. */
@@ -90,7 +91,7 @@ export const theTicket = ({ title, body }: Pick<BriefInput, "title" | "body">) =
 export const newPlace = ({ dir, playbooks }: News, branch: string) =>
   `- You are in a new clone, \`${dir}\`, on branch \`${branch}\`. The clone, outbox and temp folders you
   remember are gone, and so is anything in them you didn't hand in: use only the paths given here.
-- The playbooks are in \`${playbooks}\` now.`;
+- pstack is in \`${playbooks}\` now.`;
 
 /** Where a run that only looks is, with or without a conversation it goes on with. */
 export const placeOf = (news: News | undefined, branch: string) =>
@@ -116,11 +117,11 @@ ${newPlace(news, branch)}
 ${news.steps}
 - Effort: ${effort}. Budget, new for this run: ${minutes} min and $${usd}. It is stopped at
   ${minutes * hard} min or $${(usd * hard).toFixed(2)}.
-${packages ? `- Packages: ${packages}\n` : ""}${fix ? askForPush(fix.pr, pr.body) : askForPr(pr, number)}
+${packages ? `- Packages: ${packages}\n` : ""}${fix ? askForPush(fix, pr.body) : askForPr(pr, number)}
 - A problem with the ticket goes in \`${said.problem}\`, and other problems you spot in \`${said.drafts}\`.
 ${askTaste(said.taste, input.left)}
 ${part(skill)}${saved ? useSaved(saved) : ""}
-${undone ? undoneSection(undone) : ""}${fix ? fixSection(fix, said.disputed) : ""}${news.rewritten ? `## The ticket, which has changed\n${theTicket(input)}\n` : ""}`;
+${undone ? undoneSection(undone) : ""}${fix ? fixSection(fix, said.disputed) : ""}${news.rewritten ? `## The ticket, which has changed\n${proofRule(input.body)}\n${theTicket(input)}\n` : ""}`;
 }
 
 /**
@@ -146,6 +147,7 @@ ${news ? `\n${went(news.resume)}\n\n${since(news)}\n` : ""}${fix && "review" in 
 Then stop. Don't fix anything: this clone is read-only, nothing in it is kept, and you can't open or
 change a pull request.
 
+${part(input.pstack)}
 ## This run
 ${placeOf(news, branch)}
 - It is stopped at ${minutes * hard} min or $${(usd * hard).toFixed(2)}.

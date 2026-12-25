@@ -15,7 +15,7 @@ import { MIGRATIONS, openStore } from "../src/conductor/store.ts";
 import { startEngine } from "../src/server.ts";
 
 const DOCS = ["status:triage", "type:docs", "risk:low", "complexity:low", "size:S"];
-const OPUS = "claude-opus-5-5";
+const OPUS = "claude-opus-5-6";
 const REGISTRY = join(import.meta.dirname, "..", "..", ".istack", "agents.yaml");
 const FABLE = "claude-fable-5-2";
 
@@ -98,7 +98,7 @@ describe(`GET ${ROUTES.conductorQueue}`, () => {
     expect(shown.awaiting_approval.map((t) => t.number)).toEqual([7]);
     expect(shown.awaiting_approval[0]).toMatchObject({
       title: "Issue 7",
-      route: { agent: "claude-code", model: OPUS, effort: "low", minutes: 45, usd: 10 },
+      route: { agent: "claude-code", model: OPUS, effort: "medium", minutes: 45, usd: 10 },
     });
     expect(shown.needs_user.map((t) => t.number)).toEqual([8]);
     expect(shown.needs_user[0]?.route?.reason).toBe("size L: too big: split it");
@@ -250,7 +250,7 @@ describe(`POST ${ROUTES.conductorReassign}`, () => {
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({
       state: "awaiting_approval",
-      route: { agent: "claude-code", model: FABLE, effort: "low", minutes: 45, usd: 10 },
+      route: { agent: "claude-code", model: FABLE, effort: "medium", minutes: 45, usd: 10 },
     });
     expect(res.body.route?.reason).toBe(
       `${before.route?.reason}; reassigned by the user to claude-code/hard_design`,
@@ -397,7 +397,7 @@ describe("a store from before migration 4", () => {
       expect(first.routed).toEqual([7]);
       expect(first.tickets[0]).toMatchObject({
         state: "awaiting_approval",
-        route: { effort: "low", minutes: 45, usd: 10 },
+        route: { effort: "medium", minutes: 45, usd: 10 },
       });
       expect(routeTickets(store, FAKE_REPO, input, new Date()).routed).toEqual([]);
     } finally {

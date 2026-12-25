@@ -201,7 +201,11 @@ describe("a fresh agent's answer that can't be used is never a pass", FLOW, () =
     ],
     ["checks that aren't", { plan: "PASS" }, /checks can't be used/],
     ["no checks", { plan: { checks: [], files: [] } }, /checks can't be used: .*no checks/],
-    ["a check with no program", { plan: { ...PLAN, files: [] } }, /K1 is greets\.mjs, which isn't/],
+    [
+      "a check with no program",
+      { plan: { ...PLAN, files: [] } },
+      /check's program isn't in its answer/,
+    ],
     [
       "a check file outside its folder",
       { plan: { ...PLAN, files: [{ name: "../x.mjs", text: "" }] } },

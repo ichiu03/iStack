@@ -84,8 +84,9 @@ describe("a small fix", FLOW, () => {
     expect(g.seen).toHaveLength(4);
   });
 
-  it("no longer passes the ticket once it says something else", async () => {
+  it("of a file the group saw is looked at by one, whose pass ends once the ticket says something else", async () => {
     await (await fixed(RISKY, changed(5, "a.ts")))();
+    expect(g.seen).toHaveLength(4);
     expect(passed()).toBe(true);
     rewritten("Say hello in Dutch.");
     expect(passed()).toBe(false);
@@ -131,12 +132,6 @@ describe("a small fix", FLOW, () => {
     const long = fix.files.map((one) => ({ ...one, patch: `@@ -1 +1 @@\n+${"x".repeat(10_000)}` }));
     await (await fixed(RISKY, { ...fix, files: long }))();
     expect(g.seen).toHaveLength(6);
-  });
-
-  it("of a file the group saw, which isn't high risk, is still looked at by one", async () => {
-    await (await fixed(RISKY, changed(5, "a.ts")))();
-    expect(g.seen).toHaveLength(4);
-    expect(passed()).toBe(true);
   });
 });
 
@@ -201,13 +196,15 @@ describe("a ticket that turns high risk after one agent passed it", FLOW, () => 
     expect(g.seen).toHaveLength(4);
   });
 
-  it("keeps the word of the one that looked again after a small fix", async () => {
-    g = await groupWorld([ship, fail, ship, ship]);
+  it("keeps the word of the one that looked again after a small fix, until its text changes", async () => {
+    g = await groupWorld([ship, fail, ship, ship, safe, safe, safe]);
     g.since.set(g.w.github.head, changed(5, "a.ts"));
     await g.fixed();
     await looks();
     labelled("high");
     expect(await restarted()).toEqual([4, true]);
+    rewritten("Say hello in Dutch.");
+    expect(await restarted()).toEqual([7, true]);
   });
 
   /** A small fix that one of the group passed. */

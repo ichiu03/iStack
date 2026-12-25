@@ -16,10 +16,12 @@ import {
   plainCriterion,
   proofRefs,
   readProof,
+  saidUnder,
   testChanges,
 } from "./markdown.ts";
 import { BLOCK, plain } from "./plain.ts";
 import { changedWords } from "./prose.ts";
+import { isKept, shownNames } from "./shown-files.ts";
 import type { ReviewResult } from "./verdict.ts";
 
 export { plain } from "./plain.ts";
@@ -167,11 +169,24 @@ function ciProof(span: string, facts: PrFacts, link: Links): Proof | null {
   };
 }
 
+/** The kept files a row names, in a ticket that says what proof the user wants: whether they show it is the review's. */
+function shownProof(claim: string, { ticket, kept = [] }: PrFacts): Proof[] {
+  if (!ticket || saidUnder(ticket.body, "Proof wanted") === null) return [];
+  const names = shownNames(claim).filter((name) => isKept(name, kept));
+  const said = { ok: true, note: "kept on your Mac, from a run of this ticket", link: null };
+  return names.map((name) => ({ kind: "shown", name, ...said }));
+}
+
 function proofFor(claim: string, facts: PrFacts, link: Links): Proof[] {
   const refs = proofRefs(claim);
+  const shown = shownProof(claim, facts);
+  const fromCi = refs.screenshots.filter(
+    (path) => !shownNames(path).some((name) => shown.some((one) => one.name === name)),
+  );
   return [
     ...refs.tests.map((name) => testProof(name, facts, link)),
-    ...refs.screenshots.map((name) => screenshotProof(name, facts, link)),
+    ...fromCi.map((name) => screenshotProof(name, facts, link)),
+    ...shown,
     ...refs.spans.flatMap((span) => ciProof(span, facts, link) ?? []),
   ];
 }
@@ -230,6 +245,8 @@ function criterionEvidence(
   const claim = claims.get(criterion.id) ?? null;
   const proof = claim === null ? [] : proofFor(claim, facts, link);
   const review = verdict?.criteria.find((one) => one.id === criterion.id);
+  // By running it, and this very commit: what a reader rests a line on is no check of its own.
+  const ran = verdict?.ran && verdict.reviewedHead === facts.head;
   const reviewLine = review ? plain(`${review.status}: ${review.why}`) : null;
   const status = withReview(judged(claim, proof, problem), review);
   return {
@@ -238,6 +255,7 @@ function criterionEvidence(
     claim: claim === null ? null : plain(claim, BLOCK),
     proof,
     review: reviewLine,
+    ...(review?.status === "met" && ran && { checked: plain(review.proof, BLOCK) }),
   };
 }
 

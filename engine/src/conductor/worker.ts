@@ -139,6 +139,11 @@ export interface WorkerContext {
    */
   onlyDisputes?(): boolean;
   /**
+   * Says that the run handed in proof alone, as its review asked for nothing else (asksOnlyProof), so its
+   * PR is still at this commit, which is then reviewed again.
+   */
+  provedOnly?(head: string): void;
+  /**
    * The last look after the ticket's last failed try: read-only, nothing of it is pushed or saved, and
    * its answer is `looked`. How each try went, oldest first.
    */

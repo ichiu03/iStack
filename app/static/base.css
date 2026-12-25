@@ -167,6 +167,46 @@ button {
   display: block;
 }
 
+/* --- What a change does to the tests and checks --- the layout every look shares, on a finished ticket. */
+.checks-changed {
+  min-width: 0;
+}
+.checks-changed p {
+  overflow-wrap: anywhere;
+}
+.checks-file {
+  margin: 10px 0;
+}
+.checks-file summary {
+  cursor: pointer;
+}
+.checks-change {
+  margin: 6px 0 10px;
+}
+.checks-side {
+  margin: 4px 0 0;
+}
+.checks-change pre {
+  margin: 0;
+  padding: 2px 0 2px 8px;
+  border-left: 2px solid currentColor;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.checks-beside pre {
+  border-left-style: dotted;
+}
+.checks-link {
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 /* --- What you missed --- and a decision log: the layout every look shares; its colours and type are the look's. */
 .report-list {
   flex: 1;
@@ -255,6 +295,21 @@ button {
 .see .see-steps span {
   display: block;
 }
+/* The risky parts of finished work: a line each, then the tests it changes. */
+.risky {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.risky :is(p, h4) {
+  margin: 0;
+}
+.risky h4 {
+  font: inherit;
+  font-weight: 700;
+}
+
 .see-check {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
@@ -276,6 +331,10 @@ button {
     "SF Mono",
     Menlo,
     monospace;
+}
+.proof-wanted {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
 }
 .see pre {
   max-height: 12em;

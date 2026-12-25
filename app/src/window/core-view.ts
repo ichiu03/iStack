@@ -7,6 +7,7 @@ import type {
   DoneItem,
 } from "../../../engine/src/api.ts";
 import type { AlfredPart } from "./alfred.ts";
+import { checksOffWords, checksView } from "./core-checks.ts";
 import { decisionsOf, decisionsView } from "./core-decisions.ts";
 import { finished } from "./core-finished.ts";
 import { modelLine, plainProof, plainText, saidUnproven } from "./core-names.ts";
@@ -15,6 +16,7 @@ import { effortOptions, resultsView, settingsView } from "./core-panels.ts";
 import { planSection } from "./core-plan.ts";
 import { missCards, missNotice } from "./core-planted.ts";
 import { adviceOf, hasNews, reportPanelView } from "./core-report-view.ts";
+import { reviewSection } from "./core-review.ts";
 import { roughButtons } from "./core-rough.ts";
 import { results, seeView } from "./core-see.ts";
 import { buttons, placeOf, placeSaid, reasonOf, stand, waitsFor } from "./core-stand.ts";
@@ -120,14 +122,16 @@ function ticketView(ticket: BoardTicket, board: Board, state: State, now: number
   const said = stand(ticket, state, now);
   const category = partOf(ticket, board);
   const { because, calm = false, latest, note, still, spent = null, hasLog = false } = said;
-  const { goal, reasoning, text } = ticket.brief; // the engine gives `text` when a section is missing
+  const { goal, reasoning, proof_wanted: wanted, text } = ticket.brief; // the engine gives `text` when a section is missing
   return {
     ...{ id: idOf(ticket), number: `#${ticket.number}`, title: ticket.title },
-    ...{ category, where: LABELS[category], goal, reasoning, advice: advice(ticket, state) },
+    ...{ category, where: LABELS[category], goal, reasoning, wanted },
+    advice: advice(ticket, state),
     ...{ done: doneRows(ticket, state), ...testsView(ticket), text },
     ...{ plan: planSection(ticket, state), taste: tasteSection(ticket, state) },
     ...{ agents: agentsOn(ticket), finished: finished(ticket, state) },
-    see: seeView(ticket, state),
+    ...{ checks: checksView(ticket, state), see: seeView(ticket, state) },
+    review: reviewSection(ticket, state, because),
     ...(ticket.rough && { rough: roughButtons(ticket.rough) }),
     ...{ because, calm, latest, note, model: modelLine(ticket), why: why(ticket, state) },
     decisions: decisionsOf(ticket),
@@ -139,7 +143,17 @@ function ticketView(ticket: BoardTicket, board: Board, state: State, now: number
 
 /** One notice, and which it is, so the core knows what its button does. */
 interface Notice {
-  kind: "failed" | "planted" | "proof" | "sync" | "paused" | "main" | "left" | "report" | "off";
+  kind:
+    | "failed"
+    | "planted"
+    | "proof"
+    | "sync"
+    | "paused"
+    | "main"
+    | "checks"
+    | "left"
+    | "report"
+    | "off";
   notice: View["notice"];
 }
 
@@ -179,29 +193,38 @@ export function noticeOf(state: State): Notice | null {
   return { kind: "failed", notice: { text, tone: "error", action: "OK" } };
 }
 
-/** The worst of what is wrong, else what is new. */
-function troubles(state: State): Notice | null {
+/** What stands in the way of the proof of the ticket on show, and of reading GitHub at all. */
+function unreadNotice(state: State): { kind: "proof" | "sync"; text: string } | null {
   const ticket = selectedTicket(state);
   const proof = ticket && proofOf(state, ticket);
+  if (proof?.state === "failed")
+    return { kind: "proof", text: `Couldn't read the proof of #${ticket?.number}: ${proof.error}` };
+  if (state.sync.error) return { kind: "sync", text: `Couldn't check GitHub: ${state.sync.error}` };
+  return null;
+}
+
+/** The worst of what is wrong, else what is new. */
+function troubles(state: State): Notice | null {
   const { state: reviews, why: because } = state.board?.reviews ?? { state: "on", why: null };
   const error = (text: string, action: string | null) => ({
     ...{ text: plainText(state, text), tone: "error" as const, action },
   });
-  if (proof?.state === "failed") {
-    const text = `Couldn't read the proof of #${ticket?.number}: ${proof.error}`;
-    return { kind: "proof", notice: error(text, "Try again") };
-  }
-  if (state.sync.error) {
-    const text = `Couldn't check GitHub: ${state.sync.error}`;
-    return { kind: "sync", notice: error(text, "Try again") };
-  }
+  const unread = unreadNotice(state);
+  if (unread) return { kind: unread.kind, notice: error(unread.text, "Try again") };
   if (reviews === "paused") {
     // Beside a broken main, never instead of it: only the pause has a button.
     const main = mainNotice(state, true)?.notice?.text;
     const paused = `Automatic reviews are paused${because ? `: ${because}` : "."}`;
     return { kind: "paused", notice: error([main, paused].filter(Boolean).join(" "), "Resume") };
   }
-  return mainNotice(state, true) ?? leftNotice(state) ?? lesserNotice(state, because);
+  const off = checksOffWords(state);
+  // A broken main first: its words say so too once only a check that is off holds its undo.
+  return (
+    mainNotice(state, true) ??
+    (off ? { kind: "checks", notice: error(off, null) } : null) ??
+    leftNotice(state) ??
+    lesserNotice(state, because)
+  );
 }
 
 /** The engine's status; else, until the first check of GitHub ends, that an empty board may be early. */

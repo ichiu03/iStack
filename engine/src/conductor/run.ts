@@ -16,6 +16,7 @@ import { type RunLimits, readRunLimits } from "../registry.ts";
 import { roughHome } from "../rough/kept.ts";
 import { forRun, namedIn } from "../rough/on-ticket.ts";
 import { readCloud, readCloudKey } from "../settings.ts";
+import { proofsFolder } from "../try/kept-pictures.ts";
 import { afterLastLook, nextTry } from "./again.ts";
 import { agentLine, readPlan } from "./agent-words.ts";
 import { isOver } from "./clashes.ts";
@@ -29,7 +30,7 @@ import type { CloudRoom, Owner } from "./dispatch.ts";
 import { disputeOf, noteDispute, usersToSettle } from "./dispute.ts";
 import { dropTree } from "./drop-tree.ts";
 import { NOT_SHOWN, showsFix, takenDir, takeShown } from "./evidence.ts";
-import { type Evidence, evidenceBeside, evidenceIn } from "./evidence-kept.ts";
+import { type Evidence, evidenceOf } from "./evidence-kept.ts";
 import { type Draft, handedText, MOST_DRAFTS, problemText, readDrafts } from "./handed-in.ts";
 import { type IsolationPlaces, mirrorOf, savedRef } from "./isolation.ts";
 import { plainWhy, triesOf } from "./last-try.ts";
@@ -151,6 +152,8 @@ interface Live {
   problem?: string;
   /** That it fixed a bug it never showed (NOT_SHOWN). */
   unshown?: string;
+  /** The commit its PR stays at, once it handed in proof alone (WorkerContext.provedOnly). */
+  provedAt?: string;
   /** Other problems it spotted. */
   drafts: Draft[];
   /** Questions of taste it answered itself. */
@@ -245,7 +248,7 @@ export class Runner {
 
   /** Where what runs showed is kept. */
   get evidence(): Evidence {
-    return this.deps.evidence ?? evidenceIn(evidenceBeside(this.deps.storeFile));
+    return evidenceOf(this.deps);
   }
 
   /** Where what is asked of GitHub's machines is kept (cloud-kept.ts). */
@@ -371,6 +374,9 @@ export class Runner {
         if (live.disputes) live.disputes = "only";
         return live.disputes === "only";
       },
+      provedOnly: (head) => {
+        live.provedAt = head;
+      },
       look: live.look,
       undone: this.#withStore((s) => undoneFor(s, attempt)),
       plan: live.plan,
@@ -394,6 +400,7 @@ export class Runner {
         deps.ledgerFile,
         deps.settingsFile,
         join(dirname(store), "checks"), // the fresh agent's checks, which no builder may see
+        proofsFolder({ ticketsFile: store }), // nor what they pictured
         this.conversations.folder,
         this.evidence.folder,
         this.#cloudFolder,
@@ -762,8 +769,8 @@ export class Runner {
     const claimed = this.#withStore((store) =>
       store.transaction(() => {
         if (!store.endAttempt(keyOf(attempt), end)) return false;
-        if (live.disputes === "only" && pr !== null) checkAgain(store, attempt);
         keepSaid(store, live, { outcome: end.outcome, picked, decisions, saved });
+        if (pr !== null) checkAgain(store, live, end);
         return true;
       }),
     );
@@ -913,7 +920,8 @@ export class Runner {
     } catch (error) {
       return this.#noPr(live, error);
     }
-    if (pr !== null && live.disputes !== "only") await this.#notePushed(live, pr);
+    const same = live.provedAt !== undefined || live.disputes === "only";
+    if (pr !== null && !same) await this.#notePushed(live, pr);
     // A fix pushed by an engine that is gone isn't this run's to hand in, but it is on GitHub.
     const scanned = pr ?? this.#pushedFix(live);
     return scanned === null || (await this.#isClean(live, scanned)) ? pr : null;
@@ -1351,10 +1359,13 @@ function builtEnd(
 }
 
 /**
- * After a run that only disputes what one fresh agent found: that check no longer counts, nor as a failed try,
- * so the group checks the same commit. Not when the dispute is the user's to settle.
+ * Has the same commit checked again, after a run that handed in proof alone, or one that only disputes what
+ * one fresh agent found: that check then no longer counts, nor as a failed try, and the group looks. Not when
+ * the dispute is the user's to settle.
  */
-function checkAgain(store: TicketStore, attempt: Attempt): void {
+function checkAgain(store: TicketStore, { attempt, provedAt, disputes }: Live, end: Verdict): void {
+  if (provedAt && end.outcome === "pr") store.reviewAnew({ ...keyOf(attempt), head: provedAt });
+  if (disputes !== "only") return;
   const { head, at } = disputeOf(store, attempt) ?? {};
   if (!head || !at || usersToSettle(store, attempt) !== null) return;
   store.withdrawReview({ repo: attempt.repo, number: attempt.number, head, started_at: at });

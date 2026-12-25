@@ -14,6 +14,7 @@ import type {
   TasteView,
   TicketState,
 } from "../../../engine/src/api.ts";
+import { when } from "./core-checks.ts";
 import { quoted as inQuotes, plainProof } from "./core-names.ts";
 import { missGroup } from "./core-planted.ts";
 import { idOf, type State } from "./core-state.ts";
@@ -54,11 +55,6 @@ export function unread({ report }: State): CatchUp | null {
 /** Whether to tell the user of it: not while they are looking at it. */
 export const hasNews = (state: State): boolean =>
   state.panel !== "report" && !state.report.making && unread(state) !== null;
-
-const when = (at: string): string =>
-  new Date(at).toLocaleString("en-US", {
-    ...{ month: "short", day: "numeric", hour: "numeric", minute: "2-digit" },
-  });
 
 const usd = (dollars: number): string => `$${dollars.toFixed(2)}`;
 

@@ -15,12 +15,16 @@ import type {
   Effort,
   EvidencePage,
   Look,
+  LookedAt,
   LookSetting,
   NamesSetting,
   PlantedSetting,
   ReportWindow,
   Results,
   ReviewsState,
+  Role,
+  RolesSetting,
+  RoleTerms,
   RoughView,
   RoutedTicket,
   RunDecisions,
@@ -56,6 +60,10 @@ export interface IstackBridge extends AlfredBridge {
   setAutoMerge(on: Voice): Promise<AutoMergeSetting>;
   getCloud(): Promise<CloudSetting>;
   setCloud(on: Voice): Promise<CloudSetting>;
+  /** What each of Claude's roles runs on. */
+  getRoles(): Promise<RolesSetting>;
+  /** Changes a role's model or its effort, from its next run on. */
+  setRole(role: Role, change: Partial<RoleTerms>): Promise<RolesSetting>;
   /** The board has the setting itself. */
   setDailyLimit(on: Voice): Promise<DailyLimitSetting>;
   /** Whether the final check is tested now and then; the board has this too. */
@@ -116,6 +124,10 @@ export interface IstackBridge extends AlfredBridge {
   stop(key: TicketKey): Promise<RoutedTicket>;
   /** Ends a pause of automatic reviews. */
   resumeReviews(): Promise<ReviewsState>;
+  /** Whether the user has the window in front of them, on a screen that isn't locked. */
+  present(): Promise<boolean>;
+  /** How long their visit to the page of a ticket that waits for their yes is by now. */
+  looked(key: TicketKey, at: LookedAt): Promise<RoutedTicket>;
   /** The done check on PR `pr` of the engine's repo. */
   evidence(pr: number): Promise<EvidencePage>;
   /** Opens PR `pr`'s own version, at commit `head`, on sample data; the board then says how far it is (`trying`). */
@@ -152,6 +164,8 @@ export type Channel =
   | "auto-merge:set"
   | "cloud:get"
   | "cloud:set"
+  | "roles:get"
+  | "roles:set"
   | "daily-limit:set"
   | "catch-up:get"
   | "catch-up:make"
@@ -176,6 +190,7 @@ export type Channel =
   | "alfred:get"
   | "alfred:write"
   | "alfred:dictate"
+  | "window:present"
   | "unsent:get"
   | "unsent:keep"
   | "ticket:last"

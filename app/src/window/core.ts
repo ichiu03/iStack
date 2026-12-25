@@ -5,6 +5,7 @@ import type {
   Board,
   BoardTicket,
   Look,
+  RoleTerms,
   TasteAnswer,
   TryState,
   Voice,
@@ -27,6 +28,7 @@ import {
   type Shortcut,
   toTop,
 } from "./core-focus.ts";
+import { lookingPart } from "./core-looking.ts";
 import { plainLog } from "./core-names.ts";
 import { listed, ordered, selectedTicket, takeOrder } from "./core-order.ts";
 import { planPart, planUndone } from "./core-plan.ts";
@@ -112,6 +114,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       state.failed = why;
     },
   });
+  const looking = lookingPart({ state, bridge });
   const calls = callPart({ bridge, problems, rough, changed: () => draw() });
 
   /** The board's own name for a ticket it has. */
@@ -353,17 +356,20 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     draw();
   }
 
-  async function readCloud(): Promise<void> {
-    const was = state.cloud;
+  /** Reads what the settings show, each time they open; the cloud's switch at the start too. */
+  async function readAgain<K extends "cloud" | "roles">(what: K, read: () => Promise<State[K]>) {
+    const was = state[what];
     try {
-      const now = await bridge.getCloud();
-      if (state.saving || state.cloud !== was) return; // saved meanwhile
-      state.cloud = now;
+      const now = await read();
+      if (state.saving || state[what] !== was) return; // saved meanwhile
+      state[what] = now;
       draw();
     } catch {
       // What they show stays, and they ask again as they open.
     }
   }
+  const readCloud = () => readAgain("cloud", () => bridge.getCloud());
+  const readRoles = () => readAgain("roles", () => bridge.getRoles());
 
   async function readResults(): Promise<void> {
     const { window } = state.results;
@@ -568,7 +574,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
 
   // --- Panels and settings
 
-  const readSwitches = () => Promise.all([readAutoMerge(), readCloud()]);
+  const readSwitches = () => Promise.all([readAutoMerge(), readCloud(), readRoles()]);
 
   const OPENED: Record<Panel, () => unknown> = {
     ...{ alfred: () => {}, settings: readSwitches, results: readResults, log: readLog },
@@ -709,6 +715,19 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     );
   }
 
+  /** Has `role` run on what they picked, from its next run on; the board says what tickets then run on. */
+  const setRole = (role: string, change: Partial<RoleTerms>): Promise<void> => {
+    const one = state.roles?.roles.find((known) => known.role === role)?.role;
+    if (!one) return Promise.resolve();
+    return save(
+      () => bridge.setRole(one, change),
+      (saved) => {
+        state.roles = saved;
+        quietly(refresh);
+      },
+    );
+  };
+
   const names = namesPart({
     ...{ state, changed: draw, focus: focus.to },
     save: (list, keep) => save(() => bridge.setNames(list), keep, "namesError"),
@@ -781,6 +800,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     paused: resumeReviews,
     main: () => {},
     report: () => showPanel("report"),
+    checks: () => {}, // it has no button: only GitHub's settings can switch a check back on
     left: () => {},
     off: () => {},
   };
@@ -838,6 +858,8 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     },
     setLook: ({ look }) => setLook(look),
     toggle: ({ id }) => toggle(id),
+    roleModel: ({ role, model }) => setRole(role, { model }),
+    roleEffort: ({ role, effort }) => setRole(role, { effort }),
     ...names,
     ...plan,
     ...taste,
@@ -963,6 +985,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       rough.poll(),
     ]);
     readProof();
+    quietly(looking.tick);
     setTimeout(poll, POLL_MS);
   }
 

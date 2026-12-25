@@ -16,15 +16,18 @@ import {
   type Look,
   plainName,
   type ReportWindow,
+  type Role,
+  type RoleTerms,
   type TicketKey,
   type Voice,
 } from "../../engine/src/api.ts";
 import type { Channel, ConnectionState, NamedSwitch } from "./bridge.ts";
 import * as engine from "./engine-client.ts";
-import { isRepoPage, pullLinks, reportLinks, runsLinks } from "./evidence-links.ts";
+import { filesLinks, isRepoPage, pullLinks, reportLinks, runsLinks } from "./evidence-links.ts";
 import { isIssueUrl } from "./issue-link.ts";
 import { keep, keptPath, readKept } from "./kept.ts";
 import { launchMode } from "./launch-mode.ts";
+import { presence } from "./present.ts";
 import { logPaths, readRunLog } from "./run-log.ts";
 import { sessionEnd } from "./session-end.ts";
 
@@ -107,6 +110,10 @@ handle("auto-merge:set", async (on: Voice) =>
 );
 handle("cloud:get", async () => engine.getCloud(await url()));
 handle("cloud:set", async (on: Voice) => engine.putCloud(await url(), on));
+handle("roles:get", async () => engine.getRoles(await url()));
+handle("roles:set", async (role: Role, change: Partial<RoleTerms>) =>
+  engine.putRole(await url(), role, change),
+);
 
 handle("daily-limit:set", async (on: Voice) => engine.putDailyLimit(await url(), on));
 handle("planted:set", async (on: Voice) => engine.putPlanted(await url(), on));
@@ -151,7 +158,7 @@ let logs = new Map<string, string>();
 handle("conductor:board", async () => {
   const board = await engine.getBoard(await url());
   repo = board.repo;
-  pages = new Set([...pullLinks(board), ...runsLinks(board)]);
+  pages = new Set([...pullLinks(board), ...filesLinks(board), ...runsLinks(board)]);
   logs = logPaths(board, logs);
   return board;
 });
@@ -189,6 +196,13 @@ ipcMain.handle("alfred:dictate" satisfies Channel, ({ sender }) => {
   sender.focus();
   Menu.sendActionToFirstResponder("startDictation:");
   return true;
+});
+
+/** Whether the user has the window in front of them (present.ts); asked for once the app is ready. */
+let isPresent: ReturnType<typeof presence> | null = null;
+ipcMain.handle("window:present" satisfies Channel, ({ sender }) => {
+  isPresent ??= presence(powerMonitor);
+  return isPresent(BrowserWindow.fromWebContents(sender));
 });
 
 /** The pages the window may open in the user's browser, and nothing else. */

@@ -1,6 +1,6 @@
 // The review watch: while a ticket is `in_review`, polls gh for its PR's head and CI's run on it, has
-// the reviewer `review.adapter` names judge each head once (review-judge.ts), acts on the verdict
-// (verdict.ts), and posts the one review comment. Also notices a PR merged or closed while its
+// the reviewer `review.adapter` names judge each head once, and again when a run hands in proof alone
+// (review-judge.ts), acts on the verdict (verdict.ts), and posts the one review comment. Also notices a PR merged or closed while its
 // ticket waits on it. Everything that reaches GitHub is this file's plain code; the reviewer only
 // answers. See docs/architecture.md, "Reviewer".
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -24,10 +24,13 @@ import type { Reviewer } from "../review/port.ts";
 import type { ReviewResult } from "../review/result.ts";
 import { reviewerNamed } from "../review/reviewers.ts";
 import { readNames } from "../settings.ts";
+import { keepPictures } from "../try/kept-pictures.ts";
+import { readChecksChanged } from "./check-lines.ts";
 import { NO_CHECKS } from "./clashes.ts";
 import { descendants, signal as signalAll } from "./claude-adapter.ts";
 import { NEVER_FITS, startLimits } from "./dispatch.ts";
 import { withDisputes } from "./dispute.ts";
+import { evidenceOf, keptFiles } from "./evidence-kept.ts";
 import { groupFor, type Now, stillEnough } from "./group.ts";
 import { testsNote } from "./okayed-tests.ts";
 import { noteHead, prWaits } from "./pr-waits.ts";
@@ -43,6 +46,7 @@ import {
   applyVerdict,
   type ClaimTerms,
   claimReview,
+  dodgesFound,
   toReview,
   type VerdictContext,
 } from "./verdict.ts";
@@ -143,8 +147,25 @@ export async function evidence(
     ticket && typeof body === "string"
       ? { number: ticket.number, title: ticket.title, body }
       : undefined;
-  const facts = await readFacts(gh, repo, pr, approved);
-  return doneCheck(facts, review?.pr === pr ? review.result : null);
+  const at = { storeFile: store.file };
+  const [facts, kept] = await Promise.all([
+    readFacts(gh, repo, pr, approved),
+    ticket && keptFiles(evidenceOf(at), ticket),
+  ]);
+  const judged = review?.pr === pr ? review.result : null;
+  const page = doneCheck({ ...facts, ...(kept && { kept }) }, judged);
+  return ticket ? { ...page, flags: [...page.flags, ...dodgesFound(store, ticket)] } : page;
+}
+
+/** The done check on a PR, with what it does to the tests and checks, for the window. */
+export async function evidenceShown(
+  store: TicketStore,
+  gh: Gh,
+  repo: string,
+  pr: number,
+): Promise<EvidencePage> {
+  const page = await evidence(store, gh, repo, pr);
+  return { ...page, checks: await readChecksChanged(gh, repo, pr, page) };
 }
 
 /** Sends a ticket still in review to the user: its PR passed its review, and isn't all proven. */
@@ -892,6 +913,9 @@ export class Reviews {
     const systemic = this.#systemic(claimed, judged, bill);
     if (systemic) return this.#broke(review, systemic, bill);
     const held = await this.#held(review, judged.result);
+    // Before its verdict shows, or the page would be read without them.
+    const { storeFile: ticketsFile } = this.#deps.runner.deps;
+    await keepPictures({ ...review, ticketsFile }, judged.pictures ?? []);
     const kept = this.#withStore((store) =>
       store.transaction(() => {
         const works = trial && bill.ran && judged.result.verdict !== "error";

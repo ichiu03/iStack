@@ -45,7 +45,10 @@ async function contents(gh: Gh, repo: string, commit: string): Promise<string> {
     .join();
 }
 
-/** Whether a fresh agent failed the very code there is now, in any commit. Throws when GitHub can't say. */
+/**
+ * Whether a fresh agent failed the very code there is now, in any commit, but for want of proof handed in
+ * since. Throws when GitHub can't say.
+ */
 async function failedAsIs(store: TicketStore, gh: Gh, key: TicketKey, now: Now): Promise<boolean> {
   const heads = store.failedHeads(key.repo, key.number, now.base);
   if (!heads.length || heads.includes(now.head)) return heads.length > 0;

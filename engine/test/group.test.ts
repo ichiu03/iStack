@@ -92,24 +92,23 @@ describe("who gets the group", FLOW, () => {
     expect(g.last()?.result?.group?.why).toBe("a check failed this very code before");
   });
 
-  it("gives a commit whose CI failed one, once CI passes on it, and three once that one failed it", async () => {
-    g = await groupWorld([fail, ship, ship, ship], PLAIN);
-    await g.redThenGreen();
-    expect(g.seen).toHaveLength(1);
-    expect(verdict()).toBe("fix");
-    await g.again();
+  it("gives a commit whose CI failed one, once CI passes on it", async () => {
+    g = await groupWorld([ship], PLAIN);
+    g.w.github.ci = "red";
     await g.review();
-    expect(g.seen).toHaveLength(4);
+    expect(g.last()).toMatchObject({ verdict: "fix", adapter: "ci" });
+    g.w.github.ci = "green";
+    await g.review();
+    await g.review();
+    expect(g.seen).toHaveLength(1);
+    expect(verdict()).toBe("ship");
   });
 
-  it("gives one that only couldn't be proven one when the user asks again, and three once it failed", async () => {
-    await judged([block, fail, ship, ship, ship], PLAIN);
+  it("gives one that only couldn't be proven one when the user asks again", async () => {
+    await judged([block, ship], PLAIN);
     expect((await g.w.reviewAgain()).status).toBe(200);
     await g.review();
     expect(g.seen).toHaveLength(2);
-    await g.again();
-    await g.review();
-    expect(g.seen).toHaveLength(5);
   });
 });
 

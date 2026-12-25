@@ -60,7 +60,9 @@ describe("what it couldn't read from GitHub", FLOW, () => {
     const waits = async () => (await m.catchUp()).waiting;
     const label = {
       ...{ for: "label", why: expect.stringMatching(/when iStack last looked\. Only you can/) },
-      not_merged: expect.stringMatching(/^Not merged: it changes existing tests, so it waits/),
+      not_merged: expect.stringMatching(
+        /^Not merged: the test-change guard asks for your yes, so it waits/,
+      ),
     };
     expect(await waits()).toMatchObject([
       { ...label, notes: [expect.stringMatching(/^needs your test approval/)] },
@@ -400,7 +402,7 @@ describe("its words", FLOW, () => {
       "Opus 5.5: a local file and https://github.com/owner/repo/private/x, not src/home/a.ts",
       "(hidden: it holds what looks like a GitHub token)",
     ]);
-    expect(waiting).toMatchObject([{ number: 23, why: "Opus 5.5 failed at =a local file" }]);
+    expect(waiting).toMatchObject([{ number: 23, why: "Opus 5.6 failed at =a local file" }]);
   });
 
   it("leave a ticket's own title alone, but for this Mac's home folder and secrets", async () => {

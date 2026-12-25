@@ -716,6 +716,29 @@
 [data-look="arcade"] .arc-body:focus-visible {
   outline-offset: -4px;
 }
+/* Before a yes, what iStack would do and the buttons stand under the text, over a bar that grew tall. */
+[data-look="arcade"] .arc-yes {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 24px;
+  margin-bottom: var(--bar-more, 0px);
+  padding: 8px 36px 12px;
+  border-top: 3px solid var(--ink);
+}
+[data-look="arcade"] .arc-yes .arc-advice {
+  flex: 1; /* a long one wraps; the buttons keep their room */
+  min-width: 0;
+  padding: 0;
+}
+[data-look="arcade"] .arc-yes .arc-controls {
+  padding-top: 0;
+}
+[data-look="arcade"] .arc-board:has(.arc-yes) .arc-body {
+  padding-bottom: 0;
+  scroll-padding-bottom: 20px;
+}
 [data-look="arcade"] .arc-because {
   display: flex;
   align-items: center;
@@ -728,6 +751,9 @@
 }
 [data-look="arcade"] .arc-finished {
   background: #dff5cd;
+}
+[data-look="arcade"] .arc-checks {
+  display: block;
 }
 [data-look="arcade"] .arc-calm {
   background: #e3f1ff;
@@ -781,7 +807,10 @@
 [data-look="arcade"] .arc-tests h3 {
   color: #7a3d00;
 }
-[data-look="arcade"] .arc-body > .arc-tests {
+[data-look="arcade"] .arc-risky h3 {
+  color: #b3261c;
+}
+[data-look="arcade"] .arc-body > :is(.arc-tests, .arc-risky) {
   margin-bottom: 14px;
 }
 [data-look="arcade"] :is(.tests, .tests-warning) {
@@ -992,6 +1021,10 @@
   font-weight: 400;
   line-height: 20px;
 }
+[data-look="arcade"] .arc-approvals {
+  grid-column: 1 / -1;
+  font-weight: 500;
+}
 [data-look="arcade"] .arc-results-empty {
   font-size: 19px;
   line-height: 27px;
@@ -1068,6 +1101,42 @@
   flex: 1;
   height: 40px;
   padding: 0 6px;
+}
+/* What each of Claude's roles runs on: its two choices beside its name, what it covers under both. */
+[data-look="arcade"] .arc-roles {
+  padding: 8px 0 4px;
+  border-top: 2px solid #dcdaea;
+  line-height: 20px;
+}
+[data-look="arcade"] :is(.arc-roles h3, .arc-role b) {
+  font: 600 16px / 20px var(--plain);
+}
+[data-look="arcade"] .arc-role {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 112px 96px;
+  gap: 4px 6px;
+  align-items: center;
+  padding: 10px 0;
+}
+[data-look="arcade"] .arc-role > p {
+  grid-column: 1 / -1;
+}
+[data-look="arcade"] .arc-role select {
+  height: 36px;
+  padding: 0 4px;
+  border: 3px solid var(--ink);
+  background: #fff;
+  color: inherit;
+  font: 500 15px / 20px var(--plain);
+}
+[data-look="arcade"] .arc-role select:disabled {
+  opacity: 0.55;
+}
+[data-look="arcade"] .arc-unusual {
+  color: #8a1f4f;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 18px;
 }
 [data-look="arcade"] .arc-crew {
   padding: 8px 0 12px;
