@@ -66,6 +66,18 @@ it(
   },
 );
 
+it("rates each repo's change by that repo's own risk rules", FLOW, async () => {
+  const b = await bothGoing();
+  b.second.rules = b.second.rules.replace("secrets/**", "**"); // so all of it is high risk there
+  await bothApproved(b);
+  // One look and it is merged in iStack's own; several fresh agents and then the user in the other.
+  await expect.poll(() => states(b), SOON).toEqual(["merged", "needs_user"]);
+  expect((await b.shown(SECOND))?.checkers?.title).toContain(
+    `because it is high risk: it changes change-${TICKET}.md, which is high risk`,
+  );
+  expect(b.seen.filter(({ pr }) => pr.repo === OWN)).toHaveLength(1);
+});
+
 it("has one review going over both, while the settings allow one at a time", FLOW, async () => {
   const looks = looksOf(Reviews);
   let letGo = () => {};

@@ -37,7 +37,7 @@ export const TROUBLE = {
 } satisfies Record<string, Record<string, string>>;
 export type Trouble = keyof typeof TROUBLE;
 
-/** The risk rules on the other repo's default branch: what the pretend agent changes is no high risk. */
+/** The risk rules of a repo beside iStack's own: what the pretend agent changes is no high risk. */
 const RISK_RULES = `version: 1
 levels:
   high:
@@ -54,6 +54,8 @@ export class RepoGithub {
   readonly github: ReviewGithub;
   trouble: Trouble | null = null;
   mergedAt: string | null = null;
+  /** The risk rules on its default branch; iStack's own go by its files. */
+  rules = RISK_RULES;
   readonly calls: string[][] = [];
   readonly #switches = new Switches(FAKE_REPO);
   readonly #now: () => Date;
@@ -91,7 +93,7 @@ export class RepoGithub {
     const root = `repos/${FAKE_REPO}`;
     const path = args.find((arg) => arg.startsWith(root))?.slice(root.length);
     if (path === undefined || args.includes("--method")) return undefined;
-    if (path === "/contents/.istack/risk.yaml") return RISK_RULES;
+    if (path === "/contents/.istack/risk.yaml") return this.rules;
     const standing = args.length === 2 ? this.#standing(path) : undefined;
     const checks = standing === undefined ? this.#switches.answer(path.slice(1)) : undefined;
     return checks === undefined ? standing : JSON.stringify(checks);
