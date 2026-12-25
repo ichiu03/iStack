@@ -75,6 +75,7 @@ import { type LiveReads, liveReads } from "./live-reads.ts";
 import type { MergeRow } from "./merge-rows.ts";
 import {
   autoMergeSetting,
+  GOING_IN,
   MISSED,
   type Readiness,
   readiness,
@@ -349,14 +350,22 @@ function stuck(reading: Reading, ticket: BoardTicket, row: MergeRow | undefined)
   const now = reading.live.get(ticket.number);
   // What came of asking GitHub is told as that, not as why it wasn't asked.
   const kept = row?.claimed_at ? null : row?.why;
-  const why = andChecks(reading, now ? now.why : (withdrawn(ticket.github) ?? kept ?? null));
+  // Of that one GitHub shows nothing.
+  const going = kept === GOING_IN ? kept : null;
+  const live = now ? (now.why ?? going) : (withdrawn(ticket.github) ?? kept ?? null);
+  const why = andChecks(reading, live);
   if (why) return `Not merged: ${why}.`;
   return asked(row) ?? (now ? NEXT : "iStack hasn't checked it on GitHub yet.");
 }
 
-/** What the user should know before they merge a PR themselves: more risk than its ticket says. */
+/** What the user should know before they merge a PR themselves: more risk than its ticket says, or newer code. */
 function warnings(live: Readiness | undefined, one_way = live?.one_way): string[] {
-  const all = [one_way && `it can't be undone (${one_way})`, live?.risk.raised].filter(Boolean);
+  const { moved } = live?.latest ?? {};
+  const all = [
+    one_way && `it can't be undone (${one_way})`,
+    live?.risk.raised,
+    moved && `since it was checked, ${moved}`,
+  ].filter(Boolean);
   return all.length ? [`Look closely: ${all.join("; ")}.`] : [];
 }
 
@@ -999,7 +1008,7 @@ function reviewedOn(store: TicketStore, { repo, number, state }: RoutedTicket): 
  */
 export async function look(
   store: TicketStore,
-  { repo, gh }: Pick<CatchUpDeps, "repo" | "gh">,
+  { repo, gh, now }: Pick<CatchUpDeps, "repo" | "gh" | "now">,
   ms: number,
   all: TicketKey[] = finishedOn(store, repo),
 ) {
@@ -1016,8 +1025,8 @@ export async function look(
   for (const { number } of all) {
     if (late) break;
     const pr = prOf(store, { repo, number }) as number;
-    const now = await inTime(readiness(store, gh, { repo, number }, pr), up);
-    if (now) live.set(number, now);
+    const read = await inTime(readiness(store, gh, { repo, number }, pr, { now }), up);
+    if (read) live.set(number, read);
   }
   clearTimeout(timer);
   return { live, stale: live.size < all.length ? NOT_READ : null };

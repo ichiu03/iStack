@@ -729,3 +729,10 @@ change 4.2; those stay as built until their replacement is in.
   piece: 57 of 75 are in. The count was two too low since #152 and #143 (0.5, 6.1, 6.4 and 8.4 are four pieces, not two), and 10.12 was counted
   with #161. Being built or checked: 5.6, 7.5, 8.2, 8.6, 9.3, 9.5, 10.8. Not started: 8.1, 10.2, 10.4, 10.5, 10.6, 10.9, 10.10, 10.11, 10.13.
   Waiting for the user: 0.2, and 0.4's second machine. The group (#150) came back with its four simpler rules and is with one fresh checker.
+- 2026-12-24: Playwright for every worker (10.8) is up as #167, with one fresh checker on it. The group (#150): all nine old points are fixed; its last
+  check found that a second dispute could skip the user when the engine died right after a push. Going by the store fixes it. Decided there: an
+  agent's dispute goes on the pull request as a comment, so iStack never writes over the user's description for it.
+- 2026-12-24: The check against the newest code is in (8.2, #153): 58 of 75. Its twelve failing window tests came from a sample ticket that waited
+  until 2099, which the new rule takes for a wrong clock. 8.1 starts in the session of #149: the rule is mostly there, so it proves it end to
+  end and builds only what is missing. The browser (#167) passed its fresh check: no way to a login or a faked proof. Three small things are
+  left there, one of them a message that depended on which of two programs was faster.

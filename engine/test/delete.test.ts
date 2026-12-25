@@ -576,9 +576,10 @@ it("is the only way the engine deletes a folder that an agent could write in", a
     const text = await readFile(join(src, name), "utf8");
     if (/\b(?:rm|rmSync|rmdir)\([^;]*?recursive|["']-rf["']/.test(text)) own.push(name);
   }
-  // Kept conversations and rough versions are in folders of the engine's own that no agent may write in; what
+  // Kept conversations, rough versions and the pstacks iStack took are in folders of the engine's own that no agent may write in; what
   // check-alone.ts holds runs in the sandbox of the code it cleans up after, not in the engine.
   expect(own.sort()).toEqual([
-    ...["conductor/conversations.ts", "review/check-alone.ts", "rough/kept.ts"],
+    ...["conductor/conversations.ts", "pstack/copy.ts", "pstack/newest.ts"],
+    ...["review/check-alone.ts", "rough/kept.ts"],
   ]);
 });

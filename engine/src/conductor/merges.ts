@@ -18,14 +18,24 @@ import { plain } from "../review/plain.ts";
 import { readAutoMerge, withLock } from "../settings.ts";
 import { prOf } from "./approval.ts";
 import { checksChanged } from "./check-lines.ts";
-import { CONFLICTS, clashOf, earlierThan, leftBefore } from "./clashes.ts";
+import { CONFLICTS, clashOf, earlierThan, FIRST, leftBefore } from "./clashes.ts";
 import { type GhProblem, ghProblem } from "./gh-problem.ts";
+import { type Standing, stillStands } from "./latest.ts";
 import type { MergeRow } from "./merge-rows.ts";
 import { changedFiles } from "./okayed-tests.ts";
-import { type AlwaysAsks, alwaysAsks, FOR_LABEL, guarded, risky } from "./pr-waits.ts";
+import {
+  type AlwaysAsks,
+  alwaysAsks,
+  FOR_LABEL,
+  guarded,
+  isUpdate,
+  noteUpdate,
+  risky,
+} from "./pr-waits.ts";
+import type { SeenTip } from "./retest-rows.ts";
 import type { Review } from "./review-rows.ts";
 import { evidence, settlePr, unproven } from "./reviews.ts";
-import { type ChangeRisk, changeRisk, MOST_FILES } from "./risk.ts";
+import { type ChangedFile, type ChangeRisk, changeRisk, MOST_FILES } from "./risk.ts";
 import type { Runner } from "./run.ts";
 import { openStore, type TicketStore } from "./store.ts";
 import {
@@ -37,6 +47,16 @@ import {
 } from "./switched-off.ts";
 import { fetchIssue, TRIAGE_LABEL } from "./sync.ts";
 import { missedPick } from "./taste.ts";
+import {
+  afterWhy,
+  type Finished,
+  inTurn,
+  type Recheck,
+  recheckOf,
+  shipReview,
+  stepOf,
+  turnBefore,
+} from "./turns.ts";
 import { mainHolds } from "./undo-words.ts";
 import { reviewsState } from "./verdict.ts";
 import { Watch } from "./watch.ts";
@@ -61,6 +81,9 @@ const MOST_AGAIN_MS = 60 * 60_000;
 /** How long an unanswered merge is only looked at: past gh's own time limit (gh.ts), and then some. */
 export const SETTLE_MS = 2 * 60_000;
 const SETTLE_LOOK_MS = 15_000;
+/** For how long after a merge GitHub's answers may still be from before it. After that, a branch that lacks it
+ * was taken back. */
+const SEEN_BY_MS = 10 * 60_000;
 /** How far GitHub's clock, in whole seconds, may be from this Mac's. */
 const SKEW_MS = 5_000;
 /** A reviewed PR of a ticket in review. */
@@ -91,14 +114,6 @@ const VIEW_FIELDS =
 
 export const viewMerge = async (gh: Gh, repo: string, pr: number): Promise<MergeView> =>
   JSON.parse(await forRepo(gh, repo)(["pr", "view", String(pr), "--json", VIEW_FIELDS]));
-
-/** The finished review that shipped the ticket's PR, while no other review of it runs. */
-function shipReview(store: TicketStore, { repo, number }: TicketKey, pr: number): Review | null {
-  const last = store.latestReview(repo, number);
-  const open = store.openReviews().some((one) => one.repo === repo && one.number === number);
-  const ships = last?.verdict === "ship" && last.pr === pr && !last.stale && !open;
-  return ships ? last : null;
-}
 
 /** GitHub's word on whether it would merge, for each answer but yes (`CLEAN`, `HAS_HOOKS`). */
 const BLOCKED: Record<string, string> = {
@@ -156,10 +171,30 @@ export interface Readiness extends Pick<AlwaysAsks, "label" | "label_why" | "one
    * once `groupPassed` (group.ts) says the group passed this commit.
    */
   always: string | null;
-  /** What `why` says is that it has to be checked again, with its base's newest changes. */
+  /** What `why` says is that it has to be checked again, with its base's newest changes, and iStack does. */
   recheck: boolean;
+  /** It waits for the user, or for another PR to be out of its way, so it holds up no other (turns.ts). */
+  held: boolean;
+  /** Nothing but its base's newest code, or its turn, is still to come. */
+  ready: boolean;
+  /** Its verdict against its base's newest commit, and since when that is; null when nobody compared them. */
+  latest: Latest | null;
   /** Why it isn't merged by itself as it stands, in plain words; null when it could be. */
   why: string | null;
+  /** The same as if there were no other PRs to take turns with, as while the user merges by hand. */
+  alone: string | null;
+}
+
+/** Whether the PR's verdict still stands (`stillStands`), as of `at` (ISO): what merges after that may change it. */
+export interface Latest extends Standing {
+  at: string;
+}
+
+/** What `readiness` goes by besides the store and GitHub. */
+export interface ReadinessTerms {
+  now: () => Date;
+  /** The rules that rate a change's files; the engine's own unless a test says. */
+  riskFile?: string;
 }
 
 /** The first of these that holds, or null: a reason or null, or one with whether it holds. */
@@ -173,6 +208,34 @@ const conflicts = ({ mergeable }: MergeView): [boolean, string] => [
 ];
 
 /**
+ * Whether the PR's verdict still stands on its base's newest commit, and what to do when it doesn't. Asked
+ * last, so that the base has the least time to move again before the merge; not at all without `review`,
+ * for a PR that isn't to go in anyway.
+ */
+async function compared(
+  store: TicketStore,
+  gh: Gh,
+  review: Review | null,
+  { now, ...of }: { base: string; files: ChangedFile[]; now: () => Date },
+): Promise<{ latest: Latest | null; recheck: Recheck | null; old: string | null }> {
+  if (!review) return { latest: null, recheck: null, old: null };
+  const { repo, pr, head } = review;
+  const { base } = of;
+  const from = now();
+  const at = from.toISOString();
+  const last = store.lastMerged(repo, later(from, -SEEN_BY_MS), at);
+  // Its branch got that commit of its base each time it was brought up to date, whatever was checked since.
+  const got = store.retests(repo, pr).map(({ tip }): SeenTip => ({ head: null, tip }));
+  const seen = [...store.seenTips(repo, pr, base), ...got];
+  const standing = await stillStands(gh, { ...of, repo, head, seen, last });
+  if (!standing) return { latest: null, recheck: null, old: WORKING_IT_OUT };
+  const latest = { at, ...standing };
+  if (standing.moved === null) return { latest, recheck: null, old: null };
+  await noteUpdate(store, gh, review, { headRefOid: head, baseRefName: base });
+  return { latest, recheck: recheckOf(store, review, { ...standing, base }), old: null };
+}
+
+/**
  * Whether a ticket's PR may be merged by itself, all of it read from GitHub now: the done check, then
  * the PR, so what GitHub says of it is the newest. The setting is the caller's to read. The guard's
  * status isn't taken at its word, since a workflow the PR brings can post one: by its own rule, a PR
@@ -183,7 +246,7 @@ export async function readiness(
   gh: Gh,
   ticket: TicketKey,
   pr: number,
-  riskFile?: string,
+  terms: ReadinessTerms = { now: () => new Date() },
 ): Promise<Readiness> {
   const { repo, number } = ticket;
   // From the store before anything is awaited: a caller that stops waiting may close it.
@@ -203,15 +266,15 @@ export async function readiness(
   const base = named.trim();
   const tests = await guarded(gh, repo, pr, base, files);
   const page = { ...checked, checks: checksChanged(files, tests.changes, checked) };
-  const risk = await changeRisk(facts.risk, files, riskFile);
-  const clash = await clashOf(gh, { repo, files, head: page.pr.head, base }, others, filesOf);
+  const risk = await changeRisk(facts.risk, files, terms.riskFile);
+  const { waits, left } = await clashOf(gh, { repo, files }, others, filesOf);
   const view = await viewMerge(gh, repo, pr);
   const asks = alwaysAsks(store, {
     ...{ repo, pr, tests, labels: view.labels, guard: page.guard.state === "needs-label" },
     ...{ agreed, now: body, body: view.body, files },
   });
   const { label, label_why, one_way } = asks;
-  const why = first([
+  const gone = first([
     [view.state !== "OPEN", `it is ${view.state.toLowerCase()} on GitHub`],
     [view.isDraft, "it is a draft"],
     [
@@ -224,28 +287,42 @@ export async function readiness(
     unreviewed(shipped, view.headRefOid, base),
     [missed, MISSED],
     [files.length >= MOST_FILES, "it changes more files than GitHub lists, so it waits for you"],
-    // Before the label: checking it again moves its head, which the label is for.
-    clash.waits,
-    clash.left,
+    waits,
+    left,
     conflicts(view),
-    clash.recheck,
+  ]);
+  const judged = gone === null ? shipped : null;
+  const { latest, recheck, old } = await compared(store, gh, judged, {
+    ...{ base, files, now: terms.now },
+  });
+  const mine = { repo, number, pr, head: view.headRefOid };
+  const { stuck, again, after } = stepOf(store, mine, recheck, terms.now());
+  const reason = first([
+    gone,
+    // Before the label: the user moves its head, which the label is for.
+    stuck,
     [label, label_why],
     [!page.done, `the done check didn't pass: ${page.reasons.join("; ")}`],
+    // Being behind is what the check on the newest code settles.
+    again && view.mergeStateStatus === "BEHIND" ? null : blocked(view),
+    asks.final,
+    risky(risk),
   ]);
+  // Last: a check on the newest code is for one that nothing else holds, or it would soon be old again.
+  const why = reason ?? after ?? again ?? old;
   return {
     conflicts: view.mergeable === "CONFLICTING",
     ...{ page, base, state: view.state, label, label_why, risk, one_way, always: asks.why },
-    recheck: why !== null && why === clash.recheck,
-    why: why ?? blocked(view) ?? asks.final ?? risky(risk),
+    ...{ latest, recheck: why !== null && why === again, why, alone: reason ?? again ?? old },
+    held: first([gone, stuck, asks.why, risky(risk)]) !== null,
+    ready: reason === null,
   };
 }
 
 /** What the merge went by, for the catch-up report. */
-function proofOf(
-  store: TicketStore,
-  { repo, number }: TicketKey,
-  { page, risk }: Readiness,
-): MergeProof {
+function proofOf(store: TicketStore, candidate: Candidate, now: Readiness): MergeProof {
+  const { repo, number, pr } = candidate;
+  const { page, risk } = now;
   const result = store.latestReview(repo, number)?.result;
   return {
     done: page.criteria.map(({ id, text, status, why, proof }) => ({
@@ -259,7 +336,13 @@ function proofOf(
         title: plain(title),
       })),
     },
-    notes: [...page.flags, ...(risk.raised ? [risk.raised] : [])],
+    notes: [
+      ...page.flags,
+      ...(risk.raised ? [risk.raised] : []),
+      ...store
+        .retests(repo, pr)
+        .map((one) => `It was checked again before it went in: since it was checked, ${one.why}.`),
+    ],
   };
 }
 
@@ -306,25 +389,38 @@ const id = ({ repo, pr }: { repo: string; pr: number }) => `${repo} PR #${pr}`;
 export const later = (now: Date, ms: number) => new Date(now.getTime() + ms).toISOString();
 
 /** Forgets a merge that turned out not to be the engine's: nothing of its ticket comes back by itself. */
-const notOurs = (store: TicketStore, { repo, number, pr }: MergeRow) =>
+const notOurs = (store: TicketStore, { repo, number, pr }: MergeRow, view: MergeView, at: string) =>
   store.transaction(() => {
     store.dropMerge(repo, pr);
+    store.endMerge(repo, pr, at, view.state === "MERGED" ? view.headRefOid : null);
     if (store.ticket(repo, number)?.state === "merged") store.dropYes({ repo, number });
   });
+
+/** Why a PR isn't merged that was ready as another's merge came in between. */
+export const GOING_IN = `another pull request is going in, ${FIRST}`;
 
 /** What a merge that is ready goes by, and the branch it goes into. */
 interface Ready {
   base: string;
   proof: MergeProof;
+  /** Since when nothing else may have gone in: its verdict was compared with its base then. */
+  at: string;
 }
 
 /**
  * Claims a PR's merge in one write transaction, so two engines never both ask GitHub: its ticket is
  * open and still in review with that PR, whose head a finished review shipped as a change to `base`,
- * reviews aren't paused, the default branch isn't broken, no pick of the user's is left unmade, and no
- * merge of it was ever asked for that GitHub hasn't answered.
+ * reviews aren't paused, the default branch isn't broken, no pick of the user's is left unmade, no merge
+ * of it was ever asked for that GitHub hasn't answered, no other PR's turn has begun, and no merge of
+ * another was asked for since its verdict was compared with that branch. So they go in one at a time. Says
+ * why when it is for another PR, which is soon over.
  */
-function claim(store: TicketStore, { head, ...of }: Candidate, { base, proof }: Ready, now: Date) {
+function claim(
+  store: TicketStore,
+  { head, ...of }: Candidate,
+  { base, proof, at }: Ready,
+  now: Date,
+) {
   const { repo, number, pr } = of;
   const holds = () => {
     const ticket = store.ticket(repo, number);
@@ -333,9 +429,18 @@ function claim(store: TicketStore, { head, ...of }: Candidate, { base, proof }: 
     const judged = unreviewed(shipReview(store, of, pr), head, base) === null;
     return judged && store.reviewPause(repo) === undefined && mainHolds(store, repo, now) === null;
   };
-  return store.transaction((): MergeRow | null => {
+  const waitsFor = () => {
+    const turn = inTurn(store, repo, now);
+    if (turn && turn.pr !== pr) return afterWhy(turn);
+    const time = now.toISOString();
+    if (at > time) return WORKING_IT_OUT; // the clock was set back in between: nobody knows what went in
+    return store.mergingSince(repo, pr, at, time) ? GOING_IN : null;
+  };
+  return store.transaction((): MergeRow | string | null => {
     const had = store.merge(repo, pr);
     if ((had && had.state !== "waiting") || !holds()) return null;
+    const waits = waitsFor();
+    if (waits) return waits;
     const row: MergeRow = {
       ...{ repo, number, pr, head, state: "merging", why: null, proof },
       ...{ tries: had?.head === head ? had.tries : 0, claimed_at: now.toISOString() },
@@ -344,6 +449,13 @@ function claim(store: TicketStore, { head, ...of }: Candidate, { base, proof }: 
     store.putMerge(row);
     return row;
   });
+}
+
+/** Has the ticket go to the user when no wait will settle what its open PR leaves unproven (leftToUser). */
+function settleUnproven(store: TicketStore, candidate: Candidate, now: Readiness, at: Date): void {
+  const open = now.state === "OPEN" && now.page.pr.head === candidate.head;
+  const left = open ? leftToUser(now.page) : null;
+  if (left !== null) store.transaction(() => unproven(store, candidate, left, at));
 }
 
 export class Merges extends Watch<MergesDeps> {
@@ -406,7 +518,7 @@ export class Merges extends Watch<MergesDeps> {
   }
 
   /**
-   * Looks at each PR that is due, and at the checks right before each merge, as one before it takes a
+   * Looks at each PR that is due, and at the checks right before each merge or update, as one before it takes a
    * while; first of all, once, while the last look found one off or unreadable. While they hold merging nothing is asked of
    * GitHub for each PR, which only keeps that as why. With no PR to merge they are looked at less often,
    * for the window.
@@ -423,9 +535,9 @@ export class Merges extends Watch<MergesDeps> {
       if (checksOff(store, repo) && isDue()) await checks();
       for (const candidate of candidates) {
         if (this.stopped) return;
-        const off = heldByChecks(checksOff(store, repo));
-        if (off) this.#holds(store.merge(repo, candidate.pr), candidate, off);
-        else await this.#look(candidate, checks);
+        // While GitHub hasn't said what became of a merge, nobody knows what the next would go into.
+        if (store.openMerges(repo).length > 0) break;
+        await this.#lookOrHold(store, candidate, checks);
       }
       if (isDue()) await checks();
     } finally {
@@ -433,14 +545,26 @@ export class Merges extends Watch<MergesDeps> {
     }
   }
 
+  async #lookOrHold(
+    store: TicketStore,
+    candidate: Candidate,
+    checks: () => Promise<string | null>,
+  ): Promise<void> {
+    const off = heldByChecks(checksOff(store, candidate.repo));
+    if (off) this.#holds(store.merge(candidate.repo, candidate.pr), candidate, off);
+    else await this.#look(candidate, checks);
+  }
+
   /** Keeps that a PR waits for the checks, unless something of its own held it already. */
   #holds(row: MergeRow | undefined, candidate: Candidate, off: string): void {
-    const own = row?.head === candidate.head && row.why !== null && !isHeldByChecks(row.why);
-    if (!own) this.#waits(candidate, off, SOON_MS);
+    const same = row?.head === candidate.head ? row : undefined;
+    const own = same && same.why !== null && !isHeldByChecks(same.why);
+    if (!own) this.#waits(candidate, off, SOON_MS, same);
   }
 
   #due(row: MergeRow): boolean {
-    return Date.parse(row.next_at) <= this.deps.runner.now().getTime();
+    const ms = Date.parse(row.next_at) - this.deps.runner.now().getTime();
+    return ms <= 0 || ms > MOST_AGAIN_MS; // nothing waits longer: that is from a clock that was set back since
   }
 
   /** The reviewed PRs to look at now: never looked at, reviewed again since, or due another look. */
@@ -462,23 +586,20 @@ export class Merges extends Watch<MergesDeps> {
   async #look(candidate: Candidate, checks: () => Promise<string | null>): Promise<void> {
     const store = openStore(this.#with.storeFile);
     try {
-      const { gh } = this.#with;
-      const now = await readiness(store, gh, candidate, candidate.pr, this.deps.riskFile);
-      const { base, why, recheck } = now;
+      const clock = () => this.deps.runner.now();
+      const terms = { now: clock, riskFile: this.deps.riskFile };
+      const now = await readiness(store, this.#with.gh, candidate, candidate.pr, terms);
+      const { base, why, recheck, latest } = now;
       const proof = proofOf(store, candidate, now);
-      if (why === null) {
-        const off = await checks();
-        if (off) return this.#waits(candidate, off, SOON_MS);
-        return await this.#merge(candidate, { base, proof });
-      }
-      this.#waits(candidate, why, why === WORKING_IT_OUT ? SOON_MS : AGAIN_MS);
-      const open = now.state === "OPEN" && now.page.pr.head === candidate.head;
-      const left = open ? leftToUser(now.page) : null;
-      if (left !== null) {
-        const at = this.deps.runner.now();
-        return store.transaction(() => unproven(store, candidate, left, at));
-      }
-      if (recheck) await this.#refresh(candidate);
+      const goes = why === null && latest;
+      // An update is for a check on the newest code, which is no use while nothing may go in.
+      const off = goes || recheck ? await checks() : null;
+      if (off) return this.#waits(candidate, off, SOON_MS, now);
+      if (goes) return await this.#merge(candidate, { base, proof, at: latest.at }, now);
+      const ms = why === WORKING_IT_OUT ? SOON_MS : AGAIN_MS;
+      this.#waits(candidate, why ?? WORKING_IT_OUT, ms, now);
+      if (recheck) return await this.#refresh(candidate, now);
+      settleUnproven(store, candidate, now, clock());
     } catch (error) {
       this.#say(id(candidate), (error as Error).message);
       this.#waits(candidate, ghProblem(error).why, SOON_MS);
@@ -492,32 +613,83 @@ export class Merges extends Watch<MergesDeps> {
    * and the done check all run again, on both changes together, before it can merge. Only at the
    * commit that was looked at, and never once the setting is off.
    */
-  async #refresh(candidate: Candidate): Promise<void> {
+  async #refresh(candidate: Candidate, now: Readiness): Promise<void> {
     const { repo, pr, head } = candidate;
     const path = `repos/${repo}/pulls/${pr}/update-branch`;
     const args = ["api", "--method", "PUT", path, "-f", `expected_head_sha=${head}`];
-    const asked = await this.#whileOn(() => ({ failure: failureOf(this.#with.gh(args)) }));
+    // Written down before gh is asked, so that one that times out, or that this engine dies on, counts too.
+    const asked = await this.#whileOn(() => {
+      const turn = this.#inStore((store) => this.#takeTurn(store, candidate, now));
+      return "pr" in turn ? turn : { ...turn, failure: failureOf(this.#with.gh(args)) };
+    });
+    if (asked && "pr" in asked) return this.#waits(candidate, afterWhy(asked), AGAIN_MS, now);
     const failure = await asked?.failure;
-    if (asked && !failure) this.#inStore((store) => store.setUpdated(candidate, head));
     if (!failure) return;
     this.#say(id(candidate), (failure as Error).message);
-    this.#waits(
-      candidate,
-      `${ghProblem(failure).why}, so its branch isn't up to date yet`,
-      AGAIN_MS,
-    );
+    const { why, sure } = ghProblem(failure);
+    if (sure && asked?.isNew && !(await this.#isUpdated(candidate, now.base)))
+      this.#inStore((store) =>
+        store.transaction(() => {
+          store.setUpdated(candidate, head, false);
+          store.dropRetest(repo, pr, head);
+        }),
+      );
+    this.#waits(candidate, `${why}, so its branch isn't up to date yet`, AGAIN_MS);
   }
 
-  /** Keeps why a PR wasn't merged and when to look again, unless a merge of it was asked for. */
-  #waits(candidate: Candidate, why: string, ms: number): void {
+  /**
+   * Counts a PR's being checked again at this commit, once, and answers whether it is the first time; or
+   * the PR whose turn it is, which another engine may have given it since.
+   */
+  #takeTurn(
+    store: TicketStore,
+    candidate: Candidate,
+    { latest }: Readiness,
+  ): Finished | { isNew: boolean } {
+    const { repo, number, pr, head } = candidate;
+    return store.transaction(() => {
+      const other = turnBefore(store, candidate, this.deps.runner.now());
+      if (other) return other;
+      store.setUpdated(candidate, head);
+      const attempt = store.latestReview(repo, number)?.attempt ?? 0;
+      const { tip = "", moved } = latest ?? {};
+      const at = this.#later(0);
+      const row = { repo, number, pr, head, attempt, tip, why: moved ?? "", at };
+      return { isNew: store.keepRetest(row) };
+    });
+  }
+
+  /** Whether the PR's branch was brought up to date on top of this commit all the same, or nobody can tell. */
+  async #isUpdated({ repo, pr, head }: Candidate, base: string): Promise<boolean> {
+    const { gh } = this.#with;
+    try {
+      const { headRefOid } = await viewMerge(gh, repo, pr);
+      const now = { headRefOid, baseRefName: base };
+      return headRefOid !== head && (await isUpdate(gh, repo, now, [head]));
+    } catch {
+      return true;
+    }
+  }
+
+  /**
+   * Keeps why a PR wasn't merged and when to look again, unless a merge of it was asked for. After a look
+   * that failed, or an update that did, whether it is `held` stays as it was, and it isn't `ready`.
+   */
+  #waits(
+    candidate: Candidate,
+    why: string,
+    ms: number,
+    { held, ready }: Partial<Pick<Readiness, "held" | "ready">> = {},
+  ): void {
     const { repo, pr, head } = candidate;
     this.#inStore((store) =>
       store.transaction(() => {
         const had = store.merge(repo, pr);
         if (had && had.state !== "waiting") return;
+        const same = had?.head === head ? had : undefined;
         store.putMerge({
           ...{ ...candidate, state: "waiting", why, claimed_at: null, proof: null },
-          tries: had?.head === head ? had.tries : 0,
+          ...{ held: held ?? same?.held ?? false, ready, tries: same?.tries ?? 0 },
           next_at: later(this.deps.runner.now(), ms),
         });
       }),
@@ -536,16 +708,17 @@ export class Merges extends Watch<MergesDeps> {
    * the merge claimed and gh started under the settings lock, so once a write of `off` has ended,
    * nothing more starts.
    */
-  async #merge(candidate: Candidate, ready: Ready): Promise<void> {
+  async #merge(candidate: Candidate, ready: Ready, seen: Readiness): Promise<void> {
     const { repo, pr, head } = candidate;
     const asked = await this.#whileOn(() => {
       const now = this.deps.runner.now();
       const row = this.#inStore((store) => claim(store, candidate, ready, now));
-      if (!row) return null;
+      if (row === null || typeof row === "string") return row;
       const args = ["pr", "merge", String(pr), "--merge", "--match-head-commit", head];
       // Not awaited here: other settings mustn't wait for GitHub.
       return { row, failure: failureOf(forRepo(this.#with.gh, repo)(args)) };
     });
+    if (typeof asked === "string") return this.#waits(candidate, asked, SOON_MS, seen);
     if (!asked) return;
     const failure = await asked.failure;
     if (failure) this.#say(id(candidate), (failure as Error).message);
@@ -557,7 +730,8 @@ export class Merges extends Watch<MergesDeps> {
    * a merge may have happened though gh timed out or this engine's last one died. Only one GitHub
    * surely turned down, or that hasn't happened after `SETTLE_MS`, may be asked for again.
    */
-  async #settle(row: MergeRow, problem?: GhProblem): Promise<void> {
+  async #settle(was: MergeRow, problem?: GhProblem): Promise<void> {
+    const row = this.#onTime(was);
     const { repo, pr, head } = row;
     const why = problem?.why ?? row.why;
     let view: MergeView;
@@ -571,7 +745,8 @@ export class Merges extends Watch<MergesDeps> {
     if (view.state === "MERGED" && view.headRefOid === head && mergedByAsking(asked, view.mergedAt))
       return this.#merged(row);
     // Closed, or merged by someone at another commit or time: the review watch moves its ticket.
-    if (view.state !== "OPEN") return this.#inStore((store) => notOurs(store, row));
+    if (view.state !== "OPEN")
+      return this.#inStore((store) => notOurs(store, row, view, this.#later(0)));
     const passed = this.deps.runner.now().getTime() - asked;
     if (!problem?.sure && passed < SETTLE_MS) return this.#unsettled({ ...row, why });
     this.#update(row, {
@@ -579,6 +754,14 @@ export class Merges extends Watch<MergesDeps> {
       why: why ?? "GitHub took the request but hasn't merged it",
       next_at: this.#later(Math.min(AGAIN_MS * 2 ** row.tries, MOST_AGAIN_MS)),
     });
+  }
+
+  /** The row, asked for now when it says later than that: from a clock that was set back since, it never ends. */
+  #onTime(row: MergeRow): MergeRow {
+    const claimed_at = this.#later(0);
+    if (!row.claimed_at || row.claimed_at <= claimed_at) return row;
+    this.#update(row, { claimed_at });
+    return { ...row, claimed_at };
   }
 
   #later(ms: number): string {
@@ -609,6 +792,7 @@ export class Merges extends Watch<MergesDeps> {
         if (store.merge(repo, pr)?.state === "merged") return;
         const now = this.deps.runner.now();
         store.putMerge({ ...row, state: "merged", why: null });
+        store.endMerge(repo, pr, now.toISOString(), row.head);
         store.watchMerge(row, now); // what it does to the default branch is undo.ts's to see
         settlePr(store, row, { pr, merged: true }, now);
       }),

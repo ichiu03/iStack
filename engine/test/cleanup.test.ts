@@ -34,6 +34,7 @@ import { CLOSED_MS, Cleanups } from "../src/conductor/cleanup.ts";
 import { keptFiles } from "../src/conductor/evidence-kept.ts";
 import { CLAUDE_TEMP } from "../src/conductor/isolation.ts";
 import { placePlaybooks } from "../src/conductor/playbooks.ts";
+import { inTurn } from "../src/conductor/turns.ts";
 import { endLeft } from "../src/try/left.ts";
 
 vi.mock("../src/try/left.ts", { spy: true });
@@ -505,6 +506,31 @@ describe("a copy that holds something nowhere else", RUNS, () => {
     expect(w.kept()).toEqual([one]);
     expect(await readFile(join(w.copyOf(), "leak.txt"), "utf8")).toMatch(/^token/);
     expect(existsSync(w.logOf())).toBe(false); // all else went
+  });
+
+  it.each([
+    ["waits for its turn to go in", "it goes in after #9 (ticket #9), whose turn it is, first"],
+    ["is checked again on the newest code", null],
+  ])("stays, with all else of its ticket, while its pull request %s", async (_, after) => {
+    await w.twoRuns();
+    const now = new Date();
+    const mine = { ...KEY, pr: x.attempts().at(-1)?.pr as number, head: "abc" };
+    x.read((store) => {
+      const row = { ...mine, state: "waiting" as const, tries: 0, claimed_at: null, proof: null };
+      const why = after ?? "it is being checked again";
+      store.putMerge({ ...row, why, next_at: now.toISOString(), held: after !== null });
+      if (after) return;
+      store.seeTip(KEY.repo, mine.pr, "main", { head: mine.head, tip: "def" });
+      const at = now.toISOString();
+      store.keepRetest({ ...mine, attempt: 3, tip: "def", why: "main moved", at });
+      expect(inTurn(store, KEY.repo, now)?.pr).toBe(mine.pr);
+    });
+    closed(); // whatever its issue is by now
+    const before = [w.left(), w.kept()];
+    await look();
+    await newCleanups().look();
+    expect([w.left(), w.kept()]).toEqual(before);
+    expect(w.left()).toEqual(expect.arrayContaining(["issue-7-1", "issue-7-3.log"]));
   });
 
   it("stays for good when the user keeps it, and isn't asked about again", async () => {

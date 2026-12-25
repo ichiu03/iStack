@@ -26,11 +26,12 @@ import { CLOUD_TABLES, type CloudStore, cloudStore } from "./cloud-rows.ts";
 import { DECISIONS_TABLE, type DecisionStore, decisionStore } from "./decision-rows.ts";
 import { KEPT_TABLES, type KeptStore, keptStore } from "./kept-rows.ts";
 import { LOOKS_TABLE, type LookStore, lookStore } from "./look-rows.ts";
-import { MERGES_TABLE, type MergeStore, mergeStore } from "./merge-rows.ts";
+import { MERGE_FACTS_TABLE, MERGES_TABLE, type MergeStore, mergeStore } from "./merge-rows.ts";
 import { NAMES_TABLE, type NameStore, nameStore } from "./name-rows.ts";
 import { ONE_WAYS_TABLE, type OneWayStore, oneWayStore } from "./one-way-rows.ts";
 import { PLAN_TABLES, type PlanStore, planStore } from "./plan-rows.ts";
 import { PLANTED_TABLE, type PlantStore, plantStore } from "./planted-rows.ts";
+import { RETESTS_TABLE, type RetestStore, retestStore } from "./retest-rows.ts";
 import {
   CI_TABLE,
   CONTESTED_TABLE,
@@ -276,6 +277,7 @@ export interface TicketStore
     MergeStore,
     OneWayStore,
     LookStore,
+    RetestStore,
     ChecksOffStore,
     DecisionStore,
     CatchUpStore,
@@ -443,6 +445,8 @@ function connect(file: string): DatabaseSync {
     db.exec(CLEANUP_TABLES);
     db.exec(ONE_WAYS_TABLE);
     db.exec(LOOKS_TABLE);
+    db.exec(RETESTS_TABLE);
+    db.exec(MERGE_FACTS_TABLE);
     db.exec(CHECKS_OFF_TABLE);
     db.exec(UNDO_TABLES);
     db.exec(AGAIN_TABLES);
@@ -584,6 +588,7 @@ export function openStore(file: string): TicketStore {
     ...sentBackStore(db),
     ...oneWayStore(db),
     ...lookStore(db),
+    ...retestStore(db),
     ...checksOffStore(db),
     ...mergeStore(db),
     ...undos,
