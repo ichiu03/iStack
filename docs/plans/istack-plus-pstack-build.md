@@ -933,6 +933,9 @@ change 4.2; those stay as built until their replacement is in.
 - 2026-12-25, 12:44: 10.9 part 4, the window's switch between repos, is up as a draft, #195 (a48ec8ce, on the branch #193 came from). The name in the header opens a list with what waits, runs and is wrong in each repo; each
   repo's part of the window has a bridge that can only ask about that one. I read it and looked at its pictures. One fault, sent back with two tests to write: when a second repo refuses to answer, as with a settings
   file that can't be read, the header keeps its old state. Its session's own window run goes on; then one fresh check, as a press on the wrong repo would be costly.
-- 2026-12-25, 12:59: #195's fault is fixed (ba1a24c5), read; its fresh check waits for the Mac. The late first run is explained: each opening of the store had SQLite read all of its 300 statements, 298 more than it
-  needed, and on a busy machine the run got too little time. Now a statement is read at its first use. Ten copies at once: 30 of 30 failed before, none of 30 after; here one takes 7.5 s, not 12.7. It goes in as a pull request
+- 2026-12-25, 12:59: #195's fault is fixed (ba1a24c5), read; its fresh check waits for the Mac. The late first run is explained: each opening of the store had SQLite read all of its statements, 298 where a few
+  would do, and on a busy machine the run got too little time. Now a statement is read at its first use. Ten copies at once: 30 of 30 failed before, none of 30 after; here one takes 7.5 s, not 12.7. It goes in as a pull request
   of its own, on a clean branch: its session's branch also carried the journaling app's first commit, which I keep as `new-repo-start` (acd2ced3), on this Mac and in that branch's past.
+- 2026-12-25, 13:02: The late first run's fix is #196. 10.4 step 4's fresh check (6652fe1c): fix first. One fault that matters: after an upload that fails half way, GitHub keeps its name taken for the rest of the run
+  (actions/upload-artifact issue 839, read), and the sender tried that name for ever, so one bad upload ended all sending. Also: one file that GitHub can't hand over hid a newer one, and nothing tested the times the promise
+  rests on. Eight findings went back, all to be fixed, with one trial on GitHub of an upload stopped half way. #195's fresh check runs.
