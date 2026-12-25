@@ -1,26 +1,17 @@
 {
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
-  "vcs": {
-    "enabled": true,
-    "clientKind": "git",
-    "useIgnoreFile": true
-  },
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
   "files": {
     "includes": ["engine/**", "app/**", "ci/**", "e2e/**", "test-support/**", "*.json", "*.ts"]
   },
-  "formatter": {
-    "indentStyle": "space",
-    "lineWidth": 100
-  },
+  "formatter": { "indentStyle": "space", "lineWidth": 100 },
   "linter": {
     "rules": {
       "preset": "recommended",
       "complexity": {
         "noExcessiveCognitiveComplexity": {
           "level": "error",
-          "options": {
-            "maxAllowedComplexity": 10
-          }
+          "options": { "maxAllowedComplexity": 10 }
         }
       }
     }
