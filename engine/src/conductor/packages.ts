@@ -1,6 +1,6 @@
 // The folders called `node_modules`: what an install makes again, but for one that a file the repo tracks is
 // in, such as a test's fixture. What is new in that one is someone's work, like anything else that is new.
-import { basename, join } from "node:path";
+import { basename } from "node:path";
 
 const NAME = "node_modules";
 
@@ -22,8 +22,8 @@ export const isPackages = (folder: string, tracked: ReadonlySet<string> = new Se
 export const inPackages = (path: string, tracked: ReadonlySet<string>) =>
   foldersOf(path).some((folder) => isPackages(folder, tracked));
 
-/** For `find` in `dir`: the folders that an install makes. */
+/** For `find` with `dir` as its first word: the folders that an install makes. */
 export const findPackages = (dir: string, tracked: ReadonlySet<string>): string[] => [
   ...["-type", "d", "-name", NAME],
-  ...[...tracked].flatMap((one) => ["!", "-path", join(dir, one).replace(/[*?[\]\\]/g, "\\$&")]),
+  ...[...tracked].flatMap((one) => ["!", "-path", `${dir}/${one}`.replace(/[*?[\]\\]/g, "\\$&")]),
 ];

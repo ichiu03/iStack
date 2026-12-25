@@ -229,13 +229,24 @@ describe("what the agent could turn against the job", () => {
     async () => {
       const bin = join(dir, "planted");
       await mkdir(bin);
-      for (const name of ["sudo", "env", "git", "sh", "cat", "pkill", "kill", "node"]) {
+      for (const name of ["sudo", "env", "git", "sh", "cat", "find", "pkill", "kill", "node"]) {
         await writeFile(join(bin, name), `#!/bin/sh\necho ${name} >> "${dir}/planted-ran"\n`);
         await chmod(join(bin, name), 0o755);
       }
       const result = await done([], { PATH: `${bin}:/usr/bin:/bin` });
       expect(filesIn(result)).toEqual(["pretend-work.md"]);
       await expect(readFile(join(dir, "planted-ran"))).rejects.toThrow("ENOENT");
+    },
+    SLOW,
+  );
+
+  it(
+    "comes back with what is new in packages its repo has files of, and no others",
+    async () => {
+      const { rest = "", pack } = await done(["packages", "no-pr"]);
+      expect(filesIn({ tip: rest, pack })).toEqual([
+        ...["fix/node_modules/a.js", "fix/node_modules/b.js", "pretend-work.md"],
+      ]);
     },
     SLOW,
   );

@@ -56,17 +56,21 @@ export async function contrasts(page: Page): Promise<{ what: string; ratio: numb
       const [x, y] = [luminance(a), luminance(b)];
       return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
     };
-    /** The part of a text's box that its lists and cards don't cut off. */
-    const uncut = (element: Element | null, box: DOMRect): DOMRect => {
+    /** Whether a person can scroll what it holds up and down. */
+    const scrolls = (element: Element) =>
+      /auto|scroll/.test(getComputedStyle(element).overflowY) &&
+      element.scrollHeight > element.clientHeight;
+    /** The part of a text's box that its lists and cards don't cut off; or only those `cuts` says. */
+    const uncut = (element: Element | null, box: DOMRect, cuts = (_: Element) => true): DOMRect => {
       if (!element) return box;
       const { overflowX, overflowY } = getComputedStyle(element);
-      if (overflowX === "visible" && overflowY === "visible")
-        return uncut(element.parentElement, box);
+      if ((overflowX === "visible" && overflowY === "visible") || !cuts(element))
+        return uncut(element.parentElement, box, cuts);
       const edge = element.getBoundingClientRect();
       const [x, y] = [Math.max(box.x, edge.x), Math.max(box.y, edge.y)];
       const width = Math.max(0, Math.min(box.right, edge.right) - x);
       const height = Math.max(0, Math.min(box.bottom, edge.bottom) - y);
-      return uncut(element.parentElement, new DOMRect(x, y, width, height));
+      return uncut(element.parentElement, new DOMRect(x, y, width, height), cuts);
     };
     /** The middle of a text's box, when that text is what shows there. */
     const shows = (element: Element, box: DOMRect) => {
@@ -118,8 +122,10 @@ export async function contrasts(page: Page): Promise<{ what: string; ratio: numb
       const seen = box && element.checkVisibility({ visibilityProperty: true });
       if (!seen || !shows(element, box)) return null;
       const part = uncovered(element, box);
-      // A strip of it, between two panels or at the edge of a list, can't be read.
-      return part.height * 2 < line.height ? null : part;
+      // A strip of it between two panels can't be read, nor one at the edge of a list, until that is
+      // scrolled. What any other box cuts off stays so: what shows of that is all there is to read.
+      const most = uncut(element, line, (one) => !scrolls(one));
+      return part.height * 2 < most.height ? null : part;
     };
     type Field = HTMLInputElement | HTMLTextAreaElement;
     /** The text in a field, not its edge nor the room around it: an <input>'s one line is in its middle. */

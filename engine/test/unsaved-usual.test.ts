@@ -104,6 +104,14 @@ describe("the copy of a run that handed in its work", () => {
       `${file("trees/one/new.md")} and ${tree}`,
     ],
     [
+      "had a helper with a rebase it hadn't finished",
+      helper(
+        "one",
+        `GIT_SEQUENCE_EDITOR="sh -c 'echo break > \\$1' sh" ${AS} rebase -q -i HEAD~1\n`,
+      ),
+      `an unfinished rebase and ${tree}`,
+    ],
+    [
       "had a helper with a commit that is nowhere else",
       helper("one", `${writes("new.md")}${COMMITS}`),
       `1 commit and ${tree}`,

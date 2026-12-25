@@ -1,12 +1,11 @@
 // The program that deletes (delete-child.ts) waits a while for the next folder, as a run has several to
 // delete (delete.ts): one is started for all that come one after the other, and no engine waits for it.
-import { type ChildProcess, execFile, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { remove } from "../src/conductor/delete.ts";
 
@@ -29,6 +28,7 @@ const isOver = (child: ChildProcess) => child.exitCode !== null || child.signalC
 /** All that were started have ended, as their wait is over. */
 async function ended() {
   const left = started().filter((child) => child.pid && !isOver(child));
+  if (!left.length) return;
   const over = left.map((child) => once(child, "close"));
   vi.advanceTimersByTime(3000);
   await Promise.all(over);
@@ -85,8 +85,8 @@ describe("the program that deletes", () => {
       await remove(${JSON.stringify(at)}, { in: ${JSON.stringify(own)} });
       console.log(JSON.stringify([before, held()]));`;
     const args = ["--input-type=module", "-e", run];
-    const { stdout } = await promisify(execFile)(process.execPath, args);
-    const [before, after] = JSON.parse(stdout);
+    const said = execFileSync(process.execPath, args, { encoding: "utf8" });
+    const [before, after] = JSON.parse(said);
     expect(after).toEqual(before);
     expect(existsSync(at)).toBe(false);
   });

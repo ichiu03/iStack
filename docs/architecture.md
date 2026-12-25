@@ -43,7 +43,7 @@ process calls the engine.
   part on it), `outside.ts` (whether the engine's own GitHub call failed for a
   reason outside the run), `handed-in.ts` (what a worker says of its ticket and of other problems,
   made safe to show), `delete.ts` with its child `delete-child.ts` (the one way a copy, or any folder agents' code wrote in, is deleted),
-  `unsaved.ts` with `git-folder.ts` and `fingerprint.ts` (what a copy holds that isn't on GitHub; what is in its git folder that git didn't put there), `cleanup.ts` (`Cleanups`: the watch that deletes what a finished ticket left),
+  `unsaved.ts` with `copy-files.ts`, `git-folder.ts` and `fingerprint.ts` (what a copy holds that isn't on GitHub; its files, but for those made again; what is in its git folder that git didn't put there), `packages.ts` (which `node_modules` an install makes), `cleanup.ts` (`Cleanups`: the watch that deletes what a finished ticket left),
   `traces.ts` (where its runs' things are), `cleanup-rows.ts` (its `left_copies`, `left_saved` and
   `cleanup_failures` tables), `leftovers.ts` ("Clean up old leftovers"), `kept-rows.ts` (the `saved_work` and `spotted` tables), `pstack-steps.ts` (its
   part on the two pstack skills every run follows), `public-text.ts` (a PR's text made public),
@@ -1289,7 +1289,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
   - All of it is read and checked in a throwaway repo inside the mirror (`quarantine`), which reads the
     mirror's objects and writes only its own, and is deleted after. So the mirror never holds what is
     refused, and no config, hook or filter of the clone runs.
-  - The uncommitted part leaves out ignored files, `node_modules` and repositories inside the clone (the
+  - The uncommitted part leaves out ignored files, each `node_modules` that the branch has no file in
+    (`packages.ts`; a test's fixture has some, and what is new there is work) and repositories inside the clone (the
     user is told when those hold files of the branch). It isn't made when a file has a second link (it
     could be one the worker may not read), the branch has a submodule, or the files are over 20 MB,
     measured before git reads them. Both parts pass `checkIncoming`, its secret scan included, before
@@ -1721,19 +1722,36 @@ The rule: when iStack can't tell whether something would be missed, it keeps it 
     message, or is on a file), unless GitHub has that very tag. The mirror's branches count for nothing, as
     one may have been deleted on GitHub since. A commit whose message the engine reworded before it pushed it
     (`withoutMentions`) is known by the id that gives it (`madeAgain`).
+    A commit that only a log still names, as after a reword, an amend or a rebase, isn't asked about when its
+    work went on to what GitHub has (`wentOn`): it, one that goes on from it, or one it was amended to is
+    there, or has the very same files as a commit there. Only the older messages and the steps on the way go
+    with it. A line of commits that never ended in what GitHub has is asked about, also one that ends in a
+    commit that takes it back, or that was moved onto newer code and so has other files.
   - A copy goes unasked only when all of it was read and each part is known to be harmless. An error, a name
     nobody knows or a part that wasn't looked at counts as something. That holds for its git folder too
     (`git-folder.ts`): with any file there that git doesn't make (a hook that isn't a sample, a work tree, a
     repository or notes put in `.git`, a `.lock`), or a line in a ref or a log that isn't git's, it can't be
     listed, and is asked about as a whole. So is one of which git says that it passed over something iStack
-    hasn't found shut itself (`#checkPassedOver`). Known limits: an object that nothing in the copy names (a
-    stash that was dropped, a file staged and then staged anew) goes unasked, as git too takes it for thrown
-    away; so does what is in `.git/info/exclude`, in `COMMIT_EDITMSG` and in a sample hook.
-  - a work tree made from it (`git worktree add`) that is still there, wherever it is: without the copy it is
-    no repository any more. The question says where. Of one that is gone, what only its git folder has counts:
-    its commits and what was staged.
-  - a changed, staged, deleted or new file, and an ignored one, unless its folder or name is one that an
-    install, a build or a test run makes again (`MADE_AGAIN`).
+    hasn't found shut itself (`#checkPassedOver`). Known limits, let through without a look inside:
+    - an object that nothing in the copy names (a stash that was dropped, a file staged and then staged
+      anew), also an unfinished one or an unfinished pack: git too takes it for thrown away.
+    - by its name alone, in `.git`: `info/exclude`, `description`, a sample hook, `gc.log`, `BISECT_RUN`, and
+      the messages in `COMMIT_EDITMSG`, `MERGE_MSG`, `SQUASH_MSG`, `TAG_EDITMSG` and `NOTES_EDITMSG`.
+    - by its name alone, anywhere: `.DS_Store`; and where the repo ignores it, a file of `FILE_MADE_AGAIN`.
+    - what somebody put by hand in a folder that is made again (below), such as an ignored `dist`: it goes with it.
+  - a work tree made from it (`git worktree add`). One outside it is no repository any more without the copy;
+    the question says where it is. One that isn't where git last knew it was moved by hand or deleted, and isn't asked
+    about, unless it is locked: then it may be on a disk that is away. What only the git folder of one has
+    counts all the same: its commits and what was staged. One inside the copy, such as a helper's, is deleted with
+    it, so its files are looked at as the copy's own are, and named. It goes unasked when that look finds
+    nothing: its last commit is kept, and nothing is changed, staged, new, ignored by hand or half done.
+  - a changed, staged, deleted or new file, and an ignored one, unless an install, a build or a test run makes
+    it again (`copy-files.ts`): a file by its name (`FILE_MADE_AGAIN`); a folder when it has such a name
+    (`MADE_AGAIN`), the repo's own rules ignore that folder itself, and it is the outermost they ignore
+    there. So a `.env` in a `build` the repo has files in is asked about, a plan in `notes/build` where
+    `notes` is what is ignored, and all in a `dist` of which only the contents are ignored (`dist/*`).
+  - a new file in a `node_modules` that the commit has files in; what is in any other, an install makes again. So
+    "outside `node_modules`" below is outside those others.
   - a folder that can't be read and entered, or whose path is too long for the system, outside `node_modules`: git passes over it with a warning that
     nobody sees (`shutBelow`). It is held by its name, mode and time of change, as what is in it can't be
     told: a yes to deleting it also covers what changes further inside it after that, and the question says
@@ -1767,12 +1785,15 @@ The rule: when iStack can't tell whether something would be missed, it keeps it 
   given up or tries again what it couldn't delete. The question is one entry of `forYou` (`copy`), which the
   page's Needs you and the report of what the user missed share; a ticket that waits for something else too
   has it as a note there, so it is never in two places.
+- One look asks git each thing once (`Aside`, `together`), and what doesn't depend on another at the same time. The two
+  looks before a delete share nothing: GitHub is asked again in the last one, and its throwaway repo is a new one.
 - Every delete of a copy goes through `delete.ts`. The folder it is in is followed to where it really is and
   has to be inside iStack's own; a link is removed as a link. A folder is first renamed to
   `<name>.gone-<uuid>`, out of reach of what still writes there by its path; half of one is so never taken for
   a whole one, and the rest of it goes at the next look, also of a review's or Alfred's temp folder. The
   engine deletes no folder an agent could write in another way (`delete.test.ts` reads the sources for one),
-  the final check's rooms and their packages too. A child process (`delete-child.ts`) then deletes it: it goes
+  the final check's rooms and their packages too. A child process (`delete-child.ts`) then deletes it, and waits three
+  seconds for another folder, as a run has several to delete and starting one takes longer than that; no engine waits for it to end. It goes
   into each folder and checks that it is where it meant to be, and names files only from there, so a folder
   swapped for a link is never followed. It keeps its own list of the folders it is in, so a tree of any depth
   goes. With another disk mounted anywhere inside, nothing is deleted and the name is

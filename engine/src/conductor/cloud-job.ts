@@ -69,7 +69,7 @@ import { DECISIONS_LIMIT, decisionsFile } from "./decision-log.ts";
 import { ELECTRON } from "./electron.ts";
 import { evidenceDir, isShownPath } from "./evidence.ts";
 import {
-  butPackages,
+  but,
   hardened,
   IN_PACKAGES,
   PR_LIMITS,
@@ -79,12 +79,13 @@ import {
   SAVED_TAG,
   SAVER,
 } from "./isolation.ts";
-import { trackedPackages } from "./packages.ts";
+import { findPackages, trackedPackages } from "./packages.ts";
 import { readPlaybooks } from "./playbooks.ts";
 import { readTool } from "./prove-tool.ts";
 
 const TOOLS = {
   env: "/usr/bin/env",
+  find: "/usr/bin/find",
   git: "/usr/bin/git",
   kill: "/bin/kill",
   pkill: "/usr/bin/pkill",
@@ -525,8 +526,7 @@ class Work {
     const g = (...args: string[]) => said(args, {}, repo, own);
     if (this.#indexed !== tip) await g("read-tree", tip);
     this.#indexed = tip;
-    const tracked = trackedPackages((await g("ls-files", "-z", ...IN_PACKAGES)).split("\0"));
-    await g("add", "-A", "--", ".", ...(await butPackages(repo, tracked)));
+    await g("add", "-A", "--", ".", ...but(await this.#madeByInstall(own)));
     const tree = await g("write-tree");
     if (tree === this.#tree) return;
     const same = tree === (await g("rev-parse", `${tip}^{tree}`));
@@ -536,6 +536,23 @@ class Work {
     });
     this.#commits = { tip, pack, rest };
     this.#tree = tree;
+  }
+
+  /** The folders of packages in the clone that the index `own` has no file in. */
+  async #madeByInstall(own: Vars): Promise<string[]> {
+    const names = (listed: Buffer) => listed.toString().split("\0").filter(Boolean);
+    const limits = { most: PUSH_LIMITS.bytes };
+    const tracked = trackedPackages(
+      names(await git(["ls-files", "-z", ...IN_PACKAGES], limits, repo, own)),
+    );
+    // It fails for a folder it may not open, and has found the rest then.
+    const all = [TOOLS.sh, "-c", '"$@" || :', "sh", TOOLS.find];
+    const found = await run(
+      repo,
+      [...all, ".", ...findPackages(".", tracked), "-prune", "-print0"],
+      limits,
+    );
+    return names(found).map((path) => path.replace(/^\.\//, ""));
   }
 
   /** The conversation's file, read again only once the agent has printed more. */

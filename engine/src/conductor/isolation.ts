@@ -361,11 +361,8 @@ async function findAll(dir: string, test: string[]): Promise<string[]> {
 /** For `git ls-files`, the files the repo tracks in a `node_modules`. */
 export const IN_PACKAGES = ["--", ":(glob)**/node_modules/**"];
 
-/** Leaves out the folders below `dir` that an install makes, for `git add` and `ls-files` after `--`. */
-export async function butPackages(dir: string, tracked: ReadonlySet<string>): Promise<string[]> {
-  const found = await findAll(dir, [...findPackages(dir, tracked), "-prune"]);
-  return found.map((path) => `:(exclude,literal)${path}`);
-}
+/** Leaves these out, for `git add` and `ls-files` after `-- .`. */
+export const but = (paths: string[]) => paths.map((path) => `:(exclude,literal)${path}`);
 
 /** The folders below `dir` that are repositories of their own, but for packages. */
 export async function innerRepos(dir: string, tracked: ReadonlySet<string>): Promise<string[]> {
@@ -639,8 +636,8 @@ async function commitRest(
   const linked = await findFirst(dir, [...packages, "-type", "f", "-links", "+1"]);
   if (linked) throw new Error(`its clone shares a file with another (${linked})`);
   const inner = await innerRepos(dir, tracked);
-  const but = inner.map((path) => `:(exclude,literal)${path}`);
-  const work = ["--", ".", ...(await butPackages(dir, tracked)), ...but];
+  const made = await findAll(dir, [...findPackages(dir, tracked), "-prune"]);
+  const work = ["--", ".", ...but([...made, ...inner])];
 
   const changed = await files("--others", "--modified", "--exclude-standard", ...work);
   let bytes = 0;

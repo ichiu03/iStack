@@ -39,8 +39,12 @@ describe.each(LOOKS)("in %s", (look) => {
   });
 
   it("the settings offer to clean up, and list nothing before that", () => {
-    const { by, press } = drawView(sample("settings"));
+    const { all, by, press } = drawView(sample("settings"));
     expect(by(IDS.findLeftovers).map(words)).toEqual(["Clean up old leftovers"]);
+    const part = all.find(({ props }) => props["aria-label"] === "Old leftovers");
+    expect(part && words(part)).toContain(
+      "Files you put by hand in a folder that a build makes again",
+    );
     expect(press(by(IDS.findLeftovers)[0])).toEqual([{ do: "findLeftovers" }]);
     expect([...by(IDS.leftover), ...by(IDS.cleanLeftovers), ...by(IDS.simulators)]).toEqual([]);
   });

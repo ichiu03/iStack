@@ -61,6 +61,11 @@ export function leftovers(
       cleanLabel !== null && press(IDS.cleanLeftovers, cleanLabel, "cleanLeftovers"),
       press(IDS.findLeftovers, findLabel, "findLeftovers"),
     ),
+    h(
+      "small",
+      { class: "left-note" },
+      "Files you put by hand in a folder that a build makes again, such as dist, go with the copy they are in.",
+    ),
     simulators.length > 0 &&
       h(
         "details",
