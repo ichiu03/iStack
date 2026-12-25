@@ -4,6 +4,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ASKS,
@@ -177,6 +178,20 @@ describe("a run whose work couldn't be saved", FLOW, () => {
     isSaved();
   });
 
+  it("stays kept when its folder can't be looked at, which isn't one that is gone", async () => {
+    const { worktree } = await kept();
+    git.works();
+    const work = join(worktree, "../../..");
+    await rename(work, x.file("aside"));
+    await writeFile(work, ""); // any look below it fails now
+    await x.runner.recover();
+    expect(saved()).toMatchObject({ saved: null, kept: true });
+    await rm(work);
+    await rename(x.file("aside"), work);
+    await new Runner(x.runner.deps).recover(); // to which it is due at once
+    isSaved();
+  });
+
   it("is let go of when its folder is gone by hand", async () => {
     const { worktree } = await kept();
     await rm(worktree, { recursive: true });
@@ -313,6 +328,9 @@ git update-ref HEAD $(git commit-tree -p HEAD -m "$i" HEAD^{tree}); done`,
     isSaved();
     await cleanUp();
     expect([asked(), saved(), refs()]).toEqual([[[], undefined], undefined, ""]);
+    const db = new DatabaseSync(x.file("conductor.db"));
+    expect(db.prepare("SELECT * FROM save_points").all()).toEqual([]);
+    db.close();
     expect(x.read((store) => store.keptClones())).toEqual([]);
   });
 });

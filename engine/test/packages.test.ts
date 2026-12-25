@@ -28,10 +28,10 @@ it.each([
       inPackages(`${folder}/new.js`, tracked),
     ];
     expect(is("Fix/node_modules")).toEqual([false, false]);
-    expect(is("fix/node_modules")).toEqual([made, made]);
+    expect(is("FIX/node_modules")).toEqual([made, made]);
     expect(is("other/node_modules")).toEqual([true, true]);
     // What `find` says of the same folders, each on this disk under the one name it has.
-    for (const name of ["fix", "other"])
+    for (const name of ["FIX", "other"])
       await mkdir(join(dir, name, "node_modules"), { recursive: true });
     const found = execFileSync("find", [dir, ...findPackages(dir, tracked)], { encoding: "utf8" });
     const names = found
@@ -39,6 +39,6 @@ it.each([
       .split("\n")
       .map((path) => path.slice(dir.length + 1))
       .toSorted();
-    expect(names).toEqual([...(made ? ["fix/node_modules"] : []), "other/node_modules"]);
+    expect(names).toEqual([...(made ? ["FIX/node_modules"] : []), "other/node_modules"]);
   },
 );
