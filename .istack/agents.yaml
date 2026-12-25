@@ -73,7 +73,3 @@ routing:
     agent: claude-code
     model: default
     fallback: {agent: codex, model: default}
-
-# At first every ticket waits for the user's one-tap dispatch approval. Once the ledger shows
-# routing is reliable, set low to false so low-risk tickets go straight through.
-dispatch_approval: {low: true, medium: true, high: true}
