@@ -3,6 +3,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { afterEach, expect, it } from "vitest";
 import {
+  approveBoth,
   type BothOptions,
   type BothRepos,
   bothRepos,
@@ -37,10 +38,7 @@ async function theirCall(options: BothOptions = {}) {
 it("reads out and answers the questions of its own repo's agents", SCRIPTS, async () => {
   const { b, say } = await theirCall();
   await b.sync();
-  for (const repo of [OWN, SECOND]) {
-    await expect.poll(() => b.state(repo), SOON).toBe("awaiting_approval");
-    await b.approve(repo);
-  }
+  await approveBoth(b);
   await expect.poll(b.working, SOON).toEqual([OWN, SECOND]);
   b.inStore((s) => {
     for (const repo of [OWN, SECOND]) {
@@ -93,9 +91,8 @@ it("is told that a rough version is made now, unless iStack is off there", SCRIP
 it("still turns iStack's own autopilot off, and not its own repo's", SCRIPTS, async () => {
   const { b, say } = await theirCall();
   await b.sync();
+  await approveBoth(b);
   for (const repo of [OWN, SECOND]) {
-    await expect.poll(() => b.state(repo), SOON).toBe("awaiting_approval");
-    await b.approve(repo);
     const { offer } = await b.get<AutopilotView>(ROUTES.autopilot, repo);
     await b.post(ROUTES.autopilotOn, { repo, version: offer?.version, bed: false });
   }

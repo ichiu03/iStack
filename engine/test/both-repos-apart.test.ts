@@ -1,7 +1,7 @@
 // What one repo's set must not take from another's, or write on it, with iStack at work on two: the minutes the
 // user looked, tries, the Mac while a check runs, the user's no to merges, and what they were told.
 import { writeFile } from "node:fs/promises";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import {
   type BothOptions,
   type BothRepos,
@@ -28,9 +28,7 @@ import { foldAttempts, readLedger } from "../src/ledger/ledger.ts";
 import { OtherRepos } from "../src/other-repos.ts";
 import { wrongWith } from "../src/wrong-with.ts";
 
-const closing: (() => unknown)[] = [];
-afterEach(async () => {
-  for (const close of closing.splice(0)) await close();
+afterEach(() => {
   vi.unstubAllEnvs();
 });
 afterEach(closeWorlds);
@@ -52,8 +50,11 @@ const rowsOf = async (b: BothRepos) =>
 it("the minutes the user looked at a change go on its own repo's row", FLOW, async () => {
   const minutes = vi.spyOn(ReviewMinutes.prototype, "poll");
   const b = await world();
-  for (const repo of [OWN, SECOND]) await b.approve(repo);
-  await mergedAll(b, [OWN, SECOND]);
+  // iStack's own row comes first, so that a look that takes both for one finds that.
+  for (const repo of [OWN, SECOND]) {
+    await b.approve(repo);
+    await mergedAll(b, [repo]);
+  }
   const look = { repo: SECOND, number: TICKET, visit: "v", pr: PR, waits: "check", ms: 120_000 };
   expect(await b.post(ROUTES.conductorLooked, look)).toMatchObject({ status: 200 });
   // The engine's own watches, looking now.
@@ -120,7 +121,7 @@ const theirs = (p: Awaited<ReturnType<typeof plantedWorld>>, state: "in_review" 
 it("plants nothing while the other repo's work wants a check, unless that one is off", async () => {
   for (const state of ["in_review", "approved"] as const) {
     const p = await plantedWorld([onPlant("fix")]);
-    closing.push(() => p.close());
+    onTestFinished(() => p.close());
     theirs(p, state);
     await writeFile(p.w.file("settings"), `planted_every=1\n${ON}`);
     await p.plant();
@@ -146,7 +147,7 @@ it("a planted check that runs gives way to the other repo's change", async () =>
     },
   };
   const p = await plantedWorld([], { reviewers: [reviewer as never] });
-  closing.push(() => p.close());
+  onTestFinished(() => p.close());
   await writeFile(p.w.file("settings"), `planted_every=1\n${ON}`);
   await p.plants.poll();
   await asked.promise;
@@ -160,7 +161,7 @@ it("a planted check that runs gives way to the other repo's change", async () =>
 
 it("plants nothing in a repo that went off while the change was made", async () => {
   const p = await plantedWorld([onPlant("fix")]);
-  closing.push(() => p.close());
+  onTestFinished(() => p.close());
   let asks = 0;
   await p.plant(p.newPlants({ holds: async () => (asks++ ? "it is off" : null) }));
   expect([asks, p.rows()]).toEqual([2, []]);
@@ -168,13 +169,13 @@ it("plants nothing in a repo that went off while the change was made", async () 
 
 it("starts no run in a repo that went off while GitHub was asked about its ticket", async () => {
   const w = await startsWorld(issue(7, DOCS_TICKET));
-  closing.push(() => w.close());
+  onTestFinished(() => w.close());
   const { runner } = w;
   const places = { workDir: w.file("work"), runsDir: w.file("runs") };
   let asks = 0;
   const holds = async () => (asks++ ? "it is off" : null);
   const store = openStore(w.file("conductor.db"));
-  closing.push(() => store.close());
+  onTestFinished(() => store.close());
   await expect(
     launch(store, { repo: OWN, number: 7 }, { ...runner.deps, runner, places, holds }),
   ).rejects.toThrow("it is off");
@@ -263,7 +264,7 @@ it(
 
 it("what was told of one repo's autopilot leaves the other's to be told", async () => {
   const w = await startsWorld(issue(7, DOCS_TICKET));
-  closing.push(() => w.close());
+  onTestFinished(() => w.close());
   const on_at = w.clock.now.toISOString();
   w.inStore((s) => {
     for (const repo of [SECOND, OWN]) {
@@ -277,7 +278,7 @@ it("what was told of one repo's autopilot leaves the other's to be told", async 
 
 it("the window can't say anything of another repo's rough version", async () => {
   const x = await roughWorld();
-  closing.push(() => x.close());
+  onTestFinished(() => x.close());
   const id = await x.ask();
   await x.look();
   const second = x.engine({ repo: SECOND, own: OWN });

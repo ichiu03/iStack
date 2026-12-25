@@ -4,7 +4,13 @@ import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { type BothRepos, bothGoing, closeAll, SOON } from "../../test-support/both-repos-world.ts";
+import {
+  approveBoth,
+  type BothRepos,
+  bothGoing,
+  closeAll,
+  SOON,
+} from "../../test-support/both-repos-world.ts";
 import { OWN, SECOND } from "../../test-support/repo-pair.ts";
 import { TICKET } from "../../test-support/review-world.ts";
 import { type OpenQuestions, ROUTES } from "../src/api.ts";
@@ -23,10 +29,7 @@ async function told(b: BothRepos, repo: string): Promise<string> {
 
 it("a question and its answer stay in the repo whose agent asked", async () => {
   const b = await bothGoing({ held: true });
-  for (const repo of [OWN, SECOND]) {
-    await expect.poll(() => b.state(repo), SOON).toBe("awaiting_approval");
-    await b.approve(repo);
-  }
+  await approveBoth(b);
   await expect.poll(b.working, SOON).toEqual([OWN, SECOND]);
   for (const [repo, question] of Object.entries(ASKED)) {
     const one = { question, options: ["This", "That"], why: "All of it hangs on it.", waits: [] };

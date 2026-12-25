@@ -953,9 +953,14 @@ on this Mac: this repo is public, so no other repo's name is ever written in it.
   what is being filed, a merge GitHub was already asked for, and an undo. Nothing new starts, what was approved
   waits, autopilot there is over, and an app open to be tried is closed. A line in the settings that can't be read
   counts as off. Each part asks for itself, just before it starts something (`holds`); iStack's own has nothing to ask.
+- **Keep the line, and write `=off`.** A repo whose line is deleted is as off only until the engine starts again. From
+  then on it has no set: nothing settles a merge or an undo that was under way there, and the last guard, which goes by
+  the settings, no longer looks for its name in what goes to another repo.
 - **A repo iStack can't work on** (`wrongWith`): one GitHub refuses to this Mac's login or lets it only read, one
   with no commit, or one with no `pnpm-lock.yaml` at its top. Its runs wait with that sentence and lose no try, and
-  it is looked at again every 30 seconds. Nothing of that holds up another repo.
+  it is looked at again every 30 seconds. A step that fails there asks the same first (`isOutsideOn`, `wrong-with.ts`), and
+  counts as stopped from outside, so a run or a small pull request that is under way loses none either. GitHub's limit
+  on asking says nothing of the repo. It holds up nothing in another repo but planted checks, while a change of its waits for a check.
 - **Which repo a request is about** (`which-repo.ts`): a read says `?repo=`, a write `repo` in its body, and with
   neither it is iStack's own. One that isn't on is refused, whatever the route. The daily limit, the names, the
   roles and the other settings are for all repos at once. `GET /repos` lists the repos, with what waits for the
@@ -979,7 +984,8 @@ What keeps them apart:
   line breaks counts as stopped from outside, not as a failed try.
 - **At once.** Each repo has watches of its own on the one store. A review or a planted check is ended only by
   its own repo's; the limit on reviews at once counts all repos' (`isTaken`, `conductor/verdict.ts`), and one
-  planted check runs at a time over all of them.
+  planted check runs at a time over all of them. It gives way to a change that waits for its check in any repo that is
+  on, as both install packages on the one Mac.
 - **Money.** There is one daily limit for all repos: `spentSince` (`conductor/day-spend.ts`) counts the runs, checks,
   planted checks and Alfred's answers of each, and at the limit what is going in any of them is paused. Only the
   ledger keeps their numbers apart.
@@ -998,7 +1004,7 @@ What keeps them apart:
   the folder the call is in (the skill's `whose.sh`), and say nothing in a copy of two of the repos. What a call
   about another repo asked for stays, and iStack's own file says only that something does. Autopilot covers
   iStack's own tickets, so such a call can turn it off and no more; agents' questions are read out, and answered, only on a
-  call about their own repo.
+  call about their own repo. What those scripts ask of iStack names the repo of the call (`about`, the skill's `engine.sh`).
 - **The last guard** (`private-names.ts`), beside the secret scan. A push (its files, their names, its
   messages), a pull request, an issue, a comment or a label to one repo that names another in the settings, on
   or off, is refused with the reason, unless GitHub says that anyone can read that one; when GitHub can't be

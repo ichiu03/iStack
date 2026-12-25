@@ -345,3 +345,11 @@ export function looksOf(kind: { prototype: { poll(): Promise<void> } }) {
     await expect.poll(least, SOON).toBe(true);
   };
 }
+
+/** Has the user say yes to each repo's ticket, once it waits for that. */
+export async function approveBoth(b: BothRepos): Promise<void> {
+  for (const repo of [OWN, SECOND]) {
+    await expect.poll(() => b.state(repo), SOON).toBe("awaiting_approval");
+    await b.approve(repo);
+  }
+}
