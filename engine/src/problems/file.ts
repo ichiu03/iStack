@@ -25,7 +25,7 @@ import type { Problem } from "./rows.ts";
 const AGAIN = "Press File it again: nothing is filed twice";
 const FIRST = "01";
 
-export interface FileDeps extends RouteDeps, Pick<AlfredDeps, "apart"> {
+export interface FileDeps extends RouteDeps, Pick<AlfredDeps, "own"> {
   /** Whether this engine can start the work. */
   starts: boolean;
 }
@@ -125,7 +125,7 @@ export async function fileDraft(
   const { draft, base, number, repo } = problem;
   const secret = findSecret(`${draft?.title}\n${draft?.body}`);
   if (secret) throw new Shown(`Nothing was filed: the draft holds what looks like ${secret}.`);
-  await refuseDrafts(deps.apart, { repo, drafts: draft ? [draft] : [] });
+  await refuseDrafts({ ...deps, gh: run.gh }, { repo, drafts: draft ? [draft] : [] });
   if (!base) {
     const filed = problem.filed ?? (await fileNew(problem, run));
     made(filed);

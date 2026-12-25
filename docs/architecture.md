@@ -888,8 +888,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
 - `agent.<name>=on|off`: the user's switch for a registry agent (`<name>` is its key in
   `.istack/agents.yaml`, e.g. `agent.codex=off`). Missing means the registry's `enabled`. The app
   never writes the registry: it is the project's shared default.
-- `repo.<owner>/<name>=on|off`: another repo iStack works on, by hand only ("More than one repo"). An odd
-  one is refused, never skipped.
+- `repo.<owner>/<name>=on|off`: another repo iStack works on, by hand only ("More than one repo"). A line that
+  begins with `repo` and is anything else is refused, never skipped.
 
 ## More than one repo
 iStack's own repo is the `repo:` line of `.istack/agents.yaml`. Any other is a line of the settings, which stay
@@ -898,16 +898,19 @@ on this Mac: this repo is public, so no other repo's name is ever written in it.
 is here keeps the others apart from it once it works on them too.
 - **An odd line** (`repo.` with no repo's name, or neither on nor off) may be a private repo's. So until it is
   put right no run starts, no call's script prints anything and nothing is written to GitHub, each saying which
-  line it is. The engine says it as it starts too.
+  line it is. The engine says it as it starts too, or how many other repos it knows. A run that is at work as a
+  line breaks counts as stopped from outside, not as a failed try.
 - **At once.** Each repo has watches of its own on the one store. A review or a planted check is ended only by
   its own repo's; the limit on reviews at once counts all repos' (`isTaken`, `conductor/verdict.ts`), and one
   planted check runs at a time over all of them.
 - **Folders** (`kept-places.ts`). Alfred, his drafts and rough versions and every checking agent are denied all
-  the engine keeps (`everyPlace`): each works on a copy in a temp folder. A run can't be denied `work/` and
-  `runs/` whole, as its own clone and log are there, so it is denied every other repo's by name, and all there
-  is for calls (`othersPlaces`): those there are and those the settings name. That is on top of the rule that
-  hides the whole home folder. Other work's temp folders in `/tmp` aren't in these lists, and a repo turned on
-  after a run began is covered for it by that rule alone.
+  the engine keeps (`everyPlace`): each works on a copy elsewhere. A run is denied `work/`, `runs/`, all there is
+  for calls and every temp folder whole (`othersPlaces`), as copies of code are in temp folders too, and its own
+  clone, outbox, playbooks and temp folders are let back in (`letIn`): for reading, unlike for writing, the
+  sandbox puts what is allowed over the folder it is in. No list names another repo, since Claude Code tells the
+  agent what it may not read. The shell of a check and of a rough version is denied the temp folders the same way
+  (`othersTemps`). This is on top of the rule that hides the whole home folder, and only while there is
+  another repo: a run that began before one was turned on has that rule alone.
 - **For calls.** `agent-drafts.md` and `rough.md` are one set per repo (`callFile`, `alfred/call-file.ts`):
   iStack's own beside the settings, any other's in `calls/<owner>/<name>/`. The scripts pick by the remotes of
   the folder the call is in (the skill's `whose.sh`), and say nothing in a copy of two of the repos. What a call
@@ -918,8 +921,9 @@ is here keeps the others apart from it once it works on them too.
   asked, it counts as private. Pushes are looked over in `pushIncoming`, every `gh` call that writes in
   `guarded`, and drafts filed on a call in `whose.sh`. The reason never says the name, for a run's next agent
   is told it.
-- **What the guard doesn't do:** it catches the name, `owner/name` in any case and as addresses, JSON and HTML
-  write it. It doesn't catch the name without its owner, nor code or words copied without it: what keeps those
+- **What the guard doesn't do:** it catches the name, `owner/name` in any case and as addresses, JSON, Markdown
+  and HTML write it. It doesn't look over an undo's push, whose code is on that repo already, nor what a cloud run
+  is sent, which is encrypted. It doesn't catch the name without its owner, nor code or words copied without it: what keeps those
   apart is that no agent on one repo can read another's.
 
 ## Name tags
@@ -955,6 +959,8 @@ is here keeps the others apart from it once it works on them too.
   - `outcome`: `recorded_at`, `pr`, `outcome`. A later fact, such as a revert.
   - Either has `repo` when it is of another repo than iStack's own, in lower case. None means iStack's own, as
     in every line from before there was another. `pnpm ledger record` and `mark` take `--repo <owner>/<name>`.
+    With another repo in the settings, `record` wants `--transcript` for a run's branch: those are named alike in
+    every repo.
 - Folding: the latest attempt line per repo and PR, with its outcome set by the latest line about that PR.
   Rows with no PR are never merged: each is its own attempt.
 - Numbers, labels and ids only, never transcript text. A malformed line or an unknown schema
@@ -1431,8 +1437,8 @@ is here keeps the others apart from it once it works on them too.
   (`denyWrite`, which wins over any allowance). Reads: `blockReadsOutsideWorkingDirectories`
   hides the home folder and other users' folders except the working folders Claude Code opens
   (the clone, the outbox, its session temp, parts of `~/.claude`). `denyRead` and `denyWrite` also
-  name the engine's mirrors, ticket store (with its `-wal` and `-shm`), ledger and settings, other repos'
-  clones and logs and all that is for calls ("More than one repo"), and
+  name the engine's mirrors, ticket store (with its `-wal` and `-shm`), ledger and settings, the folders
+  other repos' work is in ("More than one repo"), and
   Claude Code's shared temp folder (`/tmp/claude-<uid>`, `/private/tmp/claude-<uid>`:
   `SHARED_TEMP`, the user's own sessions' files), and `denyRead` the usual credential files
   (`~/.gitconfig`, `~/.ssh`, `~/.aws`, `~/.npmrc`, `~/.config/gh`, `~/.git-credentials`,

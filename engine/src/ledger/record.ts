@@ -6,7 +6,7 @@ import {
   type AttemptRow,
   appendRow,
   foldAttempts,
-  isOfPr,
+  isOf,
   type Outcome,
   type OutcomeRow,
   readLedger,
@@ -38,6 +38,8 @@ export interface RecordDeps extends LedgerDeps {
   gh: Gh;
   reader: TranscriptReader;
   prices: PriceTable;
+  /** Whether there is another repo, whose runs may be on branches of the same name. */
+  several?: boolean;
 }
 
 interface PullRequest {
@@ -60,12 +62,20 @@ async function labelsOf(gh: Gh, ticket: number | null) {
   return ticketLabels(issue.labels);
 }
 
+/** A run's branch, which is named alike in every repo (dispatch.ts). */
+const RUN_BRANCH = /^istack\//;
+
 export async function recordAttempt(options: RecordOptions, deps: RecordDeps): Promise<AttemptRow> {
   const { pr, transcript, from, to, reviewMinutes } = options;
   const gh = forRepo(deps.gh, deps.repo);
   const fields = "headRefName,state,closingIssuesReferences";
   const pull = JSON.parse(await gh(["pr", "view", String(pr), "--json", fields])) as PullRequest;
   const ticket = pull.closingIssuesReferences[0]?.number ?? null;
+  if (deps.several && !transcript && RUN_BRANCH.test(pull.headRefName)) {
+    throw new Error(
+      `Branch ${pull.headRefName} may be a run's in another of your repos too, so its transcripts can't be told apart: name this one's with --transcript.`,
+    );
+  }
   const used = await deps.reader.read({ branch: pull.headRefName, transcript, from, to });
   const priced = priceUsage(deps.prices, used);
   const row: AttemptRow = {
@@ -97,9 +107,9 @@ export async function markOutcome(
   outcome: Outcome,
   deps: LedgerDeps,
 ): Promise<OutcomeRow> {
-  const of = rowRepo(deps.repo, deps.own ?? deps.repo);
+  const { repo, own = repo } = deps;
   const attempts = foldAttempts(await readLedger(deps.ledger));
-  if (!attempts.some((attempt) => isOfPr(attempt, pr, of))) {
+  if (!attempts.some((attempt) => attempt.pr === pr && isOf(attempt, repo, own))) {
     throw new Error(`The ledger has no attempt for PR ${pr}; record it first.`);
   }
   const line: OutcomeRow = {
@@ -107,7 +117,7 @@ export async function markOutcome(
     kind: "outcome",
     recorded_at: deps.now().toISOString(),
     pr,
-    ...of,
+    ...rowRepo(repo, own),
     outcome,
   };
   await appendRow(deps.ledger, line);

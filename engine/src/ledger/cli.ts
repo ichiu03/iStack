@@ -44,12 +44,15 @@ function optionalMinutes(value: string | undefined): number | undefined {
 }
 
 /** The repo a pull request is of: iStack's own, or the one of `--repo`, which must be on. */
-async function whose(asked: string | undefined): Promise<{ repo: string; own: string }> {
+async function whose(
+  asked: string | undefined,
+): Promise<{ repo: string; own: string; several: boolean }> {
   const repos = await reposOf(settingsPath(process.env), registryPath(import.meta.dirname));
   const repo = asked ? reposOn(repos).find((one) => sameRepo(one, asked)) : repos.own;
   return {
     repo: repo ?? fail(`--repo must be one iStack is on for, not ${asked}`),
     own: repos.own,
+    several: repos.others.length > 0,
   };
 }
 

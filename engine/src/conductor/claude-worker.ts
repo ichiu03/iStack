@@ -38,8 +38,8 @@ export interface WorkerOptions {
 }
 
 /**
- * What sandboxed Bash may write and read besides its clone and outbox (see sandboxFor). A denial
- * wins over any allowance.
+ * What sandboxed Bash may write and read besides its clone and outbox (see sandboxFor). For writing a denial
+ * wins over any allowance; for reading, an allowance of what is in a denied folder wins (letIn).
  */
 export interface Sandbox {
   allowWrite: string[];
@@ -124,6 +124,19 @@ export function sandboxFor(
     denyRead: [...engineFiles, ...HOME_SECRETS.map((name) => `~/${name}`), ...SHARED_TEMP],
   };
 }
+
+/**
+ * The sandbox with whole folders shut for reading, `own` in them let back in: what is a repo's own is named to
+ * its agent, and what is another's never is (kept-places.ts).
+ */
+export const letIn = (sandbox: Sandbox, shut: string[], own: string[]): Sandbox =>
+  shut.length === 0
+    ? sandbox
+    : {
+        ...sandbox,
+        denyRead: [...sandbox.denyRead, ...shut],
+        allowRead: [...new Set([...sandbox.allowRead, ...own])],
+      };
 
 /** Claude Code's default temp folder, shared by every session of this user. */
 export const SHARED_TEMP = ["/tmp", "/private/tmp"].map(

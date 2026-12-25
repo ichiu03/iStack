@@ -15,14 +15,16 @@ own_repo() {
   local at; at="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/../../../.istack/agents.yaml"
   [ ! -f "$at" ] || sed -nE 's/^repo:[[:space:]]*"?([^"[:space:]#]+).*/\1/p' "$at" | lower
 }
-# The other repos in the settings, on or off, in lower case. Fails for a line that can't be read: it may be
-# a private repo's.
+# The other repos in the settings, on or off, in lower case. Fails for a line that can't be read, and for a
+# file that can't: it may be a private repo's.
 other_repos() {
-  [ -f "$settings" ] || return 0
-  OWN="$(own_repo)" perl -ne 'next unless /^\s*repo\./i; s/\s+$//;
+  local text
+  [ -e "$settings" ] || return 0
+  text="$(cat "$settings")" || { echo "iStack's settings can't be read, so nothing can be kept from another repo." >&2; return 1; }
+  OWN="$(own_repo)" perl -C0 -ne 'next unless /^[^a-z0-9#]*repo/i; s/\s+$//;
     m{^repo\.([a-z0-9][a-z0-9_-]*/(?!\.{1,2}=)[\w.-]+)=(?:on|off)$}i && $1 !~ /\.git$/i or do {
       print STDERR "line $. of the settings file is not one iStack can read: one for another repo reads repo.<owner>/<name>=on, or =off\n"; exit 1 };
-    print lc($1), "\n" if lc($1) ne $ENV{OWN}' "$settings"
+    print lc($1), "\n" if lc($1) ne $ENV{OWN}' <<< "$text"
 }
 # The one of the other repos that this copy is of; nothing for iStack's own, or for a folder of none of
 # them. Fails when it is a copy of two of the user's repos: the call could then be about either.
@@ -42,8 +44,22 @@ call_file() {
   local of; of="$(whose)" || return 1
   printf '%s' "$(dirname "$settings")/${of:+calls/$of/}$1"
 }
+# Says "yes" when what is on stdin names the repo $1, in a text for the repo $2, and "no" when it doesn't: the
+# patterns of engine/src/private-names.ts, on bytes, as a draft may hold some that are no UTF-8.
+names_it() {
+  NAME="$1" TO="$2" perl -C0 -0777 -ne 'my ($o, $n) = split m{/}, $ENV{NAME};
+    my $end = "(?![a-z0-9]|[_-][a-z0-9])";
+    my $but = index($ENV{TO}, "$ENV{NAME}.") == 0 ? "(?!" . quotemeta(substr $ENV{TO}, length $ENV{NAME}) . "$end)" : "";
+    my $start = qr{(?:^|[^a-z0-9-]|%[0-9a-f]{2}|\\(?:[nrt]|u00[0-2][0-9a-f]|x[0-2][0-9a-f])|\[[\d;]{0,16}m)}i;
+    my $around = qr{(?:[ \t\x60*"\x27]|</?[a-z]{1,8}>){0,3}}i;
+    my $one = qr{(?:\\{0,4}/|%(?:25){0,3}2f|\\{1,4}(?:u00|x)2f|&\x230{0,4}47;|&\x23x0{0,4}2f;|&sol;)}i;
+    my $unseen = qr/(?:\x1b|\x9b|\\(?:u001b|x1b|0?33|e))\[[\d;:?]{0,32}[@-~]|\0|\xe2\x80[\x8b-\x8f]|\xe2\x81[\xa0-\xa4]|\xef\xbb\xbf|\xe1\xa0\x8e|\xc2\xad/i;
+    my $named = qr/$start\Q$o\E$around(?:$one){1,3}$around\Q$n\E$but$end/i;
+    my $shown = $_; $shown =~ s/$unseen//g;
+    print $_ =~ $named || $shown =~ $named ? "yes" : "no"'
+}
 # Fails when what is on stdin, called $1, names another of the user's repos than the one it goes to, unless
-# GitHub says that anyone can read that one. It catches the name (engine/src/private-names.ts), not code.
+# GitHub says that anyone can read that one, and when it can't be looked over. It catches the name, not code.
 no_other_repo() {
   local others own to text one
   text="$(cat)"
@@ -52,13 +68,11 @@ no_other_repo() {
   if [ -n "${GH_REPO:-}" ]; then to="$(lower <<< "$GH_REPO")"; else to="$(whose)" || return 1; to="${to:-$own}"; fi
   while IFS= read -r one; do
     [ -n "$one" ] && [ "$one" != "$to" ] || continue
-    TO="$to" NAME="$one" perl -CS -0777 -ne 'my ($o, $n) = split m{/}, $ENV{NAME};
-      my $end = "(?![a-z0-9]|[_-][a-z0-9])";
-      my $but = index($ENV{TO}, "$ENV{NAME}.") == 0 ? "(?!" . quotemeta(substr $ENV{TO}, length $ENV{NAME}) . "$end)" : "";
-      my $slash = qr{[ \t]{0,3}(?:\\{0,4}/|%(?:25){0,3}2f|&#0{0,4}47;|&#x0{0,4}2f;|&sol;)[ \t]{0,3}}i;
-      my $shown = s/(?:\e|\\(?:u001b|x1b|0?33|e))\[[\d;:?]*[@-~]|[\p{Cf}\0]//gir;
-      my $named = qr/(?<![a-z0-9-])\Q$o\E$slash\Q$n\E$but$end/i;
-      exit !($_ =~ $named || $shown =~ $named)' <<< "$text" || continue
+    case "$(names_it "$one" "$to" <<< "$text")" in
+      no) continue ;;
+      yes) ;;
+      *) echo "$1 couldn't be looked over for the names of your other repos. Nothing was filed." >&2; return 1 ;;
+    esac
     [ "$(gh api "repos/$one" --jq .visibility 2>/dev/null < /dev/null || true)" != public ] || continue
     echo "$1 names $one, another of your repos, which GitHub doesn't show as public. Nothing was filed: take it out first." >&2
     return 1

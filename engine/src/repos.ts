@@ -17,6 +17,12 @@ const NAME = /^[a-z0-9][a-z0-9_-]{0,38}\/(?!\.{1,2}$)[\w.-]{1,100}$/i;
 /** Whether two names are one repo: GitHub tells no difference by case. */
 export const sameRepo = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
+/** Thrown for a line that can't be read. Nobody's work is at fault: an engine that meets it only waits. */
+export class OddSettings extends Error {}
+
+/** What any line about a repo begins with, however it is mistyped after that; one behind a `#` says nothing. */
+const ABOUT = /^[^a-z0-9#]*repo/i;
+
 /** What a `repo.` line says, or what is wrong with it, for `line N of the settings file …`. */
 function readLine(line: string): { repo: string; on: boolean } | string {
   const [, repo = "", value = ""] = /^repo\.([^=]*)=?(.*)$/.exec(line) ?? [];
@@ -34,10 +40,10 @@ function readLine(line: string): { repo: string; on: boolean } | string {
 export async function readRepos(settingsFile: string, own: string): Promise<Repos> {
   const others = new Map<string, { repo: string; on: boolean }>();
   for (const [index, raw] of (await readLines(settingsFile)).entries()) {
-    if (!/^\s*repo\./i.test(raw)) continue;
+    if (!ABOUT.test(raw)) continue;
     const line = readLine(raw.trimEnd());
     if (typeof line === "string") {
-      throw new Error(
+      throw new OddSettings(
         `line ${index + 1} of the settings file ${line}: one for another repo reads repo.<owner>/<name>=on, or =off`,
       );
     }

@@ -34,9 +34,9 @@ interface OfRepo {
 export const rowRepo = (repo: string, own: string): OfRepo =>
   sameRepo(repo, own) ? {} : { repo: repo.toLowerCase() };
 
-/** Whether a row is of the pull request `pr` of a repo, by what its rows carry (rowRepo): never by its number alone. */
-export const isOfPr = (row: OfRepo & { pr: number | null }, pr: number, of: OfRepo): boolean =>
-  row.pr === pr && row.repo === of.repo;
+/** Whether a row is `repo`'s: it says so, or it says nothing and that is iStack's own. */
+export const isOf = (row: OfRepo, repo: string, own: string): boolean =>
+  sameRepo(row.repo ?? own, repo);
 
 /**
  * One attempt at a ticket, behind one PR, or a conductor run that opened none (`pr` null,

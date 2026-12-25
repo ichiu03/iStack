@@ -2,7 +2,7 @@
 // and once they have said yes or no it goes in the ledger (`ReviewMinutes`), as `review_minutes` of the pull
 // request's attempt. See docs/architecture.md, "Review time and approvals".
 import type { RoutedTicket, TicketKey } from "../api.ts";
-import { appendRow, foldAttempts, isOfPr, readLedger, rowRepo } from "../ledger/ledger.ts";
+import { appendRow, foldAttempts, isOf, readLedger } from "../ledger/ledger.ts";
 import type { LookRow } from "./look-rows.ts";
 import type { Runner } from "./run.ts";
 import { openStore, Refusal, type TicketStore } from "./store.ts";
@@ -95,9 +95,8 @@ export class ReviewMinutes extends Watch<ReviewMinutesDeps> {
     }
     if (!times.length) return;
     const rows = foldAttempts(await readLedger(ledgerFile));
-    const of = rowRepo(repo, own);
     for (const [pr, ms] of times) {
-      const row = rows.find((one) => isOfPr(one, pr, of));
+      const row = rows.find((one) => one.pr === pr && isOf(one, repo, own));
       if (row?.review_minutes === null) {
         const recorded_at = runner.now().toISOString();
         await appendRow(ledgerFile, { ...row, recorded_at, review_minutes: minutesOf(ms) });

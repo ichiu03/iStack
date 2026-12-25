@@ -86,7 +86,7 @@ All five are done; `docs/architecture.md`, "More than one repo", says how.
 ## 3. Keeping private things private
 - **Already apart:** GitHub calls, pushes, PRs, issues, mirrors, clones, logs, conversations and the mistakes log all go by the run's own repo. A private repo's Actions logs and artifacts stay in that repo.
 - **The repo's name:** only in `~/.istack/settings`. iStack's docs, tests, tickets and commits use a pretend name.
-- **Agents on any repo:** done, in `src/kept-places.ts`. Alfred and the reviewers are denied all the engine keeps; a worker is denied every other repo's folders by name, as `work/` whole would hide its own clone.
+- **Agents on any repo:** done, in `src/kept-places.ts`. Alfred and the reviewers are denied all the engine keeps; a worker is denied `work/`, `runs/` and the temp folders whole, with its own let back in, so that no list tells it another repo's name. The sandbox itself was tried on Linux only: try one run on the Mac before the second repo is turned on.
 - **Call files:** done, one set per repo (trap 5).
 - **Last guard:** done, in `src/private-names.ts`. It reads what goes out, not the repo's list alone: a repo in the settings counts as private unless GitHub says it is public. It catches the name, not copied code; the denials are what protect code.
 

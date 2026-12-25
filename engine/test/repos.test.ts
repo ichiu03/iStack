@@ -50,6 +50,10 @@ describe("the repos iStack works on", () => {
     ["repo.octo/second", "turns its repo neither on nor off"],
     ["Repo.octo/second=on", "names no GitHub repo"],
     [" repo.octo/second=on", "names no GitHub repo"],
+    ["repo:octo/second=on", "names no GitHub repo"],
+    ["repos.octo/second=on", "names no GitHub repo"],
+    ["repo .octo/second=on", "names no GitHub repo"],
+    ["\ufeffrepo.octo/second=on", "names no GitHub repo"],
   ])(
     "are refused whole for the odd line %j, saying which, why, what one looks like, and no name",
     async (line, why) => {
@@ -59,6 +63,10 @@ describe("the repos iStack works on", () => {
       await expect(asked).rejects.not.toThrow(/octo|second/);
     },
   );
+
+  it("take nothing from a line behind a #", async () => {
+    expect((await read("# repo.octo/second=on")).others).toEqual([]);
+  });
 
   it("go with iStack's own as the registry names it, and stay as other settings are written", async () => {
     const registry = join(await tempDir(), "agents.yaml");

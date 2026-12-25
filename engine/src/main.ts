@@ -14,7 +14,7 @@ import { Starts } from "./conductor/starts.ts";
 import { storePath } from "./conductor/store.ts";
 import { Undos } from "./conductor/undo.ts";
 import { runGh } from "./gh.ts";
-import { everyPlace } from "./kept-places.ts";
+import { everyPlace, othersTemps } from "./kept-places.ts";
 import { ledgerPath } from "./ledger/ledger.ts";
 import { loadPrices } from "./ledger/prices.ts";
 import { type Apart, apart, guarded } from "./private-names.ts";
@@ -91,7 +91,8 @@ function leftOpen(runs: ReturnType<typeof dispatch>) {
 try {
   const repo = await readRepo(registryFile);
   // Whatever goes to GitHub for one repo is looked over for the name of another that may be private.
-  const names = apart(runGh(), () => readRepos(settingsFile, repo));
+  const repos = () => readRepos(settingsFile, repo);
+  const names = apart(runGh(), repos);
   const gh = guarded(runGh(), names);
   const runs = dispatch(gh, names);
   // Runs a stopped engine left open, noted before listening but recovered only once this engine
@@ -99,7 +100,7 @@ try {
   const left = leftOpen(runs);
   const asAlfred = {
     ...{ storeFile: ticketsFile, registryFile, settingsFile, repo, gh, env: process.env },
-    ...{ own: repo, rulesDir: rulesPath(import.meta.dirname), engineFiles, apart: names },
+    ...{ own: repo, rulesDir: rulesPath(import.meta.dirname), engineFiles },
     owner: () => runs.runner.owner(),
     agents: runs.runner.agents,
     ...(process.env.ISTACK_REMOTE_URL && { url: process.env.ISTACK_REMOTE_URL }),
@@ -122,13 +123,16 @@ try {
     tries,
   });
   // Said once, as it starts: from then on whatever would write to GitHub refuses, saying the same.
-  await readRepos(settingsFile, repo).catch((error: Error) =>
-    console.error(`istack engine: ${error.message}. Nothing goes to GitHub until it is put right`),
+  await repos().then(
+    ({ others }) => others.length && console.log(`istack engine: other repos: ${others.length}`),
+    ({ message }: Error) =>
+      console.error(`istack engine: ${message}. Nothing goes to GitHub until it is put right`),
   );
   console.log(`istack engine listening on http://127.0.0.1:${port} (settings: ${settingsFile})`);
   // Only once it holds the port, as for runs: reviews what comes into review from here on.
   const checkers = reviewers({
     engineFiles,
+    shut: () => othersTemps(repos),
     checksDir,
     terms: () => roleTerms("checker", { registryFile, settingsFile }),
   });

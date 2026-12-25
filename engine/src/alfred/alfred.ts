@@ -16,7 +16,6 @@ import { ownerRuns, processStart } from "../conductor/run.ts";
 import { findSecret } from "../conductor/secrets.ts";
 import { inStore, Refusal, type TicketStore } from "../conductor/store.ts";
 import { type Gh, ghPath } from "../gh.ts";
-import type { Apart } from "../private-names.ts";
 import { type Ask, askClaude } from "../review/claude.ts";
 import { copyBranch, tipOf } from "../review/clone.ts";
 import { ReviewFailure } from "../review/port.ts";
@@ -107,8 +106,6 @@ export interface AlfredDeps {
   /** iStack's own repo, whose call files are where they always were; `repo` by default. */
   own?: string;
   gh: Gh;
-  /** What of a text for GitHub names another repo that may be private (private-names.ts). */
-  apart?: Apart;
   env: NodeJS.ProcessEnv;
   /** His rules' folder; see rulesPath. */
   rulesDir: string;
@@ -922,7 +919,7 @@ export class Alfred {
         .map(({ title, body }) => findSecret(`${title}\n${body}`))
         .find((one) => one !== null);
       if (secret) throw new Shown(`Nothing was filed: a draft holds what looks like ${secret}.`);
-      await refuseDrafts(this.#deps.apart, request);
+      await refuseDrafts(this.#deps, request);
       if (request.revises === null) await this.#fileNew(request, run);
       else await this.#fileChange(request, request.revises, run);
       return { phase: "filed", error: null };

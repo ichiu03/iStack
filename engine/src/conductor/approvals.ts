@@ -2,7 +2,7 @@
 // were undone or fixed later. From what the ticket store, the ledger and the engine's mirror already hold;
 // what that misses is in docs/architecture.md, "Review time and approvals".
 import type { Approvals, ApprovedWrong, ReportWindow, Ticket } from "../api.ts";
-import { foldAttempts, type LedgerLine, rowRepo } from "../ledger/ledger.ts";
+import { foldAttempts, isOf, type LedgerLine } from "../ledger/ledger.ts";
 import type { Commit } from "./history.ts";
 import type { LookRow } from "./look-rows.ts";
 import type { TicketStore } from "./store.ts";
@@ -140,8 +140,7 @@ export async function approvals(
   // Its commit may be days older than the store's word of it: the engine was off when it merged.
   const commits = await history(new Date(first.at - LATER_MS));
   const tickets = store.tickets().filter((ticket) => ticket.repo === repo);
-  const { repo: of } = rowRepo(repo, own);
-  const lines = rows.filter((line) => line.repo === of);
+  const lines = rows.filter((line) => isOf(line, repo, own));
   const later: Later = { store, repo, lines, tickets, commits: commits ?? [] };
   const times = shown.map((one) => lookedMs(one, all, looks)).filter((ms) => ms > 0);
   const sum = times.reduce((total, ms) => total + ms, 0);

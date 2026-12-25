@@ -184,7 +184,7 @@ interface Live {
   /** Why a fix run's PR moved on without it (Superseded). */
   superseded?: string;
   /** Other repos' folders, which it may not read. */
-  others: string[];
+  shut: string[];
   started: number;
 }
 
@@ -338,7 +338,7 @@ export class Runner {
       over,
       drafts: [],
       tastes: [],
-      others: [],
+      shut: [],
     };
   }
 
@@ -412,8 +412,8 @@ export class Runner {
         this.conversations.folder,
         this.evidence.folder,
         this.#cloudFolder,
-        ...live.others,
       ],
+      shut: live.shut,
       deps: {
         gh: deps.gh,
         env: deps.env,
@@ -472,7 +472,7 @@ export class Runner {
     try {
       await this.#openLog(live);
       live.hard = (await readRunLimits(this.deps.registryFile)).hard_multiplier;
-      live.others = await this.#others(attempt);
+      live.shut = await this.#shut(attempt);
       await this.#resume(live);
       if (!live.stopped) {
         const work = this.#work(live, body);
@@ -489,8 +489,8 @@ export class Runner {
     this.#track(this.#watch(live, ended));
   }
 
-  /** What a run may not read of other repos'. */
-  async #others(attempt: Attempt): Promise<string[]> {
+  /** The folders that other repos' work is in, too. */
+  async #shut(attempt: Attempt): Promise<string[]> {
     const { settingsFile, registryFile } = this.deps;
     return othersPlaces(attempt, settingsFile, await reposOf(settingsFile, registryFile));
   }

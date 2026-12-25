@@ -16,8 +16,17 @@ export type NameCheck = (text: string, had?: string | null) => Promise<string | 
 /** The check of what goes to `repo`; null when there is no other repo it could name. Throws for odd settings. */
 export type Apart = (repo: string) => Promise<NameCheck | null>;
 
-/** Between an owner and a name: as it is, or as an address, JSON or HTML writes it. */
-const SLASH = String.raw`[ \t]{0,3}(?:\\{0,4}/|%(?:25){0,3}2f|&#0{0,4}47;|&#x0{0,4}2f;|&sol;)[ \t]{0,3}`;
+/**
+ * What a name follows: no letter, digit or dash, which would make it another's, but for the last one of what an
+ * address (`%2F`), JSON (`\n`) or a colour code without its ESC (`[32m`) writes for something else.
+ */
+const START = String.raw`(?:^|[^a-z0-9-]|%[0-9a-f]{2}|\\(?:[nrt]|u00[0-2][0-9a-f]|x[0-2][0-9a-f])|\[[\d;]{0,16}m)`;
+/** What may stand around either part of a name in Markdown and HTML: spaces, quotes, stars, a tag. */
+const AROUND = String.raw`(?:[ \t\x60*"']|</?[a-z]{1,8}>){0,3}`;
+/** A slash as it is, or as an address, JSON, source or HTML writes it. */
+const ONE = String.raw`(?:\\{0,4}/|%(?:25){0,3}2f|\\{1,4}(?:u00|x)2f|&#0{0,4}47;|&#x0{0,4}2f;|&sol;)`;
+/** Between an owner and a name. */
+const SLASH = `${AROUND}${ONE}{1,3}${AROUND}`;
 
 /** Where a name ends: a dot may be a sentence's, or before `git`, so what follows one doesn't make it another's. */
 const END = "(?![a-z0-9]|[_-][a-z0-9])";
@@ -28,7 +37,7 @@ function namesIt(repo: string, target: string): (text: string) => boolean {
   const [owner = "", name = ""] = repo.split("/").map(literal);
   const longer = target.toLowerCase().startsWith(`${repo.toLowerCase()}.`);
   const but = longer ? `(?!${literal(target.slice(repo.length))}${END})` : "";
-  const named = new RegExp(`(?<![a-z0-9-])${owner}${SLASH}${name}${but}${END}`, "i");
+  const named = new RegExp(`${START}${owner}${SLASH}${name}${but}${END}`, "i");
   return (text) => named.test(text) || named.test(asShown(text));
 }
 

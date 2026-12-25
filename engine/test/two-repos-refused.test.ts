@@ -18,6 +18,7 @@ import { storeAt } from "../../test-support/starts-world.ts";
 import * as fake from "../../test-support/worker-fake.ts";
 import { UNDO_MS } from "../src/api.ts";
 import { approve, waitingOn } from "../src/conductor/approval.ts";
+import { claudeTemp } from "../src/conductor/claude-worker.ts";
 import type { CloudResult } from "../src/conductor/cloud-result.ts";
 import { pushWork } from "../src/conductor/cloud-run.ts";
 import { routeTickets, routingInput } from "../src/conductor/route.ts";
@@ -119,13 +120,22 @@ it(
     });
     expect(attempt).toMatchObject({ outcome: "pr", reason: null });
     const [call] = await w.calls();
-    const { sandbox } = JSON.parse(call?.args[call.args.indexOf("--settings") + 1] ?? "{}");
-    for (const place of ["work", "runs"].map((root) => file(`${root}/${SECOND}`)))
-      expect(sandbox.filesystem.denyRead).toContain(place);
-    for (const place of ["work", "runs", `work/${repo}`, `runs/${repo}`])
-      expect(sandbox.filesystem.denyRead).not.toContain(file(place));
-    for (const place of ["rough", "rough-asked", "calls", "agent-drafts.md", "rough.md"])
-      expect(sandbox.filesystem.denyRead).toContain(file(place));
+    const settings = call?.args[call.args.indexOf("--settings") + 1] ?? "{}";
+    const { denyRead, allowRead } = JSON.parse(settings).sandbox.filesystem;
+    // Whole, so that no repo is named: Claude Code tells the agent what it may not read.
+    for (const place of ["work", "runs", "rough", "rough-asked", "calls", "agent-drafts.md"])
+      expect(denyRead).toContain(file(place));
+    for (const place of [file("rough.md"), tmpdir(), "/tmp", "/private/tmp"])
+      expect(denyRead).toContain(place);
+    expect(JSON.stringify(call)).not.toMatch(/octo\/second/);
+    // What is allowed in a folder that is shut stays open: the sandbox's own rule for reading.
+    const { worktree = "", log = "" } = attempt ?? {};
+    const beside = ["out", "tmp", "playbooks"].map((end) => log.replace(/log$/, end));
+    expect(allowRead).toEqual(
+      expect.arrayContaining([worktree, ...beside, claudeTemp(attempt?.session ?? "")]),
+    );
+    for (const place of allowRead) expect(place).not.toBe(file("work"));
+    expect(worktree.startsWith(file(`work/${repo}/`))).toBe(true);
   },
 );
 
@@ -156,10 +166,22 @@ it(
   },
 );
 
+it(
+  "a run whose work can't be sent for that isn't a failed try: it wasn't its fault",
+  ENGINE,
+  async () => {
+    const { w, attempt } = await ran(`repo.${SECOND}=on\n`, { "pr-body.md": "Fixed.\n" }, true);
+    expect(attempt).toMatchObject({ outcome: "outside", pr: null });
+    expect(attempt?.reason).toContain("line 1 of the settings file names no GitHub repo");
+    expect(gitIn(w.origin, "branch", "--list", "istack/*")).toBe("");
+  },
+);
+
 it("Alfred files no ticket that names it, and says why", async () => {
   const draft = { title: "One", body: ticketBody({ Why: `${SECOND} has it.` }) };
   const answer = { say: "Here.", question: null, drafts: [draft] };
-  const a = await alfredWorld([{ answer }], { deps: { apart: names() } });
+  const a = await alfredWorld([{ answer }]);
+  await writeFile(a.file("settings"), `repo.${SECOND}=on\n`);
   closing.push(() => a.close());
   await a.say("one thing");
   const { now } = await a.fileIt();
@@ -171,9 +193,8 @@ it("Alfred files no ticket that names it, and says why", async () => {
 });
 
 it("nor does a draft of what an agent reported go to GitHub that names it", async () => {
-  const x = await problemsWorld([{ answer: written({}, { Goal: `As ${SECOND}.` }) }], {
-    deps: { apart: names() },
-  });
+  const x = await problemsWorld([{ answer: written({}, { Goal: `As ${SECOND}.` }) }]);
+  await writeFile(x.file("settings"), `repo.${SECOND}=on\n`);
   closing.push(() => x.close());
   x.wrong();
   const draft = await x.yes(await x.first());

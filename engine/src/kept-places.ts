@@ -1,7 +1,8 @@
 // Where the engine keeps what is of one repo or another, for denying it: which of it no agent may read, and
-// which a run may not, of repos that aren't its own. Named one by one, on top of the rule that shuts the whole
-// home folder (claude-worker.ts, review/claude.ts). See docs/architecture.md, "More than one repo".
-import { readdir } from "node:fs/promises";
+// which a run may not, of repos that aren't its own. On top of the rule that shuts the whole home folder
+// (claude-worker.ts, review/claude.ts). See docs/architecture.md, "More than one repo".
+import { readdir, realpath } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { Attempt } from "./api.ts";
 import { type Repos, sameRepo } from "./repos.ts";
@@ -32,39 +33,41 @@ export const everyPlace = ({ ticketsFile, settingsFile, ledgerFile }: OwnFiles):
   ...callPlaces(settingsFile),
 ];
 
-/** What is in `dir`, whole, but for the entry `name`, whatever its case. */
-async function allBut(dir: string, name: string): Promise<string[]> {
-  const there = await readdir(dir).catch(() => []);
-  return there
-    .filter((one) => one.toLowerCase() !== name.toLowerCase())
-    .map((one) => join(dir, one));
-}
+/** The temp folders of this Mac: every other run's, review's and Alfred's work is in one, copies of code too. */
+const temps = async (): Promise<string[]> => [
+  ...new Set([tmpdir(), await realpath(tmpdir()), "/tmp", "/private/tmp"]),
+];
 
-/** The folders of other repos than `repo` in `root`, which has one `<owner>/<name>` for each. */
-async function othersIn(root: string, repo: string, known: string[]): Promise<string[]> {
-  const [owner = "", name = ""] = repo.split("/");
-  const named = known.filter((one) => !sameRepo(one, repo)).map((one) => join(root, one));
-  const found = [...(await allBut(root, owner)), ...(await allBut(join(root, owner), name))];
-  return [...new Set([...named, ...found])];
+/** Those, for an agent with a shell that checks something or makes a rough version; none without another repo. */
+export const othersTemps = async (repos: () => Promise<Repos>): Promise<string[]> =>
+  (await repos()).others.length ? temps() : [];
+
+/** Whether `root` has a folder of another repo than `repo`: each is in `<root>/<owner>/<name>/` (dispatch.ts). */
+async function hasOthers(root: string, repo: string): Promise<boolean> {
+  const names = (dir: string) => readdir(dir).catch(() => []);
+  const [owner = "", name = ""] = repo.split("/").map((one) => one.toLowerCase());
+  const owners = await names(root);
+  if (owners.some((one) => one.toLowerCase() !== owner)) return true;
+  const theirs = (await Promise.all(owners.map((one) => names(join(root, one))))).flat();
+  return theirs.some((one) => one.toLowerCase() !== name);
 }
 
 /**
- * What a run may not read of other repos', by name: the clones and logs of each that has any, on or off, and of
- * each the settings name, whose first run may start while this one goes on (`work/` and `runs/` whole would
- * shut out its own too), and all there is for calls. Nothing where there is no other repo.
+ * What a run may not read of other repos': the folders of clones and of logs, all there is for calls, and every
+ * temp folder, each whole. Its own places in them are let back in (letIn, claude-worker.ts). Never by a repo's
+ * name, as Claude Code tells the agent what it may not read. Nothing where there is no other repo.
  */
 export async function othersPlaces(
   { repo, worktree, log }: Pick<Attempt, "repo" | "worktree" | "log">,
   settingsFile: string,
-  { own, others }: Repos,
+  { others }: Repos,
 ): Promise<string[]> {
-  const known = others.length ? [own, ...others.map((one) => one.repo)] : [];
-  // Each is in `<root>/<owner>/<name>/` (dispatch.ts).
   const roots = [worktree, log].flatMap((path) => {
     const of = dirname(path);
     const named = `${basename(dirname(of))}/${basename(of)}`;
     return sameRepo(named, repo) ? [dirname(dirname(of))] : [];
   });
-  const found = (await Promise.all(roots.map((root) => othersIn(root, repo, known)))).flat();
-  return found.length ? [...callPlaces(settingsFile), ...found] : [];
+  const found = await Promise.all(roots.map((root) => hasOthers(root, repo)));
+  if (!others.length && !found.includes(true)) return [];
+  return [...callPlaces(settingsFile), ...roots, ...(await temps())];
 }

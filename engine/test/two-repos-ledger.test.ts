@@ -128,6 +128,20 @@ describe("writing", () => {
     expect(lines.map((line) => JSON.parse(line).repo)).toEqual([undefined, SECOND]);
   });
 
+  it("by hand takes no run's cost by its branch, which another repo's may share", async () => {
+    const ledger = await ledgerOf();
+    const said = JSON.stringify({
+      ...{ headRefName: "istack/7/claude-code/1", state: "MERGED", closingIssuesReferences: [] },
+    });
+    const run = { ...deps(ledger, SECOND), gh: async () => said };
+    const several = { ...run, several: true };
+    await expect(recordAttempt({ pr: 101 }, several)).rejects.toThrow("--transcript");
+    expect(await readLedger(ledger)).toEqual([]);
+    await recordAttempt({ pr: 101, transcript: "one.jsonl" }, several);
+    await recordAttempt({ pr: 102 }, run);
+    expect(await readLedger(ledger)).toHaveLength(2);
+  });
+
   it("a revert of the other repo's isn't taken for one of a change the user approved", async () => {
     const w = approvalsWorld();
     onTestFinished(() => w.close());

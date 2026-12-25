@@ -209,18 +209,14 @@ it(
     expect(await holding(objects)).toEqual([]);
 
     // What its agents were told: the builder, the reviewer, Alfred with its drafts, request and rough version.
-    // Which folders they may not read is the one place the private repo's name is in, and has to be.
-    const told = ({ args, ...rest }: { args: string[] }) => ({
-      ...rest,
-      args: args.filter((_, i) => !/^--(settings|disallowed-?tools)$/i.test(args[i - 1] ?? "")),
-    });
+    // Which folders they may not read is in there too: Claude Code tells them.
     const workers = (await ours.calls()).slice(workersBefore.length);
     const [alfreds, roughs] = [
       (await x.claudeCalls()).slice(before.length),
       await x.claude.calls(),
     ];
     expect([workers.length, alfreds.length, roughs.length - roughBefore]).toEqual([1, 2, 1]);
-    const all = [...workers, ...alfreds, ...roughs.slice(roughBefore)].map(told);
+    const all = [...workers, ...alfreds, ...roughs.slice(roughBefore)];
     expect(JSON.stringify([all, checker.seen])).not.toMatch(PRIVATE);
     // And what a call about it hears, from its own files.
     for (const name of ["agent-drafts.sh", "rough.sh"]) {
@@ -240,8 +236,10 @@ it(
     expect(now.length).toBeGreaterThan(8);
     expect(now.filter((file) => !under(denied())(file))).toEqual([]);
     const settings = workers[0]?.args[(workers[0]?.args.indexOf("--settings") ?? 0) + 1] ?? "";
-    const { denyRead } = JSON.parse(settings).sandbox.filesystem as { denyRead: string[] };
+    const { denyRead, allowRead } = JSON.parse(settings).sandbox.filesystem;
     expect(now.filter((file) => !under(denyRead)(file))).toEqual([]);
-    for (const own of [attempt.worktree, attempt.log]) expect(under(denyRead)(own)).toBe(false);
+    // What is allowed in a folder that is shut stays open, and none of that is the private repo's.
+    expect(now.filter(under(allowRead))).toEqual([]);
+    expect(under(allowRead)(attempt.worktree)).toBe(true);
   },
 );

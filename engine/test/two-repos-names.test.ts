@@ -1,7 +1,7 @@
 // The last guard between two repos (engine/src/private-names.ts, and the skill's whose.sh on a call): what is
 // to go to one repo and names another that may be private is refused, whichever way it would go.
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmod, mkdtemp, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -49,6 +49,15 @@ const NAMES = [
   "octo/sec\u200bond",
   "\u001b[32mocto\u001b[0m/second",
   "octo/second, and octo/second-app",
+  "https%3A%2F%2Fgithub.com%2Focto%2Fsecond",
+  "search?q=repo%3Aocto%2Fsecond",
+  String.raw`{"log":"see\nocto/second"}`,
+  String.raw`"\u000aocto\u002fsecond"`,
+  String.raw`'octo\x2fsecond'`,
+  "[32mocto/second",
+  "octo//second",
+  "`octo`/`second`",
+  "<b>octo</b>/<wbr>second",
 ];
 /** What doesn't. */
 const OTHERS = [
@@ -59,6 +68,8 @@ const OTHERS = [
   "xocto/second",
   "the second one of octo",
   "octo/demo",
+  "octo and/or second",
+  "%2Fmocto/second",
 ];
 
 describe("a name", () => {
@@ -238,7 +249,7 @@ describe("a call's drafts", () => {
     await chmod(join(dir, "gh"), 0o755);
   });
   /** Whether the skill's own check lets `text` go to the repo the call is in, and what it says. */
-  function checked(text: string, over: Record<string, string> = {}) {
+  function checked(text: string | Buffer, over: Record<string, string> = {}) {
     const env = {
       ...{ PATH: `${dir}:${process.env.PATH}`, HOME: dir, SEEN: "private" },
       ...{ ISTACK_SETTINGS: join(dir, "settings"), LC_ALL: "C", ...over },
@@ -259,6 +270,42 @@ describe("a call's drafts", () => {
   it.each(OTHERS)("are let through for %j", (text) => {
     expect(checked(text)).toEqual([0, ""]);
   });
+
+  it("are refused too when they hold bytes that are no UTF-8, whatever the locale", () => {
+    for (const LC_ALL of ["C", "C.UTF-8"]) {
+      const said = checked(Buffer.from(`Caf\xe9: as ${SECOND} has it`, "latin1"), { LC_ALL });
+      expect(said).toEqual([1, expect.stringContaining(`names ${SECOND}`)]);
+      expect(checked(Buffer.from("Caf\xe9 it is", "latin1"), { LC_ALL })).toEqual([0, ""]);
+    }
+  });
+
+  it("are refused when they or the settings can't be looked over", async () => {
+    await writeFile(
+      join(dir, "perl"),
+      '#!/bin/sh\ncase "$NAME" in "") exec "$PERL" "$@";; esac\nexit 0\n',
+      {
+        mode: 0o755,
+      },
+    );
+    const PERL = String(execFileSync("sh", ["-c", "command -v perl"])).trim();
+    expect(checked("It.", { PERL })).toEqual([
+      1,
+      expect.stringContaining("couldn't be looked over"),
+    ]);
+    await rm(join(dir, "perl"));
+    await rm(join(dir, "settings"));
+    expect(checked("It.")).toEqual([0, ""]);
+    await mkdir(join(dir, "settings"));
+    expect(checked("It.")).toEqual([1, expect.stringContaining("settings can't be read")]);
+  });
+
+  it.each(["repo:octo/x=on", "repos.octo/x=on", "repo .octo/x=on", "\ufeffrepo.octo/x=on"])(
+    "are refused whole for %j in the settings, which is nearly a repo's line",
+    async (line) => {
+      await writeFile(join(dir, "settings"), `${line}\nvoice=on\n`);
+      expect(checked("It.")).toEqual([1, expect.stringContaining("line 1 of the settings file")]);
+    },
+  );
 
   it("may name a repo that anyone can read, and the one they go to", () => {
     expect(checked(SECOND, { SEEN: "public" })).toEqual([0, ""]);

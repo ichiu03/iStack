@@ -13,6 +13,7 @@ import type { RoughState, RoughView, RoughWork } from "../api.ts";
 import { claudeTemp } from "../conductor/claude-worker.ts";
 import { moneyLimit, moneyWords, type StartLimits, startLimits } from "../conductor/dispatch.ts";
 import { inStore, Refusal, type TicketStore } from "../conductor/store.ts";
+import { othersTemps } from "../kept-places.ts";
 import { readRepos, sameRepo } from "../repos.ts";
 import { roleTerms } from "../roles.ts";
 import { type Asked, askedFolder, askOf, type RoughSays, takeAsked } from "./asked.ts";
@@ -298,7 +299,8 @@ export class Rough extends ByItself {
   }
 
   async #make(row: Row, signal: AbortSignal): Promise<End> {
-    const { repo, command, engineFiles, url = `https://github.com/${repo}.git` } = this.#deps;
+    const { repo, own = repo, settingsFile, command, engineFiles } = this.#deps;
+    const { url = `https://github.com/${repo}.git` } = this.#deps;
     const over = "it cost more than one rough version may.";
     const purse = { key: spendOf(row), usd: this.#limits.usd, over };
     const paid = payFrom(this.#deps, purse, signal, this.now);
@@ -309,8 +311,9 @@ export class Rough extends ByItself {
       });
     try {
       const terms = await roleTerms("rough", this.#deps);
+      const shut = await othersTemps(() => readRepos(settingsFile, own));
       const made = await inFolder(this.#deps, { dir: row.dir as string, signal, note }, (run) =>
-        make(row, { url, command, engineFiles, terms, paid }, run),
+        make(row, { url, command, engineFiles, shut, terms, paid }, run),
       );
       await keepFiles(this.#home, row, made.files);
       return () => this.#made(made);
