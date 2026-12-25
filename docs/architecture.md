@@ -3836,7 +3836,8 @@ A mistake the user corrects is kept, and the second of its kind is offered as a 
 - The field is a `<textarea>` that grows to six lines by `field-sizing`, but only while the bar has the
   keyboard: else it is one line that shows how the words begin (`fitBar` in `core-focus.ts`,
   `data-short-bar`), so it covers no button. The bar doesn't change while the mouse button is down, so
-  what the user presses stays under the pointer until its click.
+  what the user presses stays under the pointer until its click. A press that begins before the last
+  one's release was handled holds it too.
 - The core sets `--bar-more`, how much taller the bar is than with one line: the panels over it, and
   Kitchen's and Midnight's ticket, end that much higher. Arcade's ticket and report, which the bar lies
   over, get that much more room at their end. The chip stands on a line of its own over long words
