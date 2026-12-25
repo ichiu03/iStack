@@ -930,3 +930,6 @@ change 4.2; those stay as built until their replacement is in.
 - 2026-12-25, 12:33: two tests red on #194 at 56708660. One is its own ("stops a check that goes on then, and lands one that passed before"): the test races the engine's look at the daily limit, and its session splits it
   into two with a fixed order. The other is build/pstack's (both-repos-apart, "the minutes the user looked at a change"): the first repo's first run had no pull request after 30 s, where it takes a few. Not seen on
   this Mac, three at once included; starts.ts tries a failed start again after 30 s, so something may fail once on Linux. Given to a session there, on claude/first-start-late, to find the cause.
+- 2026-12-25, 12:44: 10.9 part 4, the window's switch between repos, is up as a draft, #195 (a48ec8ce, on the branch #193 came from). The name in the header opens a list with what waits, runs and is wrong in each repo; each
+  repo's part of the window has a bridge that can only ask about that one. I read it and looked at its pictures. One fault, sent back with two tests to write: when a second repo refuses to answer, as with a settings
+  file that can't be read, the header keeps its old state. Its session's own window run goes on; then one fresh check, as a press on the wrong repo would be costly.
