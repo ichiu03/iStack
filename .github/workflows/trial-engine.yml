@@ -17,6 +17,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
-      - run: node trial/engine.mjs
+      - run: GITHUB_SHA=ceae0be3ef5f078d77ae7bba0bc8a01899f56d87 node trial/engine.mjs
         env:
           GH_TOKEN: ${{ github.token }}
