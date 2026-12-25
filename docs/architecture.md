@@ -1734,10 +1734,11 @@ The rule: when iStack can't tell whether something would be missed, it keeps it 
     listed, and is asked about as a whole. So is one of which git says that it passed over something iStack
     hasn't found shut itself (`#checkPassedOver`). Known limits, let through without a look inside:
     - an object that nothing in the copy names (a stash that was dropped, a file staged and then staged
-      anew), also an unfinished one or an unfinished pack: git too takes it for thrown away.
-    - by its name alone, in `.git`: `info/exclude`, `description`, a sample hook, `gc.log`, `BISECT_RUN`, and
+      anew): git too takes it for thrown away.
+    - by its name alone, in `.git`: an unfinished object or pack (`tmp_obj_*`, `tmp_pack_*`), `info/exclude`, `description`, a sample hook, `gc.log`, `BISECT_RUN`, and
       the messages in `COMMIT_EDITMSG`, `MERGE_MSG`, `SQUASH_MSG`, `TAG_EDITMSG` and `NOTES_EDITMSG`.
-    - by its name alone, anywhere: `.DS_Store`; and where the repo ignores it, a file of `FILE_MADE_AGAIN`.
+    - by its name alone, in `.git` or where the repo ignores it: `.DS_Store`; and where the repo ignores it, any
+      other file of `FILE_MADE_AGAIN`.
     - what somebody put by hand in a folder that is made again (below), such as an ignored `dist`: it goes with it.
   - a work tree made from it (`git worktree add`). One outside it is no repository any more without the copy;
     the question says where it is. One that isn't where git last knew it was moved by hand or deleted, and isn't asked

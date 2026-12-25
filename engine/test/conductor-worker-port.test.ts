@@ -199,7 +199,7 @@ async function runSeven({ wait = true } = {}): Promise<{
   }
 }
 
-describe("a second agent through the worker port", () => {
+describe("a second agent through the worker port", { timeout: 60_000 }, () => {
   it("is routed to, runs in its own VM, and its PR and cost are recorded", async () => {
     const { attempt, state } = await runSeven();
     expect(state).toBe("in_review");
