@@ -21,8 +21,18 @@ const TEXT = /"(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*'/y;
 const PATTERN = /\/(?:[^/\\\n[]|\\.|\[(?:[^\]\\\n]|\\.)*\])+\/[a-z]*/y;
 /** What a template says up to its end or its next `${`. */
 const SAID = /(?:[^`\\$]+|\\[\s\S]|\$(?!\{))*/y;
+/** Where an element of a page starts, after what a value can follow: no `<T,>(`, `<T extends` or `<T =`, which are types. */
+const ELEMENT =
+  /<(?:\s|\/\*(?:[^*]|\*(?!\/))*\*\/)*(?=>|(?!(?:const\s+)?[\w$]+\s*(?:,|=|extends\s))[\p{L}_$])/uy;
+/** In its tags: names, signs and texts, which may go over lines and escape nothing; then what ends one. */
+const IN_TAG = /(?:[^"'{}<>/]|"[^"]*"|'[^']*'|\/\/[^\n]*|\/\*[\s\S]*?\*\/|\/(?!>))*/y;
+const TAG =
+  /(?<start><\/?)(?:\s|\/\*(?:[^*]|\*(?!\/))*\*\/)*(?<name>[\p{L}_$][\p{L}\p{N}_$.:-]*)?|(?<end>\/?>)/uy;
+/** Between them: all but the start of a tag or a value, and the `>` and `}` that can't stand there. Those tell a type
+ * (`<T>(a: T) => T`) from an element. */
+const BETWEEN = /[^<{>}]*/y;
 /** Words after which a `/` starts a pattern. */
-const BEFORE_VALUE = /^(?:return|typeof|case|do|else|in|of|void|delete|await|yield|new)$/;
+const BEFORE_VALUE = /^(?:return|typeof|case|do|else|in|of|void|delete|await|yield|new|default)$/;
 const OPENS: Record<string, string> = { ")": "(", "]": "[", "}": "{" };
 /** How often a line may start a text or a pattern that doesn't end there: each is read to its end. */
 const MOST_UNENDED = 20;
@@ -32,16 +42,28 @@ export class Unreadable extends Error {}
 
 const lines = (text: string) => text.split("\n").length - 1;
 
-/** The brackets open in the file, or in one `${...}` of a template. */
+/** A text with code in it, read as one word: a template, or an element of a page with all in it. */
+interface Whole {
+  at: number;
+  line: number;
+  token: number;
+  /** For an element: the names of the tags open, and whether this is inside one's `<...>`. */
+  element?: { open: string[]; tag: "none" | "in" };
+}
+
+/** The brackets open in the file, or in one `${...}` of a template or `{...}` of an element. */
 class Open {
   readonly all: number[] = [];
   readonly #signs: string[] = [];
   readonly #count = new Map<string, number>();
-  /** Where the template that holds it started, for one in a template. */
-  readonly template: { at: number; line: number; token: number } | undefined;
+  /** Where what holds it started, for one in a template or an element. */
+  readonly whole: Whole | undefined;
+  /** How many tokens there were before it. */
+  readonly from: number;
 
-  constructor(template?: Open["template"]) {
-    this.template = template;
+  constructor(from = 0, whole?: Whole) {
+    this.from = from;
+    this.whole = whole;
   }
 
   add(at: number, sign: string): void {
@@ -65,30 +87,43 @@ class Open {
 class Reading {
   readonly tokens: Token[] = [];
   readonly #source: string;
-  /** The file, then each `${` that is open. */
+  /** Whether `<` may start an element here, as in all but plain TypeScript. */
+  readonly #hasElements: boolean;
+  /** The file, then each `${` or element's `{` that is open. */
   readonly #within = [new Open()];
   #line = 1;
   #unended = { line: 0, times: 0 };
   #at = 0;
 
-  constructor(source: string) {
+  constructor(source: string, hasElements: boolean) {
     this.#source = source;
+    this.#hasElements = hasElements;
     for (;;) {
       this.#line += lines(this.#take(SPACE));
       const next = source[this.#at];
       if (next === undefined) break;
-      const { template, all } = this.#inner();
-      if (next === "`")
-        this.#template({ at: this.#at, line: this.#line, token: this.tokens.length });
-      else if (next === "}" && template && !all.length) {
-        this.#within.pop();
-        this.#template(template);
-      } else this.#put(...this.#next(next));
+      const whole = this.#wholeAt(next);
+      if (whole) this.#goOn(whole);
+      else this.#put(...this.#next(next));
     }
-    if (this.#within.length > 1) throw new Unreadable("a template that never ends");
+    const { whole } = this.#inner();
+    if (whole)
+      throw new Unreadable(`${whole.element ? "an element" : "a template"} that never ends`);
   }
 
   #inner = () => this.#within.at(-1) as Open;
+
+  /** The template or element that starts here, or that goes on here past its last value. */
+  #wholeAt(next: string): Whole | undefined {
+    const { whole, all } = this.#inner();
+    const from = { at: this.#at, line: this.#line, token: this.tokens.length };
+    if (next === "`") return from;
+    if (next === "<" && this.#startsElement())
+      return { ...from, element: { open: [], tag: "none" } };
+    if (next !== "}" || !whole || all.length) return undefined;
+    this.#within.pop();
+    return whole;
+  }
 
   /** What `pattern` finds here, now read. */
   #take(pattern: RegExp): string {
@@ -96,6 +131,14 @@ class Reading {
     const text = pattern.exec(this.#source)?.[0] ?? "";
     this.#at += text.length;
     return text;
+  }
+
+  /** The named parts of what `pattern` finds here, now read. */
+  #found(pattern: RegExp): Record<string, string | undefined> {
+    pattern.lastIndex = this.#at;
+    const found = pattern.exec(this.#source);
+    this.#at += found?.[0].length ?? 0;
+    return found?.groups ?? {};
   }
 
   /** As #take, for what has to end on its line. */
@@ -120,22 +163,83 @@ class Reading {
     return ["sign", first];
   }
 
+  /** On with a template or an element, from its start or from the `}` of its last value. */
+  #goOn(from: Whole): void {
+    if (from.element) this.#element(from, from.element);
+    else this.#template(from);
+  }
+
+  /** Lets what is in its next `{...}` be read as code. */
+  #open(from: Whole, sign: string): void {
+    this.#at += sign.length;
+    this.#within.push(new Open(this.tokens.length, from));
+  }
+
+  /** Makes one word of all of it. */
+  #close(from: Whole, kind: Token["kind"]): void {
+    this.tokens.length = from.token;
+    const text = this.#source.slice(from.at, this.#at);
+    const within = this.#inner().all.at(-1) ?? -1;
+    this.tokens.push({ kind, text, line: from.line, last: this.#line, within });
+  }
+
+  /** To its next value, or its end: a value like a pattern, that says nothing of what it comes to. */
+  #element(from: Whole, element: NonNullable<Whole["element"]>): void {
+    if (this.#source[this.#at] === "}") this.#at += 1;
+    do {
+      this.#line += lines(this.#take(element.tag === "none" ? BETWEEN : IN_TAG));
+      if (this.#source[this.#at] === "{") {
+        this.#open(from, "{");
+        return;
+      }
+      this.#sign(element);
+    } while (element.open.length || element.tag !== "none");
+    this.#close(from, "pattern");
+  }
+
+  /** Past where a tag starts or ends. */
+  #sign(element: NonNullable<Whole["element"]>): void {
+    const { start, name = "", end } = this.#found(TAG);
+    if (!(element.tag === "none" ? start : end)) throw new Unreadable("an element that never ends");
+    if (start === "<") element.open.push(name);
+    if (start === "</" && element.open.pop() !== name)
+      throw new Unreadable("an element that never ends");
+    if (end === "/>") element.open.pop();
+    element.tag = start ? "in" : "none";
+  }
+
+  /** Whether the `<` here starts an element, and is no "less than" or a type's. */
+  #startsElement(): boolean {
+    const last = this.#before();
+    ELEMENT.lastIndex = this.#at;
+    if (!this.#hasElements || !ELEMENT.test(this.#source)) return false;
+    if (last?.kind === "name") return this.#wantsValue(last);
+    if (!last || /^[=(,?:&|{[;>]$/.test(last.text)) return true;
+    if (last.kind !== "sign" || last.text === "]" || ELEMENT.lastIndex > this.#at + 1) return false;
+    // As `if (a) <b>` or `(a) <b`, where a space would tell.
+    throw new Unreadable("what may be an element or a sum");
+  }
+
+  /** The word before this one, if it is in the same code: what stands before a `{...}` or `${...}` isn't. */
+  #before = () => (this.tokens.length > this.#inner().from ? this.tokens.at(-1) : undefined);
+
+  /** Whether a value follows this last name: not one that is something's own, as in `api.delete<User>(1)`. */
+  #wantsValue({ text }: Token): boolean {
+    const [dot, spread] = [this.tokens.at(-2)?.text, this.tokens.at(-3)?.text];
+    return BEFORE_VALUE.test(text) && (dot !== "." || spread === ".");
+  }
+
   /** On with a template, past its "`" or the `}` of its last `${`: to its next one, or its end. */
-  #template(from: NonNullable<Open["template"]>): void {
+  #template(from: Whole): void {
     this.#at += 1;
     this.#line += lines(this.#take(SAID));
     if (this.#source.startsWith("${", this.#at)) {
-      this.#at += 2;
-      this.#within.push(new Open(from));
+      this.#open(from, "${");
       return;
     }
     if (this.#source[this.#at] !== "`") throw new Unreadable("a template that never ends");
     this.#at += 1;
-    // It is one text, whatever it holds.
-    this.tokens.length = from.token;
-    const text = this.#source.slice(from.at, this.#at);
-    const within = this.#inner().all.at(-1) ?? -1;
-    this.tokens.push({ kind: "text", text, line: from.line, last: this.#line, within });
+    this.#close(from, "text");
   }
 
   #put(kind: Token["kind"], text: string): void {
@@ -156,8 +260,8 @@ class Reading {
 
   /** Whether a `/` here starts a pattern, and is no division. */
   #startsPattern(): boolean {
-    const last = this.tokens.at(-1);
-    if (last?.kind === "name") return BEFORE_VALUE.test(last.text);
+    const last = this.#before();
+    if (last?.kind === "name") return this.#wantsValue(last);
     if (last?.kind !== "sign") return !last;
     if (last.text === "}") return last.line !== this.#line;
     if (last.text !== ")") return last.text !== "]";
@@ -165,5 +269,9 @@ class Reading {
   }
 }
 
-/** Throws (`Unreadable`) for a file with a template that never ends, to this reader at least. */
-export const tokensOf = (source: string): Token[] => new Reading(source).tokens;
+/**
+ * Throws (`Unreadable`) for a file with a template or an element that never ends, to this reader at least.
+ * `hasElements` is for one whose `<p>` is part of a page (`.tsx`), not a type.
+ */
+export const tokensOf = (source: string, hasElements = false): Token[] =>
+  new Reading(source, hasElements).tokens;

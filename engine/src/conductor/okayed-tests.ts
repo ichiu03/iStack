@@ -11,6 +11,7 @@ import {
 import { protectedChanges } from "../../../ci/test-guard.ts";
 import type { EvidencePage, TicketKey } from "../api.ts";
 import { type Gh, listed } from "../gh.ts";
+import { isOwnRepo } from "../registry.ts";
 import { plain } from "../review/plain.ts";
 import { MOST_SHOWN, namedTests } from "./named-tests.ts";
 import { type ChangedFile, EMPTY, isCut, MOST_FILES } from "./risk.ts";
@@ -54,12 +55,13 @@ export function isUnseen(file: ChangedFile): boolean {
  * any but Markdown in which it silences a check, the `links` it brings in, and code it puts where lint
  * and the duplicate check don't look. A rename counts by each of its names that would need it alone.
  * `baseFiles` are all the files of the branch it goes into: a new one that differs from one of them only
- * in case may take its place.
+ * in case may take its place. `isOwn` is false for a repo that isn't iStack's.
  */
 export function guardedFiles(
   files: ChangedFile[],
   baseFiles: string[],
   links: ReadonlySet<string> = new Set(),
+  isOwn = true,
 ): Guarded[] {
   const rule = (list: string) => protectedChanges(list, baseFiles);
   const held = rule(nameStatus(files)).flatMap(({ status, paths: [from = "", to] }) => {
@@ -82,7 +84,7 @@ export function guardedFiles(
     ...others.flatMap((file): Guarded[] => {
       const { filename: path } = file;
       if (links.has(path)) return [{ path, did: DOES.L, link: true, other: true }];
-      if (isAway(file)) return [{ path, did: DOES.O, other: true }];
+      if (isAway(file, isOwn)) return [{ path, did: DOES.O, other: true }];
       return silences(file) ? [{ path, did: DOES.S, lines_only: true, other: true }] : [];
     }),
   ];
@@ -92,9 +94,12 @@ const isLink = (links: ReadonlySet<string>, path: string) =>
   links.has(path) ? { link: true as const } : {};
 
 /** Whether a PR puts code where lint, the types or the duplicate check pass over it. */
-export const isAway = ({ filename, previous_filename: from, status }: ChangedFile) =>
+export const isAway = (
+  { filename, previous_filename: from, status }: ChangedFile,
+  isOwn: boolean,
+) =>
   /^(?:added|copied|renamed)$/.test(status) &&
-  leavesChecks(filename, status === "renamed" ? from : undefined);
+  leavesChecks(filename, status === "renamed" ? from : undefined, isOwn);
 
 /** Whether a file gets a line that silences a check, or loses one that ended that, or was Markdown until
  * now, where one silenced nothing: GitHub doesn't show what a file that only moved has in it. */
@@ -139,6 +144,8 @@ export interface GuardedChanges {
   guarded: Guarded[];
   /** Nothing GitHub left out could make for more of them. */
   all: boolean;
+  /** Its repo isn't iStack's own, so where its checks look isn't known. */
+  elsewhere?: true;
 }
 
 /** `guardedFiles` of a PR into `base`, whose files are read only when the PR brings new names. */
@@ -148,14 +155,16 @@ export async function guardedChanges(
   files: ChangedFile[],
 ): Promise<GuardedChanges> {
   const names = files.some((file) => /^[ARC]/.test(letterOf(file)));
-  const [known, links] = await Promise.all([
+  const [isOwn, known, links] = await Promise.all([
+    isOwnRepo(repo),
     names ? base && filesOn(gh, repo, base) : [],
     linksIn(gh, repo, pr, files),
   ]);
   const paths = (known || []).map(({ path }) => path);
   return {
-    guarded: guardedFiles(files, paths, links ?? undefined),
+    guarded: guardedFiles(files, paths, links ?? undefined, isOwn),
     all: Array.isArray(known) && links !== null && files.length < MOST_FILES,
+    ...(!isOwn && { elsewhere: true as const }),
   };
 }
 

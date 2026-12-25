@@ -357,11 +357,12 @@ process calls the engine.
   that commit, each at its current head (so a run that waited behind a newer one still judges
   what the PR is now), and posts one status per head: failure if any PR on that head fails, since
   a status belongs to the commit and a branch can be open against both its parent and main. It
-  never checks out or runs PR code: it fetches `refs/pull/<n>/head` as data
+  never checks out or runs PR code: it fetches `refs/pull/<n>/head` as data, with the job's token for that
+  one command (`gitIn`, `ci/github.ts`: through the environment, since a failed command's words go in the status),
   and reads it with `git diff --name-status -z -M` from the merge base (NUL-separated, so odd file
   names can't slip past; names print JSON-quoted). A PR that modifies, renames or deletes a
   protected file fails until the user approves it with the `tests-approved` label. Protected:
-  tests (`*.test.ts`, `e2e/`, `test/` folders, `test-*.sh`, `test-support/`) and what judges them
+  tests (`.test` and `.spec` files in TypeScript or JavaScript, `.tsx` and their snapshots too, `e2e/`, `test/` folders, `test-*.sh`, `test-support/`) and what judges them
   (test config, `package.json`, `ci/`), and the rules
   agents work under (`.istack/` `agents.yaml`, `prices.yaml` and `risk.yaml`, `AGENTS.md`,
   `engine/src/registry.ts`, `engine/src/review/`, `engine/src/pstack/` and, in
@@ -399,6 +400,10 @@ process calls the engine.
     ties it to those tools' own settings, and asks git itself about every line of `.gitignore`). Code
     that was there before is free. A proof script under `docs/proof/` waits for it so: 1 of 84 merged
     PRs would have needed the label for this alone.
+  - In a repo that isn't iStack's (`isOwnRepo`: the `repo:` of the `.istack/agents.yaml` beside `ci/`, and iStack's
+    own when that can't be read) lint and the types look where that repo's settings say, which nothing here knows.
+    Only what such tools pass over everywhere needs the label there: ignored folders, names that begin with a
+    dot, `.d.ts`. Its other files are free, whatever they are called. The engine's own list goes by the same rule.
   - Known gap: code put inside a stretch that is silenced already, between a `biome-ignore-start` or
     `jscpd:ignore-start` and its end, needs no label, as no line of it silences anything.
   - Known gap: `pnpm-lock.yaml` isn't protected, since ordinary updates touch it, though a changed one
@@ -563,8 +568,9 @@ process calls the engine.
     criterion's number, else its first table, else its top-level list items) are matched by
     the criterion numbers they start with ("C2, C3: …"; later mentions don't count), else by
     order, if there are as many as the criteria. A row's proof: a named test file at the head
-    whose CI step passed (`pnpm test` for `*.test.ts` and `test-*.sh`, `pnpm e2e` for
-    `*.spec.ts`, each of which is `check`'s step for every part; job-level until plan phase 4), a code span naming a CI job or step that passed,
+    whose CI step passed (`pnpm test` for `*.test.ts`, `*.test.tsx` and `test-*.sh`, `pnpm e2e` for
+    `*.spec.ts` and `*.spec.tsx` in an `e2e/` folder; a `.spec` anywhere else proves nothing, and the row says that no
+    step is known to run it, as does a `.test.tsx` in iStack, whose Vitest runs none; each of which is `check`'s step for every part; job-level until plan phase 4), a code span naming a CI job or step that passed,
     or a screenshot in CI's `e2e-results` (downloaded with `gh run download` only then). Every
     named proof must check out. Words of doubt anywhere in a row (`doubt`: inconclusive,
     unproven, couldn't prove, not tested, a result of fail) keep its criterion from being proven, and
@@ -2269,7 +2275,7 @@ pstack's text steers every agent, so a run works by the newest version, but neve
     one of them a `ship`, reviews are on and not paused, and no ticket is approved, at work or in review
     without a pass that still stands. So a queue that never empties gets none. A look that finds a change
     waiting for its check, or the setting or reviews off, stops the one that runs. One that can't be made
-    (no `*.test.ts` in the repo, no `vitest` in its `package.json`, CI of the commit it goes by not
+    (no `*.test.ts` or `*.test.tsx` in the repo, no `vitest` in its `package.json`, CI of the commit it goes by not
     green, GitHub not answering) says why in the log and is tried again an hour later.
   - It is never anywhere it could be merged from. `gatherPlant` only reads GitHub; `copyMade` commits the
     change onto the default branch in a repository of the check's own temp folder, which is deleted; there is
@@ -2528,7 +2534,10 @@ pstack's text steers every agent, so a run works by the newest version, but neve
   the list is empty or has 3000 files, and when GitHub doesn't show what changed in a file that could
   do something: a diff too big to show, or an added or changed binary (not a picture, a font or an empty
   file). The rules are read from the package the engine runs from, not from GitHub: a PR can't bring its
-  own, and a change to them counts once the engine runs a version that has it. `*` in a path
+  own, and a change to them counts once the engine runs a version that has it. That is iStack's own repo, the
+  one its registry names (`isOwnRepo`, `registry.ts`). A change in any other goes by that repo's own
+  `.istack/risk.yaml` (`rulesOf`), which gh reads from its default branch at each look; one that is missing or
+  can't be read makes every change high. `*` in a path
   also matches `/`, as in `file-drafts.sh`. The rules' `areas:` are words, so no code judges them.
 - A change that can't be undone waits for the user whatever its risk ("What always asks the user").
   `cantBeUndone` (`risk.ts`) goes by the `**Door:**` line
@@ -2696,6 +2705,9 @@ pstack's text steers every agent, so a run works by the newest version, but neve
   newest commit, so a check of the right name there proves nothing. A required check that never runs on the
   branch itself, as `test-guard` doesn't on `main`, isn't judged there. Checks other systems post as commit
   statuses aren't read either.
+- Where the branch requires none (or GitHub says a private repo's plan has no rules), `check` is judged by itself, so
+  a merge that broke the branch is still noticed. In iStack's own repo the window goes on to ask for the checks to be required again;
+  in another it doesn't, as its plan may not let it.
 - `check` in `ci.yml` only gathers other jobs, and GitHub calls it a failure too when one of those was
   cancelled or ran out of time. So a failed required check counts as what it stands for (`counting`): red
   only if no other job of its run was cut short, or one really failed.

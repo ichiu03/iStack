@@ -12,9 +12,9 @@ export interface Node {
 const isNode = (value: unknown): value is Node =>
   typeof (value as Node | null)?.type === "string" && typeof (value as Node).start === "number";
 
-/** Every node of `source`, each before the ones inside it. A file that doesn't parse has none:
- * running it says what is wrong with it. */
-export function nodes(source: string): Node[] {
+/** Every node of `source`, each before the ones inside it, read as what `file` is by its name: `<` starts markup
+ * in all but plain TypeScript. A file that doesn't parse has none: running it says what is wrong with it. */
+export function nodes(source: string, file: string): Node[] {
   const found: Node[] = [];
   const visit = (value: unknown): void => {
     if (Array.isArray(value)) for (const item of value) visit(item);
@@ -23,12 +23,15 @@ export function nodes(source: string): Node[] {
     for (const child of Object.values(value)) visit(child);
   };
   try {
-    visit(parseAst(source, { lang: "ts" }));
+    visit(parseAst(source, { lang: /\.[cm]?ts$/.test(file) ? "ts" : "tsx" }));
   } catch {
     return [];
   }
   return found;
 }
+
+/** The name of a file of plain TypeScript, for one that has none here. */
+const TS = "a.ts";
 
 export const lineOf = (source: string, offset: number) =>
   source.slice(0, offset).split("\n").length;
@@ -51,8 +54,8 @@ export interface TestCall {
 }
 
 /** The calls in a test file that define tests. */
-export function testCalls(source: string): TestCall[] {
-  return nodes(source).flatMap((node) => {
+export function testCalls(source: string, file = TS): TestCall[] {
+  return nodes(source, file).flatMap((node) => {
     if (node.type !== "CallExpression") return [];
     const [callee, args] = [node.callee as Node, node.arguments as Node[]];
     if (!/^(it|test)$/.test(names(callee)[0] ?? "") || args.length < 2) return [];
@@ -68,8 +71,8 @@ const focuses = ({ type, key, value }: Node) =>
   type === "Property" && (key as Node).name === "only" && (value as Node).value === true;
 
 /** The lines where a test file is focused on some of its tests (`.only`, `{ only: true }`). */
-export function focusedLines(source: string): number[] {
-  const focused = nodes(source).filter((node) => {
+export function focusedLines(source: string, file = TS): number[] {
+  const focused = nodes(source, file).filter((node) => {
     if (node.type !== "CallExpression") return false;
     const called = names(node.callee as Node);
     if (!/^(it|test|describe|suite)$/.test(called[0] ?? "")) return false;
@@ -141,8 +144,8 @@ function declared(node: Node): Import[] {
 }
 
 /** Every name a file takes from its own project's: also through a whole module, and by `import()`. */
-export function imports(source: string): Import[] {
-  const all = nodes(source);
+export function imports(source: string, file = TS): Import[] {
+  const all = nodes(source, file);
   const found = all.flatMap((node) => {
     if (node.type === "ImportDeclaration") return declared(node);
     const from = node.type === "ImportExpression" ? relative(node.source) : null;
@@ -183,8 +186,8 @@ function exportedBy({ declaration, specifiers }: Node): string[] {
 }
 
 /** The names a module exports, or null when it passes on all of another's. */
-export function exportsOf(source: string): Set<string> | null {
-  const all = nodes(source);
+export function exportsOf(source: string, file = TS): Set<string> | null {
+  const all = nodes(source, file);
   if (all.some(({ type }) => type === "ExportAllDeclaration")) return null;
   return new Set(all.filter(({ type }) => type === "ExportNamedDeclaration").flatMap(exportedBy));
 }

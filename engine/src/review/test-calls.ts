@@ -8,6 +8,9 @@ export const HOOKS = ["beforeEach", "beforeAll"];
 /** Where the names above come from, by those who import all of it as one. */
 const RUNNERS = /^(?:node:test|bun:test|mocha|vitest|@jest\/globals|@playwright\/test)$/;
 
+/** A test file's text; `page` where a `<p>` in it is part of a page, as in `.tsx`. */
+export type Source = string | { page: string };
+
 /** From the first token to the one after the last. */
 export interface Span {
   from: number;
@@ -39,8 +42,8 @@ export class TestCalls {
   readonly #all = new Set<string>();
   readonly names: Names;
 
-  constructor(source: string, roots: string[], unlessKnown: string[]) {
-    this.tokens = tokensOf(source);
+  constructor(source: Source, roots: string[], unlessKnown: string[]) {
+    this.tokens = typeof source === "string" ? tokensOf(source) : tokensOf(source.page, true);
     this.names = new Names(this.tokens);
     const own = unlessKnown.filter((name) => !this.names.isKnown(name));
     for (const root of [...roots, ...own]) this.#tests.set(root, { root, links: [] });

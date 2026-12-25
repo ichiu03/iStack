@@ -36,7 +36,7 @@ import {
 import type { SeenTip } from "./retest-rows.ts";
 import type { Review } from "./review-rows.ts";
 import { evidence, settlePr, unproven } from "./reviews.ts";
-import { type ChangedFile, type ChangeRisk, changeRisk, MOST_FILES } from "./risk.ts";
+import { type ChangedFile, type ChangeRisk, changeRisk, MOST_FILES, rulesOf } from "./risk.ts";
 import type { Runner } from "./run.ts";
 import { openStore, type TicketStore } from "./store.ts";
 import {
@@ -71,7 +71,7 @@ export interface MergesDeps {
   repo: string;
   /** How often to look; shorter in tests. */
   pollMs?: number;
-  /** The rules that rate a change's files; the engine's own `.istack/risk.yaml` unless a test says. */
+  /** iStack's own rules that rate a change's files: the engine's `.istack/risk.yaml` unless a test says. */
   riskFile?: string;
 }
 
@@ -207,7 +207,7 @@ export interface Latest extends Standing {
 /** What `readiness` goes by besides the store and GitHub. */
 export interface ReadinessTerms {
   now: () => Date;
-  /** The rules that rate a change's files; the engine's own unless a test says. */
+  /** iStack's own rules that rate a change's files; the engine's unless a test says. */
   riskFile?: string;
 }
 
@@ -303,7 +303,7 @@ export async function readiness(
   const base = named.trim();
   const tests = await guarded(gh, repo, pr, base, files);
   const page = { ...checked, checks: checksChanged(files, tests.changes, checked) };
-  const risk = await changeRisk(facts.risk, files, terms.riskFile);
+  const risk = await changeRisk(facts.risk, files, await rulesOf(gh, repo, terms.riskFile));
   const { waits, left } = await clashOf(gh, { repo, files }, others, filesOf);
   const view = await viewMerge(gh, repo, pr);
   const asks = alwaysAsks(store, {
