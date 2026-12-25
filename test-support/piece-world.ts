@@ -280,12 +280,14 @@ exit $code
         .filter(Boolean),
     /**
      * Has an engine in another process look on until all is over, killed right after it did what `pattern`
-     * describes (a git or gh call, or "review"); answers whether it was. Without one, it goes to the end.
+     * describes (a git or gh call, or "review"); answers whether it was. Without one, it goes to the end. With
+     * `works` it starts the ticket's run first, and is its engine.
      */
-    async other(pattern = ""): Promise<boolean> {
+    async other(pattern = "", works = false): Promise<boolean> {
       writeFileSync(file("kill-after"), pattern);
       const cli = join(import.meta.dirname, "piece-engine-cli.ts");
       const args = [cli, w.dir, w.origin, w.prsFile, clock.now.toISOString()];
+      if (works) args.push("works");
       const child = spawn(process.execPath, args, {
         env: w.env,
         stdio: ["ignore", "ignore", "inherit"],

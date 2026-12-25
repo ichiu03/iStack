@@ -13,6 +13,7 @@ import {
   until,
 } from "../../test-support/going-world.ts";
 import { ALL_IN, closeWorlds, OWN, part, pieceOf, WHOLE } from "../../test-support/piece-world.ts";
+import { triesOf } from "../src/conductor/last-try.ts";
 import { goingNews } from "../src/conductor/piece-news.ts";
 import type { NewPiece, PieceRow } from "../src/conductor/piece-rows.ts";
 
@@ -82,6 +83,20 @@ describe("a no to a part of a run that still works", LONG, () => {
     expect(w.attempts()).toMatchObject([{ outcome: "pr" }]);
   });
 
+  it("is told to the next run as put right, once this one handed in more", async () => {
+    const turn = `${partThen(1, "fix")}${partThen(2, "end", FIX)}`;
+    const w = await going([turn, ALL_IN], "fix", { answers: { "Title 1": "fix" } });
+    await become(w, ["1 no"]);
+    await hears(w, "Put right what was found");
+    await goOn(w, "fix", "end");
+    await become(w, ["1 no", "2 landed"]);
+    await goOn(w, "end");
+    await w.settle();
+    await w.go();
+    expect(w.brief(2)).toContain("was sent back, and the run handed in more after that");
+    expect(w.brief(2)).not.toContain("It is wrong");
+  });
+
   it("isn't by one whose text was written before it heard of that", async () => {
     const turn = `${part(1)}${WHOLE}${until("end")}`;
     const w = await going([turn, ALL_IN], "end", { answers: { "Title 1": "fix" } });
@@ -115,6 +130,7 @@ describe("a no to a part of a run that still works", LONG, () => {
     expect(w.github.prs).toHaveLength(2);
     // As after two runs that each got a no: one last look, then the user.
     expect(w.read((store) => store.lastLook(KEY.repo, KEY.number))).toBeDefined();
+    expect(w.read((store) => triesOf(store, KEY))).toHaveLength(2);
     expect(w.route()).toContain("2 failed attempts, the most before it comes back to you");
   });
 });

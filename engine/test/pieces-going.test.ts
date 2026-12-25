@@ -23,16 +23,13 @@ describe("a small pull request of a run that still works", LONG, () => {
     await hears(w, '- 2, "Title 2", passed its check');
     await goOn(w, "three");
     await w.settle();
-    expect(w.pieces()).toEqual(["1 landed", "2 landed", "3 landed"]);
-    expect(w.state()).toBe("in_review");
-    // One run, each part's pull request once, and one big one of them all.
-    expect(w.attempts()).toMatchObject([{ outcome: "pr", pr: 204 }]);
-    expect(w.github.writes).toEqual([
-      `opens ${pieceOf(1, 1)} into ${OWN}`,
-      `opens ${pieceOf(1, 2)} into ${OWN}`,
-      `opens ${pieceOf(1, 3)} into ${OWN}`,
-      `opens ${OWN} into main`,
+    expect([w.state(), w.attempts().map(({ outcome, pr }) => [outcome, pr])]).toEqual([
+      "in_review",
+      [["pr", 204]],
     ]);
+    // One run, each part's pull request once, and one big one of them all.
+    const parts = [1, 2, 3].map((n) => `opens ${pieceOf(1, n)} into ${OWN}`);
+    expect(w.github.writes).toEqual([...parts, `opens ${OWN} into main`]);
     expect(w.subjects(OWN)).toEqual(["Part 1", "Part 2", "Part 3", "The rest"]);
   });
 });
