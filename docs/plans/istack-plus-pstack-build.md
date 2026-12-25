@@ -875,3 +875,5 @@ change 4.2; those stay as built until their replacement is in.
   click, though it grows a moment later on purpose (nothing may move under a held press). The two checks that did so wait for it now; the window is unchanged.
 - 2026-12-25, 08:23: #185's join of #187 (437ae1cc, pushed as 3462a20e) read: a small pull request's check has no budget of its own, counts as it goes, waits for room, and is redone after a
   stop at the limit with no try used; two days in a row make it the user's; what passed lands at the limit too; a paused run's parts go on, and its pause is no round. #189 joins next.
+- 2026-12-25, 08:29: the bar's test race is confirmed on a real window in the cloud: with the page's timers 300 ms late the old test fails as on GitHub in all three looks, the new one passes,
+  and it still fails when the bar never grows. Found with it: a late release of one press can end the next one while it is held, and the bar moves under it; being fixed on its own.
