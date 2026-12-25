@@ -1271,6 +1271,8 @@ is here keeps the others apart from it once it works on them too.
     `agents.yaml` that can't be read, or a limit in it that isn't a number, nothing new starts either, and what is going goes by the last
     limit that could be read (`goingLimit`), or is paused when there is none. The ticket, the run's log and a line on
     every page (`limits_wrong` on the board) say what is wrong. Switched off, only the wrong registry holds up work.
+  - What is going is stopped only when two looks in a row say so: the limit is read before the day's cost, and may be
+    raised or switched off in between.
   - Spent (`day-spend.ts`): the dollars of all that costs money, each in its own row, as they grow. They count on
     the day they were spent: `day_starts` keeps what each row had cost as a midnight found it at work, so the new day
     counts only the rest. A day begins at the first new dollars after midnight (`beginDay`), whoever writes them, so

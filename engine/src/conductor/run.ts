@@ -898,8 +898,16 @@ export class Runner {
     return true;
   }
 
-  /** How the daily limit holds up all runs now, by the last one that could be read; null while there is room. */
+  /**
+   * How the daily limit holds up all runs now; null while there is room. Asked twice before it holds up any, as the
+   * user may have raised it or switched it off after it was read and before the day's cost was.
+   */
   async #overLimit(live: Live) {
+    return (await this.#limitNow(live)) && this.#limitNow(live);
+  }
+
+  /** The same, by one look at the last limit that could be read. */
+  async #limitNow(live: Live) {
     const limits = await goingLimit(this.deps);
     if (limits.wrong === undefined) this.#trouble.delete("registry");
     else {
