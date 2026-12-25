@@ -107,6 +107,7 @@ const BECAME: Partial<Record<PieceState, string>> = {
   landed: "is in the ticket's branch",
   no: "got a no",
   stopped: "was not looked at, as one below it got a no",
+  theirs: "was changed, closed or merged by someone else on GitHub",
   folded: "got no answer, so it was closed: what it holds goes in with the big pull request",
 };
 
@@ -133,12 +134,17 @@ export function piecesNews(store: TicketStore, key: TicketKey, attempt: number):
     : "";
   const its = before.filter((one) => one.attempt === last);
   const landed = before.filter(({ state }) => state === "landed").length;
+  const parts = `${many(landed, "small part")} of the work ${landed === 1 ? "is" : "are"} in it already`;
+  const none = own?.has_work
+    ? "it holds work on the ticket already, as `git log` shows, whoever put it there"
+    : "none of the work is in it yet";
+  const so = landed ? parts : none;
   return `## Your small pull requests so far
-Your branch is the ticket's own, and ${landed ? `${many(landed, "small part")} of the work ${landed === 1 ? "is" : "are"} in it already` : "none of the work is in it yet"}.
+Your branch is the ticket's own, and ${so}.
 What attempt ${last} handed in:
 ${its.map(became).join("\n")}
 ${refused}
-What is in stays as it is: commit on top of it. ${its.some(isNo) ? "Put right what was found, in new commits on top, and hand in a new piece\nthat holds the work of every piece above that didn't get in. " : ""}Nothing handed in before counts any more: when the
+What is in stays as it is: commit on top of it. ${its.some(isNo) ? "Put right what was found, in new commits on top, and hand in a new piece\nthat holds the work of every piece above that isn't in your branch. " : ""}Nothing handed in before counts any more: when the
 ticket is done, write the big pull request's title and body as below, even if no more code is needed.
 `;
 }

@@ -530,10 +530,11 @@ export class Runner {
     const { attempt, own } = live;
     if (!own?.retake) return;
     const pieces = this.#withStore((store) => piecesOn(store, own));
-    const { isolation, env } = this.deps;
-    const { now, has } = await takeBranch({ isolation, env }, own, pieces);
+    const login = await this.login();
+    if (!login) throw new Error("gh doesn't say whose login it has");
+    const found = await takeBranch(this.deps, login, own, pieces);
     this.#withStore((store) =>
-      store.transaction(() => noteRetaken(store, own, { now, pieces, has })),
+      store.transaction(() => noteRetaken(store, own, { ...found, pieces })),
     );
     live.own = this.#withStore((store) => ownBranch(store, attempt));
   }
@@ -1553,7 +1554,8 @@ function asked(store: TicketStore, attempt: Attempt): Pick<Live, "look" | "plan"
 function ownBranch(store: TicketStore, attempt: Attempt): Live["own"] {
   const branch = store.ticketBranch(attempt);
   if (!branch || attempt.fix_pr || branch.branch !== attempt.branch) return undefined;
-  const some = piecesOn(store, branch).some(({ state }) => state === "landed");
+  const landed = piecesOn(store, branch).some(({ state }) => state === "landed");
+  const some = landed || branch.has_work;
   return { ...branch, some, news: piecesNews(store, attempt, attempt.attempt) };
 }
 

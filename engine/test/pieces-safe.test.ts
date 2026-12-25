@@ -58,6 +58,19 @@ describe("a small pull request that may not be public", LONG, () => {
     await refused(bad, /doesn't come after the piece below it/);
   });
 
+  it("comes after it also when another history was merged in", async () => {
+    const other = `own=$(git branch --show-current)\ngit checkout -q --orphan other\n${part(2)}git checkout -q "$own"\n`;
+    const merged =
+      "git -c user.name=w -c user.email=w@example.com merge -q --allow-unrelated-histories -X ours -m M other\n";
+    await refused(`${other}${merged}`, /doesn't come after the piece below it/);
+  });
+
+  it("is on the branch its run was given, which it may not rename", async () => {
+    const w = await opened(`${part(1)}git branch -m mine\n`);
+    expect(w.attempts()).toMatchObject([{ outcome: "failed" }]);
+    expect(w.pieces()).toEqual([]);
+  });
+
   it("is on the run's own branch", async () => {
     const other = `git checkout -q -b other\n${part(2)}git checkout -q -\n`;
     await refused(other, /isn't on the run's branch/);
@@ -80,7 +93,7 @@ chmod +x "$here/bin/git"
 
   it.each([
     ["the run's commits", "rev-list [0-9a-f]"],
-    ["what a piece comes after", "merge-base [0-9a-f]"],
+    ["what a piece comes after", "rev-list --max-count=1"],
     ["what it adds", "disk-usage"],
   ])("got no no, nor its run a failed try, when git can't read %s", async (_, what) => {
     const w = await opened(`${part(1)}${part(2)}${WHOLE}${gitFailsAt(what)}`, WHOLE);

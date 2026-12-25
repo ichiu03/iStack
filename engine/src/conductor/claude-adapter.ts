@@ -1306,7 +1306,9 @@ export class ClaudeRun implements WorkerRun {
     });
     // A full disk, say, is no fault of the work: the ticket goes on from what is saved of it.
     return taken.catch((error) => {
-      throw error instanceof Refused ? error : new Outside((error as Error).message);
+      const { message: why } = error as Error;
+      const its = error instanceof Refused || /couldn't find remote ref/.test(why); // it renamed its branch
+      throw its ? error : new Outside(why);
     });
   }
 

@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import {
+  ALL_IN,
   closeWorlds,
   OWN,
   type PieceWorld,
@@ -16,6 +17,14 @@ afterEach(closeWorlds);
 const LONG = { timeout: 60_000 };
 const TWO = `${part(1)}${part(2)}`;
 const toMain = (w: PieceWorld) => w.github.prs.filter(({ base }) => base === "main");
+/** The user has it, for what they did to its branch, and it goes on from that once they send it on. */
+async function goesOnFromTheirs(w: PieceWorld) {
+  await w.look();
+  expect(w.state()).toBe("needs_user");
+  await w.sendOn();
+  await w.go();
+  expect(w.pieces()).toEqual(["1 landed"]);
+}
 /** It goes to review with one big pull request. */
 async function opensOne(w: PieceWorld) {
   await w.settle();
@@ -94,11 +103,7 @@ describe("a ticket the user sends back and on again", LONG, () => {
     await w.look();
     w.github.git("update-ref", `refs/heads/${OWN}`, w.github.at(pieceOf(1, 1)));
     w.github.push(OWN, "Merge pull request #201");
-    await w.look();
-    expect(w.state()).toBe("needs_user");
-    await w.sendOn();
-    await w.go();
-    expect(w.pieces()).toEqual(["1 landed"]);
+    await goesOnFromTheirs(w);
     await w.settle();
     expect(w.state()).toBe("in_review");
     expect(w.subjects(OWN).slice(0, 2)).toEqual(["Part 1", "Merge pull request #201"]);
@@ -197,5 +202,105 @@ describe("a big pull request that can't be opened", LONG, () => {
     await w.settle();
     expect(w.pieces()).toEqual(["1 landed"]);
     expect(w.attempts()).toMatchObject([{ outcome: "pr", pr: 202 }]);
+  });
+});
+
+describe("a pull request that iStack opened but didn't go on with", LONG, () => {
+  /** Held right after the big one, #202, was opened. */
+  const heldAfterBig = async () => {
+    const w = await ranWorld([`${part(1)}${WHOLE}`, ALL_IN]);
+    w.github.after = (args) => {
+      if (args[1] === "create" && !args.includes("--base")) w.hold();
+    };
+    await w.settle();
+    w.github.after = () => {};
+    expect(w.state()).toBe("awaiting_approval");
+    expect(toMain(w).map(({ state }) => state)).toEqual(["OPEN"]);
+    return w;
+  };
+
+  it("is another one from the same work, when the user closed the first and sent the ticket on", async () => {
+    const w = await heldAfterBig();
+    w.github.change(202, { state: "CLOSED" });
+    await w.sendOn();
+    await w.go();
+    await w.settle();
+    expect(w.state()).toBe("in_review");
+    expect(w.attempts()[1]).toMatchObject({ outcome: "pr", pr: 203, branch: OWN });
+    expect(w.subjects(OWN)).toEqual(["Part 1", "The rest"]);
+  });
+
+  it("is the user's to say when they closed it, and only said yes again", async () => {
+    const w = await heldAfterBig();
+    w.github.change(202, { state: "CLOSED" });
+    await w.sayYes();
+    await w.look(2);
+    expect(w.state()).toBe("needs_user");
+    expect(w.route()).toContain("someone else closed or merged pull request #202");
+    expect(toMain(w)).toHaveLength(1);
+  });
+
+  it("is closed with its issue", async () => {
+    const w = await heldAfterBig();
+    w.github.issue = { ...w.github.issue, state: "CLOSED" };
+    await w.sync();
+    await w.look(2);
+    expect(toMain(w).map(({ state }) => state)).toEqual(["CLOSED"]);
+  });
+
+  it("is found and closed when it is a small one GitHub never answered for", async () => {
+    const w = await ranWorld([`${part(1)}`, ALL_IN]);
+    w.github.after = (args) => {
+      if (args[1] === "create") throw new Error("connection reset");
+    };
+    await w.look();
+    w.github.after = () => {};
+    expect(w.pieces()).toEqual(["1 opening"]);
+    w.hold();
+    await w.sendOn();
+    await w.go();
+    await opensOne(w);
+    const [small, big] = w.github.prs;
+    expect(small?.state).toBe("CLOSED");
+    expect(big?.sha).not.toBe(small?.sha);
+  });
+});
+
+describe("a run that only has its words left to correct", LONG, () => {
+  it("may, when the branch has the work though no small one landed", async () => {
+    const w = await ranWorld([`${part(1)}${WHOLE}`, ALL_IN]);
+    w.github.ci("Part 1", "cancelled");
+    w.github.before = (args) => {
+      if (args[1] === "create" && !args.includes("--base")) throw new Error("body is too long");
+    };
+    await w.settle();
+    await w.look(2);
+    expect(w.pieces()).toEqual(["1 folded"]);
+    w.github.before = () => {};
+    await w.go();
+    expect(w.brief(2)).toContain("it holds work on the ticket already");
+    await opensOne(w);
+  });
+
+  it("may, when the user squashed a small one into the branch themselves", async () => {
+    const w = await ranWorld([part(1), ALL_IN]);
+    await w.look();
+    const { github } = w;
+    const tree = github.git("rev-parse", `${github.at(pieceOf(1, 1))}^{tree}`);
+    const who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+    const squashed = github.git(
+      ...who,
+      "commit-tree",
+      tree,
+      "-p",
+      github.at(OWN),
+      "-m",
+      "Squashed",
+    );
+    github.git("update-ref", `refs/heads/${OWN}`, squashed);
+    github.change(201, { state: "MERGED" });
+    await goesOnFromTheirs(w);
+    expect(w.brief(2)).toContain("1 small part of the work is in it already");
+    await opensOne(w);
   });
 });

@@ -26,7 +26,7 @@ it differs. Delete this file when 10.4 ships.
 8. **Answer.**
    - *Yes:* if the PR is still open at that head and base, and the ticket isn't held or stopped, the engine moves the ticket's branch to exactly that commit, with a lease on the old one.
    - *No, or red CI:* the reason goes to `news.md` in the run's read-only playbooks folder. The lead fixes on top and hands in again, with the pieces above folded in. In the cloud, and everywhere until step 3, the next run hears it in its brief.
-   - *No answer* (no CI run after 20 minutes, no packages, checker failed twice): the engine closes the small PR, and the rest goes into the big one.
+   - *No answer* (no CI run after 20 minutes, or one that was cancelled or has no end after 90, checker failed twice): the engine closes the small PR, and the rest goes into the big one.
 9. **Wait.** A run that ends with pieces unanswered is `waiting`: ticket `approved`, start held, nothing running. A no, or all landed without a final hand-in, resumes the conversation. Ending with nothing pending and no PR fails as today.
 10. **Big PR.** Once `pr-title.txt` and `pr-body.md` are in and nothing is pending, the engine pushes the last stretch and opens the PR to `main`. The rest is as built.
 
@@ -68,7 +68,8 @@ Rows are written before GitHub is asked; then GitHub decides.
 | Before a PR opens | Found by branch and base, closed ones too, so that one someone closed isn't opened again; else opened |
 | During a check | Checked again |
 | After landing | Landed if the branch contains it |
-| Someone else pushed, or closed a small PR | Ticket goes to the user |
+| Someone else pushed, or closed a small PR | Ticket goes to the user; sent on again, it goes on from its branch as GitHub has it |
+| The big PR can't be opened, twice | A failed try: the next run hears why |
 
 ## Each existing part
 | Part | Small PR | Big PR |

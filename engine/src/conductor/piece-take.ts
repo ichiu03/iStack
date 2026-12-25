@@ -125,7 +125,9 @@ export async function checkPieces(
   let stopped = false;
   const check = async (commit: string) => {
     if (!since.has(commit)) throw new Refused("its commit isn't on the run's branch");
-    if (commit === below || (await g("merge-base", below, commit)).trim() !== below) {
+    // Empty when all of `below` is in `commit`; unlike a yes or no, it can't be mistaken for a git that failed.
+    const missing = await g("rev-list", "--max-count=1", below, `^${commit}`);
+    if (commit === below || missing.trim()) {
       throw new Refused(
         "its commit doesn't come after the piece below it, or after where the run started",
       );

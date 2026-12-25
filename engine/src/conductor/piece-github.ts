@@ -5,6 +5,7 @@ import { writeFile } from "node:fs/promises";
 import { pieceBranch } from "../../../ci/small-pr.ts";
 import type { Attempt } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
+import { viewPr } from "../review/gather.ts";
 import {
   freshMirror,
   git,
@@ -48,12 +49,19 @@ interface Listed {
   author?: { login?: string };
 }
 
+/** What a pull request is from and into; `after`: only one with a higher number counts. */
+interface From {
+  head: string;
+  base?: string;
+  after?: number;
+}
+
 /** The pull request from `head` into `base` (any, when left out) that this login opened; undefined for none. */
-async function findPr(gh: Gh, login: string, head: string, base?: string) {
+async function findPr(gh: Gh, login: string, { head, base, after = 0 }: From) {
   const args = ["pr", "list", "--head", head, ...(base ? ["--base", base] : []), "--state", "all"];
   const text = await gh([...args, "--json", "number,state,isCrossRepository,author"]);
   const ours = (JSON.parse(text) as Listed[]).filter(
-    (one) => !one.isCrossRepository && one.author?.login === login,
+    (one) => !one.isCrossRepository && one.author?.login === login && one.number > after,
   );
   return ours.find(({ state }) => state === "OPEN") ?? ours[0];
 }
@@ -62,16 +70,17 @@ async function findPr(gh: Gh, login: string, head: string, base?: string) {
 async function openPr(
   { gh, still }: Pick<GithubDeps, "gh" | "still">,
   login: string,
-  { head, base, title, file }: { head: string; base?: string; title: string; file: string },
+  { title, file, ...from }: From & { title: string; file: string },
 ): Promise<{ number: number; open: boolean }> {
-  const there = await findPr(gh, login, head, base);
+  const { head, base } = from;
+  const there = await findPr(gh, login, from);
   if (there) return { number: there.number, open: there.state === "OPEN" };
   const into = base ? ["--base", base] : [];
   still();
   const create = ["pr", "create", ...into, "--head", head, "--title", title, "--body-file", file];
   // By what it answers: GitHub's list can be a while behind.
   const number = Number(/\/pull\/(\d+)\s*$/.exec(await gh(create))?.[1]);
-  const made = number || (await findPr(gh, login, head, base))?.number;
+  const made = number || (await findPr(gh, login, from))?.number;
   if (!made) throw new Error(`GitHub doesn't show the pull request it opened from ${head}`);
   return { number: made, open: true };
 }
@@ -103,10 +112,10 @@ export const EVERY = [
 
 /** The ticket's branch as GitHub has it now, null for none, in a mirror that is up to date. */
 async function branchNow({ isolation, env }: GitDeps, { repo, branch }: TicketBranch) {
-  const { mirror } = await freshMirror(isolation, repo, env);
+  const { mirror, branch: defaultBranch } = await freshMirror(isolation, repo, env);
   const g = (...args: string[]) => git(["-C", mirror, ...SAFE, ...args], hardened(env));
   const read = g("rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`);
-  return { mirror, g, now: (await read.catch(() => "")).trim() || null };
+  return { mirror, defaultBranch, g, now: (await read.catch(() => "")).trim() || null };
 }
 
 /** Throws unless the ticket's branch is where iStack left it. */
@@ -176,7 +185,11 @@ export async function moveBranch(
   });
 }
 
-/** Closes a small pull request that is over, if GitHub still has it open; answers whether it had. */
+/** The pull request of a piece that GitHub was asked to open but never answered for; undefined for none. */
+export const findPiece = async (gh: Gh, login: string, piece: PieceRow, base: string) =>
+  (await findPr(forRepo(gh, piece.repo), login, { head: branchOf(piece), base }))?.number;
+
+/** Closes a pull request of iStack's that is over. */
 export async function closePiece(gh: Gh, repo: string, pr: number): Promise<void> {
   await forRepo(gh, repo)(["pr", "close", String(pr)]);
 }
@@ -205,19 +218,41 @@ export async function headOfItsOwn(
   });
 }
 
-/**
- * The ticket's branch as GitHub has it, null for none, and which of these pieces it has: what the user made of
- * it, when they sent the ticket on.
- */
-export async function takeBranch(deps: GitDeps, own: TicketBranch, pieces: readonly PieceRow[]) {
-  return serial(mirrorOf(deps.isolation, own.repo), async () => {
-    const { g, now } = await branchNow(deps, own);
-    const has = new Set<PieceRow>();
-    for (const piece of now ? pieces : []) {
-      if (piece.tip && (await isIn(g, piece.tip, now as string).catch(() => false))) has.add(piece);
-    }
-    return { now, has };
+/** A ticket's branch as it was found on GitHub. */
+export interface Taken extends Pick<TicketBranch, "has_work" | "closed"> {
+  /** Its commit; null when there is none. */
+  now: string | null;
+  /** The pieces that are in it. */
+  has: ReadonlySet<PieceRow>;
+}
+
+/** What the user made of the ticket's branch, and of the big pull request from it, when they sent it on. */
+export async function takeBranch(
+  deps: GitDeps & Pick<GithubDeps, "gh">,
+  login: string,
+  own: TicketBranch,
+  pieces: readonly PieceRow[],
+): Promise<Taken> {
+  const big = await findPr(forRepo(deps.gh, own.repo), login, { head: own.branch });
+  const closed = big && big.state !== "OPEN" ? big.number : 0;
+  const has = new Set<PieceRow>();
+  const found = await serial(mirrorOf(deps.isolation, own.repo), async () => {
+    const { g, now, defaultBranch } = await branchNow(deps, own);
+    if (!now) return { now, has_work: false };
+    for (const piece of pieces) if (piece.tip && (await isIn(g, piece.tip, now))) has.add(piece);
+    const more = await g("rev-list", "--max-count=1", now, `^refs/heads/${defaultBranch}`);
+    return { now, has_work: more.trim() !== "" };
   });
+  const rest = pieces.filter((one) => found.now && one.state !== "landed" && !has.has(one));
+  for (const piece of rest) if (await isMerged(deps.gh, own, piece)) has.add(piece);
+  return { ...found, has, closed };
+}
+
+/** Whether GitHub says that a piece went in: squashed or rebased, it did so by other commits. */
+async function isMerged(gh: Gh, own: TicketBranch, { pr }: PieceRow): Promise<boolean> {
+  if (!pr) return false;
+  const { state, baseRefName } = await viewPr(gh, own.repo, pr);
+  return state === "MERGED" && baseRefName === own.branch;
 }
 
 /** Moves the ticket's branch on to all of its work, or finds it there. */
@@ -231,7 +266,7 @@ export async function pushWhole(deps: GithubDeps, own: TicketBranch, tip: string
   });
 }
 
-/** Opens the big pull request from the ticket's branch, or finds it. */
+/** Opens the big pull request from the ticket's branch, or finds it; throws when someone closed it. */
 export async function openWhole(
   deps: GithubDeps,
   login: string,
@@ -241,8 +276,8 @@ export async function openWhole(
   await writeFile(file, own.body ?? "", { mode: 0o600 });
   const title = own.title ?? `Ticket ${own.number}`;
   const on = { gh: forRepo(deps.gh, own.repo), still: deps.still };
-  const { number } = await openPr(on, login, {
-    ...{ head: own.branch, title, file },
-  });
+  const from = { head: own.branch, after: own.closed };
+  const { number, open } = await openPr(on, login, { ...from, title, file });
+  if (!open) throw new Theirs(`closed or merged pull request #${number}`);
   return number;
 }

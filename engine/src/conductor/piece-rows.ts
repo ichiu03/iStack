@@ -47,6 +47,9 @@ export const PIECE_TABLES = `CREATE TABLE IF NOT EXISTS pieces (
     tries INTEGER NOT NULL DEFAULT 0,
     problem TEXT,
     retake INTEGER NOT NULL DEFAULT 0,
+    has_work INTEGER NOT NULL DEFAULT 0,
+    opened INTEGER,
+    closed INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (repo, branch),
     FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
   ) STRICT`;
@@ -82,7 +85,7 @@ export interface PieceRow extends RunKey {
   pr: number | null;
   opened_at: string | null;
   answered_at: string | null;
-  /** Its PR is no longer open on GitHub, or never was: nothing is left to close. */
+  /** Its PR is no longer open on GitHub, or was never asked for: nothing is left to close. */
   over: boolean;
   /** How often a step of it (opening it, checking it, landing it) came to nothing. */
   tries: number;
@@ -114,6 +117,12 @@ export interface TicketBranch extends TicketKey {
   problem: string | null;
   /** The user sent the ticket on again: its next run takes the branch as GitHub has it, whoever changed it. */
   retake: boolean;
+  /** It holds work beside what landed: the whole of a run, or what someone else put there. */
+  has_work: boolean;
+  /** The big PR as GitHub answered it, before the ticket is known to go on with it (`pr`). */
+  opened: number | null;
+  /** The newest PR from it that was over as the user sent the ticket on: none up to that is the ticket's. */
+  closed: number;
 }
 
 /** What a run hands in. */
@@ -150,8 +159,10 @@ export interface PieceStore {
   changeBranch(of: Pick<TicketBranch, "repo" | "branch">, change: Partial<TicketBranch>): void;
   /** Those of the repo with a PR open. */
   openPieces(repo: string): PieceRow[];
-  /** Those whose PR iStack still has to see closed. */
+  /** Those whose PR iStack still has to see closed; without `pr`, one it never learnt the number of. */
   leftOpen(repo: string): PieceRow[];
+  /** The branches whose big PR is open for a ticket whose issue isn't, and that never went on with it. */
+  leftWhole(repo: string): TicketBranch[];
   /** The ticket's runs whose piece got a no since its last piece landed: each a failed try. */
   refused(key: TicketKey): { attempt: number; reason: string }[];
   /** When its last piece landed: the failed tries before that no longer count. */
@@ -166,9 +177,10 @@ const asPiece = (row: unknown): PieceRow => {
   return { ...rest, checks: JSON.parse(checks) as string[], over: over === 1 };
 };
 const asBranch = (row: unknown): TicketBranch => {
-  type Flags = { on_github: number; retake: number };
-  const { on_github, retake, ...rest } = row as Omit<TicketBranch, keyof Flags> & Flags;
-  return { ...rest, on_github: on_github === 1, retake: retake === 1 };
+  type Flags = { on_github: number; retake: number; has_work: number };
+  const { on_github, retake, has_work, ...rest } = row as Omit<TicketBranch, keyof Flags> & Flags;
+  const flags = { on_github: on_github === 1, retake: retake === 1, has_work: has_work === 1 };
+  return { ...rest, ...flags };
 };
 
 /** A value as SQLite has it. */
@@ -220,8 +232,12 @@ export function pieceStore(db: DatabaseSync): PieceStore {
   const all = db.prepare(`SELECT * FROM pieces WHERE ${ticket} ORDER BY attempt, n`);
   const open = db.prepare(`SELECT * FROM pieces WHERE repo = :repo AND state IN ${OPEN}`);
   const left = db.prepare(
-    `SELECT * FROM pieces WHERE repo = :repo AND over = 0 AND pr IS NOT NULL
+    `SELECT * FROM pieces WHERE repo = :repo AND over = 0
       AND state NOT IN ${PENDING} AND state <> 'theirs'`,
+  );
+  const whole = db.prepare(
+    `SELECT ticket_branches.* FROM ticket_branches JOIN tickets USING (repo, number)
+      WHERE repo = :repo AND opened IS NOT NULL AND pr IS NULL AND github <> 'open'`,
   );
   const last = db.prepare(
     `SELECT max(answered_at) AS at FROM pieces WHERE ${ticket} AND state = 'landed'`,
@@ -259,16 +275,14 @@ export function pieceStore(db: DatabaseSync): PieceStore {
     change("ticket_branches", "repo = :repo AND branch = :branch", { repo, branch }, to);
   return {
     ticketBranch,
-    takePieces(key, { branch, base }, pieces, whole, at, problem) {
+    takePieces(key, { branch, base }, pieces, all, at, problem) {
       make.run({ ...only(key), branch, base });
       const now = ticketBranch(key);
       // Nothing of it is on GitHub, so it starts where this run did.
       if (now && !now.on_github) changeBranch(now, { landed: base });
       drop.run(run(key));
       for (const row of asHanded(pieces, at)) add.run({ ...run(key), ...row });
-      const done = whole
-        ? { attempt: key.attempt, tries: 0, ...whole }
-        : { attempt: null, tip: null };
+      const done = all ? { attempt: key.attempt, tries: 0, ...all } : { attempt: null, tip: null };
       changeBranch({ repo: key.repo, branch }, { ...done, problem: problem ?? null });
     },
     dropWaiting(key, at) {
@@ -291,6 +305,7 @@ export function pieceStore(db: DatabaseSync): PieceStore {
     changeBranch,
     openPieces: (repo) => open.all({ repo }).map(asPiece),
     leftOpen: (repo) => left.all({ repo }).map(asPiece),
+    leftWhole: (repo) => whole.all({ repo }).map(asBranch),
     refused: (key) => no.all(only(key)) as unknown as { attempt: number; reason: string }[],
     lastLanded: (key) => (last.get(only(key)) as { at: string | null }).at,
     handedInAs: (key, pr) => handed.run({ ...run(key), pr }),

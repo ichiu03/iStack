@@ -4,6 +4,7 @@
 import { randomUUID } from "node:crypto";
 import type { Attempt, RoutedTicket } from "../api.ts";
 import { changedSinceYes, nextTry } from "./again.ts";
+import type { Taken } from "./piece-github.ts";
 import type { PieceRow, TicketBranch } from "./piece-rows.ts";
 import { piecesReason, piecesWait, theirsWords } from "./piece-words.ts";
 import { type RoutingInput, toUser } from "./route.ts";
@@ -88,13 +89,13 @@ export function afterNoPr(
   return nextTry(store, ticket, { what, before: "retry after ", most, input, now });
 }
 
-/** Notes a ticket's branch as it was found on GitHub: where it is, and which pieces are in it, whoever put them. */
+/** Notes a ticket's branch as it was found on GitHub: where it is, and what is in it, whoever put it there. */
 export function noteRetaken(
   store: TicketStore,
   own: TicketBranch,
-  found: { now: string | null; pieces: readonly PieceRow[]; has: ReadonlySet<PieceRow> },
+  found: Taken & { pieces: readonly PieceRow[] },
 ): void {
-  const { now, pieces, has } = found;
+  const { now, pieces, has, has_work, closed } = found;
   for (const piece of pieces) {
     if (has.has(piece)) store.changePiece(piece, { state: "landed" });
     else if (piece.state === "landed") {
@@ -103,5 +104,6 @@ export function noteRetaken(
     }
   }
   const landed = now ?? own.landed; // with none there, the next run starts where any does
-  store.changeBranch(own, { landed, on_github: now !== null, retake: false });
+  const at = { landed, on_github: now !== null, has_work };
+  store.changeBranch(own, { ...at, retake: false, closed, ...(closed && { opened: null }) });
 }

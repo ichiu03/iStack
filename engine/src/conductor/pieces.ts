@@ -22,6 +22,7 @@ import { type Answer, checkPiece } from "./piece-check.ts";
 import {
   branchOf,
   closePiece,
+  findPiece,
   type GithubDeps,
   Held,
   headOfItsOwn,
@@ -340,7 +341,7 @@ export class Pieces extends Watch<PiecesDeps> {
         .openPieces(piece.repo)
         .filter((one) => one.number !== piece.number && this.#waiting(store, one));
       if (others.length >= MOST_OPEN) return false;
-      store.changePiece(piece, { state: "opening" });
+      store.changePiece(piece, { state: "opening", over: false });
       return true;
     });
     if (!claimed) return;
@@ -528,9 +529,9 @@ export class Pieces extends Watch<PiecesDeps> {
     const own = this.#branchOf(run);
     const login = await this.#login();
     const github = await this.#github(waiting);
-    // Also one that GitHub never showed: it may have been opened.
+    // Also one whose number GitHub never answered: it may have been opened.
     const small = this.#withStore((store) => store.ticketPieces(run)).some(
-      (one) => (one.pr !== null || one.tries > 0) && one.tip === own.tip,
+      (one) => (one.pr !== null || !one.over) && one.tip === own.tip,
     );
     let tip = own.tip as string;
     if (small) {
@@ -544,8 +545,9 @@ export class Pieces extends Watch<PiecesDeps> {
     });
     if (!may) return;
     await pushWhole(github, own, tip);
-    this.#tx((store) => store.changeBranch(own, { landed: tip, on_github: true }));
+    this.#tx((store) => store.changeBranch(own, { landed: tip, on_github: true, has_work: true }));
     const pr = await openWhole(github, login, { own, run });
+    this.#tx((store) => store.changeBranch(own, { opened: pr }));
     const secret = await secretInPr(forRepo(this.deps.runner.deps.gh, repo), pr);
     if (secret) {
       return this.#toUser(waiting, `its PR #${pr} holds what looks like a secret: ${secret}`);
@@ -599,17 +601,39 @@ export class Pieces extends Watch<PiecesDeps> {
       if (this.stopped) return;
       await this.#close(piece).catch((error) => this.#say(branchOf(piece), message(error)));
     }
+    // And a big one its ticket never got to go on with, once the issue is closed.
+    for (const own of this.#withStore((store) => store.leftWhole(this.deps.repo))) {
+      if (this.stopped) return;
+      await this.#closeWhole(own).catch((error) => this.#say(own.branch, message(error)));
+    }
   }
 
   async #close(piece: PieceRow): Promise<void> {
     const { gh } = this.deps.runner.deps;
-    const pr = piece.pr as number;
-    if ((await viewPr(gh, piece.repo, pr)).state === "OPEN") {
-      const since = this.#now().getTime() - Date.parse(piece.answered_at ?? "");
-      if (piece.state === "landed" && since < MERGED_MS) return;
+    const isNew = this.#now().getTime() - Date.parse(piece.answered_at ?? "") < MERGED_MS;
+    const pr = piece.pr ?? (await this.#numberOf(piece));
+    if (!pr && isNew) return; // GitHub's list can be a while behind
+    if (pr && (await viewPr(gh, piece.repo, pr)).state === "OPEN") {
+      if (piece.state === "landed" && isNew) return;
       await closePiece(gh, piece.repo, pr);
     }
-    this.#tx((store) => store.changePiece(piece, { over: true }));
+    this.#tx((store) => store.changePiece(piece, { over: true, pr }));
+  }
+
+  /** The number of a piece's pull request that GitHub never answered; null when it shows none. */
+  async #numberOf(piece: PieceRow): Promise<number | null> {
+    const run = this.#withStore((store) => store.attempts(piece.repo, piece.number)).find(
+      ({ attempt }) => attempt === piece.attempt,
+    );
+    const { gh } = this.deps.runner.deps;
+    return (await findPiece(gh, await this.#login(), piece, run?.branch ?? "")) ?? null;
+  }
+
+  async #closeWhole(own: TicketBranch): Promise<void> {
+    const { gh } = this.deps.runner.deps;
+    const pr = own.opened as number;
+    if ((await viewPr(gh, own.repo, pr)).state === "OPEN") await closePiece(gh, own.repo, pr);
+    this.#tx((store) => store.changeBranch(own, { opened: null }));
   }
 }
 
