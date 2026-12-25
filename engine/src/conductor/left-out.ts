@@ -4,6 +4,7 @@
 import type { Stats } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import type { NameCheck } from "../private-names.ts";
 import { plain } from "../review/plain.ts";
 import { findNewSecret, findSecret, isSecretFile } from "./secrets.ts";
 
@@ -16,6 +17,7 @@ export class Refused extends Error {}
 /** Why something isn't in a save. */
 export type WhyLeft =
   | "secret"
+  | "named"
   | "size"
   | "link"
   | "special"
@@ -38,6 +40,7 @@ export interface LeftOut {
 
 const WHY: Record<WhyLeft, string> = {
   secret: "it holds something that looks like a password or a key",
+  named: "it names another of your repos",
   size: "there is too much of it",
   link: "it is a link",
   special: "it isn't an ordinary file",
@@ -53,6 +56,7 @@ const WHY: Record<WhyLeft, string> = {
 /** Why its last commits aren't kept as commits. */
 const WHY_COMMITS: Partial<Record<WhyLeft, string>> = {
   secret: "something in them looks like a password or a key",
+  named: "something in them names another of your repos",
   size: "they add too much",
   github: "they change what GitHub runs in .github",
   history: "they don't go on from where it began by commits of its own alone",
@@ -87,6 +91,7 @@ export function commitsLeft(left: readonly LeftOut[]): string {
 /** Which of them it is, by what the check of a run's commits says (checkIncoming). */
 export function whyRefused(reason: string): WhyLeft {
   if (/what looks like a secret/.test(reason)) return "secret";
+  if (/^its commits name /.test(reason)) return "named";
   if (/, over \d+$/.test(reason)) return "size";
   if (/^it changes \.github/i.test(reason)) return "github";
   if (/doesn't start from|has a merge/.test(reason)) return "history";
@@ -155,6 +160,8 @@ export interface Reading {
   read: (path: string) => Promise<Buffer | null>;
   /** What a file holds on GitHub's side of a merge, whose secrets aren't this run's; null for nothing. */
   known: (path: string) => Promise<string | null>;
+  /** What of a file, or of its path, names another repo that may be private; null when there is no other. */
+  names: NameCheck | null;
 }
 
 /** Whether every folder a path is in is a real one: what is behind a link isn't the clone's. */
@@ -201,6 +208,10 @@ export async function sortOut(dir: string, paths: string[], reading: Reading): P
   const out: SortedOut = { take: [], gone: [], left: [] };
   const files: { path: string; size: number }[] = [];
   for (const path of [...new Set(paths)].toSorted()) {
+    if (await reading.names?.(path)) {
+      out.left.push({ path: null, why: "named" }); // nor said: the next run is told what was left out
+      continue;
+    }
     const found = await lookAt(dir, path, isReal);
     if (found === "gone") out.gone.push(path);
     else if ("why" in found) out.left.push(found);
@@ -221,10 +232,11 @@ async function fits(files: { path: string; size: number }[], reading: Reading, o
   }
 }
 
-async function badContent(path: string, { read, known }: Reading): Promise<WhyLeft | null> {
+async function badContent(path: string, reading: Reading): Promise<WhyLeft | null> {
+  const { read, known, names } = reading;
   const body = await read(path).catch(() => null);
   if (!body) return "unreadable";
   const text = body.toString("latin1");
-  if (findSecret(text) === null) return null;
-  return findNewSecret(text, await known(path)) ? "secret" : null;
+  if (findSecret(text) !== null && findNewSecret(text, await known(path))) return "secret";
+  return (await names?.(text)) && (await names?.(text, await known(path))) ? "named" : null;
 }

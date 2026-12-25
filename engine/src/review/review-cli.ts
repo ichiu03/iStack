@@ -7,12 +7,15 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
+import { settingsPath } from "../api.ts";
 import { runCli } from "../cli-run.ts";
-import { conversationsBeside } from "../conductor/conversations.ts";
-import { evidenceBeside } from "../conductor/evidence-kept.ts";
 import { storePath } from "../conductor/store.ts";
 import { type Gh, runGh } from "../gh.ts";
+import { everyPlace, othersTemps } from "../kept-places.ts";
+import { ledgerPath } from "../ledger/ledger.ts";
+import { apart, guarded } from "../private-names.ts";
 import { readRepo, readReviewSettings, registryPath, reviewBudget } from "../registry.ts";
+import { type Repos, readRepos } from "../repos.ts";
 import { linkablePaths, markStale, postReview, renderReview } from "./comment.ts";
 import { fakeReviewer } from "./fake.ts";
 import { gatherInput, viewPr } from "./gather.ts";
@@ -26,17 +29,25 @@ const USAGE =
 /** How a user stops it: Ctrl-C, a `kill`, or the terminal closed. */
 const STOPS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
-/** The engine's state files that ISTACK_* moves out of `~/.istack`, denied to the reviewer. */
-const engineFiles = (env: NodeJS.ProcessEnv) => [
-  ...["ISTACK_SETTINGS", "ISTACK_LEDGER", "ISTACK_DB"].flatMap((name) => env[name] ?? []),
-  conversationsBeside(storePath(env)),
-  evidenceBeside(storePath(env)),
-];
+/** All the engine keeps, wherever ISTACK_* puts it, denied to the reviewer. */
+const engineFiles = (env: NodeJS.ProcessEnv) =>
+  everyPlace({
+    ...{
+      ticketsFile: storePath(env),
+      settingsFile: settingsPath(env),
+      ledgerFile: ledgerPath(env),
+    },
+  });
 
-function adapter(name: string, model?: string, effort?: string): Reviewer {
+function adapter(
+  name: string,
+  { model, effort }: { model?: string | undefined; effort?: string | undefined },
+  repos: () => Promise<Repos>,
+): Reviewer {
   if (name === "fake") return fakeReviewer();
   const checksDir = join(dirname(storePath(process.env)), "checks");
-  const real = reviewers({ model, effort, engineFiles: engineFiles(process.env), checksDir });
+  const shut = () => othersTemps(repos);
+  const real = reviewers({ model, effort, engineFiles: engineFiles(process.env), shut, checksDir });
   const found = reviewerNamed(real, name);
   if (found) return found;
   throw new Error(`unknown adapter ${name}: fake or ${real.map((one) => one.name)}\n${USAGE}`);
@@ -57,7 +68,7 @@ async function post(gh: Gh, input: ReviewInput, result: ReviewResult) {
   return `Review comment ${action} (id ${id}).`;
 }
 
-export async function main(argv: string[], gh: Gh = runGh()): Promise<string> {
+export async function main(argv: string[], any: Gh = runGh()): Promise<string> {
   const { values } = parseArgs({
     options: {
       pr: { type: "string" },
@@ -71,9 +82,11 @@ export async function main(argv: string[], gh: Gh = runGh()): Promise<string> {
   });
   const pr = Number(values.pr);
   if (!Number.isSafeInteger(pr) || pr < 1) throw new Error(USAGE);
-  const reviewer = adapter(values.adapter, values.model, values.effort);
   const registry = registryPath(import.meta.dirname);
   const [repo, settings] = await Promise.all([readRepo(registry), readReviewSettings(registry)]);
+  const repos = () => readRepos(settingsPath(process.env), repo);
+  const reviewer = adapter(values.adapter, values, repos);
+  const gh = guarded(any, apart(any, repos));
   const budgetFor = (size: string | null) => reviewBudget(settings, size);
   const transcript = values.transcript ? await readFile(values.transcript, "utf8") : null;
   const dir = await mkdtemp(join(tmpdir(), "istack-review-"));

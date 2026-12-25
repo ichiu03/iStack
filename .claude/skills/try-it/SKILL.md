@@ -50,6 +50,9 @@ a fork's. Do every step yourself through that port, and fix any note that wasn't
 page it names too. Then close the window through that port, which deletes the copy: with
 `ISTACK_NO_FOCUS=1` it is never on the Mac's screen, so nobody else can. Pictures of it still work.
 
+A web app in another repo has no window of its own: run this in that repo's checkout, without `--debug-port`. It
+prints the address, which you open in a browser of your own (never the user's), and Ctrl-C (SIGINT) closes it.
+
 If you can't run it (no Mac, or a heavy job is running), add `--page-only`, and say under
 `unproven` that nobody tried the steps.
 

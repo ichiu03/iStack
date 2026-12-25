@@ -26,6 +26,8 @@ const LEADS: Record<ToSee["kind"], string> = {
   check:
     "There is nothing to click. Its pull request says it ran this check. iStack didn't run it.",
 };
+const LEAD_WEB =
+  "“Try it” starts this version of the app and opens it in your browser, on made-up data, never your own.";
 const STEPS_BY = "Its pull request says to do this. iStack didn't check the steps.";
 const CONFIRMED =
   "GitHub ran all tests of this kind on this version too, this one included, and they passed. What is printed here is the pull request's own word.";
@@ -43,6 +45,9 @@ const TONES: Record<TryState["phase"], NonNullable<SeeView["trying"]>["tone"]> =
   failed: "problem",
 };
 
+const leadOf = ({ kind, checks, web }: ToSee) =>
+  kind === "check" && !checks.length ? null : web ? LEAD_WEB : LEADS[kind];
+
 /** Null until what there is to see has been read, and for a ticket that isn't finished. */
 export function seeView(ticket: BoardTicket, state: State): SeeView | null {
   const see = toSee(ticket, state);
@@ -51,7 +56,7 @@ export function seeView(ticket: BoardTicket, state: State): SeeView | null {
   const run = (one: ShownRun) => ({ ...one, output: words(one.output) });
   const trying = see.kind === "app" ? tryOf(ticket, state) : null;
   return {
-    lead: see.kind === "check" && !see.checks.length ? null : LEADS[see.kind],
+    lead: leadOf(see),
     stepsBy: see.own ? STEPS_BY : null,
     ...{ steps: see.steps, runs: see.runs.map(run), missing: see.missing, risk: see.risk },
     checks: see.checks.map(({ before, after, confirmed }) => ({

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Rough versions and measurements that settle what words can't. iStack makes them by itself, so they go on
 # after a call ends; asking only leaves a file for it in ~/.istack/rough-asked/ (beside ISTACK_SETTINGS),
-# which works while iStack is closed or on another repo too: it waits until iStack is on this one. What came of them is in ~/.istack/rough.md, which this prints.
+# which works while iStack is closed or on another repo too: it waits until iStack is on this one. What came of them is in
+# ~/.istack/rough.md, or for another of the user's repos in calls/<owner>/<name>/rough.md, and this prints the
+# one of the repo whose copy the call is in (whose.sh).
 # Usage: rough.sh                                     prints what is being made and what came of it
 #        rough.sh --build "<title>" <drafts folder>   has a page made to look at; what to make is on stdin
 #        rough.sh --measure "<title>" <drafts folder> has something measured or tried; the same
@@ -12,17 +14,13 @@
 set -euo pipefail
 
 usage() { sed -nE 's/^# (Usage: |       )//p' "$0" >&2; exit 2; }
-home="$(dirname "${ISTACK_SETTINGS:-$HOME/.istack/settings}")"
+# shellcheck source=whose.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/whose.sh"
+home="$(dirname "$settings")"
 engine="http://127.0.0.1:${ISTACK_ENGINE_PORT:-47474}"
 to="$home/rough-asked"
 most=20   # asks for something to be made that may wait at once
 
-# The repos on GitHub this copy is of, `owner/name` a line, by its remotes; never their whole address,
-# which may hold a login.
-repos() {
-  { git config --get-regexp '^remote\..*\.url$' 2>/dev/null || true; } |
-    perl -ne 's/^\S+ //; s/\s+$//; s{/+$}{}; s/\.git$//; print "$1\n" if m{([^/:\s]+/[^/:\s]+)$}'
-}
 # Fails when what is on stdin is over $2 characters, as iStack counts them; $1 says what it is.
 fits() {
   perl -MEncode -0777 -e 'my $n = length(encode("UTF-16LE", decode_utf8(<STDIN>))) / 2; exit 0 if $n <= $ARGV[1];
@@ -44,12 +42,21 @@ leave() {
 is_of() { repos | tr '[:upper:]' '[:lower:]' | grep -xF -- "$(tr '[:upper:]' '[:lower:]' <<< "$1")" > /dev/null; }
 # Prints what came of them; of another repo's only that they are, and what waits for this one.
 heard() {
-  local on
-  if [ ! -s "$home/rough.md" ]; then echo "no rough versions"; return; fi
-  on="$(sed -nE '1s/^.* for ([^ ]+)\. .*$/\1/p' "$home/rough.md")"
-  if [ -z "$on" ] || is_of "$on"; then cat "$home/rough.md"; return; fi
+  local on file
+  file="$(call_file rough.md)"
+  if [ ! -s "$file" ]; then echo "no rough versions"; return; fi
+  on="$(sed -nE '1s/^.* for ([^ ]+)\. .*$/\1/p' "$file")"
+  if [ -z "$on" ] || is_of "$on"; then cat "$file"; return; fi
   echo "iStack is on $on, so there are none here for this repo yet."
-  sed -n -e '/^$/q' -e '2,$p' "$home/rough.md"
+  sed -n -e '/^$/q' -e '2,$p' "$file"
+}
+# Fails when $1 was made for a call about another repo than this one.
+not_theirs() {
+  local mine one; mine="$(call_file rough.md)"
+  for one in "$home"/rough.md "$home"/calls/*/*/rough.md; do
+    [ "$one" != "$mine" ] && [ -f "$one" ] || continue
+    if grep -qxF "## $1" "$one"; then echo "$1 is of another repo than this call's." >&2; return 1; fi
+  done
 }
 # When iStack comes to it: nothing when that is at once.
 waits() {
@@ -65,6 +72,7 @@ make() {  # kind, title, drafts folder
   [ -n "$2" ] && [ -d "$3" ] || usage
   ask="$(cat)"; [ -n "$ask" ] || { echo "Say on stdin what it is to settle." >&2; exit 2; }
   printf "%s" "$2" | fits "The title" 120; printf "%s" "$ask" | fits "What it is to settle" 20000
+  whose > /dev/null
   [ -n "$(repos)" ] || { echo "This isn't a copy of a repo on GitHub, so iStack can't tell what this is about." >&2; exit 1; }
   shopt -s nullglob; asks=("$to"/*.json); shopt -u nullglob
   if [ "${#asks[@]}" -ge "$most" ]; then
@@ -85,7 +93,7 @@ case "${1:-}" in
   "") heard ;;
   --build) make sketch "$2" "$3" ;;
   --measure) make measure "$2" "$3" ;;
-  --open) page="$home/rough/$2/open.html"
+  --open) not_theirs "$2"; page="$home/rough/$2/open.html"
     [ -f "$page" ] || { echo "There is no page to open for $2." >&2; exit 1; }
     if command -v open >/dev/null; then open "$page"; else xdg-open "$page"; fi ;;
   --seen|--stop|--again) leave id "$2" does "${1#--}" < /dev/null; waits; echo "Noted." ;;

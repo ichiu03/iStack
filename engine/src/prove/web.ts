@@ -3,41 +3,20 @@
 // package.json, `"istack": { "script": "dev", "port": 5173 }`; without that its `dev` script is run, else
 // `start`, on a free port that it is told as PORT. No other port is ever guessed: it could be another
 // run's app.
-import { spawn } from "node:child_process";
 import { constants, existsSync, lstatSync, realpathSync } from "node:fs";
 import { cp, mkdtemp, readFile } from "node:fs/promises";
-import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
-import { stripVTControlCharacters } from "node:util";
 import type { Browser, BrowserType, Locator, Page } from "@playwright/test";
 import { dropped, Inconclusive, NotUp, type Opened, onStop, picture, type Verb } from "./proof.ts";
 import { inTime, STUDIO } from "./video.ts";
-import { freePort, SETTING, type WebSetting, webSetting } from "./web-setting.ts";
+import { needs, portEnv, Script, seeded, UP_MS } from "./web-script.ts";
+import { freePort, type WebSetting, webSetting } from "./web-setting.ts";
 
-/** How long the app may take to answer on its port, and a page to open: a first build can be slow. */
-const UP_MS = 90_000;
+/** How long a page may take to open, and what it does once it has. */
 const WAIT_MS = 30_000;
 const ACT_MS = 8_000;
-/** The most of what it printed that is kept, and the last lines that are told. */
-const PRINTED = 64 * 1024;
-const LAST_LINES = 20;
-
-const taken = (port: number) =>
-  new Inconclusive(`another program is on port ${port}, which this app needs`);
-
-/** Whether something answers on a port of this machine. */
-const answers = (port: number): Promise<boolean> =>
-  new Promise((done) => {
-    const socket = connect({ port, host: "localhost" });
-    const end = (is: boolean) => {
-      socket.destroy();
-      done(is);
-    };
-    socket.once("connect", () => end(true)).once("error", () => end(false));
-  });
 
 /**
  * The app's files in a folder of the proof's own, as dev servers write beside what they serve, and the
@@ -58,82 +37,13 @@ async function copyApp(root: string, to: string): Promise<void> {
   if (existsSync(modules)) await cp(realpathSync(modules), join(to, "node_modules"), how);
 }
 
-/** The app's own program, in a process group of its own. */
-class Server {
-  readonly #child;
-  #printed = "";
-  #ended: string | undefined;
-
-  constructor(cwd: string, script: string, port: number) {
-    const mine = Object.entries(process.env).filter(
-      ([name]) => !/^(?:PROVE_|EVIDENCE$)/.test(name),
-    );
-    this.#child = spawn(process.execPath, ["--run", script], {
-      ...{ cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] },
-      env: { ...Object.fromEntries(mine), PORT: `${port}`, BROWSER: "none" }, // opens no browser itself
-    });
-    for (const stream of [this.#child.stdout, this.#child.stderr])
-      stream?.on("data", (chunk) => {
-        this.#printed = `${this.#printed}${chunk}`.slice(-PRINTED);
-      });
-    this.#child.once("error", (error) => {
-      this.#ended = error.message;
-    });
-    this.#child.once("exit", (code, signal) => {
-      this.#ended = `it ended with ${code ?? signal}`;
-    });
-  }
-
-  get #last(): string {
-    const lines = stripVTControlCharacters(this.#printed).trimEnd().split("\n");
-    return lines.slice(-LAST_LINES).join("\n") || "(it printed nothing)";
-  }
-
-  /** Why it isn't up, to throw. */
-  notUp(why: string): NotUp {
-    const also = `If it needs another script or a port of its own, say so with ${SETTING}.`;
-    return new NotUp(`the app didn't come up: ${why}. ${also}`, this.#last);
-  }
-
-  /** Why it isn't up once its script has ended, and what it started may not have; null while it runs. */
-  get #over(): NotUp | null {
-    if (!this.#ended) return null;
-    return this.notUp(
-      `${this.#ended}${this.#signal(0) ? " and left what it started running" : ""}`,
-    );
-  }
-
-  /** Waits until it answers on its port. */
-  async up(port: number): Promise<void> {
-    const until = Date.now() + UP_MS;
-    while (!(await answers(port))) {
-      const over = this.#over;
-      if (over) throw over;
-      if (Date.now() > until)
-        throw this.notUp(`nothing answered on port ${port}, which it was told as PORT`);
-      await sleep(100);
-    }
-    const over = this.#over;
-    // It is the script's own doing when what it started is still there; else what answers isn't this app.
-    if (over) throw this.#signal(0) ? over : taken(port);
-  }
-
-  #signal(name: NodeJS.Signals | 0): boolean {
-    try {
-      return this.#child.pid !== undefined && process.kill(-this.#child.pid, name);
-    } catch {
-      return false; // nothing of it is left
-    }
-  }
-
-  /** Ends it and all it started that stayed in its group. */
-  async end(): Promise<void> {
-    for (const name of ["SIGTERM", "SIGKILL"] as const) {
-      this.#signal(name);
-      for (let i = 0; i < 50 && this.#signal(0); i++) await sleep(100);
-    }
-  }
-}
+/** What the app's scripts are given: what the tool has, but for what is the proof's. */
+const scriptEnv = (port: number) => ({
+  ...Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !/^(?:PROVE_|EVIDENCE$)/.test(name)),
+  ),
+  ...portEnv(port),
+});
 
 /** The roles a target may name; Playwright takes any, and a word that is none would never be found. */
 const ROLES = [
@@ -253,9 +163,9 @@ export async function openWeb(root: string, evidence: string): Promise<Opened> {
   const setting = await settingOf(root);
   // The one the engine's lock lets it have, when it is opened behind that.
   const port = Number(process.env.PROVE_PORT) || setting.port || (await freePort());
-  if (await answers(port)) throw taken(port);
+  await needs(port);
   const temp = await mkdtemp(join(tmpdir(), "istack-web-"));
-  let server: Server | undefined;
+  let server: Script | undefined;
   let browser: Browser | undefined;
   const close = async () => {
     await browser?.close().catch(() => {}); // it may have crashed
@@ -266,9 +176,17 @@ export async function openWeb(root: string, evidence: string): Promise<Opened> {
   try {
     browser = await startBrowser();
     await copyApp(root, join(temp, "app"));
-    if (await answers(port)) throw taken(port); // since: a browser and a copy take a while
-    const app = new Server(join(temp, "app"), setting.script, port);
-    server = app;
+    await needs(port); // since: a browser and a copy take a while
+    const place = { cwd: join(temp, "app"), env: scriptEnv(port) };
+    const run = (script: string) => {
+      server = new Script([process.execPath, "--run", script], place);
+      return server;
+    };
+    if (setting.seed) {
+      await seeded(run(setting.seed), setting.seed);
+      await needs(port); // since, once more
+    }
+    const app = run(setting.script);
     await app.up(port);
     const own = browser;
     const url = `http://localhost:${port}/`;

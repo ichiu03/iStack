@@ -647,13 +647,15 @@ export interface ToSee {
   checks: { before: ShownRun | null; after: ShownRun | null; confirmed: boolean }[];
   /** What the PR doesn't give, in plain words; null when nothing is missing. */
   missing: string | null;
+  /** For `app`: a web app in another repo, which opens in the user's browser; left out for iStack's own. */
+  web?: boolean;
   /** For `app`: that pressing the button runs an agent's code here, and what that code can't reach. */
   risk: string | null;
 }
 
 /**
  * The PR's version being tried, or the last one that was: at most one at a time. `says` is what is
- * going on in plain words; for `failed`, why it didn't open; for `left`, that it is closed, and what
+ * going on in plain words; for `failed`, why it didn't open, with the last the app printed on lines of its own; for `left`, that it is closed, and what
  * it started that couldn't be ended.
  */
 export interface TryState {

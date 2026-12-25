@@ -1,6 +1,8 @@
 // What went wrong with a `gh` call, in plain words: gh's own message holds the whole command, and may
 // hold paths of this Mac or a token.
 
+import { OddSettings } from "../repos.ts";
+
 export interface GhProblem {
   why: string;
   /** GitHub turned it down, so it did nothing. Else (a timeout, no network) it may have done it. */
@@ -33,6 +35,7 @@ export function ghProblem(error: unknown): GhProblem {
     killed?: boolean;
   };
   if (killed) return { why: LATE, sure: false };
+  if (error instanceof OddSettings) return { why: message, sure: true }; // iStack's own: nothing was sent
   if (code === "ENOENT") return { why: "GitHub's command, gh, isn't on this Mac", sure: true };
   const said = stderr || message;
   const known = PROBLEMS.find(([pattern]) => pattern.test(said))?.[1];

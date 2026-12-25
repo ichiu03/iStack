@@ -67,6 +67,9 @@ const UNSEEN = new RegExp(
   "g",
 );
 
+/** A text as it looks, without what doesn't show in it. */
+export const asShown = (text: string): string => text.replace(UNSEEN, "");
+
 const inPlainText = (text: string) => PATTERNS.find(([, pattern]) => pattern.test(text))?.[0];
 
 /**
@@ -76,7 +79,7 @@ const inPlainText = (text: string) => PATTERNS.find(([, pattern]) => pattern.tes
 export function findSecret(text: string): string | null {
   const found = inPlainText(text);
   if (found) return found;
-  const shown = text.replace(UNSEEN, "");
+  const shown = asShown(text);
   return (shown.length < text.length && inPlainText(shown)) || null;
 }
 
@@ -95,7 +98,7 @@ function restOf(what: string, text: string, from: number): string {
 
 /** All secret-shaped things in `text`, each whole, with what doesn't show (UNSEEN) and without it. */
 function* wholes(text: string): Generator<{ what: string; whole: string }> {
-  const shown = text.replace(UNSEEN, "");
+  const shown = asShown(text);
   const forms = shown.length < text.length ? [text, shown] : [text];
   const looks = forms.flatMap((form) => EVERY.map((pattern) => [form, ...pattern] as const));
   for (const [form, what, source, flags] of looks) {

@@ -1,12 +1,9 @@
 // What Alfred's rough versions came to, in a file beside the settings that the skill's `rough.sh` prints,
 // so a call hears of them even while iStack is closed. His own words are quoted, line by line, as he had
 // read the repo, whose files anyone may have written.
-import { dirname, join } from "node:path";
 import { quoted } from "../conductor/brief.ts";
 import { ticketLine } from "./on-ticket.ts";
 import type { Rough } from "./rows.ts";
-
-export const roughFile = (settingsFile: string) => join(dirname(settingsFile), "rough.md");
 
 const WHAT = { sketch: "A rough version", measure: "A measurement" };
 const STANDS = {

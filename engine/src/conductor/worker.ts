@@ -194,6 +194,8 @@ export interface WorkerContext {
   pstack?(began?: string): Promise<string>;
   /** The engine's own files a worker may neither read nor write. */
   engineFiles: string[];
+  /** Folders it may not read but for its own places in them: other repos' work is there (kept-places.ts). */
+  shut?: string[];
   /** The engine's places, tools and environment (see RunnerDeps). */
   deps: WorkerDeps;
   /** The GitHub login gh is signed in as: whose PRs count as the engine's. */

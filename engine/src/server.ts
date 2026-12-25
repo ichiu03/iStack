@@ -77,7 +77,7 @@ import { buildReport, results } from "./ledger/report.ts";
 import { cleanNames, faultOf } from "./names.ts";
 import type { Problems } from "./problems/problems.ts";
 import { NO_LOOK, noteLook, pstackHome, pstackView } from "./pstack/in-use.ts";
-import { readRegistry } from "./registry.ts";
+import { readRegistry, readRepo } from "./registry.ts";
 import { viewPr } from "./review/gather.ts";
 import { outsiderNamed } from "./review/outside-login.ts";
 import { rolesSetting } from "./roles.ts";
@@ -262,14 +262,15 @@ async function withApprovals(
   lines: LedgerLine[],
   window: ReportWindow,
   now: Date,
-  { ticketsFile, repo, dispatch }: EngineOptions,
+  { ticketsFile, registryFile, repo, dispatch }: EngineOptions,
 ): Promise<Results> {
+  const own = await readRepo(registryFile);
   const store = openStore(ticketsFile);
   try {
     const { isolation: places, env } = dispatch?.runner.deps ?? {};
     const history = async (since: Date) =>
       places && env ? readHistory({ places, env, repo }, since) : null;
-    const all = await approvals({ store, repo, lines, history }, window, now);
+    const all = await approvals({ store, repo, own, lines, history }, window, now);
     return { ...results(lines, window, now), ...(all && { approvals: all }) };
   } finally {
     store.close();
@@ -583,13 +584,15 @@ async function postEvidence(req: IncomingMessage, res: ServerResponse, options: 
   const named = await namedPr(req, res);
   if (!named) return;
   const { pr } = named;
-  const { ticketsFile, gh, repo } = options;
+  const { ticketsFile, gh, repo, tries } = options;
   await withStore(ticketsFile, async (store) => {
     const shipped = store.ticketOfPr(repo, pr)?.state === "merged";
     // One that is merged waits for nobody any more.
     const outside = shipped ? "" : await readOutsideReviewer(options.settingsFile);
     const read = () => evidenceShown(store, gh, repo, pr, outside);
-    send(res, 200, await finishedPage({ ticketsFile, gh, repo, pr, shipped, read }));
+    const page = await finishedPage({ ticketsFile, gh, repo, pr, shipped, read });
+    tries?.tell(pr, page.see);
+    send(res, 200, page);
   });
 }
 
