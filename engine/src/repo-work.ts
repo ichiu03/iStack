@@ -52,7 +52,7 @@ export class RepoWork {
   readonly #runs: Workers;
   readonly #pollMs: number | undefined;
   readonly #off: { holds?: Holds };
-  #loops: { stop(): Promise<void> }[] = [];
+  #loops: Record<string, { stop(): Promise<void> }> = {};
 
   constructor({ runs, asAlfred, remote, tries, pollMs }: Shared, { repo, off, noRun }: OfRepo) {
     this.repo = repo;
@@ -77,26 +77,45 @@ export class RepoWork {
     // One list for both, so that a planted change is checked as any other.
     const checked = { ...watched, reviewers };
     const pollMs = this.#pollMs;
-    const watches = [
+    // By what each is called when the engine can't wait for it any longer.
+    const watches = {
       // First, so that `stop` ends it first: from then on it claims no run.
-      new Starts({ ...this.#runs, repo: this.repo, ...(this.noRun && { holds: this.noRun }) }),
-      new Reviews({ ...checked, ...(pollMs && { timing: { pollMs, recheckMs: 0 } }) }),
-      new Plants({ ...checked, ...(pollMs && { timing: { pollMs, againMs: 0 } }) }), // now and then a change that is wrong on purpose, to see whether they catch it
-      new Pieces({ ...checked, ...(pollMs && { pollMs }) }), // the small pull requests that runs hand in, then the big one
-      new Merges({ ...watched, ...(pollMs && { pollMs }) }), // what passed everything, while the user's setting is on
-      this.autopilot,
-      new Undos(watched), // what those merges do to the default branch
-      new ReviewMinutes(watched), // the time the user looked at a change, once they have answered
-      this.problems, // drafts of what agents report
-      this.rough, // the rough versions that were asked for
-    ];
-    this.#loops = [...watches, this.alfred];
-    for (const one of watches) one.start();
+      "starting runs": new Starts({
+        ...this.#runs,
+        repo: this.repo,
+        ...(this.noRun && { holds: this.noRun }),
+      }),
+      "the checks": new Reviews({
+        ...checked,
+        ...(pollMs && { timing: { pollMs, recheckMs: 0 } }),
+      }),
+      "the planted check": new Plants({
+        ...checked,
+        ...(pollMs && { timing: { pollMs, againMs: 0 } }),
+      }), // now and then a change that is wrong on purpose, to see whether they catch it
+      "the small pull requests": new Pieces({ ...checked, ...(pollMs && { pollMs }) }), // the small pull requests that runs hand in, then the big one
+      merges: new Merges({ ...watched, ...(pollMs && { pollMs }) }), // what passed everything, while the user's setting is on
+      autopilot: this.autopilot,
+      "undoing merges": new Undos(watched), // what those merges do to the default branch
+      "the review minutes": new ReviewMinutes(watched), // the time the user looked at a change, once they have answered
+      "the drafts": this.problems, // drafts of what agents report
+      "the rough versions": this.rough, // the rough versions that were asked for
+    };
+    this.#loops = { ...watches, Alfred: this.alfred };
+    for (const one of Object.values(watches)) one.start();
     void this.alfred.start(); // settles what a stopped engine left him doing
   }
 
-  /** Starts nothing more from this call on, and resolves once all it was doing has ended. */
+  /** Starts nothing more from this call on; each resolves once what it was doing has ended, by its name. */
+  stops(): Record<string, Promise<void>> {
+    const loops = Object.entries(this.#loops).map(([name, one]) => [name, one.stop()]);
+    return {
+      ...Object.fromEntries(loops),
+      ...(this.tries && { "the tried pull request": this.tries.close() }),
+    };
+  }
+
   async stop(): Promise<void> {
-    await Promise.all([...this.#loops.map((one) => one.stop()), this.tries?.close()]);
+    await Promise.all(Object.values(this.stops()));
   }
 }

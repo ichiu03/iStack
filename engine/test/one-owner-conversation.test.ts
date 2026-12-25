@@ -164,9 +164,8 @@ describe("what a run that goes on costs", { timeout: 60_000 }, () => {
     expect(b.sessions).toEqual([w.attempts()[1]?.session]);
     expect(Date.parse(b.started_at)).toBeGreaterThan(Date.parse(a.ended_at) - 1);
     expect(w.read((s) => s.spentSince("2000-01-01"))).toBeCloseTo(one * 2, 6);
-    // Claude Code's own limit counts the new call alone, so it is the ticket's whole budget again.
-    const limit = ({ args = [] as string[] } = {}) => flagOf(args, "--max-budget-usd");
-    expect(limit(second)).toBe(limit((await w.calls())[0]));
+    // Neither call has a limit of Claude Code's own.
+    expect((await w.calls()).filter(({ args }) => args.includes("--max-budget-usd"))).toEqual([]);
     expect(w.attempts()[1]?.outcome).toBe("stopped"); // by the user, not by a limit the first one used up
   });
 });

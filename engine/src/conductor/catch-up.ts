@@ -64,7 +64,7 @@ import type { Basis, Made, Move, Payer, Whose } from "./catch-up-rows.ts";
 import { changesChecks, checkNotes } from "./check-lines.ts";
 import { CONFLICTS, leftOpenBy, NO_CHECKS, ONLY_GITHUB, settlesItself } from "./clashes.ts";
 import { clockTime } from "./clock-time.ts";
-import { NEVER_FITS, type StartLimits, startLimits, today } from "./dispatch.ts";
+import { NEVER_FITS, type StartLimits, spentToday, startLimits } from "./dispatch.ts";
 import { ghProblem } from "./gh-problem.ts";
 import {
   blockedWords,
@@ -788,11 +788,9 @@ function toSettle(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
   };
 }
 
-/** Whether work that isn't over can never start under the daily limit. */
-function neverFits({ state, start, run }: BoardTicket): boolean {
-  const waits = state === "in_review" && !run?.review ? run?.review_wait : null;
-  return ((state === "approved" ? start?.why : waits) ?? "").endsWith(NEVER_FITS);
-}
+/** Whether its run in the cloud can never start under the daily limit. */
+const neverFits = ({ state, start }: BoardTicket): boolean =>
+  state === "approved" && (start?.why ?? "").endsWith(NEVER_FITS);
 
 /** Whether a PR's checks can't run on it, before its first review, as it clashes. */
 const unchecked = ({ state, run }: BoardTicket) =>
@@ -851,14 +849,12 @@ function toProve(reading: Reading, ticket: BoardTicket, left: string[]): CatchUp
   };
 }
 
-/** Work whose most dollars are more than the daily limit: `todo` says how to take back a yes. */
+/** Work that may cost more in the cloud than a whole day's limit: `todo` says how to take back a yes. */
 function toFit(reading: Reading, ticket: BoardTicket): CatchUpWaiting {
-  const { state, start, again, run } = ticket;
-  const review = state === "in_review";
-  const why = told((review ? run?.review_wait : start?.why) ?? "", reading.input);
-  const todo = review ? "limit" : again ? "limit_again" : "limit_undo";
+  const why = told(ticket.start?.why ?? "", reading.input);
+  const todo = ticket.again ? "limit_again" : "limit_undo";
   return {
-    ...{ ...entryOf(reading, ticket), for: "limit", what: WHAT[review ? "limit_review" : "limit"] },
+    ...{ ...entryOf(reading, ticket), for: "limit", what: WHAT.limit },
     ...{ todo: todoFor(todo, "open"), recommended: pickOf("limit"), why: sentence(why) },
   };
 }
@@ -1444,7 +1440,7 @@ export async function makeCatchUp(
     ...parts,
     spent: {
       ...spent,
-      today_usd: today(store, 1, new Date(until)).spent,
+      today_usd: spentToday(store, new Date(until)),
       daily_limit_usd: limits?.daily_cap_usd ?? null,
     },
     ...{
@@ -1479,7 +1475,7 @@ export interface CatchUpSource {
 
 /** What a report names agents and models by: none of the registry's when it can't be read. */
 const NO_ROUTING: RoutingInput = {
-  table: { models: {}, efforts: {}, strengths: {}, fallbackOnly: [], budgets: {}, rules: [] },
+  table: { models: {}, efforts: {}, strengths: {}, fallbackOnly: [], rules: [] },
   unavailable: new Map(),
 };
 

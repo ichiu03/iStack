@@ -5,6 +5,7 @@
 // See docs/architecture.md, "Small pull requests".
 import type { DatabaseSync } from "node:sqlite";
 import type { TicketKey } from "../api.ts";
+import type { BeginDay } from "./day-spend.ts";
 
 /** Made when missing as a store is opened, as `saved_work` is: an engine without them opens the store. */
 export const PIECE_TABLES = `CREATE TABLE IF NOT EXISTS pieces (
@@ -29,7 +30,6 @@ export const PIECE_TABLES = `CREATE TABLE IF NOT EXISTS pieces (
     pid INTEGER,
     pid_started TEXT,
     usd REAL NOT NULL DEFAULT 0,
-    charge REAL NOT NULL DEFAULT 0,
     started_at TEXT,
     PRIMARY KEY (repo, number, attempt, n),
     FOREIGN KEY (repo, number, attempt) REFERENCES attempts (repo, number, attempt)
@@ -104,9 +104,8 @@ export interface PieceRow extends RunKey {
   owner_started: string | null;
   pid: number | null;
   pid_started: string | null;
-  /** What its last check cost, and what of that is only what it may cost; one before it is kept apart. */
+  /** What its last check has cost so far; one before it is kept apart. */
   usd: number;
-  charge: number;
   started_at: string | null;
 }
 
@@ -168,6 +167,8 @@ export interface PieceStore {
   /** All of a ticket's, oldest first. */
   ticketPieces(key: TicketKey): PieceRow[];
   changePiece(key: RunKey & { n: number }, change: Partial<PieceRow>): void;
+  /** Notes what a piece's check has cost so far, at `at`: only of the check that began when the piece says. */
+  setPieceSpent(piece: PieceRow, usd: number, at: Date): void;
   /** Keeps what a piece's last check cost by its own time, before another begins: the day it counts in. */
   keepCheckCost(key: RunKey & { n: number }): void;
   changeBranch(of: Pick<TicketBranch, "repo" | "branch">, change: Partial<TicketBranch>): void;
@@ -221,7 +222,7 @@ function asHanded(pieces: readonly NewPiece[], at: string) {
 }
 
 /** The store's methods for them, on its connection. */
-export function pieceStore(db: DatabaseSync): PieceStore {
+export function pieceStore(db: DatabaseSync, beginDay: BeginDay): PieceStore {
   const ticket = "repo = :repo AND number = :number";
   const only = ({ repo, number }: TicketKey) => ({ repo, number });
   const run = (key: RunKey) => ({ ...only(key), attempt: key.attempt });
@@ -287,6 +288,10 @@ export function pieceStore(db: DatabaseSync): PieceStore {
     `UPDATE ticket_branches SET attempt = NULL, tip = NULL, problem = :reason
       WHERE ${ticket} AND attempt = :attempt`,
   );
+  const spent = db.prepare(
+    `UPDATE pieces SET usd = :usd
+      WHERE ${ticket} AND attempt = :attempt AND n = :n AND started_at = :started_at`,
+  );
   const keepCost = db.prepare(
     `INSERT INTO earlier_piece_checks SELECT repo, number, attempt, n, usd, started_at FROM pieces
       WHERE ${ticket} AND attempt = :attempt AND n = :n AND usd > 0 AND started_at IS NOT NULL`,
@@ -326,6 +331,10 @@ export function pieceStore(db: DatabaseSync): PieceStore {
         { ...run(key), n: key.n },
         to,
       ),
+    setPieceSpent(piece, usd, at) {
+      beginDay(at);
+      spent.run({ ...run(piece), n: piece.n, started_at: piece.started_at, usd });
+    },
     keepCheckCost: (key) => keepCost.run({ ...run(key), n: key.n }),
     changeBranch,
     openPieces: (repo = "") => open.all({ repo }).map(asPiece),

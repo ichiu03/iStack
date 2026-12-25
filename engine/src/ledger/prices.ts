@@ -29,6 +29,18 @@ export async function loadPrices(path: string | URL = DEFAULT_PATH): Promise<Pri
   return parsePrices(await readFile(path, "utf8"));
 }
 
+/** `load`, asked once: the table it answers is kept, but never that it couldn't, so the next one asks again. */
+export function keptPrices(load: () => Promise<PriceTable>): () => Promise<PriceTable> {
+  let kept: Promise<PriceTable> | undefined;
+  return () => {
+    kept ??= load().catch((error) => {
+      kept = undefined;
+      throw error;
+    });
+    return kept;
+  };
+}
+
 interface ParseState {
   top: Record<string, string>;
   models: Record<string, Record<string, number>>;
@@ -64,6 +76,7 @@ export function parsePrices(text: string): PriceTable {
 function checkTable(top: Record<string, string>, models: Record<string, Record<string, number>>) {
   const { source, checked } = top;
   if (!source || !checked) throw new Error(".istack/prices.yaml needs `source` and `checked`");
+  if (!Object.keys(models).length) throw new Error(".istack/prices.yaml names no model");
   for (const [id, price] of Object.entries(models)) {
     const missing = PRICE_FIELDS.filter((field) => !(field in price));
     const extra = Object.keys(price).filter(
@@ -91,6 +104,19 @@ export function costUsd(table: PriceTable, byModel: Record<string, Tokens>): num
     for (const field of PRICE_FIELDS) total += (tokens[field] * price[field]) / 1_000_000;
   }
   return Math.round(total * 1_000_000) / 1_000_000;
+}
+
+/**
+ * What work that is going has cost so far, for the daily limit: a model missing from the table counts as the
+ * dearest there is, so that it can't pass the limit unseen. The ledger keeps to `costUsd`.
+ */
+export function costSoFar(table: PriceTable, byModel: Record<string, Tokens>): number {
+  const all = Object.values(table.models).toSorted((a, b) => b.output - a.output);
+  const dearest = all[0];
+  if (!dearest) return costUsd(table, byModel);
+  const unknown = Object.keys(byModel).filter((model) => !Object.hasOwn(table.models, model));
+  const models = { ...table.models, ...Object.fromEntries(unknown.map((one) => [one, dearest])) };
+  return costUsd({ ...table, models }, byModel);
 }
 
 /** What an attempt used, priced: the figures both a ledger row and a benchmark result carry. */

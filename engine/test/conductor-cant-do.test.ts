@@ -30,7 +30,7 @@ const problem = (why: string) => `cat > "$box/ticket-problem.md" <<'EOF'\n${why}
 const drafts = (list: string) => `cat > "$box/drafts.md" <<'EOF'\n${list}\nEOF\n`;
 
 /** Runs the ticket with `script`, which hangs at its end, until its time is up. */
-async function outOfTime(script: string) {
+async function goesQuiet(script: string) {
   await x.start(`${script}${HANGS}`);
   await vi.waitFor(() => expect(existsSync(x.file("hanging"))).toBe(true), 20_000);
   x.timing.minuteMs = 0.001;
@@ -64,7 +64,7 @@ describe("a ticket its agent says can't be done", () => {
   });
 
   it("counts as one however the run then ended, but for the user's own stop", async () => {
-    const cut = await outOfTime(problem(WHY));
+    const cut = await goesQuiet(problem(WHY));
     expect(cut).toMatchObject({ outcome: "ticket_problem", reason: WHY });
     await x.runner.idle();
     x.requeue();
@@ -186,15 +186,18 @@ describe("what counts as a failed try", () => {
     expect(x.saved()).toContain("uncommitted.txt");
   });
 
-  it("is a run out of time with nothing to show, and not one whose work is kept", async () => {
-    expect((await outOfTime(""))?.outcome).toBe("killed");
+  it("is a run that went quiet for the second time in a row with nothing to show, and not one whose work is kept", async () => {
+    expect((await goesQuiet(""))?.outcome).toBe("quiet");
+    expect(x.failures()).toBe(0);
+    await rm(x.file("hanging"));
+    expect((await goesQuiet(""))?.outcome).toBe("failed");
     expect(x.failures()).toBe(1);
     await rm(x.file("hanging"));
-    expect((await outOfTime(WORK))?.outcome).toBe("killed");
+    expect((await goesQuiet(WORK))?.outcome).toBe("quiet");
     expect(x.failures()).toBe(1);
     expect((await x.shown()).again).toMatchObject({
       try: 2,
-      why: "It took longer than it may. What it had done is saved for the next try.",
+      why: "Nothing was heard of it for long, so iStack stopped it. What it had done is saved for the next try.",
     });
   });
 
@@ -212,7 +215,7 @@ describe("what counts as a failed try", () => {
 
 describe("the work of a run that was cut short", () => {
   it("is saved, committed or not, before its clone goes, and the next try can get at it", async () => {
-    const attempt = await outOfTime(WORK);
+    const attempt = await goesQuiet(WORK);
     expect(existsSync(attempt?.worktree as string)).toBe(false);
     expect(x.saved()).toEqual(expect.arrayContaining(["committed.txt", "uncommitted.txt"]));
     const log = await readFile(attempt?.log as string, "utf8");
@@ -245,7 +248,7 @@ describe("the work of a run that was cut short", () => {
   });
 
   it("never holds a secret: the file with it is left out, and the user is told", async () => {
-    const attempt = await outOfTime(`${WORK}echo 'key = "${TOKEN}"' > .config\n`);
+    const attempt = await goesQuiet(`${WORK}echo 'key = "${TOKEN}"' > .config\n`);
     expect(x.saved()).toEqual(expect.arrayContaining(["committed.txt", "uncommitted.txt"]));
     expect(x.saved()).not.toContain(".config");
     expect((await x.shown()).again?.why).toContain(
@@ -256,7 +259,7 @@ describe("the work of a run that was cut short", () => {
 
   it("keeps no commit that holds a secret, even one a later commit takes out: only the files", async () => {
     const secret = `echo 'key = "${TOKEN}"' > a.txt\n${COMMITS}rm a.txt\necho b > b.txt\n${COMMITS}`;
-    await outOfTime(secret);
+    await goesQuiet(secret);
     expect(x.saved()).toContain("b.txt");
     expect(x.inMirror("log", "-p", "refs/istack/saved/7-1")).not.toContain(TOKEN);
     expect(x.failures()).toBe(0);

@@ -96,7 +96,7 @@ it("of two repos that claim the last room at once, one gets it", FLOW, async () 
   const { w } = await bothRepos();
   w.inStore((store) => {
     for (const repo of ["octo/one", SECOND]) seedInReview(store, repo, w.dir, 7, "The same number");
-    const terms = { usd: 1, cap: 200, hard: 1.5, most: 1 };
+    const terms = { cap: 200, most: 1 };
     const claims = ["octo/one", SECOND].map((repo) =>
       claimReview(store, seededReview(repo, 7, "e".repeat(40)), terms, SEEDED_AT),
     );

@@ -120,8 +120,6 @@ export interface WorkerContext {
   /** The issue's title and body: the ticket the worker is briefed with. */
   title: string;
   body: string;
-  /** `hard_multiplier`: the run is stopped at its soft budget times this. */
-  hard: number;
   /**
    * Set for a fix run. `attempt.branch` is then the PR's own branch: start from its head, and push
    * only a fast-forward of it. Open no second PR.
@@ -304,7 +302,7 @@ export interface WorkerOutcome {
   failure?: string;
   /**
    * What ended it, when that wasn't its own doing: something `outside` it (the model's API, the
-   * plan's limit), its `budget`, when the agent stops itself there before the Runner does, or a
+   * plan's limit), its `budget`, all that a run in the cloud may use, or a
    * `crash` of the agent's own process.
    */
   cause?: "outside" | "budget" | "crash";
@@ -351,7 +349,12 @@ export interface WorkerRun {
   leave?(): "left" | "over" | null;
   /** Its end is recorded: deletes what `pickUp` went by. */
   forget?(): Promise<void>;
-  /** Asks it to stop (budget, engine shutdown). Resolves once asked. */
+  /**
+   * Counts what it and its helpers have spent since the last look (`spent`), and answers whether anything was
+   * heard of them. Absent for an agent that says both by itself.
+   */
+  look?(): Promise<boolean>;
+  /** Asks it to stop (a pause, engine shutdown). Resolves once asked. */
   stop(): Promise<void>;
   /** Stops at once whatever a stop left running; for an engine about to exit. */
   kill(): void;

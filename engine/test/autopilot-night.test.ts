@@ -134,7 +134,7 @@ describe("a night of approved tickets", { timeout: 60_000 }, () => {
   it("holds to the daily limit: waits for tomorrow asleep, and awake only near midnight", async () => {
     await w.start(7);
     await w.end(7, "it broke");
-    costs(195);
+    costs(200);
     w.pass(HOUR); // 13:00, 11 hours to go
     await w.due(8);
     expect((await w.shown(8)).start).toMatchObject({ state: "daily_limit" });
@@ -158,11 +158,16 @@ describe("a night of approved tickets", { timeout: 60_000 }, () => {
   });
 
   it("is over when no day's limit has room for what is left", async () => {
-    // This one may cost more than a whole day's $200.
-    w.inStore((store) => {
-      const { route } = store.routedTicket(FAKE_REPO, 8) ?? {};
-      if (route) store.setRoute(FAKE_REPO, 8, { ...route, usd: 500 });
-    });
+    // Only a run in the cloud is held to what it may cost, and this one's is more than a whole day's $10.
+    const { deps } = w.runner;
+    const registryFile = w.file("small.yaml");
+    const text = await readFile(deps.registryFile, "utf8");
+    await writeFile(registryFile, text.replace("daily_cap_usd: 200", "daily_cap_usd: 10"));
+    await writeFile(deps.settingsFile as string, "cloud=on\n");
+    const adapters = deps.adapters?.map(
+      (one) => ({ ...one, cloud: true }) as unknown as typeof one,
+    );
+    Object.assign(deps, { registryFile, adapters });
     await w.due(8);
     expect((await w.shown(8)).start).toMatchObject({ state: "daily_limit" });
     await turnOn();
@@ -397,18 +402,22 @@ describe("a night of pull requests", { timeout: 60_000 }, () => {
     expect([ticket?.state, ticket?.start?.state, covered]).toEqual(then);
   });
 
-  it.each([
-    ["low", true],
-    ["high", false],
-  ])(
-    "waits only for a review a day's limit has room for, a group's for %s risk",
-    async (risk, on) => {
-      // $5 for one fresh agent, and six times that for a group.
-      const registry = (text: string) => text.replace("daily_cap_usd: 200", "daily_cap_usd: 25");
-      m = await prWorld([], { risk, registry });
+  it.each(["low", "high"])(
+    "waits for a review of %s risk while the limit has any room, and asleep for tomorrow's once it has none",
+    async (risk) => {
+      m = await prWorld([], { risk });
+      const spent = (usd: number) =>
+        m.w.inStore((store) => store.setAttemptUsd({ ...m.w.key, attempt: 1 }, usd));
+      spent(199);
       await goToBed();
+      const { pid } = await m.caffeinate.running();
       await m.night.poll();
-      expect(await m.isOn()).toBe(on);
+      expect((await m.view()).on?.mac).toContain("stays awake until the work ends");
+      spent(200);
+      await m.night.poll();
+      await m.caffeinate.gone(pid);
+      expect((await m.view()).on?.mac).toMatch(/^Your Mac may sleep now/);
+      expect(await m.isOn()).toBe(true);
     },
   );
 
@@ -512,7 +521,7 @@ describe("a night of pull requests", { timeout: 60_000 }, () => {
   it("waits for the next day's money for a review too, however long that is", async () => {
     m = await prWorld([answer("ship")]);
     m.w.inStore((store) =>
-      store.setAttemptUsd({ repo: FAKE_REPO, number: TICKET, attempt: 1 }, 199.9),
+      store.setAttemptUsd({ repo: FAKE_REPO, number: TICKET, attempt: 1 }, 200),
     );
     await goToBed();
     await m.w.review();

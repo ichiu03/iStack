@@ -5,7 +5,6 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RoutedTicket } from "../api.ts";
-import { type ReviewSettings, reviewBudget } from "../registry.ts";
 import { gatherInput, type TicketText } from "../review/gather.ts";
 import { noComment } from "../review/markdown.ts";
 import { type Reviewer, tryReview } from "../review/port.ts";
@@ -54,10 +53,11 @@ export interface Check {
   approved: string | null;
   /** The kinds of mistake found in the repo before (kindsFound). */
   kinds: string[];
-  settings: ReviewSettings;
   reviewer: Reviewer;
   signal: AbortSignal;
   started(pid: number): void;
+  /** Hears what it has cost so far. */
+  spent(usd: number): void;
 }
 
 /**
@@ -66,7 +66,7 @@ export interface Check {
  */
 export async function checkPiece(
   { gh, env, isolation }: RunnerDeps,
-  { ticket, piece, approved, kinds, settings, reviewer, signal, started }: Check,
+  { ticket, piece, approved, kinds, reviewer, signal, started, spent }: Check,
 ): Promise<{ answer: Answer; usd: number | null }> {
   const dir = await mkdtemp(join(tmpdir(), "istack-review-"));
   try {
@@ -74,10 +74,9 @@ export async function checkPiece(
     const input = await gatherInput({
       ...{ gh, repo, pr, dir, env, signal, url: isolation.remote?.(repo) },
       ...{ ticket: pieceTicket(ticket, piece, approved), transcript: null, kinds },
-      budgetFor: (size) => reviewBudget(settings, size),
     });
     if (input.pr.head !== piece.tip) throw new Error(`its head moved to ${input.pr.head}`);
-    const { result } = await tryReview(reviewer, input, { started });
+    const { result } = await tryReview(reviewer, { ...input, spent }, { started });
     const { verdict, summary, costUsd } = result;
     if (verdict === "ship") return { answer: { is: "yes" }, usd: costUsd };
     if (verdict === "fix") {

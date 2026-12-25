@@ -40,12 +40,11 @@ async function sync(store: TicketStore, repo: string): Promise<string> {
   ].join("\n");
 }
 
-const ROUTE_WIDTHS = [20, 18, 12, 7, 13];
+const ROUTE_WIDTHS = [20, 18, 12, 7];
 
 function routeRows({ route, ...t }: RoutedTicket): string[] {
-  const budget = route?.minutes ? `${route.minutes} min, $${route.usd}` : null;
   const cells = [`${t.repo}#${t.number}`, t.state, route?.agent ?? null, route?.effort ?? null];
-  const row = columns([...cells, budget, t.title], ROUTE_WIDTHS);
+  const row = columns([...cells, t.title], ROUTE_WIDTHS);
   return route ? [row, `    ${route.reason}`] : [row];
 }
 
@@ -54,7 +53,7 @@ async function route(store: TicketStore, repo: string): Promise<string> {
   const { routed, needs_user, withdrawn, tickets } = routeTickets(store, repo, input, new Date());
   return [
     `Routed: ${routed.length} to approval, ${needs_user.length} to you, ${withdrawn.length} withdrawn.`,
-    columns(["ticket", "state", "agent", "effort", "budget", "title"], ROUTE_WIDTHS),
+    columns(["ticket", "state", "agent", "effort", "title"], ROUTE_WIDTHS),
     ...tickets.flatMap(routeRows),
   ].join("\n");
 }

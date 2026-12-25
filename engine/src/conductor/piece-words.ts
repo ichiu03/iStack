@@ -1,7 +1,8 @@
 // What a ticket's small pull requests (pieces.ts) have it wait for, and what became of them: for the user, and
 // for the agent that goes on. Only the store is read here.
-import type { Attempt, TicketKey } from "../api.ts";
+import type { Attempt, RunOutcome, TicketKey } from "../api.ts";
 import { quoted } from "./brief.ts";
+import { type MoneyLimit, moneyWords } from "./dispatch.ts";
 import type { PieceRow, PieceState, TicketBranch } from "./piece-rows.ts";
 import type { TicketStore } from "./store.ts";
 
@@ -13,6 +14,14 @@ export const isNo = ({ state }: PieceRow) =>
 
 const many = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
 const named = ({ pr, n }: PieceRow) => (pr ? `small pull request #${pr}` : `small part ${n}`);
+
+/** How a run ends that handed in parts: with them, or stopped to go on later once they are answered (pause.ts). */
+const WITH_PARTS: readonly RunOutcome[] = ["waiting", "paused", "quiet"];
+
+/** Whether a run ended with parts of its ticket's own branch handed in, or with the whole of it. */
+export const handedParts = (store: TicketStore, run: Attempt): boolean =>
+  run.outcome === "waiting" ||
+  (WITH_PARTS.includes(run.outcome as RunOutcome) && store.piecesOf(run).length > 0);
 
 /** What the ticket's last run handed in that the engine still has to act on. */
 export interface Waiting {
@@ -28,7 +37,7 @@ export function piecesWaiting(
   { repo, number }: TicketKey,
 ): Waiting | undefined {
   const run = store.attempts(repo, number).at(-1);
-  if (run?.outcome !== "waiting") return undefined;
+  if (!run || !handedParts(store, run)) return undefined;
   const pieces = store.piecesOf(run);
   const piece = pieces.find(isPending);
   if (piece) return { run, piece, pieces };
@@ -52,8 +61,15 @@ export function piecesOn(store: TicketStore, { repo, number, branch }: TicketBra
   return store.ticketPieces({ repo, number }).filter(({ attempt }) => its.has(attempt));
 }
 
-/** Why nothing of the ticket may start yet, in plain words; null when its small pull requests hold up none. */
-export function piecesWait(store: TicketStore, key: TicketKey): string | null {
+/**
+ * Why nothing of the ticket may start yet, in plain words; null when its small pull requests hold up none.
+ * `limit` is what holds up the check of one, where the caller knows.
+ */
+export function piecesWait(
+  store: TicketStore,
+  key: TicketKey,
+  limit: MoneyLimit | null = null,
+): string | null {
   const waiting = piecesWaiting(store, key);
   if (!waiting) return null;
   const { piece, pieces } = waiting;
@@ -61,7 +77,9 @@ export function piecesWait(store: TicketStore, key: TicketKey): string | null {
     return "its small parts are answered, and its one big pull request is about to be opened";
   const landed = pieces.filter(({ state }) => state === "landed").length;
   const so = pieces.length > 1 ? `${landed} of its ${pieces.length} small parts are in; ` : "";
-  return `${so}${named(piece)} ${DOING[piece.state]}`;
+  const held = piece.state === "open" && limit;
+  const then = held ? `, and then waits for a fresh agent's check: ${moneyWords(limit).why}` : "";
+  return `${so}${named(piece)} ${DOING[piece.state]}${then}`;
 }
 
 /** How many small pull requests are in their check now, of whatever repo: they share the reviews' slot. */

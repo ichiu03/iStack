@@ -17,6 +17,7 @@ import { ANSWERED } from "../review/gather.ts";
 import { ticketBrief } from "../review/markdown.ts";
 import { agentLine, namesPath } from "./agent-words.ts";
 import { quotedWords } from "./brief.ts";
+import type { MoneyLimit } from "./dispatch.ts";
 import { MOST_HANDED } from "./piece-brief.ts";
 import { isNo, piecesWait } from "./piece-words.ts";
 import {
@@ -305,9 +306,16 @@ export function questionWait(store: TicketStore, key: TicketKey): string | null 
   return `the rest of it waits for your answer to ${what}`;
 }
 
-/** What holds up the ticket's next start before any other ticket could: its small parts, or an answer. */
-export function ownWait(store: TicketStore, key: TicketKey): StartWait | null {
-  const pieces = piecesWait(store, key);
+/**
+ * What holds up the ticket's next start before any other ticket could: its small parts, whose check `limit` may
+ * hold up, or an answer.
+ */
+export function ownWait(
+  store: TicketStore,
+  key: TicketKey,
+  limit: MoneyLimit | null = null,
+): StartWait | null {
+  const pieces = piecesWait(store, key, limit);
   if (pieces) return { wait: "piece", why: pieces };
   const answer = questionWait(store, key);
   return answer === null ? null : { wait: "question", why: answer };

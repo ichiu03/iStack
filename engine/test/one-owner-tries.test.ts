@@ -41,7 +41,7 @@ describe("a try that failed", () => {
     await later();
   };
 
-  it("starts the next one by itself, once, by the same agent at the ticket's own budget", async () => {
+  it("starts the next one by itself, once, by the same agent", async () => {
     await w.start(7);
     await w.end(7, "it broke");
     await w.poll();
@@ -49,9 +49,7 @@ describe("a try that failed", () => {
     expect(w.state(7)).toBe("running");
     const [first, second, ...more] = w.attempts(7);
     expect(more).toEqual([]);
-    const terms = ({ agent, model, minutes, usd_budget } = first) => ({
-      ...{ agent, model, minutes, usd_budget },
-    });
+    const terms = ({ agent, model } = first) => ({ agent, model });
     expect(terms(second)).toEqual(terms(first));
     expect(await w.shown(7)).toMatchObject({ again: { try: 2, most: 2 }, start: null });
   });
@@ -281,10 +279,9 @@ describe("the tries of a ticket", { timeout: 60_000 }, () => {
     expect(outcomes()).toEqual(["failed", "failed", "looked"]);
     const [, , look] = await w.calls();
     const args = look?.args ?? [];
-    // The same agent, in a small budget of its own, with nothing to write with but its answer.
+    // The same agent, with nothing to write with but its answer.
     expect(args).toContain("--resume");
-    expect(w.attempts()[2]).toMatchObject({ minutes: 10, usd_budget: 2, pr: null });
-    expect(flagOf(args, "--max-budget-usd")).toBe("3.00");
+    expect(w.attempts()[2]).toMatchObject({ pr: null });
     expect(flagOf(args, "--tools")).toBe("Read,Write,Glob,Grep,Bash");
     const box = flagOf(args, "--add-dir");
     const allowed = args.slice(

@@ -6,9 +6,10 @@
 import { randomUUID } from "node:crypto";
 import type { Attempt, Route, RoutedTicket, RunOutcome, TicketKey } from "../api.ts";
 import { CLASH } from "../review/result.ts";
+import { pausedWait } from "./pause.ts";
 import {
-  budgetSaid,
   decideRoute,
+  LOOKS_LAST,
   pickedFor,
   type RoutingInput,
   termsNow,
@@ -21,16 +22,23 @@ export const MOST_CUT_SHORT = 3;
 const MINUTE = 60_000;
 /** How long each of those waits when what cut it short is outside iStack, such as the plan's limit. */
 const OUTSIDE_WAITS_MS = [10 * MINUTE, 60 * MINUTE, 300 * MINUTE];
-/** What the last look may use: fixed, whatever the ticket's own budget. */
-export const LAST_LOOK = { minutes: 10, usd: 2 };
-
-const CUT_SHORT: readonly RunOutcome[] = ["orphaned", "unstarted", "outside", "superseded"];
+const CUT_SHORT: readonly RunOutcome[] = [
+  "orphaned",
+  "unstarted",
+  "outside",
+  "superseded",
+  "quiet",
+];
 
 /** Whether a run was cut short: it ended without failing, and with no PR of its own. */
 const wasCutShort = (store: TicketStore, run: Attempt) =>
   CUT_SHORT.includes(run.outcome) ||
   (run.outcome === "killed" &&
     (run.reason?.startsWith(CRASHED) || store.savedBy(run)?.further === true));
+
+/** Whether a run that ended goes on as the same run: it was cut short, or paused, which never counts. */
+const isUnfinished = (store: TicketStore, run: Attempt) =>
+  run.outcome === "paused" || wasCutShort(store, run);
 
 /** How many of the runs a yes covers were cut short. */
 function cutShort(store: TicketStore, { repo, number }: TicketKey, after: number): number {
@@ -127,15 +135,21 @@ function dueAt(store: TicketStore, ticket: TicketKey, last: Attempt | undefined,
   return new Date(now.getTime() + (OUTSIDE_WAITS_MS[nth - 1] ?? 0)).toISOString();
 }
 
-/** Approves the ticket's next run by the yes it already has, and queues its start. */
+/**
+ * Approves the ticket's next run by the yes it already has, and queues its start: for one that was paused,
+ * before all that hasn't begun, the one that began first in front.
+ */
 function queue(store: TicketStore, ticket: RoutedTicket, last: Attempt | undefined, now: Date) {
   const { repo, number } = ticket;
-  const due_at = dueAt(store, ticket, last, now);
+  const paused = last?.outcome === "paused";
+  const due_at = paused ? last.started_at : dueAt(store, ticket, last, now);
+  const id = randomUUID();
   store.setState(repo, number, "approved", now);
-  store.queueStart({ repo, number, id: randomUUID(), due_at });
+  store.queueStart({ repo, number, id, due_at });
+  if (paused) store.setStartWait(id, pausedWait(store.savedBy(last)));
 }
 
-/** Queues the last look: read-only, by the same agent, in LAST_LOOK's budget. */
+/** Queues the last look: read-only, by the same agent. */
 function queueLastLook(
   store: TicketStore,
   ticket: RoutedTicket,
@@ -145,10 +159,10 @@ function queueLastLook(
   const last = lastOf(store, ticket) as Attempt;
   const { agent } = last;
   const { said } = pickedFor(ticket.route, agent);
-  // `why` can quote the run: with the budget after it, none of that reads as the user's own pick.
+  // `why` can quote the run: with LOOKS_LAST after it, none of that reads as the user's own pick.
   const quoted = pickedFor({ reason: why }, agent).said;
-  const reason = said || quoted ? `${why}${budgetSaid(LAST_LOOK)}${said}` : why;
-  const terms = { ...termsNow(ticket, agent, input), ...LAST_LOOK };
+  const reason = said || quoted ? `${why}${LOOKS_LAST}${said}` : why;
+  const terms = { ...termsNow(ticket, agent, input), minutes: null, usd: null };
   store.setRoute(repo, number, { agent, ...terms, reason, routed_at: now.toISOString() });
   queue(store, ticket, last, now);
   store.keepLastLook(ticket, why);
@@ -169,18 +183,6 @@ function lastLookOrUser(
 }
 
 /**
- * The terms of the run before, which the yes was for: the same agent and budget. A run that only
- * planned had a budget of its own, so the ticket's is still its route's.
- */
-function sameTerms(store: TicketStore, { route }: RoutedTicket, last: Attempt) {
-  const { agent, minutes, usd_budget: usd } = last;
-  const planned = store.isPlanRun(last) && route;
-  return { agent, ...(planned ? pickBudget(planned) : { minutes, usd }) };
-}
-
-const pickBudget = ({ minutes, usd }: Route) => ({ minutes, usd });
-
-/**
  * `next` with what the ticket's agent runs on now: what the user picked for this ticket holds for its next
  * tries too, unless that model is gone.
  */
@@ -193,7 +195,7 @@ function asPicked(ticket: RoutedTicket, next: Decided, input: RoutingInput): Dec
 
 /**
  * Moves on a ticket whose try came to nothing yet, still `running` or `in_review`: the same agent
- * again by itself, at the ticket's own budget; or it waits for a yes, saying why; or, after the most
+ * again by itself; or it waits for a yes, saying why; or, after the most
  * failed tries, a last look and then the user. Answers whether the user has it now.
  */
 export function nextTry(store: TicketStore, ticket: RoutedTicket, next: Next): boolean {
@@ -206,7 +208,7 @@ export function nextTry(store: TicketStore, ticket: RoutedTicket, next: Next): b
   const last = store.lastAttempt(repo, number);
   const { route, state } = decideRoute(ticket, input);
   const goes = !waits && last !== undefined && state === "awaiting_approval";
-  const same = { ...route, ...(goes && sameTerms(store, ticket, last)) };
+  const same = { ...route, ...(goes && { agent: last.agent }) };
   const terms = asPicked(ticket, { ...same, reason: `${before}${what}; ${route.reason}` }, input);
   store.setRoute(repo, number, { ...terms, routed_at: now.toISOString() });
   if (goes) {
@@ -230,7 +232,7 @@ export function goesOn(
   now: Date,
 ): boolean {
   const run = lastOf(store, ticket) as Attempt;
-  const goes = run.outcome === "not_trivial" || wasCutShort(store, run);
+  const goes = run.outcome === "not_trivial" || isUnfinished(store, run);
   if (!goes || run.outcome === "superseded") return false;
   if (noYes(store, ticket, input) ?? cutShortTooOften(store, ticket)) return false;
   queue(store, ticket, run, now);
@@ -248,7 +250,7 @@ export function afterLastLook(
 ): boolean {
   const run = lastOf(store, ticket) as Attempt;
   const stays = noYes(store, ticket, input) ?? cutShortTooOften(store, ticket);
-  if (wasCutShort(store, run) && !stays) {
+  if (isUnfinished(store, run) && !stays) {
     queueLastLook(store, ticket, { why, input, now });
     return false;
   }

@@ -3,25 +3,30 @@
 // only memory, so a restarted engine carries on where the last one stopped, and the claim checks
 // its row inside its own transaction, so one approval never starts two runs. See
 // docs/architecture.md, "Starts".
+import type { RoutedTicket } from "../api.ts";
 import { errorWords } from "../gh-words.ts";
 import type { Holds } from "../repos.ts";
 import { plain } from "../review/plain.ts";
 import {
   type Limit,
   limitReached,
+  type MoneyLimit,
   misfit,
+  moneyLimit,
   moneyWords,
   NEVER_FITS,
   startLimits,
   waitsItsTurn,
 } from "./dispatch.ts";
 import { launch, type Workers } from "./launch.ts";
+import { pausedWait } from "./pause.ts";
 import { ownWait, pickLate } from "./questions.ts";
 import { routingInput } from "./route.ts";
 import type { QueuedStart, StartWait } from "./start-rows.ts";
 import { openStore, Refusal, type TicketStore } from "./store.ts";
 import { askDue, isAboutOthers, judgeWaits } from "./waits.ts";
 import { watch } from "./watch.ts";
+import type { Saved } from "./worker.ts";
 
 export interface StartsDeps extends Workers {
   /** The GitHub repo the conductor works on. */
@@ -41,17 +46,18 @@ const MOST_ASIDE = 4;
 const STARTS = {
   never: `it ${NEVER_FITS}`,
   tomorrow: "it starts tomorrow",
-  sooner: "it starts when there is room, or tomorrow",
+  righted: "it starts once that is put right",
 };
 
-/** A limit as what a start waits for, in plain words. */
-function waitFor(limit: Limit): StartWait {
+/** A limit as what a start waits for, in plain words, beside `paused` when the daily limit stopped its last run. */
+function waitFor(limit: Limit, paused?: { saved: Saved | undefined }): StartWait {
   if ("slots" in limit) {
     const where = limit.cloud ? " in the cloud" : "";
     const going =
       limit.slots === 1 ? `1 run is going${where}` : `${limit.slots} runs are going${where}`;
     return { wait: "slot", why: `${going}, the most at once; it starts when one ends` };
   }
+  if (paused) return pausedWait(paused.saved, limit);
   const { why, room } = moneyWords(limit);
   return { wait: "daily_limit", why: `${why}; ${STARTS[room]}` };
 }
@@ -230,24 +236,21 @@ export class Starts {
     const ticket = store.routedTicket(start.repo, start.number);
     const bodyHash = store.body(start.repo, start.number)?.hash ?? "";
     if (!ticket?.route?.agent || misfit(store, ticket, { input, bodyHash })) return false;
-    const own = ownWait(store, ticket);
-    if (own) {
-      this.#waits(store, start, own);
-      return true;
-    }
-    const waits = judgeWaits(store, ticket);
-    if (waits) {
-      if (waits.stuck || askDue(store, ticket, runner.now())) return false;
-      this.#waits(store, start, { wait: "ticket", why: waits.why });
-      return true;
-    }
-    const turn = waitsItsTurn(store, ticket);
-    if (turn) {
-      this.#waits(store, start, { wait: "ticket", why: turn });
+    const others = heldByOthers(
+      store,
+      ticket,
+      moneyLimit(store, limits, runner.now()),
+      runner.now(),
+    );
+    if (others === "ask") return false;
+    if (others) {
+      this.#waits(store, start, others);
       return true;
     }
     const limit = limitReached(store, ticket, { limits, cloud }, runner.now());
-    if (limit) this.#waits(store, start, waitFor(limit));
+    const last = store.lastAttempt(start.repo, start.number);
+    const paused = last?.outcome === "paused" ? { saved: store.savedBy(last) } : undefined;
+    if (limit) this.#waits(store, start, waitFor(limit, paused));
     return limit !== null;
   }
 
@@ -268,4 +271,25 @@ export class Starts {
     // Not awaited: setting a run up takes minutes, and the next start mustn't wait for it.
     this.#track(runner.start(run.attempt, run.ticket, run.body));
   }
+}
+
+/**
+ * What holds a start up besides the limits: its ticket's own small pull requests, whose check `limit` may hold
+ * up, the user's answer, or other tickets; "ask" when GitHub has to be asked about those again. Null for nothing.
+ */
+function heldByOthers(
+  store: TicketStore,
+  ticket: RoutedTicket,
+  limit: MoneyLimit | null,
+  now: Date,
+): StartWait | "ask" | null {
+  const own = ownWait(store, ticket, limit);
+  if (own) return own;
+  const waits = judgeWaits(store, ticket);
+  if (waits) {
+    if (waits.stuck || askDue(store, ticket, now)) return "ask";
+    return { wait: "ticket", why: waits.why };
+  }
+  const turn = waitsItsTurn(store, ticket);
+  return turn ? { wait: "ticket", why: turn } : null;
 }

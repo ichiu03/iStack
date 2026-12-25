@@ -167,7 +167,7 @@ describe("a ticket whose small pull requests aren't answered", LONG, () => {
             ...{ adapter: "claude", owner_pid: pid, owner_started: started },
             started_at: w.clock.now.toISOString(),
           },
-          { usd: 1, cap: null, hard: 1, most },
+          { cap: null, most },
           w.clock.now,
         ),
       );

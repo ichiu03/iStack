@@ -74,11 +74,6 @@ export async function readRepo(file: string): Promise<string> {
 export const MATCH_KEYS = ["type", "risk", "size", "complexity"] as const;
 type MatchKey = (typeof MATCH_KEYS)[number];
 
-export interface Budget {
-  minutes: number;
-  usd: number;
-}
-
 export interface Rule {
   name: string;
   /** The labels a ticket needs, each one of the listed values; `{}` matches any ticket. */
@@ -98,8 +93,6 @@ export interface RoutingTable {
   strengths: Record<string, string[]>;
   /** The agents whose entry says `fallback_only: true`: no rule need send them work. */
   fallbackOnly: string[];
-  /** Budget by size; a size with none is too big to route. */
-  budgets: Record<string, Budget>;
   /** In order: the first match wins. */
   rules: Rule[];
 }
@@ -204,19 +197,6 @@ export async function readCostKind(file: string, agents: readonly string[]): Pro
   return parseCostKind(await readFile(file, "utf8"), agents);
 }
 
-function parseBudgets(lines: YamlLine[]): RoutingTable["budgets"] {
-  const budgets: RoutingTable["budgets"] = {};
-  for (const line of lines) {
-    if (line.key === null || line.indent !== 2 || !line.value?.startsWith("{")) continue;
-    const { minutes, usd } = flowMap(line.value, `budget ${line.key}`);
-    if (!(Number(minutes) > 0 && Number(usd) > 0)) {
-      throw new Error(`${FILE}: budget ${line.key} needs {minutes: <n>, usd: <n>}`);
-    }
-    budgets[line.key] = { minutes: Number(minutes), usd: Number(usd) };
-  }
-  return budgets;
-}
-
 /** Each `- name: ...` item of `routing:` as its `key: value` lines. */
 function ruleItems(lines: YamlLine[]): Record<string, string>[] {
   const items: Record<string, string>[] = [];
@@ -268,19 +248,16 @@ export function parseRoutingTable(text: string): RoutingTable {
   const models = parseModels(agents);
   const rules = ruleItems(section(lines, "routing")).map((item) => toRule(item, models));
   if (rules.length === 0) throw new Error(`${FILE} has no rules under \`routing:\``);
-  const budgets = parseBudgets(section(lines, "budgets"));
-  return { models, ...parseProfiles(agents), budgets, rules };
+  return { models, ...parseProfiles(agents), rules };
 }
 
 export async function readRoutingTable(file: string): Promise<RoutingTable> {
   return parseRoutingTable(await readFile(file, "utf8"));
 }
 
-/** What keeps runs inside their budgets: `budgets:` scalars and each agent's `concurrency:`. */
+/** What holds runs up: the scalars under `budgets:` and each agent's `concurrency:`. */
 export interface RunLimits {
-  /** A run is stopped at its soft minutes and dollars times this. */
-  hard_multiplier: number;
-  /** What a day may cost while the user has the daily limit on (API list-price dollars). */
+  /** What a day may cost while the user has the daily limit on (API list-price dollars); at 0 nothing may run. */
   daily_cap_usd: number;
   /** Failed attempts after which a ticket goes back to the user. */
   max_failed_attempts: number;
@@ -288,7 +265,11 @@ export interface RunLimits {
   concurrency: Record<string, number>;
 }
 
-const LIMIT_KEYS = ["hard_multiplier", "daily_cap_usd", "max_failed_attempts"] as const;
+/** What `budgets:` has to say, and whether a number will do for it. */
+const LIMITS = {
+  daily_cap_usd: { is: (value: number) => value >= 0, words: "0 or more" },
+  max_failed_attempts: { is: (value: number) => value > 0, words: "above 0" },
+};
 
 /** Each agent's `concurrency:`, by agent. */
 function parseConcurrency(lines: YamlLine[]): Record<string, number> {
@@ -307,13 +288,14 @@ export function parseRunLimits(text: string): RunLimits {
   const lines = yamlLines(text);
   const scalars = new Map<string, number>();
   for (const line of section(lines, "budgets")) {
-    if (line.key !== null && line.indent === 2) scalars.set(line.key, Number(line.value));
+    if (line.key !== null && line.indent === 2) scalars.set(line.key, Number(line.value ?? "none"));
   }
   const limits = { concurrency: parseConcurrency(section(lines, "agents")) } as RunLimits;
-  for (const key of LIMIT_KEYS) {
+  for (const key of Object.keys(LIMITS) as (keyof typeof LIMITS)[]) {
     const value = scalars.get(key);
-    if (!(value !== undefined && value > 0)) {
-      throw new Error(`${FILE}: budgets needs \`${key}: <number above 0>\``);
+    const { is, words } = LIMITS[key];
+    if (value === undefined || !Number.isFinite(value) || !is(value)) {
+      throw new Error(`${FILE}: budgets needs \`${key}: <number ${words}>\``);
     }
     limits[key] = value;
   }
@@ -330,7 +312,7 @@ export async function readCostKinds(file: string): Promise<Record<string, string
   return Object.fromEntries([...agents].map(([agent, fields]) => [agent, fields.get("cost_kind")]));
 }
 
-/** The `review:` section: which reviewer runs, how much it may spend, and how many fix rounds. */
+/** The `review:` section: which reviewer runs, and how many fix rounds. */
 export interface ReviewSettings {
   /** Whether the engine reviews on its own. Off, it starts no review and posts nothing. */
   enabled: boolean;
@@ -340,8 +322,6 @@ export interface ReviewSettings {
   max_review_rounds: number;
   /** How many reviews may run at once. */
   concurrency: number;
-  /** A review's budget by the ticket's size. */
-  budgets: Record<string, Budget>;
 }
 
 export function parseReviewSettings(text: string): ReviewSettings {
@@ -361,17 +341,11 @@ export function parseReviewSettings(text: string): ReviewSettings {
     throw new Error(`${FILE}: review needs \`enabled: <true or false>\``);
   }
   const adapter = fields.get("adapter");
-  const budgets = parseBudgets(lines);
   if (!adapter) throw new Error(`${FILE}: review needs \`adapter: <reviewer>\``);
-  if (!budgets.M) throw new Error(`${FILE}: review needs a budget for size M`);
   const [max_review_rounds, concurrency] = [count("max_review_rounds"), count("concurrency")];
-  return { enabled: enabled === "true", adapter, max_review_rounds, concurrency, budgets };
+  return { enabled: enabled === "true", adapter, max_review_rounds, concurrency };
 }
 
 export async function readReviewSettings(file: string): Promise<ReviewSettings> {
   return parseReviewSettings(await readFile(file, "utf8"));
 }
-
-/** A review's budget for a ticket of this size; one with none, or no budget of its own, gets M's. */
-export const reviewBudget = ({ budgets }: ReviewSettings, size: string | null): Budget =>
-  (size && Object.hasOwn(budgets, size) ? budgets[size] : budgets.M) as Budget;

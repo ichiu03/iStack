@@ -15,9 +15,11 @@ import { atWork } from "../conductor/at-work.ts";
 import { HOME_SECRETS } from "../conductor/claude-worker.ts";
 import { removeTemp } from "../conductor/delete.ts";
 import { ghPath } from "../gh.ts";
+import { Hearing } from "../hearing.ts";
 import { registryPath } from "../registry.ts";
 import { usualTerms } from "../roles.ts";
 import { reviewerRules } from "../work-skills.ts";
+import { meter } from "./meter.ts";
 import { type AdapterAnswer, type Reviewer, ReviewFailure, type ReviewInput } from "./port.ts";
 import { REVIEWER_OUTPUT_SCHEMA, type Schema } from "./result.ts";
 
@@ -72,7 +74,8 @@ export interface ReviewRun {
   clone: string;
   model: string;
   effort: string;
-  usd: number;
+  /** The most it may cost, for the benchmark alone: the daily limit is the only one there is. */
+  usd?: number | undefined;
   system: string;
   engineFiles: string[];
   /** What it must answer in; a review's own by default. */
@@ -81,18 +84,26 @@ export interface ReviewRun {
   settings?: string;
 }
 
+/** Has claude tell what it writes as it writes it, and what that costs. */
+export const STREAMED = [
+  "--output-format",
+  "stream-json",
+  "--verbose",
+  "--include-partial-messages",
+] as const;
+
 /**
  * `claude`'s arguments for a review; the brief goes on stdin. Never a skip-permissions or bypass
  * mode: `dontAsk` denies anything that would ask, `--permission-prompts none` means nothing waits
  * for an answer, `--disable-slash-commands` loads no skill or command (an `--add-dir` folder's
  * `.claude/skills` would otherwise load), and `--strict-mcp-config` with no config loads no MCP
- * server. `--max-budget-usd` is Claude Code's own stop, behind the engine's time limit.
+ * server. It answers as it writes, so that what it costs counts as it goes (meter.ts) and one that goes
+ * quiet is noticed (runGroup).
  */
 export function reviewArgs(run: ReviewRun): string[] {
   return [
     "-p",
-    "--output-format",
-    "json",
+    ...STREAMED,
     "--restricted",
     "--tools",
     REVIEW_TOOLS,
@@ -114,8 +125,7 @@ export function reviewArgs(run: ReviewRun): string[] {
     run.model,
     "--effort",
     run.effort,
-    "--max-budget-usd",
-    run.usd.toFixed(2),
+    ...(run.usd === undefined ? [] : ["--max-budget-usd", run.usd.toFixed(2)]),
     "--no-session-persistence",
   ];
 }
@@ -280,6 +290,18 @@ export function readClaudeResult(stdout: string, model: string): AdapterAnswer {
   };
 }
 
+/** Why a command that ended by itself failed; null when it answered, whatever its exit code. */
+function failure(command: string, code: number | null, out: string, err: string): Error | null {
+  if (code === 0 || out.trim().startsWith("{")) return null;
+  const said = err.trim().split("\n").slice(-2).join(" / ");
+  return new Error(`${basename(command)} exited ${code}: ${said}`);
+}
+
+const wentQuiet = (ms: number) => {
+  const why = `claude said nothing for ${Math.round(ms / 60_000)} minutes`;
+  return new ReviewFailure(why, null, null, true);
+};
+
 /** A command run in a process group of its own. */
 export interface GroupRun {
   command: string;
@@ -290,9 +312,21 @@ export interface GroupRun {
   signal: AbortSignal;
   /** Gets its pid; when it throws, the group is killed and the run fails with that. */
   started?: (pid: number) => void;
-  /** Gets each line of stdout as it comes; only those it answers true for are kept. */
+  /**
+   * Gets each line of stdout as it comes; only those it answers true for are kept. Its command is then an
+   * agent that tells what it does, which is killed once it has said nothing for `quietMs`.
+   */
   line?: (line: string) => boolean;
+  quietMs?: number;
 }
+
+/**
+ * How long an agent asked one thing may say nothing before it is taken to hang. Claude Code stops a command
+ * it waits for after 10 minutes at most, so no command takes it this long.
+ */
+export const QUIET_MS = 20 * 60_000;
+/** How often it is looked at. */
+const LISTEN_MS = 1_000;
 
 /** Gathers stdout from its chunks: all of it, or with `line` only the lines that takes. */
 function gather(line: GroupRun["line"]): (chunk: string) => string {
@@ -316,7 +350,8 @@ function gather(line: GroupRun["line"]): (chunk: string) => string {
  * and a command-line run from exiting). What it leaves in its group as it ends is killed too. One
  * that never starts cost nothing; one killed, or that ends without a result, can't say what it cost.
  */
-export function runGroup({ command, args, cwd, env, stdin, signal, started, line }: GroupRun) {
+export function runGroup(run: GroupRun) {
+  const { command, args, cwd, env, stdin, signal, started, line, quietMs = QUIET_MS } = run;
   return new Promise<string>((resolve, reject) => {
     const child = atWork(
       spawn(command, args, { cwd, env, detached: true, stdio: ["pipe", "pipe", "pipe"] }),
@@ -338,27 +373,37 @@ export function runGroup({ command, args, cwd, env, stdin, signal, started, line
       child.stderr.destroy();
     };
     signal.addEventListener("abort", kill, { once: true });
+    let isQuiet = false;
+    const hearing = new Hearing();
+    const quiet = setInterval(
+      () => {
+        if (hearing.quietMs() < quietMs) return;
+        isQuiet = true;
+        kill();
+      },
+      Math.min(LISTEN_MS, quietMs / 4),
+    );
+    if (!line) clearInterval(quiet);
     child.stdout.on("data", (chunk) => {
+      hearing.heard();
       out = gathered(String(chunk));
       if (out.length > 16 * 1024 * 1024) kill();
     });
     child.stderr.on("data", (chunk) => {
       err = `${err}${chunk}`.slice(-2000);
     });
-    child.once("error", (error) =>
-      reject(child.pid ? error : new ReviewFailure(error.message, null, 0)),
-    );
+    child.once("error", (error) => {
+      clearInterval(quiet);
+      reject(child.pid ? error : new ReviewFailure(error.message, null, 0));
+    });
     child.once("exit", killGroup);
     child.once("close", (code) => {
+      clearInterval(quiet);
       signal.removeEventListener("abort", kill);
-      if (signal.aborted) reject(new Error("stopped"));
-      else if (code === 0 || out.trim().startsWith("{")) resolve(out);
-      else
-        reject(
-          new Error(
-            `${basename(command)} exited ${code}: ${err.trim().split("\n").slice(-2).join(" / ")}`,
-          ),
-        );
+      const stopped = isQuiet ? wentQuiet(quietMs) : signal.aborted && new Error("stopped");
+      const failed = stopped || failure(command, code, out, err);
+      if (failed) reject(failed);
+      else resolve(out);
     });
     child.stdin.on("error", () => {}); // claude ended before reading it all: its exit says why
     try {
@@ -375,8 +420,10 @@ export function runGroup({ command, args, cwd, env, stdin, signal, started, line
 /** One headless question to claude (reviewArgs): from `cwd`, with the brief on stdin. */
 export interface Ask extends ReviewRun, Omit<GroupRun, "command" | "args" | "line"> {
   command?: string;
-  /** Has claude answer as it writes, and gets each event of that; without it, only the result. */
+  /** Gets each event of what claude writes, as it does. */
   heard?: (event: StreamEvent) => void;
+  /** Hears what it has cost so far. */
+  spent?: ((usd: number) => void) | undefined;
 }
 
 /** What claude is writing, as the API streams it (`--include-partial-messages`): the parts read here. */
@@ -390,23 +437,30 @@ export interface StreamEvent {
 export async function askClaude({
   command = "claude",
   heard,
+  spent,
   ...ask
 }: Ask): Promise<AdapterAnswer> {
-  const args = reviewArgs(ask);
-  if (!heard) return readClaudeResult(await runGroup({ ...ask, command, args }), ask.model);
-  args[args.indexOf("--output-format") + 1] = "stream-json";
-  args.push("--verbose", "--include-partial-messages");
-  const out = await runGroup({ ...ask, command, args, line: (line) => isResult(line, heard) });
+  const count = spent && meter(spent);
+  const line = (one: string) => {
+    count?.(one);
+    return isResult(one, heard);
+  };
+  const out = await runGroup({ ...ask, command, args: reviewArgs(ask), line });
+  return readClaudeResult(resultIn(out), ask.model);
+}
+
+/** The result in what was kept of claude's stream; throws when it ended without one. */
+export function resultIn(out: string): string {
   const result = out
     .trim()
     .split("\n")
     .findLast((line) => isResult(line));
   if (!result) throw new Error("claude ended without a result");
-  return readClaudeResult(result, ask.model);
+  return result;
 }
 
 /** Whether a line of claude's stream is its result; a line of what it writes goes to `heard`. */
-function isResult(line: string, heard?: (event: StreamEvent) => void): boolean {
+export function isResult(line: string, heard?: (event: StreamEvent) => void): boolean {
   try {
     const { type, event } = JSON.parse(line) as { type?: string; event?: StreamEvent };
     if (type === "stream_event" && event) heard?.(event);
@@ -461,7 +515,7 @@ export function claudeReviewer(options: ClaudeOptions = {}): Reviewer {
         const stdin = await (options.folder ?? prFolder)(dir, input);
         return await askClaude({
           ...{ clone: input.pr.clone, ...(await termsOf(options)) },
-          ...{ usd: input.budget.usd, system: systemPrompt(input) },
+          ...{ usd: input.budget?.usd, system: systemPrompt(input), spent: input.spent },
           ...{ engineFiles: options.engineFiles ?? [], command: options.command, cwd: dir },
           ...{ env: reviewEnv(options.env ?? process.env), stdin, signal: input.signal, started },
         });

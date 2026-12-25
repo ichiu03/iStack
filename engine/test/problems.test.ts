@@ -286,12 +286,12 @@ describe("other problems an agent lists", () => {
 });
 
 describe("Alfred's money for a draft", () => {
-  it("is small, and counts toward the daily limit", async () => {
+  it("has no cap of its own, and counts toward the daily limit", async () => {
     x = await problemsWorld([{ answer: written(), usd: 0.4 }]);
     x.wrong();
     await x.look();
     const [call] = await x.claudeCalls();
-    expect(call?.args[call.args.indexOf("--max-budget-usd") + 1]).toBe("1.00");
+    expect(call?.args).not.toContain("--max-budget-usd");
     const midnight = new Date(new Date().setHours(0, 0, 0, 0)).toISOString();
     // The run that reported it cost $1.
     expect(x.store((s) => s.spentSince(midnight))).toBeCloseTo(1.4);
@@ -300,7 +300,7 @@ describe("Alfred's money for a draft", () => {
   it("isn't spent while the limit is reached: the agent's words show, and say why", async () => {
     x = await problemsWorld([{ answer: written() }]);
     x.wrong();
-    x.spend(198.5);
+    x.spend(200);
     const draft = await x.first();
     expect(draft).toMatchObject({ state: "waiting", body: null, version: null, said: WHY });
     expect(draft.note).toMatch(/^These are the agent's own words\. Alfred writes it up tomorrow: /);
@@ -342,7 +342,7 @@ describe("Alfred's money for a draft", () => {
   });
 
   it("isn't waited for past the draft's time", async () => {
-    x = await problemsWorld([{ hang: true }], { deps: { limits: { ms: 300, usd: 1 } } });
+    x = await problemsWorld([{ hang: true }], { deps: { limits: { ms: 300 } } });
     x.wrong();
     expect((await x.first()).note).toContain("Alfred couldn't write this up: he took too long.");
   });

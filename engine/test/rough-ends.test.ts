@@ -1,10 +1,11 @@
 // What is left of a rough version once it is over, however that came: no program of his, none of his
-// folders, no money still set aside, and no file of one the user stopped.
+// folders, no run still open in the store, and no file of one the user stopped.
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vitest";
 import { isAlive } from "../../test-support/alive.ts";
 import type { Turn } from "../../test-support/rough-claude.ts";
@@ -45,7 +46,13 @@ afterEach(async () => {
 /** Ends the time the one being made has. */
 let timeOut = () => {};
 
-const held = () => x.store((s) => s.heldSince("2000"));
+/** How many of his runs are still open in the store. */
+const open = () => {
+  const db = new DatabaseSync(x.file("conductor.db"), { readOnly: true });
+  const row = db.prepare("SELECT count(*) AS n FROM alfred_runs WHERE ended_at IS NULL").get();
+  db.close();
+  return row?.n;
+};
 const HANG: Turn = { hang: true, away: "bare" };
 
 it.each<[string, Turn, number, (id: string) => unknown]>([
@@ -70,7 +77,7 @@ it.each<[string, Turn, number, (id: string) => unknown]>([
   expect((await x.claude.pids()).filter(isAlive)).toEqual([]);
   const { args, cwd } = (await x.claude.calls())[0] ?? { args: [], cwd: "" };
   const session = args[args.indexOf("--session-id") + 1] ?? "";
-  expect([existsSync(cwd), existsSync(claudeTemp(session)), held()]).toEqual([false, false, 0]);
+  expect([existsSync(cwd), existsSync(claudeTemp(session)), open()]).toEqual([false, false, 0]);
 });
 
 /** One that an engine was at when it died: claude goes on, and so do its commands. */
@@ -97,10 +104,10 @@ async function crashed(): Promise<{ id: string; work: string; dir: string }> {
   const pid_started = await processStart(claude);
   const by = { owner_pid: 999_999, owner_started: "then", pid: claude, pid_started, work, dir };
   x.store((s) => {
-    s.startAlfredRun(`${id}/1`, 3, "2026-12-24T00:00:00.000Z");
+    s.startAlfredRun(`${id}/1`, 0, "2026-12-24T00:00:00.000Z");
     s.putRough({ ...(s.rough(id) as Rough), state: "building", tries: 1, ...by }, "now");
   });
-  expect(held()).toBe(3);
+  expect(open()).toBe(1);
   return { id, work, dir };
 }
 
@@ -114,7 +121,7 @@ it.each<[string, string, (id: string) => unknown]>([
   await says(id);
   await x.look();
   expect(pids.filter(isAlive)).toEqual([]);
-  expect([existsSync(dir), existsSync(claudeTemp(work)), held()]).toEqual([false, false, 0]);
+  expect([existsSync(dir), existsSync(claudeTemp(work)), open()]).toEqual([false, false, 0]);
   expect(x.row(id)).toMatchObject({ state, work: null, pid: null, dir: null });
 });
 

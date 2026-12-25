@@ -10,7 +10,7 @@ import { storePath } from "./conductor/store.ts";
 import { runGh } from "./gh.ts";
 import { everyPlace, othersTemps } from "./kept-places.ts";
 import { ledgerPath } from "./ledger/ledger.ts";
-import { loadPrices } from "./ledger/prices.ts";
+import { keptPrices, loadPrices } from "./ledger/prices.ts";
 import { OtherRepos } from "./other-repos.ts";
 import { type Apart, apart, guarded } from "./private-names.ts";
 import { PSTACK_URL } from "./pstack/copy.ts";
@@ -22,6 +22,7 @@ import { dropLeft } from "./review/check-place.ts";
 import { reviewers } from "./review/reviewers.ts";
 import { roleTerms } from "./roles.ts";
 import { type EngineOptions, startEngine } from "./server.ts";
+import { within } from "./within.ts";
 
 const port = enginePort(process.env);
 const settingsFile = settingsPath(process.env);
@@ -58,7 +59,7 @@ function dispatch(gh: EngineOptions["gh"], names: Apart): NonNullable<EngineOpti
     settingsFile,
     ledgerFile,
     claudeProjects: join(claudeHome, "projects"),
-    prices: () => loadPrices(join(dirname(registryFile), "prices.yaml")),
+    prices: keptPrices(() => loadPrices(join(dirname(registryFile), "prices.yaml"))),
     gh,
     env: process.env,
     isolation,
@@ -96,7 +97,7 @@ try {
     ...{ storeFile: ticketsFile, registryFile, settingsFile, gh, env: process.env },
     ...{ own: repo, rulesDir: rulesPath(import.meta.dirname), engineFiles },
     owner: () => runs.runner.owner(),
-    agents: runs.runner.agents,
+    ...{ agents: runs.runner.agents, prices: runs.runner.deps.prices },
   };
   // All that is done for iStack's own repo, and the same for each other one that the settings name.
   const shared = { runs, asAlfred, tries: { env: process.env }, ...(remote && { remote }) };
@@ -157,9 +158,9 @@ try {
       )
       .catch((error) => console.error(`istack engine: open runs: ${(error as Error).message}`));
   }
-  const answering = new Set<ServerResponse>();
-  server.prependListener("request", (_req, res) => {
-    answering.add(res);
+  const answering = new Map<ServerResponse, string>();
+  server.prependListener("request", (req, res) => {
+    answering.set(res, `${req.method} ${req.url?.split("?")[0]}`);
     res.once("close", () => answering.delete(res));
   });
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
@@ -171,18 +172,24 @@ try {
       // close() ends idle connections only: one that is busy now ends with its answer, or it would go
       // on being served for as long as it is used.
       server.prependListener("request", (_req, res) => res.setHeader("connection", "close"));
-      for (const res of answering) if (!res.headersSent) res.setHeader("connection", "close");
+      for (const res of answering.keys())
+        if (!res.headersSent) res.setHeader("connection", "close");
       // Starts first: from this call on it claims no run, so shutdown sees every one there is.
-      const ended = Promise.all([
-        work.stop(),
-        others.stop(),
-        cleanups.stop(),
-        runs.runner.shutdown(20_000),
-        pstack?.stop(),
-      ]);
-      const late = new Promise((done) => setTimeout(done, 20_000));
-      await Promise.race([ended, late]).catch(() => false);
-      await closed;
+      // A request that never gets its answer, or has sent only half of itself, holds none of it up for good.
+      const left = await within(20_000, {
+        ...work.stops(),
+        "the work on other repos": others.stop(),
+        "the clean-up": cleanups.stop(),
+        "the runs": runs.runner.shutdown(20_000),
+        ...(pstack && { "the look for a newer pstack": pstack.stop() }),
+        "its answers": closed,
+      });
+      if (left.length) {
+        const owed = [...answering.values()].map((one) => ` (${one})`).join("");
+        console.error(
+          `istack engine: stopped without waiting any longer for ${left.join(", ")}${owed}`,
+        );
+      }
       process.exit(0);
     });
   }

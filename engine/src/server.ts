@@ -53,7 +53,7 @@ import { readWords } from "./conductor/autopilot-words.ts";
 import { runView } from "./conductor/board.ts";
 import { type CatchUpSource, catchUp, lastCatchUp } from "./conductor/catch-up.ts";
 import { runDecisions } from "./conductor/decision-log.ts";
-import { dailyLimitSetting } from "./conductor/dispatch.ts";
+import { dailyLimitSetting, limitTrouble } from "./conductor/dispatch.ts";
 import { readHistory } from "./conductor/history.ts";
 import { canRun, launch, type Workers } from "./conductor/launch.ts";
 import { cleanLeftovers, findLeftovers } from "./conductor/leftovers.ts";
@@ -388,13 +388,15 @@ async function viewAutopilot(store: TicketStore, options: EngineOptions): Promis
 async function getBoard(_req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
   const { ticketsFile, repo, tries } = options;
   await withStore(ticketsFile, async (store) => {
-    const [board, daily_limit, planted, pstack, auto, autopilot, login] = await Promise.all([
+    const prices = options.dispatch?.runner.deps.prices;
+    const [board, daily_limit, planted, pstack, auto, autopilot, wrong, login] = await Promise.all([
       readPage(catchUpSource(options)),
       dailyLimit(store, options).catch(() => undefined),
       plantedSetting(store, repo, options.settingsFile).catch(() => undefined),
       pstackView(ticketsFile).catch(() => undefined),
       autoMergeSetting(store, repo, options, clock(options)),
       viewAutopilot(store, options),
+      limitTrouble({ ...options, ...(prices && { prices }) }),
       readOutsideReviewer(options.settingsFile).catch(() => undefined),
     ]);
     const on = auto.auto_merge === "on";
@@ -405,6 +407,7 @@ async function getBoard(_req: IncomingMessage, res: ServerResponse, options: Eng
       ...mainView(store, repo, clock(options), on),
       ...(checks_off && { checks_off }),
       ...(daily_limit && { daily_limit }),
+      ...(wrong !== undefined && { limits_wrong: wrong }),
       autopilot,
       ...(login !== undefined && { outside: { login } }),
       ...(planted && { planted }),

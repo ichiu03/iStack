@@ -23,7 +23,6 @@ export interface BriefInput {
   body: string;
   /** The clone's `AGENTS.md`, or null when it has none. */
   agents: string | null;
-  hardMultiplier: number;
   /** The `pnpm` scripts the worker may run (see workerScripts). */
   scripts: string[];
   /** What the engine's pre-install did (see preinstall), in words. */
@@ -319,9 +318,15 @@ Only a ticket of which nothing stands without that part is impossible: say so as
 /** A part of a brief that isn't in every one. */
 export const part = (text?: string) => (text ? `${text}\n` : "");
 
+/** What a run is told of when it is stopped: one on the Mac has no limit but the day's, which saves its work. */
+export const limitsLine = ({ minutes, usd_budget: usd }: BriefInput["attempt"]) =>
+  usd > 0
+    ? `The run is stopped at ${minutes} min or $${usd.toFixed(2)} (API list-price\n  equivalent, subagents included).`
+    : "The run has no time or money limit of its own. Once the day's money is spent, your\n  work is saved as it stands and you go on from there later. 40 minutes without a word stop a run too: say\n  something, or have a long command print, at least every 30 minutes.";
+
 export function buildBrief(input: BriefInput): string {
-  const { attempt, title, body, agents, hardMultiplier: hard, scripts, packages } = input;
-  const { number, repo, branch, effort, minutes, usd_budget: usd } = attempt;
+  const { attempt, title, body, agents, scripts, packages } = input;
+  const { number, repo, branch, effort } = attempt;
   const { fix, saved, okayed, undone, planned, skill } = input;
   const work = [
     ...[input.questions, input.pieces, input.pstack, input.steps, input.mistakes].map(part),
@@ -345,8 +350,7 @@ ${
 ${planned}
 `
     : ""
-}- Effort: ${effort}. Budget: ${minutes} min and $${usd} (API list-price equivalent, subagents
-  included). The run is stopped at ${minutes * hard} min or $${(usd * hard).toFixed(2)}.
+}- Effort: ${effort}. ${limitsLine(attempt)}
 - You are in your own clone of the repo, on branch \`${branch}\`, already checked out. Commit your
   work to it. You don't push and you don't open the PR: the engine does both when you finish.
 - Allowed: read, edit and write files in this clone; \`pnpm install\` and the project scripts

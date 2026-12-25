@@ -31,19 +31,14 @@ describe("a plan whose run was stopped", { timeout: 60_000 }, () => {
     await vi.waitFor(() => expect(existsSync(plan)).toBe(true), { timeout: 20_000 });
   }
 
-  it("at its time limit says so, and why", async () => {
+  it("as it went quiet says so, and why", async () => {
     await written();
-    const real = Date.now;
-    const clock = vi.spyOn(Date, "now").mockImplementation(() => real() + 15.1 * 60_000);
-    try {
-      await vi.waitFor(() => expect(w.attempts()[0]?.outcome).toBe("planned"), { timeout: 20_000 });
-    } finally {
-      clock.mockRestore();
-    }
+    Object.assign(w.runner.deps.timing ?? {}, { minuteMs: 5 }); // 40 of quiet are 200 ms
+    await vi.waitFor(() => expect(w.attempts()[0]?.outcome).toBe("planned"), { timeout: 20_000 });
     await w.runner.idle();
-    expect(w.attempts()[0]?.reason).toMatch(/^past its time budget/);
+    expect(w.attempts()[0]?.reason).toMatch(/^it said nothing for \d+ minutes/);
     expect((await w.shown()).plan).toMatchObject({
-      ...{ step: "waits", cut_short: "It took longer than it may." },
+      ...{ step: "waits", cut_short: "Nothing was heard of it for long, so iStack stopped it." },
       words: { changes: expect.anything() },
     });
   });

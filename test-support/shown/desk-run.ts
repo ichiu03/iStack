@@ -33,7 +33,7 @@ export async function deskRun(
   const playbooks = web?.playbooks;
   const answers = [answersDir(log)];
   const sandbox = W.sandboxFor(repo, tmp, [], playbooks ? [playbooks] : [], answers);
-  const args = W.claudeArgs(work, 5, [], sandbox, playbooks ? { playbooks } : {});
+  const args = W.claudeArgs(work, [], sandbox, playbooks ? { playbooks } : {});
   const more = { EVIDENCE: evidenceDir(log), PROVE_DESK: answersDir(log) };
   const said = await claude(args, calls, more);
   await desk.close();

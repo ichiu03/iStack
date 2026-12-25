@@ -55,6 +55,23 @@ it(
       expect(github.git("show", `main:change-${TICKET}.md`)).toBe("a change");
       expect(`${github.git("show", "main:AGENTS.md")}\n`).toBe(rules(repo));
     }
+    // Neither's name got to the other's GitHub, the text of its pull request, its agent or who checked it.
+    const briefs = await b.w.calls();
+    for (const [{ repo, calls }, other] of [
+      [b.own, SECOND],
+      [b.second, OWN],
+    ] as const) {
+      const bodies = calls.map((args) => args[args.indexOf("--body-file") + 1] ?? "");
+      const files = bodies.filter((file) => file.endsWith(".md"));
+      expect(files).not.toEqual([]);
+      const its = [
+        ...calls.flat(),
+        ...(await Promise.all(files.map((file) => readFile(file, "utf8")))),
+        ...briefs.filter(({ cwd }) => cwd.includes(`/${repo}/`)).map(({ brief }) => brief),
+        ...b.seen.filter(({ pr }) => pr.repo === repo).map((input) => JSON.stringify(input)),
+      ];
+      expect(its.filter((text) => text.includes(other))).toEqual([]);
+    }
     // A row each in the one ledger, the other repo's by name.
     const lines = (await readFile(b.file("ledger.jsonl"), "utf8")).trimEnd().split("\n");
     const rows = lines.map((line) => JSON.parse(line));

@@ -71,15 +71,14 @@ describe("autopilot on a ticket whose small pull requests are out", { timeout: 6
     expect([w.state(), isOn()]).toEqual(["needs_user", false]);
   });
 
-  /** Where the ticket stands with so many dollars a day, when a check costs $5. */
+  /** Where the ticket stands with so many dollars a day. */
   const stands = (w: PieceWorld, daily_cap_usd: number | null) =>
     w.read((store) => {
       const seven = store.routedTicket(repo, number);
       if (!seven) throw new Error("no ticket");
       return standing(store, seven, {
-        ...{ limits: { daily_cap_usd, hard_multiplier: 1 } as never, cloud: undefined },
+        ...{ limits: { daily_cap_usd } as never, cloud: undefined },
         ...{ main: null, now: w.clock.now, reviews: true, merges: true, undoes: true },
-        ...{ reviewUsd: () => ({ most: 50, least: 50 }), pieceUsd: () => 5 },
       });
     });
   const reviewOf = (w: PieceWorld) =>
@@ -96,7 +95,7 @@ describe("autopilot on a ticket whose small pull requests are out", { timeout: 6
     expect(stands(w, null)).toBe("outside");
     expect(stands(w, 25)).toBe("outside");
     expect(stands(w, 20)).toBe("tomorrow");
-    expect(stands(w, 4)).toBe("theirs");
+    expect(stands(w, 0)).toBe("theirs");
   });
 
   it("doesn't count the time one waits for the checks' slot", async () => {

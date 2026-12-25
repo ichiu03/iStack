@@ -157,10 +157,10 @@ exec ${real} "$@"
     view: () => pstackView(storeFile),
     answer: (id: number, outcome: "taken" | "left") =>
       inStore(storeFile, (store) => store.answerUpdate(id, outcome)),
-    /** What today has cost: spent, and set aside. */
-    today: (hard = 1) => {
+    /** What today has cost. */
+    today: () => {
       const since = new Date(world.now.getTime() - 12 * 3_600_000).toISOString();
-      return inStore(storeFile, (store) => store.spentSince(since, hard));
+      return inStore(storeFile, (store) => store.spentSince(since));
     },
   };
 }

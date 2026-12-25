@@ -36,10 +36,12 @@ export function askAgain(store: TicketStore, ticket: RoutedTicket, why: string, 
 function tooMany(store: TicketStore, { repo, number }: RoutedTicket): string | null {
   const after = store.yes(repo, number)?.after ?? 0;
   const parts = new Set(store.ticketPieces({ repo, number }).map((piece) => piece.attempt));
+  // One paused at the daily limit isn't done yet: that it goes on is no round of its own.
+  const isRound = ({ attempt, outcome }: Attempt) => outcome !== "paused" && parts.has(attempt);
   const rounds = store
     .attempts(repo, number)
     // However it ended: also one whose big pull request couldn't be opened, but none that only asked the user.
-    .filter((run) => run.attempt > after && parts.has(run.attempt));
+    .filter((run) => run.attempt > after && isRound(run));
   if (rounds.length < MOST_ROUNDS) return null;
   return `it has had ${rounds.length} runs in a row that handed in small parts, the most before you are asked again`;
 }
