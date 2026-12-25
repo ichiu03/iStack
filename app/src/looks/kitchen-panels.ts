@@ -19,7 +19,7 @@ import { changing, checklist, field, filedNews, withTickets } from "./alfred-par
 import { autopilotSettings } from "./autopilot-parts.ts";
 import { leftovers } from "./clean-up-parts.ts";
 import { decisionBody } from "./decision-parts.ts";
-import { art, button, choices, icon, part, repoOf } from "./kitchen-parts.ts";
+import { art, button, choices, icon, moreRepos, part, repoOf } from "./kitchen-parts.ts";
 import { modelRows } from "./model-rows.ts";
 import { nameForm, outsider } from "./name-form.ts";
 import { approvalsLine, makeReport, openReport, reportBody } from "./report-parts.ts";
@@ -276,6 +276,7 @@ function drawSettings(settings: SettingsView, act: Act): Child {
         ...{ class: "k-soft", disabled: syncing },
       }),
     ),
+    moreRepos("k-check"),
     outsider(settings.outsider, act, {
       ...{ section: "k-setting-block", hint: "k-check", error: "k-error" },
       ...{ form: "k-staff-add", button: "k-soft" },

@@ -604,6 +604,8 @@ export interface EvidencePage {
   guard: Gate;
   /** CI's proof comment on the PR: for the head commit, for an older one, or none. */
   proofComment: { state: "current" | "stale" | "missing"; link: string | null };
+  /** Set once CI brings nothing more by itself; `why` when it gave no result at all. */
+  ended?: { why: string | null };
   criteria: CriterionEvidence[];
   /** The PR's "Test changes" section, as the worker wrote it. */
   testChanges: string;
@@ -1242,6 +1244,9 @@ export interface CopyQuestion {
   /** The user gave it up, and it is about to be deleted. */
   going: boolean;
 }
+
+/** Why the checks can't be read (`ChecksOff.unread`) where only GitHub's paid plans have any to require. */
+export const FREE_PLAN = "GitHub's free plan has no required checks for a private repo";
 
 /**
  * The checks every change must pass that are switched off on GitHub: no longer required on the default

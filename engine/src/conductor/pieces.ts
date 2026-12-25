@@ -9,6 +9,7 @@ import type { RoutedTicket, TicketKey } from "../api.ts";
 import { forRepo } from "../gh.ts";
 import { type ReviewSettings, readReviewSettings, readRunLimits } from "../registry.ts";
 import type { Holds } from "../repos.ts";
+import { NOT_STARTED, runLink } from "../review/ci-end.ts";
 import { type PrView, readCi, viewPr } from "../review/gather.ts";
 import type { CiResult, Reviewer } from "../review/port.ts";
 import { reviewerNamed } from "../review/reviewers.ts";
@@ -412,6 +413,11 @@ export class Pieces extends Watch<PiecesDeps> {
       const waited = this.#now().getTime() - Date.parse(piece.opened_at ?? "");
       const reason = noCi(ci, waited);
       if (reason) await this.#over(waiting, { state: "folded", reason });
+      return;
+    }
+    if (ci.state === "unstarted") {
+      const reason = `${NOT_STARTED}: ${runLink(repo, ci.runId as number)}`;
+      await this.#over(waiting, { state: "folded", reason });
       return;
     }
     const secret = await secretInPr(forRepo(gh, repo), pr as number);

@@ -11,7 +11,7 @@ import {
 } from "../../test-support/merge-world.ts";
 import { answer, TICKET } from "../../test-support/review-world.ts";
 import { type Check, type UndoWorld, undoWorld } from "../../test-support/undo-world.ts";
-import { type Board, ROUTES } from "../src/api.ts";
+import { type Board, FREE_PLAN, ROUTES } from "../src/api.ts";
 import { LABEL } from "../src/conductor/undo-words.ts";
 import type { Gh } from "../src/gh.ts";
 
@@ -426,6 +426,30 @@ describe("checks GitHub can't tell about", FLOW, () => {
       expect(m.state()).toBe("merged");
     },
   );
+
+  it("say of a private repo on GitHub's free plan that merging is the user's, not that the login is at fault", async () => {
+    m.github.before = async (args) => {
+      if (/rules\/branches/.test(args.join(" ")))
+        throw new Error(
+          "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)",
+        );
+    };
+    const why =
+      "GitHub's free plan has no required checks for a private repo, so nothing merges by itself until it has them, and you merge there on GitHub";
+    expect(await look()).toBe(why);
+    expect((await checksOff())?.unread?.why).toBe(FREE_PLAN);
+    expect((await m.catchUp()).waiting[0]).toMatchObject({
+      not_merged: `Not merged: ${why}.`,
+      recommended: { pick: "Merge it." },
+    });
+    expect(m.asked()).toEqual([]);
+  });
+
+  it("look at a pull request's checks under GitHub's own name for the repo", async () => {
+    const head_repository = { full_name: FAKE_REPO.toUpperCase() };
+    for (const sha of ["1", "2", "3"]) switches().ran(sha, ["check"], 2, { head_repository });
+    expect(await look()).toBe(holds("the check “test-guard” stopped reporting on pull requests"));
+  });
 
   it("hold a PR when GitHub lists only part of the workflows, calling none gone", async () => {
     switches().workflows.pop();

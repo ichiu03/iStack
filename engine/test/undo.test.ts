@@ -77,6 +77,9 @@ describe("who broke it", FLOW, () => {
     ["part cancelled", '"windows (2)" was cancelled'],
     ["part timed_out", '"windows (2)" ran out of time'],
     ["skipped", '"check" was skipped'],
+    // GitHub had no minutes left for it, or for one it gathers.
+    ["unstarted", '"check" was never started by GitHub'],
+    ["part unstarted", '"windows (2)" was never started by GitHub'],
   ])("isn't known when its check was %s: it says so and blames nothing", async (check, why) => {
     u = await undoWorld();
     await u.merge107(check);
@@ -104,6 +107,13 @@ describe("who broke it", FLOW, () => {
       nothingUndone();
     },
   );
+
+  it("is red all the same when another check really failed beside one that never started", async () => {
+    u = await undoWorld();
+    await u.merge107("unstarted, part failure");
+    await u.look(2);
+    expect(u.row()).toMatchObject({ state: "broke", red: true });
+  });
 
   it("isn't known while GitHub doesn't answer: it says so, and goes on once it does", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});

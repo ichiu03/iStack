@@ -11,11 +11,17 @@ function answered(error: unknown, ...codes: number[]): boolean {
   return !/rate limit/i.test(message) && codes.some((code) => message.includes(`HTTP ${code}`));
 }
 
+interface Seen {
+  full_name?: string;
+  permissions?: { push?: boolean };
+}
+
 /**
  * What is wrong with a repo that iStack can't work on, a sentence with no end stop; null for one it can.
- * Throws when GitHub can't be asked, which says nothing of the repo.
+ * Throws when GitHub can't be asked, which says nothing of the repo. `written` is its name as the settings have it:
+ * GitHub answers to another case, or to the name from before it was renamed, but its own records then never match.
  */
-export async function wrongWith(gh: Gh, repo: string): Promise<string | null> {
+export async function wrongWith(gh: Gh, repo: string, written?: string): Promise<string | null> {
   const ask = (path: string) => gh(["api", `repos/${repo}${path}`]);
   const unless =
     (words: string, ...codes: number[]) =>
@@ -24,10 +30,14 @@ export async function wrongWith(gh: Gh, repo: string): Promise<string | null> {
       throw error;
     };
   const seen = await ask("").then(
-    (text) =>
-      (JSON.parse(text) as { permissions?: { push?: boolean } }).permissions?.push === false
+    (text) => {
+      const { full_name, permissions } = JSON.parse(text) as Seen;
+      if (written && full_name && full_name !== written)
+        return `GitHub calls it ${full_name}: write it so in the settings file`;
+      return permissions?.push === false
         ? `GitHub lets this Mac's login read ${repo} but not change it`
-        : null,
+        : null;
+    },
     unless(
       `GitHub doesn't show ${repo} to this Mac's login: check its name in the settings file, and that the login may open it`,
       ...[403, 404, 451],
