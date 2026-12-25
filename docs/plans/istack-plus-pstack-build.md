@@ -848,3 +848,6 @@ change 4.2; those stay as built until their replacement is in.
 - 2026-12-25, 06:57: #188 is in (5117d0ba): the outside reviewer's seat, off until the user names one. That makes 68 of 75. The strict first commit of a new web app repo
   is ready on `claude/bold-rubin-xrocij` (acd2ced3, folder `new-repo/`), read by me; its own session ran it from nothing. It still needs the iStack commit it trusts,
   set after #130, and the user's yes to its risk rules and to `as` being an error everywhere. Being built or checked: 10.2, 10.4, 10.6, 10.9, 10.13.
+- 2026-12-25, 07:20: #187 (10.4 step 2) was pushed once more (d5ff3b26): an agent's words for a part can't hide the ticket from its checker any more, and only the big pull
+  request waits for an outside reviewer. Read by me, 114 of its tests pass on this Mac; GitHub's are running. 10.6 has its nine findings fixed (ce39f770), read by me, 66
+  tests pass here; it opens once #187 is in and it has joined that and #188.
