@@ -70,7 +70,9 @@ import { DECISIONS_LIMIT, decisionsFile } from "./decision-log.ts";
 import { ELECTRON } from "./electron.ts";
 import { evidenceDir, isShownPath } from "./evidence.ts";
 import {
+  but,
   hardened,
+  IN_PACKAGES,
   PR_LIMITS,
   PUSH_LIMITS,
   pnpmProgram,
@@ -78,11 +80,13 @@ import {
   SAVED_TAG,
   SAVER,
 } from "./isolation.ts";
+import { findPackages, Tracked } from "./packages.ts";
 import { readPlaybooks } from "./playbooks.ts";
 import { readTool } from "./prove-tool.ts";
 
 const TOOLS = {
   env: "/usr/bin/env",
+  find: "/usr/bin/find",
   git: "/usr/bin/git",
   kill: "/bin/kill",
   pkill: "/usr/bin/pkill",
@@ -525,7 +529,7 @@ class Work {
 
   /**
    * Reads what the agent left uncommitted, as a commit on its last: with an index of its own, and
-   * without what the repo ignores and its packages. The engine saves it for the ticket's next try
+   * without what the repo ignores and what an install makes. The engine saves it for the ticket's next try
    * (saveWork in isolation.ts), past the same checks as any other work. A run that may change nothing leaves none.
    */
   async #readRest(): Promise<void> {
@@ -535,7 +539,7 @@ class Work {
     const g = (...args: string[]) => said(args, {}, repo, own);
     if (this.#indexed !== tip) await g("read-tree", tip);
     this.#indexed = tip;
-    await g("add", "-A", "--", ".", ":(exclude,glob)**/node_modules/**");
+    await g("add", "-A", "--", ".", ...but(await this.#madeByInstall(own)));
     const tree = await g("write-tree");
     if (tree === this.#tree) return;
     const nothing = tip === this.#request.base && tree === begun;
@@ -547,6 +551,23 @@ class Work {
     });
     this.#commits = { tip, pack, rest };
     this.#tree = tree;
+  }
+
+  /** The folders of packages in the clone that the index `own` has no file in. */
+  async #madeByInstall(own: Vars): Promise<string[]> {
+    const names = (listed: Buffer) => listed.toString().split("\0").filter(Boolean);
+    const limits = { most: PUSH_LIMITS.bytes };
+    const tracked = new Tracked(
+      names(await git(["ls-files", "-z", ...IN_PACKAGES], limits, repo, own)),
+    );
+    // It fails for a folder it may not open, and has found the rest then.
+    const all = [TOOLS.sh, "-c", '"$@" || :', "sh", TOOLS.find];
+    const found = await run(
+      repo,
+      [...all, ".", ...findPackages(".", tracked), "-prune", "-print0"],
+      limits,
+    );
+    return names(found).map((path) => path.replace(/^\.\//, ""));
   }
 
   /** The commit the work was to merge in, while `tip` hasn't got it: what is uncommitted then ends that. */

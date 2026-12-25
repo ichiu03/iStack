@@ -53,9 +53,9 @@ import {
   toolEnv,
 } from "./claude-worker.ts";
 import { withoutMentions } from "./commit-words.ts";
-import { isFolder } from "./drop-tree.ts";
+import { isFolder, orNull, remove } from "./delete.ts";
 import { ELECTRON, electronVars } from "./electron.ts";
-import { evidenceDir, PROVE } from "./evidence.ts";
+import { evidenceDir } from "./evidence.ts";
 import { type Holders, holders } from "./holders.ts";
 import {
   bringSaved,
@@ -79,6 +79,7 @@ import {
   packageJson,
   pushIncoming,
   readHanded,
+  runsDirOf,
   SAFE,
   saveCommits,
   saveWork,
@@ -99,7 +100,7 @@ import {
 } from "./playbooks.ts";
 import { type ProofInput, proofAgain, proofSection, toolFor } from "./proof-brief.ts";
 import { answersDir, Desk, dropDesk } from "./proof-desk.ts";
-import { opensApp, placeTool } from "./prove-tool.ts";
+import { defaultTool, opensApp, placeTool } from "./prove-tool.ts";
 import { pstackSteps, stepsAgain } from "./pstack-steps.ts";
 import { closingOnly, publicText } from "./public-text.ts";
 import { cantGoOn, putBack } from "./put-back.ts";
@@ -477,11 +478,14 @@ interface StartNote {
   whole?: { left: string | null };
 }
 
-const readNote = (log: string): Promise<StartNote> =>
-  readFile(startFile(log), "utf8").then(
-    (text) => JSON.parse(text) as StartNote,
-    () => ({}),
-  );
+async function readNote(log: string): Promise<StartNote> {
+  const text = await readFile(startFile(log), "utf8").catch(orNull);
+  try {
+    return JSON.parse(text ?? "{}") as StartNote;
+  } catch {
+    return {}; // half written, as an engine that was killed leaves it
+  }
+}
 
 /** The commit a run's clone started at; undefined when it never got one. */
 export const startedAt = async (log: string) => (await readNote(log)).base;
@@ -502,6 +506,8 @@ export class ClaudeRun implements WorkerRun {
   /** Stops its pre-install and the question of its ticket's type; aborted by stop(), after which claude never starts. */
   protected readonly install = new AbortController();
   protected clone?: Clone;
+  /** Whether its repo has a tool of its own that opens its app: asked once, of its default branch. */
+  #ownTool = false;
   /** Claude was started in it, by this engine or the one before, so its files are the run's. */
   #worked = false;
   /** Its last commit that is saved. */
@@ -614,10 +620,11 @@ export class ClaudeRun implements WorkerRun {
     const { attempt, deps, log } = this.context;
     const places = { log: attempt.log, clone: dir, session: attempt.session, env: deps.env };
     const web = { playbooks, tmp, browser: () => getBrowser(deps.env) };
-    this.#desk = new Desk({ ...places, web, say: log });
+    this.#desk = new Desk({ ...places, ...(!this.#ownTool && { web }), say: log });
     await this.#desk.open();
     // Meanwhile, so that it is there once the agent asks; why it isn't is said then, in the proof.
-    if (opensApp(dir)) web.browser().catch((error) => log(`no browser yet: ${message(error)}`));
+    if (opensApp(dir, this.#ownTool))
+      web.browser().catch((error) => log(`no browser yet: ${message(error)}`));
     return [answersDir(attempt.log)];
   }
 
@@ -645,6 +652,7 @@ export class ClaudeRun implements WorkerRun {
     const { deps, attempt } = this.context;
     const made = await isolatedClone(deps.isolation, attempt, tools, from);
     this.clone = { ...made, ticket: this.#ticketHash() };
+    this.#ownTool = await defaultTool(this.clone, tools);
     return this.clone;
   }
 
@@ -739,9 +747,8 @@ export class ClaudeRun implements WorkerRun {
     const files = findings.map(({ file }) => file ?? "");
     const touched = [title, body, ...files].join("\n");
     const type = await this.#ticketType();
-    const own = (await lstat(join(clone.dir, PROVE)).catch(() => null))?.isFile() === true;
     const proof: ProofInput = {
-      ...{ log: seen.log, base: clone.base, tool: toolFor(own, playbooks) },
+      ...{ log: seen.log, base: clone.base, tool: toolFor(this.#ownTool, playbooks) },
       ...{ bug: type === "bugfix", fixes: attempt.fix_pr != null },
     };
     await this.#noteStart({ bug: proof.bug && !this.onlyLooks });
@@ -1481,10 +1488,10 @@ export class ClaudeRun implements WorkerRun {
     return pr;
   }
 
-  async discard(): Promise<string | null> {
+  async discard(keepCopy = false): Promise<string | null> {
     const { attempt, deps } = this.context;
-    const left = await discard(deps.isolation, attempt, toolEnv(deps.env));
-    const copy = rm(playbooksDir(attempt.log), { recursive: true, force: true });
+    const left = await discard(deps.isolation, attempt, toolEnv(deps.env), keepCopy);
+    const copy = remove(playbooksDir(attempt.log), { in: runsDirOf(deps.isolation) });
     const kept = await copy.then(() => dropDesk(attempt.log)).then(() => null, message);
     return left ?? kept;
   }

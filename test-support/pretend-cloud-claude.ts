@@ -9,6 +9,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
   existsSync,
+  mkdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -145,6 +146,13 @@ const EXTRAS: Record<string, (box: string) => unknown> = {
     talk("opened its connections");
   },
   "no-pr": () => {},
+  /** A fixture's packages committed; beside them a new file, and packages an install made, both not. */
+  packages: () => {
+    for (const one of ["fix", "lib"]) mkdirSync(join(one, "node_modules"), { recursive: true });
+    commit("fix/node_modules/a.js", "a\n");
+    for (const path of ["fix/node_modules/b.js", "lib/node_modules/c.js"])
+      writeFileSync(path, "new\n");
+  },
   slow: () => {},
 };
 

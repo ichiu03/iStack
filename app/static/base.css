@@ -167,6 +167,75 @@ button {
   display: block;
 }
 
+/* --- What iStack left on this Mac --- the question on a ticket and the settings' list; the layout every
+   look shares, its colours and type are the look's. */
+.left-copy {
+  flex-wrap: wrap;
+}
+.left-copy > p {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.left-copy .left-buttons button {
+  margin: 0;
+}
+.left-path {
+  display: block;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.left-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.left-all {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 0;
+}
+.left-all ul {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.left-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+}
+.left-list label {
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+  cursor: pointer;
+}
+.left-list label > span {
+  min-width: 0;
+}
+.left-list input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+}
+.left-note {
+  grid-column: 1 / -1;
+}
+.left-size {
+  white-space: nowrap;
+}
+.left-all summary {
+  cursor: pointer;
+}
+.left-all details ul {
+  margin-top: 8px;
+}
+
 /* --- What a change does to the tests and checks --- the layout every look shares, on a finished ticket. */
 .checks-changed {
   min-width: 0;

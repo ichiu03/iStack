@@ -22,6 +22,7 @@ it("doesn't kill the other arm's claude, which has the ended attempt's folder op
     ]);
     const log = await readFile(join(dir, "attempts", "adder.istack.r1.a1.log"), "utf8");
     expect(log).not.toContain("it left running");
+    expect(ran.out).not.toContain("couldn't remove");
   } finally {
     await w.close();
   }

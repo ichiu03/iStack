@@ -8,7 +8,7 @@ import { KEY } from "../../test-support/cant-do-world.ts";
 import type { Act } from "../../test-support/fake-resuming-claude.ts";
 import { issue } from "../../test-support/github-fake.ts";
 import { type OneOwnerWorld, oneOwnerWorld } from "../../test-support/one-owner-world.ts";
-import { type StartsWorld, startsWorld } from "../../test-support/starts-world.ts";
+import { docsWorld, type StartsWorld } from "../../test-support/starts-world.ts";
 import { DOCS_TICKET, type RunIssue } from "../../test-support/worker-fake.ts";
 import { ROUTES, UNDO_MS } from "../src/api.ts";
 
@@ -20,8 +20,7 @@ const seven = { repo: REPO, number: 7 };
 describe("a try that failed", () => {
   let w: StartsWorld;
   beforeEach(async () => {
-    const tickets = [7, 8, 9].map((number) => issue(number, DOCS_TICKET));
-    w = await startsWorld(...tickets);
+    w = await docsWorld(7, 8, 9);
   });
   afterEach(() => w.close());
 

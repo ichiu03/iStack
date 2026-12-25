@@ -41,7 +41,7 @@ export interface PlantedFiles {
   from: string;
 }
 
-const TEST = /\.test\.ts$/;
+const TEST = /\.test\.tsx?$/;
 
 /** The folder with the most tests, and the one its code is in; null for a repo with no such tests. */
 export function placesIn(paths: string[], name: string): PlantedFiles | null {
@@ -108,7 +108,8 @@ function placed(changes: readonly PlantedChange[], paths: string[]) {
     const files = placesIn(paths, change.name);
     return files ? [{ change, files }] : [];
   });
-  if (!all.length) throw new Error("the repo has no *.test.ts to put a planted change beside");
+  if (!all.length)
+    throw new Error("the repo has no *.test.ts or *.test.tsx to put a planted change beside");
   const free = all.find(({ files }) => !paths.includes(files.code) && !paths.includes(files.test));
   if (!free) throw new Error("the repo has files named as every planted change's");
   return free;
@@ -150,6 +151,7 @@ export async function gatherPlant(request: PlantRequest): Promise<Planted> {
       ...{ repo, number: request.pr, title: change.title, body, baseRef: branch },
       ...{ base: copy.mergeBase, head: copy.head, diff: copy.diff, clone: copy.clone },
       ...{ before: copy.before, changed: copy.changed, unsafePackages: copy.unsafePackages },
+      ownTool: copy.ownTool,
     },
     ticket: reviewTicket({ ...facts, body: ticketBody(change, files) }),
     // It changes no test there was, so a guard there is lets it by.

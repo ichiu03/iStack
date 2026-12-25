@@ -20,6 +20,8 @@ levels:
       - "engine/src/conductor/day-spend.ts"  # counts what the day has cost
       - "engine/src/conductor/live-spend.ts" # counts what running work has cost so far
       - "engine/src/conductor/check-limit.ts"    # stops a check at the daily limit
+      - "engine/src/lines.ts"    # reads the settings and the registry's lines
+      - "engine/src/gh.ts"       # asks GitHub for another repo's risk rules, and for what is merged
       - "engine/src/conductor/cloud-*.ts"    # runs beside the Claude sign-in
       - "engine/src/conductor/dispatch.ts"   # starts nothing over the daily limit
       - "engine/src/conductor/merges.ts"     # merging

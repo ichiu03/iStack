@@ -100,15 +100,16 @@ const isSpaceOnly = ({ before, after }: Block) =>
   after.length > 0 &&
   before.join("").replace(/\s/g, "") === after.join("").replace(/\s/g, "");
 
-/** What became of the file itself, as GitHub tells it. One `edited` as well as renamed says so. */
-function ofFile(file: ChangedFile, isLink: boolean, edited: boolean): string[] {
+/** What became of the file itself, as GitHub tells it. One `edited` as well as renamed says so. Where another
+ * repo's tests are run from isn't known here, so there each says so. */
+function ofFile(file: ChangedFile, isLink: boolean, edited: boolean, isOwn: boolean): string[] {
   const { filename, previous_filename: was, status, sha } = file;
   if (status === "removed") return ["This file is gone."];
-  const lost = was && isCollected(was) && !isCollected(filename);
+  const lost = isOwn && was && isCollected(was) && !isCollected(filename);
   return [
-    was && (lost || edited || !isCollected(filename)) && `This file was ${named(was)} before.`,
+    was && (!isOwn || edited || !isCollected(filename)) && `This file was ${named(was)} before.`,
     lost && "It is no longer where the tests are looked for, so nothing in it is run.",
-    isAway(file) && "Lint, the types or the duplicate check pass over it.",
+    isAway(file, isOwn) && "Lint, the types or the duplicate check pass over it.",
     isLink && "It is a link: what is read in its place is the file it leads to.",
     !isLink && status === "changed" && "It is another kind of file now, such as a link.",
     status === "added" && sha === EMPTY && "It is new, with nothing in it.",
@@ -139,13 +140,18 @@ const SPACES =
   "Where lines read the same before and after, only their spaces, tabs or line endings changed.";
 
 /** What a file's change is told by: the facts, and its lines. */
-function told(file: ChangedFile, is: Guarded, blocks: Block[], written: ReadonlySet<string>) {
+function told(
+  { file, blocks }: { file: ChangedFile; blocks: Block[] },
+  is: Guarded,
+  written: ReadonlySet<string>,
+  isOwn: boolean,
+) {
   if (is.lines_only)
     return { facts: wasProse(file), blocks: blocksOf(file.patch ?? "", isSilencer) };
   const tests = file.status === "removed" ? [] : testsGone(blocks, written);
   const spaces = blocks.some(isSpaceOnly) ? [SPACES] : [];
   return {
-    facts: [...ofFile(file, is.link === true, blocks.length > 0), ...tests, ...spaces],
+    facts: [...ofFile(file, is.link === true, blocks.length > 0, isOwn), ...tests, ...spaces],
     blocks,
   };
 }
@@ -153,8 +159,9 @@ function told(file: ChangedFile, is: Guarded, blocks: Block[], written: Readonly
 /**
  * What a PR with these files does to the tests and checks `guarded` names (okayed-tests.ts), file by file:
  * the one list there is of it. A file that only moved between places the tests are run from isn't in it.
+ * `isOwn` is false for a repo that isn't iStack's.
  */
-export function checkLines(files: ChangedFile[], guarded: Guarded[]): ChangedCheck[] {
+export function checkLines(files: ChangedFile[], guarded: Guarded[], isOwn = true): ChangedCheck[] {
   const all = files.map((file) => ({ file, blocks: blocksOf(file.patch ?? "") }));
   const written = new Set(all.flatMap(({ blocks }) => blocks.flatMap((one) => namesIn(one.after))));
   const locked = new Map(guarded.map((one) => [one.path, one]));
@@ -162,7 +169,7 @@ export function checkLines(files: ChangedFile[], guarded: Guarded[]): ChangedChe
     const { filename, previous_filename = filename } = file;
     const is = locked.get(previous_filename) ?? locked.get(filename);
     if (!is) return [];
-    const { facts, blocks: shown } = told(file, is, blocks, written);
+    const { facts, blocks: shown } = told({ file, blocks }, is, written, isOwn);
     const changes = shown.map(({ before, after, above, below }) => ({
       ...{ above: text(above), before: text(before), after: text(after), below: text(below) },
       lines: before.length + after.length,
@@ -190,15 +197,15 @@ function saidOf(testChanges: string, files: ChangedCheck[]): string | null {
 /** That list with its agent's words on it, for the page of a finished PR. */
 export function checksChanged(
   files: ChangedFile[],
-  { guarded, all }: GuardedChanges,
+  { guarded, all, elsewhere }: GuardedChanges,
   { testChanges }: Pick<EvidencePage, "testChanges">,
 ): ChecksChanged {
-  const list = checkLines(files, guarded);
+  const list = checkLines(files, guarded, !elsewhere);
   const paths = new Set(guarded.map(({ path }) => path));
   const moved = files.filter(
     (one) => one.status === "renamed" && pathsOf(one).some((path) => paths.has(path)),
   );
-  const isMoved = moved.length > checkLines(moved, guarded).length;
+  const isMoved = moved.length > checkLines(moved, guarded, !elsewhere).length;
   // In a file GitHub doesn't show whole, a line that can silence a check goes unseen; not by the guard.
   const isHidden = files.some(
     (one) => !isProse(one.filename) && !PICTURE_OR_FONT.test(one.filename) && isUnseen(one),

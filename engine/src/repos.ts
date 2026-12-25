@@ -2,7 +2,7 @@
 // `repo.<owner>/<name>=on` in the user's settings file, which is on this Mac only. Read here and nowhere
 // else. Another repo's name is never written into iStack's own. See docs/architecture.md, "More than one repo".
 import { readLines } from "./lines.ts";
-import { readRepo } from "./registry.ts";
+import { readRepo, registryPath } from "./registry.ts";
 
 export interface Repos {
   /** iStack's own, as the registry names it. */
@@ -16,6 +16,15 @@ const NAME = /^[a-z0-9][a-z0-9_-]{0,38}\/(?!\.{1,2}$)[\w.-]{1,100}$/i;
 
 /** Whether two names are one repo: GitHub tells no difference by case. */
 export const sameRepo = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+
+/**
+ * Whether a repo is iStack's own, by the engine's registry: its rules are the files the engine was built with.
+ * Any other goes by its own, on or off. ISTACK_OWN_REPO, for tests, names another in its place.
+ */
+export async function isOwnRepo(repo: string): Promise<boolean> {
+  const { ISTACK_OWN_REPO: own, ISTACK_REGISTRY: registry } = process.env;
+  return sameRepo(repo, own || (await readRepo(registry || registryPath(import.meta.dirname))));
+}
 
 /** Thrown for a line, or a file, that can't be read. Nobody's work is at fault: an engine that meets it only waits. */
 export class OddSettings extends Error {}

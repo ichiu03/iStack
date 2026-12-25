@@ -11,14 +11,16 @@ import { newFolder } from "../alfred/leftovers.ts";
 import { wordsOf } from "../alfred/words.ts";
 import type { RoughState, RoughView, RoughWork } from "../api.ts";
 import { claudeTemp } from "../conductor/claude-worker.ts";
+import { removeAll } from "../conductor/delete.ts";
 import { moneyLimit, moneyWords, type StartLimits, startLimits } from "../conductor/dispatch.ts";
+import { CLAUDE_TEMP } from "../conductor/isolation.ts";
 import { inStore, Refusal, type TicketStore } from "../conductor/store.ts";
 import { othersTemps } from "../kept-places.ts";
 import { readRepos, sameRepo } from "../repos.ts";
 import { roleTerms } from "../roles.ts";
 import { type Asked, askedFolder, askOf, type RoughSays, takeAsked } from "./asked.ts";
 import { forCall } from "./for-call.ts";
-import { keepFiles, letGo, pageOf, removeTemp, roughHome } from "./kept.ts";
+import { keepFiles, letGo, pageOf, roughHome } from "./kept.ts";
 import { type Made, make } from "./make.ts";
 import type { RoughAsk, Rough as Row } from "./rows.ts";
 
@@ -210,7 +212,7 @@ export class Rough extends ByItself {
   async #recover(): Promise<void> {
     const all = inStore(this.#deps.storeFile, (store) => store.roughs(this.#deps.repo));
     for await (const left of leftBehind(all, this.running, await this.#deps.owner())) {
-      await removeTemp(claudeTemp(left.work as string));
+      await removeAll(claudeTemp(left.work as string), CLAUDE_TEMP);
       this.transact((store) => store.endAlfredRuns(spendOf(left), this.now().toISOString()));
       this.#settle(left, (now) => this.#cut(now, CLOSED));
     }

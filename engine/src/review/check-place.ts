@@ -21,7 +21,7 @@ import { randomUUID } from "node:crypto";
 import { constants, existsSync } from "node:fs";
 import { cp, mkdir, readdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { browserHere, getBrowser } from "../conductor/browser.ts";
 import { preinstall, preinstallEnv, sweep, toItsEnd } from "../conductor/claude-adapter.ts";
 import {
@@ -37,9 +37,9 @@ import {
   sandboxFor,
   workerScripts,
 } from "../conductor/claude-worker.ts";
-import { dropTree, goneName } from "../conductor/drop-tree.ts";
+import { nameOf, type Place, removeAll, withHalves } from "../conductor/delete.ts";
 import { evidenceDir } from "../conductor/evidence.ts";
-import { makeTemp, packageJson, readUntrusted } from "../conductor/isolation.ts";
+import { CLAUDE_TEMP, makeTemp, packageJson, readUntrusted } from "../conductor/isolation.ts";
 import { answersDir, asksDir, Desk, dropDesk } from "../conductor/proof-desk.ts";
 import { opensApp, placeTool, readGuide, toolProgram } from "../conductor/prove-tool.ts";
 import { ownerRuns, processStart } from "../conductor/run.ts";
@@ -120,17 +120,17 @@ export type OpenPlace = (
 /** A copy of a folder whose links lead to its own files, not to those it was copied from. */
 const WITH_LINKS = { recursive: true, verbatimSymlinks: true };
 /** A room's name, with the start of its session's id, which is all claudeTemp goes by. */
-const ROOM = /^((\d+)-([0-9a-f]{8}))(?:\.gone)?$/;
+const ROOM = /^(\d+)-([0-9a-f]{8})$/;
 /** The file in a room that says when its engine started: a pid alone may be another program's by now. */
 const OWNER = "owner";
 
 /**
- * Removes a folder the change's code may have written (dropTree); whether it went. Never throws: one
+ * Removes a folder the change's code may have written (removeAll); whether it went. Never throws: one
  * that can't go is said and left, for the next engine to try again, so it costs neither the review's
  * answer nor any other's.
  */
-const drop = (dir: string) =>
-  dropTree(dir).then(
+const drop = (dir: string, place: Place) =>
+  removeAll(dir, place).then(
     () => true,
     ({ message }: Error) => {
       console.error(`checks: couldn't remove ${dir}, and went on without: ${message}`);
@@ -143,7 +143,7 @@ async function dropRoom(room: string, session: string): Promise<void> {
   // An app opened for it that can't be ended keeps its files, so nothing it could put there is followed.
   const open = await dropDesk(join(room, "run.log")).catch(({ message }: Error) => message);
   if (open) return console.error(`checks: left ${room} as it is: ${open}`);
-  if (await drop(claudeTemp(session))) await drop(room);
+  if (await drop(claudeTemp(session), CLAUDE_TEMP)) await drop(room, { in: dirname(room) });
 }
 
 /** Whether the engine that made a room still runs. With no word yet of when it started, its pid says. */
@@ -158,10 +158,11 @@ async function isKept(room: string, pid: string): Promise<boolean> {
  */
 export async function dropLeft(checksDir: string): Promise<void> {
   for (const name of await readdir(checksDir).catch(() => [])) {
-    const [, room, pid, session = ""] = ROOM.exec(name) ?? [];
-    if (!room || !pid || (await isKept(join(checksDir, name), pid))) continue;
+    const room = nameOf(name);
+    const [, pid, session = ""] = ROOM.exec(room) ?? [];
+    if (!pid || (await isKept(join(checksDir, name), pid))) continue;
     const dir = join(checksDir, room);
-    await sweep([dir, claudeTemp(session)].flatMap((one) => [one, goneName(one)]));
+    await sweep([...(await withHalves(dir)), ...(await withHalves(claudeTemp(session)))]);
     await dropRoom(dir, session);
   }
 }
@@ -413,7 +414,7 @@ class Room implements CheckPlace {
   }
 
   async open(): Promise<void> {
-    const { before } = this.#input.pr;
+    const { before, ownTool = false } = this.#input.pr;
     if (!before) throw new Error("the fresh agent needs a copy of the version before the PR");
     const plan = join(this.#dir, "plan");
     await mkdir(this.#dir, { mode: 0o700 });
@@ -426,7 +427,7 @@ class Room implements CheckPlace {
     await cp(before, this.before, WITH_LINKS);
     await writeFile(join(plan, "ticket.md"), ticketText(this.#input));
     // What its checks may open a web app with, which they are written for before it is there.
-    if (opensApp(before)) await writeFile(join(plan, "web-app.md"), await readGuide());
+    if (opensApp(before, ownTool)) await writeFile(join(plan, "web-app.md"), await readGuide());
     await makeTemp({ log: this.#log, session: this.#session }, this.before, "");
     // Before a step is paid for.
     this.#noPackages = await this.#install();
@@ -445,7 +446,7 @@ class Room implements CheckPlace {
 
   async bring({ files, checks: planned }: CheckPlan): Promise<string> {
     this.#checks = planned;
-    const { clone } = this.#input.pr;
+    const { clone, ownTool = false } = this.#input.pr;
     if (!clone) throw new Error("the fresh agent needs a copy of the PR");
     await cp(clone, this.#after, WITH_LINKS);
     const checks = join(this.given, "checks");
@@ -455,7 +456,7 @@ class Room implements CheckPlace {
     for (const { name, text } of files) await writeFile(join(checks, name), text, { mode: 0o400 });
     await writeFile(join(this.given, ALONE), ALONE_CODE, { mode: 0o400 });
     await placeTool(this.given);
-    const opens = [this.before, this.#after].some(opensApp);
+    const opens = [this.before, this.#after].some((dir) => opensApp(dir, ownTool));
     if (process.platform === "darwin" && opens) await this.#openDesk();
     const said = this.#noPackages ?? (await this.#share());
     // Before that puts an empty folder where a version has none.
@@ -486,7 +487,7 @@ class Room implements CheckPlace {
     } catch (error) {
       signal.throwIfAborted();
       // What came before it failed isn't what the version asks for.
-      await drop(modules);
+      await drop(modules, { in: this.before });
       const [last = ""] = (error as Error).message.trim().split("\n").slice(-1);
       const why = `Neither version has packages installed: ${quotable(last)}`;
       if ((await listed(this.before)).size) this.stuck = why;

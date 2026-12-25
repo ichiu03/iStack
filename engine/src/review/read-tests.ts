@@ -3,6 +3,7 @@
 // Run by itself, this is that program: texts in, what each holds out, null for one it can't read.
 import { execFile } from "node:child_process";
 import { text } from "node:stream/consumers";
+import type { Source } from "./test-calls.ts";
 import { type Tests, testsOf } from "./test-syntax.ts";
 
 /**
@@ -14,7 +15,7 @@ const MOST_ANSWERED = 64 * 2 ** 20;
 /** So many letters, at most, are handed over at a time, unless one file is longer. */
 const MOST_AT_ONCE = 4 * 2 ** 20;
 
-const read = (source: string): Tests | null => {
+const read = (source: Source): Tests | null => {
   try {
     return testsOf(source);
   } catch {
@@ -32,7 +33,7 @@ interface Asked {
  * What each of `sources` holds, null for one that can't be read. What there was no time for is asked about
  * once more, from the one it was at; then those are null too. It never throws.
  */
-export async function readTests(sources: string[], { signal, limits = LIMITS_MS }: Asked = {}) {
+export async function readTests(sources: Source[], { signal, limits = LIMITS_MS }: Asked = {}) {
   const read: (Tests | null)[] = [];
   for (const most of limits) {
     const end = Date.now() + most;
@@ -47,21 +48,21 @@ export async function readTests(sources: string[], { signal, limits = LIMITS_MS 
   return sources.map((_, at) => read[at] ?? null);
 }
 
+const sizeOf = (source: Source = "") =>
+  typeof source === "string" ? source.length : source.page.length;
+
 /** The next of `sources` that are handed over together: at least one. */
-function batch(sources: string[], from: number): string[] {
+function batch(sources: Source[], from: number): Source[] {
   let [to, size] = [from, 0];
-  while (
-    to < sources.length &&
-    (to === from || size + (sources[to] ?? "").length <= MOST_AT_ONCE)
-  ) {
-    size += (sources[to] ?? "").length;
+  while (to < sources.length && (to === from || size + sizeOf(sources[to]) <= MOST_AT_ONCE)) {
+    size += sizeOf(sources[to]);
     to += 1;
   }
   return sources.slice(from, to);
 }
 
 /** What the program says of each of `sources`, up to where it ended. Rejects when it can't be asked. */
-async function answers(sources: string[], most: number, signal?: AbortSignal) {
+async function answers(sources: Source[], most: number, signal?: AbortSignal) {
   // Under Electron it is a node only with this, as the engine itself.
   const { ELECTRON_RUN_AS_NODE } = process.env;
   const env = ELECTRON_RUN_AS_NODE ? { ELECTRON_RUN_AS_NODE } : {};
@@ -83,6 +84,6 @@ async function answers(sources: string[], most: number, signal?: AbortSignal) {
 }
 
 if (import.meta.main) {
-  const sources = JSON.parse(await text(process.stdin)) as string[];
+  const sources = JSON.parse(await text(process.stdin)) as Source[];
   for (const source of sources) process.stdout.write(`${JSON.stringify(read(source))}\n`);
 }

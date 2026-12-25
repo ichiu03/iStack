@@ -1,0 +1,47 @@
+# A frozen golden case: see bench/golden/README.md. Never edit it; a fix makes a new case id.
+# A big ticket: one PR of several changes that build on each other.
+id: evidence-page
+source_pr: 73
+source_issue: 64
+base_commit: 246d8cfb27d368650d5c8a2c8da6040f3eafa3ff
+fix_commit: 126caf674f7327dd4cc847c9d5ec52b133163125
+type: feature
+risk: medium
+size: M
+complexity: high
+frozen: 2026-12-25
+parts:
+  - reading the ticket and the PR: node_modules/.bin/vitest run --config test/__golden__/vitest.config.ts test/__golden__/review-markdown.test.ts
+  - the rules: node_modules/.bin/vitest run --config test/__golden__/vitest.config.ts test/__golden__/done-check.test.ts
+  - safe text: node_modules/.bin/vitest run --config test/__golden__/vitest.config.ts test/__golden__/evidence-escaping.test.ts
+  - the engine's answer: node_modules/.bin/vitest run --config test/__golden__/vitest.config.ts test/__golden__/evidence-route.test.ts
+  - the links: node_modules/.bin/vitest run --config test/__golden__/vitest.config.ts test/__golden__/evidence-links.test.ts
+# The PR's test files at its head commit 4336b2194f5afc14d7eb99dda79b64e344bf31fa, moved under test/__golden__/ with
+# their paths rewritten to point back to where they were.
+hidden_test_sources:
+  - app/test/evidence-links.test.ts -> test/__golden__/evidence-links.test.ts
+  - engine/test/done-check.test.ts -> test/__golden__/done-check.test.ts
+  - engine/test/evidence-escaping.test.ts -> test/__golden__/evidence-escaping.test.ts
+  - engine/test/evidence-route.test.ts -> test/__golden__/evidence-route.test.ts
+  - engine/test/review-markdown.test.ts -> test/__golden__/review-markdown.test.ts
+  - engine/test/fixtures/pr-35.md -> test/__golden__/fixtures/pr-35.md (test data)
+  - engine/test/fixtures/pr-56.md -> test/__golden__/fixtures/pr-56.md (test data)
+  - engine/test/fixtures/ticket-52.md -> test/__golden__/fixtures/ticket-52.md (test data)
+  - test-support/pr-fake.ts -> test/__golden__/pr-fake.ts (test helper)
+# Left out of the base suite runs: known flaky tests, each fixed on main later (see notes).
+flaky_tests:
+  - voice-mode.sh and the engine writing at almost the same moment keep both lines
+  - switching a fresh store to WAL > waits out another process's write lock instead of failing
+  - budgets > stops a run past its minutes × hard_multiplier, with its child processes
+  - budgets > stops a run past its dollars × hard_multiplier
+  - how a run ends > SIGKILLs a worker that ignores SIGTERM when the engine shuts down
+  - what the engine trusts of a run's repository and outbox > pushes the branch and body as they were when the run ended, whatever a daemon it left changes after (T10)
+  - an engine restart mid-run > after a crash: the next engine kills the surviving worker and its children
+  - an engine restart mid-run > after a clean stop: the engine stops its workers and records them before it exits
+ticket_edit: written for the case, as today's tickets are, from the issue, the plan it names and the PR's description; every name and sentence the hidden tests need is in "Interfaces"
+left_out:
+  - e2e/evidence.spec.ts (Playwright; needs the built Electron app)
+  - the issue's real runs on two merged PRs (an attempt has no GitHub)
+notes:
+  - The last six of flaky_tests stop a process and then see it as still alive until the machine's first process collects it, which takes up to 2 s on some machines (fixed by 882627f8). Four of them failed on every run on such a machine, whatever the code. (T10) also has a helper that can leave the PR's body empty (fixed by 7b93c49e).
+  - The section in the app is only checked by the e2e test, which is left out; the reviewer's verdict covers it.

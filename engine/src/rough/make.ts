@@ -19,13 +19,15 @@ import {
   sandboxFor,
   workerSettings,
 } from "../conductor/claude-worker.ts";
+import { removeAll } from "../conductor/delete.ts";
+import { CLAUDE_TEMP } from "../conductor/isolation.ts";
 import { findSecret } from "../conductor/secrets.ts";
 import { ghPath } from "../gh.ts";
 import { isResult, readClaudeResult, resultIn, runGroup, STREAMED } from "../review/claude.ts";
 import { copyBranch, tipOf } from "../review/clone.ts";
 import { meter } from "../review/meter.ts";
 import { schemaErrors } from "../review/result.ts";
-import { filesIn, type RoughFile, removeTemp } from "./kept.ts";
+import { filesIn, type RoughFile } from "./kept.ts";
 import { brief, PAGE, system, WORDS } from "./prompt.ts";
 import type { Rough } from "./rows.ts";
 
@@ -140,6 +142,6 @@ export async function make(rough: Rough, deps: MakeDeps, run: FilingRun): Promis
     if (!files) throw new Shown("what he made is too big to keep.");
     return read(raw, rough, foldersOf(dir, clone), files);
   } finally {
-    await removeTemp(claudeTemp(session));
+    await removeAll(claudeTemp(session), CLAUDE_TEMP);
   }
 }

@@ -1218,6 +1218,23 @@
 [data-look="midnight"] .toggle:disabled .track {
   opacity: 0.55;
 }
+[data-look="midnight"] .left-all {
+  line-height: 1.3;
+  color: var(--ink);
+}
+[data-look="midnight"] .left-all small {
+  font-size: 15px;
+  color: #a9b8c8;
+}
+[data-look="midnight"] .left-copy .small {
+  margin: 0;
+}
+[data-look="midnight"] .left-copy small {
+  font-size: 15px;
+}
+[data-look="midnight"] .left-all input {
+  accent-color: var(--lit);
+}
 /* What each of Claude's roles runs on: its two choices beside its name, what it covers under both. */
 [data-look="midnight"] .roles {
   padding: 12px 0 4px;

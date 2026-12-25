@@ -35,6 +35,17 @@ Today that gives about 8–10 usable tickets (#10, #15, #16, #19, #20, #23, #27,
 question 2). Layer-goals' done-when 3 says the golden set starts at ~30 merged tickets; this plan
 starts smaller and grows toward it.
 
+**Big tickets (2026-12-25).** A ticket is now one outcome that could ship, built as several changes in one
+pull request (`docs/plans/istack-plus-pstack-big-pr.md`), so the set has some of those too. They are
+picked by the rules above, but for these:
+- the right answer needs three parts or more that build on each other, in more than one area of the code,
+  each with tests of its own
+- it may be one PR, or several in a row that together were one outcome, and needs no issue: the ticket is
+  written for the case, in today's form
+- later work on the same code doesn't rule it out, as only the behaviour at its own fix is graded
+
+They are graded like the rest and reported apart (`bench/golden/README.md`, "A big ticket").
+
 **Freezing.** Each case is a folder `bench/golden/<id>/`. It is committed to the repo for
 review. No test runner, lint or duplicate check globs it (the build adds the excludes):
 - `meta.yaml`:
@@ -221,7 +232,8 @@ but it can still miss problems that both arms share.
 1. [ ] At least 12 golden cases are frozen, and each passes validation: the hidden tests fail at
    the base commit and pass at the fix commit, and the base suite is green twice. Partial: 7 of
    12 frozen and validated (PR #70: its body's validation table and broken-case run,
-   `engine/test/bench-validate.test.ts`); the rest wait for conductor phase 5's tickets.
+   `engine/test/bench-validate.test.ts`); the rest wait for conductor phase 5's tickets. The two big
+   tickets come on top: they are decided on apart, so they don't count toward the 12.
 2. [x] A bench run executes arms (a) and (b) on every case × 3 repeats in randomised paired
    blocks. Every attempt has a ledger row in the run's own ledger and a `results.jsonl` line.
    Proof (fake `claude`): PR #81, `engine/test/bench-harness.test.ts`,
@@ -342,6 +354,15 @@ repeats.
 - `research_notes/iStack software factory landscape/08_measurement_benchmarks.md`
 
 ## Log
+- 2026-12-25: Two big tickets (`tickets-to-approval`, `evidence-page`), graded part by part and reported
+  apart. Their caps are size M's, as no larger size has a budget, so the most a full run may spend rises by
+  two M tickets × 3 repeats × 2 arms: name them with `--cases` to run them alone. Two others were built and
+  dropped (PRs #125 and #131). Until 99837d44, Alfred's `file-drafts.sh` now and then called a match missing,
+  and about 14 test files of their base suites run it, so some one suite run in ten failed whatever the
+  attempt did. For newer cases: take a base with that fix, and expect a few base tests that can't pass in
+  grading's sandbox (one installs from the registry, one looks for the word "control" in all paths, so it
+  fails that arm only); only a whole run in the container shows them. The secret scan no longer voids an
+  attempt for what a file held at the base commit already (`_authToken=` in `docs/architecture.md`).
 - 2026-12-22: Four cases replaced (`conductor-approval-2`, `conductor-routing-2`,
   `conductor-store-2`, `port-flake-2`; the old ones are in `bench/golden/retired/`). Their suites
   held a known flaky test, "switching a fresh store to WAL > waits out another process's write lock

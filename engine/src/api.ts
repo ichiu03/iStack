@@ -777,7 +777,7 @@ export interface PlanView {
   asked: string | null;
   /** The ticket changed since its last plan, so it needs another; else left out. */
   changed?: true;
-  /** Its run committed changes all the same, which iStack threw away; else left out. */
+  /** Its run committed changes all the same, which iStack doesn't use (its copy is asked about); else left out. */
   thrown_away?: true;
   /** Its run was stopped before it ended, so there may be more to it: why, in a sentence; else left out. */
   cut_short?: string;
@@ -1145,6 +1145,27 @@ export interface BoardTicket extends RoutedTicket {
   builder?: AgentTag;
   /** Who is reviewing it now, else whose verdict stands on its PR's head; left out as `builder` is. */
   reviewer?: AgentTag;
+  /** What of its work is nowhere else and waits for the user's word; left out when there is none. */
+  copies?: CopyQuestion[];
+  /** Why not all of what iStack made for it could be deleted from this Mac; it is tried again. */
+  not_deleted?: string;
+}
+
+/**
+ * A copy of the project that a run of the ticket worked in, or the work its runs saved, that holds something
+ * nowhere else, so it stays until the user says what becomes of it (`POST conductorCopy`).
+ */
+export interface CopyQuestion {
+  /** The run the copy is of; null for what the ticket's runs saved, once it was closed without a merge. */
+  attempt: number | null;
+  /** What it holds that isn't on GitHub, in plain words: "1 commit and 2 changed or new files (a.ts, b.ts)". */
+  holds: string;
+  /** Names exactly what that is, down to each file's bytes: the user's word is only on that. */
+  print: string;
+  /** Where the copy is on this Mac; null for saved work, which is in iStack's own copy of the repo. */
+  path: string | null;
+  /** The user gave it up, and it is about to be deleted. */
+  going: boolean;
 }
 
 /**
@@ -1170,7 +1191,11 @@ export interface MainView {
 /** Everything the one-page window shows of the conductor's repo, read at once. */
 export interface Board {
   repo: string;
-  /** Each routed ticket once, by number; of the shipped ones, the last `SHIPPED_SHOWN` to change. */
+  /**
+   * Each routed ticket once, by number, and one whose issue is no longer open work while there is something
+   * on this Mac to tell of (`copies`, `not_deleted`); of the shipped ones, the last `SHIPPED_SHOWN` to
+   * change and any with that.
+   */
   tickets: BoardTicket[];
   /**
    * What waits for the user, most urgent first, each with one pick: the list, the order and the picks a
@@ -1350,8 +1375,9 @@ export interface CatchUpPick {
  * What waits for the user now: their `yes` to start, a look at why it `stopped`, a finished PR to
  * `check`, the `tests-approved` `label`, which only they may add, a press of Resume reviews
  * (`resume`): automatic reviews are paused, so its PR isn't reviewed; a PR with a `clash`, which nothing
- * checks until its branch is brought up to date; work that can never fit the daily `limit`; or what to
- * change in a ticket they `sent_back`. A PR iStack is about to merge isn't here but in `ready`.
+ * checks until its branch is brought up to date; work that can never fit the daily `limit`; what to
+ * change in a ticket they `sent_back`; or, for a ticket that waits for nothing else, whether to keep or
+ * delete work that is only on this Mac (`copy`). A PR iStack is about to merge isn't here but in `ready`.
  */
 export interface CatchUpWaiting extends CatchUpTicket {
   /**
@@ -1368,7 +1394,8 @@ export interface CatchUpWaiting extends CatchUpTicket {
     | "clash"
     | "limit"
     | "sent_back"
-    | "main";
+    | "main"
+    | "copy";
   /** What it is, in one sentence. */
   what: string;
   /** The first sentence of the ticket's goal; null when it has none. */
@@ -1638,6 +1665,52 @@ export interface AlfredCancel {
   request: string;
   /** True to stop only the change he is making to the drafts; does nothing once he is done. */
   changing?: boolean;
+}
+
+/*
+ * "Clean up old leftovers": what iStack left on this Mac. `GET leftovers` lists it, which takes a while;
+ * `POST leftovers` deletes, of what the list showed, what is `clean`, and what isn't only by a yes to it.
+ */
+
+/** One thing of iStack's on this Mac that nothing uses any more. */
+export interface LeftoverItem {
+  /** Names it as it is now: once it holds something else, it is another one. */
+  id: string;
+  /** In plain words: "Ticket #7, try 1: its copy of the project". */
+  what: string;
+  path: string;
+  /** Its size on the disk, in KB. */
+  kb: number;
+  /**
+   * `unsaved`: it holds something nowhere else; `unknown`: iStack couldn't check that now; `kept`: the user
+   * said to keep it. Only a `clean` one goes without a yes of its own.
+   */
+  state: "clean" | "unsaved" | "unknown" | "kept";
+  /** What it holds that is nowhere else, as in CopyQuestion; null when that is nothing, or isn't known. */
+  holds: string | null;
+}
+
+/** One of the Mac's simulators; iStack never deletes one. */
+export interface Simulator {
+  name: string;
+  kb: number;
+}
+
+export interface Leftovers {
+  /** The largest first. */
+  items: LeftoverItem[];
+  /** The room left on the disk, in KB. */
+  free_kb: number;
+  /** The largest first; empty when there are none, or the Mac can't say. */
+  simulators: Simulator[];
+}
+
+export interface CleanedLeftovers {
+  deleted: number;
+  freed_kb: number;
+  /** Why something couldn't be deleted, one line each. */
+  failed: string[];
+  now: Leftovers;
 }
 
 /** An open question of a call, and what the user typed to it that the call hasn't read yet, or null. */
@@ -1948,6 +2021,8 @@ export const ROUTES = {
   conductorUnapprove: "/conductor/unapprove",
   conductorDispatch: "/conductor/dispatch",
   conductorStop: "/conductor/stop",
+  conductorCopy: "/conductor/copy",
+  leftovers: "/leftovers",
   conductorLooked: "/conductor/looked",
   conductorRuns: "/conductor/runs",
   evidence: "/evidence",
