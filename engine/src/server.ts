@@ -610,17 +610,17 @@ async function postEvidence(req: IncomingMessage, res: ServerResponse, options: 
   const named = await namedPr(req, res);
   if (!named) return;
   const { pr } = named;
-  const { ticketsFile, gh, repo } = options;
+  const { ticketsFile, gh, repo, tries } = options;
   await withStore(ticketsFile, async (store) => {
     const read = () => evidenceShown(store, gh, repo, pr);
     const shipped = store.ticketOfPr(repo, pr)?.state === "merged";
-    send(res, 200, await finishedPage({ ticketsFile, gh, repo, pr, shipped, read }));
+    const page = await finishedPage({ ticketsFile, gh, repo, pr, shipped, read });
+    tries?.tell(pr, page.see);
+    send(res, 200, page);
   });
 }
 
 const NO_TRIES = "this engine can't open a pull request's version";
-const noTries = (options: EngineOptions) =>
-  isAnother(options) ? `iStack can't open the app of ${options.repo} to try yet` : NO_TRIES;
 
 async function postTryStart(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
   const { tries } = options;
@@ -630,14 +630,14 @@ async function postTryStart(req: IncomingMessage, res: ServerResponse, options: 
   if (typeof head !== "string" || !COMMIT.test(head)) {
     return send(res, 400, { error: "head must be the commit the user looked at" });
   }
-  if (!tries) return send(res, 503, { error: noTries(options) });
+  if (!tries) return send(res, 503, { error: NO_TRIES });
   await orRefuse(res, async () => send(res, 200, tries.start(pr, head)));
 }
 
 async function postTryStop(req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
   const { tries } = options;
   if (!(await readJson(req, res))) return;
-  if (!tries) return send(res, 503, { error: noTries(options) });
+  if (!tries) return send(res, 503, { error: NO_TRIES });
   await orRefuse(res, async () => send(res, 200, tries.stop()));
 }
 

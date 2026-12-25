@@ -1,5 +1,5 @@
 // All that iStack does for one repo: Alfred, his drafts and rough versions, the starts of approved tickets,
-// their reviews, planted checks, merges and undos, autopilot's watch and the user's minutes. The engine has one
+// their reviews, planted checks, merges and undos, autopilot's watch, the user's minutes and what they try. The engine has one
 // such set for its own repo, and one beside it for every other repo in the settings (other-repos.ts). What
 // there is one of in the engine, the store, the Runner and so the daily limit, is handed to each. See
 // docs/architecture.md, "More than one repo".
@@ -16,6 +16,7 @@ import { Problems } from "./problems/problems.ts";
 import type { Holds } from "./repos.ts";
 import type { Reviewer } from "./review/port.ts";
 import { Rough } from "./rough/rough.ts";
+import { Tries, type TryOptions } from "./try/runner.ts";
 
 /** What there is one of in the engine, for every repo's set. */
 export interface Shared {
@@ -24,6 +25,8 @@ export interface Shared {
   asAlfred: Omit<AlfredDeps, "repo" | "url" | "holds" | "rough">;
   /** Where a repo is fetched from, when that isn't GitHub (tests). */
   remote?: (repo: string) => string;
+  /** How a pull request is tried; left out, none can be. */
+  tries?: Omit<TryOptions, "repo">;
   /** How often the reviews, planted checks and merges look, in tests; else each at its own pace. */
   pollMs?: number;
 }
@@ -44,12 +47,13 @@ export class RepoWork {
   readonly problems: Problems;
   readonly rough: Rough;
   readonly autopilot: AutopilotWatch;
+  readonly tries: Tries | undefined;
   readonly #runs: Workers;
   readonly #pollMs: number | undefined;
   readonly #off: { holds?: Holds };
   #loops: { stop(): Promise<void> }[] = [];
 
-  constructor({ runs, asAlfred, remote, pollMs }: Shared, { repo, off, noRun }: OfRepo) {
+  constructor({ runs, asAlfred, remote, tries, pollMs }: Shared, { repo, off, noRun }: OfRepo) {
     this.repo = repo;
     this.noRun = noRun;
     this.#runs = runs;
@@ -61,6 +65,8 @@ export class RepoWork {
     this.alfred = new Alfred({ ...deps, rough: this.rough });
     this.problems = new Problems({ ...deps, starts: sandbox });
     this.autopilot = new AutopilotWatch({ runner: runs.runner, repo });
+    const another = asAlfred.own !== undefined && asAlfred.own !== repo;
+    this.tries = tries && new Tries({ ...tries, ...(another && { repo }) });
   }
 
   /** Starts it all: only once the engine holds its port, so that one that can't start touches nothing. */
@@ -89,6 +95,6 @@ export class RepoWork {
 
   /** Starts nothing more from this call on, and resolves once all it was doing has ended. */
   async stop(): Promise<void> {
-    await Promise.all(this.#loops.map((one) => one.stop()));
+    await Promise.all([...this.#loops.map((one) => one.stop()), this.tries?.close()]);
   }
 }

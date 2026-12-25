@@ -105,6 +105,7 @@ class Other {
 
   /** Has GitHub asked about the repo when that is due, without waiting for it. */
   keepUp(on: boolean): void {
+    if (this.on && !on) void this.work.tries?.end(); // nobody could close it from the window any more
     this.on = on;
     if (!on) {
       this.#due = 0; // looked at as soon as it is on again

@@ -21,7 +21,6 @@ import { dropLeft } from "./review/check-place.ts";
 import { reviewers } from "./review/reviewers.ts";
 import { roleTerms } from "./roles.ts";
 import { type EngineOptions, startEngine } from "./server.ts";
-import { Tries } from "./try/runner.ts";
 
 const port = enginePort(process.env);
 const settingsFile = settingsPath(process.env);
@@ -99,11 +98,10 @@ try {
     agents: runs.runner.agents,
   };
   // All that is done for iStack's own repo, and the same for each other one that the settings name.
-  const shared = { runs, asAlfred, ...(remote && { remote }) };
+  const shared = { runs, asAlfred, tries: { env: process.env }, ...(remote && { remote }) };
   const work = new RepoWork(shared, { repo });
   const others = new OtherRepos({ shared, repos });
-  const { alfred, problems, rough, autopilot } = work;
-  const tries = new Tries({ env: process.env });
+  const { alfred, problems, rough, autopilot, tries } = work;
   const server = await startEngine({
     port,
     settingsFile,
@@ -176,7 +174,6 @@ try {
         others.stop(),
         runs.runner.shutdown(20_000),
         pstack?.stop(),
-        tries.close(),
       ]);
       const late = new Promise((done) => setTimeout(done, 20_000));
       await Promise.race([ended, late]).catch(() => false);

@@ -50,15 +50,10 @@ export async function forNamed(
     const on = (others?.all() ?? []).flatMap((one) => (one.on ? [one.work.repo] : []));
     throw new Refusal(400, `this engine works on ${[own, ...on].join(" and ")}, not ${named}`);
   }
-  const { repo, alfred, problems, rough, autopilot, noRun: holds } = other.work;
+  const { repo, alfred, problems, rough, autopilot, tries, noRun: holds } = other.work;
   const off = await others?.whyOff(repo);
   if (off) throw new Refusal(409, off);
-  // Its app can't be opened to try: only iStack's own can.
-  return {
-    ...options,
-    ...{ repo, own, alfred, problems, rough, autopilot, holds },
-    tries: undefined,
-  };
+  return { ...options, repo, own, alfred, problems, rough, autopilot, tries, holds };
 }
 
 /** Every repo there is a set for, with what waits for the user there (`waiting` counts that for one). */

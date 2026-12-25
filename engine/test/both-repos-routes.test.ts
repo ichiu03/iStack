@@ -1,5 +1,6 @@
 // Which repo a request to the engine is about, with iStack on two (engine/src/which-repo.ts): the one it
 // names, iStack's own when it names none, and none that isn't on.
+import { writeFile } from "node:fs/promises";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { type BothRepos, bothRepos, ON, OWN, SECOND } from "../../test-support/both-repos-world.ts";
 import { TICKET } from "../../test-support/review-world.ts";
@@ -145,13 +146,27 @@ it(
   },
 );
 
-it("can't open the second repo's app to try, and says so", FLOW, async () => {
-  const asked = { repo: SECOND, pr: 107, head: "a".repeat(40) };
-  expect(await b.post(ROUTES.tryStart, asked)).toEqual({
-    status: 503,
-    body: { error: `iStack can't open the app of ${SECOND} to try yet` },
-  });
-});
+it(
+  "tries a change of the repo it names, and closes it as the repo is turned off",
+  FLOW,
+  async () => {
+    const opens = `process.on("SIGTERM", () => { console.log("Closed."); process.exit(0); });
+    console.log("The sample app is open. " + process.argv.slice(2).join(" ")); setInterval(() => {}, 1000);`;
+    await writeFile(b.file("try.cjs"), opens);
+    const trying = async (repo: string) => (await b.get<Board>(ROUTES.conductorBoard, repo)).trying;
+    const head = "a".repeat(40);
+    await b.post(ROUTES.tryStart, { repo: SECOND, pr: 7, head });
+    await expect.poll(() => trying(SECOND), SOON).toMatchObject({ pr: 7, phase: "open" });
+    expect((await trying(SECOND))?.says).toContain(`--pr 7 --head ${head} --repo ${SECOND}`);
+    expect(await trying(OWN)).toBeUndefined();
+    expect((await b.post(ROUTES.tryStop, { repo: OWN })).status).toBe(409);
+    await b.settings("");
+    await expect.poll(async () => (await b.repos()).repos[1]?.on, SOON).toBe(false);
+    await b.settings(ON);
+    await expect.poll(async () => (await b.repos()).repos[1]?.on, SOON).toBe(true);
+    expect(await trying(SECOND)).toMatchObject({ pr: 7, phase: "closed" });
+  },
+);
 
 it(
   "ends autopilot's merges in every repo as the user turns merging by itself off",

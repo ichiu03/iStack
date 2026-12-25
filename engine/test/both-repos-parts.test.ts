@@ -1,7 +1,7 @@
 // The parts of an engine on two repos, one at a time: what each does while its repo takes no new work, which
 // call and which rough version is whose, and the command lines, which take `--repo`.
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -13,11 +13,12 @@ import { problemsWorld, written } from "../../test-support/problems-world.ts";
 import { callCopy } from "../../test-support/rough-claude.ts";
 import { roughWorld } from "../../test-support/rough-world.ts";
 import { storeAt } from "../../test-support/starts-world.ts";
+import { VERSION, WEB_REPO, webTry } from "../../test-support/try-web-world.ts";
 import { DOCS_TICKET, fakeRunGhBin } from "../../test-support/worker-fake.ts";
 import { checkouts } from "../src/calls/checkouts.ts";
 import { main as doneCheck } from "../src/review/done-cli.ts";
 import { main as review } from "../src/review/review-cli.ts";
-import { main as tryIt } from "../src/try/cli.ts";
+import { Tries } from "../src/try/runner.ts";
 
 const SECOND = "octo/second";
 const SCRIPTS = { timeout: 60_000 };
@@ -152,23 +153,26 @@ it.each(Object.keys(COMMANDS))("`%s --repo` is about that repo, once it is on", 
   expect([own, await about()]).toEqual([expect.not.stringContaining("octo"), own]);
 });
 
-it("the page to try is made of the repo it is asked for, whose app isn't opened yet", async () => {
-  const asked: (string | undefined)[] = [];
-  const deps = {
-    repo: async (repo?: string) => {
-      asked.push(repo);
-      throw new Error("enough");
-    },
-    ...{ gh: async () => "", env: {}, say: () => {}, show: async () => {} },
-  };
-  const page = ["--pr", "7", "--page-only"];
-  await expect(tryIt([...page, "--repo", SECOND], deps)).rejects.toThrow("enough");
-  await expect(tryIt(page, deps)).rejects.toThrow("enough");
-  await expect(tryIt(["--pr", "7", "--repo", SECOND], deps)).rejects.toThrow(
-    "iStack can only make the page of another repo's pull request yet",
-  );
-  expect(asked).toEqual([SECOND, undefined]);
-});
+it(
+  "opens the version of the repo it is asked for, by that repo's own kind of app",
+  SCRIPTS,
+  async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), "istack-both-try-")));
+    const { env, head, opened, copies } = await webTry(dir);
+    // iStack's own is another one.
+    const registry = await readFile(env.ISTACK_REGISTRY, "utf8");
+    await writeFile(env.ISTACK_REGISTRY, registry.replace(/^repo: .*$/m, `repo: ${REPO}`));
+    await writeFile(env.ISTACK_SETTINGS, `repo.${WEB_REPO}=on\n`);
+    const tries = new Tries({ env, repo: WEB_REPO });
+    closing.push(() => tries.close());
+    tries.start(7, head);
+    await vi.waitFor(() => expect(["open", "failed"]).toContain(tries.state?.phase), 40_000);
+    expect(tries.state).toMatchObject({ phase: "open" });
+    expect(await (await fetch(opened()[1] ?? "")).text()).toContain(VERSION);
+    await tries.end();
+    expect([tries.state?.phase, await copies()]).toEqual(["closed", []]);
+  },
+);
 
 it(
   "`conductor sync` and `route` keep and route the tickets of the repo they are asked for",

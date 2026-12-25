@@ -256,15 +256,16 @@ export async function engineOver({ dir, gh, env, remote, now, reviewers }: Place
     owner: () => runner.owner(),
     agents: runner.agents,
   };
-  const shared = { runs, asAlfred, remote, pollMs: 250 };
+  const tries = { env, command: file("try.cjs") }; // which a test writes
+  const shared = { runs, asAlfred, remote, tries, pollMs: 250 };
   const work = new RepoWork(shared, { repo: OWN });
   const repos = () => readRepos(settingsFile, OWN);
   const others = new OtherRepos({ shared, repos, pollMs: 250 });
-  const { alfred, problems, rough, autopilot } = work;
+  const { alfred, problems, rough, autopilot, tries: ownTries } = work;
   const server = await startEngine({
     ...{ port: 0, settingsFile, registryFile, ticketsFile: storeFile, gh, repo: OWN },
     ...{ ledgerFile: file("ledger.jsonl"), build: "test", dispatch: runs },
-    ...{ alfred, problems, rough, autopilot, others },
+    ...{ alfred, problems, rough, autopilot, tries: ownTries, others },
   });
   work.start({ reviewers });
   others.begin({ reviewers });

@@ -5,7 +5,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
 import { extname, join } from "node:path";
 import { createInterface } from "node:readline";
-import type { TryState } from "../api.ts";
+import type { ToSee, TryState } from "../api.ts";
 import { Refusal } from "../conductor/store.ts";
 import { plain } from "../review/plain.ts";
 import { CLOSING, DELETED, LEFT, OPENED } from "./cli.ts";
@@ -17,10 +17,15 @@ export interface TryOptions {
   env: NodeJS.ProcessEnv;
   /** What is run with `--pr <n> --head <commit>`, when it isn't COMMAND. */
   command?: string;
+  /** The repo whose pull requests these are, when that isn't iStack's own. */
+  repo?: string;
 }
 
 /** Of what the command prints, what says how far it is. The rest is for a terminal. */
-const PROGRESS = /^(?:Copying|Installing|Building) /;
+const PROGRESS = /^(?:Copying|Installing|Building|Starting) /;
+
+/** The most of it that is shown: why it failed, with the last the app printed. */
+const MOST_SAID = 3000;
 
 const OVER: TryState["phase"][] = ["closed", "left", "failed"];
 
@@ -32,11 +37,19 @@ class Try {
   #why: string[] = [];
   #stopped = false;
 
-  constructor(pr: number, head: string, { env, command = COMMAND }: TryOptions) {
+  constructor(
+    { pr, head, web }: { pr: number; head: string; web?: boolean },
+    { env, command = COMMAND, repo }: TryOptions,
+  ) {
+    const told = [
+      ...(repo === undefined ? [] : ["--repo", repo]),
+      ...(web === undefined ? [] : ["--repo-is", web ? "web" : "istack"]),
+    ];
     this.state = { pr, phase: "preparing", says: "Asking GitHub about its pull request …" };
-    // Under Electron this keeps the engine's own ELECTRON_RUN_AS_NODE, which makes it a node.
-    this.#child = spawn(process.execPath, [command, "--pr", String(pr), "--head", head], {
-      ...{ env, stdio: ["ignore", "pipe", "pipe"] },
+    // Under Electron this keeps the engine's own ELECTRON_RUN_AS_NODE, which makes it a node. By the
+    // channel it hears that this engine is gone, however it went, and closes what it opened.
+    this.#child = spawn(process.execPath, [command, "--pr", String(pr), "--head", head, ...told], {
+      ...{ env, stdio: ["ignore", "pipe", "pipe", "ipc"] },
     });
     const { stdout, stderr } = this.#child;
     if (stdout) createInterface({ input: stdout }).on("line", (line) => this.#hear(line));
@@ -52,7 +65,7 @@ class Try {
   }
 
   #set(phase: TryState["phase"], says: string): void {
-    Object.assign(this.state, { phase, says: plain(says) });
+    Object.assign(this.state, { phase, says: plain(says, MOST_SAID, true) });
   }
 
   #hear(line: string): void {
@@ -62,7 +75,7 @@ class Try {
   }
 
   #end(code: number | null): void {
-    const why = this.#why.filter((line) => line.trim()).join(" ");
+    const why = this.#why.filter((line) => line.trim()).join("\n");
     // Stopped before it had made a copy (no code: the signal ended it), or once it has deleted it.
     const stopped = this.#stopped && (code === null || why.includes(DELETED));
     if (code === 0 || stopped) this.#set("closed", "It is closed, and its copy is deleted.");
@@ -82,10 +95,12 @@ class Try {
   }
 }
 
-/** The pull request being tried from the window, if any. */
+/** The pull request of one repo being tried from the window, if any. */
 export class Tries {
   readonly #options: TryOptions;
   #last: Try | null = null;
+  /** For each pull request whose page was read: whether that said that its repo is a web app. */
+  readonly #told = new Map<number, boolean>();
   #closed = false;
 
   constructor(options: TryOptions) {
@@ -96,6 +111,11 @@ export class Tries {
     return this.#last?.state;
   }
 
+  /** What the user is told by its page before they press, so what runs then is what they were told. */
+  tell(pr: number, see: ToSee | undefined): void {
+    if (see?.kind === "app") this.#told.set(pr, see.web === true);
+  }
+
   /** Runs PR `pr` as it is at commit `head`, the one the user looked at, and no other. */
   start(pr: number, head: string): TryState {
     if (this.#closed) throw new Refusal(503, "iStack is closing");
@@ -103,7 +123,7 @@ export class Tries {
       const { state } = this.#last;
       throw new Refusal(409, `pull request #${state.pr} is being tried now; close that one first`);
     }
-    this.#last = new Try(pr, head, this.#options);
+    this.#last = new Try({ pr, head, web: this.#told.get(pr) }, this.#options);
     return this.#last.state;
   }
 
@@ -113,11 +133,16 @@ export class Tries {
     return this.#last.state;
   }
 
-  /** As the engine ends: closes what is open, and waits until its copy is gone. */
-  async close(): Promise<void> {
-    this.#closed = true;
+  /** Closes what is open, and waits until its copy is gone. */
+  async end(): Promise<void> {
     if (!this.#last || this.#last.over) return;
     this.#last.stop();
     await this.#last.ended;
+  }
+
+  /** The same as the engine ends: nothing is tried after. */
+  async close(): Promise<void> {
+    this.#closed = true;
+    await this.end();
   }
 }
