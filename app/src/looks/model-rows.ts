@@ -50,7 +50,7 @@ export const modelRows = (
   view &&
   h(
     "section",
-    { class: classes.section, "aria-label": "Models and effort" },
+    { key: "models", class: classes.section, "aria-label": "Models and effort" },
     h("h3", null, "Models and effort"),
     h("p", { class: classes.hint }, view.hint),
     view.rows.map((one) => row(one, act, classes)),

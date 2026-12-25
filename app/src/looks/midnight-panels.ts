@@ -127,7 +127,7 @@ const report = (view: ReportPanelView, act: Act): VNode =>
 const names = (view: NamesView, act: Act): VNode =>
   h(
     "section",
-    { class: "names", "aria-label": "Agents’ names" },
+    { key: "names", class: "names", "aria-label": "Agents’ names" },
     h("p", null, "Agents’ names", h("small", null, "Each one gets a name as it starts work")),
     nameForm(view, act, { button: "soft small" }),
     view.error !== null &&
