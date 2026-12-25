@@ -1076,6 +1076,10 @@ What keeps them apart:
 - Ticket store: SQLite through Node's built-in `node:sqlite`, at `~/.istack/conductor.db`, or
   `ISTACK_DB`. Never in the repo. Created 0600 (SQLite gives its `-wal` and `-shm` files the same
   mode). WAL mode, so the engine and `pnpm conductor` can both open it; each opens it per use.
+  An engine does that many times a second, so SQLite reads a statement when it is first used
+  (`lazy-statements.ts`): reading all 300 at each opening took about three quarters of the time of
+  a test with two repos. Only a process's first opening of a file reads them all, so that one the
+  tables don't fit fails there.
   The engine's one read at startup (runs left open, see "Runs") logs a failure and starts
   anyway.
 - Schema: `PRAGMA user_version` counts the migrations applied (`MIGRATIONS` in `store.ts`). Later

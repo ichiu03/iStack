@@ -251,16 +251,24 @@ export type BothRepos = Awaited<ReturnType<typeof bothRepos>>;
 export const FLOW = { timeout: 120_000 };
 export const SOON = { timeout: 30_000 };
 
+/** How far a repo's ticket is, and why: what its start waits for, and how each of its runs went. */
+const howFar = (b: BothRepos, repo: string) =>
+  b.inStore((s) => ({
+    ...{ repo, state: s.ticket(repo, TICKET)?.state, start: s.start(repo, TICKET) },
+    runs: s.attempts(repo, TICKET).map(({ outcome, reason }) => ({ outcome, reason })),
+    merge: s.merge(repo, PR),
+  }));
+
 /** Waits for the ticket of each of `repos` to go from its run to its merge, a step at a time: each may take `SOON`. */
 export async function mergedAll(b: BothRepos, repos: string[]) {
-  const all = (step: (repo: string) => unknown) => () => repos.every((repo) => step(repo));
-  const poll = (step: (repo: string) => unknown) => expect.poll(all(step), SOON).toBe(true);
+  const poll = async (step: (repo: string) => unknown) => {
+    const late = () => repos.filter((repo) => !step(repo)).map((repo) => howFar(b, repo));
+    await expect.poll(late, SOON).toEqual([]);
+  };
   await poll((repo) => b.attempts(repo).some(({ outcome }) => outcome === "pr"));
   await poll((repo) => b.inStore((s) => s.latestReview(repo, TICKET)));
   await poll((repo) => b.inStore((s) => s.merge(repo, PR))?.state === "merged");
-  await expect
-    .poll(() => repos.map((repo) => b.state(repo)), SOON)
-    .toEqual(repos.map(() => "merged"));
+  await poll((repo) => b.state(repo) === "merged");
 }
 
 const going: BothRepos[] = [];
