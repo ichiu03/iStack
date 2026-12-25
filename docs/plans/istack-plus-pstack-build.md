@@ -860,3 +860,5 @@ change 4.2; those stay as built until their replacement is in.
   a request without an answer, and a slow close says what it waits for. 10.2 and 10.6 each join #187's branch now, before it is merged.
 - 2026-12-25, 07:36: the secret scan's fix (1a048f93, #186) read and tried with 16 made-up npm tokens: 15 are refused, 13 of them passed before. One that begins with
   `${` was never seen by the pattern, and stays so.
+- 2026-12-25, 07:40: #186 (the secret scan's false alarm) is in (e511fd90), so work on `docs/architecture.md` goes through again. Joined into #187 (5d538fb8), whose
+  second look before a push still compared with nothing: a part that changed a file naming another repo on GitHub already was refused. Mended, with a test seen to fail first.
