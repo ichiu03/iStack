@@ -1,5 +1,5 @@
-// The kitchen look: a restaurant kitchen where tickets are order slips. On the rail they need a
-// yes, on the stove they are being worked on, at the pass they are ready to check, and on the
+// The kitchen look: a restaurant kitchen where tickets are order slips. On the rail they need the
+// user, on the stove they are being worked on, at the pass they are ready to try, and on the
 // spike they have shipped. Markup only; its CSS is app/static/looks/kitchen.css, and its art and
 // fonts are in app/static/looks/kitchen/.
 
@@ -7,7 +7,9 @@ import type { Category } from "../../../engine/src/api.ts";
 import { type Child, h, type VNode } from "../window/h.ts";
 import type { Act, Card, Group, LookModule, Panel, View } from "../window/view.ts";
 import { IDS } from "../window/view.ts";
-import { groupHeading } from "./group-parts.ts";
+import { autopilotPill } from "./autopilot-parts.ts";
+import { callCard } from "./call-parts.ts";
+import { groupBox, groupHeading, parts } from "./group-parts.ts";
 import { drawBar, drawPanel } from "./kitchen-panels.ts";
 import { art, button } from "./kitchen-parts.ts";
 import { drawTicket } from "./kitchen-ticket.ts";
@@ -29,6 +31,7 @@ export const kitchen: LookModule = {
           drawRail(view, act),
           drawTicket(view, act),
           drawStations(view, act),
+          !BOARDS.has(view.panel) && callCard(view.call, act, "k-soft"),
           drawPanel(view, act),
         ),
         drawBar(view, act),
@@ -45,6 +48,7 @@ function drawRail(view: View, act: Act): Child[] {
       { key: "header", class: "k-sign" },
       h("span", { class: "k-name" }, "iStack"),
       repoName(view, act, "k-repo"),
+      autopilotPill(view, act),
       status &&
         h(
           "p",
@@ -63,26 +67,35 @@ function drawRail(view: View, act: Act): Child[] {
         {
           ...{ key: "notice", "data-testid": IDS.notice, class: "k-notice" },
           ...{ "data-tone": notice.tone, "data-long": notice.text.length > 90 },
+          "data-choice": Boolean(notice.other),
         },
         h("p", { role: "status", title: notice.text }, h("span", { class: "k-clip" }, notice.text)),
         notice.action !== null &&
           button(IDS.noticeAction, notice.action, () => act({ do: "notice" }), {
             ...{ key: notice.action, class: "k-notice-act" },
           }),
+        notice.other &&
+          button(IDS.noticeOther, notice.other, () => act({ do: "notice", other: true }), {
+            ...{ key: notice.other, class: "k-notice-act" },
+          }),
       ),
   ];
 }
 
 function drawStations(view: View, act: Act): Child[] {
-  const [rail, ...line] = view.groups.map((group) => drawGroup(group, view, act));
+  const [rail, ...line] = parts(view.groups, (group) => drawGroup(group, view, act));
   return [rail, art("k-shelf k-steel"), h("div", { key: "line", class: "k-line" }, line)];
 }
 
-/** What an empty station says. */
+/** What an empty station says. The pass says where the finished ones are, when it isn't there. */
+const emptyWords = ({ category, elsewhere }: Group): string =>
+  elsewhere
+    ? `${elsewhere} finished, waiting for you on the rail under Needs you.`
+    : EMPTY[category];
 const EMPTY: Record<Category, string> = {
-  needs_yes: "Nothing on the rail is waiting for your yes.",
+  needs_yes: "Nothing on the rail needs you.",
   working: "Nothing on the stove.",
-  ready: "Nothing at the pass to check.",
+  ready: "Nothing at the pass now.",
   shipped: "Nothing on the spike yet.",
 };
 
@@ -90,16 +103,15 @@ const EMPTY: Record<Category, string> = {
 const WHOLE: Record<Category, number> = { needs_yes: 3, working: 1, ready: 1, shipped: 0 };
 
 /** The panels that cover every station while they are open. */
-const BOARDS = new Set<Panel | null>(["results", "log", "report"]);
+const BOARDS = new Set<Panel | null>(["results", "log", "decisions", "report"]);
 
 function drawGroup(group: Group, view: View, act: Act): VNode {
   const { category, label, count, cards } = group;
   const fit = cards.length > WHOLE[category] ? "rows" : "whole";
-  return h(
-    "section",
+  return groupBox(
+    group,
     {
-      ...{ key: category, class: "k-group", "aria-label": label },
-      ...{ "data-testid": IDS.group, "data-category": category, "data-busy": cards.length > 0 },
+      ...{ class: "k-group", "data-busy": cards.length > 0 },
       inert: BOARDS.has(view.panel), // or Tab would walk through what the board hides
     },
     groupHeading(
@@ -116,7 +128,7 @@ function drawGroup(group: Group, view: View, act: Act): VNode {
       category === "shipped" && drawResultsSlip(view, act),
       cards.length === 0 &&
         (view.ticket || !view.status) && // else nobody can say yet that it is empty
-        h("p", { key: "empty", class: "k-empty" }, EMPTY[category]),
+        h("p", { key: "empty", class: "k-empty" }, emptyWords(group)),
       cards.length > 0 &&
         h(
           "ul",
@@ -150,6 +162,7 @@ function drawSlip(card: Card, act: Act): VNode {
         "span",
         { class: "k-slip-foot" },
         agent !== null && h("span", { class: "k-cook", "data-testid": IDS.cardAgent }, agent),
+        card.place && h("span", { class: "k-place", "data-testid": IDS.cardPlace }, card.place),
         line !== null && h("span", { class: "k-slip-line" }, line),
         card.tag !== null && h("span", { class: "k-slip-tag" }, card.tag),
       ),

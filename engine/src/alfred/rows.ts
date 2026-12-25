@@ -3,7 +3,14 @@
 // nowhere else: they are no ticket's, and never in the ledger. See docs/architecture.md, "Alfred".
 import type { DatabaseSync } from "node:sqlite";
 import type { AlfredMessage, AlfredPhase, AlfredQuestion } from "../api.ts";
+import type { BeginDay } from "../conductor/day-spend.ts";
 import type { TicketLabels } from "../gh.ts";
+import {
+  CORRECTIONS_TABLE,
+  type Correction,
+  type CorrectionStore,
+  correctionStore,
+} from "./correction-rows.ts";
 
 /**
  * Made when missing, each time a store is opened, and not one of its numbered migrations: they only
@@ -24,12 +31,15 @@ export const ALFRED_TABLES = `CREATE TABLE IF NOT EXISTS alfred_requests (
     usd REAL NOT NULL,
     started_at TEXT NOT NULL,
     ended_at TEXT
-  ) STRICT`;
+  ) STRICT;
+  ${CORRECTIONS_TABLE}`;
 
 /** A ticket as Alfred drafted it; `#T<NN>` in its body names another draft of the request. */
 export interface Draft {
   title: string;
   body: string;
+  /** What becomes its `type:` label, which its text doesn't say; none in the format before this one. */
+  type?: string;
 }
 
 /** What an issue's `type:`, `risk:`, `size:` and `complexity:` labels say, each null when missing. */
@@ -57,8 +67,6 @@ export interface RequestData {
   filed: Record<string, number>;
   /** How often filing was started: after the first, GitHub is asked what is there already. */
   tries: number;
-  /** The default branch's `.istack/risk.yaml` as he read it, or null. */
-  risk: string | null;
   error: string | null;
   public_repo: boolean;
   /** How long he has worked on it, in milliseconds. */
@@ -75,6 +83,24 @@ export interface RequestData {
    * keeps none, and missing in a row from before this.
    */
   copy?: string | null;
+  /** The corrections made in it, and in a ticket for the log or a check those that waited, with their id; missing in older rows. */
+  mistakes?: (Correction & { id?: number })[];
+  /** The repo keeps a log of its mistakes, by what was read of it for the drafts. */
+  logs?: boolean;
+  /** It is only the log's ticket, whose draft the engine makes from `mistakes`. */
+  log?: boolean;
+  /** The user asked for a log's ticket beside its own drafts: it comes once these are filed. */
+  log_next?: boolean;
+  /** The kept corrections the user told him to drop. */
+  dropped?: number[];
+  /** The kept corrections its check's ticket is about; it writes the rows of those in `mistakes`. */
+  adds?: number[];
+  /** The rough versions and measurements he had made for it, by id (engine/src/rough). */
+  roughs?: string[];
+  /** Which of the check's two cases have their row in the log already, or in an open ticket. */
+  fills?: number[];
+  /** The request that was filed just before the engine opened this one. */
+  after?: { request: string; revises: number | null; filed: number[] };
 }
 
 export interface AlfredRequest extends RequestData {
@@ -86,27 +112,29 @@ export interface AlfredRequest extends RequestData {
   owner_started: string;
 }
 
-/** Dollars of a request: known so far, and with the charge of what runs now. */
+/** Dollars of a request's runs of claude that have ended, and how many runs it had in all. */
 export interface AlfredSpend {
   usd: number;
-  charged: number;
+  runs: number;
 }
 
-export interface AlfredStore {
+export interface AlfredStore extends CorrectionStore {
   /** The repo's last request. */
   alfredRequest(repo: string): AlfredRequest | undefined;
   putAlfredRequest(request: AlfredRequest, at: string): void;
   alfredSpend(request: string): AlfredSpend;
-  /** Records a run of claude as started, `charge` (its whole budget) counted until it ends. */
-  startAlfredRun(request: string, charge: number, at: string): number;
-  /** Ends a run; what it cost takes the place of its charge, which a null cost leaves. */
+  /** Records a run of claude as started, with what it has cost so far. */
+  startAlfredRun(request: string, usd: number, at: string): number;
+  /** Keeps what a run has cost so far, at `at`. */
+  setAlfredSpent(run: number, usd: number, at: string): void;
+  /** Ends a run; what it cost takes the place of what it had cost so far, which a null cost leaves. */
   endAlfredRun(run: number, usd: number | null, at: string): void;
-  /** Ends the runs an engine that is gone left open, each at its charge. */
+  /** Ends the runs an engine that is gone left open, each at what it had cost so far. */
   endAlfredRuns(request: string, at: string): void;
 }
 
 /** The store's methods for Alfred, on its connection. */
-export function alfredStore(db: DatabaseSync): AlfredStore {
+export function alfredStore(db: DatabaseSync, beginDay: BeginDay): AlfredStore {
   const last = db.prepare(
     "SELECT * FROM alfred_requests WHERE repo = :repo ORDER BY rowid DESC LIMIT 1",
   );
@@ -117,11 +145,14 @@ export function alfredStore(db: DatabaseSync): AlfredStore {
       owner_started = excluded.owner_started, updated_at = excluded.updated_at`,
   );
   const spend = db.prepare(
-    `SELECT coalesce(sum(usd), 0) AS charged, coalesce(sum(CASE WHEN ended_at IS NULL THEN 0
-      ELSE usd END), 0) AS usd FROM alfred_runs WHERE request = :request`,
+    `SELECT count(*) AS runs, coalesce(sum(CASE WHEN ended_at IS NULL THEN 0 ELSE usd END), 0) AS usd
+      FROM alfred_runs WHERE request = :request`,
   );
   const start = db.prepare(
-    "INSERT INTO alfred_runs (request, usd, started_at) VALUES (:request, :charge, :at)",
+    "INSERT INTO alfred_runs (request, usd, started_at) VALUES (:request, :usd, :at)",
+  );
+  const spent = db.prepare(
+    "UPDATE alfred_runs SET usd = :usd WHERE id = :run AND ended_at IS NULL",
   );
   const end = db.prepare(
     "UPDATE alfred_runs SET usd = coalesce(:usd, usd), ended_at = :at WHERE id = :run",
@@ -130,6 +161,7 @@ export function alfredStore(db: DatabaseSync): AlfredStore {
     "UPDATE alfred_runs SET ended_at = :at WHERE request = :request AND ended_at IS NULL",
   );
   return {
+    ...correctionStore(db),
     alfredRequest(repo) {
       const row = last.get({ repo }) as (AlfredRequest & { data: string }) | undefined;
       if (!row) return undefined;
@@ -140,9 +172,15 @@ export function alfredStore(db: DatabaseSync): AlfredStore {
       put.run({ id, repo, phase, owner_pid, owner_started, at, data: JSON.stringify(data) });
     },
     alfredSpend: (request) => ({ ...(spend.get({ request }) as unknown as AlfredSpend) }),
-    startAlfredRun: (request, charge, at) =>
-      Number(start.run({ request, charge, at }).lastInsertRowid),
-    endAlfredRun: (run, usd, at) => end.run({ run, usd, at }),
+    startAlfredRun: (request, usd, at) => Number(start.run({ request, usd, at }).lastInsertRowid),
+    setAlfredSpent(run, usd, at) {
+      beginDay(new Date(at));
+      spent.run({ run, usd });
+    },
+    endAlfredRun(run, usd, at) {
+      beginDay(new Date(at));
+      end.run({ run, usd, at });
+    },
     endAlfredRuns: (request, at) => endAll.run({ request, at }),
   };
 }

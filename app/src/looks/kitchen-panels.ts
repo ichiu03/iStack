@@ -1,6 +1,6 @@
 // The kitchen look's bar and the panels over it: Alfred, the results, a log, what the user
 // missed and settings. Markup only.
-import type { Effort, Look, ReportWindow } from "../../../engine/src/api.ts";
+import type { Look, ReportWindow } from "../../../engine/src/api.ts";
 import type { Child, Props, VNode } from "../window/h.ts";
 import { h } from "../window/h.ts";
 import {
@@ -15,10 +15,15 @@ import {
   type SettingsView,
   type View,
 } from "../window/view.ts";
-import { changing, field, filedNews, withTickets } from "./alfred-parts.ts";
-import { art, button, choices, icon, part } from "./kitchen-parts.ts";
-import { nameForm } from "./name-form.ts";
-import { makeReport, openReport, reportBody } from "./report-parts.ts";
+import { changing, checklist, field, filedNews, withTickets } from "./alfred-parts.ts";
+import { autopilotSettings } from "./autopilot-parts.ts";
+import { leftovers } from "./clean-up-parts.ts";
+import { decisionBody } from "./decision-parts.ts";
+import { art, button, choices, icon, part, repoOf } from "./kitchen-parts.ts";
+import { modelRows } from "./model-rows.ts";
+import { nameForm, outsider } from "./name-form.ts";
+import { approvalsLine, makeReport, openReport, reportBody } from "./report-parts.ts";
+import { askedParts } from "./wanted-part.ts";
 
 export function drawBar(view: View, act: Act): VNode {
   const { bar, alfred, panel } = view;
@@ -81,12 +86,17 @@ function drawAlfredButton(panel: Panel | null, act: Act): VNode {
 
 export function drawPanel(view: View, act: Act): Child {
   const { panel, results, settings, alfred, log } = view;
-  if (panel === "alfred") return frame(panel, "Alfred", drawAlfred(alfred, act), act);
+  if (panel === "alfred")
+    return frame(panel, "Alfred", drawAlfred(alfred, act), act, repoOf(alfred.about));
   if (panel === "results") return frame(panel, "Results", drawResults(results, act), act);
   if (panel === "settings") return frame(panel, "Settings", drawSettings(settings, act), act);
   if (panel === "report") {
     const body = h("div", { class: "k-report" }, reportBody(view.report, act, "k-soft"));
     return frame(panel, "What you missed", body, act, makeReport(view.report, act, "k-soft"));
+  }
+  if (panel === "decisions" && view.decisions) {
+    const body = h("div", { class: "k-report" }, decisionBody(view.decisions));
+    return frame(panel, view.decisions.title, body, act);
   }
   if (panel === "log") return frame(panel, log?.title ?? "Log", drawLog(log), act);
   return null;
@@ -172,6 +182,7 @@ function drawAnswers(alfred: AlfredView, act: Act): VNode {
         ...{ key: `answer ${choice}`, class: "k-answer" },
       }),
     ),
+    checklist(alfred, act),
     canFile &&
       button(IDS.file, fileLabel, () => act({ do: "file" }), { key: "file", class: "k-go" }),
     alfred.canCancel &&
@@ -181,7 +192,7 @@ function drawAnswers(alfred: AlfredView, act: Act): VNode {
   );
 }
 
-function drawDraft({ id, title, goal, reasoning, done }: DraftView): VNode {
+function drawDraft({ id, title, goal, reasoning, done, ...asked }: DraftView): VNode {
   return h(
     "article",
     { key: id, "data-testid": IDS.draft, class: "k-draft" },
@@ -203,14 +214,18 @@ function drawDraft({ id, title, goal, reasoning, done }: DraftView): VNode {
         ),
       ),
     ),
+    ...askedParts(asked, part),
   );
 }
 
-function drawResults({ windows, figures, empty }: ResultsView, act: Act): Child[] {
+function drawResults(view: ResultsView, act: Act): Child[] {
+  const { windows, figures, empty } = view;
   const show = (id: string) => act({ do: "resultsWindow", window: id as ReportWindow });
   return [
     choices(IDS.resultsWindow, "Which results", windows, show),
+    repoOf(view.of),
     figures && h("dl", { key: "figures", class: "k-figures" }, figures.map(drawFigure)),
+    approvalsLine(view, "k-approvals"),
     empty !== null && h("p", { "data-testid": IDS.resultsEmpty, class: "k-board-note" }, empty),
     !figures && empty === null && h("p", { class: "k-board-note" }, "Adding it up…"),
   ];
@@ -229,12 +244,12 @@ function drawFigure({ id, label, value, compared }: Figure): VNode {
 }
 
 function drawSettings(settings: SettingsView, act: Act): Child {
-  const { looks, toggles, efforts, names, synced, syncing, error } = settings;
+  const { looks, toggles, models, names, synced, syncing, error } = settings;
   const look = (id: string) => act({ do: "setLook", look: id as Look });
-  const effort = (id: string) => act({ do: "defaultEffort", effort: id as Effort });
   return h(
     "div",
     { class: "k-settings" },
+    repoOf(settings.of),
     error !== null &&
       h("p", { "data-testid": IDS.settingsError, class: "k-error", role: "alert" }, error),
     h(
@@ -243,13 +258,16 @@ function drawSettings(settings: SettingsView, act: Act): Child {
       h("h3", null, "Look"),
       choices(IDS.look, "Look", looks, look),
     ),
+    autopilotSettings(settings, act, "k-soft"),
     toggles.map((toggle) => drawToggle(toggle, act)),
-    h(
-      "div",
-      { class: "k-setting-block" },
-      h("h3", null, "Usual effort"),
-      choices(IDS.defaultEffort, "Usual effort", efforts, effort),
-    ),
+    modelRows(models, act, {
+      ...{
+        section: "k-setting-block k-roles",
+        hint: "k-check",
+        row: "k-role",
+        note: "k-unusual",
+      },
+    }),
     h(
       "div",
       { class: "k-setting" },
@@ -258,6 +276,11 @@ function drawSettings(settings: SettingsView, act: Act): Child {
         ...{ class: "k-soft", disabled: syncing },
       }),
     ),
+    outsider(settings.outsider, act, {
+      ...{ section: "k-setting-block", hint: "k-check", error: "k-error" },
+      ...{ form: "k-staff-add", button: "k-soft" },
+    }),
+    leftovers(settings.leftovers, act, { button: "k-soft", error: "k-error" }),
     drawStaff(names, act), // last: it grows with the list
   );
 }
@@ -281,7 +304,7 @@ function drawStaff(view: NamesView, act: Act): VNode {
     );
   return h(
     "div",
-    { class: "k-setting-block" },
+    { key: "names", class: "k-setting-block" },
     h("h3", null, "Names for your agents"),
     nameForm(view, act, { form: "k-staff-add", button: "k-soft" }),
     error !== null &&

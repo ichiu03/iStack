@@ -10,6 +10,7 @@ import {
   ticketCategory,
 } from "../../engine/src/api.ts";
 import { draft, FakeAlfred } from "../../test-support/alfred-bridge-fake.ts";
+import { pageLists } from "../../test-support/page-lists.ts";
 import type { IstackBridge } from "../src/bridge.ts";
 import { startCore } from "../src/window/core.ts";
 import { IDS, type Intent, type TicketAction, type View } from "../src/window/view.ts";
@@ -41,12 +42,25 @@ function ticket(number: number, state: TicketState): BoardTicket {
 /** A report the user hasn't seen, in which ticket `number` waits for their yes. */
 function reportOn(number: number): CatchUp {
   const link = `https://github.com/${REPO}/issues/${number}`;
-  const waits = { number, title: "", link, pr: null, pr_link: null, for: "yes", why: "docs" };
+  const waits = { number, title: "", link, pr: null, pr_link: null, for: "yes", why: null };
+  const about = { what: "W.", todo: "T.", recommended: { pick: "Say yes.", why: "Y." } };
   return {
     ...{ id: "unread", since: null, made_at: "2026-12-21T12:00:00Z", seen: false, empty: false },
-    ...{ summary: "1 waits for you.", stale: null, merged: [], shipped: [], stopped: [] },
-    ...{ failed: [], working: [], waiting: [{ ...waits, notes: [], not_merged: null }] },
-    spent: { usd: 0, today_usd: 0, daily_limit_usd: null },
+    ...{ summary: "1 waits for you.", stale: null, merged: [], shipped: [], ready: [] },
+    ...{ stuck: [], sent_back: [], working: [] },
+    waiting: [
+      {
+        ...waits,
+        ...about,
+        goal: null,
+        said: null,
+        reviewer_said: null,
+        risk: "low",
+        notes: [],
+        not_merged: null,
+      },
+    ],
+    spent: { usd: 0, by: { plan: 0, money: 0, unknown: 0 }, today_usd: 0, daily_limit_usd: null },
   } as unknown as CatchUp;
 }
 
@@ -115,14 +129,19 @@ class FakeEngine extends FakeAlfred {
     const tickets = routed.map(([number, state]) => ticket(number, state));
     const start = { state: "slot", at: new Date().toISOString(), why: null };
     for (const one of tickets) if (one.state === "approved") Object.assign(one, { start });
-    return { tickets, shipped: 0, choices: [], reviews: { state: "on", why: null } } as never;
+    return {
+      tickets,
+      ...pageLists(tickets),
+      shipped: 0,
+      choices: [],
+      reviews: { state: "on", why: null },
+    } as never;
   }
 
   connection = async () => ({ ok: true, url: "" });
   getLook = async () => ({ look: "midnight" });
   getSettings = async () => ({ voice: "off" });
   getAgents = async () => [];
-  getEffort = async () => ({ effort: "low" });
 }
 
 /** What has focus, by the selector the core asked for. */
@@ -237,6 +256,24 @@ test("Try again drops the question too, unless the engine refuses it", async () 
   expect(view.panel).toBeNull();
 });
 
+test("the button to the pull request that is in the way opens that one, not the ticket's own", async () => {
+  const opened: string[] = [];
+  vi.stubGlobal("window", { open: (link: string) => opened.push(link) });
+  const board = engine.board.bind(engine);
+  const link = `https://github.com/${REPO}/pull/105`;
+  engine.board = async () => {
+    const all = await board();
+    const [one] = all.waiting;
+    const clash = { for: "clash", press: "open_first", pr: 110, first: { pr: 105, link } } as const;
+    const tickets = all.tickets.map((each) => ({ ...each, state: "in_review", pr: 110 }) as const);
+    return { ...all, tickets, waiting: one ? [{ ...one, ...clash }] : [] };
+  };
+  await open(10);
+  await does("openFirst");
+  await does("openPr");
+  expect(opened).toEqual([link, `https://github.com/${REPO}/pull/110`]);
+});
+
 test("a ticket approved before the first check of GitHub ends stays on show", async () => {
   const github = holdGithub();
   await open(10, 11);
@@ -342,7 +379,7 @@ test("Send back puts the cursor in the bar only when the bar is about that ticke
   expect(focused).toContain(IDS.card);
 });
 
-test("the second click of a double-click presses no ticket or notice button", async () => {
+test("the second click of a double-click presses no button of a ticket, notice or report", async () => {
   await open(10);
   const click = (detail: number, id: string) => {
     const stopPropagation = vi.fn();
@@ -350,8 +387,25 @@ test("the second click of a double-click presses no ticket or notice button", as
     clicked({ detail, target: { closest }, stopPropagation });
     return stopPropagation.mock.calls.length;
   };
-  expect([IDS.action, IDS.noticeAction, IDS.card].map((id) => click(2, id))).toEqual([1, 1, 0]);
+  const presses = [IDS.action, IDS.noticeAction, IDS.reportButton, IDS.card];
+  expect(presses.map((id) => click(2, id))).toEqual([1, 1, 1, 0]);
   expect([0, 1].map((detail) => click(detail, IDS.action))).toEqual([0, 0]); // a key, a click
+});
+
+test("a double-click that began on autopilot's switch presses nothing that took its place", async () => {
+  await open(10);
+  /** Which of the clicks, each a button and how often it was pressed by now, are dropped. */
+  const dropped = (...clicks: [string, number][]) =>
+    clicks.map(([on, detail]) => {
+      let stopped = false;
+      const target = { closest: (all: string) => (all.includes(`"${on}"`) ? {} : null) };
+      clicked({ detail, target, stopPropagation: () => (stopped = true) });
+      return stopped;
+    });
+  for (const id of [IDS.autopilotAction, IDS.autopilotOff]) {
+    expect(dropped([id, 1], [id, 2], [IDS.card, 2])).toEqual([false, true, true]);
+    expect(dropped([IDS.card, 1], [IDS.card, 2])).toEqual([false, false]);
+  }
 });
 
 test("the ticket the window opened on isn't swapped for one A would approve unread", async () => {
@@ -411,6 +465,27 @@ test("Merge by itself is saved with the engine, and a failed save says why and c
   await press({ do: "toggle", id: "auto_merge" });
   expect([engine.merges, merging()?.on]).toEqual(["on", true]);
   expect(view.settings.error).toBe("Couldn't save: the disk is full");
+});
+
+test("a check that goes off after Resume is told at once, though the settings were never opened", async () => {
+  const paused = { state: "paused", why: "you paused them" };
+  const now = { reviews: paused, checks_off: undefined as Board["checks_off"] };
+  const board = engine.board.bind(engine);
+  const held = () => (now.reviews === paused ? "Reviews are paused" : null);
+  Object.assign(engine, {
+    getAutoMerge: async () => ({ auto_merge: "on", held: held() }),
+    resumeReviews: async () => Object.assign(now, { reviews: { state: "on", why: null } }),
+    board: async () => ({ ...(await board()), ...now }),
+  });
+  await open(10);
+  expect(view.notice).toMatchObject({ action: "Resume" });
+  await press({ do: "notice" });
+  await wait(2_000);
+  expect(view.notice).toBeNull();
+  const what = "the workflow “CI” is disabled";
+  now.checks_off = { off: [{ what, since: "2026-12-24T07:31:00.000Z" }], unread: null };
+  await wait(2_000);
+  expect(view.notice?.text).toContain(what);
 });
 
 test("the settings ask again whether merging is held back, each time they open", async () => {

@@ -8,6 +8,7 @@ import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Attempt, Effort } from "../api.ts";
+import { atWork } from "../conductor/at-work.ts";
 import {
   descendants,
   lockfileRefusal,
@@ -16,6 +17,7 @@ import {
   sweep,
 } from "../conductor/claude-adapter.ts";
 import {
+  apiFailure,
   claudeArgs,
   claudeTemp,
   denial,
@@ -110,7 +112,6 @@ export interface LaunchInput {
   effort: Effort | null;
   /** This attempt's caps: the ticket's, less what earlier attempts used. */
   caps: { minutes: number; usd: number };
-  hardMultiplier: number;
   previous: string | null;
   env: NodeJS.ProcessEnv;
   claude: string;
@@ -177,7 +178,7 @@ export async function benchClone(
 }
 
 function attemptOf(input: LaunchInput, paths: AttemptPaths): Attempt {
-  const { key, caps, hardMultiplier: hard } = input;
+  const { key, caps } = input;
   return {
     repo: `golden/${key.case}`,
     number: 1,
@@ -185,8 +186,8 @@ function attemptOf(input: LaunchInput, paths: AttemptPaths): Attempt {
     agent: "claude-code",
     model: input.model,
     effort: input.effort ?? "medium",
-    minutes: caps.minutes / hard,
-    usd_budget: caps.usd / hard,
+    minutes: caps.minutes,
+    usd_budget: caps.usd,
     branch: BRANCH,
     worktree: paths.clone,
     log: paths.log,
@@ -288,44 +289,20 @@ export async function runAttempt(input: LaunchInput, arm: PromptInput["arm"]): P
     ticket,
     agents,
     scripts,
-    hardMultiplier: input.hardMultiplier,
     previous: input.previous,
   });
   await writeFile(paths.log.replace(/\.log$/, ".prompt.md"), prompt, { mode: 0o600 });
   const denied = sandboxFor(paths.clone, tmp, input.engineFiles);
   const sandbox = LINUX ? linuxSandbox(denied, paths.clone) : denied;
-  const options = { web: false, effort: input.effort !== null };
-  const args = claudeArgs(attempt, input.caps.usd, scripts, sandbox, options);
+  const options = { web: false, effort: input.effort !== null, usd: input.caps.usd };
+  const args = claudeArgs(attempt, scripts, sandbox, options);
   if (input.signal?.aborted) throw new Error("the run was stopped before it started");
   const watch = new Watch(input, attempt);
-  await watch.run(spawn(input.claude, args, { cwd: paths.clone, env, detached: true }), prompt);
+  const child = atWork(spawn(input.claude, args, { cwd: paths.clone, env, detached: true }));
+  await watch.run(child, prompt);
   if (LINUX) await dropPlaceholders(paths.clone);
   const asked = await readOutboxFile(askedFor(arm, paths.log), 64 * 1024).catch(() => null);
   return { paths, attempt, clone, ...watch.final(), askedPr: asked !== null };
-}
-
-/** What ended a run, as its result event has it (Claude Code 2.1.347, seen against a fake API). */
-export type ResultEvent = StreamEvent & {
-  terminal_reason?: string;
-  api_error_status?: number | null;
-  api_error?: string;
-};
-
-const API_FAILURES: [(status: number, error?: string) => boolean, string][] = [
-  [(status) => status === 429, "a usage limit"],
-  [(status) => status === 401 || status === 403, "a refused login"],
-  [(status, error) => status >= 500 || error === "connection_failed", "an API outage"],
-];
-
-/**
- * Why the API, not the work, ended the run: the plan's usage limit, a refused login, or an outage
- * after Claude Code's own retries. Only what the result event says outright: a request the API
- * called invalid (a prompt grown too long, say) stays the attempt's failure.
- */
-export function apiFailure(result: ResultEvent | undefined): string | null {
-  if (!result?.is_error || result.terminal_reason !== "api_error") return null;
-  const why = API_FAILURES.find(([is]) => is(result.api_error_status ?? 0, result.api_error))?.[1];
-  return why ? `${why}: ${result.result?.split("\n")[0] ?? "no message"}` : null;
 }
 
 /** Streams claude's output to the log and stops it past its caps, as the conductor's runner does. */

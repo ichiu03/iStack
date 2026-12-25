@@ -25,18 +25,16 @@ async function told(): Promise<string> {
   return (args[args.indexOf("--append-system-prompt") + 1] ?? "").replace(/\s+/g, " ");
 }
 
-it("he keeps asking under half the dollars, and is told to draft from half on", async () => {
+it("he keeps asking however many dollars his questions cost: there is no limit but the day's", async () => {
   await a.answer([
     { answer: question("Which?"), usd: 0.7 },
-    { answer: question("Where?"), usd: 0.8 },
+    { answer: question("Where?"), usd: 30 },
     { answer: drafts("One") },
   ]);
   await a.say("a big, vague thing");
-  expect((await lastCall())?.stdin).not.toContain(DRAFT_NOW);
   expect(await a.more("the first")).toMatchObject({ phase: "asking" });
-  expect((await lastCall())?.stdin).not.toContain(DRAFT_NOW); // $0.70 of $3
   expect(await a.more("here")).toMatchObject({ phase: "drafted" });
-  expect((await lastCall())?.stdin).toContain(DRAFT_NOW); // $1.50 of $3
+  expect((await lastCall())?.stdin).not.toContain(DRAFT_NOW);
 });
 
 it.each([
@@ -64,9 +62,12 @@ it("a change to a filed ticket is asked only what it leaves open, with no refram
   expect(prompt).toContain("A change to drafts, or to a ticket already filed, isn't a new request");
 });
 
-it('"just file it" is the yes to file once the user has heard the drafts, and not before', async () => {
+it('"just file it" is the yes to one ticket once the user has heard it, and not before', async () => {
   await a.say("a thing");
   expect(await told()).toContain(
-    'None of these is the yes that filing needs before the user has heard the drafts; after that, "just file it" is.',
+    '"Go", "just file it", "your call" or the like ends the questions, even in the first message',
+  );
+  expect(await told()).toContain(
+    "It isn't a yes to a ticket they haven't heard; once they have, it is, for that one ticket.",
   );
 });

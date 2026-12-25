@@ -20,7 +20,8 @@ const sum = (values: number[]) => values.reduce((total, value) => total + value,
 /** What a group of attempts comes to: every figure the report prints and the window shows. */
 function numbers(attempts: AttemptRow[]): ResultNumbers {
   const merged = attempts.filter((attempt) => attempt.outcome === "merged");
-  const shipped = new Set(merged.map((attempt) => attempt.ticket ?? `pr ${attempt.pr}`)).size;
+  const what = ({ repo = "", ticket, pr }: AttemptRow) => `${repo} ${ticket ?? `pr ${pr}`}`;
+  const shipped = new Set(merged.map(what)).size;
   const undone = attempts.filter((attempt) => attempt.outcome === "reverted").length;
   const everMerged = merged.length + undone;
   const minutes = attempts.map((attempt) => attempt.review_minutes);
@@ -79,15 +80,16 @@ function rowsOf(
 /** The window's attempts, and those of the window of the same length before it (null for `all`). */
 function split(attempts: AttemptRow[], window: ReportWindow, now: Date) {
   if (window === "all") return { current: attempts, previous: null };
-  const end = now.getTime();
   const span = Number.parseInt(window, 10) * DAY_MS;
-  const within = (start: number) => (attempt: AttemptRow) => {
+  const start = now.getTime() - span;
+  const endedFrom = (from: number, to: number) => (attempt: AttemptRow) => {
     const at = Date.parse(attempt.ended_at);
-    return at >= start && at < start + span;
+    return at >= from && at < to;
   };
   return {
-    current: attempts.filter(within(end - span)),
-    previous: attempts.filter(within(end - 2 * span)),
+    // No end: one that ended this millisecond, or before the clock was set back, counts too.
+    current: attempts.filter(endedFrom(start, Number.POSITIVE_INFINITY)),
+    previous: attempts.filter(endedFrom(start - span, start)),
   };
 }
 

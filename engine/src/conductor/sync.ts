@@ -3,6 +3,7 @@
 import type { GithubStatus, SyncResult, Ticket } from "../api.ts";
 import { forRepo, type Gh, labelValue, ticketLabels } from "../gh.ts";
 import type { TicketFacts, TicketStore } from "./store.ts";
+import type { AwaitedStatus } from "./wait-rows.ts";
 
 export const TRIAGE_LABEL = "status:triage";
 /** gh lists 30 issues unless told otherwise; a list this long may be cut short, so sync refuses it. */
@@ -62,6 +63,40 @@ export async function fetchIssue(gh: Gh, repo: string, number: number) {
   return { facts: facts(repo, issue), body: issue.body ?? "", author: issue.author?.login ?? "" };
 }
 
+/**
+ * What GitHub says now of an issue a ticket waits for. One closed is merged only if a merged PR of
+ * this repo closed it; a PR's own number is answered the same way.
+ */
+export async function fetchAwaited(
+  anyRepoGh: Gh,
+  repo: string,
+  number: number,
+): Promise<AwaitedStatus> {
+  const gh = forRepo(anyRepoGh, repo);
+  const view = async (what: "issue" | "pr", id: number, fields: string) =>
+    JSON.parse(await gh([what, "view", String(id), "--json", fields])) as {
+      state: "OPEN" | "CLOSED" | "MERGED";
+      closedByPullRequestsReferences?: { number: number; url: string }[];
+    };
+  const issue = await view("issue", number, "state,closedByPullRequestsReferences").catch(
+    (error: Error) => {
+      if (UNRESOLVABLE.test(error.message)) return null;
+      throw error;
+    },
+  );
+  if (!issue) return "gone";
+  if (issue.state !== "CLOSED") return issue.state === "MERGED" ? "merged" : "open";
+  const ours = `/${repo}/pull/`.toLowerCase();
+  for (const pr of issue.closedByPullRequestsReferences ?? []) {
+    if (!pr.url.toLowerCase().includes(ours)) continue;
+    if ((await view("pr", pr.number, "state")).state === "MERGED") return "merged";
+  }
+  return "closed";
+}
+
+/** How many missing tickets GitHub is asked about at a time: a new one shows only once all are answered. */
+const MOST_AT_ONCE = 6;
+
 /** A missing ticket's facts as GitHub now shows them, or as they were, marked gone. */
 async function recheck(gh: Gh, repo: string, ticket: Ticket): Promise<TicketFacts> {
   try {
@@ -96,7 +131,10 @@ export async function syncTickets(
     .tickets()
     .filter((t) => t.repo === repo && t.github === "open" && !seen.has(t.number));
   const rechecked: TicketFacts[] = [];
-  for (const ticket of missing) rechecked.push(await recheck(gh, repo, ticket));
+  for (let at = 0; at < missing.length; at += MOST_AT_ONCE) {
+    const some = missing.slice(at, at + MOST_AT_ONCE);
+    rechecked.push(...(await Promise.all(some.map((ticket) => recheck(gh, repo, ticket)))));
+  }
   const result: SyncResult = { repo, added: [], updated: [], tickets: [] };
   store.transaction(() => {
     for (const one of [...listed, ...rechecked].sort((a, b) => a.number - b.number)) {

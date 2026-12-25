@@ -12,7 +12,7 @@ import {
   prFakeGh,
 } from "../../test-support/pr-fake.ts";
 import type { EvidencePage } from "../src/api.ts";
-import { doneCheck } from "../src/review/done-check.ts";
+import { doneCheck, staysUndone } from "../src/review/done-check.ts";
 import { readFacts } from "../src/review/facts.ts";
 import type { ReviewResult } from "../src/review/verdict.ts";
 
@@ -178,6 +178,48 @@ describe("the done check", () => {
     expect(page.reasons.join("\n")).toMatch(reason);
   });
 
+  /** By the check's own words: whoever rewords one, and not what picks them out, sees it here. */
+  describe("what keeps it from being done until someone acts", () => {
+    const gone = (w: PrWorld) => {
+      w.pr.body = PR_BODY.replace(/^- C1 .*$/m, "");
+    };
+    const unsafe = {
+      safety: { fact: "It has a limit.", status: "unproven", why: "nothing shows it" },
+    } as const;
+    it.each<[string, (w: PrWorld) => void, (ReviewResult | string)?]>([
+      ["CI failed", (w) => Object.assign(w.runs[0] as object, { conclusion: "failure" })],
+      ["the guard failed", guardSays("failure", "The guard failed: HTTP 500")],
+      ["the PR closes no ticket", (w) => (w.pr.closes = [])],
+      ["the PR closes two tickets", (w) => w.pr.closes.push(`${PR_REPO}#8`)],
+      [
+        "there are no criteria",
+        (w) => Object.assign(w.issues[0] as object, { body: "### Goal\n" }),
+      ],
+      ["a criterion is unproven", gone],
+      ["what makes it safe is unproven", () => {}, ship(unsafe)],
+      ["the verdict can't be read", () => {}, "no JSON"],
+    ])("%s", async (_, change, verdict = ship()) => {
+      const { reasons } = await check(change, verdict);
+      expect(staysUndone(reasons)).toEqual(reasons);
+      expect(reasons).toHaveLength(1);
+    });
+
+    it.each<[string, (w: PrWorld) => void]>([
+      [
+        "still runs",
+        (w) => Object.assign(w.runs[0] as object, { status: "queued", conclusion: null }),
+      ],
+      ["hasn't run", (w) => (w.runs = [])],
+    ])("nothing yet while CI %s", async (_, change) => {
+      const { reasons } = await check((w) => {
+        gone(w);
+        change(w);
+      });
+      expect(reasons.length).toBeGreaterThan(1);
+      expect(staysUndone(reasons)).toEqual([]);
+    });
+  });
+
   describe("the guard failing only for want of tests-approved still reaches the user, flagged", () => {
     const changed = ["engine/test/old.test.ts"];
     // The guard's own messages, so a change to its wording breaks this test, not the user's inbox.
@@ -219,13 +261,13 @@ describe("the done check", () => {
         /nope\.png: not in CI's e2e-results on run 900/,
       ],
     ])(
-      "a criterion whose row %s is unproven: done, flagged, never counted as proven",
+      "a criterion whose row %s is unproven, so the PR isn't done, and says why",
       async (_n, c1, why) => {
         const page = await check(row(c1));
         expect(status(page, "C1")).toBe("unproven");
         expect(page.criteria[0]?.why).toMatch(why);
-        expect(page.done).toBe(true);
-        expect(page.flags.join("\n")).toMatch(/C1 is unproven/);
+        expect(page).toMatchObject({ done: false, gatesPass: false, flags: [] });
+        expect(page.reasons.join("\n")).toMatch(/^C1 is unproven/);
       },
     );
 
@@ -287,11 +329,12 @@ describe("the done check", () => {
         row("- C1 `engine/test/answer.test.ts`: inconclusive, it needs a merge."),
       );
       expect(status(page, "C1")).toBe("inconclusive");
-      expect(page.flags.join("\n")).toMatch(/C1 is inconclusive/);
+      expect(page).toMatchObject({ done: false, gatesPass: false, flags: [] });
+      expect(page.reasons.join("\n")).toMatch(/^C1 is inconclusive/);
     });
 
     // The word anywhere in the row keeps the criterion inconclusive: a false inconclusive only
-    // sends the PR to the user flagged, a missed one could count unclear proof as proven.
+    // sends the PR to the user, a missed one could count unclear proof as proven.
     it.each([
       "- C1 Inconclusive: it needs a merge. `engine/test/answer.test.ts`",
       "- C1 **inconclusive** `engine/test/answer.test.ts`",
@@ -368,5 +411,21 @@ describe("the done check", () => {
       expect(page).toMatchObject({ done: false, gatesPass: false });
       expect(page.reasons).toContain("no review verdict yet");
     });
+  });
+});
+
+describe("what the fresh agent tried itself", () => {
+  const ran = { commands: 4, dropped: 0 };
+  const tried = async (over: Partial<ReviewResult>) =>
+    (await check(() => {}, ship(over))).criteria.map(({ checked }) => checked);
+
+  it("is told of a line it met, on this very commit, by running it", async () => {
+    expect(await tried({ ran })).toEqual(["engine/test/answer.test.ts", "answer.png"]);
+    expect(await tried({})).toEqual([undefined, undefined]);
+    expect(await tried({ ran, reviewedHead: "b".repeat(40) })).toEqual([undefined, undefined]);
+    const criteria = (["unmet", "unproven"] as const).map((status, at) => ({
+      ...{ id: `C${at + 1}`, status, proof: "Ran it.", why: "It doesn't." },
+    }));
+    expect(await tried({ ran, criteria })).toEqual([undefined, undefined]);
   });
 });

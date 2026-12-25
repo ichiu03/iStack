@@ -3,6 +3,7 @@ import { type Child, h, type VNode } from "../window/h.ts";
 import {
   type Act,
   type AlfredView,
+  type DecisionsView,
   type DraftView,
   type Figure,
   IDS,
@@ -12,11 +13,16 @@ import {
   type SettingsView,
   type View,
 } from "../window/view.ts";
-import { withTickets } from "./alfred-parts.ts";
+import { checklist, withTickets } from "./alfred-parts.ts";
+import { autopilotSettings } from "./autopilot-parts.ts";
+import { leftovers } from "./clean-up-parts.ts";
+import { decisionBody } from "./decision-parts.ts";
 import { icon } from "./midnight-art.ts";
 import { button, closer, dialog, part, segments } from "./midnight-parts.ts";
-import { nameForm } from "./name-form.ts";
-import { makeReport, reportBody } from "./report-parts.ts";
+import { modelRows } from "./model-rows.ts";
+import { nameForm, outsider } from "./name-form.ts";
+import { approvalsLine, makeReport, repoOf, reportBody } from "./report-parts.ts";
+import { askedParts } from "./wanted-part.ts";
 
 /** A tick each for up to this many shipped tickets; more would be wallpaper. */
 const TICKS = 24;
@@ -39,8 +45,9 @@ const ticks = (figures: Figure[]): Child => {
   );
 };
 
-const results = ({ windows, figures, empty }: ResultsView, act: Act): VNode =>
-  dialog(
+const results = (view: ResultsView, act: Act): VNode => {
+  const { windows, figures, empty } = view;
+  return dialog(
     "results",
     "Results",
     "page",
@@ -57,11 +64,18 @@ const results = ({ windows, figures, empty }: ResultsView, act: Act): VNode =>
     h(
       "div",
       { class: "scroll" },
+      repoOf(view.of),
       figures
-        ? [...figures.slice(0, 1).map(figure), ticks(figures), figures.slice(1).map(figure)]
+        ? [
+            ...figures.slice(0, 1).map(figure),
+            ticks(figures),
+            figures.slice(1).map(figure),
+            approvalsLine(view, "approvals"),
+          ]
         : h("p", { "data-testid": IDS.resultsEmpty, class: "goal" }, empty ?? "Loading…"),
     ),
   );
+};
 
 const log = ({ title, text }: { title: string; text: string }, act: Act): VNode =>
   dialog(
@@ -82,6 +96,20 @@ const log = ({ title, text }: { title: string; text: string }, act: Act): VNode 
     ),
   );
 
+const decisions = (view: DecisionsView, act: Act): VNode =>
+  dialog(
+    "decisions",
+    view.title,
+    "page",
+    h(
+      "div",
+      { class: "page-top" },
+      h("h2", { class: "page-title" }, view.title),
+      closer("decisions", "Close the decision log", act),
+    ),
+    decisionBody(view),
+  );
+
 const report = (view: ReportPanelView, act: Act): VNode =>
   dialog(
     "report",
@@ -100,7 +128,7 @@ const report = (view: ReportPanelView, act: Act): VNode =>
 const names = (view: NamesView, act: Act): VNode =>
   h(
     "section",
-    { class: "names", "aria-label": "Agents’ names" },
+    { key: "names", class: "names", "aria-label": "Agents’ names" },
     h("p", null, "Agents’ names", h("small", null, "Each one gets a name as it starts work")),
     nameForm(view, act, { button: "soft small" }),
     view.error !== null &&
@@ -147,6 +175,7 @@ const settings = (view: SettingsView, act: Act): VNode =>
     h(
       "div",
       { class: "sheet-body" },
+      repoOf(view.of),
       view.error !== null &&
         h("p", { "data-testid": IDS.settingsError, class: "wrong", role: "alert" }, view.error),
       h(
@@ -158,6 +187,7 @@ const settings = (view: SettingsView, act: Act): VNode =>
           if (look) act({ do: "setLook", look });
         }),
       ),
+      autopilotSettings(view, act, "soft small"),
       view.toggles.map(({ id, label, hint, on, disabled }) =>
         button(
           IDS.toggle,
@@ -171,15 +201,9 @@ const settings = (view: SettingsView, act: Act): VNode =>
           h("span", { class: "track" }, h("span", { class: "knob" })),
         ),
       ),
-      h(
-        "div",
-        { class: "setting" },
-        h("p", null, "Usual effort"),
-        segments(IDS.defaultEffort, "Usual effort", view.efforts, (id) => {
-          const effort = (["low", "medium", "high"] as const).find((one) => one === id);
-          if (effort) act({ do: "defaultEffort", effort });
-        }),
-      ),
+      modelRows(view.models, act, {
+        ...{ section: "roles", hint: "covers", row: "role", note: "unusual" },
+      }),
       h(
         "div",
         { class: "setting" },
@@ -192,11 +216,15 @@ const settings = (view: SettingsView, act: Act): VNode =>
           view.syncing ? "Checking GitHub…" : "Check GitHub now",
         ),
       ),
+      outsider(view.outsider, act, {
+        ...{ section: "names", hint: "quiet", error: "wrong", button: "soft small" },
+      }),
+      leftovers(view.leftovers, act, { button: "soft small", error: "wrong" }),
       names(view.names, act), // last: it grows with the list
     ),
   );
 
-const draft = ({ id, title, goal, reasoning, done }: DraftView): VNode =>
+const draft = ({ id, title, goal, reasoning, done, ...asked }: DraftView): VNode =>
   h(
     "article",
     { key: id, class: "draft", "data-testid": IDS.draft },
@@ -223,6 +251,7 @@ const draft = ({ id, title, goal, reasoning, done }: DraftView): VNode =>
         ),
       ),
     ),
+    ...askedParts(asked, part),
   );
 
 /** What was said, Alfred's last line the largest. */
@@ -278,6 +307,7 @@ const alfred = (view: AlfredView, act: Act): VNode => {
       "div",
       { class: "sheet-top" },
       h("h2", null, "Alfred"),
+      repoOf(view.about),
       closer("alfred", "Close Alfred", act),
     ),
     h(
@@ -304,6 +334,7 @@ const alfred = (view: AlfredView, act: Act): VNode => {
               ),
             ),
           ),
+        checklist(view, act),
       ),
     ),
     // Long drafts would push it out of sight, so it stays under them.
@@ -315,11 +346,12 @@ const alfred = (view: AlfredView, act: Act): VNode => {
 
 /** The panel that lies on the dial, in the ticket's place. */
 export const page = (
-  { panel, results: figures, log: text, report: missed }: View,
+  { panel, results: figures, log: text, report: missed, decisions: made }: View,
   act: Act,
 ): Child => {
   if (panel === "report") return report(missed, act);
   if (panel === "results") return results(figures, act);
+  if (panel === "decisions" && made) return decisions(made, act);
   return panel === "log" && text !== null && log(text, act);
 };
 

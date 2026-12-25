@@ -2,20 +2,27 @@
 import type { ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { Alfred } from "./alfred/alfred.ts";
 import { rulesPath } from "./alfred/rules.ts";
 import { buildId, enginePort, settingsPath } from "./api.ts";
-import { Merges } from "./conductor/merges.ts";
-import { Reviews } from "./conductor/reviews.ts";
+import { Cleanups } from "./conductor/cleanup.ts";
 import { Runner } from "./conductor/run.ts";
-import { Starts } from "./conductor/starts.ts";
 import { storePath } from "./conductor/store.ts";
 import { runGh } from "./gh.ts";
+import { everyPlace, othersTemps } from "./kept-places.ts";
 import { ledgerPath } from "./ledger/ledger.ts";
-import { loadPrices } from "./ledger/prices.ts";
+import { keptPrices, loadPrices } from "./ledger/prices.ts";
+import { OtherRepos } from "./other-repos.ts";
+import { type Apart, apart, guarded } from "./private-names.ts";
+import { PSTACK_URL } from "./pstack/copy.ts";
+import { Newest } from "./pstack/newest.ts";
 import { readRepo, registryPath } from "./registry.ts";
+import { RepoWork } from "./repo-work.ts";
+import { readRepos, remoteUrl } from "./repos.ts";
+import { dropLeft } from "./review/check-place.ts";
 import { reviewers } from "./review/reviewers.ts";
+import { roleTerms } from "./roles.ts";
 import { type EngineOptions, startEngine } from "./server.ts";
+import { within } from "./within.ts";
 
 const port = enginePort(process.env);
 const settingsFile = settingsPath(process.env);
@@ -23,22 +30,27 @@ const settingsFile = settingsPath(process.env);
 const registryFile = process.env.ISTACK_REGISTRY || registryPath(import.meta.dirname);
 const ticketsFile = storePath(process.env);
 const ledgerFile = ledgerPath(process.env);
-/** The engine's own files, which no reviewer may read. */
-const engineFiles = [settingsFile, ledgerFile, ticketsFile, `${ticketsFile}-wal`];
+/** All the engine keeps, which neither Alfred nor a reviewer may read. */
+const engineFiles = everyPlace({ ticketsFile, settingsFile, ledgerFile });
+
+/** The engine's home (`~/.istack`), and in it where the fresh agent works (review/check-place.ts). */
+const home = dirname(ticketsFile);
+const checksDir = join(home, "checks");
+
+/** Where repos are fetched from, when ISTACK_REMOTE_URL (for tests) names that instead of GitHub. */
+const remote = remoteUrl(process.env);
 
 /**
  * What runs workers. Beside the ticket store (`~/.istack`): `mirrors/` (the engine's own mirror
  * of each repo, from GitHub), `work/` (each run's private clone) and `runs/` (logs). The engine
- * never touches the user's checkout. ISTACK_REMOTE_URL, for tests, names the repo's origin
- * instead of GitHub.
+ * never touches the user's checkout.
  */
-function dispatch(gh: EngineOptions["gh"]): NonNullable<EngineOptions["dispatch"]> {
-  const home = dirname(ticketsFile);
-  const remoteUrl = process.env.ISTACK_REMOTE_URL;
+function dispatch(gh: EngineOptions["gh"], names: Apart): NonNullable<EngineOptions["dispatch"]> {
   const isolation = {
     mirrorsDir: join(home, "mirrors"),
     workDir: join(home, "work"),
-    ...(remoteUrl && { remote: () => remoteUrl }),
+    apart: names,
+    ...(remote && { remote }),
   };
   const claudeHome = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
   const runner = new Runner({
@@ -47,7 +59,7 @@ function dispatch(gh: EngineOptions["gh"]): NonNullable<EngineOptions["dispatch"
     settingsFile,
     ledgerFile,
     claudeProjects: join(claudeHome, "projects"),
-    prices: () => loadPrices(join(dirname(registryFile), "prices.yaml")),
+    prices: keptPrices(() => loadPrices(join(dirname(registryFile), "prices.yaml"))),
     gh,
     env: process.env,
     isolation,
@@ -72,19 +84,26 @@ function leftOpen(runs: ReturnType<typeof dispatch>) {
 }
 
 try {
-  const gh = runGh();
-  const runs = dispatch(gh);
+  const repo = await readRepo(registryFile);
+  // Whatever goes to GitHub for one repo is looked over for the name of another that may be private.
+  const repos = () => readRepos(settingsFile, repo);
+  const names = apart(runGh(), repos);
+  const gh = guarded(runGh(), names);
+  const runs = dispatch(gh, names);
   // Runs a stopped engine left open, noted before listening but recovered only once this engine
   // holds the port, so an engine that fails to start never touches another's runs.
   const left = leftOpen(runs);
-  const repo = await readRepo(registryFile);
-  const alfred = new Alfred({
-    ...{ storeFile: ticketsFile, registryFile, settingsFile, repo, gh, env: process.env },
-    ...{ rulesDir: rulesPath(import.meta.dirname), engineFiles },
+  const asAlfred = {
+    ...{ storeFile: ticketsFile, registryFile, settingsFile, gh, env: process.env },
+    ...{ own: repo, rulesDir: rulesPath(import.meta.dirname), engineFiles },
     owner: () => runs.runner.owner(),
-    agents: runs.runner.agents,
-    ...(process.env.ISTACK_REMOTE_URL && { url: process.env.ISTACK_REMOTE_URL }),
-  });
+    ...{ agents: runs.runner.agents, prices: runs.runner.deps.prices },
+  };
+  // All that is done for iStack's own repo, and the same for each other one that the settings name.
+  const shared = { runs, asAlfred, tries: { env: process.env }, ...(remote && { remote }) };
+  const work = new RepoWork(shared, { repo });
+  const others = new OtherRepos({ shared, repos });
+  const { alfred, problems, rough, autopilot, tries } = work;
   const server = await startEngine({
     port,
     settingsFile,
@@ -95,24 +114,39 @@ try {
     repo,
     build: await buildId(import.meta.dirname),
     dispatch: runs,
-    alfred,
+    ...{ alfred, problems, rough },
+    ...{ tries, autopilot, others },
   });
+  // Said once, as it starts: from then on whatever would write to GitHub refuses, saying the same.
+  await repos().then(
+    ({ others }) => others.length && console.log(`istack engine: other repos: ${others.length}`),
+    ({ message }: Error) =>
+      console.error(`istack engine: ${message}. Nothing goes to GitHub until it is put right`),
+  );
   console.log(`istack engine listening on http://127.0.0.1:${port} (settings: ${settingsFile})`);
-  // Only once it holds the port, as for runs: reviews what comes into review from here on.
-  const reviews = new Reviews({
-    runner: runs.runner,
-    repo,
-    reviewers: reviewers({ engineFiles }),
+  // Only once it holds the port, as for runs: from here on it works on what is there and what comes.
+  const checkers = reviewers({
+    engineFiles,
+    shut: () => othersTemps(repos),
+    checksDir,
+    terms: () => roleTerms("checker", { registryFile, settingsFile }),
   });
-  reviews.start();
-  // Likewise: starts the work of approvals that asked for it, those left by the last engine too.
-  const starts = new Starts({ ...runs, repo });
-  starts.start();
-  // Likewise: merges by itself what passed everything, while the user's setting is on.
-  const merges = new Merges({ runner: runs.runner, repo });
-  merges.start();
-  // Likewise: settles what a stopped engine left Alfred doing.
-  void alfred.start();
+  work.start({ reviewers: checkers });
+  others.begin({ reviewers: checkers });
+  // Likewise, whether it reviews or not: what the fresh agent of an engine that died left behind.
+  void dropLeft(checksDir).catch((error: Error) =>
+    console.error(`istack engine: the checks' folder: ${error.message}`),
+  );
+  // Likewise: once a day, whether there is a newer pstack. An engine on another store than the user's, as a
+  // test's or a sample's, looks only where ISTACK_PSTACK_URL says.
+  const pstackUrl = process.env.ISTACK_PSTACK_URL || (process.env.ISTACK_DB ? null : PSTACK_URL);
+  const pstack = pstackUrl
+    ? new Newest({ runner: runs.runner, url: pstackUrl, engineFiles })
+    : undefined;
+  pstack?.start();
+  // Likewise: clears this Mac of what was made for tickets that are over, whichever repo they are of.
+  const cleanups = new Cleanups({ runner: runs.runner });
+  cleanups.start();
   if (left.length) {
     // The engine is up by now: a failure here is reported, never a reason to exit.
     await runs.runner
@@ -124,9 +158,9 @@ try {
       )
       .catch((error) => console.error(`istack engine: open runs: ${(error as Error).message}`));
   }
-  const answering = new Set<ServerResponse>();
-  server.prependListener("request", (_req, res) => {
-    answering.add(res);
+  const answering = new Map<ServerResponse, string>();
+  server.prependListener("request", (req, res) => {
+    answering.set(res, `${req.method} ${req.url?.split("?")[0]}`);
     res.once("close", () => answering.delete(res));
   });
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
@@ -138,18 +172,24 @@ try {
       // close() ends idle connections only: one that is busy now ends with its answer, or it would go
       // on being served for as long as it is used.
       server.prependListener("request", (_req, res) => res.setHeader("connection", "close"));
-      for (const res of answering) if (!res.headersSent) res.setHeader("connection", "close");
+      for (const res of answering.keys())
+        if (!res.headersSent) res.setHeader("connection", "close");
       // Starts first: from this call on it claims no run, so shutdown sees every one there is.
-      const ended = Promise.all([
-        starts.stop(),
-        merges.stop(),
-        runs.runner.shutdown(20_000),
-        reviews.stop(),
-        alfred.stop(),
-      ]);
-      const late = new Promise((done) => setTimeout(done, 20_000));
-      await Promise.race([ended, late]).catch(() => false);
-      await closed;
+      // A request that never gets its answer, or has sent only half of itself, holds none of it up for good.
+      const left = await within(20_000, {
+        ...work.stops(),
+        "the work on other repos": others.stop(),
+        "the clean-up": cleanups.stop(),
+        "the runs": runs.runner.shutdown(20_000),
+        ...(pstack && { "the look for a newer pstack": pstack.stop() }),
+        "its answers": closed,
+      });
+      if (left.length) {
+        const owed = [...answering.values()].map((one) => ` (${one})`).join("");
+        console.error(
+          `istack engine: stopped without waiting any longer for ${left.join(", ")}${owed}`,
+        );
+      }
       process.exit(0);
     });
   }

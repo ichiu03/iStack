@@ -19,7 +19,10 @@ export const STARTS_TABLE = `CREATE TABLE starts (
 
 /** What holds up a start whose undo time has passed, and why, in plain words. */
 export interface StartWait {
-  wait: Extract<StartView["state"], "slot" | "daily_limit" | "retrying">;
+  wait: Extract<
+    StartView["state"],
+    "slot" | "daily_limit" | "paused" | "retrying" | "ticket" | "piece" | "question"
+  >;
   why: string;
 }
 
@@ -37,7 +40,10 @@ export interface StartStore {
   queueStart(start: Pick<QueuedStart, "repo" | "number" | "id" | "due_at">): void;
   /** The ticket's queued start, if it has one. */
   start(repo: string, number: number): QueuedStart | undefined;
-  /** The repo's starts whose undo time has passed at `now`, first come first. */
+  /**
+   * The repo's starts whose undo time has passed at `now`: those whose last run was paused, then first come
+   * first. Paused work goes on before any that hasn't begun, however long that has waited.
+   */
   dueStarts(repo: string, now: Date): QueuedStart[];
   /** Notes what holds a start up; does nothing once that start is gone. */
   setStartWait(id: string, wait: StartWait): void;
@@ -51,8 +57,11 @@ export function startStore(db: DatabaseSync): StartStore {
     "INSERT INTO starts (repo, number, id, due_at) VALUES (:repo, :number, :id, :due_at)",
   );
   const one = db.prepare(`SELECT * FROM starts ${key}`);
+  const last = `SELECT outcome FROM attempts AS run WHERE run.repo = starts.repo AND run.number = starts.number
+    ORDER BY run.attempt DESC LIMIT 1`;
   const due = db.prepare(
-    "SELECT * FROM starts WHERE repo = :repo AND due_at <= :now ORDER BY due_at, rowid",
+    `SELECT * FROM starts WHERE repo = :repo AND due_at <= :now
+      ORDER BY (${last}) IS 'paused' DESC, due_at, rowid`,
   );
   const wait = db.prepare("UPDATE starts SET wait = :wait, why = :why WHERE id = :id");
   const drop = db.prepare(`DELETE FROM starts ${key}`);

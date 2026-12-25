@@ -1,5 +1,8 @@
 # Layer goals (from voice alignment with the user, 2026-12-16)
 
+**Partly replaced.** Tickets have no size, runs have no budget of their own, and a ticket's agent may hand code to
+helpers since 2026-12-24 (`istack-plus-pstack.md`). Where that plan or `docs/architecture.md` differs, it wins.
+
 The user's own stated goals, layer by layer. Where this file conflicts with the research report, this file wins.
 
 ## Shape and stack (the user, 2026-12-16)
@@ -107,6 +110,8 @@ the conductor's rules for hard or high-stakes tickets (e.g. high risk, design-he
 failure); low for mechanical work. The effort sits next to the agent in the routing reason, is stored in
 the ledger so the benchmarks show whether high paid off, and the app lets the user pick it (low, medium,
 high) alongside the agent, at dispatch approval or per ticket.
+Replaced 2026-12-23 (`istack-plus-pstack.md`, layer 3): a ticket's complexity sets its effort, and risk no
+longer does. A retry still thinks harder than the run before it.
 
 **Risk levels (proposed starting defaults, pending the user's confirmation):** stored in a per-project
 config file next to `agents.yaml` (e.g. `.istack/risk.yaml`), owned and edited by the user. Drafted by
@@ -181,12 +186,13 @@ attaches the proof itself, and a deliberately weakened test is blocked until the
 branch's existing tests, Playwright end-to-end tests and the test-change guard. Then one fresh AI
 reviewer reads the code, the proof and the agent's transcript, and judges the work against the
 ticket's goal. The user chooses the reviewer: a fresh-context Claude agent by default, or CodeRabbit or Greptile.
-Repeat mistakes become permanent fixes, strongest first: lint rule, then hook, then reviewer rule, and
-a rules-file line only as a last resort.
+Repeat mistakes become permanent fixes, strongest first (the first two added by the user on
+2026-12-24): code that leaves no way to make the mistake, then types that refuse it, then a lint rule
+or a hook, then a test, then a reviewer rule, and a rules-file line only as a last resort.
 
 **Why (confirmed):** agents game tests when they can, so proof must come from CI, not the agent. One
 fresh reviewer catches what tests miss without a reviewer on every step. Turning repeat mistakes into
-lint rules stops the same bug from coming back.
+code, types, lint rules and tests stops the same bug from coming back.
 
 **Quality bar (the user's words, 2026-12-16):** high throughput, but no slop. Everything works, and
 the code is clean and elegant, without repeated functions or helpers, because sloppy code is hard to
@@ -203,7 +209,7 @@ What this means for QA:
   wherever risk or complexity needs them (confirmed by the user); still no per-step reviewers.
 
 **Done when (confirmed):** on three test PRs, a planted bug is caught by CI or the reviewer, a PR that
-weakens a test is blocked, and a mistake the reviewer flags twice becomes a lint rule or hook and
+weakens a test is blocked, and a mistake the reviewer flags twice is stopped by the first of those that works and
 doesn't appear a third time.
 
 ## Layer 7: Human approval

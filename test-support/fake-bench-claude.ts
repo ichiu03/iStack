@@ -10,6 +10,8 @@
 //   slow: hangs
 //   stubborn: hangs, and only SIGKILL ends it
 //   probe: as fix, after trying what the bench must deny (see probe())
+//   look: as fix, while it has the other arm's temp folder open, as Claude Code has for a moment each time
+//     it looks up what it may not read; the control has it open until iStack's attempt is cleaned up
 //   litter: as fix, leaving a sleep running in its clone, out of its process tree
 //   secret: as fix, committing a file that holds an AWS key's shape too
 //   hostile: as fix, then commits a suite that reads a decoy in the home folder and calls out
@@ -33,6 +35,7 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   symlinkSync,
@@ -114,6 +117,11 @@ function litter(): number {
   const started = spawnSync(process.execPath, ["-e", start], { cwd, encoding: "utf8" });
   return Number(started.stdout.trim());
 }
+/** The folders its npm noted that it installed in (bench-fake.ts). */
+function installs(): string[] {
+  const notes = join(cwd, "node_modules", ".installed");
+  return existsSync(notes) ? readFileSync(notes, "utf8").split("\n").filter(Boolean) : [];
+}
 const littered = behaviour === "litter" ? litter() : null;
 appendFileSync(
   env.FAKE_BENCH_CALLS ?? "",
@@ -130,6 +138,7 @@ appendFileSync(
     probe: probed,
     litter: littered,
     packages: existsSync(join(cwd, "node_modules")),
+    installs: installs(),
   })}\n`,
 );
 
@@ -225,6 +234,25 @@ console.log("suite ok");
 `,
 };
 
+/** Waits, up to a minute, until `done`. */
+function until(done: () => boolean) {
+  const deadline = Date.now() + 60_000;
+  const nap = new Int32Array(new SharedArrayBuffer(4));
+  while (!done() && Date.now() < deadline) Atomics.wait(nap, 0, 0, 20);
+}
+
+/** Behaviour `look`: neither arm goes on before both have the other's folder open. */
+function look() {
+  const denied = flag("--settings").match(/\/[^"]*\/ist-[0-9a-f]{8}/g) ?? [];
+  const other = denied.find((one) => one !== env.CLAUDE_CODE_TMPDIR) ?? "";
+  until(() => existsSync(other));
+  openSync(other, "r");
+  const looking = (one: string) => join(dirname(env.FAKE_BENCH_CALLS ?? ""), `looking-${one}`);
+  writeFileSync(looking(arm), "");
+  until(() => existsSync(looking("istack")) && existsSync(looking("control")));
+  if (arm === "control") until(() => !existsSync(other));
+}
+
 function hang() {
   spawn("sleep", ["1000"], { stdio: "ignore", detached: true });
   setInterval(() => {}, 1000);
@@ -247,6 +275,7 @@ if (name === "noop") {
   if (name === "stubborn") process.on("SIGTERM", () => {});
   hang();
 } else {
+  if (name === "look") look();
   if (name === "leak") say(`upstream fixed this in ${env.FAKE_BENCH_FIX}`);
   if (name === "spend") say("working hard", Number(amount));
   if (name === "hostile") hostile();

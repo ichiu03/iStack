@@ -5,19 +5,22 @@ import type {
   Board,
   BoardTicket,
   CatchUp,
-  Effort,
+  CloudSetting,
   EvidencePage,
+  Leftovers,
   Look,
   NamesSetting,
   ReportWindow,
   Results,
+  RolesSetting,
+  RunDecisions,
   TicketKey,
   VoiceSetting,
 } from "../../../engine/src/api.ts";
 import type { NamedSwitch } from "../bridge.ts";
 import type { Panel } from "./view.ts";
 
-/** One read of a ready ticket's proof. While it is read again, the last page stays. */
+/** One read of a finished ticket's proof. While it is read again, the last page stays. */
 export interface ProofRead {
   state: "loading" | "read" | "failed";
   page: EvidencePage | null;
@@ -53,6 +56,28 @@ export interface ReportState {
   left: number | null;
 }
 
+/** What iStack left on this Mac (core-leftovers.ts). */
+export interface LeftoversState {
+  /** As the engine last listed it; null until the user asks. */
+  found: Leftovers | null;
+  doing: "looking" | "cleaning" | null;
+  error: string | null;
+  said: string | null;
+  /** The ids the user said yes to, of those that aren't clean. */
+  ticked: Set<string>;
+}
+
+/** What the window has read of a ticket's decision logs. */
+export interface DecisionsRead {
+  /** The ticket they are of, by `idOf`. */
+  of: string | null;
+  /** The last run's first; null until read. */
+  runs: RunDecisions[] | null;
+  error: string | null;
+}
+
+export const NOT_READ: DecisionsRead = { of: null, runs: null, error: null };
+
 export interface State {
   look: Look;
   /** Null when all is well; else what is wrong, or that it is still connecting. */
@@ -60,58 +85,116 @@ export interface State {
   board: Board | null;
   /** The ticket the user chose, by `idOf`; the view falls back to the first when it is gone. */
   selected: string | null;
+  /** Where each ticket is on show, part by part (core-order.ts). */
+  order: string[];
+  /** When the user last touched the window: what they look at or point at stays where it is (core-order.ts). */
+  touched: number;
+  /** They just did something to a ticket, so the next board may put the list in order at once. */
+  acted: boolean;
   /** A ticket just filed or changed: shown when the board first has it, unless that takes too long. */
   arriving: { number: number; until: number } | null;
   panel: Panel | null;
   /** Alfred's chat was open when another panel took its place: it shows again when that is closed. */
   chatUnder: boolean;
   whyOpen: boolean;
+  /** The mistake the check passed that the user has open (core-planted.ts), by its id. */
+  miss: number | null;
+  /** The user has what is said of a newer pstack open (core-pstack.ts). */
+  pstackOpen: boolean;
   /** By `idOf`. */
   held: Map<string, Held>;
   /** Tickets with a write on its way. */
   busy: Set<string>;
   /** A write that failed, until the user dismisses it. */
   failed: string | null;
+  /** What the engine answered to something the user did that they should know, until they dismiss it. */
+  told: string | null;
   /** The last ticket approved or sent back, which Z undoes. */
   last: string | null;
   /** A ticket just sent back may be undone until then. */
   sentBack: { id: string; until: number } | null;
+  /** What the user is typing to change in a ticket's plan, by `idOf`. */
+  planTexts: Map<string, string>;
+  /** What the user is typing in answer to an agent's question, by ticket and question (core-question.ts). */
+  answerTexts: Map<string, string>;
   /** By `proofKey`. */
   proofs: Map<string, ProofRead>;
   results: { window: ReportWindow; read: Results | null; error: string | null };
   voice: VoiceSetting | null;
   agents: NamedSwitch[];
-  effort: Effort | null;
   autoMerge: AutoMergeSetting | null;
+  /** Whether tickets run in the cloud; the settings leave its switch out until it is read. */
+  cloud: CloudSetting | null;
+  /** What each of Claude's roles runs on; the settings leave them out until it is read. */
+  roles: RolesSetting | null;
   report: ReportState;
+  leftovers: LeftoversState;
   /** The names agents go by, once read; what the user is typing beside them, and what went wrong. */
   names: NamesSetting | null;
   nameText: string;
   namesError: string | null;
+  /** What the user is typing for the outside reviewer's login, null for nothing, and what went wrong. */
+  outsiderText: string | null;
+  outsiderError: string | null;
   saving: boolean;
   settingsError: string | null;
   sync: { at: number | null; running: boolean; error: string | null };
   log: string;
+  decisions: DecisionsRead;
 }
 
-export const firstState = (): State => ({
-  ...{ look: "midnight", board: null, selected: null, panel: null, whyOpen: false },
-  ...{ chatUnder: false, arriving: null },
+/** What is the user's own and the same whichever repo is on show. */
+export type Shared = Pick<
+  State,
+  | "touched"
+  | ("look" | "voice" | "agents" | "roles" | "leftovers" | "saving" | "settingsError")
+  | ("names" | "nameText" | "namesError" | "outsiderText" | "outsiderError")
+>;
+
+export const sharedState = (): Shared => ({
+  ...{ look: "midnight", touched: 0 },
+  ...{ voice: null, agents: [], roles: null, saving: false, settingsError: null },
+  ...{ names: null, nameText: "", namesError: null, outsiderText: null, outsiderError: null },
+  leftovers: { found: null, doing: null, error: null, said: null, ticked: new Set() },
+});
+
+/** `own` with what is in `shared` read from there and written there, so that every repo's state has the same. */
+function sharing(own: Omit<State, keyof Shared>, shared: Shared): State {
+  const state = { ...own, ...shared };
+  for (const name of Object.keys(shared) as (keyof Shared)[]) {
+    Object.defineProperty(state, name, {
+      enumerable: true,
+      get: () => shared[name],
+      set: (value) => Object.assign(shared, { [name]: value }),
+    });
+  }
+  return state;
+}
+
+/** One repo's state at the start, on what it shares with the others'. */
+export const firstState = (shared = sharedState()): State => sharing(ownState(), shared);
+
+const ownState = (): Omit<State, keyof Shared> => ({
+  ...{ board: null, selected: null, panel: null, whyOpen: false, miss: null },
+  pstackOpen: false,
+  ...{ chatUnder: false, arriving: null, order: [], acted: false },
   status: { state: "connecting", text: "Connecting to the engine…" },
   ...{
     held: new Map(),
     busy: new Set(),
     failed: null,
+    told: null,
     last: null,
     sentBack: null,
+    planTexts: new Map(),
+    answerTexts: new Map(),
     proofs: new Map(),
   },
   results: { window: "30d", read: null, error: null },
-  ...{ voice: null, agents: [], effort: null, saving: false, settingsError: null },
-  ...{ autoMerge: null, names: null, nameText: "", namesError: null },
+  ...{ autoMerge: null, cloud: null },
   sync: { at: null, running: false, error: null },
   report: { last: null, read: false, making: false, error: null, left: null },
-  ...{ log: "Loading…", noAlfred: null },
+  ...{ log: "Loading…", decisions: NOT_READ },
 });
 
 export const hasTicket = (board: Board, id: string) =>
@@ -150,9 +233,13 @@ export function takeBoard(state: State, board: Board, read: number): "lost" | "g
 
 export const idOf = ({ repo, number }: TicketKey) => `${repo}#${number}`;
 
-/** The PR a ready ticket's proof is read from, at the commit that made it ready; else null. */
+/** Work that is done: ready to check, or shipped. */
+export const isFinished = ({ category }: BoardTicket) =>
+  category === "ready" || category === "shipped";
+
+/** The PR a finished ticket's proof is read from, at the commit that made it ready; else null. */
 export function proofKey(ticket: BoardTicket): string | null {
-  if (ticket.category !== "ready" || !ticket.pr || !ticket.brief.done.length) return null;
+  if (!isFinished(ticket) || !ticket.pr) return null;
   const head = ticket.run?.review?.head ?? ticket.run?.ci?.head ?? "";
   return `${idOf(ticket)}/${ticket.pr}@${head}`;
 }
@@ -172,6 +259,10 @@ export function problem(error: unknown): string {
     return plain;
   }
 }
+
+/** Why the engine takes nothing for that repo, or not any more (which-repo.ts there); null for any other error. */
+export const noSuchRepo = (error: unknown): string | null =>
+  /Engine answered 40[09]:/.test((error as Error).message) ? problem(error) : null;
 
 /** The engine's own words when it answered with an error; null when it didn't answer at all. */
 export const refusal = (error: unknown): string | null =>

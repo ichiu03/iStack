@@ -1,0 +1,97 @@
+name: Shown on the real app
+
+# iStack's own window, opened, used and filmed inside an agent's run (docs/architecture.md, "Proof on
+# the real app"), with the real Claude Code, a pretend API and a made-up login: no model, no secrets.
+
+on:
+  pull_request:
+    paths:
+      - .claude/skills/verify-istack/**
+      - .github/actions/cloud-machine/**
+      - .github/workflows/shown.yml
+      - engine/src/conductor/claude-worker.ts
+      - engine/src/conductor/cloud-*.ts
+      - engine/src/conductor/evidence.ts
+      - engine/src/conductor/proof-desk.ts
+      - engine/src/conductor/prove-tool.ts
+      - engine/src/conductor/browser.ts
+      - engine/src/prove/**
+      - engine/src/try/left.ts
+      - engine/src/try/lock.ts
+      - test-support/cloud-*.ts
+      - test-support/shown/**
+
+permissions:
+  contents: read
+
+jobs:
+  # The real job of a cloud run, with a made-up login: its agent opens, uses and films the window, and
+  # the app it opened can't find that login (test-support/cloud-app-proof.ts).
+  github:
+    # Not for a ticket's small pull requests (ci/small-pr.ts): it runs on the big one they add up to.
+    if: "!(startsWith(github.head_ref, 'istack/') && contains(github.head_ref, '/piece/') && startsWith(github.base_ref, 'istack/'))"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Actions are pinned to commit SHAs (tag in the comment), as in ci.yml.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The agent's clone has the branch's own commits, not the one GitHub joins them in.
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/cloud-machine
+        with:
+          claude: "true"
+      - run: exec /opt/istack/bin/node test-support/cloud-app-proof.ts "$(git rev-parse HEAD)" "$RUNNER_TEMP/shown"
+      # The same of a web app in another repo, once the first agent's files are gone.
+      - run: |
+          sudo find /home/agent -mindepth 1 -delete
+          exec /opt/istack/bin/node test-support/cloud-web-proof.ts "$RUNNER_TEMP/shown/web"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: shown-on-github
+          path: ${{ runner.temp }}/shown
+          if-no-files-found: ignore
+
+  # A worker on a Mac, whose window the engine opens for it (test-support/shown/mac-proof.ts).
+  mac:
+    # Not for a ticket's small pull requests (ci/small-pr.ts): it runs on the big one they add up to.
+    if: "!(startsWith(github.head_ref, 'istack/') && contains(github.head_ref, '/piece/') && startsWith(github.base_ref, 'istack/'))"
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    # Actions are pinned to commit SHAs (tag in the comment), as in ci.yml.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # As the engine does before a run: behind the lock nothing can be downloaded.
+      - run: node node_modules/electron/install.js
+      - run: npm install --global --prefix "$RUNNER_TEMP/claude" --no-fund --no-audit --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@2.1.354
+      - run: pnpm build
+      # A run that only plans can write its plan, and nothing else.
+      - run: PATH="$RUNNER_TEMP/claude/bin:$PATH" node test-support/shown/look-proof.ts
+      - run: PATH="$RUNNER_TEMP/claude/bin:$PATH" node test-support/shown/mac-proof.ts "$RUNNER_TEMP/shown"
+      # The same of a web app in another repo, which has one port of its own, and of a fresh agent that opens it.
+      - run: pnpm vitest run engine/test/lock-port.test.ts
+      - run: PATH="$RUNNER_TEMP/claude/bin:$PATH" node test-support/shown/web-mac-proof.ts "$RUNNER_TEMP/shown/web"
+      - run: pnpm exec playwright test --trace off e2e/prove-web.spec.ts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: shown-on-${{ matrix.os }}
+          path: ${{ runner.temp }}/shown
+          if-no-files-found: ignore

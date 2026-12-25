@@ -1,57 +1,41 @@
 #!/usr/bin/env bash
 # File Alfred's ticket drafts as GitHub issues. Dry run unless --file is given.
-# Usage: file-drafts.sh <drafts dir> [--file] [--create-labels]
-#   --file           create the issues (only after the user has confirmed)
+# Usage: file-drafts.sh <drafts dir> [--file] [--only <NN>] [--create-labels]
+#   --file           create the issues (only after the user's yes to each)
+#   --only <NN>      check and file draft NN alone; the others may still be unfinished
 #   --create-labels  create labels the repo doesn't have yet (otherwise missing labels are an error)
-# Each draft NN-<slug>.md has front matter with `title:`, then the issue body. Labels are derived
-# from body sections, per the "Label sections:" line in ticket-schema.md, plus its "Fixed labels:". `#T<NN>` in a body
+# Each draft NN-<slug>.md has front matter with `title:` and `type:`, then the issue body. The type
+# becomes a label; the others are derived from body sections, per the "Label sections:" line in ticket-schema.md, plus its "Fixed labels:". `#T<NN>` in a body
 # becomes the issue number of draft NN, in any order. Progress is kept in <dir>/filed.txt, so a
 # rerun after a failure skips what was already filed instead of filing it twice.
+# No draft is filed that names another of the user's repos, unless anyone can read that one (whose.sh).
+# iStack's engine checks that itself before it runs this, and says so with ISTACK_NAMES_CHECKED.
 set -euo pipefail
 
-usage() { echo "usage: file-drafts.sh <drafts dir> [--file] [--create-labels]" >&2; exit 2; }
+usage() { echo "usage: file-drafts.sh <drafts dir> [--file] [--only <NN>] [--create-labels]" >&2; exit 2; }
 [ $# -ge 1 ] || usage
 dir="$1"; shift
-do_file=false; create_labels=false
-for a in "$@"; do
-  case "$a" in
+do_file=false; create_labels=false; only=""
+while [ $# -gt 0 ]; do
+  case "$1" in
     --file) do_file=true ;;
     --create-labels) create_labels=true ;;
-    *) echo "unknown argument: $a" >&2; usage ;;
+    --only) only="${2:-}"; [[ "$only" =~ ^[0-9]+$ ]] || { echo "--only needs a draft's number" >&2; usage; }; shift ;;
+    *) echo "unknown argument: $1" >&2; usage ;;
   esac
+  shift
 done
+if [ -z "${ISTACK_NAMES_CHECKED:-}" ]; then
+  # shellcheck source=whose.sh
+  source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/whose.sh"
+else no_other_repo() { cat > /dev/null; }; fi
 [ -d "$dir" ] || { echo "no such folder: $dir" >&2; exit 1; }
 schema="$(cd "$(dirname "$0")" && pwd)/ticket-schema.md"
-sections="$(sed -n 's/^Label sections:[[:space:]]*//p' "$schema" | head -1)"
+# No pipe into a reader that stops early (grep -q, head): what writes to it then dies of the closed pipe,
+# and pipefail makes a match a failure.
+sections="$(sed -n '/^Label sections:/{s/^Label sections:[[:space:]]*//p;q;}' "$schema")"
 [ -n "$sections" ] || { echo "no 'Label sections:' line in $schema" >&2; exit 1; }
-fixed="$(sed -n 's/^Fixed labels:[[:space:]]*//p' "$schema" | head -1)"   # optional
-# Path rules from risk.yaml ("<rank> <glob>" per line), so a draft can't under-rate a risky path.
-risk_file="${ISTACK_RISK_FILE:-$(git -C "$(dirname "$schema")" rev-parse --show-toplevel)/.istack/risk.yaml}"
-risk_rules=""
-[ -f "$risk_file" ] && risk_rules="$(awk '
-  /^levels:/ {in_l=1; next} in_l && /^[^ #]/ {in_l=0}
-  in_l && /^  [a-z]+:/ {lvl=$1; sub(":", "", lvl); paths=0; next}
-  in_l && /^    paths:/ {paths=1; next} in_l && /^    [a-z]/ {paths=0}
-  in_l && paths && /^      - / {g=$2; gsub(/"/, "", g); print (lvl=="high"?3:lvl=="medium"?2:1), lvl, g}
-' "$risk_file")"
-rank_of() { case "$1" in high) echo 3;; medium) echo 2;; *) echo 1;; esac; }
-check_risk_paths() {  # check_risk_paths <draft> <body file> <stated risk>
-  local stated; stated="$(rank_of "$3")"
-  local files; files="$(awk '$0=="### Files likely touched" {on=1; next} on && /^### / {exit} on' "$2" | grep -oE '`[^`]+`' | tr -d '`')" || true
-  local file rank lvl glob
-  while read -r file; do
-    [ -n "$file" ] || continue
-    while read -r rank lvl glob; do
-      [ -n "$glob" ] || continue
-      # shellcheck disable=SC2053  # the glob is meant to match as a pattern
-      if [[ "$file" == ${glob//\*\*/*} ]] && [ "$rank" -gt "$stated" ]; then
-        echo "$1: '$file' matches '$glob', which .istack/risk.yaml rates $lvl, but Risk says $3. Raise Risk to $lvl and name that rule in Risk reason." >&2
-        exit 1
-      fi
-    done <<< "$risk_rules"
-  done <<< "$files"
-}
-
+fixed="$(sed -n '/^Fixed labels:/{s/^Fixed labels:[[:space:]]*//p;q;}' "$schema")"   # optional
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/alfred.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT
 state="$dir/filed.txt"; touch "$state"
 drafts=("$dir"/[0-9]*.md)
@@ -64,8 +48,54 @@ subst() {  # body file -> stdout, #T<NN> replaced for every draft filed so far
     s/#T(\d+)(?!\d)/exists $m{$1} ? "#$m{$1}" : "#T$1"/ge' "$1"
 }
 
-# Pass 0: check every draft before filing anything.
+named_tests() {  # body file -> the paths its "Changes tests" line names; fails when it can't be read
+  # The engine reads the same line (namedTests in engine/src/conductor/named-tests.ts).
+  perl -0777 -ne '
+    utf8::decode($_);
+    s/<!--.*?(?:-->|\z)//gs; s/\r\n?/\n/g;
+    my $said = () = /^[^A-Za-z0-9_\n]*changes[^\S\n]+tests[^A-Za-z0-9_\n]*:/gim;
+    exit 0 unless $said;
+    s/^ {0,3}(`{3,}+|~{3,}+).*?(?:^ {0,3}\1[`~]*[ \t]*$|\z)//gms;
+    my $another = qr/`[^`\s]+`[\s*_]*:|(?:^|\s)[^\s`\/]+\/[^\s`]+:(?=\s|\z)/;
+    my ($under) = /^### Risk reason[ \t]*\n(.*?)(?=^#{1,3}\s|\z)/ims or exit 1;
+    my ($list, $rest) = $under =~ /^\*\*Changes tests:\*\*(.*?)(?=\n\s*(?:\n|\z|\*\*|[-+*] |#)|\z)(.*)\z/ms or exit 1;
+    exit 1 if $said > 1 or $rest =~ $another;
+    $list =~ s/\s+/ /g; $list =~ s/^ | $//g;
+    for (split /;\s+(?=`)/, $list, -1) {
+      m{^`(?!/)((?!(?:[^`\s]*/)?\.{0,2}(?:/|`))[^`\s*?{}|<>\\,;:"]*[^`\s*?{}|<>\\,;:"/]\.[A-Za-z0-9_-]+)`: +(\S.*)$} or exit 1;
+      my ($path, $why) = ($1, $2);
+      exit 1 if $why =~ $another or length $path > 300 or $path =~ /[\p{Cc}\x{202a}-\x{202e}\x{2066}-\x{2069}]/;
+      utf8::encode($path);
+      push @paths, $path;
+    }
+    exit 1 unless @paths;
+    print "$_\n" for @paths' "$1"
+}
+check_tests() {  # draft, body file: every test it names is a file on the default branch
+  local path at type
+  named_tests "$2" > "$tmp/tests" || {
+    echo "$1: \"**Changes tests:**\" has to be one line under ### Risk reason, only when there are any, with the path of each test's file in it and \"; \" between them: \`path\`: why; \`path\`: why" >&2; exit 1; }
+  while read -r path; do
+    at="$(printf '%s' "$path" | perl -pe 's/([^A-Za-z0-9_.\/~-])/sprintf "%%%02X", ord $1/ge')"
+    if type="$(gh api "repos/{owner}/{repo}/contents/$at" --jq 'if type == "array" then "dir" else .type end' 2> "$tmp/err" < /dev/null)"; then
+      [ "$type" != dir ] || { echo "$1: names a folder, not a test: $path" >&2; exit 1; }
+    elif grep -q 'HTTP 404' "$tmp/err"; then echo "$1: names a test that isn't on the default branch: $path" >&2; exit 1
+    else cat "$tmp/err" >&2; echo "gh api failed: couldn't look for $path" >&2; exit 1; fi
+  done < "$tmp/tests"
+}
+
 all_nn=" "; for f in "${drafts[@]}"; do all_nn="$all_nn$(nn_of "$f") "; done
+if [ -n "$only" ]; then  # that draft, and those filed before it, whose references may need its number
+  case "$all_nn" in *" $only "*) ;; *) echo "no draft $only in $dir" >&2; exit 1 ;; esac
+  picked=()
+  for f in "${drafts[@]}"; do
+    nn="$(nn_of "$f")"
+    if [ "$nn" = "$only" ] || [ -n "$(num_of "$nn")" ]; then picked+=("$f"); fi
+  done
+  drafts=("${picked[@]}")
+fi
+
+# Pass 0: check every draft before filing anything.
 wanted=""
 for f in "${drafts[@]}"; do
   nn="$(nn_of "$f")"
@@ -74,22 +104,30 @@ for f in "${drafts[@]}"; do
        END { exit closed ? 0 : 1 }' "$f" || { echo "$f: needs front matter opened and closed by ---" >&2; exit 1; }
   awk 'NR==1 {fm=1; next} fm && $0=="---" {exit} fm {print}' "$f" > "$tmp/$nn.front"
   awk 'NR==1 {fm=1; next} fm && $0=="---" {fm=0; next} !fm {print}' "$f" > "$tmp/$nn.body"
-  title="$(sed -n 's/^title:[[:space:]]*//p' "$tmp/$nn.front" | head -1 | sed -E 's/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/')"
+  title="$(sed -n '/^title:/{s/^title:[[:space:]]*//p;q;}' "$tmp/$nn.front" | sed -E 's/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/')"
   [ -n "$title" ] || { echo "$f: no title in front matter" >&2; exit 1; }
   printf '%s' "$title" > "$tmp/$nn.title"
   grep -q '[^[:space:]]' "$tmp/$nn.body" || { echo "$f: empty body" >&2; exit 1; }
   for ref in $(grep -oE '#T[0-9]+' "$tmp/$nn.body" | sort -u | sed 's/#T//'); do
     case "$all_nn" in *" $ref "*) ;; *) echo "$f: refers to #T$ref, but there is no draft $ref" >&2; exit 1;; esac
   done
+  cat "$tmp/$nn.front" "$tmp/$nn.body" | no_other_repo "$f"
+  [ -n "$(num_of "$nn")" ] || check_tests "$f" "$tmp/$nn.body"   # one filed already passed this
   : > "$tmp/$nn.labels"
-  IFS=',' read -ra pairs <<< "$sections"
+  type="$(awk '$1=="type:" {print $2; exit}' "$tmp/$nn.front")"; pairs="$sections"
+  if [ -n "$type" ]; then echo "type:$type" >> "$tmp/$nn.labels"; wanted="${wanted}type:$type"$'\n'
+  elif grep -qx '### Type' "$tmp/$nn.body"; then pairs="Type=type,$sections"   # the format before this one
+  else echo "$f: no type in front matter (needed for the type label)" >&2; exit 1; fi
+  for sec in Complexity Size; do   # tickets had these until 2026-12-24
+    if grep -qx "### $sec" "$tmp/$nn.body"; then pairs="$pairs,$sec=$(tr 'CS' 'cs' <<< "$sec")"; fi
+  done
+  IFS=',' read -ra pairs <<< "$pairs"
   for p in "${pairs[@]}"; do
     sec="$(echo "${p%%=*}" | xargs)"; prefix="$(echo "${p#*=}" | xargs)"
     val="$(awk -v h="### $sec" '$0==h {on=1; next} on && /^### / {exit} on && NF {print $1; exit}' "$tmp/$nn.body" | sed -E 's/[^A-Za-z0-9_-]+$//')"
     [ -n "$val" ] || { echo "$f: section '### $sec' is missing or empty (needed for the $prefix label)" >&2; exit 1; }
     echo "$prefix:$val" >> "$tmp/$nn.labels"; wanted="$wanted$prefix:$val"$'\n'
   done
-  check_risk_paths "$f" "$tmp/$nn.body" "$(sed -n 's/^risk://p' "$tmp/$nn.labels" | head -1)"
   IFS=',' read -ra extra <<< "$fixed"
   for l in "${extra[@]:-}"; do
     l="$(echo "$l" | xargs)"; [ -n "$l" ] || continue
@@ -97,9 +135,11 @@ for f in "${drafts[@]}"; do
   done
 done
 
+echo "risk: as each ticket states it, not checked here. It is checked against the files the finished change touches."
+
 existing="$(gh label list --limit 500 --json name -q '.[].name')" || { echo "gh label list failed" >&2; exit 1; }
 missing="$(printf '%s' "$wanted" | sort -u | while read -r l; do
-  [ -n "$l" ] && ! printf '%s\n' "$existing" | grep -qxF "$l" && echo "$l"; done || true)"
+  [ -n "$l" ] && ! grep -qxF "$l" <<< "$existing" && echo "$l"; done || true)"
 if [ -n "$missing" ]; then
   if ! $create_labels; then
     echo "labels missing from the repo: $(echo $missing). Rerun with --create-labels once the user agrees." >&2; exit 1
@@ -107,6 +147,13 @@ if [ -n "$missing" ]; then
   for l in $missing; do
     if $do_file; then gh label create "$l" >/dev/null && echo "created label $l"; else echo "would create label $l"; fi
   done
+fi
+
+# What was made for these drafts (rough.sh) and that none of them names.
+if [ -f "$dir/rough.txt" ]; then
+  while read -r id; do
+    grep -qF -- "$id" "$dir"/[0-9]*.md || echo "note: no draft names $id, which was made for them: put its line in one's Why, unless the user let it go" >&2
+  done < "$dir/rough.txt"
 fi
 
 # Pass 1: create each issue not yet filed.

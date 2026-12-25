@@ -1,26 +1,32 @@
 // The user's settings file, shared with Alfred's voice-mode.sh: `key=value` lines outside the repo.
-// Keys: `voice=on|off`, `effort=low|medium|high`, `look=arcade|kitchen|midnight`,
-// `auto_merge=on|off`, `agent.<name>=on|off`. Unknown lines are kept.
-// `names=Bob,Ricky,…`, `agent.<name>=on|off`. Unknown lines are kept.
+// Keys: `voice=on|off`, `look=arcade|kitchen|midnight`, `auto_merge=on|off`, `daily_limit=on|off`,
+// `outside_reviewer=<a login on GitHub>`, `planted=on|off`, `planted_every=<1 to 999>`, `cloud=on|off`, `cloud_at_once=<1 to 99>`, `cloud_key=<a public key>` (`pnpm cloud-key`),
+// `names=Bob,Ricky,…`, `agent.<name>=on|off`, `role.<role>.model=<a model id>`, `role.<role>.effort=low|medium|high`,
+// `repo.<owner>/<name>=on|off` (another repo to work on: read in repos.ts, written by hand). Unknown lines are kept, like the `effort=`
+// an older version saved.
 import { randomUUID } from "node:crypto";
 import { mkdir, open, rename, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
-  DEFAULT_EFFORT,
+  type CloudSetting,
   DEFAULT_LOOK,
   EFFORTS,
-  type Effort,
   LOOKS,
   type Look,
   MOST_NAMES,
   type NamesSetting,
+  type PlantedSetting,
+  type Role,
+  type RoleTerms,
   STARTING_NAMES,
   type Voice,
   type VoiceSetting,
 } from "./api.ts";
+import { readPublicKey } from "./conductor/cloud-seal.ts";
 import { readLines } from "./lines.ts";
 import { cleanNames, faultOf } from "./names.ts";
+import { plain } from "./review/plain.ts";
 
 /** The value of the last `key=` line, or undefined when there is none. */
 async function readSetting(file: string, key: string): Promise<string | undefined> {
@@ -98,6 +104,12 @@ export async function withLock<T>(file: string, work: () => Promise<T>): Promise
   }
 }
 
+/** The same for work that is no setting's write but must wait for what a setting lets start. */
+export async function whileNothingStarts<T>(file: string, work: () => Promise<T>): Promise<T> {
+  await mkdir(dirname(file), { recursive: true });
+  return withLock(file, work);
+}
+
 // Writes also queue up within the engine, so its own writes never wait on each other's lock.
 let writes: Promise<unknown> = Promise.resolve();
 
@@ -141,11 +153,6 @@ async function readOneOf<T extends string>(
   return values.find((value) => value === saved) ?? fallback;
 }
 
-export const readEffort = (file: string): Promise<Effort> =>
-  readOneOf(file, "effort", EFFORTS, DEFAULT_EFFORT);
-
-export const writeEffort = (file: string, effort: Effort) => writeSetting(file, "effort", effort);
-
 export const readLook = (file: string): Promise<Look> =>
   readOneOf(file, "look", LOOKS, DEFAULT_LOOK);
 
@@ -156,6 +163,67 @@ export const readAutoMerge = (file: string): Promise<Voice> =>
   readOneOf<Voice>(file, "auto_merge", ["on", "off"], "off");
 
 export const writeAutoMerge = (file: string, on: Voice) => writeSetting(file, "auto_merge", on);
+
+/**
+ * The outside reviewer's login on GitHub; "" while there is none. A line that is no login is given as it
+ * is: nobody goes by it, so a PR waits for the user, and never goes in as if nobody were named.
+ */
+export const readOutsideReviewer = async (file: string): Promise<string> =>
+  plain((await readSetting(file, "outside_reviewer"))?.trim() ?? "", 60);
+
+export const writeOutsideReviewer = (file: string, login: string) =>
+  writeSetting(file, "outside_reviewer", login);
+
+/** How many runs may be in the cloud at once unless the user says; GitHub's free plan runs 20 jobs. */
+const CLOUD_AT_ONCE = 5;
+
+/** Whether tickets run in the cloud, which only a valid `on` says, and how many at once. */
+export async function readCloud(file: string): Promise<CloudSetting> {
+  const cloud = await readOneOf<Voice>(file, "cloud", ["on", "off"], "off");
+  const saved = (await readSetting(file, "cloud_at_once")) ?? "";
+  return { cloud, at_once: /^[1-9]\d?$/.test(saved) ? Number(saved) : CLOUD_AT_ONCE };
+}
+
+/**
+ * The public half of the key GitHub's machines open what they are sent with (conductor/cloud-key.ts);
+ * undefined until it is set up, or when the line isn't one.
+ */
+export async function readCloudKey(file: string): Promise<string | undefined> {
+  const saved = await readSetting(file, "cloud_key");
+  try {
+    return saved && readPublicKey(saved) ? saved : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export const writeCloudKey = (file: string, key: string) => writeSetting(file, "cloud_key", key);
+
+export const writeCloud = (file: string, on: Voice) => writeSetting(file, "cloud", on);
+
+/**
+ * Whether the daily money limit holds: only a valid `off` lifts it, so it holds too while the file
+ * can't be read.
+ */
+export const readDailyLimit = (file: string): Promise<Voice> =>
+  readOneOf<Voice>(file, "daily_limit", ["on", "off"], "on").catch(() => "on");
+
+export const writeDailyLimit = (file: string, on: Voice) => writeSetting(file, "daily_limit", on);
+
+/** How many changes are checked for each one that is planted, unless the user says. */
+const PLANTED_EVERY = 20;
+
+/** Whether the final check is given a change that is wrong on purpose now and then, and how often. */
+export async function readPlanted(
+  file: string,
+): Promise<Pick<PlantedSetting, "planted" | "every">> {
+  const planted = await readOneOf<Voice>(file, "planted", ["on", "off"], "on");
+  const saved = (await readSetting(file, "planted_every")) ?? "";
+  return { planted, every: /^[1-9]\d{0,2}$/.test(saved) ? Number(saved) : PLANTED_EVERY };
+}
+
+export const writePlanted = (file: string, on: Voice) => writeSetting(file, "planted", on);
+
 /** The names agents go by. A name in the file the engine wouldn't save is passed over. */
 export async function readNames(file: string): Promise<NamesSetting> {
   const saved = cleanNames([(await readSetting(file, "names")) ?? ""]);
@@ -178,6 +246,18 @@ export async function readAgentChoices(file: string): Promise<Record<string, boo
   const saved = [...choices].filter(([, value]) => value === "on" || value === "off");
   return Object.fromEntries(saved.map(([name, value]) => [name, value === "on"]));
 }
+
+/** What the user has a role run on instead of the usual; either is left out while it is the usual. */
+export async function readRole(file: string, role: Role): Promise<Partial<RoleTerms>> {
+  const model = await readSetting(file, `role.${role}.model`);
+  const saved = await readSetting(file, `role.${role}.effort`);
+  const effort = EFFORTS.find((one) => one === saved);
+  return { ...(model && { model }), ...(effort && { effort }) };
+}
+
+/** Saves one of them; an empty value puts the usual back. */
+export const writeRole = (file: string, role: Role, of: keyof RoleTerms, value: string) =>
+  writeSetting(file, `role.${role}.${of}`, value);
 
 export const writeAgent = (file: string, name: string, enabled: boolean) =>
   writeSetting(file, `agent.${name}`, enabled ? "on" : "off");

@@ -8,25 +8,27 @@ import {
   type AgentSwitches,
   type AutoMergeSetting,
   buildId,
-  type CatchUp,
+  type CallAnswer,
   type CatchUpAnswer,
-  type Effort,
   engineLogPath,
   enginePort,
   type Look,
   plainName,
   type ReportWindow,
+  type Role,
+  type RoleTerms,
   type TicketKey,
   type Voice,
 } from "../../engine/src/api.ts";
-import type { Channel, ConnectionState, NamedSwitch } from "./bridge.ts";
+import type { AppChannel, ConnectionState, NamedSwitch, RepoChannel } from "./bridge.ts";
 import * as engine from "./engine-client.ts";
-import { isRepoPage, pullLinks, reportLinks } from "./evidence-links.ts";
-import { isIssueUrl } from "./issue-link.ts";
-import { keep, keptPath, readKept } from "./kept.ts";
+import { keep, keptPath, readKept, shownPath } from "./kept.ts";
 import { launchMode } from "./launch-mode.ts";
-import { logPaths, readRunLog } from "./run-log.ts";
+import { presence } from "./present.ts";
+import { Reach } from "./reach.ts";
+import { readRunLog } from "./run-log.ts";
 import { sessionEnd } from "./session-end.ts";
+import { aboutRepo, OWN, REPO, type Which, whichOf } from "./which.ts";
 
 // Built to dist/app/src/main.js; the repo root is three folders up.
 const root = resolve(import.meta.dirname, "../../..");
@@ -71,7 +73,7 @@ const connection = (async () =>
   }))();
 connection.catch(() => {}); // reported to the window through "engine:connection"
 
-const handle = (channel: Channel, handler: (...args: never[]) => Promise<unknown>) =>
+const handle = (channel: AppChannel, handler: (...args: never[]) => Promise<unknown>) =>
   ipcMain.handle(channel, (_event, ...args) => handler(...(args as never[])));
 
 handle("engine:connection", async (): Promise<ConnectionState> => {
@@ -81,21 +83,50 @@ handle("engine:connection", async (): Promise<ConnectionState> => {
     return { ok: false, error: (error as Error).message };
   }
 });
-const url = async () => (await connection).url;
-handle("settings:get", async () => engine.getSettings(await url()));
-handle("settings:voice", async (voice: Voice) => engine.putVoice(await url(), voice));
+
+/** What a request is about: which repo, and where the engine answers for that one. */
+interface About {
+  which: Which;
+  url(): Promise<string>;
+}
+/**
+ * Answers a request about one repo, which the window names after all else it says (preload.cts). The engine
+ * is reached only through `url`, so that none can go out without the repo.
+ */
+const about = (channel: RepoChannel, handler: (at: About, ...args: never[]) => Promise<unknown>) =>
+  ipcMain.handle(channel, async (_event, ...args) => {
+    const which = whichOf(args.pop());
+    const url = async () => aboutRepo((await connection).url, which);
+    return handler({ which, url }, ...(args as never[]));
+  });
+
+/** The repos besides iStack's own that are on, as the engine last said. */
+let others: string[] = [];
+handle("repos:get", async () => {
+  const view = await engine.getRepos((await connection).url);
+  others = view.repos.flatMap(({ repo, own, on }) => (on && !own ? [repo] : []));
+  return view;
+});
+const shownFile = shownPath(process.env);
+handle("shown:get", async () => {
+  const kept = readKept(shownFile);
+  return REPO.test(kept) ? kept : "";
+});
+handle("shown:keep", async (repo: string) => keep(shownFile, repo));
+
+about("settings:get", async ({ url }) => engine.getSettings(await url()));
+about("settings:voice", async ({ url }, voice: Voice) => engine.putVoice(await url(), voice));
 const named = ({ agents }: AgentSwitches): NamedSwitch[] =>
   agents.map((agent) => ({ ...agent, label: plainName(agent.name) }));
-handle("agents:get", async () => named(await engine.getAgents(await url())));
-handle("agents:set", async (name: string, enabled: boolean) =>
+about("agents:get", async ({ url }) => named(await engine.getAgents(await url())));
+about("agents:set", async ({ url }, name: string, enabled: boolean) =>
   named(await engine.putAgent(await url(), name, enabled)),
 );
-handle("effort:get", async () => engine.getEffort(await url()));
-handle("effort:set", async (effort: Effort) => engine.putEffort(await url(), effort));
-handle("look:get", async () => engine.getLook(await url()));
-handle("look:set", async (look: Look) => engine.putLook(await url(), look));
-handle("names:get", async () => engine.getNames(await url()));
-handle("names:set", async (names: string[]) => engine.putNames(await url(), names));
+about("look:get", async ({ url }) => engine.getLook(await url()));
+about("look:set", async ({ url }, look: Look) => engine.putLook(await url(), look));
+about("names:get", async ({ url }) => engine.getNames(await url()));
+about("names:set", async ({ url }, names: string[]) => engine.putNames(await url(), names));
+about("outside:set", async ({ url }, login: string) => engine.putOutside(await url(), login));
 
 /** Whether the engine merges by itself, as it last said: quitting can't wait to ask. */
 let autoMerge: Voice = "off";
@@ -103,81 +134,135 @@ const keepAutoMerge = (setting: AutoMergeSetting) => {
   autoMerge = setting.auto_merge;
   return setting;
 };
-handle("auto-merge:get", async () => keepAutoMerge(await engine.getAutoMerge(await url())));
-handle("auto-merge:set", async (on: Voice) =>
+about("auto-merge:get", async ({ url }) => keepAutoMerge(await engine.getAutoMerge(await url())));
+about("auto-merge:set", async ({ url }, on: Voice) =>
   keepAutoMerge(await engine.putAutoMerge(await url(), on)),
 );
+about("cloud:get", async ({ url }) => engine.getCloud(await url()));
+about("cloud:set", async ({ url }, on: Voice) => engine.putCloud(await url(), on));
+about("roles:get", async ({ url }) => engine.getRoles(await url()));
+about("roles:set", async ({ url }, role: Role, change: Partial<RoleTerms>) =>
+  engine.putRole(await url(), role, change),
+);
 
-/** The last report of what the user missed that the window was given: its pull requests may open. */
-let report: CatchUp | null = null;
-const keepReport = (answer: CatchUpAnswer) => {
-  report = answer.report;
+about("daily-limit:set", async ({ url }, on: Voice) => engine.putDailyLimit(await url(), on));
+about("planted:set", async ({ url }, on: Voice) => engine.putPlanted(await url(), on));
+about("pstack:answer", async ({ url }, id: number, use: boolean) =>
+  engine.answerPstack(await url(), id, use),
+);
+about("planted:seen", async ({ url }, id: number) => engine.seePlanted(await url(), id));
+
+about("autopilot:on", async ({ url }, { version, bed }: { version: string; bed: boolean }) =>
+  engine.autopilotOn(await url(), String(version), bed === true),
+);
+about("autopilot:off", async ({ url }) => engine.autopilotOff(await url()));
+
+/** What the window may open and read, from the boards and the reports that the engine gave. */
+const reach = new Reach();
+const keepReport = (which: Which, answer: CatchUpAnswer) => {
+  reach.report(which, answer.report);
   return answer;
 };
-handle("catch-up:get", async () => keepReport(await engine.getCatchUp(await url())));
-handle("catch-up:make", async () => keepReport(await engine.makeCatchUp(await url(), "requested")));
-handle("catch-up:seen", async (id: string) => {
+about("catch-up:get", async ({ which, url }) =>
+  keepReport(which, await engine.getCatchUp(await url())),
+);
+about("catch-up:make", async ({ which, url }) =>
+  keepReport(which, await engine.makeCatchUp(await url(), "requested")),
+);
+about("catch-up:seen", async ({ url }, id: string) => {
   // It came to a window nobody sees any more: it stays new, for the next time the app opens.
   if (ending.leaving()) throw new Error("iStack is quitting");
   return engine.seenCatchUp(await url(), id);
 });
-handle("ledger:results", async (window: ReportWindow) => engine.getResults(await url(), window));
+about("calls:get", async ({ url }) => engine.getCalls(await url()));
+about("calls:answer", async ({ url }, answer: CallAnswer) =>
+  engine.answerCall(await url(), answer),
+);
+about("drafts:get", async ({ url }) => engine.getDrafts(await url()));
+about("drafts:write", async ({ url }, write: engine.DraftWrite, body: object) =>
+  engine.writeDraft(await url(), write, body),
+);
+about("rough:get", async ({ url }) => engine.getRough(await url()));
+about("rough:say", async ({ url }, says: engine.RoughSays, id: string) =>
+  engine.sayRough(await url(), says, id),
+);
+about("rough:open", async ({ url }, id: string) => {
+  const { path } = await engine.roughPage(await url(), id);
+  // The page holds what Alfred made in a frame that reaches nothing (engine/src/rough/page.ts).
+  const problem = await shell.openPath(path);
+  if (problem) throw new Error(problem);
+});
+about("ledger:results", async ({ url }, window: ReportWindow) =>
+  engine.getResults(await url(), window),
+);
 
-// What the last board the engine gave lets the window reach: its pull requests and its runs' logs,
-// which stay readable once a run ends: that is when its log says why.
-let repo = "";
-let pulls = new Set<string>();
-let logs = new Map<string, string>();
-handle("conductor:board", async () => {
+about("conductor:board", async ({ which, url }) => {
   const board = await engine.getBoard(await url());
-  repo = board.repo;
-  pulls = new Set(pullLinks(board));
-  logs = logPaths(board, logs);
+  reach.board(which, board);
   return board;
 });
-handle("conductor:log", async (key: TicketKey) => readRunLog(logs, key));
-handle("conductor:sync", async () => engine.syncTickets(await url()));
-handle("conductor:resume", async () => engine.resumeReviews(await url()));
-handle("conductor:decide", async (decision: engine.Decision, key: TicketKey, extra?: object) =>
-  engine.decide(await url(), decision, key, extra),
+about("conductor:log", async (_at, key: TicketKey) => readRunLog(reach.logs, key));
+about("conductor:decisions", async ({ url }, key: TicketKey) =>
+  engine.getDecisions(await url(), key),
 );
-handle("evidence:get", async (pr: number) => {
+about("conductor:sync", async ({ url }) => engine.syncTickets(await url()));
+about("conductor:resume", async ({ url }) => engine.resumeReviews(await url()));
+about(
+  "conductor:decide",
+  async ({ url }, decision: engine.Decision, key: TicketKey, extra?: object) =>
+    engine.decide(await url(), decision, key, extra),
+);
+about("leftovers:get", async ({ url }) => engine.getLeftovers(await url()));
+about("leftovers:clean", async ({ url }, ids: { shown: string[]; yes: string[] }) =>
+  engine.cleanLeftovers(await url(), ids),
+);
+const aPr = (pr: number) => {
   if (!Number.isSafeInteger(pr) || pr <= 0) throw new Error("pr must be a PR number");
-  return engine.getEvidence(await url(), pr);
-});
+  return pr;
+};
+about("evidence:get", async ({ url }, pr: number) => engine.getEvidence(await url(), aPr(pr)));
+about("try:start", async ({ url }, pr: number, head: string) =>
+  engine.startTry(await url(), aPr(pr), String(head)),
+);
+about("try:stop", async ({ url }) => engine.stopTry(await url()));
 
-handle("alfred:get", async () => engine.getAlfred(await url()));
-handle("alfred:write", async (write: engine.AlfredWrite, body: object) =>
+about("alfred:get", async ({ url }) => engine.getAlfred(await url()));
+about("alfred:write", async ({ url }, write: engine.AlfredWrite, body: object) =>
   engine.writeAlfred(await url(), write, body),
 );
-const unsentFile = keptPath(process.env, "unsent-words");
-handle("unsent:get", async () => readKept(unsentFile));
-handle("unsent:keep", async (text: string) => keep(unsentFile, text));
-const ticketFile = keptPath(process.env, "last-ticket");
-handle("ticket:last", async () => readKept(ticketFile));
-handle("ticket:keep", async (id: string) => keep(ticketFile, id));
+const unsentFile = ({ which }: About) => keptPath(process.env, "unsent-words", which);
+about("unsent:get", async (at) => readKept(unsentFile(at)));
+about("unsent:keep", async (at, text: string) => keep(unsentFile(at), text));
+const ticketFile = ({ which }: About) => keptPath(process.env, "last-ticket", which);
+about("ticket:last", async (at) => readKept(ticketFile(at)));
+about("ticket:keep", async (at, id: string) => keep(ticketFile(at), id));
 // macOS only: what its own Edit menu's Start Dictation sends to the focused field. macOS doesn't say
 // whether dictation started, so true means only that it was asked to.
-ipcMain.handle("alfred:dictate" satisfies Channel, ({ sender }) => {
+ipcMain.handle("alfred:dictate" satisfies AppChannel, ({ sender }) => {
   if (process.platform !== "darwin") return false;
   sender.focus();
   Menu.sendActionToFirstResponder("startDictation:");
   return true;
 });
 
-/** The pages the window may open in the user's browser, and nothing else. */
-const opens = (target: string) =>
-  isIssueUrl(target) ||
-  isRepoPage(target, repo) ||
-  pulls.has(target) ||
-  reportLinks(repo, report).includes(target);
+/** Whether the user has the window in front of them (present.ts); asked for once the app is ready. */
+let isPresent: ReturnType<typeof presence> | null = null;
+ipcMain.handle("window:present" satisfies AppChannel, ({ sender }) => {
+  isPresent ??= presence(powerMonitor);
+  return isPresent(BrowserWindow.fromWebContents(sender));
+});
 
 const mode = launchMode(process.env, process.platform);
 if (mode.accessory) app.setActivationPolicy("accessory");
 
 const ending = sessionEnd({
   isOn: () => autoMerge === "on",
-  report: async () => engine.makeCatchUp(await url(), "session_end"),
+  // One for each repo, as each has its own; one that can't be made keeps no other from being waited for.
+  report: async () => {
+    const { url } = await connection;
+    const make = (which: Which) => engine.makeCatchUp(aboutRepo(url, which), "session_end");
+    return Promise.allSettled([OWN, ...others].map(make));
+  },
   hide: () => {
     for (const window of BrowserWindow.getAllWindows()) window.hide();
   },
@@ -203,7 +288,7 @@ app.whenReady().then(() => {
   window.webContents.on("will-navigate", (event) => event.preventDefault());
   // The window itself opens nothing; the repo's page, a ticket's issue or a pull request goes to the browser.
   window.webContents.setWindowOpenHandler(({ url: target }) => {
-    if (opens(target)) {
+    if (reach.opens(target)) {
       shell.openExternal(target).catch((error: Error) => {
         console.error(`Couldn't open ${target} in the browser: ${error.message}`);
       });

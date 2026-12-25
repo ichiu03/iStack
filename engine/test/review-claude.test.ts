@@ -1,16 +1,22 @@
-import { chmod, lstat, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { fakePrGh, prWorld } from "../../test-support/github-pr-fake.ts";
-import { BASE_AGENTS, originWithPr, REPO } from "../../test-support/review-fixtures.ts";
 import {
+  BASE_AGENTS,
+  originWithPr,
+  REPO,
+  reviewInput,
+} from "../../test-support/review-fixtures.ts";
+import { checkBrief } from "../src/review/check-words.ts";
+import {
+  brief,
   claudeReviewer,
-  REVIEW_EFFORT,
-  REVIEW_MODEL,
   reviewArgs,
   reviewEnv,
   reviewerSettings,
+  writeReviewFolder,
 } from "../src/review/claude.ts";
 import { gatherInput } from "../src/review/gather.ts";
 import { runReview } from "../src/review/port.ts";
@@ -29,7 +35,9 @@ describe("the Claude reviewer's command", () => {
     expect(reviewArgs(run)).toEqual([
       "-p",
       "--output-format",
-      "json",
+      "stream-json",
+      "--verbose",
+      "--include-partial-messages",
       "--restricted",
       "--tools",
       "Read,Glob,Grep",
@@ -59,7 +67,6 @@ describe("the Claude reviewer's command", () => {
     expect(flags.join(" ")).not.toMatch(
       /bypass|skip-permissions|allowedTools|--mcp-config|--bare/i,
     );
-    expect([REVIEW_MODEL, REVIEW_EFFORT]).toEqual(["claude-fable-5-2", "high"]);
   });
 
   it("denies every tool that acts, reads of the user's secrets and the engine's state, and bypass", () => {
@@ -194,7 +201,7 @@ async function hostileReview(answer: unknown) {
       transcript: `worker said: ${INJECTION}`,
       signal: new AbortController().signal,
     },
-    budgetFor: () => ({ minutes: 5, usd: 2 }),
+    kinds: [],
   });
   const fake = await fakeClaude(root, answer);
   const env = {
@@ -284,5 +291,30 @@ describe("the Claude reviewer on a hostile PR", { timeout: 60_000 }, () => {
     const { result } = await hostileReview(forged);
     expect(result).toMatchObject({ verdict: "error", adapter: "claude", costUsd: 0.42 });
     expect(result.summary).toMatch(/failed the schema/);
+  });
+});
+
+describe("the reviewer of a PR that settled a clash", () => {
+  it("is told so, with its files, and to look for others' work undone", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "istack-claude-test-"));
+    try {
+      const settled = ["a.md: Changed on main by PR #55."];
+      const told = await reviewInput();
+      const input = { ...told, pr: { ...told.pr, settled } };
+      expect(brief(input, dir)).toMatch(
+        /clash\.md: this PR clashed with .*\n.*others' work undone/,
+      );
+      await writeReviewFolder(dir, input);
+      expect(await readFile(join(dir, "clash.md"), "utf8")).toBe(`- ${settled[0]}\n`);
+      const none = { ...input, pr: { ...input.pr, settled: [] } };
+      expect(brief(none, dir)).not.toContain("clash");
+      // The one that runs the change too.
+      const place = { before: dir, given: dir, scratch: dir, packages: "" };
+      const runs = (one: typeof input) => checkBrief(one, { checks: [], files: [] }, place);
+      expect(runs(input)).toMatch(/clash\.md: .*\n.*others' work undone/);
+      expect(runs(none)).not.toContain("clash");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

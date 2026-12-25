@@ -1,5 +1,5 @@
 # Risk levels for this project (docs/plans/layer-goals.md, Layer 3). Owned and edited by the user.
-# Status: proposed defaults, pending the user's confirmation and the risk research ticket.
+# Status: the high-risk paths were agreed by the user on 2026-12-23.
 # Highest match wins; when unsure, go up a level. Risk is estimated at the ticket stage and
 # recalculated from the actual diff. A model only breaks ties.
 version: 1
@@ -10,18 +10,100 @@ levels:
     areas: [auth and security, payments, migrations or data deletion, public APIs, secrets, infrastructure]
     paths:
       - ".github/workflows/**"   # CI judges every change
+      - ".github/actions/send-saves/**"      # gets the token a cloud run's work is sent with
       - ".istack/risk.yaml"      # changes the rules that judge risk
+      - ".istack/agents.yaml"    # the daily limit
+      - ".istack/prices.yaml"    # what the daily limit counts in
+      - "engine/src/registry.ts" # reads the daily limit
+      - "engine/src/settings.ts" # the limit and merge switches
+      - "engine/src/conductor/run.ts"        # pauses a run at the daily limit
+      - "engine/src/conductor/pause.ts"      # says when, and when it goes on
+      - "engine/src/conductor/day-spend.ts"  # counts what the day has cost
+      - "engine/src/conductor/live-spend.ts" # counts what running work has cost so far
+      - "engine/src/conductor/check-limit.ts"    # stops a check at the daily limit
+      - "engine/src/lines.ts"    # reads the settings and the registry's lines
+      - "engine/src/gh.ts"       # asks GitHub for another repo's risk rules, and for what is merged
+      - "engine/src/conductor/cloud-*.ts"    # runs beside the Claude sign-in
+      - "engine/src/conductor/dispatch.ts"   # starts nothing over the daily limit
+      - "engine/src/conductor/merges.ts"     # merging
+      - "engine/src/conductor/autopilot*.ts" # stands in for the user's approvals
+      - "engine/src/conductor/plan.ts"       # which plans wait for the user's okay
+      - "engine/src/conductor/group.ts"      # who several fresh agents check, and whether they passed
+      - "engine/src/conductor/awake.ts"      # keeps the Mac awake
+      - ".claude/skills/alfred/autopilot.sh" # turns autopilot on from a call
+      - "engine/src/conductor/merge-rows.ts"      # keeps what was merged, and what is ready to be
+      - "engine/src/conductor/retest-rows.ts"     # keeps whose turn it is
+      - "engine/src/conductor/latest.ts"     # says whether a check still counts on the newest main
+      - "engine/src/conductor/turns.ts"      # says what is done about one that doesn't, and whose turn it is
+      - "engine/src/conductor/pr-waits.ts"       # says what waits for the user's label
+      - "engine/src/conductor/okayed-tests.ts"   # says which test changes a yes covers
+      - "engine/src/conductor/check-lines.ts"    # finds the changed lines of a check
+      - "engine/src/conductor/named-tests.ts"    # says which tests a ticket names
+      - "engine/src/conductor/clashes.ts"        # holds a review and a merge while files clash
+      - "engine/src/conductor/switched-off.ts"   # holds merges while a check is off
+      - "engine/src/conductor/switched-off-rows.ts"   # keeps which checks are off
+      - "engine/src/conductor/reviews.ts"        # runs the check that judges every change
+      - "engine/src/conductor/review-judge.ts"   # runs its judges
+      - "engine/src/conductor/questions.ts"      # gives them what the user answered an agent
+      - "engine/src/conductor/review-rows.ts"    # keeps what each review said
+      - "engine/src/conductor/undo.ts"       # undoes a merge that broke main
+      - "engine/src/conductor/undo-git.ts"   # says whether an undo is exact
+      - "engine/src/conductor/undo-words.ts"     # holds merges while main is broken
+      - "engine/src/conductor/main-checks.ts"     # says whether main is broken
+      - "engine/src/conductor/verdict.ts"    # turns a check's verdict into the next step
+      - "engine/src/conductor/dispute.ts"    # whether a builder disputes what a check found
+      - "engine/src/conductor/piece*.ts"     # opens, checks and lands a ticket's small pull requests
+      - "engine/src/conductor/planted*.ts"   # tests the check that judges every change
+      - "engine/src/conductor/risk.ts"       # judges a finished change's risk
+      - "engine/src/conductor/trivial.ts"    # says whether a change may go without pstack
+      - "engine/src/conductor/trivial-rows.ts"    # keeps what it said
+      - "engine/src/conductor/outside-review.ts"  # says whether a merge waits for the outside reviewer
+      - "engine/src/conductor/outside-review-rows.ts"  # keeps since when, and what goes on without
+      - "engine/src/conductor/branch-files.ts"    # reads what a branch changed, for that
+      - "engine/src/conductor/claude-worker.ts"   # sign-in and what an agent may do
+      - "engine/src/conductor/secrets.ts"    # the secret scan
+      - "engine/src/conductor/skill-edit.ts" # changes the skill that proves a change
+      - "engine/src/conductor/isolation.ts"  # deletes agents' copies
+      - "engine/src/conductor/left-out.ts"   # what of an agent's files may be saved
+      - "engine/src/conductor/put-back.ts"   # writes a killed run's files back
+      - "engine/src/conductor/settled.ts"    # says whether an agent settled a clash
+      - "engine/src/conductor/evidence*.ts"  # reads untrusted evidence, keeps it and deletes it
+      - "engine/src/conductor/proof-brief.ts" # what an agent has to show
+      - "engine/src/conductor/wanted-proof.ts" # and what proof the user asked for
+      - "engine/src/conductor/proof-desk.ts" # runs an agent's app outside its own sandbox
+      - "engine/src/conductor/prove-tool.ts" # hands a run the tool that shows a change
+      - "engine/src/conductor/browser.ts"    # downloads a program that the engine runs
+      - "engine/src/prove/**"    # the tool itself: says whether a change was shown to work
+      - "engine/src/review/**"   # the checking agents
+      - "engine/src/pstack/**"   # which text from outside steers every agent
+      - "engine/src/try/lock.ts" # the sandbox a pull request is tried in
+      - "engine/src/try/registry-lock.ts" # the one that packages nobody vouches for are installed in
+      - "engine/src/try/packages.ts" # what of those comes out of it
+      - "engine/src/conductor/preinstall.ts" # which packages are installed, and with what in reach
+      - "engine/src/try/web-app.ts" # which of its two it gets
+      - "engine/src/work-skills.ts"          # the checking agents' rules
+      - "engine/src/repos.ts"                # says which other repos there are
+      - "engine/src/other-repos.ts"          # turns the work on one on and off
+      - "engine/src/repo-work.ts"            # what starts, checks and merges in each
+      - "engine/src/which-repo.ts"           # which of them a request is about
+      - "app/src/which.ts"                   # the same, for all the window asks
+      - "app/src/reach.ts"                   # which repos' pages the window may open
+      - "app/src/window/frame.ts"            # what a repo's part of the window may do while another shows
+      - "app/src/window/second-click.ts"     # which clicks do nothing just after a repo or a button changed
+      - "app/src/window/repos.ts"            # which one shows, so what a press is about
+      - "engine/src/wrong-with.ts"           # whether a failure there costs a try
+      - "engine/src/private-names.ts"        # keeps one repo's name out of another
+      - "engine/src/kept-places.ts"          # which of another repo's folders no agent may read
+      - ".claude/skills/alfred/whose.sh"     # the same for a call
+      - ".claude/skills/alfred/file-drafts.sh"    # files tickets from a call
+      - "ci/**"                  # judges every change
   medium:
     areas: [other behaviour changes, new dependencies, changes across several areas, any test change]
     paths:
       - "AGENTS.md"
-      - ".istack/agents.yaml"
   low:
     areas: [docs, copy, config values, small isolated cleanups]
     paths: []
 
-# What each level means downstream.
-review_tier: {low: light, medium: standard, high: strong}
-plan_approval: {low: false, medium: true, high: true}
-merge: {low: auto-merge once trust is earned, medium: proof-packet skim, high: walkthrough}
-auto_merge_after: 2027-01-13   # nothing auto-merges for the first four weeks
+# What each level means is fixed in the engine: high risk waits for the user's yes to its plan and to its merge
+# (on autopilot a group of fresh agents gives them); low and medium merge once a fresh agent passes them.

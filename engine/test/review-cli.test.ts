@@ -1,9 +1,13 @@
-import { mkdtemp } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { ciRun, fakePrGh, prWorld, writes } from "../../test-support/github-pr-fake.ts";
-import { originWithPr } from "../../test-support/review-fixtures.ts";
+import { originWithPr, PR_ROWS } from "../../test-support/review-fixtures.ts";
 import type { Gh } from "../src/gh.ts";
 import { readRepo, registryPath } from "../src/registry.ts";
 import { judgedHead, staleBody } from "../src/review/comment.ts";
@@ -16,6 +20,7 @@ async function setUp() {
   const origin = await originWithPr(root, { "src/add.ts": "export const add = 1;\n" });
   process.env.ISTACK_REMOTE_URL = origin.url;
   const world = prWorld(repo, origin.head);
+  world.pr.body = PR_ROWS;
   const calls: string[][] = [];
   return { world, calls, gh: fakePrGh(world, calls), origin };
 }
@@ -81,6 +86,55 @@ describe("pnpm review", { timeout: 60_000 }, () => {
     expect(world.comments[0]?.body).toContain("### iStack review: ship");
     expect(judgedHead(world.comments[0]?.body ?? "")).toBe(origin.head);
   });
+
+  it.each(["SIGINT", "SIGTERM", "SIGHUP"] as const)(
+    "stopped by %s, leaves no claude running and nothing of its own behind",
+    async (signal) => {
+      const { world, origin } = await setUp();
+      const root = await mkdtemp(join(tmpdir(), "istack-review-stop-"));
+      const file = (name: string) => join(root, name);
+      const from = (path: string) =>
+        JSON.stringify(pathToFileURL(join(import.meta.dirname, path)).href);
+      await Promise.all(["bin", "tmp"].map((name) => mkdir(file(name))));
+      await writeFile(file("world.json"), JSON.stringify(world));
+      await writeFile(
+        file("cli.mjs"),
+        `import { readFileSync } from "node:fs";
+import { fakePrGh } from ${from("../../test-support/github-pr-fake.ts")};
+import { runCli } from ${from("../src/cli-run.ts")};
+import { main } from ${from("../src/review/review-cli.ts")};
+const world = JSON.parse(readFileSync(${JSON.stringify(file("world.json"))}, "utf8"));
+runCli((argv) => main(argv, fakePrGh(world)));
+`,
+      );
+      // A claude that never ends.
+      const claude = `#!/bin/sh\necho $$ > '${file("pid.tmp")}'\nmv '${file("pid.tmp")}' '${file("pid")}'\nexec sleep 600\n`;
+      await writeFile(file("bin/claude"), claude, { mode: 0o755 });
+      const env = {
+        ...{ ...process.env, PATH: `${file("bin")}:${process.env.PATH}`, TMPDIR: file("tmp") },
+        ...{ ISTACK_DB: file("home/conductor.db"), ISTACK_REMOTE_URL: origin.url },
+      };
+      const args = [file("cli.mjs"), "--pr", "7", "--adapter", "fresh-agent", "--post"];
+      const cli = spawn(process.execPath, args, { env, stdio: ["ignore", "ignore", "pipe"] });
+      let said = "";
+      cli.stderr.on("data", (text) => (said += text));
+      const ended = once(cli, "exit");
+      await expect.poll(() => existsSync(file("pid")), { timeout: 30_000 }).toBe(true);
+      const pid = Number(await readFile(file("pid"), "utf8"));
+      try {
+        cli.kill(signal);
+        expect(await ended).toEqual([1, null]);
+        expect(() => process.kill(pid, 0)).toThrow("ESRCH");
+        expect(said).toContain("Stopped: nothing was posted.");
+        expect(await readdir(file("home/checks"))).toEqual([]);
+        expect((await readdir(file("tmp"))).filter((name) => /review/.test(name))).toEqual([]);
+      } finally {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {} // it has ended
+      }
+    },
+  );
 
   it("refuses a bad PR number or adapter", async () => {
     const { gh } = await setUp();

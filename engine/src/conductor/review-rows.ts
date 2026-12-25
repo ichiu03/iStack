@@ -6,7 +6,9 @@
 // docs/architecture.md, "Reviewer".
 import type { DatabaseSync } from "node:sqlite";
 import type { CiFinished, TicketKey } from "../api.ts";
-import type { ReviewResult, Verdict } from "../review/result.ts";
+import { CLASH, OUTSIDE, type ReviewResult, type Verdict } from "../review/result.ts";
+import type { BeginDay } from "./day-spend.ts";
+import { SINCE_PICK } from "./taste-rows.ts";
 
 /**
  * Migration 6: reviews and what holds them up, fix runs (`fix_pr`), and the issue body's text, as
@@ -73,6 +75,96 @@ export const CI_TABLE = `CREATE TABLE ci_results (
 /** In migration 8: the branch the review judged the PR against; null for one from before it. */
 export const REVIEW_BASE = "ALTER TABLE reviews ADD COLUMN base TEXT";
 
+/**
+ * What a commit was sent back for before it was reviewed again: with the proof its review asked for and no new
+ * commit, whose review takes the place of its row. `place` is that row's. Made when missing as a store is
+ * opened, as `sent_back` is: an engine without it opens the store.
+ */
+export const EARLIER_ROUNDS_TABLE = `CREATE TABLE IF NOT EXISTS earlier_rounds (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    head TEXT NOT NULL,
+    attempt INTEGER NOT NULL,
+    result TEXT NOT NULL,
+    counted INTEGER NOT NULL DEFAULT 1,
+    started_at TEXT NOT NULL,
+    ended_at TEXT NOT NULL,
+    place INTEGER NOT NULL,
+    PRIMARY KEY (repo, number, head, attempt),
+    FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
+  ) STRICT`;
+
+/**
+ * The days on which the check of a commit was stopped at the daily limit, for one that doesn't fit in a day.
+ * Made when missing as a store is opened.
+ */
+export const LIMITED_TABLE = `CREATE TABLE IF NOT EXISTS limited_reviews (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    head TEXT NOT NULL,
+    day TEXT NOT NULL,
+    PRIMARY KEY (repo, number, head, day)
+  ) STRICT`;
+
+/** Every `fix` verdict, also one whose commit was reviewed again since. */
+export const SENT_BACK = `(SELECT repo, number, head, attempt, result, counted, started_at, ended_at,
+    adapter, rowid AS place FROM reviews WHERE verdict = 'fix'
+  UNION ALL SELECT repo, number, head, attempt, result, counted, started_at, ended_at, NULL, place
+    FROM earlier_rounds) AS reviews`;
+
+/**
+ * Made when missing as a store is opened: what builders dispute of what a check found, a run each (dispute.ts); which
+ * of those GitHub has taken as a comment on the PR; and what the earlier reviews of
+ * a commit that is reviewed again came to, by when each started: its row's dollars hold those too; and the
+ * commits a fresh agent failed whose review is no longer in `reviews`, as one after it took its row.
+ */
+export const GROUP_TABLES = `CREATE TABLE IF NOT EXISTS disputes (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    attempt INTEGER NOT NULL,
+    head TEXT NOT NULL,
+    at TEXT NOT NULL,
+    review TEXT NOT NULL,
+    words TEXT NOT NULL,
+    PRIMARY KEY (repo, number, attempt),
+    FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS said_disputes (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    attempt INTEGER NOT NULL,
+    PRIMARY KEY (repo, number, attempt)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS earlier_reviews (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    head TEXT NOT NULL,
+    usd REAL NOT NULL,
+    started_at TEXT NOT NULL
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS failed_heads (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    head TEXT NOT NULL,
+    base TEXT,
+    PRIMARY KEY (repo, number, head)
+  ) STRICT`;
+
+/** What a `reviews` row's dollars hold of the reviews before its last one. */
+export const EARLIER = `coalesce((SELECT sum(earlier.usd) FROM earlier_reviews AS earlier
+    WHERE earlier.repo = reviews.repo AND earlier.number = reviews.number
+    AND earlier.head = reviews.head), 0)`;
+
+/**
+ * Whether a fresh agent failed a `reviews` row's commit: neither CI's failure, a clash nor what the outside
+ * reviewer asked for is any agent's word.
+ */
+const BY_AGENT = `verdict = 'fix' AND adapter NOT IN ('ci', '${CLASH}', '${OUTSIDE}')`;
+
+/** Whether what a `reviews` row asked for was proof alone, handed in since with no new commit. */
+const HANDED_IN = `EXISTS (SELECT 1 FROM earlier_rounds AS had WHERE had.repo = reviews.repo
+    AND had.number = reviews.number AND had.head = reviews.head AND had.attempt = reviews.attempt)`;
+
 export type ReviewKey = TicketKey & { head: string };
 
 /** A review as it is claimed: the PR's head, the run that opened or fixed it, and its owner engine. */
@@ -96,7 +188,7 @@ export interface Review extends NewReview {
   result: ReviewResult | null;
   /**
    * Dollars counted for this head's reviews (API list-price equivalent): what each cost, discarded
-   * ones included, or its whole budget while it runs and when its cost was never learned.
+   * ones included, and what the one that runs has cost so far.
    */
   usd: number;
   /** Its reviews that ran and couldn't be recorded, since the user last asked for another. */
@@ -122,6 +214,17 @@ export interface Review extends NewReview {
   ended_at: string | null;
 }
 
+/** What a fix run says isn't a problem, though a check found it. */
+export interface Dispute {
+  attempt: number;
+  /** The commit that check failed, when it started (`started_at`), and what it found. */
+  head: string;
+  at: string;
+  review: ReviewResult;
+  /** The builder's own, plain (handedText). */
+  words: string;
+}
+
 /** How a review ended. */
 export interface ReviewEnd {
   result: ReviewResult;
@@ -134,19 +237,35 @@ export interface ReviewEnd {
 export interface ReviewStore {
   /** The ticket's last review with a verdict since it was last requeued; stale ones included. */
   latestReview(repo: string, number: number): Review | undefined;
+  /** All of those, newest first. */
+  judgedReviews(repo: string, number: number): Review[];
+  /** Keeps what a run disputes, in place of what it did before. */
+  keepDispute(key: TicketKey, dispute: Dispute): void;
+  /** What the ticket's runs dispute, first to last. */
+  disputes(repo: string, number: number): Dispute[];
+  /** Those that aren't on the PR yet, and that one is. */
+  unsaidDisputes(repo: string, number: number): Dispute[];
+  saidDispute(key: TicketKey, attempt: number): void;
+  /**
+   * The commits a fresh agent failed, counted or not, as a change to `base`, or to a branch the store didn't
+   * keep yet. Neither CI's failures nor clashes are among them, nor is one whose proof was handed in since (reviewAnew).
+   */
+  failedHeads(repo: string, number: number, base: string): string[];
   /** This head's review, whatever became of it. */
   review(key: ReviewKey): Review | undefined;
   /** Every review that hasn't ended, in any repo. */
   openReviews(): Review[];
   /**
-   * Records a review as started, over a discarded or stale one of the same head, with its budget
-   * `charge` already counted in its dollars.
+   * Records a review as started, over a discarded or stale one of the same head, with what it has cost
+   * so far already counted in its dollars. Call it inside a transaction.
    */
-  startReview(review: NewReview, charge: number): void;
+  startReview(review: NewReview, usd: number): void;
+  /** Keeps what a review this engine runs has cost so far, at `at`. */
+  setReviewSpent(review: NewReview, usd: number, at: Date): void;
   setReviewPid(key: ReviewKey, pid: number, started: string): void;
   /**
    * Ends a review still open and owned by this engine, with its verdict; false when it isn't.
-   * What it cost takes the place of its charge; a null cost leaves the charge.
+   * What it cost takes the place of what it had cost so far, which stays for a null cost.
    */
   endReview(review: NewReview, end: ReviewEnd): boolean;
   /** Ends an open review of this owner with no verdict, as endReview does; false when it isn't. */
@@ -158,10 +277,31 @@ export interface ReviewStore {
    * whether the PR's comment says so.
    */
   staleReviews(key: ReviewKey, marked: boolean): void;
-  /** The ticket's `fix` verdicts since it was last requeued or sent back for another review. */
+  /**
+   * The ticket's runs whose PR got a `fix` verdict since it was last requeued or sent back for another
+   * review, or changed to the user's pick (SINCE_PICK); but for its clashes (`clashes`), and verdicts on a commit that isn't iStack's (isOwnCommit).
+   */
   fixRounds(repo: string, number: number): number;
-  /** Stops counting this head's review: its verdict no longer stands, nor is it a fix round. */
-  withdrawReview(key: ReviewKey): void;
+  /** Those runs, oldest first, each with the last such verdict on it. */
+  fixesAskedOf(repo: string, number: number): { attempt: number; result: ReviewResult }[];
+  /** Every review that sent the ticket's PR back, also one that no longer counts. */
+  allSentBack(repo: string, number: number): ReviewResult[];
+  /**
+   * The runs whose PR was sent back for what others merged, not for their work: it clashes with that
+   * (CLASH), or it passed its review and what it clashes with came in as iStack brought its branch up to
+   * date since. Never what the outside reviewer asked for. One entry for each such verdict, since it was last requeued or sent back.
+   */
+  clashes(repo: string, number: number): number[];
+  /**
+   * Stops counting this head's review: its verdict no longer stands, nor is it a fix round. With `started_at`,
+   * only while it is still that review, and not one that was asked since.
+   */
+  withdrawReview(key: ReviewKey & { started_at?: string }): void;
+  /**
+   * Has this head reviewed again, in full: its `fix` verdict no longer stands, but stays the round it was
+   * (EARLIER_ROUNDS_TABLE).
+   */
+  reviewAnew(key: ReviewKey): void;
   /** Stops counting every review of the ticket, failures included: the user asked for that. */
   forgetReviews(repo: string, number: number): void;
   /** Why the repo's automatic reviews are paused, or undefined when they aren't. */
@@ -172,6 +312,8 @@ export interface ReviewStore {
   resumeReviews(repo: string): void;
   /** Why the ticket's review hasn't started, beyond CI not having finished; null for nothing. */
   reviewWait(repo: string, number: number): string | null;
+  /** Notes that a commit's check was stopped at the daily limit on `day`; answers whether it was on `before` too. */
+  limitReview(of: ReviewKey, day: string, before: string): boolean;
   setReviewWait(key: TicketKey, why: string | null): void;
   /** CI's finished result on the ticket's PR's head, as last noted; null for none. */
   ciResult(repo: string, number: number): CiFinished | null;
@@ -196,6 +338,7 @@ type Row = Omit<Review, "result" | "done" | "notes" | "stale" | "marked" | "coun
   /** 2 for one whose PR comment isn't marked yet. */
   stale: number;
   counted: number;
+  /** Of its dollars, those of the review that runs now. */
   charge: number;
 };
 
@@ -214,15 +357,28 @@ function asReview(row: unknown): Review | undefined {
 }
 
 /** The store's review methods, on its connection. */
-export function reviewStore(db: DatabaseSync): ReviewStore {
+export function reviewStore(db: DatabaseSync, beginDay: BeginDay): ReviewStore {
   const ticket = "repo = :repo AND number = :number";
   const at = `WHERE ${ticket} AND head = :head`;
   const mine = `${at} AND ended_at IS NULL AND owner_pid = :owner_pid
     AND owner_started = :owner_started`;
   const latest = db.prepare(
     `SELECT * FROM reviews WHERE ${ticket} AND verdict IS NOT NULL AND counted = 1
-      ORDER BY started_at DESC, rowid DESC LIMIT 1`,
+      ORDER BY started_at DESC, rowid DESC`,
   );
+  const dispute = db.prepare(
+    "INSERT OR REPLACE INTO disputes VALUES (:repo, :number, :attempt, :head, :at, :review, :words)",
+  );
+  const disputed = db.prepare(
+    `SELECT attempt, head, at, review, words FROM disputes WHERE ${ticket} ORDER BY attempt`,
+  );
+  const said = db.prepare(`SELECT attempt FROM said_disputes WHERE ${ticket}`);
+  const say = db.prepare("INSERT OR IGNORE INTO said_disputes VALUES (:repo, :number, :attempt)");
+  const disputes = (repo: string, number: number) =>
+    (disputed.all({ repo, number }) as unknown as (Dispute & { review: string })[]).map((row) => ({
+      ...row,
+      review: JSON.parse(row.review) as ReviewResult,
+    }));
   const one = db.prepare(`SELECT * FROM reviews ${at}`);
   const open = db.prepare("SELECT * FROM reviews WHERE ended_at IS NULL ORDER BY repo, number");
   const start = db.prepare(
@@ -236,7 +392,22 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
       owner_started = excluded.owner_started, started_at = excluded.started_at, ended_at = NULL,
       pid = NULL, pid_started = NULL, usd = usd + excluded.charge, charge = excluded.charge`,
   );
-  const cost = "usd = CASE WHEN :usd IS NULL THEN usd ELSE usd - charge + :usd END, charge = 0";
+  const cost = "usd = usd - charge + coalesce(:usd, charge), charge = 0";
+  const spent = db.prepare(`UPDATE reviews SET usd = usd - charge + :usd, charge = :usd ${mine}`);
+  const keepEarlier = db.prepare(
+    `INSERT INTO earlier_reviews SELECT repo, number, head, usd - ${EARLIER}, started_at
+      FROM reviews ${at}`,
+  );
+  const failedOne = `FROM reviews ${at} AND ${BY_AGENT} AND NOT ${HANDED_IN}`;
+  const keepFailed = db.prepare(
+    `INSERT OR REPLACE INTO failed_heads SELECT repo, number, head, base ${failedOne}`,
+  );
+  const failed = db.prepare(
+    `SELECT head FROM (SELECT head, base FROM reviews
+        WHERE ${ticket} AND ${BY_AGENT} AND NOT ${HANDED_IN}
+      UNION SELECT head, base FROM failed_heads WHERE ${ticket})
+      WHERE base IS NULL OR base = :base`,
+  );
   const end = db.prepare(
     `UPDATE reviews SET verdict = :verdict, result = :result, comment = :comment,
       adapter = :adapter, ${cost}, ended_at = :ended_at ${mine}`,
@@ -248,10 +419,25 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
   const ran = db.prepare(
     `UPDATE reviews SET pid = :pid, pid_started = :started ${at} AND ended_at IS NULL`,
   );
-  const withdraw = db.prepare(`UPDATE reviews SET counted = 0 ${at}`);
+  const withdraw = db.prepare(
+    `UPDATE reviews SET counted = 0 ${at} AND started_at = coalesce(:started_at, started_at)`,
+  );
   const forget = db.prepare(
     `UPDATE reviews SET counted = 0, failures = 0, stops = 0 WHERE ${ticket}`,
   );
+  const forgetEarlier = db.prepare(`UPDATE earlier_rounds SET counted = 0 WHERE ${ticket}`);
+  const limited = db.prepare(
+    "INSERT OR IGNORE INTO limited_reviews VALUES (:repo, :number, :head, :day)",
+  );
+  const wasLimited = db.prepare(`SELECT 1 FROM limited_reviews ${at} AND day = :day`);
+  const forgetLimited = db.prepare(`DELETE FROM limited_reviews WHERE ${ticket}`);
+  const forgetRisks = db.prepare(`DELETE FROM risk_checks WHERE ${ticket}`);
+  const keepRound = db.prepare(
+    `INSERT OR REPLACE INTO earlier_rounds (repo, number, head, attempt, result, started_at, ended_at, place)
+      SELECT repo, number, head, attempt, result, started_at, ended_at, rowid FROM reviews
+      ${at} AND verdict = 'fix' AND counted = 1`,
+  );
+  const anew = db.prepare(`UPDATE reviews SET counted = 0, failures = 0, stops = 0 ${at}`);
   const pause = db.prepare("SELECT why, paused_at FROM review_pauses WHERE repo = :repo");
   const putPause = db.prepare("INSERT OR REPLACE INTO review_pauses VALUES (:repo, :why, :at)");
   const dropPause = db.prepare("DELETE FROM review_pauses WHERE repo = :repo");
@@ -271,9 +457,23 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
   const stale = db.prepare(
     `UPDATE reviews SET stale = :stale WHERE ${ticket} AND head <> :head AND stale <> 1`,
   );
-  const fixes = db.prepare(
-    `SELECT count(*) AS n FROM reviews WHERE ${ticket} AND verdict = 'fix' AND counted = 1`,
+  // What the outside reviewer asks for comes after a pass each time, and is about the work itself.
+  const clashed = `(adapter IS '${CLASH}' OR json_extract(result, '$.adapter') IS NOT '${OUTSIDE}' AND EXISTS (SELECT 1 FROM reviews AS before WHERE before.repo = reviews.repo
+    AND before.number = reviews.number AND before.attempt = reviews.attempt AND before.counted = 1
+    AND before.verdict = 'ship' AND before.started_at < reviews.started_at))`;
+  const asked = `FROM ${SENT_BACK} WHERE ${ticket} AND counted = 1
+    AND EXISTS (SELECT 1 FROM own_commits AS own WHERE own.repo = reviews.repo
+      AND own.number = reviews.number AND own.sha = reviews.head)`;
+  const sentBack = `${asked} AND NOT ${clashed} AND ${SINCE_PICK}`;
+  const fixes = db.prepare(`SELECT count(DISTINCT attempt) AS n ${sentBack}`);
+  const askedOf = db.prepare(
+    `SELECT attempt, result, max(place) AS last ${sentBack} GROUP BY attempt
+      ORDER BY attempt`,
   );
+  const everSentBack = db.prepare(
+    `SELECT result FROM ${SENT_BACK} WHERE ${ticket} ORDER BY place, started_at`,
+  );
+  const clashes = db.prepare(`SELECT attempt ${asked} AND ${clashed} ORDER BY place, started_at`);
   const key = ({ repo, number, head }: ReviewKey) => ({ repo, number, head });
   const owned = (review: NewReview) => ({
     ...key(review),
@@ -282,18 +482,40 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
   });
   return {
     latestReview: (repo, number) => asReview(latest.get({ repo, number })),
+    judgedReviews: (repo, number) =>
+      latest.all({ repo, number }).flatMap((row) => asReview(row) ?? []),
+    keepDispute: ({ repo, number }, { review, ...one }) =>
+      dispute.run({ repo, number, ...one, review: JSON.stringify(review) }),
+    disputes,
+    unsaidDisputes(repo, number) {
+      const had = new Set(said.all({ repo, number }).map((row) => row.attempt));
+      return disputes(repo, number).filter(({ attempt }) => !had.has(attempt));
+    },
+    saidDispute: ({ repo, number }, attempt) => say.run({ repo, number, attempt }),
+    failedHeads: (repo, number, base) =>
+      (failed.all({ repo, number, base }) as { head: string }[]).map(({ head }) => head),
     review: (of) => asReview(one.get(key(of))),
     openReviews: () => open.all().flatMap((row) => asReview(row) ?? []),
-    startReview: (review, charge) => start.run({ ...review, base: review.base ?? null, charge }),
+    startReview(review, usd) {
+      keepEarlier.run(key(review));
+      keepFailed.run(key(review));
+      start.run({ ...review, base: review.base ?? null, charge: usd });
+    },
+    setReviewSpent(review, usd, at) {
+      beginDay(at);
+      spent.run({ ...owned(review), usd });
+    },
     setReviewPid: (of, pid, started) => ran.run({ ...key(of), pid, started }),
     endReview(review, { result, comment, usd, ended_at }) {
       const { verdict, adapter } = result;
       const said = { verdict, adapter, result: JSON.stringify(result), comment };
       const row = { ...owned(review), ...said, usd, ended_at };
+      beginDay(new Date(ended_at));
       return Number(end.run(row).changes) === 1;
     },
     discardReview(review, { usd, failed, stopped, ended_at }) {
       const how = { usd, failed: Number(failed), stopped: Number(stopped), ended_at };
+      beginDay(new Date(ended_at));
       return Number(discard.run({ ...owned(review), ...how }).changes) === 1;
     },
     setReviewComment: (of, id) => posted.run({ ...key(of), id }),
@@ -301,8 +523,32 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
       checked.run({ ...key(of), done: Number(done), notes: JSON.stringify(notes), checked_at }),
     staleReviews: (of, marked) => stale.run({ ...key(of), stale: marked ? 1 : 2 }),
     fixRounds: (repo, number) => (fixes.get({ repo, number }) as { n: number }).n,
-    withdrawReview: (of) => withdraw.run(key(of)),
-    forgetReviews: (repo, number) => forget.run({ repo, number }),
+    allSentBack: (repo, number) =>
+      everSentBack
+        .all({ repo, number })
+        .map((row) => JSON.parse((row as { result: string }).result) as ReviewResult),
+    fixesAskedOf: (repo, number) =>
+      (askedOf.all({ repo, number }) as { attempt: number; result: string }[]).map((row) => ({
+        attempt: row.attempt,
+        result: JSON.parse(row.result) as ReviewResult,
+      })),
+    clashes: (repo, number) =>
+      (clashes.all({ repo, number }) as { attempt: number }[]).map(({ attempt }) => attempt),
+    limitReview(of, day, before) {
+      limited.run({ ...key(of), day });
+      return wasLimited.get({ ...key(of), day: before }) !== undefined;
+    },
+    withdrawReview: (of) => withdraw.run({ ...key(of), started_at: of.started_at ?? null }),
+    reviewAnew(of) {
+      keepRound.run(key(of));
+      anew.run(key(of));
+    },
+    forgetReviews(repo, number) {
+      forget.run({ repo, number });
+      forgetEarlier.run({ repo, number });
+      forgetRisks.run({ repo, number });
+      forgetLimited.run({ repo, number });
+    },
     reviewPause: (repo) => why(pause.get({ repo })),
     reviewsPausedAt: (repo) =>
       (pause.get({ repo }) as { paused_at: string } | undefined)?.paused_at,

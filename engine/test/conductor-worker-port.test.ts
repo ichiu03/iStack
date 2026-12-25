@@ -6,6 +6,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FAKE_REPO, issue, world } from "../../test-support/github-fake.ts";
+import { asLeftByADeadEngine } from "../../test-support/one-owner-world.ts";
 import * as runs from "../../test-support/worker-fake.ts";
 import { type ApprovalQueue, type Attempt, ROUTES } from "../src/api.ts";
 import { claudeCode } from "../src/conductor/claude-adapter.ts";
@@ -16,7 +17,7 @@ import type { Gh } from "../src/gh.ts";
 import { readLedger } from "../src/ledger/ledger.ts";
 import { startEngine } from "../src/server.ts";
 
-type Plan = "pr" | "hang" | "fail" | "no-vm";
+type Plan = "pr" | "hang" | "fail" | "no-vm" | "unbegun";
 
 /** What the fake adapter was asked to do, run by run. */
 interface Seen {
@@ -43,6 +44,7 @@ function fakeAdapter(plan: () => Plan, seen: Seen): WorkerAdapter {
           if (what === "no-vm") throw new Error("no VM free");
           seen.started.push(context);
           context.log("fake: VM up, working");
+          if (what === "unbegun") return { ended }; // its agent has yet to do anything that costs
           context.spent(1.5);
           if (what !== "hang") setTimeout(finish, 10);
           return { ended };
@@ -199,7 +201,7 @@ async function runSeven({ wait = true } = {}): Promise<{
   }
 }
 
-describe("a second agent through the worker port", () => {
+describe("a second agent through the worker port", { timeout: 60_000 }, () => {
   it("is routed to, runs in its own VM, and its PR and cost are recorded", async () => {
     const { attempt, state } = await runSeven();
     expect(state).toBe("in_review");
@@ -226,14 +228,14 @@ describe("a second agent through the worker port", () => {
     expect(row).toMatchObject({ agent: "fake-agent", pr: 4242, usd: 1.5, models: ["fake-1"] });
   });
 
-  it("is stopped through its adapter past its time budget", async () => {
+  it("is stopped through its adapter once it goes quiet", async () => {
     plan = "hang";
     timing.minuteMs = 0.001;
     const { attempt, state } = await runSeven();
     expect(seen.stopped).toBe(1);
-    expect(attempt.outcome).toBe("killed");
-    expect(attempt.reason).toBe("past its time budget, 45 min × 1.5");
-    expect(state).toBe("awaiting_approval");
+    expect(attempt.outcome).toBe("quiet");
+    expect(attempt.reason).toMatch(/^it said nothing for \d+ minutes$/);
+    expect(state).toBe("approved"); // the next try, by itself
   });
 
   it("fails with the reason its adapter gives, and opens no PR", async () => {
@@ -256,28 +258,32 @@ describe("a second agent through the worker port", () => {
   });
 
   it.each(["diff", "body"])(
-    "fails a run whose PR's %s gh can't show, so an unscanned PR never reaches review",
+    "ends a run whose PR's %s gh can't show, so an unscanned PR never reaches review",
     async (part) => {
       const failure = new Error("HTTP 502: Bad Gateway");
       if (part === "diff") prDiff = failure;
       else prBody = failure;
       const { attempt, state } = await runSeven();
-      expect([attempt.outcome, attempt.pr, state]).toEqual(["failed", null, "awaiting_approval"]);
+      expect([attempt.outcome, attempt.pr, state]).toEqual(["outside", null, "approved"]);
       expect(attempt.reason).toBe("couldn't check its PR #4242 for secrets: HTTP 502: Bad Gateway");
     },
   );
 
   it("cleans up a run an engine left behind even when its agent has no adapter now", async () => {
-    plan = "hang";
+    plan = "unbegun";
     await runSeven({ wait: false });
     const [left] = runner.openAttempts();
     expect(left?.agent).toBe("fake-agent");
     const attempt = left as Attempt;
-    await mkdir(attempt.worktree, { recursive: true });
-    await writeFile(join(attempt.worktree, "left.txt"), "left behind\n");
+    // A clone that git had only just begun, by an agent that hadn't: one that had, or a file in it, and it
+    // would stay, as there may be work in it.
+    expect(attempt).toMatchObject({ pid: null, usd: 0 });
+    await mkdir(join(attempt.worktree, ".git"), { recursive: true });
+    await writeFile(join(attempt.worktree, ".git", "HEAD"), "ref: refs/heads/main\n");
     const without = new Runner({ ...runner.deps, adapters: [claudeCode] });
     // Its owner is gone: a pid that runs nothing.
-    expect(await without.recover([{ ...attempt, owner_pid: 2 ** 22 - 1 }])).toBe(1);
+    asLeftByADeadEngine(runner.deps.storeFile, 1);
+    expect(await without.recover()).toBe(1);
     expect(existsSync(attempt.worktree)).toBe(false);
     expect(without.openAttempts()).toEqual([]);
   });

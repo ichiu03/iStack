@@ -4,9 +4,9 @@
 // Reviews over them. Any gh call it doesn't know throws, so a label, status, review or merge fails.
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   type ApprovalQueue,
   type Board,
@@ -36,6 +36,8 @@ import {
 /** The ticket every test works on, and the PR its run opens. */
 export const TICKET = 7;
 export const PR = 107;
+/** What GitHub calls what git says became of a file. */
+const STATUS: Record<string, string> = { A: "added", M: "modified", D: "removed" };
 export const BRANCH = `istack/${TICKET}/claude-code/1`;
 
 export const TICKET_BODY = `### Goal
@@ -72,46 +74,106 @@ interface Comment {
 
 const CONCLUSION = { green: "success", red: "failure", pending: null, cancelled: "cancelled" };
 
-/** GitHub, as far as a review looks: PR 107's state, CI per commit, its comments. */
+/** GitHub, as far as a review looks: one PR's state (107's), CI per commit, its comments. */
 export class ReviewGithub {
   readonly origin: string;
-  issue: RunIssue = issue(TICKET, DOCS_TICKET);
+  readonly ticket: number;
+  readonly number: number;
+  readonly branch: string;
+  issue: RunIssue;
   pr = { title: "Explain it", body: PR_BODY, state: "OPEN", mergeable: "MERGEABLE" };
   /** CI's result for a commit; `ci` for one not named. */
   ci: Ci = "green";
+  /** Whether CI's proof comment is on the PR. */
+  proofPosted = true;
   readonly ciOf = new Map<string, Ci>();
   /** What the reviews and the conductor wrote; CI's own proof comment is made per head. */
   readonly comments: Comment[] = [];
+  /** test-guard's status, as the review watch reads it. */
+  guard = { state: "success", description: "No existing tests or checks changed." };
   readonly calls: string[][] = [];
+  /** The labels on the PR, and who put each on, as its events say. */
+  labels: { name: string; by: string }[] = [];
   /** Throws for a call it wants to fail. */
   fail: (args: string[]) => void = () => {};
   /** Runs after GitHub has answered a fix run's last look at the PR, before its push. */
   afterView: () => Promise<unknown> = async () => {};
   readonly #runs: Gh;
   #head = "";
+  /** Where `main` was as the PR was first asked for. */
+  #opened = "";
 
-  constructor(origin: string, prsFile: string) {
+  constructor(origin: string, prsFile: string, ticket = TICKET) {
     this.origin = origin;
+    this.ticket = ticket;
+    this.number = ticket + 100;
+    this.branch = `istack/${ticket}/claude-code/1`;
+    this.issue = issue(ticket, DOCS_TICKET);
+    this.pr.body = PR_BODY.replace(`#${TICKET}`, `#${ticket}`);
     this.#runs = fakeRunGh(() => world(this.issue), prsFile);
   }
 
   git(...args: string[]): string {
-    return execFileSync("git", ["-C", this.origin, ...args], { encoding: "utf8" }).trim();
+    // Who runs the tests may have git name them as the committer: here that is who GitHub says it is.
+    const env = { ...process.env, GIT_COMMITTER_NAME: undefined };
+    return execFileSync("git", ["-C", this.origin, ...args], { encoding: "utf8", env }).trim();
   }
 
   /** The PR branch's commit (the last one known once the branch is gone), also as its pull ref. */
   get head(): string {
-    const ref = `refs/heads/${BRANCH}`;
+    const ref = `refs/heads/${this.branch}`;
     const now = this.git("for-each-ref", "--format=%(objectname)", ref);
     if (now) this.#head = now;
-    this.git("update-ref", `refs/pull/${PR}/head`, this.#head);
+    this.git("update-ref", `refs/pull/${this.number}/head`, this.#head);
     return this.#head;
+  }
+
+  /** Commits a tree on `parents`, as someone does on GitHub: a branch's new head. */
+  #commit(branch: string, title: string, tree: string, parents: string[], by = "t"): void {
+    const who = ["-c", `user.name=${by}`, "-c", "user.email=t@example.com"];
+    const from = parents.flatMap((one) => ["-p", one]);
+    const made = this.git(...who, "commit-tree", tree, "-m", title, ...from);
+    this.git("update-ref", `refs/heads/${branch}`, made);
+  }
+
+  /** `main` gains `files` (null for one it loses), as when someone merges them. */
+  gain(files: Record<string, string | null>): void {
+    const tree = this.#with("main", files);
+    this.#commit("main", "What someone merged", tree, [this.git("rev-parse", "main")]);
+  }
+
+  /** The PR's branch gains `files`, as when someone pushes them. */
+  commit(files: Record<string, string | null>): void {
+    this.#commit(this.branch, "a change", this.#with(this.head, files), [this.head]);
+  }
+
+  /** The tree of `of` with `files` in it (null for one it loses). */
+  #with(of: string, files: Record<string, string | null>): string {
+    const env = { ...process.env, GIT_INDEX_FILE: join(this.origin, "gaining") };
+    const git = (args: string[], input?: string) =>
+      execFileSync("git", ["-C", this.origin, ...args], { encoding: "utf8", env, input }).trim();
+    git(["read-tree", of]);
+    for (const [name, text] of Object.entries(files)) {
+      const blob = text === null ? "0".repeat(40) : git(["hash-object", "-w", "--stdin"], text);
+      const mode = text === null ? "0" : "100644";
+      git(["update-index", "--index-info"], `${mode} ${blob}\t${name}\n`);
+    }
+    return git(["write-tree"]);
+  }
+
+  /** Brings the PR's branch up to date as GitHub does when asked: a merge of `main`, once it has `files`. */
+  update(files: Record<string, string> = {}): string {
+    if (Object.keys(files).length) this.gain(files);
+    const [ours, main] = [this.head, this.git("rev-parse", "main")];
+    const tree = this.git("merge-tree", "--write-tree", ours, main);
+    this.#commit(this.branch, "Merge branch 'main'", tree, [ours, main], "web-flow");
+    return this.head;
   }
 
   /** Merges the PR as the user does on GitHub: into main, its branch deleted. */
   merge(): void {
     this.git("update-ref", "refs/heads/main", this.head);
-    this.git("update-ref", "-d", `refs/heads/${BRANCH}`);
+    this.git("update-ref", "-d", `refs/heads/${this.branch}`);
     this.pr.state = "MERGED";
   }
 
@@ -136,7 +198,7 @@ export class ReviewGithub {
       return view;
     },
     "pr edit": async (args) => {
-      if (args[2] !== String(PR) || args[3] !== "--body-file" || args.length !== 7) {
+      if (args[2] !== String(this.number) || args[3] !== "--body-file" || args.length !== 7) {
         throw new Error(`unexpected pr edit: ${args.join(" ")}`);
       }
       this.pr.body = await readFile(args[4] as string, "utf8");
@@ -153,11 +215,14 @@ export class ReviewGithub {
   };
 
   #view() {
+    this.#opened ||= this.git("rev-parse", "refs/heads/main");
     const [owner, name] = FAKE_REPO.split("/");
     const repository = { name, owner: { login: owner } };
     return {
-      ...{ number: PR, headRefOid: this.head, baseRefName: "main", ...this.pr },
-      baseRefOid: this.git("rev-parse", "refs/heads/main"),
+      ...{ number: this.number, headRefOid: this.head, baseRefName: "main", ...this.pr },
+      // As on GitHub: where `main` was as the PR was opened, not where it is now.
+      baseRefOid: this.#opened,
+      labels: this.labels.map(({ name }) => ({ name })),
       closingIssuesReferences: [...this.pr.body.matchAll(/Closes #(\d+)/g)].map(([, n]) => ({
         number: Number(n),
         repository,
@@ -194,24 +259,112 @@ export class ReviewGithub {
       found.body = body;
       return JSON.stringify(found);
     }
-    if (!args.includes("POST") || path !== `issues/${PR}/comments`) return null;
-    const made = { id: 500 + this.comments.length, body, user: { login: FAKE_LOGIN } };
+    if (args.includes("PUT") && path === `pulls/${this.number}/update-branch`) {
+      this.update();
+      return JSON.stringify({ message: "Updating pull request branch." });
+    }
+    if (!args.includes("POST") || path !== `issues/${this.number}/comments`) return null;
+    const made = {
+      id: 1000 * this.number + this.comments.length,
+      body,
+      user: { login: FAKE_LOGIN },
+    };
     this.comments.push(made);
     return JSON.stringify(made);
   }
 
+  /** A commit as GitHub shows it; a 404 for one it hasn't got. */
+  #commitOf(ref: string) {
+    try {
+      const said = this.git("log", "-1", "--format=%H%n%cn%n%P", ref).split("\n");
+      const [sha, login, parents = ""] = said;
+      const on = parents.split(" ").filter(Boolean);
+      return { sha, committer: { login }, parents: on.map((one) => ({ sha: one })) };
+    } catch {
+      throw new Error("gh: Not Found (HTTP 404)");
+    }
+  }
+
+  /** What `to` has that `from` lacks, and the other way round, as GitHub compares two commits. */
+  #compare(from: string, to: string) {
+    this.#commitOf(from);
+    this.#commitOf(to);
+    const [behind = 0, ahead = 0] = this.git(
+      "rev-list",
+      "--left-right",
+      "--count",
+      `${from}...${to}`,
+    )
+      .split("\t")
+      .map(Number);
+    const news = this.git("rev-list", "--reverse", `${from}..${to}`).split("\n").filter(Boolean);
+    const one = behind ? "behind" : "identical";
+    return {
+      ...{ ahead_by: ahead, behind_by: behind, total_commits: ahead },
+      status: ahead ? (behind ? "diverged" : "ahead") : one,
+      ...{ commits: news.map((sha) => this.#commitOf(sha)), files: this.#counted(from, to) },
+      merge_base_commit: this.#commitOf(this.git("merge-base", from, to)),
+    };
+  }
+
+  /** What `to` changed since it and `from` parted, with how many lines of each file. */
+  #counted(from: string, to: string) {
+    const lines = this.git("diff", "--numstat", "--no-renames", `${from}...${to}`).split("\n");
+    return this.changed(from, to).map((file, i) => {
+      const [added, removed] = (lines[i] ?? "").split("\t").map(Number);
+      const patch = `@@ -1 +1 @@${"\n+a".repeat(added || 0)}${"\n-a".repeat(removed || 0)}`;
+      return { ...file, changes: (added || 0) + (removed || 0), patch };
+    });
+  }
+
   #read(path: string): unknown {
+    const [, from, to] = /^compare\/(\w+)\.\.\.(\w+)$/.exec(path) ?? [];
+    return from && to ? this.#compare(from, to) : this.#about(path);
+  }
+
+  #about(path: string): unknown {
+    // Any other branch that a test only names is where `main` is.
+    if (/^commits\/(?![0-9a-f]{40})/.test(path)) return this.#commitOf("main");
     const sha = /[0-9a-f]{40}/.exec(path)?.[0] ?? "";
     if (path.startsWith("actions/runs?")) return { workflow_runs: [this.#run(sha)] };
     if (path.startsWith("actions/runs/900/jobs")) return { jobs: this.#jobs(this.head) };
-    if (path === `commits/${sha}/status`) {
-      const description = "No existing tests or checks changed.";
-      return {
-        statuses: [{ context: "test-guard", state: "success", description, target_url: "" }],
-      };
+    if (path === `commits/${sha}`) return this.#commitOf(sha);
+    if (path === `git/trees/${sha}?recursive=1`) {
+      const files = this.git("ls-tree", "-r", sha).split("\n");
+      const tree = files.map((line) => {
+        const [mode, type, blob, path] = line.split(/\s/);
+        return { mode, type, sha: blob, path };
+      });
+      return { truncated: false, tree };
     }
-    const comments = path.replace("?per_page=100", "") === `issues/${PR}/comments`;
-    return comments ? [[this.#proofComment(), ...this.comments]] : undefined;
+    if (path === `commits/${sha}/status`) {
+      return { statuses: [{ context: "test-guard", target_url: "", ...this.guard }] };
+    }
+    const lists: Record<string, () => unknown[]> = {
+      [`issues/${this.number}/comments`]: () => [
+        ...(this.proofPosted ? [this.#proofComment()] : []),
+        ...this.comments,
+      ],
+      [`pulls/${this.number}/files`]: () => this.changed(),
+      // Another ticket's, which a test puts at this one's commit.
+      [`pulls/${this.number + 1}/files`]: () => this.changed(),
+      [`issues/${this.number}/events`]: () =>
+        this.labels.map(({ name, by }) => ({
+          ...{ event: "labeled", label: { name }, actor: { type: by } },
+          created_at: "2026-12-18T00:00:00Z",
+        })),
+    };
+    const list = lists[path.replace("?per_page=100", "")];
+    return list && [list()];
+  }
+
+  /** What the PR changes, or `to` since it and `from` parted, as GitHub lists files. */
+  changed(from = "main", to = this.head) {
+    const lines = this.git("diff", "--name-status", "--no-renames", `${from}...${to}`);
+    return lines.split("\n").flatMap((line) => {
+      const [letter = "", filename] = line.split("\t");
+      return filename ? [{ filename, status: STATUS[letter] ?? "changed" }] : [];
+    });
   }
 
   #api(args: string[]): string {
@@ -241,6 +394,15 @@ export class ReviewGithub {
   }
 }
 
+/** `gh` with a ticket's PR as `github` has it. */
+export const withPr =
+  (gh: Gh, github: ReviewGithub): Gh =>
+  (args, signal) => {
+    const { number } = github;
+    const about = args[1] === "view" || args.some((arg) => arg.includes(`/${number}/`));
+    return about && args[0] !== "issue" ? github.gh(args) : gh(args, signal);
+  };
+
 /** A reviewer's answer: this verdict, with findings of these severities. */
 export const answer = (
   verdict: ReviewerOutput["verdict"],
@@ -264,14 +426,16 @@ type Script = (input: ReviewInput, started?: Started) => unknown;
 
 /**
  * A review that goes on until it is stopped, and a promise for when it has begun. It ends as the
- * Claude adapter's does when its process is killed: a plain error that says nothing of its cost.
+ * Claude adapter's does when its process is killed: a plain error that says nothing of its cost. It was seen to
+ * cost `usd` by then.
  */
-export function hanging() {
+export function hanging(usd = 0) {
   let began = () => {};
   const reviewing = new Promise<void>((resolve) => {
     began = resolve;
   });
-  const hang = ({ signal }: ReviewInput) => {
+  const hang = ({ signal, spent }: ReviewInput) => {
+    if (usd) spent?.(usd);
     began();
     return new Promise((_, reject) =>
       signal.addEventListener("abort", () => reject(new Error("stopped"))),
@@ -303,6 +467,10 @@ export interface WorldOptions {
   registry?: (text: string) => string;
   /** Fix runs go through the real Claude Code adapter, with the `claude` fixClaude puts on PATH. */
   realFixes?: boolean;
+  /** The ticket's risk once its PR is open (openedWorld), as if it had been from the start; low otherwise. */
+  risk?: string;
+  /** What each run's PR changes besides its page. */
+  files?: Record<string, string>;
   /** The watch's clock, with the waits the engine really has; without it, none between checks. */
   now?: () => Date;
 }
@@ -310,6 +478,12 @@ export interface WorldOptions {
 /** agents.yaml's text with automatic reviews on or off, whatever the repo has now. */
 export const switchReviews = (text: string, on: boolean) =>
   text.replace(/^(review:\n {2}enabled: )\w+/m, `$1${on}`);
+/** And with two at a time: a test's second pull request is reviewed at the same look as its first. */
+const twoReviews = (text: string) =>
+  text.replace(
+    /^(review:\n(?: {2}.*\n)*? {2}concurrency: )\d+/m,
+    (_, before: string) => `${before}2`,
+  );
 
 /** The engine on this world, its ticket not yet synced. */
 export async function reviewWorld(options: WorldOptions = {}) {
@@ -319,7 +493,9 @@ export async function reviewWorld(options: WorldOptions = {}) {
   github.issue.body = TICKET_BODY;
   await writeFile(
     file("agents.yaml"),
-    (options.registry ?? ((text) => text))(switchReviews(await readFile(REGISTRY, "utf8"), true)),
+    (options.registry ?? ((text) => text))(
+      twoReviews(switchReviews(await readFile(REGISTRY, "utf8"), true)),
+    ),
   );
   const work = file("author");
   const git = (...args: string[]) =>
@@ -333,9 +509,12 @@ export async function reviewWorld(options: WorldOptions = {}) {
     git("fetch", "-q", "--prune", "origin");
     const there = git("branch", "-r", "--list", `origin/${BRANCH}`) !== "";
     git("checkout", "-q", "-B", "author", there ? `origin/${BRANCH}` : "origin/main");
-    for (const [name, text] of Object.entries(files)) await writeFile(join(work, name), text);
+    for (const [name, text] of Object.entries(files)) {
+      await mkdir(dirname(join(work, name)), { recursive: true });
+      await writeFile(join(work, name), text);
+    }
     git("add", ".");
-    git("commit", "-qm", "a change");
+    git("commit", "-qm", "a change", "--allow-empty");
     git("push", "-q", "origin", `HEAD:refs/heads/${BRANCH}`);
     return github.head;
   };
@@ -343,7 +522,7 @@ export async function reviewWorld(options: WorldOptions = {}) {
   /** What each run was started with, and the failures to give, by attempt. */
   const runs: WorkerContext[] = [];
   const failing = new Set<number>();
-  const files: Record<string, string> = {};
+  const files: Record<string, string> = { ...options.files };
   const worker = (context: WorkerContext): WorkerRun => {
     const { attempt } = context;
     return {
@@ -449,12 +628,15 @@ export async function reviewWorld(options: WorldOptions = {}) {
       await post(ROUTES.conductorSync);
       await post(ROUTES.conductorRoute);
     },
-    /** The user's approval and Run, and the run to its end. */
+    /**
+     * The user's approval and Run, and the run to its end. One that goes on by itself needs no
+     * approval: its yes is the first one's.
+     */
     async run() {
-      const approved = await approve();
+      const approved = (await waiting()) ? (await approve()).status : 200;
       const started = await post(ROUTES.conductorDispatch, key);
       await runner.idle();
-      return [approved.status, started.status];
+      return [approved, started.status];
     },
     /** One poll of the watch, with whatever review it starts to its end. */
     async review() {
@@ -475,6 +657,14 @@ export async function reviewWorld(options: WorldOptions = {}) {
 
 export type World = Awaited<ReturnType<typeof reviewWorld>>;
 
+/** Gives the world's ticket that risk, as if it had been from the start: without the plan it would have had. */
+export async function rate(w: World, risk: string) {
+  const others = DOCS_TICKET.filter((label) => !label.startsWith("risk:"));
+  w.github.issue.labels = [...others, `risk:${risk}`];
+  await w.sync();
+  w.inStore((store) => store.keepYes(w.key));
+}
+
 /** A world whose ticket is in review with its PR open, and a reviewer `claude` giving `answers`. */
 export async function openedWorld(answers: unknown[], options: WorldOptions = {}) {
   const claude = scripted("claude", answers);
@@ -483,26 +673,43 @@ export async function openedWorld(answers: unknown[], options: WorldOptions = {}
   const statuses = await w.run();
   const { state } = w.ticket();
   if (state !== "in_review") throw new Error(`not in review: ${state}, ${statuses}`);
+  if (options.risk) await rate(w, options.risk);
   return { w, seen: claude.seen };
+}
+
+/** What a real fix run makes, a commit of fix.md if nothing is said, and what it writes in its file of disputes. */
+export interface Handed {
+  made?: "a commit" | "a file" | "nothing";
+  disputed?: string;
+  /** It goes on once it has written all that, and says so in the world's file `handed`. */
+  hangs?: boolean;
 }
 
 /**
  * Puts a `claude` on the world's PATH for real fix runs. It waits for the file it answers (write it
  * to let the run go on), commits fix.md and asks for its push with `body`.
  */
-export async function fixClaude(w: World, body: string, held = false): Promise<string> {
+export async function fixClaude(
+  w: World,
+  body: string,
+  held = false,
+  { made = "a commit", disputed, hangs }: Handed = {},
+): Promise<string> {
   const go = w.file("go");
   if (!held && !existsSync(go)) await writeFile(go, "");
   await writeFile(w.file("fixed-body.md"), body);
+  await writeFile(w.file("disputed.md"), disputed ?? "");
   const script = `#!/bin/sh
 cat > /dev/null
 box=
 while [ $# -gt 0 ]; do [ "$1" = --add-dir ] && box=$2; shift; done
 echo started > '${w.file("started")}'
 while [ ! -e '${go}' ]; do sleep 0.05; done
-echo fixed > fix.md
-git add . && git -c user.name=f -c user.email=f@example.com commit -qm 'Fix what the review found'
-cat '${w.file("fixed-body.md")}' > "$box/pr-body.md"
+${made === "nothing" ? "" : "echo fixed >> fix.md"}
+${made === "a commit" ? "git add . && git -c user.name=f -c user.email=f@example.com commit -qm 'Fix what the review found'" : ""}
+${body && `cat '${w.file("fixed-body.md")}' > "$box/pr-body.md"`}
+${disputed === undefined ? "" : `cat '${w.file("disputed.md")}' > "$box/disputed.md"`}
+${hangs ? `echo handed > '${w.file("handed")}'; while :; do sleep 0.05; done` : ""}
 echo '{"type":"result","subtype":"success","is_error":false,"result":"done","permission_denials":[]}'
 `;
   await writeFile(join(w.bin, "claude"), script, { mode: 0o755 });

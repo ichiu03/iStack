@@ -13,6 +13,7 @@ import type { Gh } from "../src/gh.ts";
 import { readRepo } from "../src/registry.ts";
 import { startEngine } from "../src/server.ts";
 
+const TOO_BIG = ["status:triage", "size:L"];
 const TRIAGE = ["status:triage", "type:docs", "risk:low", "size:S"];
 const REPO = join(import.meta.dirname, "..", "..");
 
@@ -155,20 +156,22 @@ describe("pnpm conductor sync", () => {
 
 describe(`POST ${ROUTES.conductorRoute}`, () => {
   it("routes synced tickets and answers them with their routes", async () => {
-    const base = await engine(fakeGh(() => world(issue(7, TRIAGE), issue(8, ["status:triage"]))));
+    const base = await engine(fakeGh(() => world(issue(7, TRIAGE), issue(8, TOO_BIG))));
     await sync(base);
     const body = await route(base);
     expect(body).toMatchObject({ repo: FAKE_REPO, routed: [7], needs_user: [8], withdrawn: [] });
     expect(body.tickets[0]).toMatchObject({
       number: 7,
       state: "awaiting_approval",
-      route: { agent: "claude-code", effort: "medium", minutes: 45, usd: 10 },
+      route: { agent: "claude-code", effort: "medium", minutes: null, usd: null },
     });
-    expect(body.tickets[0]?.route?.reason).toContain("codex has no adapter yet → fallback");
+    expect(body.tickets[0]?.route?.reason).toMatch(
+      /^any ticket → claude-code\/default \(rule default\)/,
+    );
     expect(body.tickets[1]).toMatchObject({ state: "needs_user", route: { agent: null } });
   });
 
-  it("obeys the user's agent switches and default effort from the settings file", async () => {
+  it("obeys the user's agent switches from the settings file, and not its default effort", async () => {
     await writeFile(join(dir, "settings"), "agent.claude-code=off\neffort=high\n");
     const base = await engine(fakeGh(() => world(issue(7, ["status:triage", "size:M"]))));
     await sync(base);
@@ -178,7 +181,7 @@ describe(`POST ${ROUTES.conductorRoute}`, () => {
     await writeFile(join(dir, "settings"), "effort=high\n");
     await post(`${base}${ROUTES.conductorRequeue}`, { repo: FAKE_REPO, number: 7 });
     const [on] = (await route(base)).tickets;
-    expect(on).toMatchObject({ route: { agent: "claude-code", effort: "high" } });
+    expect(on).toMatchObject({ route: { agent: "claude-code", effort: "medium" } });
   });
 
   it("keeps stored routes across an engine restart", async () => {
@@ -203,7 +206,7 @@ describe(`POST ${ROUTES.conductorRoute}`, () => {
 
 describe(`POST ${ROUTES.conductorRequeue}`, () => {
   it("sends a needs_user ticket back to new, and refuses any other", async () => {
-    const base = await engine(fakeGh(() => world(issue(7, TRIAGE), issue(8, ["status:triage"]))));
+    const base = await engine(fakeGh(() => world(issue(7, TRIAGE), issue(8, TOO_BIG))));
     await sync(base);
     await route(base);
     const requeue = (number: unknown) =>
@@ -249,10 +252,8 @@ describe("pnpm conductor route", () => {
     const run = () => promisify(execFile)(process.execPath, [cli, "route"], { env });
     const { stdout } = await run();
     expect(stdout).toContain("Routed: 1 to approval, 0 to you, 0 withdrawn.");
-    expect(stdout).toMatch(
-      /#7 +awaiting_approval +claude-code +medium +45 min, \$10 +Fix the docs/,
-    );
-    expect(stdout).toContain("codex has no adapter yet → fallback claude-code/default");
+    expect(stdout).toMatch(/#7 +awaiting_approval +claude-code +medium +Fix the docs/);
+    expect(stdout).toContain("any ticket → claude-code/default (rule default)");
     expect((await run()).stdout).toContain("Routed: 0 to approval, 0 to you, 0 withdrawn.");
   });
 });

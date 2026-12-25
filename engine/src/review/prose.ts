@@ -77,7 +77,7 @@ const MARKUP: [RegExp, string][] = [
 const HOLD = /[\ue000\ue001]/g;
 
 /** The words of a paragraph, with no markup and no address in them. */
-function words(block: string): string {
+export function words(block: string): string {
   const code: string[] = [];
   const held = block
     .replace(HOLD, " ")

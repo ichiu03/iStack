@@ -1,10 +1,11 @@
 // Arcade's bar and its five panels. The results, the log and the report of what the user missed take
 // the board's place; Alfred and the settings stand on the bar. Pure markup, as in arcade.ts.
-import type { Effort, Look, ReportWindow } from "../../../engine/src/api.ts";
+import type { Look, ReportWindow } from "../../../engine/src/api.ts";
 import { type Child, h, type VNode } from "../window/h.ts";
 import {
   type Act,
   type AlfredView,
+  type DecisionsView,
   type DraftView,
   type Figure,
   IDS,
@@ -16,10 +17,15 @@ import {
   type SettingsView,
   type View,
 } from "../window/view.ts";
-import { changing, field, filedNews, withTickets } from "./alfred-parts.ts";
+import { changing, checklist, field, filedNews, withTickets } from "./alfred-parts.ts";
 import { alfredFace, box, icon } from "./arcade-art.ts";
-import { nameForm } from "./name-form.ts";
-import { makeReport, openReport, reportBody } from "./report-parts.ts";
+import { autopilotSettings } from "./autopilot-parts.ts";
+import { leftovers } from "./clean-up-parts.ts";
+import { decisionBody } from "./decision-parts.ts";
+import { modelRows } from "./model-rows.ts";
+import { nameForm, outsider } from "./name-form.ts";
+import { approvalsLine, makeReport, openReport, repoOf, reportBody } from "./report-parts.ts";
+import { askedParts } from "./wanted-part.ts";
 
 export const press = (act: Act, intent: Intent) => ({ type: "button", onclick: () => act(intent) });
 
@@ -69,6 +75,8 @@ export function panel(view: View, act: Act): VNode | null {
       return results(view.results, view.ticket?.number, act);
     case "log":
       return log(view.log, act);
+    case "decisions":
+      return view.decisions ? decisions(view.decisions, act) : null;
     case "report":
       return report(view.report, act);
     case "settings":
@@ -131,8 +139,14 @@ function results(view: ResultsView, ticket: string | undefined, act: Act): VNode
     h(
       "div",
       { class: "arc-panel-body" },
+      repoOf(view.of),
       view.figures
-        ? h("div", { class: "arc-figures" }, view.figures.map(figure))
+        ? h(
+            "div",
+            { class: "arc-figures" },
+            view.figures.map(figure),
+            approvalsLine(view, "arc-approvals"),
+          )
         : h(
             "p",
             { class: "arc-results-empty", "data-testid": IDS.resultsEmpty },
@@ -164,6 +178,14 @@ const log = (view: View["log"], act: Act): VNode =>
     ),
   );
 
+const decisions = (view: DecisionsView, act: Act): VNode =>
+  dialog(
+    "decisions",
+    view.title,
+    panelHead(view.title, closeButton(act, "Close the decision log")),
+    h("div", { class: "arc-report" }, decisionBody(view)),
+  );
+
 const report = (view: View["report"], act: Act): VNode =>
   dialog(
     "report",
@@ -184,15 +206,17 @@ function settings(view: SettingsView, act: Act): VNode {
     h(
       "div",
       { class: "arc-panel-body" },
+      repoOf(view.of),
       view.error &&
         h("p", { class: "arc-error", role: "alert", "data-testid": IDS.settingsError }, view.error),
       options("Look", IDS.look, view.looks, false, (id) =>
         act({ do: "setLook", look: id as Look }),
       ),
+      autopilotSettings(view, act, "arc-button arc-small"),
       view.toggles.map((toggle) => switchRow(toggle, act)),
-      options("Usual effort", IDS.defaultEffort, view.efforts, false, (id) =>
-        act({ do: "defaultEffort", effort: id as Effort }),
-      ),
+      modelRows(view.models, act, {
+        ...{ section: "arc-roles", hint: "arc-hint", row: "arc-role", note: "arc-unusual" },
+      }),
       h(
         "div",
         { class: "arc-row" },
@@ -208,6 +232,11 @@ function settings(view: SettingsView, act: Act): VNode {
           view.syncing ? "Checking GitHub…" : "Check GitHub now",
         ),
       ),
+      outsider(view.outsider, act, {
+        ...{ section: "arc-crew", hint: "arc-hint", error: "arc-error" },
+        ...{ input: "arc-field", button: "arc-button arc-small" },
+      }),
+      leftovers(view.leftovers, act, { button: "arc-button arc-small", error: "arc-error" }),
       crew(view.names, act), // last: it grows with the list
     ),
   );
@@ -217,7 +246,7 @@ function settings(view: SettingsView, act: Act): VNode {
 const crew = (view: NamesView, act: Act): VNode =>
   h(
     "section",
-    { class: "arc-crew", "aria-label": "Agents’ name tags" },
+    { key: "names", class: "arc-crew", "aria-label": "Agents’ name tags" },
     h("p", null, h("b", null, "Name tags"), h("span", { class: "arc-hint" }, "For your agents")),
     nameForm(view, act, { input: "arc-field", button: "arc-button arc-small" }),
     view.error &&
@@ -293,6 +322,7 @@ function alfred(view: AlfredView, act: Act): VNode {
     h(
       "div",
       { class: "arc-chat" },
+      repoOf(view.about),
       talk(view, act),
       // Under the drafts, which would push it out of sight.
       under && h("div", { key: "news", class: "arc-lines" }, news(view, act)),
@@ -344,6 +374,7 @@ function talk(view: AlfredView, act: Act): VNode {
             ),
           ),
         ),
+      checklist(view, act),
     ),
     drafts.map(draftCard),
   );
@@ -365,7 +396,7 @@ const news = ({ status, error, filed = [] }: AlfredView, act: Act): Child[] => [
     ),
 ];
 
-const draftCard = ({ id, title, goal, reasoning, done }: DraftView): VNode =>
+const draftCard = ({ id, title, goal, reasoning, done, ...asked }: DraftView): VNode =>
   h(
     "article",
     { key: id, class: "arc-draft", "data-testid": IDS.draft },
@@ -388,6 +419,7 @@ const draftCard = ({ id, title, goal, reasoning, done }: DraftView): VNode =>
         ),
       ),
     ),
+    ...askedParts(asked, (title, body) => section(title, "arc-tests", body)),
   );
 
 function alfredFoot(view: AlfredView, act: Act): VNode | null {

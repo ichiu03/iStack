@@ -6,29 +6,38 @@
 // docs/architecture.md, "Alfred".
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { AlfredState, TicketKey } from "../api.ts";
 import { workerEnv } from "../conductor/claude-worker.ts";
-import { dayStart, type Owner } from "../conductor/dispatch.ts";
+import {
+  moneyLimit,
+  moneyWords,
+  type Owner,
+  type StartLimits,
+  startLimits,
+} from "../conductor/dispatch.ts";
 import { stopLeft } from "../conductor/reviews.ts";
-import { requeue, routeTickets, routingInput } from "../conductor/route.ts";
 import { ownerRuns, processStart } from "../conductor/run.ts";
 import { findSecret } from "../conductor/secrets.ts";
 import { inStore, Refusal, type TicketStore } from "../conductor/store.ts";
-import { fetchIssue, UNRESOLVABLE } from "../conductor/sync.ts";
-import { forRepo, type Gh, ghPath } from "../gh.ts";
-import { readRunLimits } from "../registry.ts";
-import { askClaude } from "../review/claude.ts";
+import { type Gh, ghPath } from "../gh.ts";
+import type { Holds } from "../repos.ts";
+import { type Ask, askClaude } from "../review/claude.ts";
 import { copyBranch, tipOf } from "../review/clone.ts";
 import { ReviewFailure } from "../review/port.ts";
+import { roleTerms } from "../roles.ts";
+import { attached } from "../rough/on-ticket.ts";
+import type { Rough } from "../rough/rough.ts";
+import type { RoughAsk } from "../rough/rows.ts";
 import { readVoice } from "../settings.ts";
 import {
-  ANSWER_SCHEMA,
   type Answer,
   type AnswerTerms,
-  CAPS,
-  clean,
+  answerSchema,
+  checkProblem,
+  type Drafted,
+  logProblem,
   place,
   readAnswer,
   shownDraft,
@@ -37,29 +46,45 @@ import {
 } from "./answer.ts";
 import {
   alreadyFiled,
+  dryRun,
   type FilingRun,
-  type IssueNow,
   readFiled,
+  refuseDrafts,
   runScript,
-  untouched,
-  writeChange,
-  written,
 } from "./filing.ts";
+import { changeIssue, type Hands, readBase, routeFiled } from "./issues.ts";
 import { clearFolder, keepOnly, newFolder, removeFolder } from "./leftovers.ts";
+import {
+  hasPath,
+  keepMistakes,
+  nextOffer,
+  pastMistakes,
+  readLog,
+  withMistakes,
+} from "./mistakes.ts";
 import { brief, systemPrompt } from "./prompt.ts";
-import type { AlfredRequest, Base, Draft, Labels } from "./rows.ts";
+import {
+  GAPS_SCHEMA,
+  noted,
+  READER,
+  READING,
+  readerBrief,
+  readerPrompt,
+  readGaps,
+} from "./reader.ts";
+import { newRequest } from "./requests.ts";
+import type { AlfredRequest, Draft } from "./rows.ts";
 import { readRules } from "./rules.ts";
 import { listener } from "./speaking.ts";
+import { tickedIn, ticksOn } from "./ticks.ts";
 import { claudeFailure, dollars, log, orSay, Shown, scriptFailure, wordsOf } from "./words.ts";
 
-export const ALFRED_MODEL = "claude-opus-5-5";
-export const ALFRED_EFFORT = "medium";
-/** What one request may take, over all its questions and drafts: his own time, and dollars. */
-export const LIMITS = { ms: 10 * 60_000, usd: 3 };
-/** The share of either limit after which he makes his first drafts instead of asking, so what is left covers them. */
+/** What one request may take, over all its questions and drafts, of his own time. */
+export const LIMITS = { ms: 10 * 60_000 };
+/** The share of it after which he makes his first drafts instead of asking, so what is left covers them. */
 const ASKING_SHARE = 0.5;
-/** Fewer dollars than this left are too little for another answer. */
-const LEAST_USD = 0.05;
+/** Less than this left is too little for another answer. */
+const LEAST_MS = 10_000;
 /** The longest one press of File it may take. */
 const FILING_MS = 5 * 60_000;
 /** The longest message the user may send. */
@@ -76,12 +101,17 @@ const STOPPED_FILING =
 const MAYBE_FILED =
   "Some of its tickets may be on GitHub already: look there before you ask for them again.";
 
+/** What ends a request for the log once the user has taken out every row. */
+const NOTHING_LEFT = "No mistake is left to log, so nothing is filed.";
+
 export interface AlfredDeps {
   storeFile: string;
   registryFile: string;
   settingsFile: string;
   /** The GitHub repo the conductor works on. */
   repo: string;
+  /** iStack's own repo, whose call files are where they always were; `repo` by default. */
+  own?: string;
   gh: Gh;
   env: NodeJS.ProcessEnv;
   /** His rules' folder; see rulesPath. */
@@ -92,11 +122,17 @@ export interface AlfredDeps {
   owner: () => Promise<Owner>;
   /** The agents this engine can run (Runner.agents), for routing what is filed. */
   agents: readonly string[];
+  /** What keeps his work by himself (by-itself.ts) from the repo; nothing when left out. */
+  holds?: Holds;
+  /** What work is priced by: while it can't be read he starts nothing that the daily limit counts. */
+  prices?: () => Promise<unknown>;
+  /** What makes a rough version for him; without it he can't have one made. */
+  rough?: Pick<Rough, "askFor" | "of">;
   now?: () => Date;
   /** The `claude` to run, where the repo is fetched from, and shorter limits, in tests. */
   command?: string;
   url?: string;
-  limits?: { ms: number; usd: number };
+  limits?: { ms: number };
 }
 
 type Phase = AlfredRequest["phase"];
@@ -105,8 +141,6 @@ type Outcome = Partial<AlfredRequest> & { phase: Phase };
 type Body = Record<string, unknown>;
 /** A piece of work under way: what stops it, when it began and when it has ended. */
 type Running = { abort: AbortController; from: number; end: Promise<void> };
-/** What talks to GitHub, and stops. */
-type Hands = Pick<FilingRun, "gh" | "signal">;
 
 /** What a request keeps of its work once that has ended. */
 const ENDED = { work: null, pid: null, pid_started: null, copy: null };
@@ -158,7 +192,7 @@ function cannotChange(filed: Record<string, number>): string {
 
 export class Alfred {
   readonly #deps: AlfredDeps;
-  readonly #limits: { ms: number; usd: number };
+  readonly #limits: { ms: number };
   /** The work under way, by its id. */
   readonly #running = new Map<string, Running>();
   /** Work that ended when the store couldn't be written, and how: written once it can be. */
@@ -234,7 +268,9 @@ export class Alfred {
       const at = this.#now().toISOString();
       store.endAlfredRuns(left.id, at);
       const how = left.work ? failed(current, STOPPED) : {};
-      store.putAlfredRequest({ ...current, ...how, ...ENDED, dir: null }, at);
+      const now = { ...current, ...how, ...ENDED, dir: null };
+      store.putAlfredRequest(now, at);
+      if (left.work) keepMistakes(store, now, now.error === MAYBE_FILED);
     });
   }
 
@@ -254,12 +290,13 @@ export class Alfred {
   /** The user's words: a new request, one more try at one that failed, an answer, or a change. */
   async send(body: Body): Promise<AlfredState> {
     await this.start();
+    const ticked = tickedIn(body);
     const [text, id, question] = [
-      words(body),
+      ticked?.length && !body.text ? "" : words(body),
       optional(body, "request"),
       optional(body, "question"),
     ];
-    return this.#listen(text, (current, store) => {
+    return this.#listen({ text, ticked }, (current, store) => {
       if (id === undefined) return this.#fresh(current, null);
       if (current?.id !== id) throw new Refusal(409, "that isn't Alfred's current request");
       if (current.phase === "failed" && question === undefined) return this.#again(current, store);
@@ -272,10 +309,23 @@ export class Alfred {
   /** The user's change to a ticket sent back to them. */
   async revise({ number }: TicketKey, body: Body): Promise<AlfredState> {
     await this.start();
-    return this.#listen(words(body), (current, store) => {
+    return this.#listen({ text: words(body) }, (current, store) => {
       this.#sentBack(store, number);
       return this.#fresh(current, number);
     });
+  }
+
+  /** Holds a ticket that iStack drafted itself, for the user to file or to have him change. */
+  async draft(one: Draft): Promise<AlfredState> {
+    await this.start();
+    this.#transact((store, current) => {
+      const at = this.#now().toISOString();
+      const text = "I drafted a ticket for your pick. File it, or tell me what to change.";
+      const messages = [{ from: "alfred" as const, text, at }];
+      const drafted = { phase: "drafted" as const, messages, drafts: [one], drafted: 1 };
+      store.putAlfredRequest({ ...this.#fresh(current, null), ...drafted }, at);
+    });
+    return this.state();
   }
 
   /** Refuses a ticket that isn't waiting for the user's change. */
@@ -289,44 +339,30 @@ export class Alfred {
 
   /** The request that carries on with a failed one: its words and its ticket, with new limits. */
   #again(current: AlfredRequest, store: TicketStore): AlfredRequest {
-    const { revises, messages, public_repo } = current;
+    const { revises, messages, public_repo, roughs = [] } = current;
     if (revises !== null) this.#sentBack(store, revises);
-    return { ...this.#fresh(current, revises), messages, public_repo };
+    return { ...this.#fresh(current, revises), messages, public_repo, roughs };
   }
 
   #fresh(current: AlfredRequest | undefined, revises: number | null): AlfredRequest {
     if (current && ACTIVE.includes(current.phase)) {
       throw new Refusal(409, "Alfred is on another request: finish or cancel that one first");
     }
-    return {
-      ...{ id: randomUUID(), repo: this.#deps.repo, phase: "thinking", revises, messages: [] },
-      ...{
-        question: null,
-        drafts: [],
-        drafted: 0,
-        base: null,
-        filed: {},
-        tries: 0,
-        risk: null,
-        error: null,
-      },
-      // Public until GitHub says otherwise: the safer thing to tell the user.
-      ...{ public_repo: true, ms: 0, ...ENDED, dir: null },
-      ...{ owner_pid: 0, owner_started: "" },
-    };
+    return newRequest(this.#deps.repo, revises);
   }
 
   /** Adds the user's words to the request `pick` answers, and has Alfred think about it. */
   async #listen(
-    text: string,
+    { text, ticked }: { text: string; ticked?: string[] | undefined },
     pick: (current: AlfredRequest | undefined, store: TicketStore) => AlfredRequest,
   ): Promise<AlfredState> {
-    const cap = await this.#cap();
+    const day = await startLimits(this.#deps);
     const request = await this.#claim((store, current) => {
       const picked = pick(current, store);
-      this.#afford(store, picked, cap);
+      this.#afford(store, picked, day);
       const at = this.#now().toISOString();
-      const messages = [...picked.messages, { from: "user" as const, text, at }];
+      const ticks = ticksOn(picked.question, ticked);
+      const messages = [...picked.messages, { from: "user" as const, text, at, ...ticks }];
       return { ...picked, phase: "thinking", question: null, error: null, messages };
     });
     if (request) {
@@ -370,6 +406,7 @@ export class Alfred {
       }
       const now = changing ? this.#unchanged(current) : this.#cancelled(current, owner);
       store.putAlfredRequest(now, this.#now().toISOString());
+      keepMistakes(store, now);
       return { was: current.work, now };
     });
     if (was) this.#running.get(was)?.abort.abort();
@@ -389,12 +426,11 @@ export class Alfred {
 
   /** The request without the change he is making: its drafts, and only what was said up to them. */
   #unchanged(current: AlfredRequest): AlfredRequest {
-    const { messages, drafted, ms, work, tries } = current;
-    const from = this.#running.get(work ?? "")?.from ?? Date.now();
+    const { messages, drafted, tries } = current;
     return {
       ...{ ...current, ...ENDED, phase: "drafted", question: null, error: null },
-      ...{ messages: messages.slice(0, drafted), ms: ms + Date.now() - from },
-      // The stopped run is charged all this request had left, so a new one makes the next change.
+      ...{ messages: messages.slice(0, drafted), ms: this.#msUsed(current) },
+      // The next change is a request of its own, with all of the minutes again.
       ...(tries === 0 && { id: randomUUID(), ms: 0 }),
     };
   }
@@ -465,16 +501,34 @@ export class Alfred {
     if (this.#kept && !this.#waits(this.#kept.dir)) await this.#drop(this.#kept.dir);
   }
 
-  /** Ends a piece of work as `how` says, unless the request has moved on without it (cancelled). */
+  /**
+   * Ends a piece of work as `how` says, unless the request has moved on without it (cancelled). The
+   * mistakes corrected in one that is filed are kept, and what they ask of the user comes next.
+   */
   #settle(work: string, how: (request: AlfredRequest) => Outcome): void {
-    this.#update(work, (request) => ({ ...ENDED, ...how(request) }));
+    this.#update(
+      work,
+      (request) => ({ ...ENDED, ...how(request) }),
+      (store, now, at) => {
+        keepMistakes(store, now, now.error === MAYBE_FILED);
+        const next = now.phase === "filed" ? nextOffer(store, now, at) : null;
+        if (next) store.putAlfredRequest(next, at);
+      },
+    );
   }
 
-  /** Changes the request while `work` is still its work. */
-  #update(work: string, how: (request: AlfredRequest) => Partial<AlfredRequest>): void {
+  /** Changes the request while `work` is still its work; `then` follows in the same transaction. */
+  #update(
+    work: string,
+    how: (request: AlfredRequest) => Partial<AlfredRequest>,
+    then?: (store: TicketStore, now: AlfredRequest, at: string) => void,
+  ): void {
     this.#transact((store, current) => {
       if (current?.work !== work) return;
-      store.putAlfredRequest({ ...current, ...how(current) }, this.#now().toISOString());
+      const at = this.#now().toISOString();
+      const now = { ...current, ...how(current) };
+      store.putAlfredRequest(now, at);
+      then?.(store, now, at);
     });
   }
 
@@ -490,32 +544,30 @@ export class Alfred {
     return { started, noted: () => Promise.all(noting) };
   }
 
-  #cap = async () => (await readRunLimits(this.#deps.registryFile)).daily_cap_usd;
+  /** The milliseconds of his time that the request has used, with what he is at now. */
+  #msUsed({ ms, work }: AlfredRequest): number {
+    return ms + Date.now() - (this.#running.get(work ?? "")?.from ?? Date.now());
+  }
 
-  /** The dollars the request has left, or a `Refusal` when it, or the day, can't take more. */
-  #afford(store: TicketStore, { id, ms }: AlfredRequest, cap: number): number {
-    const { usd, ms: most } = this.#limits;
-    const left = usd - store.alfredSpend(id).charged;
-    if (left < LEAST_USD || ms >= most) throw new Refusal(409, this.#usedUp());
-    const spent = store.spentSince(dayStart(this.#now()));
-    if (spent + left > cap) {
-      const today = `${dollars(spent)} of today's ${dollars(cap)} limit is spent`;
-      throw new Refusal(409, `${today}, and Alfred may need ${dollars(left)}: try again tomorrow`);
-    }
-    return left;
+  /** Throws a `Refusal` when the request's time is used up, or the day's money. */
+  #afford(store: TicketStore, { ms }: AlfredRequest, day: StartLimits): void {
+    if (ms >= this.#limits.ms) throw new Refusal(409, this.#usedUp());
+    const over = moneyLimit(store, day, this.#now());
+    if (!over) return;
+    if (over.unknown !== undefined || over.cap === 0) throw new Refusal(409, moneyWords(over).why);
+    const today = `${dollars(over.spent)} of today's ${dollars(over.cap)} limit is spent`;
+    throw new Refusal(409, `${today}: try again tomorrow, or raise the limit`);
   }
 
   #usedUp(): string {
-    const limit = `${dollars(this.#limits.usd)} or ${minutes(this.#limits.ms)}`;
-    const why = `Alfred has used up what one request may take (${limit})`;
+    const why = `Alfred has used up the time one request may take (${minutes(this.#limits.ms)})`;
     return `${why}: file what there is, or cancel and start a new one`;
   }
 
-  /** Whether a request with `left` dollars and no drafts yet has used up its share for questions. */
-  #limitNear({ ms, drafts }: AlfredRequest, left: number): boolean {
+  /** Whether a request with no drafts yet has used up its share for questions. */
+  #limitNear({ ms, drafts }: AlfredRequest): boolean {
     if (drafts.length > 0) return false; // it keeps those, so he may ask about a change
-    const { usd, ms: most } = this.#limits;
-    return ms >= most * ASKING_SHARE || usd - left >= usd * ASKING_SHARE;
+    return ms >= this.#limits.ms * ASKING_SHARE;
   }
 
   /**
@@ -601,12 +653,77 @@ export class Alfred {
     return this.#inTemp(asked, signal, async (run) => {
       const { request, clone, commit } = await this.#read(asked, run);
       const voice = (await readVoice(this.#deps.settingsFile)) === "on";
-      const terms = { voice, revises: asked.revises !== null, folders: foldersOf(run.dir, clone) };
+      const rows = await readLog(clone);
+      const terms = {
+        ...{ voice, revises: asked.revises !== null, folders: foldersOf(run.dir, clone) },
+        ...{ alone: aloneIn(asked), has: hasPath(clone) },
+        past: rows && this.#withStore((store) => pastMistakes(store, asked, rows)),
+      };
       const answer = await this.#answer(request, clone, terms, run);
-      const said = this.#said(request, answer);
+      // The log's own ticket is in the engine's words: nothing in it to read for gaps.
+      const first = "drafts" in answer && answer.drafts.length > 0 && request.drafts.length === 0;
+      const checked = first ? await this.#checked(request, answer, clone, terms, run) : null;
+      const said = checked ?? this.#said(request, answer, terms.past);
       const keep = said.phase === "asking" && !signal.aborted && (await this.#keep(run.dir));
       return { ...said, copy: keep ? commit : null };
     });
+  }
+
+  /**
+   * What he says once one fresh reader has read his first drafts: with what it found put right, or as
+   * he wrote them when that can't be done. Only the user's own cancel, or the engine's stop, loses them.
+   */
+  async #checked(
+    request: AlfredRequest,
+    first: Drafted,
+    clone: string,
+    terms: Omit<AnswerTerms, "last">,
+    run: FilingRun,
+  ): Promise<Outcome> {
+    // A question about a gap leaves the drafts with the request, as one about a change does.
+    const { past } = terms;
+    const kept = {
+      ...this.#drafted(request, first, past),
+      ...{ drafted: request.messages.length, base: request.base },
+    };
+    const read = { ...request, ...kept };
+    let gaps: string[] | null = null;
+    try {
+      gaps = await this.#gaps(read, clone, terms.folders, run);
+      if (gaps.length === 0) return this.#said(request, first, past);
+      const next = await this.#answer(read, clone, terms, run, gaps);
+      return { ...kept, ...this.#said(read, next, past) };
+    } catch (error) {
+      if (run.signal.aborted && run.signal.reason?.name !== "TimeoutError") throw error;
+      log(error);
+      return this.#said(request, { ...first, say: noted(first.say, gaps) }, past);
+    }
+  }
+
+  /** What the fresh reader finds missing in the drafts. */
+  async #gaps(
+    request: AlfredRequest,
+    clone: string,
+    folders: string[],
+    run: FilingRun,
+  ): Promise<string[]> {
+    this.#speaking.set(request.work as string, READING);
+    const late = new AbortController();
+    const timer = setTimeout(() => late.abort(), READER.ms);
+    try {
+      const signal = AbortSignal.any([run.signal, late.signal]);
+      const raw = await this.#claude(
+        request,
+        { ...run, signal },
+        {
+          ...{ clone, schema: GAPS_SCHEMA, system: readerPrompt(run.rules) },
+          stdin: readerBrief(request, clone),
+        },
+      );
+      return readGaps(raw, folders);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** What GitHub has now: the repo's default branch as files, and the ticket to change. */
@@ -621,9 +738,9 @@ export class Alfred {
     await Promise.allSettled(reading); // neither may still be at work once the folder goes
     const [about, { clone, commit }] = await orSay(unread, Promise.all(reading));
     if (asked.tries > 0) await this.#noneFiled(asked, run);
-    const base = asked.revises === null ? null : await this.#readBase(asked.revises, run);
-    const risk = await readFile(join(clone, ".istack", "risk.yaml"), "utf8").catch(() => null);
-    const now = { ...asked, base, risk, public_repo: !about.private };
+    const base =
+      asked.revises === null ? null : await readBase(this.#deps.repo, asked.revises, run);
+    const now = { ...asked, base, public_repo: !about.private };
     return { request: now, clone, commit };
   }
 
@@ -649,50 +766,21 @@ export class Alfred {
     throw new Shown(`${cannotChange(filed)}.`);
   }
 
-  /** An issue as GitHub has it now; null when it was deleted there. */
-  #fetch(number: number, { gh, signal }: Hands) {
-    const { repo } = this.#deps;
-    const bound: Gh = (args) => forRepo(gh, repo)(args, signal);
-    const words = `Issue #${number} couldn't be read from GitHub. Is this Mac online, and gh signed in?`;
-    const issue = fetchIssue(bound, repo, number).catch((error: Error) => {
-      if (UNRESOLVABLE.test(error.message)) return null;
-      throw error;
-    });
-    return orSay(words, issue);
-  }
-
-  /** An issue to read or change: one that is open. */
-  async #issue(number: number, hands: Hands) {
-    const issue = await this.#fetch(number, hands);
-    if (!issue) throw new Shown(`Issue #${number} is not on GitHub any more.`);
-    if (issue.facts.github === "closed") throw new Shown(`Issue #${number} is closed on GitHub.`);
-    return issue;
-  }
-
-  async #readBase(number: number, hands: Hands): Promise<Base> {
-    const { facts, body } = await this.#issue(number, hands);
-    if (body.length > CAPS.body || facts.title.length > CAPS.title) {
-      throw new Shown(`Issue #${number} is too long for Alfred to rewrite. Change it on GitHub.`);
-    }
-    return { number, title: facts.title, body, labels: labelsOf(facts) };
-  }
-
   /** Asks Alfred, and once more when his answer fails the checks. */
   async #answer(
     request: AlfredRequest,
     clone: string,
     terms: Omit<AnswerTerms, "last">,
     run: FilingRun,
+    gaps?: string[],
   ): Promise<Exclude<Answer, { problem: string }>> {
     let problem: string | null = null;
     for (let tries = 1; tries <= TRIES; tries++) {
-      const raw = await this.#ask(request, clone, terms, problem, run);
+      const raw = await this.#ask(request, clone, terms, { problem, gaps }, run);
       const answer = readAnswer(raw, { ...terms, last: tries === TRIES });
       if ("question" in answer) return answer;
       const wrong: string | null =
-        "problem" in answer
-          ? answer.problem
-          : await this.#dryRun({ ...request, drafts: answer.drafts }, terms.folders, run);
+        "problem" in answer ? answer.problem : await this.#unfit(request, answer, terms, run);
       if (wrong === null) return answer as Exclude<Answer, { problem: string }>;
       problem = wrong;
     }
@@ -700,34 +788,85 @@ export class Alfred {
     throw new Shown("Alfred couldn't write tickets that pass the checks. Say it another way.");
   }
 
-  /** Runs claude once, its cost counted however it ends. */
-  async #ask(
+  /** The request's drafts and corrections with his answer in them. */
+  #drafted(request: AlfredRequest, answer: Drafted, past: AnswerTerms["past"]) {
+    const at = this.#now();
+    const made = this.#withStore((store) =>
+      withMistakes(request, answer, { past: past ?? [], at, store }),
+    );
+    const done = made.log ? [] : this.#roughs(request).filter(({ state }) => state === "done");
+    return { ...made, logs: past !== null, drafts: attached(made.drafts, done) };
+  }
+
+  /** What was made for the request, or is being made. */
+  #roughs = ({ roughs = [] }: AlfredRequest) =>
+    (roughs.length && this.#deps.rough?.of(roughs)) || [];
+
+  /** What the drafts of his answer would be turned down for, or null. */
+  async #unfit(
+    request: AlfredRequest,
+    answer: Drafted,
+    { past, folders }: Omit<AnswerTerms, "last">,
+    run: FilingRun,
+  ): Promise<string | null> {
+    const made = this.#drafted(request, answer, past);
+    const [first] = made.drafts;
+    if (made.drafts.length === 0) return null; // the user dropped what there was
+    const wrong = first && (made.log ? logProblem(first) : request.fills && checkProblem(first));
+    return wrong ?? dryRun({ ...request, ...made }, folders, run);
+  }
+
+  /** Asks Alfred once. */
+  #ask(
     request: AlfredRequest,
     clone: string,
-    { voice, revises, folders }: Omit<AnswerTerms, "last">,
-    problem: string | null,
-    { dir, rules, signal, started }: FilingRun,
+    { voice, revises, folders, past }: Omit<AnswerTerms, "last">,
+    about: { problem: string | null; gaps?: string[] },
+    run: FilingRun,
   ): Promise<unknown> {
     const work = request.work as string;
     this.#speaking.delete(work); // what he said in an answer that couldn't be used
-    const cap = await this.#cap();
+    const show = (words: string) => this.#speaking.set(work, words);
+    const makes = this.#deps.rough !== undefined;
+    return this.#claude(request, run, {
+      ...{
+        clone,
+        schema: answerSchema(voice, past !== null, makes),
+        system: systemPrompt(run.rules, { voice, revises, logs: past !== null, makes }),
+      },
+      stdin: brief(request, clone, {
+        ...{ ...about, past, limitNear: this.#limitNear(request) },
+        roughs: this.#roughs(request),
+      }),
+      heard: listener(folders, show),
+    });
+  }
+
+  /** Runs claude once; what it costs counts as it goes, however it ends. */
+  async #claude(
+    request: AlfredRequest,
+    { dir, signal, started }: FilingRun,
+    ask: Pick<Ask, "clone" | "schema" | "system" | "stdin" | "heard">,
+  ): Promise<unknown> {
+    const work = request.work as string;
+    const day = await startLimits(this.#deps);
+    const terms = await roleTerms("alfred", this.#deps);
     const cwd = join(dir, "desk"); // empty: nothing there loads as instructions
     await mkdir(cwd, { recursive: true, mode: 0o700 });
     signal.throwIfAborted();
     const at = () => this.#now().toISOString();
-    const { usd, id } = this.#transact((store) => {
-      const usd = this.#afford(store, request, cap);
-      return { usd, id: store.startAlfredRun(request.id, usd, at()) };
+    const id = this.#transact((store) => {
+      this.#afford(store, request, day);
+      return store.startAlfredRun(request.id, 0, at());
     });
+    const spent = (usd: number) => this.#withStore((s) => s.setAlfredSpent(id, usd, at()));
     let cost: number | null = null;
     try {
       const { command, env, engineFiles } = this.#deps;
       const answer = await askClaude({
-        ...{ command, cwd, clone, usd, engineFiles, signal, started, schema: ANSWER_SCHEMA },
-        ...{ model: ALFRED_MODEL, effort: ALFRED_EFFORT, env: workerEnv(env) },
-        ...{ system: systemPrompt(rules, { voice, revises }) },
-        stdin: brief(request, clone, { problem, limitNear: this.#limitNear(request, usd) }),
-        heard: listener(folders, (words) => this.#speaking.set(work, words)),
+        ...{ command, cwd, engineFiles, signal, started, spent },
+        ...{ ...terms, env: workerEnv(env) },
+        ...ask,
       });
       cost = answer.costUsd;
       return answer.raw;
@@ -740,41 +879,41 @@ export class Alfred {
     }
   }
 
-  /** What the script would turn the drafts down for, or null; it only reads the repo's labels. */
-  async #dryRun(request: AlfredRequest, folders: string[], run: FilingRun) {
-    try {
-      await runScript(request, run, null);
-      return null;
-    } catch (error) {
-      run.signal.throwIfAborted();
-      const why = clean((error as Error).message, 500, folders).replace(/^bash exited \d+: /, "");
-      if (!why.includes("gh label list failed")) return why;
-      log(error);
-      throw new Shown("Alfred couldn't read the repo's labels from GitHub. Try again.");
-    }
+  /** What is made for the request, with what he asks for now. */
+  #began({ roughs = [] }: AlfredRequest, ask: RoughAsk | null | undefined): string[] {
+    const rough = ask && this.#deps.rough?.askFor(ask);
+    return rough ? [...roughs, rough] : roughs;
   }
 
   /** The request with his answer in it. */
-  #said(request: AlfredRequest, answer: Exclude<Answer, { problem: string }>): Outcome {
+  #said(
+    request: AlfredRequest,
+    answer: Exclude<Answer, { problem: string }>,
+    past: AnswerTerms["past"],
+  ): Outcome {
     const at = this.#now().toISOString();
     const say = (text: string) => [...request.messages, { from: "alfred" as const, text, at }];
-    const { public_repo, base, risk } = request;
+    const { public_repo, base } = request;
     if ("question" in answer) {
       const { text } = answer.question;
-      const spent = this.#withStore((store) => store.alfredSpend(request.id).charged);
       // Too little is left to answer him, and drafts can't be filed while he asks: they come back.
-      if (request.drafts.length > 0 && this.#limits.usd - spent < LEAST_USD) {
+      if (request.drafts.length > 0 && this.#msUsed(request) > this.#limits.ms - LEAST_MS) {
         return { ...failed(request, this.#usedUp()), messages: say(text), public_repo };
       }
       const question = { id: randomUUID(), ...answer.question };
-      return { phase: "asking", messages: say(text), question, public_repo };
+      const roughs = this.#began(request, answer.rough);
+      return { phase: "asking", messages: say(text), question, public_repo, roughs };
     }
-    const { drafts, say: words } = answer;
-    const count = drafts.length === 1 ? "one ticket" : `${drafts.length} tickets`;
-    const messages = say(words || `I drafted ${count}.`);
+    const made = this.#drafted(request, answer, past);
+    const { drafts } = made;
+    if (drafts.length === 0) {
+      const messages = say((!made.log && answer.say) || NOTHING_LEFT);
+      return { phase: "cancelled", messages, ...made, error: null, public_repo };
+    }
+    const messages = say(saidOf(answer.say, request, made));
     // The issue as read goes with the drafts made from it, never with older ones.
     const drafted = messages.length;
-    return { phase: "drafted", messages, drafts, drafted, base, risk, public_repo };
+    return { phase: "drafted", messages, ...made, drafted, base, public_repo };
   }
 
   /** Writes the drafts to GitHub, then syncs and routes what was written. */
@@ -784,6 +923,7 @@ export class Alfred {
         .map(({ title, body }) => findSecret(`${title}\n${body}`))
         .find((one) => one !== null);
       if (secret) throw new Shown(`Nothing was filed: a draft holds what looks like ${secret}.`);
+      await refuseDrafts(this.#deps, request);
       if (request.revises === null) await this.#fileNew(request, run);
       else await this.#fileChange(request, request.revises, run);
       return { phase: "filed", error: null };
@@ -809,7 +949,7 @@ export class Alfred {
       filed = { ...before, ...(await readFiled(run.dir)) };
       this.#update(request.work as string, () => ({ filed }));
     }
-    if (failure === null) return this.#route(Object.values(filed), run);
+    if (failure === null) return this.#routeFiled(Object.values(filed), run);
     run.signal.throwIfAborted();
     log(failure);
     await this.#afterFailure({ ...request, filed }, failure, run);
@@ -829,8 +969,8 @@ export class Alfred {
     this.#update(request.work as string, () => ({ filed }));
     const all = Object.keys(filed).length === request.drafts.length;
     const linked = !request.drafts.some(({ body }) => /#T\d/.test(body));
-    if (all && linked) return this.#route(Object.values(filed), run);
-    await this.#route(Object.values(filed), run).catch(log);
+    if (all && linked) return this.#routeFiled(Object.values(filed), run);
+    await this.#routeFiled(Object.values(filed), run).catch(log);
     run.signal.throwIfAborted();
 
     const numbers = Object.values(filed).map((number) => `#${number}`);
@@ -849,83 +989,47 @@ export class Alfred {
     const hands = { gh: this.#deps.gh, signal };
     const filed = await orSay(MAYBE_FILED, alreadyFiled(request, hands.gh, signal));
     this.#update(request.work as string, () => ({ filed }));
-    await this.#route(Object.values(filed), hands).catch(log);
+    await this.#routeFiled(Object.values(filed), hands).catch(log);
     return { phase: "cancelled", error: null };
   }
 
   /** Writes the change to its issue, unless that is done, and routes the ticket. */
   async #fileChange(request: AlfredRequest, number: number, run: FilingRun): Promise<void> {
     if (request.filed[place(0)] === undefined) {
-      await this.#change(request, number, run);
+      const state = () => this.#withStore((store) => store.ticket(this.#deps.repo, number)?.state);
+      await changeIssue(request, number, run, state);
       this.#update(request.work as string, () => ({ filed: { [place(0)]: number } }));
     }
-    await this.#route([number], run);
+    await this.#routeFiled([number], run);
   }
 
-  /** Writes the change to its issue, unless that changed since Alfred read it. */
-  async #change(request: AlfredRequest, number: number, run: FilingRun): Promise<void> {
-    const [draft, base] = [request.drafts[0], request.base];
-    if (!draft || !base) throw new Error("a change with no draft");
-    const { facts, body } = await this.#issue(number, run);
-    const now: IssueNow = {
-      ...{ title: facts.title, body, labels: labelsOf(facts), triaged: facts.github === "open" },
-    };
-    if (!written(now, draft)) {
-      const state = this.#withStore((store) => store.ticket(this.#deps.repo, number)?.state);
-      if (state !== "needs_user") {
-        throw new Shown(`Nothing was changed: ticket #${number} isn't waiting for you any more.`);
-      }
-    }
-    if (!untouched(now, draft, base)) {
-      const what = written(now, draft) ? "Its labels weren't changed" : "Nothing was changed";
-      throw new Shown(
-        `${what}: #${number} was edited on GitHub since Alfred read it. Tell him to look at it again.`,
-      );
-    }
-    await orSay(
-      `GitHub didn't take the change to #${number}. Press File it again: it is written once.`,
-      writeChange(request, base, now, run),
-    );
-  }
-
-  /**
-   * Reads the issues back into the store and routes them, so they come to Needs your yes. One the
-   * user closed or deleted since is no reason to stop: it has nothing to wait for.
-   */
-  async #route(numbers: number[], hands: Hands): Promise<void> {
-    if (numbers.length === 0) return;
-    const read = await Promise.all(numbers.map((number) => this.#fetch(number, hands)));
-    const { registryFile, settingsFile, agents, repo } = this.#deps;
-    const input = await routingInput(registryFile, settingsFile, agents);
-    this.#withStore((store) => {
-      const now = this.#now();
-      const known = (number: number) => store.ticket(repo, number);
-      const issues = read
-        .filter((issue) => issue !== null)
-        .filter(({ facts }) => facts.github !== "closed" || known(facts.number));
-      store.transaction(() => {
-        for (const { facts, body } of issues) {
-          store.upsert(facts, now);
-          store.setBody(repo, facts.number, body);
-        }
-      });
-      for (const { facts } of issues) {
-        const waits = facts.github !== "closed" && known(facts.number)?.state === "needs_user";
-        if (waits) requeue(store, repo, facts.number, now);
-      }
-      routeTickets(store, repo, input, now);
-    });
-  }
+  /** Reads what was filed back from GitHub, and routes it. */
+  #routeFiled = (numbers: number[], hands: Hands) =>
+    routeFiled({ ...this.#deps, now: this.#now }, numbers, hands);
 }
 
-/** The labels a ticket's section names. */
-const labelsOf = ({ type, risk, size, complexity }: Labels): Labels => ({
-  ...{ type, risk, size, complexity },
-});
-
 /** What an answer must not name: this run's folders, as claude and as macOS name them. */
-const foldersOf = (dir: string, clone: string) =>
+export const foldersOf = (dir: string, clone: string) =>
   [clone, dir].flatMap((one) => [one, one.replace(/^\/private/, "")]);
+
+/** Whether he may answer with only corrections: the log's ticket is nothing else, and "log this" may be. */
+function aloneIn({ log, revises, drafts }: AlfredRequest): AnswerTerms["alone"] {
+  if (log) return "must";
+  return revises === null && drafts.length === 0 ? "may" : "never";
+}
+
+/** What he says of the drafts, and how many mistakes that waited came into the log's ticket with them. */
+function saidOf(
+  words: string,
+  { log, adds }: AlfredRequest,
+  made: Pick<AlfredRequest, "drafts" | "mistakes">,
+) {
+  const { drafts, mistakes = [] } = made;
+  const count = drafts.length === 1 ? "one ticket" : `${drafts.length} tickets`;
+  const waited = log || adds ? 0 : mistakes.filter(({ id }) => id).length;
+  const also = waited ? ` Also in it, from before: ${waited}.` : "";
+  return `${words || `I drafted ${count}.`}${also}`;
+}
 
 const minutes = (ms: number) => {
   const whole = Math.max(1, Math.round(ms / 60_000));
@@ -954,12 +1058,14 @@ export const IDLE: AlfredState = {
 };
 
 function view(request: AlfredRequest, usd: number, speaking: string | undefined): AlfredState {
-  const { id, repo, phase, revises, messages, question, drafts, filed, error } = request;
+  const { id, repo, phase, revises, messages, question, drafts, filed, error, after } = request;
+  const keyOf = (number: number | null) => (number === null ? null : { repo, number });
   const shown: Draft[] = DRAFTS_SHOWN.includes(phase) ? drafts : [];
   return {
     ...{ phase, request: id, messages, error, usd, public_repo: request.public_repo },
     ...(speaking && { speaking }),
-    revises: revises === null ? null : { repo, number: revises },
+    ...(after && { after: { ...after, revises: keyOf(after.revises) } }),
+    revises: keyOf(revises),
     question: phase === "asking" ? question : null,
     drafts: shown.map((_, index) => shownDraft(request, index)),
     version: FILEABLE.includes(phase) ? versionOf(request) : null,

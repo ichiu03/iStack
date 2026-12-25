@@ -2,10 +2,23 @@
 // both start it. The run itself is the Runner's (run.ts). See docs/architecture.md, "Conductor".
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import type { Attempt, RoutedTicket, TicketKey } from "../api.ts";
-import type { RunLimits } from "../registry.ts";
-import { type RoutingInput, toUser } from "./route.ts";
+import type { Attempt, DailyLimitSetting, Route, RoutedTicket, TicketKey } from "../api.ts";
+import { type RunLimits, readCostKind, readRunLimits } from "../registry.ts";
+import { readDailyLimit } from "../settings.ts";
+import { changedSinceYes, isAgain } from "./again.ts";
+import { settledFirst, settles } from "./clash-turns.ts";
+import { cloudLimits } from "./cloud-limits.ts";
+import { dayStart } from "./day-spend.ts";
+
+export { dayStart } from "./day-spend.ts";
+
+import { planStep } from "./plan.ts";
+import { ownWait, settleQuestions } from "./questions.ts";
+import { macNeed, type RoutingInput, refreshTerms, toUser } from "./route.ts";
+import type { StartWait } from "./start-rows.ts";
 import { type NewAttempt, onTicket, Refusal, type TicketStore } from "./store.ts";
+import { changeOf, queuedTastes } from "./taste.ts";
+import { judgeWaits } from "./waits.ts";
 
 /** Where runs go: private clones under `workDir` (isolation.ts), logs under `runsDir`. */
 export interface RunPlaces {
@@ -19,10 +32,85 @@ export interface Owner {
   started: string;
 }
 
+/** Where runs may go besides the Mac. */
+export interface CloudRoom {
+  agents: readonly string[];
+  at_once: number;
+}
+
+/** The daily limit as the user has it. */
+export interface DayLimit {
+  /** Null while the user has it off. */
+  daily_cap_usd: number | null;
+  /** Why iStack can't tell whether it is reached: then it holds everything up, as if it were. */
+  unknown?: string | undefined;
+}
+
+/** The registry's limits as the user has them. */
+export type StartLimits = Omit<RunLimits, "daily_cap_usd"> & DayLimit;
+
+/** The project's registry and the user's settings, and what work is priced by. */
+export interface LimitFiles {
+  registryFile: string;
+  settingsFile: string;
+  prices?: () => Promise<unknown>;
+}
+
+/** The last limits each registry gave, for what is going while it can't be read. */
+const lastRead = new Map<string, RunLimits>();
+
+async function readLimits(registryFile: string): Promise<RunLimits> {
+  const limits = await readRunLimits(registryFile);
+  lastRead.set(registryFile, limits);
+  return limits;
+}
+
+/** The registry's limits, or while it is wrong the last it gave, with what is `wrong` with it. */
+export async function limitsNow(
+  registryFile: string,
+): Promise<{ limits: RunLimits | null; wrong?: string }> {
+  try {
+    return { limits: await readLimits(registryFile) };
+  } catch (error) {
+    const wrong = `iStack can't read its limits: ${(error as Error).message}`;
+    return { limits: lastRead.get(registryFile) ?? null, wrong };
+  }
+}
+
+/** Why what work costs can't be told now: it would then count as nothing, and never reach the limit. */
+const unpriced = async ({ prices }: LimitFiles): Promise<string | undefined> =>
+  prices?.().then(
+    () => undefined,
+    (error: Error) => `iStack can't tell what work costs: ${error.message}`,
+  );
+
+/** What a start goes by. Throws while the registry is wrong: nothing starts by an old one. */
+export async function startLimits(files: LimitFiles): Promise<StartLimits> {
+  const limits = await readLimits(files.registryFile);
+  if ((await readDailyLimit(files.settingsFile)) !== "on")
+    return { ...limits, daily_cap_usd: null };
+  return { ...limits, unknown: await unpriced(files) };
+}
+
+/** The daily limit for what is going, which goes by the last one iStack could read; `wrong` says that it does. */
+export async function goingLimit(files: LimitFiles): Promise<DayLimit & { wrong?: string }> {
+  const { limits, wrong } = await limitsNow(files.registryFile);
+  const said = wrong === undefined ? {} : { wrong };
+  if ((await readDailyLimit(files.settingsFile)) !== "on") return { daily_cap_usd: null, ...said };
+  if (!limits) return { daily_cap_usd: 0, unknown: wrong, ...said };
+  return { daily_cap_usd: limits.daily_cap_usd, unknown: await unpriced(files), ...said };
+}
+
+/** What keeps iStack from telling where the daily limit stands, or what may run, for the user; undefined while nothing does. */
+export async function limitTrouble(files: LimitFiles): Promise<string | undefined> {
+  const { wrong, unknown } = await goingLimit(files);
+  return wrong ?? unknown;
+}
+
 /** What a claim checks a ticket against, besides the store. */
 export interface ClaimInput {
   input: RoutingInput;
-  limits: RunLimits;
+  limits: StartLimits;
   places: RunPlaces;
   owner: Owner;
   /** Who filed the issue (its GitHub login), and who may file issues a worker runs. */
@@ -38,6 +126,8 @@ export interface ClaimInput {
    * very one, so never for an approval undone or replaced since. Absent for the user's own Run.
    */
   start?: string;
+  /** The agents that can run in the cloud, and how many runs at once; left out while it is off. */
+  cloud?: CloudRoom;
   /** The PR the ticket's next run would fix (pendingFix), as GitHub has it now; null for none. */
   pr?: FixedPr | null;
   /** The names agents go by (NamesSetting); without them the run gets none. */
@@ -50,6 +140,12 @@ export interface FixedPr {
   headRefOid: string;
   /** CI, whose failure asked for the fix, passes on that commit now. */
   ciPassed?: boolean;
+  /** The clash that asked for the fix is gone. */
+  unclashed?: boolean;
+  /** The outside reviewer, which asked for the fix, has taken that back, or has no seat any more. */
+  pleased?: boolean;
+  /** Why it waits for the user (prWaits), asked for a fix that would go on by itself; null for not. */
+  waits?: string | null;
 }
 
 /** Why an approved ticket no longer fits its route, or undefined when it still does. */
@@ -67,56 +163,153 @@ export function misfit(
   const off = input.unavailable.get(route.agent);
   if (off) return off;
   if (store.routeIsStale(ticket.repo, ticket.number)) return "its labels changed since routing";
-  if (route.minutes === null || route.usd === null) return "its route has no budget";
 }
 
-/** The start of the local day containing `now`, as an ISO time: the daily cap's day. */
-export function dayStart(now: Date): string {
-  const day = new Date(now);
-  day.setHours(0, 0, 0, 0);
-  return day.toISOString();
+/** Today's dollars so far. */
+export const spentToday = (store: TicketStore, now: Date): number =>
+  store.spentSince(dayStart(now));
+
+/** The daily limit as it holds work up. */
+export interface MoneyLimit {
+  spent: number;
+  cap: number;
+  /** What a run in the cloud counts at from its start, when it is that which doesn't fit. */
+  usd?: number;
+  /** Why nobody can tell whether it is reached (DayLimit). */
+  unknown?: string;
 }
 
-/** A limit that holds a run up: the agent's concurrency, or the day's dollars. */
-export type Limit = { slots: number } | { spent: number; cap: number };
+/**
+ * How the daily limit holds up work; null while today has room, or the user has the limit off. `usd` is what
+ * a run in the cloud may cost, all of which has to fit (cloud-limits.ts).
+ */
+export function moneyLimit(
+  store: TicketStore,
+  { daily_cap_usd: cap, unknown }: DayLimit,
+  now: Date,
+  usd = 0,
+): MoneyLimit | null {
+  if (cap === null) return null;
+  const spent = spentToday(store, now);
+  if (unknown !== undefined) return { spent, cap, unknown };
+  if (spent >= cap) return { spent, cap };
+  return spent + usd > cap ? { spent, cap, usd } : null;
+}
 
-/** The limit one more run of `agent` would break now, or null. */
+const dollars = (usd: number) => `$${usd.toFixed(2)}`;
+
+/** Why the daily limit holds work up, in plain words, and when there is room for it: `righted`, once that is put right. */
+export function moneyWords({ usd, spent, cap, unknown }: MoneyLimit): {
+  why: string;
+  room: "never" | "tomorrow" | "righted";
+} {
+  if (unknown !== undefined) return { why: unknown, room: "righted" };
+  if (cap === 0) return { why: "the daily limit is $0, so nothing may run", room: "never" };
+  const most = `it may cost up to ${dollars(usd ?? 0)} in the cloud`;
+  if (usd !== undefined && usd > cap)
+    return { why: `${most} and the daily limit is $${cap}`, room: "never" };
+  const today = `${dollars(spent)} is spent today`;
+  return {
+    why: usd
+      ? `${today} and ${most}, which would pass the daily limit of $${cap}`
+      : `${today} and the daily limit is $${cap}`,
+    room: "tomorrow",
+  };
+}
+
+/**
+ * Whether the ticket's next run goes to the cloud: while that is on, all do but those of an agent that
+ * can't, those whose ticket says that it needs the Mac, and those GitHub wouldn't run.
+ */
+function inCloud(
+  store: TicketStore,
+  ticket: RoutedTicket,
+  cloud: CloudRoom | undefined,
+): cloud is CloudRoom {
+  const able = cloud?.agents.includes(ticket.route?.agent ?? "") ?? false;
+  return able && !macNeed(store, ticket) && !store.cloudRefusal(ticket.repo, ticket.number);
+}
+
+/** A limit that holds a run up: how many may be where it goes at once, or the day's dollars. */
+export type Limit = { slots: number; cloud: boolean } | MoneyLimit;
+
+/**
+ * The limit that holds the ticket's next run up now, where it would go, or null.
+ */
 export function limitReached(
   store: TicketStore,
-  agent: string,
-  limits: RunLimits,
+  ticket: RoutedTicket,
+  { limits, cloud }: Pick<ClaimInput, "limits" | "cloud">,
   now: Date,
 ): Limit | null {
-  const slots = limits.concurrency[agent] ?? 1;
-  if (store.runningCount(agent) >= slots) return { slots };
-  const [spent, cap] = [store.spentSince(dayStart(now)), limits.daily_cap_usd];
-  return spent >= cap ? { spent, cap } : null;
+  const { agent } = ticket.route as Route;
+  const there = inCloud(store, ticket, cloud);
+  const slots = there ? cloud.at_once : (limits.concurrency[agent as string] ?? 1);
+  if (store.runningIn(there ? "cloud" : "mac", agent as string) >= slots) {
+    return { slots, cloud: there };
+  }
+  return moneyLimit(store, limits, now, there ? cloudLimits(store, ticket).usd : 0);
 }
 
-/** Turns down a run that would break the agent's concurrency or the daily cap. */
-function checkLimits(store: TicketStore, agent: string, limits: RunLimits, now: Date) {
-  const limit = limitReached(store, agent, limits, now);
+/** What is said of a run in the cloud whose most dollars are more than the daily limit. */
+export const NEVER_FITS = "can't start while the limit is on";
+
+const RUN_AGAIN = {
+  never: `it ${NEVER_FITS}`,
+  tomorrow: "try again tomorrow",
+  righted: "try again once that is put right",
+};
+
+/** Turns down a run that would break the agent's concurrency or the daily limit. */
+function checkLimits(store: TicketStore, ticket: RoutedTicket, run: ClaimInput, now: Date) {
+  const limit = limitReached(store, ticket, run, now);
   if (!limit) return;
-  const why =
-    "slots" in limit
-      ? `${agent} is already running ${limit.slots}, its concurrency; try once one ends`
-      : `$${limit.spent.toFixed(2)} spent today, the daily cap is $${limit.cap}: no new runs until tomorrow`;
-  throw new Refusal(409, why);
+  if ("slots" in limit) {
+    const where = limit.cloud ? " in the cloud" : "";
+    const going = `${ticket.route?.agent} is already running ${limit.slots}${where}`;
+    throw new Refusal(409, `${going}, its concurrency; try once one ends`);
+  }
+  const { spent, cap, unknown } = limit;
+  if (unknown === undefined && cap > 0 && spent >= cap) {
+    const why = `${dollars(spent)} spent today, the daily cap is $${cap}`;
+    throw new Refusal(409, `${why}: no new runs until tomorrow`);
+  }
+  const { why, room } = moneyWords(limit);
+  throw new Refusal(409, `${why}: ${RUN_AGAIN[room]}`);
 }
 
-/** The ticket's next attempt: its own number, branch, clone, log and session. */
+/** The daily limit as the window shows it; `agents` are those whose dollars it counts. */
+export async function dailyLimitSetting(
+  store: TicketStore,
+  { registryFile, settingsFile }: LimitFiles,
+  agents: readonly string[],
+  now: Date,
+): Promise<DailyLimitSetting> {
+  const [limits, daily_limit, cost] = await Promise.all([
+    readRunLimits(registryFile),
+    readDailyLimit(settingsFile),
+    readCostKind(registryFile, agents),
+  ]);
+  const limit_usd = limits.daily_cap_usd;
+  return { daily_limit, limit_usd, today_usd: spentToday(store, now), cost };
+}
+
+/**
+ * The ticket's next attempt: its own number, branch, clone, log and session.
+ */
 function nextAttempt(
   store: TicketStore,
   ticket: RoutedTicket,
-  { places, owner }: ClaimInput,
+  { places, owner, cloud }: ClaimInput,
   now: Date,
 ) {
   const { repo, number } = ticket;
   const route = ticket.route as NonNullable<RoutedTicket["route"]>;
   const agent = route.agent as string;
   const attempt = (store.attempts(repo, number).at(-1)?.attempt ?? 0) + 1;
-  const fix = store.pendingFix(repo, number);
+  const fix = changeOf(store, ticket);
   const slug = `issue-${number}-${attempt}`;
+  const most = inCloud(store, ticket, cloud) ? cloudLimits(store, ticket) : { minutes: 0, usd: 0 };
   const made: NewAttempt = {
     repo,
     number,
@@ -124,10 +317,13 @@ function nextAttempt(
     agent,
     model: route.model as string,
     effort: route.effort as NonNullable<typeof route.effort>,
-    minutes: route.minutes as number,
-    usd_budget: route.usd as number,
+    minutes: most.minutes,
+    usd_budget: most.usd,
     // AGENTS.md's branch convention; the ledger joins on it. A fix run works on its PR's branch.
-    branch: fix?.branch ?? `istack/${number}/${agent}/${attempt}`,
+    branch:
+      fix?.branch ??
+      store.ticketBranch(ticket)?.branch ?? // where its small pull requests go
+      `istack/${number}/${agent}/${attempt}`,
     fix_pr: fix?.pr ?? null,
     // The run's private clone (the column keeps its first name).
     worktree: join(places.workDir, repo, slug),
@@ -140,9 +336,13 @@ function nextAttempt(
   return made;
 }
 
-/** A started run, or why the ticket went back: for approval, to the user, or to review. */
+/**
+ * A started run, or why the ticket went back: for approval, to the user, or to review. One that
+ * stays `approved` waits for other tickets.
+ */
 export type Claim =
-  { attempt: Attempt } | { back: string; to: "awaiting_approval" | "needs_user" | "in_review" };
+  | { attempt: Attempt }
+  | { back: string; to: "awaiting_approval" | "needs_user" | "in_review" | "approved" };
 
 /** Why a fix can't run, where its ticket goes, and the commit whose review no longer counts. */
 interface Moved {
@@ -151,17 +351,38 @@ interface Moved {
   withdraw?: string;
 }
 
+/** Why a PR can't be changed to what the user picked: while it is open, it can at any commit (launch.ts). */
+const picksMoved = (pr?: FixedPr | null): Moved | undefined =>
+  pr?.state === "OPEN"
+    ? undefined
+    : { back: `its PR is ${pr?.state.toLowerCase() ?? "gone"}`, to: "in_review" };
+
+/** Whether what asked for a fix of an open PR is gone on the same commit: CI's failure, a clash, or the outside reviewer. */
+function nothingToFix(pr: FixedPr, name: string): Moved | undefined {
+  const gone = [
+    pr.unclashed && `${name} no longer clashes`,
+    pr.pleased && `the outside reviewer asks for no change to ${name} any more`,
+    pr.ciPassed && `CI passes on ${name} now`,
+  ];
+  const now = gone.find(Boolean);
+  if (!now) return undefined;
+  return {
+    ...{ back: `${now}, so there is nothing to fix`, to: "in_review" },
+    withdraw: pr.headRefOid,
+  };
+}
+
 /**
  * Why an approved fix can't run on its PR, and where its ticket goes, or undefined when it can: in
- * review again when the PR merged, has commits the review never saw, or CI passes after all;
- * waiting, for the user to
- * send back and requeue, when it was closed.
+ * review again when the PR merged, has commits the review never saw, or what asked for it is gone after all; waiting, for the user to send back and requeue, when it was closed.
  */
 function fixMoved(
   store: TicketStore,
   { repo, number }: TicketKey,
   pr?: FixedPr | null,
 ): Moved | undefined {
+  const picks = queuedTastes(store, { repo, number }).length > 0;
+  if (picks) return picksMoved(pr);
   const fix = store.pendingFix(repo, number);
   if (!fix) return undefined;
   const name = `PR #${fix.pr}`;
@@ -169,10 +390,7 @@ function fixMoved(
     const back = `${name} is closed, so there is nothing to fix; send the ticket back and requeue it for a new run`;
     return { back, to: "awaiting_approval" };
   }
-  if (pr?.state === "OPEN" && pr.headRefOid === fix.head) {
-    const back = `CI passes on ${name} now, so there is nothing to fix`;
-    return pr.ciPassed ? { back, to: "in_review", withdraw: fix.head } : undefined;
-  }
+  if (pr?.state === "OPEN" && pr.headRefOid === fix.head) return nothingToFix(pr, name);
   const back = pr?.state === "MERGED" ? `${name} is merged` : `${name} changed since its review`;
   return { back, to: "in_review" };
 }
@@ -186,15 +404,37 @@ export function backToReview(store: TicketStore, { repo, number }: TicketKey, no
 }
 
 /**
- * Sends a ticket whose issue someone else filed to the user. The repo is public: anyone can
+ * Why a ticket whose issue someone else filed goes to the user. The repo is public: anyone can
  * file an issue, and its body becomes a worker's instructions.
  */
-function untrusted(store: TicketStore, ticket: RoutedTicket, run: ClaimInput, now: Date) {
-  const who = run.trusted.join(" or ");
-  const why = `its issue was filed by ${run.author || "someone unknown"}, not ${who}; a worker only runs issues you filed: file it again yourself to run it`;
+function untrusted({ trusted, author }: ClaimInput) {
+  const who = trusted.join(" or ");
+  return `its issue was filed by ${author || "someone unknown"}, not ${who}; a worker only runs issues you filed: file it again yourself to run it`;
+}
+
+/** Sends an approved ticket to the user, saying why. */
+function giveToUser(store: TicketStore, ticket: RoutedTicket, why: string, now: Date): Claim {
   store.setState(ticket.repo, ticket.number, "awaiting_approval", now);
   toUser(store, ticket, why, now);
-  return why;
+  return { back: why, to: "needs_user" };
+}
+
+/**
+ * Leaves a ticket waiting for others, for its own small pull requests or for the user's answer, with a start
+ * that goes by itself, also when Run asked.
+ */
+function hold(
+  store: TicketStore,
+  { repo, number }: TicketKey,
+  why: string,
+  now: Date,
+  wait: StartWait["wait"] = "ticket",
+): Claim {
+  const queued = store.start(repo, number);
+  const id = queued?.id ?? randomUUID();
+  if (!queued) store.queueStart({ repo, number, id, due_at: now.toISOString() });
+  store.setStartWait(id, { wait, why });
+  return { back: why, to: "approved" };
 }
 
 /** Sends a ticket that no longer fits its route back for approval, saying why on its route. */
@@ -212,51 +452,124 @@ function sendBack(store: TicketStore, ticket: RoutedTicket, why: string, now: Da
   store.setState(repo, number, "awaiting_approval", now);
 }
 
+/**
+ * What becomes of a ticket that no longer fits its route: it waits for a new yes, or goes to the user
+ * when only its last look was left.
+ */
+function waitAgain(store: TicketStore, ticket: RoutedTicket, why: string, now: Date): Claim {
+  const look = store.lastLook(ticket.repo, ticket.number);
+  if (look) return giveToUser(store, ticket, look.why, now);
+  const again = isAgain(store, ticket);
+  sendBack(store, ticket, why, now);
+  if (again || queuedTastes(store, ticket).length) store.setYesWaits(ticket, why);
+  return { back: why, to: "awaiting_approval" };
+}
+
 /** Puts a ticket whose fix can't run (fixMoved) where it goes instead. */
 function putBack(store: TicketStore, ticket: RoutedTicket, moved: Moved, now: Date): Claim {
   const { back, to, withdraw } = moved;
   // It asked for a fix of nothing: not a round, and the commit still needs its review.
   if (withdraw) store.withdrawReview({ repo: ticket.repo, number: ticket.number, head: withdraw });
-  if (to === "in_review") backToReview(store, ticket, now);
-  else sendBack(store, ticket, back, now);
+  if (to !== "in_review") return waitAgain(store, ticket, back, now);
+  store.missTastes(ticket, null);
+  backToReview(store, ticket, now);
   return { back, to };
+}
+
+/** Why a run without a yes of its own can't go on by itself after all; null when it can. */
+function stopsAgain(store: TicketStore, ticket: RoutedTicket, { input, pr }: ClaimInput) {
+  const looks = store.lastLook(ticket.repo, ticket.number) !== undefined; // it changes no PR
+  return changedSinceYes(store, ticket, input) ?? (looks ? null : (pr?.waits ?? null));
+}
+
+/** Moves a ticket that can't run now where it belongs, and says why; null when only a limit may stop it. */
+function keptBack(
+  store: TicketStore,
+  ticket: RoutedTicket,
+  run: ClaimInput,
+  now: Date,
+): Claim | null {
+  if (!run.trusted.includes(run.author)) return giveToUser(store, ticket, untrusted(run), now);
+  const moved = fixMoved(store, ticket, run.pr);
+  if (moved) return putBack(store, ticket, moved, now);
+  const why =
+    misfit(store, ticket, run) ?? (isAgain(store, ticket) ? stopsAgain(store, ticket, run) : null);
+  if (why) return waitAgain(store, ticket, why, now);
+  if (planStep(store, ticket) === "okay") {
+    return waitAgain(store, ticket, "its plan waits for your okay", now);
+  }
+  return heldBack(store, ticket, now);
+}
+
+/** Holds a ticket that waits for something of its own or for another ticket; null when it needn't. */
+function heldBack(store: TicketStore, ticket: RoutedTicket, now: Date): Claim | null {
+  const own = ownWait(store, ticket);
+  if (own) return hold(store, ticket, own.why, now, own.wait);
+  const waits = judgeWaits(store, ticket);
+  if (waits) return (waits.stuck ? giveToUser : hold)(store, ticket, waits.why, now);
+  const turn = waitsItsTurn(store, ticket);
+  return turn === null ? null : hold(store, ticket, turn, now);
+}
+
+/** Why a run that settles a clash waits for the one that does so now; null when it needn't, or is no such run. */
+export const waitsItsTurn = (store: TicketStore, ticket: TicketKey): string | null =>
+  settles(store, ticket) ? settledFirst(store, ticket, ["running"]) : null;
+
+/** The run whose agent goes on under the name it had: the last try's, or the one's that planned or built the work. */
+function sameAgent(store: TicketStore, ticket: RoutedTicket): Attempt | undefined {
+  const last = store.attempts(ticket.repo, ticket.number).at(-1);
+  const same = isAgain(store, ticket) || queuedTastes(store, ticket).length > 0;
+  return last && (same || store.isPlanRun(last)) ? last : undefined;
+}
+
+/** Records an attempt that starts: its row, what it is for, where it goes and its agent's name. */
+function noteRun(store: TicketStore, ticket: RoutedTicket, next: NewAttempt, run: ClaimInput) {
+  const plans = planStep(store, ticket) === "plan";
+  const before = sameAgent(store, ticket);
+  // Autopilot asks for no answer: its agent's own stands from here on.
+  if (store.isCovered(ticket)) settleQuestions(store, ticket, new Date(next.started_at));
+  store.startAttempt(next);
+  if (!store.lastLook(next.repo, next.number)) store.tellAnswers(next);
+  if (plans) store.startPlan(next);
+  if (queuedTastes(store, ticket).length) store.noteTasteRun(next);
+  if (inCloud(store, ticket, run.cloud)) {
+    store.startCloudRun(next);
+    // From here on, so that two starts at once see each other's.
+    store.setAttemptUsd(next, next.usd_budget);
+  }
+  store.nameAgent(next, run.names ?? [], before);
+  store.claimLastLook(next);
 }
 
 /**
  * Moves an approved ticket to `running` and records its attempt, in one `BEGIN IMMEDIATE`
  * transaction that re-reads it first. An issue filed by someone the conductor doesn't trust goes
  * to the user; a ticket that no longer fits its route (issue not open or edited since approval,
- * agent off, labels changed, no budget) goes back to `awaiting_approval`; both with the reason. One
- * whose run would fix a PR that has moved on (fixMoved) goes back to `in_review`.
+ * agent off, labels changed) goes back to `awaiting_approval`; both with the reason. One
+ * whose run would fix a PR that has moved on (fixMoved) goes back to `in_review`. One that waits for
+ * tickets that haven't merged (waits.ts), or for another's clash to be settled, stays `approved`, with a
+ * start queued if it had none, or goes to the user when it could never start. The run of a high-risk
+ * ticket with no okayed plan only plans (plan.ts), which its attempt's row in `plans` says from this
+ * moment on.
  * Refuses (`Refusal`, nothing written) a ticket in another state or whose queued start (`run.start`)
- * is gone, an agent at its concurrency, and any run once the day's spend has reached the daily cap.
+ * is gone, an agent at its concurrency where the run would go (inCloud), and a run whose most dollars
+ * don't fit in the daily limit.
  */
 export function claimRun(store: TicketStore, key: TicketKey, run: ClaimInput, now: Date): Claim {
   let claim: Claim = { back: "", to: "awaiting_approval" };
   onTicket(store, key, "approved", "only an approved ticket can start a run", (ticket) => {
-    const { repo, number, route } = ticket;
+    const { repo, number } = ticket;
     if (run.start && store.start(repo, number)?.id !== run.start) {
       throw new Refusal(409, `ticket ${repo}#${number}'s start was cancelled`);
     }
-    if (!run.trusted.includes(run.author)) {
-      claim = { back: untrusted(store, ticket, run, now), to: "needs_user" };
+    const kept = keptBack(store, ticket, run, now);
+    if (kept) {
+      claim = kept;
       return;
     }
-    const moved = fixMoved(store, key, run.pr);
-    if (moved) {
-      claim = putBack(store, ticket, moved, now);
-      return;
-    }
-    const why = misfit(store, ticket, run);
-    if (why) {
-      sendBack(store, ticket, why, now);
-      claim = { back: why, to: "awaiting_approval" };
-      return;
-    }
-    checkLimits(store, route?.agent as string, run.limits, now);
-    const next = nextAttempt(store, ticket, run, now);
-    store.startAttempt(next);
-    store.nameAgent(next, run.names ?? []);
+    checkLimits(store, ticket, run, now);
+    const set = refreshTerms(store, ticket, run.input);
+    noteRun(store, set, nextAttempt(store, set, run, now), run);
     store.setState(repo, number, "running", now);
     claim = { attempt: store.attempts(repo, number).at(-1) as Attempt };
   });

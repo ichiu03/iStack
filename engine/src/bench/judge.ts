@@ -22,20 +22,20 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { git, SAFE } from "../conductor/isolation.ts";
-import { type ReviewSettings, reviewBudget } from "../registry.ts";
-import type { ClaudeOptions } from "../review/claude.ts";
+import type { ReviewSettings } from "../registry.ts";
+import { type ClaudeOptions, claudeReviewer } from "../review/claude.ts";
 import { hardened } from "../review/clone.ts";
 import { reviewTicket } from "../review/gather.ts";
 import { type Criterion, type ReviewInput, runReview } from "../review/port.ts";
 import type { ReviewResult } from "../review/result.ts";
-import { reviewers } from "../review/reviewers.ts";
 import { type Ran, STOPPED } from "./attempt.ts";
+import { reviewCaps } from "./caps.ts";
 import type { GoldenCase } from "./golden.ts";
 import type { Graded } from "./grading.ts";
 import type { Judge, Review } from "./harness.ts";
 
 export interface JudgeOptions {
-  /** `review:` in `.istack/agents.yaml`: the adapter, and the budgets by size. */
+  /** `review:` in `.istack/agents.yaml`: the adapter. */
   settings: ReviewSettings;
   /** The run's `--attempt-usd`: no review may spend more than an attempt. */
   attemptUsd?: number;
@@ -208,13 +208,15 @@ function answer({ verdict, summary, costUsd }: ReviewResult): Review {
 export async function openJudge(options: JudgeOptions): Promise<OpenJudge> {
   const { settings, attemptUsd, engineFiles } = options;
   const reviewer = (more: ClaudeOptions = {}) => {
-    const found = reviewers({ engineFiles, ...more }).find((one) => one.name === settings.adapter);
+    const found = [claudeReviewer({ engineFiles, ...more })].find(
+      (one) => one.name === settings.adapter,
+    );
     if (!found) throw new Error(`review.adapter ${settings.adapter} names no reviewer`);
     return found;
   };
   reviewer();
   const budget = (golden: GoldenCase) => {
-    const { minutes, usd } = reviewBudget(settings, golden.size);
+    const { minutes, usd } = reviewCaps(golden);
     return { minutes, usd: Math.min(usd, attemptUsd ?? Number.POSITIVE_INFINITY) };
   };
   // Its real path: where the system's temp folder is reached through a symlink (macOS's /var is
@@ -244,6 +246,7 @@ export async function openJudge(options: JudgeOptions): Promise<OpenJudge> {
         transcript: null,
         rules: copy.rules,
         budget: budget(golden),
+        kinds: [],
         signal,
       };
       const one = reviewer({

@@ -15,6 +15,8 @@ export interface GhWorld {
   issues: GhIssue[];
   labels: string[];
   private: boolean;
+  /** The files on its default branch, for a look at one; none unless a test says. */
+  files?: string[];
   /** The `issue create` that fails (1 is the next one), before or after GitHub has made the issue. */
   fail?: { create: number; after?: boolean };
   /** A command ("api", "issue create") that never ends. */
@@ -23,6 +25,8 @@ export interface GhWorld {
   refuse?: string;
   /** What the user adds to the first issue on GitHub just as each next one is made. */
   meanwhile?: string;
+  /** What someone adds to an issue on GitHub right after it is edited. */
+  added?: string;
 }
 
 const [dir = "", ...args] = process.argv.slice(2);
@@ -69,7 +73,7 @@ function create(): string {
 function edit(): string {
   const issue = viewed();
   issue.title = values("--title")[0] ?? issue.title;
-  if (values("--body-file").length) issue.body = body();
+  if (values("--body-file").length) issue.body = body() + (github.added ?? "");
   const kept = issue.labels.filter((label) => !values("--remove-label").includes(label));
   issue.labels = [...new Set([...kept, ...values("--add-label")])];
   save();
@@ -77,7 +81,12 @@ function edit(): string {
 }
 
 const COMMANDS: Record<string, () => string> = {
-  api: () => JSON.stringify({ default_branch: "main", private: github.private }),
+  api: () => {
+    const path = /\/contents\/(.*)$/.exec(args[1] ?? "")?.[1];
+    if (path === undefined)
+      return JSON.stringify({ default_branch: "main", private: github.private });
+    return github.files?.includes(decodeURIComponent(path)) ? "file\n" : stop("gh: HTTP 404");
+  },
   "label list": () => `${github.labels.join("\n")}\n`,
   "issue create": create,
   "issue edit": edit,
@@ -95,7 +104,8 @@ if (github.hang && command.startsWith(github.hang)) {
 } else finish();
 
 function finish(after = () => {}) {
-  if (github.refuse === command) stop("error connecting to api.github.com");
+  if (github.refuse === command || (github.refuse && args.join(" ").startsWith(github.refuse)))
+    stop("error connecting to api.github.com");
   const answer = COMMANDS[command] ?? (() => stop(`unexpected gh call: ${args.join(" ")}`));
   process.stdout.write(answer());
   after();

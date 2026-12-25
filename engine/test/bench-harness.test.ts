@@ -24,7 +24,7 @@ import { openGradeSandbox, registryProxy } from "../src/bench/grade-sandbox.ts";
 import { leakIn } from "../src/bench/grading.ts";
 import { renderBenchReport } from "../src/bench/report.ts";
 import { type AttemptResult, foldResults, readResults } from "../src/bench/results.ts";
-import { claudeTemp } from "../src/conductor/claude-worker.ts";
+import { claudeTemp, claudeTemps } from "../src/conductor/claude-worker.ts";
 import { readLedger } from "../src/ledger/ledger.ts";
 
 const TIMEOUT = 120_000;
@@ -140,7 +140,7 @@ describe("a run of both arms", () => {
     expect(control.prompt).toBe(
       `### Goal\nadd(2, 2) must be 4.\n\nCommit your work on the current branch, and write a PR description to ${box}/pr.md.\n\n${packages}\n`,
     );
-    for (const call of calls) expect(flag(call, "--model")).toBe("claude-opus-5-5");
+    for (const call of calls) expect(flag(call, "--model")).toBe("claude-opus-5-6");
   });
 
   it("gives both arms the same sandbox, allowed list and environment, and a clean Claude config", () => {
@@ -150,7 +150,8 @@ describe("a run of both arms", () => {
       text
         .split(call.cwd.split("/").at(-1) as string)
         .join("<attempt>")
-        .replace(/\/tmp\/ist-[0-9a-f]{8}/g, "<other's temp>");
+        .replaceAll(claudeTemps(), "<temps>")
+        .replace(/<temps>\/ist-[0-9a-f]{8}/g, "<other's temp>");
     expect(same(a, flag(a, "--settings"))).toBe(same(b, flag(b, "--settings")));
     expect(JSON.parse(flag(a, "--settings")).sandbox.enabled).toBe(true);
     for (const list of ["--allowedTools", "--disallowedTools"]) {
@@ -283,7 +284,7 @@ describe("a run of both arms", () => {
       expect(await stat(bundle)).toBeTruthy();
     }
     const run = JSON.parse(await readFile(join(dir, "run.json"), "utf8"));
-    expect(run).toMatchObject({ seed: 7, repeats: 1, cap_usd: 600, model: "claude-opus-5-5" });
+    expect(run).toMatchObject({ seed: 7, repeats: 1, cap_usd: 600, model: "claude-opus-5-6" });
   });
 });
 
@@ -318,7 +319,7 @@ describe("the run's caps", () => {
       const istack = calls.filter((call) => call.arm === "istack");
       const control = calls.filter((call) => call.arm === "control");
       expect(istack.map((call) => call.attempt)).toEqual([1, 2]);
-      expect(flag(istack[1] as BenchCall, "--effort")).toBe("high");
+      expect(flag(istack[1] as BenchCall, "--effort")).toBe("medium");
       expect(control[1]?.prompt).toMatch(/^The previous attempt failed: it committed nothing\n/);
       const lines = await attempts(w);
       expect(byArm(lines, "istack").map((line) => line.hidden_tests)).toEqual(["fail", "pass"]);

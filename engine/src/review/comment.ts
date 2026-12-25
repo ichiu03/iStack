@@ -6,7 +6,9 @@
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Gh } from "../gh.ts";
+import { NamesOther } from "../private-names.ts";
 import { changedLines } from "./diff.ts";
+import { checkerLine } from "./group.ts";
 import type { Finding, ReviewResult } from "./result.ts";
 
 /** Starts the comment, so the next review finds and edits it instead of adding another. */
@@ -20,6 +22,8 @@ const STALE_LINE = /^> \*\*Stale:\*\*.*$\n?/m;
 const MAX_BODY = 60_000;
 /** How much of a finding's body the comment shows. */
 const MAX_FINDING_BODY = 800;
+/** The same for one an agent showed by running the change: with its command and what that printed. */
+const MAX_SHOWN_BODY = 3000;
 /** The most the criteria table may take, so findings keep room under MAX_BODY. */
 const MAX_CRITERIA = 25_000;
 
@@ -111,12 +115,13 @@ function findingLine(
   head: string,
   n: number,
   linkable: ReadonlySet<string>,
+  most: number,
 ): string {
   const place = where(finding, repo, head, linkable);
   const outside = finding.file && finding.inDiff === false ? " (not in the diff)" : "";
   const criterion = finding.criterion ? ` ${codeSpan(finding.criterion)}` : "";
   const head1 = `${n}. **${finding.severity}** ${place}${outside}${criterion} ${codeSpan(finding.category, 40)}: ${escapeText(finding.title, 200)}`;
-  return `${head1}<br>${escapeText(finding.body, MAX_FINDING_BODY)}`;
+  return `${head1}<br>${escapeText(finding.body, most)}`;
 }
 
 /** Lines while they fit in `budget` characters, then one saying how many more there were. */
@@ -134,10 +139,37 @@ function capped(lines: string[], budget: number, what: string): string[] {
 
 function criteriaTable(result: ReviewResult): string[] {
   if (!result.criteria.length) return ["No done criteria were given to judge."];
+  const most = result.ran ? 500 : 300;
   const row = (c: ReviewResult["criteria"][number]) =>
-    `| ${codeSpan(c.id)} | ${c.status} | ${escapeText(c.proof, 300) || "none"} | ${escapeText(c.why, 300)} |`;
+    `| ${codeSpan(c.id)} | ${c.status} | ${escapeText(c.proof, most) || "none"} | ${escapeText(c.why, most)} |`;
   const rows = capped(result.criteria.map(row), MAX_CRITERIA, "criteria");
   return ["| Criterion | Status | Proof | Why |", "|---|---|---|---|", ...rows];
+}
+
+/** The verdict of an agent that ran the change, in pstack's words; `block` is no pass. */
+function inWords({ verdict, findings, ran }: ReviewResult): string {
+  if (!ran) return verdict;
+  if (verdict === "ship") return findings.length ? "PASS+NOTES" : "PASS";
+  return verdict === "fix" ? "FAIL" : "not a pass: it waits for you";
+}
+
+/** What it did to say so, and how much it said without showing it. */
+function ranLine({ ran }: ReviewResult): string[] {
+  if (!ran) return [];
+  const { commands, dropped } = ran;
+  return [
+    `It ran the version before and the version after: ${commands} command${commands === 1 ? "" : "s"}. Findings dropped for want of a command it ran and what that printed: ${dropped}.`,
+  ];
+}
+
+/** What each of a group came to. */
+const groupLines = ({ group }: ReviewResult): string[] =>
+  group ? ["", ...group.checkers.map((one) => `- ${escapeText(checkerLine(one), 400)}`)] : [];
+
+function safetyLine({ safety }: ReviewResult): string[] {
+  if (!safety) return [];
+  const { status, fact, why } = safety;
+  return [`**Safe because** (${status}): ${escapeText(fact, 300)}<br>${escapeText(why, 300)}`, ""];
 }
 
 function metaLine(result: ReviewResult, repo: string, ciRunId: number | null): string {
@@ -166,13 +198,16 @@ export function renderReview(
   const top = [
     REVIEW_MARKER,
     headMarker(result.reviewedHead),
-    `### iStack review: ${result.verdict}`,
+    `### iStack review: ${inWords(result)}`,
     metaLine(result, repo, ciRunId),
+    ...ranLine(result),
+    ...groupLines(result),
     "",
     escapeText(result.summary, 600),
     "",
     ...criteriaTable(result),
     "",
+    ...safetyLine(result),
     "**Findings**",
     "",
   ].join("\n");
@@ -180,8 +215,11 @@ export function renderReview(
     "",
     "Posted by iStack's engine. The verdict is evidence for you: never a status, check, label or review.",
   ];
+  const most = result.ran ? MAX_SHOWN_BODY : MAX_FINDING_BODY;
   const findings = result.findings.length
-    ? result.findings.map((f, i) => findingLine(f, repo, result.reviewedHead, i + 1, linkable))
+    ? result.findings.map((f, i) =>
+        findingLine(f, repo, result.reviewedHead, i + 1, linkable, most),
+      )
     : ["No findings."];
   return [top, ...capped(findings, MAX_BODY - top.length, "finding(s)"), ...end].join("\n");
 }
@@ -208,15 +246,58 @@ interface IssueComment {
 }
 
 /**
- * The PR's review comment: marked, and written by gh's own login (anyone can post a marked
- * comment, and the repo's owner could edit theirs). `gh api` names the repo in its path.
+ * iStack's comment on the PR that starts with `marker`, its review if none is named: written by gh's own
+ * login (anyone can post a marked comment, and the repo's owner could edit theirs). `gh api` names the
+ * repo in its path.
  */
-export async function findReviewComment(gh: Gh, repo: string, pr: number) {
+export async function findReviewComment(
+  gh: Gh,
+  repo: string,
+  pr: number,
+  marker: string = REVIEW_MARKER,
+) {
   const me = (await gh(["api", "user", "--jq", ".login"])).trim();
   const pages = JSON.parse(
     await gh(["api", "--paginate", "--slurp", `repos/${repo}/issues/${pr}/comments`]),
   ) as IssueComment[][];
-  return pages.flat().find((c) => c.user?.login === me && c.body?.startsWith(REVIEW_MARKER));
+  return pages.flat().find((c) => c.user?.login === me && c.body?.startsWith(marker));
+}
+
+async function addComment(gh: Gh, repo: string, pr: number, body: string): Promise<number> {
+  const path = `repos/${repo}/issues/${pr}/comments`;
+  const made = JSON.parse(await gh(["api", "--method", "POST", path, "-f", `body=${body}`]));
+  return (made as IssueComment).id;
+}
+
+/** What stands in a comment for words that can't be posted. A stranger may read it, so it doesn't say why. */
+export const LEFT_OUT = "What it says isn't posted here: iStack's window has all of it.";
+
+/** A review's comment with none of the reviewer's words: its markers, which verdict it is, and LEFT_OUT. */
+export const wordless = (review: string): string =>
+  [...review.split("\n").slice(0, 3), "", LEFT_OUT].join("\n");
+
+/** Sends a comment, or `short` when its words name another of the user's repos: that is refused at every look. */
+export async function orShort<T>(
+  post: (body: string) => Promise<T>,
+  body: string,
+  short: string,
+): Promise<T> {
+  try {
+    return await post(body);
+  } catch (error) {
+    if (!(error instanceof NamesOther)) throw error;
+    return post(short);
+  }
+}
+
+/** Posts a comment that starts with `marker`, unless one is there: GitHub may have taken it, its answer lost. */
+export async function postOnce(
+  gh: Gh,
+  repo: string,
+  pr: number,
+  { marker, body }: { marker: string; body: string },
+): Promise<void> {
+  if (!(await findReviewComment(gh, repo, pr, marker))) await addComment(gh, repo, pr, body);
 }
 
 const editComment = (gh: Gh, repo: string, id: number, body: string) =>
@@ -234,9 +315,7 @@ export async function postReview(
     await editComment(gh, repo, existing.id, body);
     return { id: existing.id, action: "edited" };
   }
-  const path = `repos/${repo}/issues/${pr}/comments`;
-  const made = JSON.parse(await gh(["api", "--method", "POST", path, "-f", `body=${body}`]));
-  return { id: (made as IssueComment).id, action: "created" };
+  return { id: await addComment(gh, repo, pr, body), action: "created" };
 }
 
 /** Marks the PR's review comment stale if it judged a commit other than `head`. */

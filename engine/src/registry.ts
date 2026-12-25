@@ -4,7 +4,7 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { AgentSwitch } from "./api.ts";
+import { type AgentSwitch, type CostKind, EFFORTS, type Effort, type RoleTerms } from "./api.ts";
 import { badYamlLine, uncomment, type YamlLine, yamlLines } from "./lines.ts";
 
 const FILE = ".istack/agents.yaml";
@@ -71,13 +71,8 @@ export async function readRepo(file: string): Promise<string> {
   return parseRepo(await readFile(file, "utf8"));
 }
 
-export const MATCH_KEYS = ["type", "risk", "size"] as const;
+export const MATCH_KEYS = ["type", "risk", "size", "complexity"] as const;
 type MatchKey = (typeof MATCH_KEYS)[number];
-
-export interface Budget {
-  minutes: number;
-  usd: number;
-}
 
 export interface Rule {
   name: string;
@@ -92,12 +87,12 @@ export interface Rule {
 export interface RoutingTable {
   /** Each agent's models: key to model id. */
   models: Record<string, Record<string, string>>;
+  /** How hard each agent thinks, whatever the ticket: its `effort:`. */
+  efforts: Record<string, Effort>;
   /** Each agent's `strengths:`, the kinds of work it is good at; [] when it lists none. */
   strengths: Record<string, string[]>;
   /** The agents whose entry says `fallback_only: true`: no rule need send them work. */
   fallbackOnly: string[];
-  /** Budget by size; a size with none is too big to route. */
-  budgets: Record<string, Budget>;
   /** In order: the first match wins. */
   rules: Rule[];
 }
@@ -150,10 +145,24 @@ function agentFields(lines: YamlLine[]): Map<string, Map<string, string | undefi
   return agents;
 }
 
-/** Each agent's `strengths:` and whether it says `fallback_only: true`. */
-function parseProfiles(lines: YamlLine[]): Pick<RoutingTable, "strengths" | "fallbackOnly"> {
+/** How hard an agent thinks whose entry doesn't say. */
+const UNSAID: Effort = "medium";
+
+function effortOf(agent: string, said = UNSAID as string): Effort {
+  const effort = EFFORTS.find((one) => one === said);
+  if (effort) return effort;
+  throw new Error(`${FILE}: agent "${agent}" needs \`effort:\` ${EFFORTS.join(", ")}, not ${said}`);
+}
+
+/** Each agent's `effort:` and `strengths:`, and whether it says `fallback_only: true`. */
+function parseProfiles(
+  lines: YamlLine[],
+): Pick<RoutingTable, "efforts" | "strengths" | "fallbackOnly"> {
   const agents = [...agentFields(lines)];
   return {
+    efforts: Object.fromEntries(
+      agents.map(([agent, fields]) => [agent, effortOf(agent, fields.get("effort"))]),
+    ),
     strengths: Object.fromEntries(
       agents.map(([agent, fields]) => [agent, flowList(fields.get("strengths"))]),
     ),
@@ -163,17 +172,29 @@ function parseProfiles(lines: YamlLine[]): Pick<RoutingTable, "strengths" | "fal
   };
 }
 
-function parseBudgets(lines: YamlLine[]): RoutingTable["budgets"] {
-  const budgets: RoutingTable["budgets"] = {};
-  for (const line of lines) {
-    if (line.key === null || line.indent !== 2 || !line.value?.startsWith("{")) continue;
-    const { minutes, usd } = flowMap(line.value, `budget ${line.key}`);
-    if (!(Number(minutes) > 0 && Number(usd) > 0)) {
-      throw new Error(`${FILE}: budget ${line.key} needs {minutes: <n>, usd: <n>}`);
-    }
-    budgets[line.key] = { minutes: Number(minutes), usd: Number(usd) };
-  }
-  return budgets;
+/** The default model and the effort of `agent`, from its entry alone: the other sections aren't read. */
+export async function readAgentTerms(file: string, agent: string): Promise<RoleTerms> {
+  const agents = section(yamlLines(await readFile(file, "utf8")), "agents");
+  const model = parseModels(agents)[agent]?.default;
+  if (!model) throw new Error(`${FILE}: agent "${agent}" needs a \`default\` under \`models:\``);
+  return { model, effort: parseProfiles(agents).efforts[agent] ?? UNSAID };
+}
+
+const COSTS: Record<string, CostKind> = { plan_share: "plan", charge: "charge" };
+
+/** What the dollars of `agents` are, by each one's `cost_kind:`: unknown unless every one says. */
+export function parseCostKind(text: string, agents: readonly string[]): CostKind {
+  const fields = agentFields(section(yamlLines(text), "agents"));
+  const kinds = new Set(
+    agents.map((agent) => COSTS[fields.get(agent)?.get("cost_kind") ?? ""] ?? "unknown"),
+  );
+  const [first = "unknown"] = kinds;
+  if (kinds.has("unknown")) return "unknown";
+  return kinds.size === 1 ? first : "mixed";
+}
+
+export async function readCostKind(file: string, agents: readonly string[]): Promise<CostKind> {
+  return parseCostKind(await readFile(file, "utf8"), agents);
 }
 
 /** Each `- name: ...` item of `routing:` as its `key: value` lines. */
@@ -205,9 +226,13 @@ function toRule(item: Record<string, string>, models: RoutingTable["models"]): R
   if (Object.keys(match).some((key) => !MATCH_KEYS.includes(key as MatchKey))) {
     throw fail(`can match only ${MATCH_KEYS.join(", ")}`);
   }
+  const asList = (value: string | string[]) => (Array.isArray(value) ? value : [value]);
+  const levels: readonly string[] = EFFORTS;
+  if (match.complexity && asList(match.complexity).some((level) => !levels.includes(level))) {
+    throw fail(`can match complexity only on ${levels.join(", ")}`);
+  }
   known(item.agent, item.model);
   known(fallback.agent, fallback.model);
-  const asList = (value: string | string[]) => (Array.isArray(value) ? value : [value]);
   return {
     name: item.name as string,
     match: Object.fromEntries(Object.entries(match).map(([key, value]) => [key, asList(value)])),
@@ -223,19 +248,16 @@ export function parseRoutingTable(text: string): RoutingTable {
   const models = parseModels(agents);
   const rules = ruleItems(section(lines, "routing")).map((item) => toRule(item, models));
   if (rules.length === 0) throw new Error(`${FILE} has no rules under \`routing:\``);
-  const budgets = parseBudgets(section(lines, "budgets"));
-  return { models, ...parseProfiles(agents), budgets, rules };
+  return { models, ...parseProfiles(agents), rules };
 }
 
 export async function readRoutingTable(file: string): Promise<RoutingTable> {
   return parseRoutingTable(await readFile(file, "utf8"));
 }
 
-/** What keeps runs inside their budgets: `budgets:` scalars and each agent's `concurrency:`. */
+/** What holds runs up: the scalars under `budgets:` and each agent's `concurrency:`. */
 export interface RunLimits {
-  /** A run is stopped at its soft minutes and dollars times this. */
-  hard_multiplier: number;
-  /** No new run starts once the day's spend reaches this (API list-price dollars). */
+  /** What a day may cost while the user has the daily limit on (API list-price dollars); at 0 nothing may run. */
   daily_cap_usd: number;
   /** Failed attempts after which a ticket goes back to the user. */
   max_failed_attempts: number;
@@ -243,7 +265,11 @@ export interface RunLimits {
   concurrency: Record<string, number>;
 }
 
-const LIMIT_KEYS = ["hard_multiplier", "daily_cap_usd", "max_failed_attempts"] as const;
+/** What `budgets:` has to say, and whether a number will do for it. */
+const LIMITS = {
+  daily_cap_usd: { is: (value: number) => value >= 0, words: "0 or more" },
+  max_failed_attempts: { is: (value: number) => value > 0, words: "above 0" },
+};
 
 /** Each agent's `concurrency:`, by agent. */
 function parseConcurrency(lines: YamlLine[]): Record<string, number> {
@@ -262,13 +288,14 @@ export function parseRunLimits(text: string): RunLimits {
   const lines = yamlLines(text);
   const scalars = new Map<string, number>();
   for (const line of section(lines, "budgets")) {
-    if (line.key !== null && line.indent === 2) scalars.set(line.key, Number(line.value));
+    if (line.key !== null && line.indent === 2) scalars.set(line.key, Number(line.value ?? "none"));
   }
   const limits = { concurrency: parseConcurrency(section(lines, "agents")) } as RunLimits;
-  for (const key of LIMIT_KEYS) {
+  for (const key of Object.keys(LIMITS) as (keyof typeof LIMITS)[]) {
     const value = scalars.get(key);
-    if (!(value !== undefined && value > 0)) {
-      throw new Error(`${FILE}: budgets needs \`${key}: <number above 0>\``);
+    const { is, words } = LIMITS[key];
+    if (value === undefined || !Number.isFinite(value) || !is(value)) {
+      throw new Error(`${FILE}: budgets needs \`${key}: <number ${words}>\``);
     }
     limits[key] = value;
   }
@@ -279,7 +306,13 @@ export async function readRunLimits(file: string): Promise<RunLimits> {
   return parseRunLimits(await readFile(file, "utf8"));
 }
 
-/** The `review:` section: which reviewer runs, how much it may spend, and how many fix rounds. */
+/** Each agent's `cost_kind:`, as its entry says it. */
+export async function readCostKinds(file: string): Promise<Record<string, string | undefined>> {
+  const agents = agentFields(section(yamlLines(await readFile(file, "utf8")), "agents"));
+  return Object.fromEntries([...agents].map(([agent, fields]) => [agent, fields.get("cost_kind")]));
+}
+
+/** The `review:` section: which reviewer runs, and how many fix rounds. */
 export interface ReviewSettings {
   /** Whether the engine reviews on its own. Off, it starts no review and posts nothing. */
   enabled: boolean;
@@ -289,8 +322,6 @@ export interface ReviewSettings {
   max_review_rounds: number;
   /** How many reviews may run at once. */
   concurrency: number;
-  /** A review's budget by the ticket's size. */
-  budgets: Record<string, Budget>;
 }
 
 export function parseReviewSettings(text: string): ReviewSettings {
@@ -310,17 +341,11 @@ export function parseReviewSettings(text: string): ReviewSettings {
     throw new Error(`${FILE}: review needs \`enabled: <true or false>\``);
   }
   const adapter = fields.get("adapter");
-  const budgets = parseBudgets(lines);
   if (!adapter) throw new Error(`${FILE}: review needs \`adapter: <reviewer>\``);
-  if (!budgets.M) throw new Error(`${FILE}: review needs a budget for size M`);
   const [max_review_rounds, concurrency] = [count("max_review_rounds"), count("concurrency")];
-  return { enabled: enabled === "true", adapter, max_review_rounds, concurrency, budgets };
+  return { enabled: enabled === "true", adapter, max_review_rounds, concurrency };
 }
 
 export async function readReviewSettings(file: string): Promise<ReviewSettings> {
   return parseReviewSettings(await readFile(file, "utf8"));
 }
-
-/** A review's budget for a ticket of this size; one with none, or no budget of its own, gets M's. */
-export const reviewBudget = ({ budgets }: ReviewSettings, size: string | null): Budget =>
-  (size && Object.hasOwn(budgets, size) ? budgets[size] : budgets.M) as Budget;

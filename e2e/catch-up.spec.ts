@@ -1,12 +1,22 @@
 // Merging by itself and "What you missed": the switch, the report the user asks for, and the one made
 // as the app quits, in every look.
+import { writeFileSync } from "node:fs";
 import { appendFile, readFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { TicketStore } from "../engine/src/conductor/store.ts";
-import { HEAD } from "../test-support/pr-fake.ts";
-import { SEEDED_AT, seedInReview } from "../test-support/review-seed.ts";
+import { issue } from "../test-support/github-fake.ts";
+import { greenWorld, HEAD } from "../test-support/pr-fake.ts";
+import {
+  SEEDED_AT,
+  seedFailedRun,
+  seedInReview,
+  seedSentBack,
+} from "../test-support/review-seed.ts";
+import { DEMO, twoRepos } from "../test-support/two-repos-window.ts";
 import { seedReady, seedShipped } from "../test-support/window-seed.ts";
+import { DOCS_TICKET } from "../test-support/worker-fake.ts";
 import { FITS, legible, misfits } from "./checks.ts";
-import { expect, IDS, LOOKS, REPO, type Setup, type Shown, TICKETS, test } from "./window.ts";
+import { BODY, expect, IDS, LOOKS, REPO, type Setup, type Shown, TICKETS, test } from "./window.ts";
 
 const WAITING = TICKETS.slice(0, 1);
 const LONG =
@@ -33,6 +43,54 @@ function seedMerged(store: TicketStore, dir: string, number: number) {
     },
   });
   store.setState(REPO, number, "merged", SEEDED_AT);
+}
+
+/** A run of it that ended with nothing, saying why; it is to go again. */
+function seedStuck(store: TicketStore, dir: string, number: number, title: string) {
+  const log = join(dir, `run-${number}.log`);
+  const why = "The sample file the ticket names isn't in the repo, so I stopped.";
+  writeFileSync(log, `result: success, $1.20 estimated\n${why}\nended: failed\n`);
+  seedInReview(store, REPO, dir, number, title);
+  for (const state of ["awaiting_approval", "approved"] as const) {
+    store.setState(REPO, number, state, SEEDED_AT);
+  }
+  const reason = "it ended without asking for a pull request";
+  seedFailedRun(store, { repo: REPO, number, at: SEEDED_AT }, { reason, log, usd: 1.2 });
+}
+
+/** A night with some of everything: what waits, merged, stuck and sent back. */
+function seedNight(store: TicketStore, dir: string) {
+  seedReady(REPO, 32, HEAD, "Say what the app does")(store, dir);
+  seedMerged(store, dir, 300);
+  seedShipped(REPO, 301, "Sort lists by name")(store, dir);
+  seedStuck(store, dir, 302, "Show the date on each item");
+  seedInReview(store, REPO, dir, 303, "Remember the last list");
+  for (const state of ["awaiting_approval", "approved"] as const) {
+    store.setState(REPO, 303, state, SEEDED_AT);
+  }
+  seedSentBack(store, { repo: REPO, number: 303, at: SEEDED_AT });
+}
+
+/** GitHub's issues in that night: some that wait, and the seeded ones. */
+const NIGHT = [
+  ...TICKETS,
+  { ...issue(32, DOCS_TICKET, { title: "Say what the app does" }), body: BODY },
+  { ...issue(302, DOCS_TICKET, { title: "Show the date on each item" }), body: BODY },
+  { ...issue(303, DOCS_TICKET, { title: "Remember the last list" }), body: BODY },
+];
+
+/** GitHub shows the PR of #32, green. */
+async function showReady(s: Shown) {
+  const world = greenWorld(REPO);
+  const body = world.pr.body.replace("Closes #7", "Closes #32");
+  const merge = {
+    ...{ state: "OPEN", isDraft: false, isCrossRepository: false, mergeable: "MERGEABLE" },
+    ...{ headRefName: "istack/32/claude-code/1", baseRefName: "main", mergeStateStatus: "CLEAN" },
+    labels: [],
+  };
+  world.pr = { ...world.pr, number: 132, body, closes: [`${REPO}#32`], merge };
+  world.issues = [{ number: 32, title: "Say what the app does", body: BODY }];
+  await s.proof(world);
 }
 
 /** Quits, or closes the window, with the engine still there, and answers how long it took, in ms. */
@@ -100,7 +158,7 @@ for (const look of LOOKS) {
       await expect(entries(s, "waiting").locator(s.by(IDS.reportTodo))).toContainText("Say yes");
       await expect(entries(s, "waiting")).toContainText("It is ready to start"); // not its route
       await expect(entries(s, "shipped")).toHaveCount(3);
-      await expect(s.option(IDS.reportGroup, "stopped")).toHaveCount(0);
+      await expect(s.option(IDS.reportGroup, "stuck")).toHaveCount(0);
       expect(await misfits(s.page)).toEqual(FITS);
       await legible(s.page, "the report");
       await s.shoot("report");
@@ -142,6 +200,38 @@ for (const look of LOOKS) {
       await s.by(IDS.makeReport).click();
       await expect(summary).toContainText("Nothing new since you last looked", { timeout: 40_000 });
       await expect(s.by(IDS.reportGroup)).toHaveCount(1);
+    });
+
+    test("a busy night opens with what waits, each with a recommendation, and then what changed", async ({
+      open,
+    }) => {
+      const s = await open({ look, issues: NIGHT, seed: seedNight, before: showReady });
+      await s.page.emulateMedia({ reducedMotion: "reduce" });
+      await expect(s.cardIn("needs_yes", 21)).toBeVisible();
+      await s.by(IDS.openReport).click();
+      const report = s.by(IDS.report);
+      await expect(report).toBeVisible({ timeout: 40_000 });
+      const ids = await s
+        .by(IDS.reportGroup)
+        .evaluateAll((all) => all.map((one) => one.dataset.id));
+      expect(ids).toEqual(["waiting", "merged", "shipped", "stuck", "sent_back"]);
+      const waits = entries(s, "waiting");
+      for (const one of await waits.all()) {
+        await expect(one.locator(s.by(IDS.reportAdvice))).toContainText(/ecommend.*\.$/);
+        await expect(one.locator(s.by(IDS.reportRisk))).toContainText("Risk: ");
+        await expect(one.locator(s.by(IDS.reportButton)).first()).toBeVisible();
+      }
+      await expect(waits.first()).toContainText("#32"); // finished work comes first
+      const merge = "Recommended: Merge it. Its checks and its review passed.";
+      await expect(waits.first().locator(s.by(IDS.reportAdvice))).toHaveText(merge);
+      await expect(entries(s, "stuck")).toContainText("The sample file the ticket names isn't");
+      await expect(entries(s, "sent_back")).toContainText("The date is a day off.");
+      await expect(s.by(IDS.reportSpent)).toContainText("plan usage, not real money");
+      expect(await misfits(s.page)).toEqual(FITS);
+      await legible(s.page, "a busy night's report");
+      await s.shoot("report-night");
+      await entries(s, "stuck").scrollIntoViewIfNeeded();
+      await s.shoot("report-night-changed");
     });
 
     test("what waited follows the board: reviews resumed from it, in place, and a merge since", async ({
@@ -271,6 +361,22 @@ test("the switch counts for the very next quit: off makes no report, on makes on
   expect(lastReport(s)).toMatchObject({ reason: "session_end", seen: false, empty: false });
 });
 
+test("quitting makes a report for each repo that is on", async ({ open }) => {
+  const second = "octo/second";
+  const s = await open({
+    look: "midnight",
+    async before(shown) {
+      await switchedOn(shown);
+      const issues = { own: WAITING, second: WAITING };
+      await twoRepos(shown, { second, issues });
+    },
+  });
+  await expect(s.by(IDS.repoElsewhere)).toHaveText("1 waits elsewhere", { timeout: 30_000 });
+  await quit(s);
+  const made = s.store((store) => [DEMO, second].map((repo) => store.lastCatchUp(repo)));
+  expect(made).toMatchObject([{ reason: "session_end" }, { reason: "session_end" }]);
+});
+
 /** Has the app wait with the next report the user asks for, until the function it gives is called. */
 async function holdReport(s: Shown): Promise<() => Promise<void>> {
   await s.engine("/catch-up");
@@ -305,4 +411,32 @@ test("a report that comes once the app is quitting stays new, and the next windo
   await s.restart();
   await expect(s.by(IDS.reportNew)).toBeVisible();
   await expect(s.by(IDS.notice)).toContainText("new report of what you missed");
+});
+
+test("a report from as the app quit doesn't hide what the night did after it; a quiet one is a line", async ({
+  open,
+}) => {
+  const seed = seedShipped(REPO, 301, LONG);
+  const s = await open({ look: "midnight", seed, before: switchedOn });
+  await expect(s.card(301)).toBeVisible();
+  await quit(s);
+  const evening = lastReport(s);
+  expect(evening).toMatchObject({ reason: "session_end", seen: false, empty: false });
+  s.store((store) => {
+    seedInReview(store, REPO, s.w.dir, 300, "Sort lists by name");
+    store.setState(REPO, 300, "merged", new Date()); // no window was open
+  });
+  await s.restart();
+  await expect(s.by(IDS.reportNew)).toBeVisible();
+  await s.by(IDS.openReport).click();
+  await expect(entries(s, "shipped")).toContainText(["#301", "#300"], { timeout: 40_000 });
+  expect(lastReport(s)?.id).not.toBe(evening?.id);
+
+  await expect.poll(() => lastReport(s)?.seen).toBe(true);
+  await s.by(IDS.makeReport).click();
+  const line = "Nothing new since you last looked. You're all caught up.";
+  await expect(s.by(IDS.reportSummary)).toHaveText(line, { timeout: 40_000 });
+  await expect(s.by(IDS.reportGroup)).toHaveCount(0);
+  await expect(s.by(IDS.reportSpent)).toHaveCount(0);
+  await s.shoot("report-quiet");
 });

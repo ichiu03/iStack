@@ -1,8 +1,10 @@
 // The window for the e2e tests: the built app on a temp world (a fake gh and claude, its own store,
 // ledger, settings and port; never ~/.istack), opened in one look, and found only by view.ts's IDS,
 // so the same tests run in every look.
+import { execFile } from "node:child_process";
 import { copyFile, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import { promisify } from "node:util";
 import {
   test as base,
   type ElectronApplication,
@@ -39,6 +41,11 @@ New people can't tell what it is for.
 - [ ] The first line says it. Check: \`engine/test/answer.test.ts\`
 - [ ] The window shows it. Check: an e2e test with a screenshot
 `;
+/** A docs ticket with all its sections, for a test that needs its own. */
+export const docsIssue = (n: number, title: string): fakes.RunIssue => ({
+  ...issue(n, fakes.DOCS_TICKET, { title }),
+  body: BODY,
+});
 const FEATURE = ["status:triage", "type:feature", "risk:medium"];
 /** A docs ticket with all its sections, a feature with none, and one too big to route. */
 export const TICKETS: fakes.RunIssue[] = [
@@ -59,12 +66,17 @@ export interface Setup {
   before?: (shown: Shown) => Promise<void>;
 }
 
+/** How long a close takes before it says what it waits for: longer than an engine may take to end (main.ts). */
+const LATE_MS = 40_000;
+
 /** An app window and what a test needs around it. */
 export class Shown {
   readonly look: Look;
   readonly w: fakes.RunWorld;
   readonly port: number;
   readonly env: Record<string, string>;
+  /** What the app is opened with besides. */
+  readonly args: string[] = [];
   app!: ElectronApplication;
   page!: Page;
 
@@ -84,6 +96,13 @@ export class Shown {
   action = (name: string) => this.by(IDS.action, `[data-action="${name}"]`);
   panel = (name: string) => this.by(IDS.panel, `[data-panel="${name}"]`);
   option = (id: string, value: string) => this.by(id, `[data-id="${value}"]`);
+
+  /** Presses one of the settings' switches. */
+  async toggle(name: string): Promise<void> {
+    await this.by(IDS.openSettings).click();
+    await this.option(IDS.toggle, name).click();
+    await this.page.keyboard.press("Escape");
+  }
 
   /** Opens a ticket and waits until it is the one on show. */
   async select(n: number): Promise<void> {
@@ -117,7 +136,7 @@ export class Shown {
 
   /** Opens the app; `look` is the one it should come up in. */
   async launch(look = this.look): Promise<void> {
-    this.app = await launchApp(this.env);
+    this.app = await launchApp(this.env, this.args);
     this.page = await this.app.firstWindow();
     // Links are recorded, never opened in a real browser.
     await this.app.evaluate(({ shell, BrowserWindow }) => {
@@ -146,10 +165,35 @@ export class Shown {
     await expect.poll(() => engineHealth(this.port), { timeout: 30_000 }).toBeNull();
   }
 
-  /** The engine goes first: the app waits until the pipes it gave the engine close. */
+  /**
+   * The engine goes first: the app waits until the pipes it gave the engine close. A close that takes long
+   * is still waited for, and what it waits for is written down: a test that runs out of time says nothing.
+   */
   async close(): Promise<void> {
-    await this.stopEngine();
-    await this.app?.close();
+    let pid: number | undefined;
+    let at = "the engine to answer";
+    const late = setTimeout(() => void this.#sayLate(at, pid), LATE_MS);
+    try {
+      pid = (await engineHealth(this.port))?.pid;
+      at = "the engine to stop listening";
+      await this.stopEngine();
+      at = "the app to quit";
+      await this.app?.close();
+    } finally {
+      clearTimeout(late);
+    }
+  }
+
+  async #sayLate(at: string, engine: number | undefined): Promise<void> {
+    const log = await readFile(this.file("engine.log"), "utf8").catch(String);
+    const { stdout } = await promisify(execFile)("ps", [
+      "-A",
+      "-o",
+      "pid,ppid,pgid,stat,etime,args",
+    ]);
+    const pids = `the engine was ${engine ?? "not answering"}, the app is ${this.app?.process().pid}`;
+    const all = stdout.split("\n").map((line) => line.slice(0, 200));
+    console.error(`closing waits for ${at}; ${pids}\n${log}\n${all.join("\n")}`);
   }
 
   async restart(): Promise<void> {
@@ -158,11 +202,23 @@ export class Shown {
   }
 
   /** Where a test's screenshot goes: its output, or ISTACK_PROOF_DIR when set. */
-  async shoot(name: string): Promise<void> {
+  #picture(name: string): string {
     const proof = process.env.ISTACK_PROOF_DIR;
     const file = `${this.look}-${name}.png`;
-    const path = proof ? join(resolve(proof), file) : test.info().outputPath(file);
-    await this.page.screenshot({ path });
+    return proof ? join(resolve(proof), file) : test.info().outputPath(file);
+  }
+
+  async shoot(name: string): Promise<void> {
+    await this.page.screenshot({ path: this.#picture(name) });
+  }
+
+  /** The same of a window whose text is zoomed, of which Playwright's own picture shows only a part. */
+  async shootZoomed(name: string): Promise<void> {
+    const png = await this.app.evaluate(async ({ BrowserWindow }) => {
+      const shot = await BrowserWindow.getAllWindows()[0]?.webContents.capturePage();
+      return shot?.toPNG().toString("base64") ?? "";
+    });
+    await writeFile(this.#picture(name), Buffer.from(png, "base64"));
   }
 }
 

@@ -18,13 +18,13 @@ for (const look of LOOKS) {
       const s = await open({ look, issues: TICKETS });
       await s.select(21);
       await expect(s.by(IDS.ticketTitle)).toContainText("Say what the app does");
-      await expect(s.by(IDS.where)).toContainText("Needs your yes");
+      await expect(s.by(IDS.where)).toContainText("Needs you");
       await expect(s.by(IDS.goal)).toContainText(GOAL);
       await expect(s.by(IDS.reasoning)).toContainText("New people can't tell what it is for.");
       await expect(s.by(IDS.done)).toHaveCount(2);
       await expect(s.by(IDS.done).first()).toContainText("The first line says it.");
       await expect(s.by(IDS.done).first()).toHaveAttribute("data-proof", "none");
-      await expect(s.by(IDS.model)).toContainText("Opus 5.5, low effort");
+      await expect(s.by(IDS.model)).toContainText("Opus 5.6, medium effort");
       await expect(s.by(IDS.text)).toHaveCount(0);
 
       await expect(s.by(IDS.why)).toHaveAttribute("aria-expanded", "false");
@@ -32,7 +32,7 @@ for (const look of LOOKS) {
       expect(await onScreen(s)).not.toMatch(RAW);
       await s.by(IDS.why).click();
       await expect(s.by(IDS.why)).toHaveAttribute("aria-expanded", "true");
-      await expect(s.by(IDS.whyText)).toContainText("Opus 5.5");
+      await expect(s.by(IDS.whyText)).toContainText("Opus 5.6");
       expect(await onScreen(s)).not.toMatch(RAW);
       await s.shoot("ticket");
 
@@ -56,7 +56,7 @@ for (const look of LOOKS) {
       await s.select(21);
       await s.by(IDS.why).click();
       await s.option(IDS.effort, "high").click();
-      await expect(s.by(IDS.model)).toContainText("Opus 5.5, high effort");
+      await expect(s.by(IDS.model)).toContainText("Opus 5.6, high effort");
       await expect(s.option(IDS.effort, "high")).toHaveAttribute("aria-pressed", "true");
       await s.option(IDS.choice, "claude-code/hard_design").click();
       await expect(s.by(IDS.model)).toContainText("Fable 5.2, high effort");

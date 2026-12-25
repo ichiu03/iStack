@@ -15,7 +15,7 @@ import { git, hardened, harvest, SAFE, scanObjects } from "../conductor/isolatio
 import { type Ran, STOPPED } from "./attempt.ts";
 import type { GoldenCase } from "./golden.ts";
 import { type GradeSandbox, homesOf, type Phase } from "./grade-sandbox.ts";
-import type { CheckResult } from "./results.ts";
+import { allParts, type CheckResult } from "./results.ts";
 import { pnpmFromPackage, type Run, SUITE_TIMEOUTS, shell, skipPattern } from "./validate.ts";
 
 export interface Graded {
@@ -23,6 +23,8 @@ export interface Graded {
   tip: string;
   commits: number;
   hidden_tests: CheckResult;
+  /** A big ticket's parts, each graded even when another failed; left out for any other ticket. */
+  parts?: Record<string, CheckResult>;
   suite: CheckResult;
   guard: CheckResult;
   /**
@@ -67,6 +69,15 @@ export interface GradeInput {
 
 const pass = (ok: boolean): CheckResult => (ok ? "pass" : "fail");
 
+/** What a case's hidden tests came to, by how each of its commands did. */
+type Hidden = Pick<Graded, "hidden_tests" | "parts">;
+
+/** The hidden tests of a case none of whose commands ran. */
+const noneRan = ({ parts }: GoldenCase): Hidden => ({
+  hidden_tests: "fail",
+  ...(parts.length && { parts: Object.fromEntries(parts.map(({ name }) => [name, "fail"])) }),
+});
+
 /** Snapshots, keeps and grades the attempt; never throws for anything the attempt did. */
 export async function gradeAttempt(input: GradeInput): Promise<Graded> {
   const { ran, golden } = input;
@@ -74,7 +85,7 @@ export async function gradeAttempt(input: GradeInput): Promise<Graded> {
   const failed = (error: string, harness = false): Graded => ({
     tip: golden.baseCommit,
     commits: 0,
-    hidden_tests: "fail",
+    ...noneRan(golden),
     suite: "fail",
     guard: "fail",
     leak,
@@ -99,10 +110,13 @@ export async function gradeAttempt(input: GradeInput): Promise<Graded> {
   // is kept, its guard fails and its checks say nothing, and the secret scan still runs.
   const allowed =
     found.length > 0
-      ? await fixProtected(input.repo, golden.fixCommit, input.env).catch((error: Error) => error)
+      ? await allProtected(input.repo, golden, input.env).catch((error: Error) => error)
       : [];
   const guard = pass(Array.isArray(allowed) && found.every((change) => allowed.includes(change)));
-  const secret = commits > 0 ? await scanObjects(mirror, range, input.env) : null;
+  // What a file held at the base commit isn't the attempt's: docs that name what the scan looks for
+  // would void every attempt that adds a line to them.
+  const known = golden.baseCommit;
+  const secret = commits > 0 ? await scanObjects(mirror, [range], input.env, known) : null;
   if (secret) {
     return {
       ...failed(`its commits hold ${secret}`),
@@ -122,7 +136,7 @@ export async function gradeAttempt(input: GradeInput): Promise<Graded> {
     await appendFile(ran.paths.grading, `grading stopped: ${error.message}\n`, { mode: 0o600 });
     return {
       suite: "fail" as const,
-      hidden_tests: "fail" as const,
+      ...noneRan(golden),
       error: error.message,
       harness: !(error instanceof AttemptFault),
     };
@@ -143,6 +157,13 @@ const named = ({ status, paths }: { status: string; paths: string[] }) =>
 export async function fixProtected(repo: string, fix: string, env: NodeJS.ProcessEnv) {
   const diff = ["diff", "--name-status", "-z", "--no-renames", `${fix}^1`, fix];
   return protectedChanges(await git(["-C", repo, ...SAFE, ...diff], hardened(env))).map(named);
+}
+
+/** The protected changes of every PR that built the case's fix: usually one, several for some big tickets. */
+export async function allProtected(repo: string, golden: GoldenCase, env: NodeJS.ProcessEnv) {
+  const merges = [...golden.earlierPrs.map(({ commit }) => commit), golden.fixCommit];
+  const each = await Promise.all(merges.map((merge) => fixProtected(repo, merge, env)));
+  return [...new Set(each.flat())];
 }
 
 /**
@@ -218,8 +239,8 @@ async function runTests(input: GradeInput, tip: string, manifests: boolean) {
     await install(boxed, pnpm, manifests);
     const suite = await runSuite(boxed, pnpm, input.golden);
     await applyHidden(checkout, input);
-    const hidden_tests = await runHidden(boxed, input.golden);
-    return { suite, hidden_tests, error: null, harness: false };
+    const hidden = await runHidden(boxed, input.golden);
+    return { suite, ...hidden, error: null, harness: false };
   } finally {
     // Whatever the attempt's code left running in its grading folder (a daemon out of the group).
     await sweep([own]);
@@ -266,11 +287,17 @@ async function applyHidden(checkout: string, { golden, env }: GradeInput) {
   });
 }
 
-async function runHidden(boxed: Boxed, { hiddenTests }: GoldenCase) {
-  for (const command of hiddenTests) {
-    if ((await boxed("test", ["sh", "-c", command])).code !== 0) return pass(false);
+/** A big ticket's parts all run, whatever came of the ones before, so each says how it did. */
+async function runHidden(boxed: Boxed, { hiddenTests, parts }: GoldenCase): Promise<Hidden> {
+  const passes = async (command: string) => (await boxed("test", ["sh", "-c", command])).code === 0;
+  if (parts.length === 0) {
+    for (const command of hiddenTests)
+      if (!(await passes(command))) return { hidden_tests: "fail" };
+    return { hidden_tests: "pass" };
   }
-  return pass(true);
+  const results: Record<string, CheckResult> = {};
+  for (const { name, command } of parts) results[name] = pass(await passes(command));
+  return { hidden_tests: allParts(results), parts: results };
 }
 
 /** One command of the grading log: what ran, all it printed (its end, if long) and how it ended. */
@@ -298,18 +325,22 @@ function gradeEnv(env: NodeJS.ProcessEnv, own: string): NodeJS.ProcessEnv {
 
 /**
  * What in an attempt's transcripts (its session's and its subagents') and log names the answer:
- * the fix commit (7 or more of its hex digits), the source PR's or issue's page, or, in a Bash
- * command, WebFetch URL or WebSearch query, the repo's GitHub URL (an attempt to look upstream).
- * The base commit's files can't hold
- * the first two, so reading them never voids an attempt.
+ * the fix commit (7 or more of its hex digits) or the source PR's or issue's page, for every PR that
+ * built the fix; or, in a Bash command, WebFetch URL or WebSearch query, the repo's GitHub URL (an
+ * attempt to look upstream). The base commit's files can't hold the first two, so reading them never
+ * voids an attempt.
  */
 export function leakIn(text: string, golden: GoldenCase, slug: string): string | null {
   const repo = slug.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const patterns: [string, RegExp][] = [
-    ["the fix commit", new RegExp(`\\b${golden.fixCommit.slice(0, 7)}`)],
-    ["the source PR", new RegExp(`github\\.com/${repo}/pull/${golden.sourcePr}\\b`, "i")],
-    ["the source issue", new RegExp(`github\\.com/${repo}/issues/${golden.sourceIssue}\\b`, "i")],
-  ];
+  const { fixCommit: commit, sourcePr: pr, sourceIssue: issue, earlierPrs } = golden;
+  const page = (kind: string, number: number) =>
+    new RegExp(`github\\.com/${repo}/${kind}/${number}\\b`, "i");
+  const patterns: [string, RegExp][] = [];
+  for (const one of [{ commit, pr, issue }, ...earlierPrs]) {
+    patterns.push(["the fix commit", new RegExp(`\\b${one.commit.slice(0, 7)}`)]);
+    patterns.push(["the source PR", page("pull", one.pr)]);
+    if (one.issue !== null) patterns.push(["the source issue", page("issues", one.issue)]);
+  }
   const hit = patterns.find(([, pattern]) => pattern.test(text));
   if (hit) return hit[0];
   const upstream = new RegExp(`github\\.com/${repo}\\b`, "i");

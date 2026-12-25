@@ -2,9 +2,13 @@
 // repo-scoped call; `gh api`, which has no `-R`, names the repo in its path), CI's run for the head
 // by workflow path, `test-guard`'s status, the ticket the PR closes, and a clean copy of the head.
 // Everything read here is data for the reviewer, never instructions to the engine.
-import { forRepo, type Gh, labelValue } from "../gh.ts";
+import { forRepo, type Gh, ticketLabels } from "../gh.ts";
+import { withOutput } from "./ci-log.ts";
 import { copyPr } from "./clone.ts";
+import { withScreenshots } from "./facts.ts";
+import { saidUnder } from "./markdown.ts";
 import type { CiJob, CiResult, Criterion, ReviewInput, ReviewTicket } from "./port.ts";
+import { shownFacts } from "./shown-files.ts";
 
 /** The CI workflow, by path: a PR could add another workflow named "CI". */
 export const CI_WORKFLOW = "ci.yml";
@@ -75,19 +79,45 @@ interface IssueView {
 }
 
 /** A ticket's facts with the body to judge it by. */
-export type TicketText = Pick<ReviewTicket, "number" | "title" | "risk" | "size"> & {
+export type TicketText = Pick<ReviewTicket, "number" | "title" | "type" | "risk" | "size"> & {
   body: string;
+  /** What an earlier check found in a part of this work that isn't known to be put right, each quoted already. */
+  found?: readonly Found[];
 };
 
+export interface Found {
+  /** Which part it was, as "part 1 of attempt 2": a run's numbers begin at 1 again. */
+  part: string;
+  why: string;
+}
+
+/** What iStack asks of each: a line of its own, so that the answer has to say. */
+const isRight = ({ part }: Found) =>
+  `Everything an earlier check found in ${part}, quoted under "Found before", is put right, or isn't in this work.`;
+
+/** The section of a ticket's text that holds what the user answered while it was built. */
+export const ANSWERED = "Answered since";
+
 /** The ticket as a review is given it: its body's sections, its done criteria numbered. */
-export function reviewTicket({ body, ...facts }: TicketText): ReviewTicket {
+export function reviewTicket({ body, found = [], ...facts }: TicketText): ReviewTicket {
   const parts = sections(body, "###");
+  const asked = parseCriteria(parts.get("Done criteria") ?? "");
+  const own = found.map((one, i) => {
+    return { id: `C${asked.length + i + 1}`, text: isRight(one), own: true as const };
+  });
   return {
     ...facts,
     goal: parts.get("Goal") ?? "",
     why: parts.get("Why") ?? "",
-    scope: parts.get("Scope") ?? "",
-    criteria: parseCriteria(parts.get("Done criteria") ?? ""),
+    scope: parts.get("Scope") ?? parts.get("Limits") ?? "",
+    decisions: parts.get("Decisions already made"),
+    known: saidUnder(body, "Already known") ?? undefined,
+    answered: parts.get(ANSWERED),
+    wanted: saidUnder(body, "Proof wanted") ?? undefined,
+    ...(found.length && {
+      found: found.map(({ part, why }) => `In ${part}:\n\n${why}`).join("\n\n"),
+    }),
+    criteria: [...asked, ...own],
   };
 }
 
@@ -104,8 +134,7 @@ export async function readTicket(gh: Gh, repo: string, body: string): Promise<Re
     number: issue.number,
     title: issue.title,
     body: issue.body ?? "",
-    risk: labelValue(issue.labels, "risk"),
-    size: labelValue(issue.labels, "size"),
+    ...ticketLabels(issue.labels),
   });
 }
 
@@ -153,6 +182,15 @@ export async function readTestGuard(gh: Gh, repo: string, head: string): Promise
   return guard?.state ?? null;
 }
 
+/** What a PR's body claims, by its sections. */
+export function proofClaims(body: string): ReviewInput["proof"]["claims"] {
+  const claims = sections(body, "##");
+  return {
+    criteria: claims.get("Done criteria and proof") ?? null,
+    testChanges: claims.get("Test changes") ?? null,
+  };
+}
+
 export interface GatherRequest {
   gh: Gh;
   repo: string;
@@ -165,8 +203,10 @@ export interface GatherRequest {
   transcript: string | null;
   /** The ticket to judge by, with the body the user approved; else the issue the PR closes. */
   ticket?: TicketText;
-  /** The review's budget for a ticket of this size (null: no ticket, or no `size:` label). */
-  budgetFor: (size: string | null) => ReviewInput["budget"];
+  /** The files kept of what the ticket's runs showed (keptFiles); left out when that isn't known. */
+  kept?: string[];
+  /** The kinds of mistake found in the repo before; none where nobody kept them, as in `pnpm review`. */
+  kinds: string[];
   signal: AbortSignal;
 }
 
@@ -178,7 +218,7 @@ export async function gatherInput(request: GatherRequest): Promise<ReviewInput> 
   const head = pr.headRefOid;
   const [ticket, ci, testGuard] = await Promise.all([
     request.ticket ? reviewTicket(request.ticket) : readTicket(gh, repo, pr.body),
-    readCi(gh, repo, head),
+    readCi(gh, repo, head).then((read) => withOutput(gh, repo, read)),
     readTestGuard(gh, repo, head),
   ]);
   const url = request.url ?? `https://github.com/${repo}.git`;
@@ -191,25 +231,33 @@ export async function gatherInput(request: GatherRequest): Promise<ReviewInput> 
     head,
     dir: request.dir,
     env: request.env,
+    both: true,
   });
-  const claims = sections(pr.body, "##");
+  const kept = ticket?.wanted ? request.kept : undefined;
+  const pictures = async () => {
+    const shots =
+      ci.runId === null ? null : await withScreenshots(gh, repo, ci.runId, (one) => one);
+    return shots && "files" in shots ? shots.files : [];
+  };
+  const shown =
+    kept && (await shownFacts(pr.body, kept, [copy.clone, copy.before ?? copy.clone], pictures));
   return {
     pr: {
       ...{ repo, number, title: pr.title, body: pr.body, baseRef: pr.baseRefName },
-      ...{ base: copy.mergeBase, head, diff: copy.diff, clone: copy.clone },
+      ...{ base: copy.mergeBase, head, diff: copy.diff, clone: copy.clone, changed: copy.changed },
+      ...{ before: copy.before, unsafePackages: copy.unsafePackages },
+      ownTool: copy.ownTool,
     },
     ticket,
     proof: {
       ci,
       testGuard,
-      claims: {
-        criteria: claims.get("Done criteria and proof") ?? null,
-        testChanges: claims.get("Test changes") ?? null,
-      },
+      claims: proofClaims(pr.body),
+      ...(shown && { shown }),
     },
     transcript: request.transcript,
     rules: copy.rules,
-    budget: request.budgetFor(ticket?.size ?? null),
+    kinds: request.kinds,
     signal: request.signal,
   };
 }

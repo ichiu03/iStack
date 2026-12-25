@@ -1,8 +1,9 @@
 // The window's core on a fake engine: what it says when the engine can't answer, and
 // the order of its tickets, on screen and under J and K.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type TicketState, ticketCategory } from "../../engine/src/api.ts";
+import { type BoardTicket, LOOKS, type TicketState, ticketCategory } from "../../engine/src/api.ts";
 import { FakeAlfred } from "../../test-support/alfred-bridge-fake.ts";
+import { pageLists, waits } from "../../test-support/page-lists.ts";
 import type { IstackBridge } from "../src/bridge.ts";
 import { startCore } from "../src/window/core.ts";
 import { IDS, type Intent, type View } from "../src/window/view.ts";
@@ -29,6 +30,8 @@ const GONE = "the engine isn't answering. Quit and reopen iStack.";
 const UNANSWERED = new Error("Error invoking remote method 'x:y': TypeError: fetch failed");
 
 let states: [number, TicketState][];
+/** The finished ones that wait for the user, before anything else. */
+let mine: number[];
 let look: View["look"];
 /** The bridge's calls that find no engine. */
 let failing: Set<string>;
@@ -52,14 +55,18 @@ function ticketOf([number, state]: [number, TicketState]) {
 /** Answers what the core asks at its start, and fails what `failing` names. */
 const engine = () => {
   const answers: Record<string, unknown> = {
-    ...{ getLook: { look }, getNames: { names: [] }, getEffort: { effort: "low" }, getAgents: [] },
+    ...{ getLook: { look }, getNames: { names: [] }, getAgents: [] },
     ...{ getAutoMerge: { auto_merge: "off", held: null }, catchUp: { report: null } },
     ...{ getSettings: { voice: "off" }, connection: { ok: true, url: "" }, sync: {}, log: "" },
   };
-  const board = () => ({
-    ...{ tickets: states.map(ticketOf), shipped: 0, choices: [] },
-    reviews: { state: "on", why: null },
-  });
+  const board = () => {
+    const tickets = states.map(ticketOf);
+    const lists = pageLists(tickets as unknown as BoardTicket[]);
+    const theirs = lists.ready.filter(({ number }) => mine.includes(number));
+    lists.waiting.unshift(...theirs.map((one) => waits(one)));
+    lists.ready = lists.ready.filter((one) => !theirs.includes(one));
+    return { tickets, ...lists, shipped: 0, choices: [], reviews: { state: "on", why: null } };
+  };
   return new Proxy(new FakeAlfred(), {
     get: (alfred, name: string) => {
       if (failing.has(name)) return () => Promise.reject(answered);
@@ -79,6 +86,7 @@ async function open() {
 beforeEach(() => {
   vi.useFakeTimers();
   states = [[1, "awaiting_approval"]];
+  mine = [];
   look = "midnight";
   failing = new Set();
   answered = UNANSWERED;
@@ -165,30 +173,20 @@ describe("the order of the tickets", () => {
     return seen;
   }
 
-  it("puts finished work first where the groups are one list, and J goes the same way", async () => {
-    states = MIXED;
-    await open();
-    expect(view().groups.map(({ category }) => category)).toEqual([
-      ...["ready", "needs_yes", "working", "shipped"],
-    ]);
-    expect(shown()).toEqual(["#4", "#5", "#1", "#2", "#3"]);
-    expect(view().ticket?.number).toBe("#1"); // what waits for a yes is still what opens
-    expect(await walked()).toEqual(shown());
-  });
-
-  it("starts with what waits for a yes while nothing is finished", async () => {
-    states = MIXED.slice(0, 3);
-    await open();
-    expect(view().groups[0]?.category).toBe("needs_yes");
-  });
-
-  it.each(["kitchen", "arcade"] as const)("keeps every group in its place in %s", async (one) => {
-    states = MIXED;
-    look = one; // it shows all four groups at once
-    await open();
-    expect(shown()).toEqual(["#1", "#2", "#3", "#4", "#5"]);
-    expect(await walked()).toEqual(shown());
-  });
+  it.each(LOOKS)(
+    "is what needs the user, who works on what, then finished work, in %s",
+    async (one) => {
+      states = [...MIXED].reverse();
+      look = one;
+      await open();
+      expect(view().groups.map(({ label }) => label)).toEqual([
+        ...["Needs you", "Working", "Ready to try", "Shipped"],
+      ]);
+      expect(shown()).toEqual(["#2", "#1", "#3", "#5", "#4"]); // each part as the engine lists it
+      expect(view().ticket?.number).toBe("#2"); // what is most urgent opens by itself
+      expect(await walked()).toEqual(shown());
+    },
+  );
 
   it("goes to a group's first ticket from its heading", async () => {
     states = MIXED;
@@ -198,5 +196,15 @@ describe("the order of the tickets", () => {
     expect(focused).toContain(IDS.card);
     await press({ do: "openGroup", category: "shipped" }); // nothing there
     expect(view().ticket?.number).toBe("#4");
+  });
+
+  it("goes by where a ticket is shown, not by its category", async () => {
+    states = MIXED;
+    mine = [4]; // finished, and the user's to merge
+    await open();
+    await press({ do: "openGroup", category: "needs_yes" });
+    expect(view().ticket?.number).toBe("#4");
+    await press({ do: "openGroup", category: "ready" });
+    expect(view().ticket?.number).toBe("#5");
   });
 });

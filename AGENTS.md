@@ -1,22 +1,23 @@
 # AGENTS.md
 
-Rules for any agent working on iStack (Claude Code, Codex, others). A worker gets its ticket plus
-this file, nothing else. In a conductor run, the brief's "This run" section overrides this file:
-the engine has already installed the packages, and it pushes and opens the PR from your outbox. Keep it short: a rule earns a line only after a repeated mistake, and each
-rule says when it applies and why.
+Rules for any agent working on iStack (Claude Code, Codex, others). In a conductor run
+the brief's "This run" section overrides this file: the engine has already installed the packages, and
+it pushes and opens the PR from your outbox. Keep it short: a rule earns a line only after a repeated
+mistake, and each rule says when it applies and why.
 
 ## Map
 - `docs/vision.md`: what iStack is for, non-goals, decisions. The source of truth.
-- `docs/plans/layer-goals.md`: each layer's goal, why and done criteria, in the user's words.
+- `docs/architecture.md`: how it works now, part by part.
 - `.github/ISSUE_TEMPLATE/ticket.yml`: the ticket format. Your ticket is your brief.
 - `.github/pull_request_template.md`: the PR format, seven sections. Open your PR with
   `gh pr create --body-file .github/pull_request_template.md` (a headless `gh` refuses to open one
   without a body), then fill in every section except Proof table and Screenshots or video, which
   CI posts as a PR comment.
-- `.istack/agents.yaml` and `.istack/risk.yaml`: agent registry, budgets and risk rules.
+- `.istack/agents.yaml` and `.istack/risk.yaml`: agent registry, the daily limit and risk rules.
 
 ## Commands
-Run all four before you push; CI runs the same ones.
+Run all four before you push; CI runs the same ones. In a conductor run, run what the brief allows:
+`pnpm e2e` runs only in CI there.
 - `pnpm install` (not in a conductor run), then `pnpm test` (unit, plus Alfred's shell tests), `pnpm lint` (Biome and
   `tsc`), `pnpm dupes` (duplicate code; any clone fails), `pnpm e2e` (builds, then drives the
   Electron app).
@@ -27,22 +28,17 @@ Run all four before you push; CI runs the same ones.
   (`test-support/worker-fake.ts`), so they never launch real Claude Code.
 - Launch the app only with `ISTACK_NO_FOCUS=1`, so it never pulls the user off their window.
 
-## Working a ticket (defaults; the ticket's Working setup overrides)
-- **Effort:** low for mechanical edits, medium by default, high for design-heavy work or slow-down
-  areas in `CLAUDE.md`.
-- **Time and spend:** S tickets 45 min and $10, M tickets 2 h and $25 (from `.istack/agents.yaml`).
-  Use what's available. Subagent tokens count toward this. If you'll clearly exceed it, stop and
-  report rather than cut corners.
+## Working a ticket (defaults; what the ticket says comes first)
 - **Branch:** `istack/<issue>/<agent>/<attempt>`, e.g. `istack/12/claude-code/1`. The ledger joins
   on it.
-- **Scope:** stay inside the ticket's scope and files likely touched. If the right fix lies outside
-  them, say so instead of doing it.
-- **Subagents:** your call, never required (forced delegation added ~55% cost in Anthropic's
-  harness tests). Worth it for wide reading or searching; you stay the one writer on the ticket, so
-  edits never collide. Not worth it on an S ticket.
-- **Research tickets** return a report in `research_notes/` instead of code.
+- **Scope:** do what the ticket's goal and done criteria need, and leave alone what it puts out of
+  scope. If the right fix lies there, say so instead of doing it.
+- **Subagents:** in a conductor run, hand code to helpers as pstack says and the brief limits. Elsewhere
+  they are your call. Agents that share a clone write one at a time, so edits never collide.
+- **Research tickets** (`type:research`; their done criteria name the report) return a report in
+  `research_notes/` instead of code.
 - **Push back:** if the ticket is wrong, unclear or clashes with `docs/vision.md`, say so before
-  building. The goal and the why outrank the letter of the done criteria.
+  building. The done criteria locked at the user's yes: if one clashes with the goal, stop and report.
 - **Quality:** clean code, no duplicated functions or needless helpers; fit existing patterns.
 
 ## Verification
@@ -50,13 +46,38 @@ Run all four before you push; CI runs the same ones.
 - Some checks can't run from a branch (issue-event workflows run only from the default branch, and
   linked files may exist only on main). Mark those inconclusive and say what step would prove them;
   agents tripped on both in Alfred's first runs.
-- Each new test must be seen failing before the change (refactors exempt: their tests pass before
-  and after).
+- Each new test must be seen failing before the change. CI's new-tests check runs it on the old code
+  to see. When the PR's title or its ticket says refactor, or the PR changes only tests, their
+  helpers and docs, new tests must instead pass on the old code and fail once the code they cover
+  is broken. A test that is skipped, focused with `.only` or
+  has no assertion proves nothing and fails the check; so does one that shares its full name with
+  another in its file. When a test only crashes on the old code, or names code that
+  is new, a check in it must also fail once the lines the PR wrote are broken. One it can't judge
+  fails too (inconclusive is not a pass), and so does one it had no time left for, which it names. Try
+  it on your commits with `node ci/new-tests/run.ts <base>`.
 - A change may not edit the checks that judge it. Editing or deleting an existing test needs the
   user's approval: CI's test-change guard fails until the user adds the `tests-approved` label.
-  The same goes for test helpers and config, `package.json`, CI workflows (new ones too) and the
-  guard itself. Approval covers the commit the user labelled; changing those files afterwards
-  removes it.
+  The same goes for test helpers and config, `package.json`, anything in `.github/` (new files too), the guard
+  itself, and the rules you work under: this file, `REVIEW.md`, `.istack/` `agents.yaml`,
+  `risk.yaml` and `prices.yaml`, the code that applies them (`engine/src/registry.ts` and the
+  conductor's `dispatch.ts`, `merges.ts`, `latest.ts`, `clashes.ts`, `settled.ts`, `undo.ts`, `undo-git.ts`,
+  `undo-words.ts`, `main-checks.ts`, `pr-waits.ts`, `named-tests.ts`, `okayed-tests.ts`, `check-lines.ts`,
+  `switched-off.ts`, `switched-off-rows.ts`, `risk.ts`, `reviews.ts`, `review-judge.ts`,
+  `review-rows.ts`, `verdict.ts`, `skill-edit.ts`, `proof-brief.ts`, `wanted-proof.ts`, `proof-desk.ts`,
+  `prove-tool.ts`, `browser.ts`, `claude-worker.ts`, `secrets.ts`, `isolation.ts`, `group.ts` and `awake.ts`, and every
+  `autopilot*.ts`, `piece*.ts`, `planted*.ts`, `evidence*.ts` and `cloud-*.ts`), the reviewer (`engine/src/review/`), what proves a
+  change in a web app (`engine/src/prove/`), what takes a newer pstack (`engine/src/pstack/`) and the sandbox a pull request is tried in
+  (`engine/src/try/lock.ts`) with what picks how tight it is (`engine/src/try/web-app.ts`). Adding any of these needs it as well: `CLAUDE.md`, `.mcp.json`, anything
+  in `.claude/`; ignore files, `.gitattributes` and Biome or TypeScript settings, in any folder; pnpm's
+  settings (`pnpm-workspace.yaml`, `.npmrc`, `.pnpmfile.cjs`); a script in `ci/` outside `ci/test/`;
+  anything under a `node_modules/`; a path that isn't plain ASCII, or differs from a protected one only
+  in case. So does a new line, in any file but Markdown, that can silence a check, wherever in it the
+  words stand: `biome-ignore`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck` or `jscpd:ignore`; one
+  taken out that ended such a stretch (`biome-ignore-end`, `jscpd:ignore-end`); a link; and code added or
+  moved to where a check passes over it: outside `engine/`, `app/`, `ci/`, `e2e/` and `test-support/`, in
+  a folder git ignores or whose name begins with a dot, or in a file that isn't `.ts`, `.mts`, `.cts` or
+  `.css`, or is of types alone (`.d.ts`), or has no ending. Approval covers the commit the user labelled;
+  changing those files afterwards removes it, and so does any later commit where a link is among them.
 - Never add or remove a PR's labels, `tests-approved` above all: only the user does. You act with
   the user's `gh` login, so GitHub can't stop you; this rule does. If a test or the ticket looks
   wrong, stop and report.
@@ -74,7 +95,7 @@ The user reviews proof, not code, often with little context, so lead with the ou
 1. Result in two lines, with the PR or report link.
 2. Proof table: criterion, check, pass, fail or inconclusive.
 3. Test changes: every test file added, changed or deleted, and why.
-4. Files changed, and any outside the ticket's files likely touched.
+4. Files changed, and why for any the ticket's goal doesn't explain.
 5. Open questions, pushback and doc notes.
 
 ## Public repo

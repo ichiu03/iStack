@@ -1,21 +1,48 @@
 // What the looks share of Alfred's bar and chat, but for its classes and icons. Markup only.
 import { type Child, h, type Props, type VNode } from "../window/h.ts";
-import { type Act, IDS, type View } from "../window/view.ts";
+import { type Act, type AlfredView, IDS, type View } from "../window/view.ts";
 
-/** The bar's field: Enter sends, and Shift and Enter starts a new line. */
+/** In a field of several lines: Enter sends, and Shift and Enter starts a new line. */
+export const onEnter = (send: () => void) => (event: KeyboardEvent) => {
+  // While the user picks from an input method's list, Enter is that list's.
+  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+  event.preventDefault();
+  send();
+};
+
+/** The bar's field. */
 export const field = ({ bar: { text, placeholder } }: View, act: Act, more: Props): VNode =>
   h("textarea", {
     ...{ key: "input", rows: 1, autocomplete: "off", "data-testid": IDS.input },
     ...{ placeholder, value: text, ...more },
     oninput: (event: Event) =>
       act({ do: "type", text: (event.currentTarget as HTMLTextAreaElement).value }),
-    onkeydown: (event: KeyboardEvent) => {
-      // While the user picks from an input method's list, Enter is that list's.
-      if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
-      event.preventDefault();
-      act({ do: "send" });
-    },
+    onkeydown: onEnter(() => act({ do: "send" })),
   });
+
+/** A question's choices when all can be true. They go with the words in the bar, by its Send. */
+export const checklist = ({ ticks = [] }: AlfredView, act: Act): Child =>
+  ticks.length > 0 &&
+  h(
+    "fieldset",
+    { key: "ticks", class: "tick-all" },
+    h("legend", null, "Tick all that apply, then press Send"),
+    ticks.map(({ choice, on, recommended, disabled }) =>
+      h(
+        "label",
+        { key: choice, class: "tick-one" },
+        h("input", {
+          ...{ type: "checkbox", "data-testid": IDS.tick, "data-id": choice },
+          ...{ checked: on, disabled },
+          onchange: () => act({ do: "tick", choice }),
+          onkeydown: (event: KeyboardEvent) => {
+            if (event.key === "Enter" && !event.repeat) act({ do: "send" });
+          },
+        }),
+        h("span", null, choice, recommended && [" ", h("small", null, "Recommended")]),
+      ),
+    ),
+  );
 
 /** How many characters fit on a line beside the chip, in the look with the least room for them. */
 const BESIDE_CHIP = 20;

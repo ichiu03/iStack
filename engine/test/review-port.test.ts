@@ -152,7 +152,19 @@ describe("the verdict rule", () => {
     ["block stands with nothing found", ["block", [], met], "block"],
     ["no verdict of its own, clean: ship", [null, [{ severity: "nit" }], met], "ship"],
     ["no verdict of its own, a blocker: fix", [null, [{ severity: "blocker" }], met], "fix"],
-    ["unproven criteria alone don't stop ship", ["ship", [], [{ status: "unproven" }]], "ship"],
+    ["an unproven criterion is the user's: block", ["ship", [], [{ status: "unproven" }]], "block"],
+    ["nor is it a reason to fix by itself", ["fix", [], [{ status: "unproven" }]], "block"],
+    [
+      "unproven, with an unmet one to fix: fix",
+      ["ship", [], [{ status: "unproven" }, ...unmet]],
+      "fix",
+    ],
+    [
+      "an unproven safety fact is the user's: block",
+      ["ship", [], met, { status: "unproven" }],
+      "block",
+    ],
+    ["a proven safety fact ships", [null, [], met, { status: "proven" }], "ship"],
   ];
   it.each(cases)("%s", (_name, args, verdict) => {
     expect(verdictByRule(...args)).toBe(verdict);
@@ -165,6 +177,56 @@ describe("the verdict rule", () => {
       await reviewInput(),
     );
     expect(result.verdict).toBe("fix");
+  });
+});
+
+describe("runReview: a part left for the user's yes", () => {
+  /** The review of a PR whose row for C2 is this, by a reviewer that calls C2 unmet. */
+  async function reviewed(row: string, over: Record<string, unknown> = {}) {
+    const unmet = { id: "C2", status: "unmet", proof: "none", why: "the table is still there" };
+    const raw = answer({ verdict: "fix", criteria: [answer().criteria[0], unmet], ...over });
+    const { pr, ...input } = await reviewInput();
+    const body = pr.body.replace(/^- \**C2\b.*$/m, row);
+    expect(body).toContain(row);
+    return runReview(
+      fakeReviewer(() => raw),
+      { ...input, pr: { ...pr, body } },
+    );
+  }
+
+  it.each([
+    "- C2: Inconclusive: it waits for the user's yes.",
+    "- **C2** \u274c _inconclusive_, **waits for your yes**",
+    "- C2: inconclusive. Needs the user\u2019s yes: see `drafts.md`",
+  ])(
+    "is unproven, so the user's and not a fix's, though the reviewer calls it unmet: %s",
+    async (row) => {
+      const missing = {
+        ...finding("major"),
+        title: "Spec: the table isn't dropped",
+        criterion: "C2",
+      };
+      for (const findings of [[], [missing]]) {
+        const result = await reviewed(row, { findings });
+        expect(result.criteria[1]).toMatchObject({ id: "C2", status: "unproven" });
+        expect(result.verdict).toBe("block");
+        expect(result.findings).toHaveLength(findings.length);
+        expect(result.summary).toContain("C2 is unproven");
+      }
+    },
+  );
+
+  it("changes nothing for the rest: what else is wrong is still to fix", async () => {
+    const row = "- C2: Inconclusive: it waits for the user's yes.";
+    expect((await reviewed(row)).verdict).toBe("block");
+    const other = { ...finding("major"), criterion: "C1" };
+    for (const findings of [[other], [finding("blocker")]])
+      expect((await reviewed(row, { findings })).verdict).toBe("fix");
+    const both = answer().criteria.map((one) => ({ ...one, status: "unmet" }));
+    expect((await reviewed(row, { criteria: both })).verdict).toBe("fix");
+    // Not said to wait for a yes: unmet stands, whatever else its row says.
+    for (const said of ["- C2: inconclusive: no time left", "- C2: `README.md`"])
+      expect((await reviewed(said)).verdict).toBe("fix");
   });
 });
 
@@ -200,6 +262,36 @@ describe("runReview: a completed review", () => {
     expect(reviewResultErrors(result)).toEqual([]);
   });
 
+  it.each([
+    ["it is met", [{ id: "C3", status: "met", proof: "a.ts", why: "gone" }], "ship", "met"],
+    ["it isn't", [{ id: "C3", status: "unmet", proof: "a.ts", why: "still so" }], "fix", "unmet"],
+    [
+      "it wasn't judged",
+      [{ id: "C3", status: "not-judged", proof: "", why: "" }],
+      "block",
+      "unproven",
+    ],
+    ["nothing at all", [], "block", "unproven"],
+  ])(
+    "asks for no row of a question of iStack's own, but for an answer: %s",
+    async (_, said, verdict, status) => {
+      const input = await reviewInput();
+      const own = { id: "C3", text: "What was found in part 1 is put right.", own: true as const };
+      if (input.ticket) input.ticket.criteria.push(own);
+      const raw = answer({ criteria: [...answer().criteria, ...said] });
+      const result = await runReview(
+        fakeReviewer(() => raw),
+        input,
+      );
+      expect(result.verdict).toBe(verdict);
+      expect(result.criteria).toMatchObject([
+        { status: "met" },
+        { status: "met" },
+        { id: "C3", status },
+      ]);
+    },
+  );
+
   it("reads changed lines only from each file's header and hunks", () => {
     expect(changedLines(DIFF)).toEqual(
       new Map([
@@ -221,7 +313,8 @@ describe("runReview: CI", () => {
     expect(result.findings).toEqual([
       {
         ...{ file: null, line: null, severity: "blocker", title: "CI job check ended failure" },
-        ...{ body: "Failing steps: Test", category: "ci-failure" },
+        body: expect.stringMatching(/^Failing steps: Test\nIts log couldn't be fetched/),
+        category: "ci-failure",
       },
     ]);
     expectNothingJudged(result);

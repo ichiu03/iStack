@@ -1,8 +1,14 @@
 // What the bar and Alfred's panel show and say, worked out from where he stands. No state and no
 // engine calls: those are alfred.ts's.
-import type { AlfredPhase, AlfredState, TicketKey } from "../../../engine/src/api.ts";
+import type {
+  AlfredMessage,
+  AlfredPhase,
+  AlfredState,
+  TicketKey,
+} from "../../../engine/src/api.ts";
 import type { Piece } from "./bar-words.ts";
-import type { AlfredView, BarView } from "./view.ts";
+import { testsView } from "./named-tests.ts";
+import type { AlfredView, BarView, TickView } from "./view.ts";
 
 /** A ticket the user sent back, whose change they are asked for. */
 export interface Revising {
@@ -29,6 +35,8 @@ export interface Now {
   revising: Revising | null;
   /** To be asked for once Alfred is free. */
   next: Revising | null;
+  /** What the user ticked, and the question it is for: another question starts with none. */
+  ticks?: { question: string; on: string[] };
   /** Why the user's last press didn't work. */
   trouble: string | null;
   /** Why Alfred can't be read at all. */
@@ -36,6 +44,8 @@ export interface Now {
   hint: string | null;
   /** These drafts have only just taken the place of others: File it waits. */
   unread: boolean;
+  /** How many of these drafts, from the first on, have the user's yes: each takes its own. */
+  yeses?: number;
   /** He has just filed new tickets, or the user cancelled: the bar says so. */
   news: boolean;
 }
@@ -46,6 +56,8 @@ export interface Sent {
   typed: string;
   /** That text, in the pieces the bar has it in. */
   pieces: Piece[];
+  /** What was ticked with it, when it answered a question that takes ticks. */
+  ticked?: string[] | null;
   /** The ticket it was the first word on what to change in. */
   ticket: number | null;
   /** The request he was on before it, and how many messages of the user's he had. */
@@ -82,13 +94,35 @@ export const cancellable = (state: AlfredState | null) =>
 export const redrafting = ({ phase, drafts }: AlfredState) =>
   phase === "thinking" && drafts.length > 0;
 
-/** Whether the user's text can go to him now. */
-export const canSend = (now: Now) =>
-  now.pending === null && now.text.trim() !== "" && !working(now);
+/** The question on screen that takes ticks, if that is what he asks. */
+const toTick = ({ state, revising }: Now) =>
+  revising === null && state?.phase === "asking" && state.question?.kind === "tick_all"
+    ? state.question
+    : null;
+
+/** What is ticked for that question, in its order; null when no question takes ticks. */
+export function ticked(now: Now): string[] | null {
+  const question = toTick(now);
+  if (!question) return null;
+  const on = now.ticks?.question === question.id ? now.ticks.on : [];
+  return question.choices.filter((one) => on.includes(one));
+}
+
+/** Whether there is anything to send: words, ticks or both. */
+export const saysSomething = (now: Now) => now.text.trim() !== "" || !!ticked(now)?.length;
+
+/** Whether the user's text and ticks can go to him now. */
+export const canSend = (now: Now) => now.pending === null && saysSomething(now) && !working(now);
 
 /** Whether the drafts can be filed now. */
 export const canFile = ({ state, pending, revising, unread }: Now) =>
   pending === null && !(revising || unread) && state?.phase === "drafted" && state.version !== null;
+
+/** The draft File it asks a yes for, of several, by its place; null when the next press files. */
+export function yesFor({ state, yeses = 0 }: Now): number | null {
+  if (state?.phase !== "drafted" || state.filed.length > 0) return null;
+  return state.drafts.length > 1 && yeses < state.drafts.length ? yeses : null;
+}
 
 const working = ({ state, revising }: Now) =>
   revising === null && state !== null && BUSY.includes(state.phase);
@@ -132,6 +166,7 @@ function placeholder(now: Now): string {
   switch (state?.phase) {
     case "asking":
       if (next) return `Answer this first; ${next.number} is next`;
+      if (toTick(now)) return "Add anything in your own words";
       return state.question?.choices.length ? "Or answer in your own words" : "Type your answer";
     case "drafted":
       if (next) return `Change these drafts, or file them; ${next.number} is next`;
@@ -144,11 +179,13 @@ function placeholder(now: Now): string {
 }
 
 /** Short, as the chip leaves little room; the chip names the ticket, and the chat the one that is next. */
-function besideChip({ state, revising, next }: Now): string {
+function besideChip(now: Now): string {
+  const { state, revising, next } = now;
   if (revising) return "What should change?";
   switch (state?.phase) {
     case "asking":
       if (next) return "Answer this first";
+      if (toTick(now)) return "Add your own words";
       return state.question?.choices.length ? "Or type an answer" : "Type your answer";
     case "drafted":
       return "Say what to change";
@@ -186,13 +223,22 @@ export function alfredView(now: Now): AlfredView {
   }
   return {
     phase: state?.phase ?? "idle",
-    status: status(now, state && standing(state)),
+    status: status(now, whichDraft(now) ?? (state && standing(state))),
     messages: messages(state),
-    choices: state?.phase === "asking" ? (state.question?.choices ?? []) : [],
+    choices: state?.phase === "asking" && !toTick(now) ? (state.question?.choices ?? []) : [],
+    ticks: ticks(now),
     drafts: drafts(state),
     error: trouble ?? failure(state),
-    ...{ ...shared, fileLabel: fileLabel(state) },
+    ...{ ...shared, fileLabel: fileLabel(now), yesFor: yesFor(now) },
   };
+}
+
+function ticks(now: Now): TickView[] {
+  const [question, on] = [toTick(now), ticked(now)];
+  return (question?.choices ?? []).map((choice) => ({
+    ...{ choice, on: !!on?.includes(choice), disabled: now.pending !== null },
+    recommended: !!question?.recommended?.includes(choice),
+  }));
 }
 
 function canCancel({ state, pending, revising, cancelling }: Now): boolean {
@@ -251,6 +297,10 @@ function partly(filed: number[], left: number): string {
   return `Filed so far: ${list(filed)}.${rest}`;
 }
 
+/** What was said, with what was ticked above the words typed beside it. */
+const saidIn = ({ text, ticked = [] }: AlfredMessage) =>
+  [...ticked.map((one) => `✓ ${one}`), text].filter(Boolean).join("\n");
+
 /**
  * The conversation, ending with the open question if the engine's messages don't, or with what he is
  * saying now. That is an element of its own, so what he said in the end is new to a screen reader.
@@ -258,7 +308,7 @@ function partly(filed: number[], left: number): string {
 function messages(state: AlfredState | null): AlfredView["messages"] {
   if (!state) return [];
   const { phase, question, speaking } = state;
-  const said = state.messages.map(({ from, text }) => ({ from, text }));
+  const said = state.messages.map((one) => ({ from: one.from, text: saidIn(one) }));
   const last = said.at(-1);
   const asked = last?.from === "alfred" && last.text.includes(question?.text ?? "");
   if (phase === "asking" && question && !asked) said.push({ from: "alfred", text: question.text });
@@ -268,9 +318,10 @@ function messages(state: AlfredState | null): AlfredView["messages"] {
 }
 
 const drafts = (state: AlfredState | null): AlfredView["drafts"] =>
-  (state?.drafts ?? []).map(({ title, goal, reasoning, done }, i) => ({
-    ...{ id: `${state?.request}:${i}`, title, goal, reasoning },
+  (state?.drafts ?? []).map(({ title, goal, reasoning, proof_wanted: wanted, done, tests }, i) => ({
+    ...{ id: `${state?.request}:${i}`, title, goal, reasoning, wanted },
     done: done.map(({ id, text, check }) => ({ id, text, check })),
+    ...testsView({ tests }),
   }));
 
 /** Why he failed, why the last filing did, or what a cancelled one may have left on GitHub. */
@@ -282,8 +333,20 @@ function failure(state: AlfredState | null): string | null {
 /** How an ended request ended. */
 export const ending = (state: AlfredState | null) => state && (failure(state) ?? standing(state));
 
-function fileLabel(state: AlfredState | null): string {
+/** The draft the user's yes is for, when there are several. */
+function whichDraft(now: Now): string | null {
+  const at = yesFor(now);
+  const drafts = now.state?.drafts ?? [];
+  if (at === null) return null;
+  const which = `Ticket ${at + 1} of ${drafts.length}: ${drafts[at]?.title}.`;
+  return at > 0 ? `Nothing is filed yet. ${which}` : which;
+}
+
+function fileLabel(now: Now): string {
+  const { state } = now;
   if (!state) return "File it";
+  const at = yesFor(now);
+  if (at !== null) return `Yes to ${at + 1} of ${state.drafts.length}`;
   if (state.revises) return `Update #${state.revises.number}`;
   const left = state.drafts.length - state.filed.length;
   if (state.filed.length && left > 0) return `File the other ${left}`;
@@ -357,11 +420,19 @@ export const replaced = (saw: AlfredState | null, now: AlfredState | null) =>
   saw?.phase === "drafted" && now?.phase === "drafted" && moved(saw, now);
 
 /** Whether `now` shows that a message whose answer was lost had arrived. */
-export function heard(now: AlfredState, { typed, before }: Sent): boolean {
+export function heard(now: AlfredState, { typed, ticked, before }: Sent): boolean {
   const started = now.request !== null && now.request !== before.request;
   const said = fromUser(now);
-  return (started || said.length > before.said) && reads(said.at(-1)?.text ?? "", typed);
+  const last = said.at(-1);
+  if (!last || !(started || said.length > before.said)) return false;
+  // Ticks alone have no words to compare; without either there is nothing to go by.
+  const same = ticked?.length && !typed.trim() ? !last.text : reads(last.text, typed);
+  return same && sameTicks(last.ticked, ticked);
 }
+
+/** Whether both have the same choices ticked, none being the same as not asked. */
+export const sameTicks = (one: string[] | null = [], other: string[] | null = []) =>
+  JSON.stringify(one ?? []) === JSON.stringify(other ?? []);
 
 /** Whether the engine's `text` is what was `typed`: it has no control characters, and may be cut. */
 function reads(text: string, typed: string): boolean {

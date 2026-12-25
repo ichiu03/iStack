@@ -24,11 +24,17 @@ export const OPENER: Record<Panel, string> = {
   results: byTestId(IDS.openResults),
   settings: byTestId(IDS.openSettings),
   log: byTestId(IDS.openLog),
+  decisions: byTestId(IDS.openDecisions),
   report: byTestId(IDS.openReport),
 };
 
-/** Where in its open panel focus goes when the control is gone: what is left of its entry, or close. */
+/**
+ * Where focus goes when the control is gone: in its open panel, what is left of its entry, or close; in
+ * what the calls saved, that as a whole.
+ */
 function nearTo(element: Element): string[] {
+  // Never a card, where the rest of a sentence would press A or S, nor another question's field.
+  if (element.closest(byTestId(IDS.call))) return [byTestId(IDS.call), byTestId(IDS.input)];
   if (!element.closest(byTestId(IDS.panel))) return [];
   const entry = selectorOf(element.closest(byTestId(IDS.reportEntry)));
   return [...(entry ? [`${entry} button`] : []), byTestId(IDS.panelClose)];
@@ -46,6 +52,8 @@ export interface Focus {
   restore(): void;
   /** Moves focus to what `selector` finds, scrolled into view, now or once a redraw makes it. */
   to(selector: string): void;
+  /** The keyboard is on nothing from now on, and no redraw puts it back. */
+  drop(): void;
 }
 
 /** Scrolls what `selector` finds into view, leaving focus where it is. */
@@ -81,7 +89,7 @@ function shorten(bar: HTMLElement): void {
  * `--bar-more`: what lies over or beside the bar ends that much higher. Set from script, which the
  * window's CSP allows, unlike a style attribute.
  */
-export function fitBar(): void {
+function fitBar(): void {
   const bar = document.querySelector<HTMLElement>(byTestId(IDS.bar));
   if (!bar?.offsetHeight) return;
   shorten(bar);
@@ -90,26 +98,65 @@ export function fitBar(): void {
   style.setProperty("--bar-more", `${Math.max(0, more || 0)}px`);
 }
 
-/** Refits the bar as the keyboard comes and goes, and once a press has had its click. */
+/**
+ * Tells the styles how tall what a call saved would be with all of it on show, as `--call`: a look can
+ * give the tickets the room that it leaves. It stays as it is while the user is in it, so that nothing
+ * moves under what they type, and while a button is pressed.
+ */
+function fitCall(): void {
+  const call = document.querySelector<HTMLElement>(byTestId(IDS.call));
+  if (!call?.offsetHeight || pressing || call.contains(document.activeElement)) return;
+  const body = call.querySelector(".call-body");
+  const last = body?.lastElementChild;
+  if (!body || !last) return;
+  const end = last.getBoundingClientRect().bottom - body.getBoundingClientRect().top;
+  const text = end + body.scrollTop + Number.parseFloat(getComputedStyle(body).paddingBottom);
+  const tall = Math.ceil(call.offsetHeight - body.clientHeight + text);
+  document.documentElement.style.setProperty("--call", `${tall}px`);
+}
+
+/** Fits the bar, and what a call saved, to their words. */
+export function fitAll(): void {
+  fitBar();
+  fitCall();
+}
+
+/** Refits the bar and the call as the keyboard comes and goes, and once a press has had its click. */
 function watchBar(): void {
-  const released = () =>
+  let at = [0, 0];
+  let presses = 0;
+  const released = () => {
+    const press = presses;
     setTimeout(() => {
+      if (press !== presses) return; // another began meanwhile, which has a release of its own
       pressing = false;
-      fitBar();
+      fitAll();
     });
-  document.addEventListener("focusin", fitBar);
-  document.addEventListener("focusout", ({ relatedTarget }) => relatedTarget || fitBar());
+  };
+  document.defaultView?.addEventListener("resize", fitAll);
+  document.addEventListener("focusin", fitAll);
+  document.addEventListener("focusout", ({ relatedTarget }) => relatedTarget || fitAll());
+  const held = ({ clientX, clientY }: PointerEvent) => {
+    at = [clientX, clientY];
+  };
   document.addEventListener(
     "pointerdown",
-    () => {
+    (event) => {
+      presses += 1;
       pressing = true;
+      held(event);
     },
     true,
   );
   document.addEventListener("pointerup", released, true);
   document.addEventListener("pointercancel", released, true);
-  // A menu or another window may take the release.
-  document.addEventListener("pointermove", ({ buttons }) => pressing && !buttons && released());
+  // A menu or another window may take the release. A move that goes nowhere from where the button was last
+  // held is the browser's own: it sends one, with no button in it, when what is under a held pointer shifts.
+  document.addEventListener("pointermove", (event) => {
+    const { buttons, clientX, clientY } = event;
+    if (buttons) return held(event);
+    if (pressing && (clientX !== at[0] || clientY !== at[1])) released();
+  });
 }
 
 export function keepFocus(): Focus {
@@ -143,33 +190,40 @@ export function keepFocus(): Focus {
       focus(selector);
       reveal(selector);
     },
+    drop() {
+      wanted = null;
+      (document.activeElement as HTMLElement | null)?.blur();
+    },
   };
 }
 
 /** Whether a key pressed here is text or belongs to a control, never a shortcut. */
 function typing(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
-  return (
-    target.closest(`input, textarea, select, [contenteditable], ${byTestId(IDS.panel)}`) !== null
-  );
+  const kept = [byTestId(IDS.panel), byTestId(IDS.call), byTestId(IDS.repoList)];
+  return target.closest(["input, textarea, select, [contenteditable]", ...kept].join()) !== null;
 }
 
 export type Shortcut = "j" | "k" | "a" | "s" | "z";
 
 /**
- * Calls `press` for J, K, A, S and Z, and `leave` for Escape anywhere. Every other key pressed outside
- * a field is first put to `held`, which says whether it is to do nothing.
+ * Calls `press` for J, K, A, S and Z, and `leave` for Escape anywhere, while its repo is on show. Every other
+ * key pressed outside a field is first put to `held`, which says whether it is to do nothing.
  */
 export function listenForKeys(
   press: (key: Shortcut) => void,
   leave: () => void,
   held: () => boolean,
+  shown: () => boolean,
 ): void {
-  document.addEventListener("keydown", (event) => {
+  const pressed = (event: KeyboardEvent) => {
     if (event.key === "Escape") return leave();
     if (typing(event.target) || held()) return;
     const key = event.key.toLowerCase();
     if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
     if (/^[jkasz]$/.test(key)) press(key as Shortcut);
+  };
+  document.addEventListener("keydown", (event) => {
+    if (shown()) pressed(event);
   });
 }

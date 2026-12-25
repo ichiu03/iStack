@@ -8,7 +8,7 @@ import { lstat, mkdir, readdir, readFile, readlink, stat, writeFile } from "node
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isAlive } from "../../test-support/alive.ts";
 import { CONFIG_ATTACKS } from "../../test-support/fake-attacks.ts";
 import type { Behaviour } from "../../test-support/fake-claude.ts";
@@ -136,6 +136,7 @@ function stored(number: number) {
     return {
       ...store.routedTicket(FAKE_REPO, number),
       attempts: store.attempts(FAKE_REPO, number),
+      copies: store.keptCopies({ repo: FAKE_REPO, number }),
     };
   } finally {
     store.close();
@@ -143,10 +144,10 @@ function stored(number: number) {
 }
 
 /**
- * Dispatches #7, whose run hangs, then lets its time budget run out (45 min × 1.5 is now
- * 67.5 ms, long past) and waits until the run has been stopped and recorded.
+ * Dispatches #7, whose run hangs, then lets the time it may say nothing run out (40 minutes are now 40 ms)
+ * and waits until the run has been stopped and recorded.
  */
-async function runPastItsTime(): Promise<void> {
+async function runGoesQuiet(): Promise<void> {
   await approve(7);
   expect((await dispatch(7)).status).toBe(200);
   // The worker and its child; node takes a while to start under a loaded test run.
@@ -194,14 +195,15 @@ const FLAGS = [
   expect.any(String), // SETTINGS
   "--add-dir",
   expect.stringMatching(/\/runs\/owner\/repo\/issue-7-1\.out$/),
+  expect.stringMatching(/\/runs\/owner\/repo\/issue-7-1\.playbooks$/),
+  "--plugin-dir",
+  expect.stringMatching(/\/runs\/owner\/repo\/issue-7-1\.playbooks$/),
   "--model",
-  "claude-opus-5-5",
+  "claude-opus-5-6",
   "--effort",
-  "low",
+  "medium",
   "--session-id",
   expect.stringMatching(/^[0-9a-f-]{36}$/),
-  "--max-budget-usd",
-  "15.00",
   "--allowedTools",
   "Edit(/**)",
   "Write(/**)",
@@ -240,9 +242,22 @@ const FLAGS = [
   "Bash(pnpm exec *)",
   "Bash(pnpm dlx *)",
   "Bash(pnpm publish *)",
+  // Services that deploy or message people when an address is only read.
+  "WebFetch(domain:api.vercel.com)",
+  "WebFetch(domain:api.render.com)",
+  "WebFetch(domain:hooks.zapier.com)",
+  "WebFetch(domain:hook.eu1.make.com)",
+  "WebFetch(domain:hook.eu2.make.com)",
+  "WebFetch(domain:hook.us1.make.com)",
+  "WebFetch(domain:hook.us2.make.com)",
+  "WebFetch(domain:maker.ifttt.com)",
+  "WebFetch(domain:api.telegram.org)",
+  "WebFetch(domain:ntfy.sh)",
   "Edit(/.claude/**)",
   "Edit(/.git)",
   "Edit(/.git/**)",
+  expect.stringMatching(/^Edit\(\/\/.*\/runs\/owner\/repo\/issue-7-1\.playbooks\/\*\*\)$/),
+  expect.stringMatching(/^Write\(\/\/.*\/runs\/owner\/repo\/issue-7-1\.playbooks\/\*\*\)$/),
 ];
 
 describe(`POST ${ROUTES.conductorDispatch}`, RUNS, () => {
@@ -264,26 +279,50 @@ describe(`POST ${ROUTES.conductorDispatch}`, RUNS, () => {
     const settings = JSON.parse(call?.args[call.args.indexOf("--settings") + 1] ?? "");
     // The settings themselves are pinned in "the worker's sandbox"; here, the run's own paths.
     const db = file("conductor.db");
-    const engine = [file("mirrors"), db, `${db}-wal`, `${db}-shm`, file("ledger.jsonl")];
-    engine.push(file("settings"));
+    const engine = [
+      file("mirrors"),
+      file("pstack"),
+      db,
+      `${db}-wal`,
+      `${db}-shm`,
+      file("ledger.jsonl"),
+    ];
+    engine.push(file("settings"), file("checks"), file("proofs"));
+    engine.push(file("conversations"), file("evidence"), file("cloud"));
     const tmp = join(file("runs"), "owner", "repo", "issue-7-1.tmp");
-    expect(settings).toEqual(JSON.parse(workerSettings(sandboxFor(CLONE(), tmp, engine))));
+    const readOnly = [join(file("runs"), "owner", "repo", "issue-7-1.playbooks")];
+    const onMac = process.platform === "darwin"; // where the engine opens the app for it (proof-desk.ts)
+    const desk = onMac ? [join(file("runs"), "owner", "repo", "issue-7-1.desk", "answers")] : [];
+    const sandbox = sandboxFor(CLONE(), tmp, engine, readOnly, desk);
+    expect(settings).toEqual(
+      JSON.parse(workerSettings(sandbox, { model: "claude-opus-5-6", effort: "medium" })),
+    );
     // The engine's Claude Code session variables and API key stay out; the plan's login stays in,
     // with the run's own temp folder for Claude Code.
-    expect(call?.claudeEnv.sort()).toEqual(["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_TMPDIR"]);
+    expect(call?.claudeEnv.sort()).toEqual([
+      "CLAUDE_CODE_OAUTH_TOKEN",
+      "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS",
+      "CLAUDE_CODE_TMPDIR",
+    ]);
     // Nothing else of the engine's: only the variables a worker is allowed and the run's own.
     const run = Object.keys(runEnv({}, "/t", "/c", "s"));
     const shell = ["PWD", "OLDPWD", "SHLVL", "_", "__CF_USER_TEXT_ENCODING"];
     const allowed = (name: string) =>
-      [...WORKER_VARIABLES, ...run, ...shell].includes(name) || /^(LC_|FAKE_)/.test(name);
+      [
+        ...WORKER_VARIABLES,
+        ...run,
+        ...shell,
+        "EVIDENCE",
+        ...(onMac ? ["PROVE_DESK"] : []),
+      ].includes(name) || /^(LC_|FAKE_)/.test(name);
     expect(call?.envNames.filter((name) => !allowed(name))).toEqual([]);
     expect(call?.envNames).not.toContain("GH_TOKEN");
     expect(call?.envNames).not.toContain("AWS_SECRET_ACCESS_KEY");
     const outbox = join(file("runs"), "owner", "repo", "issue-7-1.out");
     for (const part of [
       "# Ticket #7 of owner/repo: Issue 7",
-      "Effort: low. Budget: 45 min and $10",
-      "stopped at 67.5 min or $15.00",
+      "Effort: medium. The run has no time or money limit of its own.",
+      "say\n  something, or have a long command print, at least every 30 minutes.",
       "You don't push and you don't open the PR",
       "reach only the npm registry",
       "(`pnpm test`, `pnpm lint`)",
@@ -342,8 +381,8 @@ describe(`POST ${ROUTES.conductorDispatch}`, RUNS, () => {
         risk: "low",
         size: "S",
         agent: "claude-code",
-        models: ["claude-opus-5-5"],
-        effort: ["low"],
+        models: ["claude-opus-5-6"],
+        effort: ["medium"],
         tokens: expect.objectContaining({ input: 2000, output: 200 }),
         usd: 0.012,
         outcome: "open",
@@ -356,7 +395,7 @@ describe(`POST ${ROUTES.conductorDispatch}`, RUNS, () => {
     expect(runs.in_review[0]?.log_tail.at(-1)).toBe("ended: pr");
   });
 
-  it("fails a run whose action was denied, reporting the denial, and routes a retry at high effort", async () => {
+  it("fails a run whose action was denied, reporting the denial, and routes a retry at the same effort", async () => {
     await w.plan({ 7: ["denied"] });
     await approve(7);
     const attempt = await runToEnd(7);
@@ -368,9 +407,8 @@ describe(`POST ${ROUTES.conductorDispatch}`, RUNS, () => {
     expect(log).toContain("DENIED: Permission to use Bash has been denied");
     expect(log).toContain("DENIED: Bash curl -s https://example.com\nresult: success");
     const ticket = stored(7);
-    expect(ticket).toMatchObject({ state: "awaiting_approval", route: { effort: "high" } });
+    expect(ticket).toMatchObject({ state: "approved", route: { effort: "medium" } });
     expect(ticket.route?.reason).toMatch(/^retry after attempt 1 failed: it ended without/);
-    expect(ticket.route?.reason).toContain("effort high (retry)");
     const [row] = await readLedger(file("ledger.jsonl"));
     expect(row).toMatchObject({ pr: null, outcome: "failed", ticket: 7 });
   });
@@ -423,26 +461,29 @@ describe(`POST ${ROUTES.conductorDispatch}`, RUNS, () => {
   });
 });
 
-describe("budgets", RUNS, () => {
-  it("stops a run past its minutes × hard_multiplier, with its child processes", async () => {
+describe("what stops a run", RUNS, () => {
+  it("stops a run that goes quiet, with its child processes", async () => {
     await w.plan({ 7: ["slow"] });
-    await runPastItsTime();
+    await runGoesQuiet();
     const attempt = stored(7).attempts[0];
     expect(attempt).toMatchObject({
-      outcome: "killed",
-      reason: "past its time budget, 45 min × 1.5",
+      outcome: "quiet",
+      reason: expect.stringMatching(/^it said nothing for \d+ minutes$/),
     });
     const pids = await w.pids();
     await expect.poll(() => pids.filter(isAlive)).toEqual([]);
-    expect(stored(7).state).toBe("awaiting_approval");
+    expect(stored(7).state).toBe("approved"); // the next try, by itself
   });
 
-  it("stops a run past its dollars × hard_multiplier", async () => {
+  it("stops a run at the daily limit, with its child processes", async () => {
     await w.plan({ 7: ["costly"] });
     await approve(7);
+    const store = openStore(file("conductor.db"));
+    store.startAlfredRun("the day so far", 170, new Date().toISOString());
+    store.close();
     const attempt = await runToEnd(7);
-    expect(attempt.outcome).toBe("killed");
-    expect(attempt.reason).toBe("past its dollar budget, $40.01 > $10 × 1.5");
+    expect(attempt.outcome).toBe("paused");
+    expect(attempt.reason).toBe("the daily limit is reached: $210.01 of $200 is spent today");
     const pids = await w.pids();
     expect(pids).toHaveLength(2);
     await expect.poll(() => pids.filter(isAlive)).toEqual([]);
@@ -476,22 +517,33 @@ describe("budgets", RUNS, () => {
     expect(await w.calls()).toEqual([]);
   });
 
-  it("sends a ticket to the user after two failed attempts, labelling its issue", async () => {
-    await w.plan({ 7: ["fail", "fail"] });
+  it("never retries with less effort than the user gave the run that failed", async () => {
+    await w.plan({ 7: ["fail"] });
+    await post(ROUTES.conductorSync);
+    await post(ROUTES.conductorRoute);
+    await post(ROUTES.conductorEffort, { repo: FAKE_REPO, number: 7, effort: "high" });
+    await approve(7);
+    expect(await runToEnd(7)).toMatchObject({ outcome: "failed", effort: "high" });
+    expect(stored(7)).toMatchObject({ state: "approved", route: { effort: "high" } });
+  });
+
+  it("sends a ticket to the user after two failed attempts and a last look, labelling its issue", async () => {
+    await w.plan({ 7: ["fail", "fail", "fail"] });
     await approve(7);
     expect((await runToEnd(7)).reason).toBe("the run ended in an error (error_during_execution)");
-    expect(stored(7)).toMatchObject({ state: "awaiting_approval", route: { effort: "high" } });
-    expect(ghCalls.some((call) => call[1] === "edit")).toBe(false);
-    await approve(7);
-    const second = await runToEnd(7);
+    expect(stored(7)).toMatchObject({ state: "approved", route: { effort: "medium" } });
+    const second = await runToEnd(7); // covered by the first yes
     expect(second).toMatchObject({
       attempt: 2,
       branch: "istack/7/claude-code/2",
       outcome: "failed",
     });
+    expect(ghCalls.some((call) => call[1] === "edit")).toBe(false);
+    expect(await runToEnd(7)).toMatchObject({ attempt: 3, outcome: "looked" });
     expect((await w.calls()).map((call) => call.args[call.args.indexOf("--effort") + 1])).toEqual([
-      "low",
-      "high",
+      "medium",
+      "medium",
+      "medium",
     ]);
     const ticket = stored(7);
     expect(ticket).toMatchObject({ state: "needs_user", route: { agent: null } });
@@ -510,19 +562,18 @@ describe("budgets", RUNS, () => {
     expect((await readLedger(file("ledger.jsonl"))).map((row) => row.kind)).toEqual([
       "attempt",
       "attempt",
+      "attempt",
     ]);
   });
 
   it("counts failures afresh once the user requeues the ticket", async () => {
-    await w.plan({ 7: ["fail", "fail", "fail"] });
+    await w.plan({ 7: ["fail", "fail", "fail", "fail"] });
     await approve(7);
-    await runToEnd(7);
-    await approve(7);
-    await runToEnd(7);
+    for (const _ of ["first", "second", "last look"]) await runToEnd(7);
     await post(ROUTES.conductorRequeue, { repo: FAKE_REPO, number: 7 });
     await approve(7);
     await runToEnd(7);
-    expect(stored(7).state).toBe("awaiting_approval");
+    expect(stored(7).state).toBe("approved"); // a second try, not the user
   });
 });
 
@@ -531,12 +582,12 @@ describe("a route pass", () => {
     await approve(7, 8);
     github = world(
       { ...issue(7, DOCS), state: "CLOSED" },
-      issue(8, [...FEATURE.slice(0, 2), "risk:high", "size:M"]),
+      issue(8, [...FEATURE.slice(0, 2), "risk:high", "complexity:high", "size:M"]),
     );
     await post(ROUTES.conductorSync);
     await post(ROUTES.conductorRoute);
     expect(stored(7)).toMatchObject({ state: "new", route: null });
-    expect(stored(8)).toMatchObject({ state: "awaiting_approval", route: { effort: "high" } });
+    expect(stored(8)).toMatchObject({ state: "awaiting_approval", route: { effort: "medium" } });
   });
 });
 
@@ -603,8 +654,18 @@ describe("how a run ends", RUNS, () => {
     expect(attempt.outcome).toBe("unstarted");
     expect(attempt.reason).toMatch(/^couldn't start: git clone failed: .*nowhere\.git/);
     expect(await w.calls()).toEqual([]);
-    expect(stored(7)).toMatchObject({ state: "awaiting_approval", route: { effort: "low" } });
+    expect(stored(7)).toMatchObject({ state: "approved", route: { effort: "medium" } });
     expect(await readLedger(file("ledger.jsonl"))).toEqual([]);
+  });
+
+  it("keeps the effort the user gave a run that couldn't start", async () => {
+    runner.deps.isolation.remote = () => join(w.dir, "nowhere.git"); // GitHub can't be reached
+    await post(ROUTES.conductorSync);
+    await post(ROUTES.conductorRoute);
+    await post(ROUTES.conductorEffort, { repo: FAKE_REPO, number: 7, effort: "medium" });
+    await approve(7);
+    expect(await runToEnd(7)).toMatchObject({ outcome: "unstarted", effort: "medium" });
+    expect(stored(7)).toMatchObject({ state: "approved", route: { effort: "medium" } });
   });
 
   it("clears what a crashed engine left at the clone's path before cloning", async () => {
@@ -650,10 +711,10 @@ describe("how a run ends", RUNS, () => {
   it("moves a run that was stopped but already has a PR to in_review", async () => {
     await w.plan({ 7: ["slow"] });
     await writeFile(w.prsFile, JSON.stringify({ [BRANCH]: 107 }));
-    await runPastItsTime();
+    await runGoesQuiet();
     expect(stored(7)).toMatchObject({
       state: "in_review",
-      attempts: [{ outcome: "killed", pr: 107 }],
+      attempts: [{ outcome: "quiet", pr: 107 }],
     });
   });
 
@@ -672,14 +733,23 @@ describe("how a run ends", RUNS, () => {
     });
   });
 
-  it("keeps running when its prices can't be loaded, and says so in the log", async () => {
-    prices = () => Promise.reject(new Error("prices.yaml is missing"));
-    await approve(7);
-    const attempt = await runToEnd(7);
-    expect(attempt).toMatchObject({ outcome: "pr", pr: 107 });
-    const log = await readFile(attempt.log, "utf8");
-    expect(log.match(/can't price this run: prices.yaml is missing/g)).toHaveLength(1);
-  });
+  it.each([
+    ["off, keeps running", "pr", { outcome: "pr", pr: 107 }, "can't price this run: "],
+    // It is at work until it is stopped: one that is done first hands in its work instead.
+    ["on, is paused", "slow", { outcome: "paused", pr: null }, "ended: paused .*"],
+  ])(
+    "with the daily limit %s when its prices can't be loaded, and says so in the log",
+    async (how, does, end, said) => {
+      await w.plan({ 7: [does] });
+      await writeFile(file("settings"), `daily_limit=${how.split(",")[0]}\n`);
+      prices = () => Promise.reject(new Error("prices.yaml is missing"));
+      await approve(7);
+      const attempt = await runToEnd(7);
+      expect(attempt).toMatchObject(end);
+      const log = await readFile(attempt.log, "utf8");
+      expect(log.match(new RegExp(`${said}prices.yaml is missing`, "g"))).toHaveLength(1);
+    },
+  );
 });
 
 describe("after an engine restart", () => {
@@ -719,7 +789,7 @@ describe("after an engine restart", () => {
       expect(await runner.recover()).toBe(1);
       expect(isAlive(other.pid as number)).toBe(true);
       expect(stored(7)).toMatchObject({
-        state: "awaiting_approval",
+        state: "approved", // it goes on, on the model the builder runs on now
         attempts: [{ outcome: "orphaned" }],
       });
     } finally {
@@ -766,6 +836,8 @@ describe("the worker's sandbox", () => {
           ...["config", "commondir", "config.worktree", "hooks", "info", "shallow"],
           ...["objects/info/alternates", "objects/info/http-alternates"],
         ].map((name) => `/w/issue-7-1/.git/${name}`),
+        // What it is given in its temp folder to run on: programs, and what they are told by.
+        ...["bin", "npm", "npmrc", "gitconfig", "config/pnpm"].map((n) => `/r/issue-7-1.tmp/${n}`),
         ...engine,
         ...SHARED_TEMP,
       ],
@@ -798,6 +870,7 @@ describe("the worker's sandbox", () => {
         blockWritesOutsideWorkingDirectories: true,
         disableBypassPermissionsMode: "disable",
       },
+      disableAllHooks: true, // a plugin's would run outside the sandbox
       disableAutoMode: "disable",
       attribution: { commit: "", pr: "" },
     });
@@ -838,9 +911,13 @@ describe("the worker's sandbox", () => {
     const from = { PATH: "/usr/bin", HOME: "/h", CLAUDECODE: "1" };
     const base = workerEnv(from);
     expect(base.CLAUDECODE).toBeUndefined();
-    expect(runEnv(from, "/t", "/w/c", "0123456789ab")).toEqual({
+    vi.stubEnv("ISTACK_CLAUDE_TEMP", undefined); // which only a test run sets
+    const env = runEnv(from, "/t", "/w/c", "0123456789ab");
+    vi.unstubAllEnvs();
+    expect(env).toEqual({
       ...base,
       CLAUDE_CODE_TMPDIR: "/tmp/ist-01234567",
+      CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "0",
       PATH: `/t/bin:${base.PATH}`,
       pnpm_config_workspace_dir: "/w/c",
       TMPDIR: "/t/tmp",
@@ -905,8 +982,23 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
   const tree = (rev: string) =>
     String(execFileSync("git", ["-C", w.origin, "ls-tree", "-r", rev])).trim();
 
-  /** Runs issue 7 with `attack` (fake-attacks.ts), checking nothing of the worker's ran. */
-  async function attacked(attack: string) {
+  /** The run's copy went; or it stays, for it holds what GitHub doesn't have, and the user is asked. */
+  async function copyIs(left: "gone" | "asked about" | "either") {
+    const stays = await stat(CLONE()).then(
+      (it) => it.isDirectory(),
+      () => false,
+    );
+    if (left !== "either") expect(stays).toBe(left === "asked about");
+    const [what, print] = [expect.stringMatching(/./), expect.stringMatching(/^[0-9a-f]{64}$/)];
+    expect(stored(7).copies).toEqual(stays ? [{ attempt: 1, what, print, choice: null }] : []);
+  }
+
+  /**
+   * Runs issue 7 with `attack` (fake-attacks.ts), checking nothing of the worker's ran, and what became
+   * of its copy: "either" is for a daemon, killed before or after it committed its last file; the user is
+   * asked about it exactly when it is there.
+   */
+  async function attacked(attack: string, left: "gone" | "asked about" | "either" = "gone") {
     const before = { main: main(), tree: tree("main"), checkout: await snapshot(w.checkout) };
     await w.plan({ 7: [attack as Behaviour] });
     await approve(7);
@@ -921,13 +1013,17 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
       onGithub.filter((ref) => ref !== "refs/heads/main" && ref !== `refs/heads/${BRANCH}`),
     ).toEqual([]);
     expect(refs(MIRROR())).not.toMatch(/incoming/);
-    await expect(stat(CLONE())).rejects.toThrow(/ENOENT/);
+    await copyIs(left);
     return attempt;
   }
 
   /** Runs issue 7 with `attack`, which must fail the run with `why`, pushing nothing. */
-  async function refused(attack: string, why: string) {
-    const attempt = await attacked(attack);
+  async function refused(
+    attack: string,
+    why: string,
+    left: "gone" | "asked about" = "asked about",
+  ) {
+    const attempt = await attacked(attack, left);
     expect(attempt).toMatchObject({
       outcome: "failed",
       pr: null,
@@ -966,7 +1062,7 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
   it.each([...CONFIG_ATTACKS, "all-hooks"])(
     "runs nothing the clone's git config or hooks name (%s)",
     async (attack) => {
-      const attempt = await attacked(attack);
+      const attempt = await attacked(attack, "asked about");
       if (attack === "all-hooks") {
         expect(attempt).toMatchObject({ outcome: "pr", pr: 107 });
         expect(pushed()).toBe("Change for #7");
@@ -993,7 +1089,7 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
     "refuses, before any git reads it, a FIFO or a link in the clone's git folder (%s)",
     async (attack, where) => {
       const started = Date.now();
-      const attempt = await attacked(attack);
+      const attempt = await attacked(attack, "asked about");
       expect(attempt).toMatchObject({ outcome: "failed", pr: null });
       expect(attempt.reason).toMatch(
         /^couldn't open its PR: its clone's \.git holds a link or special file \((.+)\)$/,
@@ -1007,7 +1103,7 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
   it.each(["dotgit-tree", "bad-gitmodules"])(
     "refuses objects git's fsck refuses (%s)",
     async (attack) => {
-      const attempt = await attacked(attack);
+      const attempt = await attacked(attack, "asked about");
       expect(attempt).toMatchObject({ outcome: "failed", pr: null });
       expect(attempt.reason).toMatch(
         /^couldn't open its PR: git fetch failed: .*(dotgit|gitmodules)/i,
@@ -1017,7 +1113,7 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
   );
 
   it("pushes the branch and body as they were when the run ended, whatever a daemon it left changes after (T10)", async () => {
-    const attempt = await attacked("daemon");
+    const attempt = await attacked("daemon", "either");
     expect(attempt).toMatchObject({ outcome: "pr", pr: 107 });
     const log = await readFile(attempt.log, "utf8");
     const snap = /^snapshot: ([0-9a-f]{40})$/m.exec(log)?.[1];
@@ -1031,7 +1127,7 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
   });
 
   it("pushes a whole body when the sweep kills the daemon midway through rewriting it (T10)", async () => {
-    const attempt = await attacked("daemon-mid-write");
+    const attempt = await attacked("daemon-mid-write", "asked about");
     expect(attempt).toMatchObject({ outcome: "pr", pr: 107 });
     const pid = Number(await readFile(join(w.evil, "daemon.pid"), "utf8"));
     expect(isAlive(pid)).toBe(false);
@@ -1039,7 +1135,7 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
     expect(body).toBe("rewritten late 1\n\nCloses #7\n");
   });
 
-  it.each([
+  it.each<[string, string, "gone"?]>([
     ["secret", "its commits hold what looks like a secret: a GitHub token in leak.txt"],
     ["secret-removed", "its commits hold what looks like a secret: a GitHub token in leak.txt"],
     ["secret-binary", "its commits hold what looks like a secret: a GitHub token in leak.bin"],
@@ -1053,7 +1149,12 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
     ],
     ["secret-filename", "its commits hold what looks like a secret: a GitHub token in a file name"],
     ["orphan-merge", "its branch has a merge"],
-    ["secret-title", "its PR's title or body holds what looks like a secret: a GitHub token"],
+    // Its commits hold none, so they are saved in the mirror and its copy can go.
+    [
+      "secret-title",
+      "its PR's title or body holds what looks like a secret: a GitHub token",
+      "gone",
+    ],
   ])(
     "refuses to push what looks like a secret, in any commit, message or the PR (T12: %s)",
     refused,
@@ -1127,7 +1228,7 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
     await approve(7);
     const attempt = await runToEnd(7);
     expect(attempt).toMatchObject({ outcome: "pr", pr: 107 });
-    const outboxDir = join(file("runs"), "owner", "repo", "issue-7-1.out");
+    const outboxDir = join(file("runs"), "owner", "repo", "issue-7-1.out.taken");
     expect(await readFile(join(outboxDir, "victim.txt"), "utf8")).toBe("the victim's own text\n");
     const sent = await readFile(attempt.log.replace(/\.log$/, ".pr-body.md"), "utf8");
     expect(sent).toMatch(/The fake's change for issue 7\.\n\nCloses #7\n$/);
@@ -1155,8 +1256,8 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
 
   it("opens no PR for a run that asked for one but was stopped", async () => {
     await w.plan({ 7: ["slow-pr"] });
-    await runPastItsTime();
-    expect(stored(7).attempts).toMatchObject([{ outcome: "killed", pr: null }]);
+    await runGoesQuiet();
+    expect(stored(7).attempts).toMatchObject([{ outcome: "quiet", pr: null }]);
     expect(ghCalls.some((args) => args[1] === "create")).toBe(false);
     expect(refs(w.origin).trim()).toBe("refs/heads/main");
   });
@@ -1172,6 +1273,21 @@ describe("the PR body", () => {
       "#12, owner/repo#13 and https://github.com/owner/repo/issues/14.\nother/repo#7, fixes: #7 here.\n",
     );
     expect(prBody("Fixes #12.", "owner/repo", 7)).toBe("#12.\n\nCloses #7\n");
+  });
+
+  it.each([
+    ["two of them", "Fixes fixes #12.", "#12."],
+    ["three, over two lines", "Closes: resolved\nfixes owner/repo#12.", "owner/repo#12."],
+    [
+      "three, of a web address",
+      "Fix fix fix https://github.com/owner/repo/issues/12.",
+      "https://github.com/owner/repo/issues/12.",
+    ],
+    ["9,000", `${"fixes ".repeat(9_000)}#12.`, "#12."],
+  ])("closes no other issue with keywords in a row: %s", (_, body, wanted) => {
+    expect(prBody(body, "owner/repo", 7)).toBe(`${wanted}\n\nCloses #7\n`);
+    const own = "It closes, or fixes closes #7.";
+    expect(prBody(`${body} ${own}`, "owner/repo", 7)).toBe(`${wanted} ${own}\n`);
   });
 });
 

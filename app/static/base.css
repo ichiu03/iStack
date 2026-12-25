@@ -13,9 +13,50 @@ body,
   overflow: hidden;
 }
 
+/* A look is laid out for a window of at least 1100 by 720, the smallest the app allows, in these. With
+   the text made larger (View, Zoom In) fewer pixels than that fit: then the page keeps that size and
+   scrolls, so that nothing is out of reach. */
+:root {
+  --vh: max(1vh, 7.2px);
+  --vw: max(1vw, 11px);
+}
+@media (max-width: 1099px), (max-height: 719px) {
+  html {
+    overflow: auto;
+  }
+  body {
+    overflow: visible;
+  }
+  #app {
+    width: max(100%, 1100px);
+    height: max(100%, 720px);
+    contain: layout; /* so what a look fixes to the window is fixed to this */
+  }
+}
+
 button,
 input {
   font: inherit;
+}
+
+/* A double click on a button is a press, not a wish to copy its words. */
+button {
+  user-select: none;
+}
+
+/* What only a screen reader is to have. */
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Finished work is one part of the page: its two groups lie where each look puts them. */
+.finished {
+  display: contents;
 }
 
 /* A group's heading that goes to its first ticket: looks like the heading, and answers the pointer. */
@@ -77,7 +118,165 @@ input {
   }
 }
 
-/* --- What you missed --- the layout every look shares; its colours and type are the look's. */
+/* On a ticket: the way to its decision log, or that there is none. */
+#app .decisions {
+  margin: 14px 0;
+}
+
+/* On a ticket: why several fresh agents looked, over a line for each. */
+.checkers p {
+  margin: 0 0 6px;
+  overflow-wrap: anywhere;
+}
+
+/* --- Alfred's checklist --- the layout every look shares; its colours and type are the look's. */
+.tick-all {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.tick-all legend {
+  margin-bottom: 8px;
+  padding: 0;
+}
+.tick-all .tick-one {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 46px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+.tick-all input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  cursor: inherit;
+}
+.tick-all span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tick-all small {
+  display: block;
+}
+
+/* --- What iStack left on this Mac --- the question on a ticket and the settings' list; the layout every
+   look shares, its colours and type are the look's. */
+.left-copy {
+  flex-wrap: wrap;
+}
+.left-copy > p {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.left-copy .left-buttons button {
+  margin: 0;
+}
+.left-path {
+  display: block;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.left-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.left-all {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 0;
+}
+.left-all ul {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.left-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+}
+.left-list label {
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+  cursor: pointer;
+}
+.left-list label > span {
+  min-width: 0;
+}
+.left-list input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+}
+.left-note {
+  grid-column: 1 / -1;
+}
+.left-size {
+  white-space: nowrap;
+}
+.left-all summary {
+  cursor: pointer;
+}
+.left-all details ul {
+  margin-top: 8px;
+}
+
+/* --- What a change does to the tests and checks --- the layout every look shares, on a finished ticket. */
+.checks-changed {
+  min-width: 0;
+}
+.checks-changed p {
+  overflow-wrap: anywhere;
+}
+.checks-file {
+  margin: 10px 0;
+}
+.checks-file summary {
+  cursor: pointer;
+}
+.checks-change {
+  margin: 6px 0 10px;
+}
+.checks-side {
+  margin: 4px 0 0;
+}
+.checks-change pre {
+  margin: 0;
+  padding: 2px 0 2px 8px;
+  border-left: 2px solid currentColor;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.checks-beside pre {
+  border-left-style: dotted;
+}
+.checks-link {
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* --- What you missed --- and a decision log: the layout every look shares; its colours and type are the look's. */
 .report-list {
   flex: 1;
   min-height: 0;
@@ -86,6 +285,11 @@ input {
 }
 .report-list :is(p, li, summary) {
   overflow-wrap: anywhere;
+}
+.report-list ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 .report-list .report-entry {
   display: grid;
@@ -141,7 +345,405 @@ input {
 }
 /* --- end of what you missed --- */
 
+/* --- See it for yourself --- the layout every look shares; its colours and type are the look's. */
+.see {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.see :is(p, pre, ol) {
+  margin: 0;
+}
+.see .see-steps {
+  display: grid;
+  gap: 6px;
+  padding-left: 22px;
+  list-style: decimal;
+}
+.see .see-steps span {
+  display: block;
+}
+/* What an app that didn't open printed last keeps its lines. */
+.see .see-trying {
+  white-space: pre-wrap;
+}
+/* The risky parts of finished work: a line each, then the tests it changes. */
+.risky {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.risky :is(p, h4) {
+  margin: 0;
+}
+.risky h4 {
+  font: inherit;
+  font-weight: 700;
+}
+
+.see-check {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 8px 20px;
+}
+.see-run {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 4px;
+}
+.see :is(code, pre) {
+  display: block;
+  padding: 6px 10px;
+  border: 1px solid currentcolor;
+  border-radius: 4px;
+  font:
+    14px / 1.45 ui-monospace,
+    "SF Mono",
+    Menlo,
+    monospace;
+}
+.proof-wanted {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.see pre {
+  max-height: 12em;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.see-results {
+  margin: 2px 0 0;
+  padding-left: 16px;
+  list-style: disc;
+  overflow-wrap: anywhere;
+}
+/* A list in a done item: not laid out as the items around it, which each look styles. */
+[data-look] li .see-results li {
+  display: list-item;
+  padding: 0;
+  color: inherit;
+}
+.see-picture {
+  display: block;
+  max-width: 100%;
+  margin: 6px 0;
+  border: 1px solid currentcolor;
+  border-radius: 4px;
+}
+/* --- end of see it for yourself --- */
+
+/* --- What the calls saved --- open it has a place of its own in each look, which makes room for it;
+   folded it stands in the corner beside the bar. */
+.call {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.call :is(p, h3, li) {
+  overflow-wrap: anywhere;
+}
+.call > .call-fold {
+  display: flex;
+  flex: none;
+  gap: 2px 10px;
+  align-items: baseline;
+  padding: 10px 14px;
+  text-align: left;
+  cursor: pointer;
+}
+.call-summary {
+  flex: 1;
+}
+.call[data-open="true"] > .call-fold::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border: solid currentcolor;
+  border-width: 0 2px 2px 0;
+  rotate: 45deg;
+  translate: 0 -2px;
+}
+.call[data-open="false"] {
+  position: fixed;
+  right: 12px;
+  bottom: 14px;
+  width: 142px;
+}
+.call[data-open="false"] > .call-fold {
+  flex-direction: column;
+  padding: 8px 12px;
+}
+.call-body {
+  flex: 1;
+  min-height: 0;
+  padding: 4px 14px 12px;
+  overflow: hidden auto;
+  scrollbar-gutter: stable; /* a bar that comes takes no room from the field being typed in */
+}
+.call-body ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.call-body :is(.call-question, .call-drafts li) {
+  padding: 4px 0 8px;
+}
+.call-body .call-answer p:first-child {
+  white-space: pre-wrap;
+}
+.call-form {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+  margin-top: 6px;
+}
+.call-field {
+  flex: 1;
+  min-width: 0;
+  max-height: 120px;
+  resize: none;
+  field-sizing: content;
+}
+.call-form > :last-child {
+  flex: none;
+}
+.to-drafts {
+  align-self: start;
+  width: fit-content;
+  margin: 10px 0;
+}
+.reported {
+  padding: 6px 0 8px;
+}
+.reported + .reported {
+  border-top: 1px solid rgb(127 127 127 / 0.45);
+}
+.reported-fold {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.reported-text {
+  white-space: pre-wrap;
+}
+.reported :is(.reported-body, .reported-said) {
+  margin: 8px 0;
+  padding-left: 10px;
+  border-left: 2px solid rgb(127 127 127 / 0.6);
+}
+.call-body .reported-facts {
+  margin: 6px 0;
+}
+.reported-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.to-rough {
+  display: block;
+  margin: 8px 0;
+  text-align: left;
+}
+.reported-main {
+  font-weight: 700;
+}
+/* --- end of what the calls saved --- */
+
 /* Scrolled into view when a save fails: not flush against the edge, where rounding clips it. */
 [role="alert"] {
   scroll-margin-block: 12px;
+}
+
+/* Autopilot (autopilot-parts.ts). In the header while it is on: a line that never wraps, and Turn off,
+   which always keeps its whole width. The looks give it their colours. */
+.autopilot-pill {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+}
+[data-look] .autopilot-pill button {
+  padding: 2px 10px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+[data-look] .autopilot-says {
+  min-width: 0;
+}
+[data-look] .autopilot-says span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-look] .autopilot-pill .autopilot-off {
+  flex: none;
+  border-left: 1px solid currentColor;
+  white-space: nowrap;
+}
+[data-look] .autopilot-pill button:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+[data-look] .autopilot-pill button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -3px;
+}
+[data-look] .autopilot {
+  display: grid;
+  gap: 8px;
+  padding: 10px 0 14px;
+}
+[data-look] .autopilot :is(h3, p, ul) {
+  margin: 0;
+}
+[data-look] .autopilot h3 {
+  font-size: inherit;
+  font-weight: 700;
+}
+[data-look] .autopilot ul {
+  display: grid;
+  gap: 6px;
+  padding: 0;
+  list-style: none;
+}
+[data-look] .autopilot ul > li {
+  overflow-wrap: anywhere;
+}
+[data-look] .autopilot li b {
+  font-weight: 600;
+}
+[data-look] .autopilot-note {
+  display: block;
+  font-size: 15px;
+  line-height: 1.35;
+}
+[data-look] .autopilot-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* With more than one repo (repo-name.ts): the name of the one on show, with what goes on in the others beside
+   it, opens the list of them. The looks give it their colours, and say where the two parts go. */
+.repo-switch {
+  position: relative;
+  min-width: 0;
+}
+[data-look] .repo-button {
+  max-width: 100%;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+[data-look] .repo-button.repo-shown {
+  display: flex;
+  min-width: 0;
+  padding: 0;
+}
+.repo-whole {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+}
+/* The mark that it opens something. */
+.repo-whole::after {
+  content: "";
+  flex: none;
+  align-self: center;
+  width: 7px;
+  height: 7px;
+  margin: 0 2px 4px 8px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.repo-shown[aria-expanded="true"] .repo-whole::after {
+  margin-bottom: -4px;
+  transform: rotate(225deg);
+}
+/* One line high, with its last line in it: where the whole name doesn't fit on one, the owner's part goes under
+   it, out of sight, and what is left is the repo's own. */
+.repo-fits {
+  display: flex;
+  flex-wrap: wrap-reverse;
+  align-content: flex-end;
+  min-width: 0;
+  height: 1lh;
+  overflow: hidden;
+}
+.repo-part {
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.repo-elsewhere {
+  display: flex;
+  min-width: 0;
+}
+/* What waits keeps its room before what Alfred is at. */
+.repo-elsewhere .repo-part:last-child {
+  flex: none;
+}
+.repo-elsewhere .repo-part + .repo-part::before {
+  content: "·";
+  margin: 0 6px;
+}
+.repo-list {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 8px);
+  left: 0;
+  width: 380px;
+  max-height: calc(100 * var(--vh) - 180px);
+  overflow: hidden auto;
+  padding: 6px;
+  font-size: 15px;
+  line-height: 20px;
+  text-shadow: none;
+}
+[data-look] .repo-entry {
+  display: block;
+  width: 100%;
+  padding: 9px 12px;
+  font: inherit;
+}
+[data-look] .repo-entry.repo-pick {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 1px 12px;
+}
+[data-look] .repo-entry:disabled {
+  cursor: default;
+}
+.repo-named {
+  font-weight: 700;
+}
+:is(.repo-named, .repo-wrong, .repo-open) {
+  overflow-wrap: anywhere;
+}
+:is(.repo-says, .repo-wrong) {
+  grid-column: 1 / -1;
 }

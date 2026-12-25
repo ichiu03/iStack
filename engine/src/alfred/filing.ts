@@ -5,11 +5,14 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { TRIAGE_LABEL } from "../conductor/sync.ts";
 import { forRepo, type Gh, ghPath } from "../gh.ts";
+import { apart, refuseNames } from "../private-names.ts";
+import { readRepos } from "../repos.ts";
 import { runGroup } from "../review/claude.ts";
 import { section } from "../review/markdown.ts";
-import { filedBody, mark, place } from "./answer.ts";
+import { clean, filedBody, mark, place } from "./answer.ts";
 import type { AlfredRequest, Base, Draft, Labels } from "./rows.ts";
 import { placeScript, type Rules } from "./rules.ts";
+import { log, Shown } from "./words.ts";
 
 /** How many of the user's newest issues are looked through for ones filed without our knowing. */
 const NEWEST = 200;
@@ -23,6 +26,28 @@ export interface FilingRun {
   env: NodeJS.ProcessEnv;
   signal: AbortSignal;
   started?: (pid: number) => void;
+}
+
+/** What of the engine's tells whose repos the drafts may not name. */
+interface FiledBy {
+  gh: Gh;
+  settingsFile: string;
+  repo: string;
+  own?: string;
+}
+
+/** Throws, in words for the user, when a draft names another repo that its issue may not (private-names.ts). */
+export async function refuseDrafts(
+  { gh, settingsFile, repo: engines, own = engines }: FiledBy,
+  { repo, drafts }: Pick<AlfredRequest, "repo" | "drafts">,
+): Promise<void> {
+  const text = drafts.map(({ title, body }) => `${title}\n${body}`).join("\n");
+  try {
+    const check = await apart(gh, () => readRepos(settingsFile, own))(repo);
+    await refuseNames(check, "A draft", text);
+  } catch (error) {
+    throw new Shown(`Nothing was filed. ${(error as Error).message}.`);
+  }
 }
 
 /** Issue text as compared: GitHub's web editor writes CRLF, and a last line break says nothing. */
@@ -65,23 +90,39 @@ export async function runScript(
   const drafts = join(dir, "drafts");
   await mkdir(drafts, { recursive: true, mode: 0o700 });
   const write = (name: string, text: string) => writeFile(join(dir, name), text, { mode: 0o600 });
-  for (const [index, { title }] of request.drafts.entries()) {
-    const text = `---\ntitle: ${title}\n---\n${filedBody(request, index)}\n`;
+  for (const [index, { title, type = request.base?.labels.type }] of request.drafts.entries()) {
+    const front = `title: ${title}${type ? `\ntype: ${type}` : ""}`;
+    const text = `---\n${front}\n---\n${filedBody(request, index)}\n`;
     await write(`drafts/${place(index)}-ticket.md`, text);
   }
   const filed = Object.entries(file?.filed ?? {}).map(([at, number]) => `${at} ${number}\n`);
   await write("drafts/filed.txt", filed.join(""));
-  // Never the repo the script stands in, as it would look for by itself: here there is none.
-  if (request.risk !== null) await write("risk.yaml", request.risk);
   await runGroup({
     ...{ command: "bash", cwd: dir, stdin: "", signal, started },
     args: [await placeScript(rules, join(dir, "rules")), drafts, ...(file ? ["--file"] : [])],
     env: {
       ...env,
       ...{ PATH: ghPath(env.PATH), GH_REPO: request.repo, GH_PROMPT_DISABLED: "1" },
-      ...{ ISTACK_RISK_FILE: join(dir, "risk.yaml"), TMPDIR: dir },
+      ISTACK_NAMES_CHECKED: "1", // refuseDrafts, before anything is filed
+      TMPDIR: dir,
     },
   });
+}
+
+/** What the script would turn the drafts down for, or null; it only reads the repo's labels and files. */
+export async function dryRun(request: AlfredRequest, folders: string[], run: FilingRun) {
+  try {
+    await runScript(request, run, null);
+    return null;
+  } catch (error) {
+    run.signal.throwIfAborted();
+    const why = clean((error as Error).message, 500, folders).replace(/^bash exited \d+: /, "");
+    const failed = /gh (label list|api) failed/.exec(why)?.[1];
+    if (!failed) return why;
+    log(error);
+    const what = failed === "api" ? "files" : "labels";
+    throw new Shown(`Alfred couldn't read the repo's ${what} from GitHub. Try again.`);
+  }
 }
 
 /** The issues the script has filed so far, by draft. */
@@ -91,14 +132,23 @@ export async function readFiled(dir: string): Promise<Record<string, number>> {
   return Object.fromEntries(rows.map(([, at = "", number]) => [at, Number(number)]));
 }
 
-const PREFIXES = { type: "Type", risk: "Risk", complexity: "Complexity", size: "Size" } as const;
+export const PREFIXES = {
+  type: "Type",
+  risk: "Risk",
+  complexity: "Complexity",
+  size: "Size",
+} as const;
 const LABELS = Object.entries(PREFIXES) as [keyof Labels, string][];
 
 /** The label a body's section asks for, read as `file-drafts.sh` reads it: its first word. */
-function labelOf(body: string, name: string): string | null {
+export function labelOf(body: string, name: string): string | null {
   const first = (section(body, `### ${name}`) ?? []).find((line) => line.trim())?.trim();
   return first?.split(/\s+/)[0]?.replace(/[^A-Za-z0-9_-]+$/, "") || null;
 }
+
+/** The label a draft asks for: its type is beside its text, but for one in the format before this. */
+const asked = ({ type, body }: Draft, prefix: keyof Labels, name: string) =>
+  (prefix === "type" && type) || labelOf(body, name);
 
 /** The labels of an issue that say something else than its text: someone set them on GitHub. */
 export const labelsApart = ({ body, labels }: Base): string[] =>
@@ -111,10 +161,10 @@ export const labelsApart = ({ body, labels }: Base): string[] =>
  * The labels an issue should have once it has the draft: those it had, but for a section the draft
  * changes or a label that is missing. So one the user set on GitHub outlives a change to the rest.
  */
-function labelsAfter(draft: Draft, { body, labels }: Base): Labels {
+export function labelsAfter(draft: Draft, { body, labels }: Base): Labels {
   const after = { ...labels };
   for (const [prefix, name] of LABELS) {
-    const said = labelOf(draft.body, name);
+    const said = asked(draft, prefix, name);
     if (said && (said !== labelOf(body, name) || !labels[prefix])) after[prefix] = said;
   }
   return after;

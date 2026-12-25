@@ -10,20 +10,36 @@ import { dirname, join } from "node:path";
 import type { Job, Run } from "../ci/proof-comment.ts";
 import type { Gh } from "../engine/src/gh.ts";
 import type { CommitStatus, IssueComment } from "../engine/src/review/facts.ts";
+import { Switches } from "./github-switches.ts";
 
 export const PR_REPO = "owner/repo";
 export const HEAD = "a".repeat(40);
 
 export interface PrWorld {
   repo: string;
-  pr: { number: number; title: string; body: string; headRefOid: string; closes: string[] };
+  /** `merge` is what `gh pr view` says of merging it, for a test that has that read (merges.ts). */
+  pr: {
+    number: number;
+    title: string;
+    body: string;
+    headRefOid: string;
+    closes: string[];
+    merge?: object;
+  };
   issues: { number: number; title: string; body: string }[];
   runs: Run[];
   jobs: Record<string, Job[]>;
   statuses: CommitStatus[];
   comments: IssueComment[];
   files: string[];
+  /** What package.json says on the default branch, and in the PR's version; left out, GitHub has none there. */
+  mainPackageJson?: string;
+  packageJson?: string;
   artifact: { id: number; files: string[]; size_in_bytes?: number } | null;
+  /** The files the PR changes, as GitHub lists them; its README when left out. */
+  changed?: object[];
+  /** What GitHub says of its checks, where it isn't that all are on (github-switches.ts). */
+  switches?: Partial<Pick<Switches, "required" | "workflows">>;
 }
 
 export const TICKET_BODY = `### Type
@@ -73,6 +89,7 @@ export function greenWorld(repo = PR_REPO): PrWorld {
   const steps = [step(8, "Run pnpm test"), step(10, "Run xvfb-run --auto-servernum pnpm e2e")];
   return {
     repo,
+    mainPackageJson: '{"name":"istack"}',
     pr: {
       number: 5,
       title: "Make it work",
@@ -112,6 +129,8 @@ function closing(world: PrWorld) {
 }
 
 /** The endpoints answered, each with its answer from the world and the endpoint's match. */
+const README = { filename: "README.md", status: "modified", patch: "+ x" };
+
 const ENDPOINTS: [RegExp, (world: PrWorld, match: RegExpExecArray) => unknown][] = [
   [
     /^actions\/runs\?head_sha=(\w+)/,
@@ -128,6 +147,23 @@ const ENDPOINTS: [RegExp, (world: PrWorld, match: RegExpExecArray) => unknown][]
   ],
   [/^commits\/\w+\/status$/, (world) => ({ statuses: world.statuses })],
   [/^issues\/\d+\/comments/, (world) => [world.comments]],
+  // What the PR changes, and that its base has gained nothing since (conductor/latest.ts).
+  [/^pulls\/\d+\/files/, (world) => [world.changed ?? [README]]],
+  [
+    /^compare\/\w+\.\.\.main$/,
+    () => ({
+      ...{ ahead_by: 0, behind_by: 0, total_commits: 0, commits: [] },
+      merge_base_commit: { sha: "b".repeat(40) },
+    }),
+  ],
+  [
+    /^contents\/package\.json(\?ref=refs\/pull\/\d+\/head)?$/,
+    ({ mainPackageJson, packageJson }, [, pull]) => {
+      const text = pull ? packageJson : mainPackageJson;
+      if (text === undefined) throw new Error("gh: Not Found (HTTP 404)");
+      return { content: Buffer.from(text).toString("base64"), encoding: "base64" };
+    },
+  ],
   [
     /^git\/trees\/\w+\?recursive=1$/,
     (world) => ({ tree: world.files.map((path) => ({ path, type: "blob" })), truncated: false }),
@@ -136,6 +172,8 @@ const ENDPOINTS: [RegExp, (world: PrWorld, match: RegExpExecArray) => unknown][]
 
 /** The answer to `gh api repos/<repo>/<endpoint>`. */
 function api(world: PrWorld, endpoint: string): unknown {
+  const said = Object.assign(new Switches(world.repo), world.switches).answer(endpoint);
+  if (said !== undefined) return said;
   for (const [pattern, answer] of ENDPOINTS) {
     const match = pattern.exec(endpoint);
     if (match) return answer(world, match);
@@ -143,18 +181,32 @@ function api(world: PrWorld, endpoint: string): unknown {
   throw new Error(`unexpected gh api endpoint: ${endpoint}`);
 }
 
+/** What every screenshot in the artifact shows: a blue bar over two lines, 240 by 135. */
+const PICTURE = Buffer.from(
+  [
+    "iVBORw0KGgoAAAANSUhEUgAAAPAAAACHCAIAAACnEEO8AAABT0lEQVR42u3bMQ0AIAxFQYw0CMAMshHDwMyECZbCJa",
+    "egeeNvaX3AM4oTIGgQNAgaBI2gQdAgaBA0CBpBg6BB0CBoEDSCBkGDoEHQIGgEDYIGQcOloOfa8AxBI2gQNAgaBI2g",
+    "QdAgaBA0CBpBg6BB0CBoEDSCBkGDoEHQIGgEDYIGQYOg4X7QEZW8BC1oQQsaQQsaQQsaQQta0IIWtKAFjaAFjaAFja",
+    "AFLWhBC1rQgkbQ1nYgaAQNggZBg6BB0AgaBA2CBkGDoBE0CBoEDYIGQSNoEDQkDNpb3rffe4IWNIIWNIIWtKAFLWhB",
+    "C1rQghY0ghY0gha0oAUtaEEjaEELGkELGms7BA2CBkGDoEHQCBoEDYIGQYOgETQIGgQNggZBI2gQNAgaBA2CRtAgaB",
+    "A0CBpBg6BB0CBoEDSCBkGDoEHQIGgEDYIGQYOgQdAIGhI6gP47xYu9DZ0AAAAASUVORK5CYII=",
+  ].join(""),
+  "base64",
+);
+
 async function download(world: PrWorld, args: string[]): Promise<string> {
   const dir = args[args.indexOf("-D") + 1] ?? "";
   for (const file of world.artifact?.files ?? []) {
     await mkdir(dirname(join(dir, file)), { recursive: true });
-    await writeFile(join(dir, file), "");
+    await writeFile(join(dir, file), file.endsWith(".png") ? PICTURE : "");
   }
   return "";
 }
 
 function view(world: PrWorld, kind: string, number: number): unknown {
   if (kind === "pr" && number === world.pr.number) {
-    return { ...world.pr, closingIssuesReferences: closing(world) };
+    const { merge, ...pr } = world.pr;
+    return { ...pr, closingIssuesReferences: closing(world), ...merge };
   }
   const found = kind === "issue" && world.issues.find((one) => one.number === number);
   if (found) return found;
@@ -165,6 +217,7 @@ function view(world: PrWorld, kind: string, number: number): unknown {
 
 /** `gh api <endpoint>`, refused unless the endpoint names the world's repo. */
 function answerApi(world: PrWorld, args: string[]): string {
+  if (args.join(" ") === `api repos/${world.repo} --jq .default_branch`) return "main\n";
   const endpoint = args.at(-1) ?? "";
   const prefix = `repos/${world.repo}/`;
   if (!endpoint.startsWith(prefix)) throw new Error(`gh api on another repo: ${endpoint}`);

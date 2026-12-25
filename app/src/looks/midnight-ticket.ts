@@ -1,4 +1,5 @@
 // Midnight's ticket: what is written on the dial.
+
 import { type Child, h, type VNode } from "../window/h.ts";
 import {
   type Act,
@@ -8,15 +9,23 @@ import {
   type TicketView,
   type WhyView,
 } from "../window/view.ts";
+import { askingParts, checkersPart, tastePart } from "./agent-parts.ts";
+import { decisionLine } from "./decision-parts.ts";
+import { adviceLine, noFoot, noteLine } from "./group-parts.ts";
+import { copyNotes } from "./leftover-parts.ts";
 import { type Icon, icon } from "./midnight-art.ts";
 import { button, part, segments } from "./midnight-parts.ts";
+import { toDrafts } from "./problem-parts.ts";
+import { askedParts, PART, readingOrder, saidParts } from "./review-parts.ts";
+import { toRough } from "./rough-parts.ts";
+import { checksBody, doneResults, seeBody } from "./see-parts.ts";
 
 /** Longer than this and the title is set smaller, so it stays at two or three lines. */
 const LONG_TITLE = 56;
 
 const MARK: Record<string, Icon> = { proved: "tick", unproven: "gap", loading: "spin" };
 
-const doneRow = ({ id, text, check, proof }: DoneRow): VNode => {
+const doneRow = ({ id, text, check, proof, results }: DoneRow): VNode => {
   const state = proof?.state ?? "none";
   return h(
     "li",
@@ -25,7 +34,13 @@ const doneRow = ({ id, text, check, proof }: DoneRow): VNode => {
     h(
       "div",
       { class: "item pair" },
-      h("div", null, h("p", null, text), check && h("p", { class: "check" }, check)),
+      h(
+        "div",
+        null,
+        h("p", null, text),
+        check && h("p", { class: "check" }, check),
+        doneResults(id, results),
+      ),
       proof && h("p", { class: "proof" }, proof.text),
     ),
   );
@@ -78,7 +93,7 @@ const action = (one: ActionButton, ticket: TicketView, act: Act): VNode =>
     () => act({ do: "ticket", action: one.action }),
     {
       ...{ key: one.action, "data-action": one.action, disabled: ticket.busy },
-      "aria-keyshortcuts": one.key,
+      ...{ "aria-keyshortcuts": one.key, "data-main": one.main || null },
     },
     one.label,
     one.key && h("kbd", { "aria-hidden": "true" }, one.key),
@@ -89,8 +104,8 @@ const fullLog = (act: Act): VNode =>
 
 /** Under the text and never scrolled away: what is happening, and what to press. */
 const foot = (ticket: TicketView, act: Act): Child => {
-  const { note, latest, spent, actions } = ticket;
-  if (note === null && latest === null && !actions.length) return null;
+  const { latest, spent, actions } = ticket;
+  if (noFoot(ticket)) return null;
   return h(
     "footer",
     { class: "foot" },
@@ -104,13 +119,8 @@ const foot = (ticket: TicketView, act: Act): Child => {
       spent && h("p", { key: "spent", "data-testid": IDS.spent, class: "spent" }, spent),
       fullLog(act),
     ],
-    note !== null &&
-      h(
-        "p",
-        { key: "note", class: "now said" },
-        icon("tick"),
-        h("span", { "data-testid": IDS.note, role: "status" }, note),
-      ),
+    noteLine(ticket, "now said", icon("tick")),
+    adviceLine(ticket, "advice"),
     actions.map((one) => action(one, ticket, act)),
   );
 };
@@ -136,6 +146,7 @@ const top = (ticket: TicketView, act: Act): Child[] => [
         h("span", { class: working ? "agent at-work" : "agent" }, name),
       ),
     ),
+    ticket.place && h("p", { key: "place", "data-testid": IDS.place }, ticket.place),
   ),
   h(
     "h2",
@@ -167,14 +178,32 @@ export const ticketPage = (ticket: TicketView, away: boolean, act: Act): VNode =
       "div",
       { class: "scroll" },
       ...top(ticket, act),
-      written("What was done", IDS.finished, ticket.finished ?? null),
-      ticket.goal !== null &&
-        part("Goal", h("p", { "data-testid": IDS.goal, class: "goal" }, ticket.goal)),
-      written("Reasoning", IDS.reasoning, ticket.reasoning),
-      ticket.done.length > 0 &&
-        part("Definition of done", h("ul", { class: "done" }, ticket.done.map(doneRow))),
-      written("Ticket", IDS.text, ticket.text),
-      model(ticket, act),
+      ...readingOrder(
+        ticket,
+        [
+          ...copyNotes(ticket, act, { note: "because", button: "soft small" }),
+          toDrafts(ticket, act, "soft small", "go"),
+          ...askingParts(ticket, act, "soft small"),
+          written(PART.built, IDS.finished, ticket.finished ?? null),
+          ticket.checks && part(PART.checks, checksBody(ticket.checks, act)),
+          ticket.see && part(PART.see, seeBody(ticket.see)),
+          tastePart(ticket.taste, act, "soft small"),
+          ...toRough(ticket, act, "soft small"),
+          ticket.goal !== null &&
+            part("Goal", h("p", { "data-testid": IDS.goal, class: "goal" }, ticket.goal)),
+          written("Reasoning", IDS.reasoning, ticket.reasoning),
+          ticket.done.length > 0 &&
+            part(PART.done, h("ul", { class: "done" }, ticket.done.map(doneRow))),
+          ...saidParts(ticket, part),
+          checkersPart(ticket, part),
+          ...askedParts(ticket, part),
+          written("Ticket", IDS.text, ticket.text),
+          decisionLine(ticket, act, "soft small"),
+          model(ticket, act),
+        ],
+        act,
+        part,
+      ),
     ),
     foot(ticket, act),
   );

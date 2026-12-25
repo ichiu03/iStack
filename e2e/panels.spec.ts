@@ -1,6 +1,6 @@
 // Settings, the results, proof and the looks (docs/plans/app-looks-v1.md: C4, C7), in every look.
 import { execFileSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { attemptRow } from "../test-support/ledger-fixtures.ts";
 import { greenWorld, HEAD } from "../test-support/pr-fake.ts";
@@ -57,36 +57,37 @@ for (const look of LOOKS) {
       await expect(s.by(IDS.window)).toHaveAttribute("data-look", next);
     });
 
-    test("voice, agents and default effort save through the engine and survive a restart", async ({
+    test("voice and agents save through the engine and survive a restart, and an old effort line stays", async ({
       open,
     }) => {
-      const s = await open({ look });
+      const s = await open({
+        look,
+        before: (shown) => writeFile(shown.file("settings"), `effort=high\nlook=${look}\n`),
+      });
       await s.by(IDS.openSettings).click();
       const toggle = (id: string) => s.option(IDS.toggle, id);
       await expect(toggle("claude-code")).toHaveAttribute("aria-checked", "true");
       await expect(toggle("claude-code")).toHaveAccessibleName(/Claude Code/);
       await expect(toggle("devin")).toHaveAttribute("aria-checked", "false");
       await expect(toggle("voice")).toHaveAttribute("aria-checked", "false");
-      await expect(s.option(IDS.defaultEffort, "medium")).toHaveAttribute("aria-pressed", "true");
+      await expect(s.by(IDS.settingsError)).toHaveCount(0);
+      await expect(s.option(IDS.role, "builder").getByTestId(IDS.roleEffort)).toHaveValue("medium");
       await s.shoot("settings");
 
       await toggle("voice").click();
       await expect(toggle("voice")).toHaveAttribute("aria-checked", "true");
       await expect(toggle("voice")).toBeEnabled();
       await toggle("codex").click();
-      await expect(toggle("codex")).toHaveAttribute("aria-checked", "false");
+      await expect(toggle("codex")).toHaveAttribute("aria-checked", "true");
       await expect(toggle("codex")).toBeEnabled();
-      await s.option(IDS.defaultEffort, "high").click();
-      await expect(s.option(IDS.defaultEffort, "high")).toHaveAttribute("aria-pressed", "true");
       expect((await settings(s)).split("\n").sort()).toEqual(
-        ["", "agent.codex=off", "effort=high", `look=${look}`, "voice=on"].sort(),
+        ["", "agent.codex=on", "effort=high", `look=${look}`, "voice=on"].sort(),
       );
 
       await s.restart();
       await s.by(IDS.openSettings).click();
       await expect(toggle("voice")).toHaveAttribute("aria-checked", "true");
-      await expect(toggle("codex")).toHaveAttribute("aria-checked", "false");
-      await expect(s.option(IDS.defaultEffort, "high")).toHaveAttribute("aria-pressed", "true");
+      await expect(toggle("codex")).toHaveAttribute("aria-checked", "true");
     });
 
     test("the results match pnpm ledger report, window by window", async ({ open }) => {
@@ -132,7 +133,7 @@ for (const look of LOOKS) {
       const seed = seedReady(REPO, 32, HEAD, "Say what the app does");
       const s = await open({ look, issues, seed });
       const done = s.by(IDS.done);
-      await expect(s.cardIn("ready", 32)).toBeVisible();
+      await expect(s.cardIn("needs_yes", 32)).toBeVisible(); // the user merges it
       await s.select(32);
       // GitHub doesn't know that PR yet: the window says so, claims nothing, and offers a retry.
       await expect(s.by(IDS.notice)).toContainText("Couldn't read the proof of #32");

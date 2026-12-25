@@ -14,6 +14,8 @@ export interface TranscriptQuery {
   from?: Date;
   /** Keep entries before this time. */
   to?: Date;
+  /** Leave out these messages (messageIds): those of an earlier run whose conversation this one is on. */
+  without?: ReadonlySet<string>;
 }
 
 export interface AttemptUsage {
@@ -58,7 +60,7 @@ async function readUsage(projectsDir: string, query: TranscriptQuery): Promise<A
   const { transcript, branch } = query;
   const files = transcript ? await withSubagents(transcript) : await allTranscripts(projectsDir);
   const needle = `"gitBranch":${JSON.stringify(branch)}`;
-  const totals = new Totals();
+  const totals = new Totals(query.without);
   for (const file of files) {
     const text = await readFile(file, "utf8");
     if (!transcript && !text.includes(needle)) continue;
@@ -91,7 +93,8 @@ async function jsonlIn(dir: string): Promise<string[]> {
   return names.filter((name) => name.endsWith(".jsonl")).map((name) => join(dir, name));
 }
 
-async function withSubagents(transcript: string): Promise<string[]> {
+/** A session's transcript, and those of its helpers so far. */
+export async function withSubagents(transcript: string): Promise<string[]> {
   const session = join(dirname(transcript), basename(transcript, ".jsonl"));
   return [transcript, ...(await jsonlIn(join(session, "subagents")))];
 }
@@ -110,6 +113,27 @@ export async function findTranscript(projectsDir: string, session: string) {
       return file;
   }
   return undefined;
+}
+
+/**
+ * The ids of every message a model wrote in a conversation's file, but for a last line cut off in the
+ * middle, as a stopped run may leave one. Throws, with nothing of it in the
+ * error, when it isn't one: a line that isn't JSON, or no such message.
+ */
+export async function messageIds(file: string): Promise<Set<string>> {
+  const text = await readFile(file, "utf8").catch(() => "");
+  const ids = new Set<string>();
+  try {
+    for (const line of text.split("\n").slice(0, -1)) {
+      const { type, message } = line.trim() ? (JSON.parse(line) as Entry) : {};
+      const wrote = type === "assistant" && message?.model !== "<synthetic>";
+      if (wrote && message?.id) ids.add(message.id);
+    }
+  } catch {
+    throw new Error("it can't be read");
+  }
+  if (!ids.size) throw new Error("it holds no answer of the agent's");
+  return ids;
 }
 
 async function allTranscripts(projectsDir: string): Promise<string[]> {
@@ -145,19 +169,36 @@ function tokensOf(usage: Usage): Tokens {
   };
 }
 
-function addTokens(into: Tokens, add: Tokens): void {
-  for (const key of Object.keys(into) as (keyof Tokens)[]) into[key] += add[key];
+const KINDS = Object.keys(zero()) as (keyof Tokens)[];
+
+/** Adds them all, or throws and adds none, when any isn't a whole number of zero or more: `whose` says. */
+function addTokens(into: Tokens, add: Tokens, whose: string): void {
+  const isCount = (value: unknown) => Number.isSafeInteger(value) && (value as number) >= 0;
+  const bad = KINDS.find((key) => !isCount(add[key]) || !isCount(into[key] + add[key]));
+  if (bad) throw new Error(`${whose} has a ${bad} token count that isn't one`);
+  for (const key of KINDS) into[key] += add[key];
 }
 
-function pushNew(list: string[], value: string | undefined): void {
-  if (value && !list.includes(value)) list.push(value);
+/** The most models an attempt is counted for, and names of other things: a transcript could hold any number. */
+const MOST_MODELS = 20;
+const MOST_NAMES = 1000;
+
+function pushNew(list: string[], value: unknown): void {
+  if (typeof value !== "string" || !value || list.length >= MOST_NAMES) return;
+  if (!list.includes(value)) list.push(value);
 }
+
+/** What usage in fast mode or in the US alone is counted for while it goes on: no model has this name. */
+export const NO_PRICE = "usage without a price";
 
 /**
  * Sums the kept entries. Streaming writes one message on several lines: count each id once. The
  * conductor also feeds it a run's stream-json events, which have the same `assistant` shape.
  */
 export class Totals {
+  /** Messages that don't count here: another run's, paid for already. */
+  readonly #without: ReadonlySet<string>;
+  readonly #asDearest: boolean;
   seen = new Set<string>();
   models: string[] = [];
   effort: string[] = [];
@@ -166,7 +207,17 @@ export class Totals {
   first = Number.POSITIVE_INFINITY;
   last = Number.NEGATIVE_INFINITY;
 
+  /**
+   * `asDearest`: usage that the price table doesn't cover is counted for a model it doesn't have (NO_PRICE),
+   * so that work that is going is seen (costSoFar); else it can't be counted, and throws.
+   */
+  constructor(without: ReadonlySet<string> = new Set(), asDearest = false) {
+    this.#without = without;
+    this.#asDearest = asDearest;
+  }
+
   add(entry: Entry): void {
+    if (this.#without.has(entry.message?.id ?? "")) return;
     const at = Date.parse(entry.timestamp ?? "");
     if (!Number.isNaN(at)) {
       this.first = Math.min(this.first, at);
@@ -176,22 +227,43 @@ export class Totals {
     if (entry.type !== "assistant" || !id || !model || !usage || model === "<synthetic>") return;
     if (this.seen.has(id)) return;
     this.seen.add(id);
-    if (usage.speed === "fast" || usage.inference_geo === "us") {
-      throw new Error(
-        `Message ${id} used fast mode or US-only inference, which the price table doesn't cover`,
-      );
-    }
+    this.#count(this.#pricedAs(model, usage, id), usage, `Message ${id}`);
     pushNew(this.models, model);
     pushNew(this.effort, entry.effort);
     pushNew(this.sessions, entry.sessionId);
-    this.byModel[model] ??= zero();
-    addTokens(this.byModel[model], tokensOf(usage));
+  }
+
+  /** The model whose price a message's tokens have. */
+  #pricedAs(model: string, { speed, inference_geo }: Usage, id: string): string {
+    if (speed !== "fast" && inference_geo !== "us") return model;
+    if (this.#asDearest) return NO_PRICE;
+    throw new Error(
+      `Message ${id} used fast mode or US-only inference, which the price table doesn't cover`,
+    );
+  }
+
+  /** Adds a message's tokens to its model's; throws, adding none, when they or it can't be counted. */
+  #count(model: unknown, usage: Usage, whose: string): void {
+    if (typeof model !== "string") throw new Error(`${whose} names no model`);
+    const known = Object.hasOwn(this.byModel, model);
+    if (!known && this.models.length >= MOST_MODELS) {
+      throw new Error(`${whose} is from yet another model, past ${MOST_MODELS}`);
+    }
+    const used = known ? (this.byModel[model] as Tokens) : zero();
+    addTokens(used, tokensOf(usage), whose);
+    this.byModel[model] = used;
+  }
+
+  /** Every model's together. */
+  get tokens(): Tokens {
+    const tokens = zero();
+    for (const used of Object.values(this.byModel)) addTokens(tokens, used, "The whole of it");
+    return tokens;
   }
 
   result(query: TranscriptQuery): AttemptUsage {
     if (this.seen.size === 0) throw new Error(noUsageMessage(query));
-    const tokens = zero();
-    for (const used of Object.values(this.byModel)) addTokens(tokens, used);
+    const { tokens } = this;
     const { models, effort, byModel, sessions } = this;
     const startedAt = new Date(this.first).toISOString();
     const endedAt = new Date(this.last).toISOString();

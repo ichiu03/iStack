@@ -63,6 +63,7 @@ case "$1 $2" in
     mv '${file("world.tmp")}' '${file("world.json")}'
     echo $$ > '${file("pid.tmp")}'; mv '${file("pid.tmp")}' '${file("gh.pid")}'; exec sleep 600 ;;
   "api repos/${repo}") echo main ;;
+  "api repos/${repo}/compare/"*) echo '{"behind_by":0,"total_commits":0,"commits":[],"merge_base_commit":{"sha":"${HEAD}","commit":{"tree":{"sha":"${HEAD}"}}}}' ;;
   "api --paginate") case "$*" in
     */pulls/${PR}/files*) echo '[[{"filename":"README.md","status":"modified"}]]' ;;
     */issues/${PR}/events*) echo '[[]]' ;;
@@ -80,7 +81,7 @@ esac
     const review = { ...seededReview(repo, TICKET, HEAD), base: "main" };
     store.startReview(review, 0);
     const ship = { verdict: "ship" as const, findings: [], criteria: [], summary: "Fine." };
-    const by = { reviewedHead: HEAD, adapter: "claude", model: null, costUsd: 1, minutes: 1 };
+    const by = { reviewedHead: HEAD, adapter: "fresh-agent", model: null, costUsd: 1, minutes: 1 };
     const end = { comment: "", usd: 1, ended_at: review.started_at };
     store.endReview(review, { ...end, result: { ...ship, ...by } });
   });

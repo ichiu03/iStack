@@ -1,46 +1,92 @@
 // How the worker works and the reviewer judges, from published skills, shortened to what a headless
-// run can do. They are text here because both run with skills and slash commands off, and because
-// the packaged app ships compiled TypeScript, not other files. Every run pays for these words.
+// run can do. They are text here because neither has the `Skill` tool. Every run
+// pays for these words. The worker has pstack whole as well (conductor/playbooks.ts).
 //
 // Credits, all MIT (the licence is at the end of this file):
-// - Lauren Tan's pstack: `principle-prove-it-works`, `interrogate` and `blast-radius`
+// - Lauren Tan's pstack: `principle-prove-it-works`, `interrogate`, `blast-radius` and `correct`
 //   https://github.com/cursor/plugins/tree/main/harness/pstack/claude-code/skills
 // - Matt Pocock's skills: `pr`, `diagnosing-bugs` and `code-review`
 //   https://github.com/mattpocock/skills/tree/main/skills/engineering
 // - `pr`'s menu of visuals is Dex Horthy's `show-me`, HumanLayer
 //   https://github.com/humanlayer/skills/tree/main/plugins/show-me/skills/show-me
 
-/** The worker's rules, in its brief: proving its work, a bug's repro, and the PR body. */
+const PROVING = /^\.claude\/skills\/verify-[\w-]+(?=\/SKILL\.md$)/;
+
+/**
+ * The skill that proves a change by using the real app, in a repo that has one: its only folder
+ * `.claude/skills/verify-<app>`, as pstack's `create-verification-skill` names it. `paths` are the repo's
+ * files. With several there is no telling which, so none is it.
+ */
+export function provingSkill(paths: string[]): string | null {
+  const [found, ...more] = paths.flatMap((path) => PROVING.exec(path)?.[0] ?? []);
+  return found && !more.length ? found : null;
+}
+
+/**
+ * What can keep a mistake from being made again, the strongest first, as pstack's `correct` has it: the code
+ * itself is what the next agent goes by, and nothing fails when it skips a line of advice.
+ */
+const STOPS = [
+  "code that leaves no way to make it",
+  "types that refuse it",
+  "a lint rule or a hook whose message names the fix",
+  "a test",
+];
+/** The same as one line, for whoever has to pick. */
+export const STOPS_IN_ORDER = STOPS.map((one, i) => `${i + 1}. ${one}`).join("; ");
+
+/**
+ * The worker's rules, in its brief: the user's own, what wins over pstack here (it is copied word for
+ * word: playbooks.ts), and the PR body.
+ */
 export const BUILDER_RULES = `## How to work
-From published skills. The ticket and \`AGENTS.md\` win where they differ.
+The ticket and \`AGENTS.md\` win where they differ.
+- Fix the cause, not the symptom.
+- Make the smallest change that does the job.
+- Ship no fix that only might help.
+- Take small steps, each one working.
+- Delete what the change replaces.
+- When it touches data, running it twice does no harm.
+- Test what a user would notice, not how the code is built.
+- What must stay true belongs in the code, not in words. Keep the next agent from breaking it by the first of these
+  that works: ${STOPS_IN_ORDER}. A comment or a document is only for what takes judgement. One that
+  reaches past this ticket, such as a lint rule for the whole repo, goes in the list of other problems.
+- If a choice can be undone, make it and write down why in the PR.
 
 **Prove it works.** Check the real thing directly: run the feature, read the actual value, inspect the
-diff. Proxies ("it compiles", a file's date, cached output, your own say-so) don't count. When a check
-fails, suspect how you looked before you suspect the code. Script the check when you can, and keep its
-output for the PR.
+diff. Proxies ("it compiles", a file's date, cached output, your own say-so) don't count.
 
-**If the ticket is a bug fix, get a failing repro first.** Before you read code to build a theory, find
-one fast command that goes red on this bug: a failing test where the bug really happens, or a small
-\`node\` script. Run it and see the ticket's exact symptom, not a nearby one, then shrink it to the
-smallest case that still fails. Make that the regression test, fix the cause, watch it pass, and run
-the first repro again. If no command here can go red, don't pass a guess off as a fix: say in the PR
-what you tried and mark the criterion inconclusive. If no test can reach the real bug, say that too.
+**Force a hard bug to show before giving up on it.** If it won't, don't pass a guess off as a fix: say
+what you tried and mark the criterion inconclusive.
+
+In the PR, name the pstack rules you followed where they changed a decision.
+
+## In iStack
+This whole brief wins over anything pstack says. Where they clash most:
+- You lead this ticket and own its result, whoever wrote the code: read every diff a helper made.
+- Building several versions (\`arena\`) is there to use, never required, even where a step says
+  mandatory. It costs several times as much, so it pays only when a choice is costly to undo.
+- The engine pushes, opens the PR and merges. A finished ticket always gets a PR, a research report's
+  included, even where a playbook says none.
+- Where pstack uses \`control-ui\`, a browser or Playwright to use an app, use the one command under
+  "Before you hand in": it takes a Playwright script too.
+- Skip a step that needs a tool you don't have (Cursor's \`/loop\` or \`/deslop\`, a profile of a running app, a
+  command this run denies) and name it in the PR.
+- The PR headings below win over a playbook's.
 
 ## The PR body
-Keep prose brief, with no preamble. Keep every section of the repo's PR template, and leave the ones
-it says CI fills in. Whatever the template, have these headings, spelled this way (iStack reads them):
-- \`## What and why\`: lead with the smallest visual that makes the key point clear: pseudocode, a call
-  tree, a component or file tree, Mermaid, or a \`diff\` of one of these when the point is what changed.
-  One is usually enough.
+Keep it brief. Fill in the repo's PR template, but for what it says CI fills in, and have these
+headings, spelled this way (iStack reads them):
+- \`## What and why\`: lead with the smallest visual that makes the key point clear.
 - \`## Done criteria and proof\`: one row per criterion, starting with its number (C1, C2, ...) and
   naming the test file or CI step that proves it, or marked inconclusive.
-- \`## Evidence\`: **Before:** and **After:**, as real output: the exact test or command that failed,
-  and the same one passing. Never output you didn't see. Quote only the lines that show it, and take
-  out secrets, home folder paths and anything private: the PR may be public, and anything shaped like
-  a secret, even a test's fake one, stops the push.
-- \`## Test changes\`: every test added, changed or deleted, and why, or "None".
-- \`## Risk and rollback\`: **Door:** two-way (cheap to walk back) or one-way (destroys something, or is
-  hard to reverse). **Blast radius:** one word, then what merging could break elsewhere.
+- \`## Evidence\`: **Before:** and **After:**, the same test or command failing, then passing, as
+  output you saw. Quote only the lines that show it, and take out secrets, home folder paths and anything
+  private: the PR may be public, and anything shaped like a secret, even a fake one, stops the push.
+- \`## Test changes\`: every test added, changed or deleted, and why; every check you made looser or
+  silenced (a limit, a rule, an ignore comment), with its file and why; or "None".
+- \`## Risk and rollback\`: **Door:** two-way (cheap to walk back) or one-way. **Blast radius:** one word,
+  then what merging could break elsewhere.
 `;
 
 /** Matt Pocock's smell baseline (Fowler's, "Refactoring", chapter 3): each smell, and its fix. */
@@ -67,8 +113,9 @@ const BLAST_RADIUS = [
   "Look where search stops: the JSON an API returns, stored data, other readers of the same bytes,",
   "feature flags, teardown and timing, code a few calls away. A search that finds nothing is an",
   "answer; never make up a caller. The summary's third line is that fact with its file and line, or",
-  'says it is unproven. If it is unproven, also file a major "Spec: " finding naming the case you',
-  "couldn't rule out and what would prove it. Never drop that one for lack of proof.",
+  "says it is unproven. Record it in `safety` too: proven, with the line that shows it, or unproven,",
+  "with the case you couldn't rule out and what would prove it. Unproven is an honest answer: file no",
+  "finding for it and don't answer fix because of it, since iStack holds the PR for the user.",
 ];
 
 /**

@@ -56,8 +56,7 @@ jobs:
         with:
           node-version-file: .node-version
       # Values reach the script only through the environment, never spliced into the shell. The
-      # PR-head fetch inside is anonymous, which works because the repo is public; a private repo
-      # would need the token for it.
+      # PR-head fetch inside uses the job's token too, so that it works in a private repo as well.
       - run: node ci/run-test-guard.ts
         env:
           GITHUB_TOKEN: ${{ github.token }}

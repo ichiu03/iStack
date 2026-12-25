@@ -1,11 +1,13 @@
 # Agent registry for this project (docs/plans/layer-goals.md, Layers 3-4).
-# The conductor routes only to enabled agents, by matching ticket labels (type, risk, size)
-# against the rules below. Agent capabilities live here, never in tickets.
-# Status: stub. Routing rules are starting guesses; the ledger replaces them with evidence.
+# The conductor routes only to enabled agents, by matching ticket labels (type, risk, size,
+# complexity) against the rules below. Agent capabilities live here, never in tickets.
 # Every agent says why it should get work: its `strengths:`, and (when enabled) at least one rule
 # below that sends it work, or `fallback_only: true` with a rule that falls back to it. An agent
 # also needs an adapter (engine/src/conductor/workers.ts); one without falls back. Check with
 # `pnpm conductor check`.
+# claude-code's `models.default` and `effort` are what every role runs on unless the user changes it in
+# the app's settings: the builder, the final check, Alfred, his drafts and his rough versions
+# (engine/src/roles.ts). No role has a model or an effort of its own anywhere else.
 version: 1
 # The GitHub repo the conductor works on: every gh call names it with -R, so the folder the engine
 # runs in never matters.
@@ -16,14 +18,15 @@ agents:
     enabled: true
     vendor: anthropic
     models:
-      default: claude-opus-5-5
-      hard_design: claude-fable-5-2   # long, loosely defined design work
-    strengths: [feature, bugfix, refactor, test, docs, research]
+      default: claude-opus-5-6
+      hard_design: claude-fable-5-2   # only for a ticket the user gives it: long, loosely defined design work
+    effort: medium   # whatever the ticket, and on a retry too (the user, 2026-12-24)
+    strengths: [feature, bugfix, refactor, chore, migration, test, docs, research]
     isolation: local-worktree
     concurrency: 2
     cost_kind: plan_share   # runs on the user's Claude subscription: ledger dollars are API list-price equivalents, not charges
   codex:
-    enabled: true
+    enabled: false   # registered, but Claude does every ticket for now (the user, 2026-12-23)
     vendor: openai
     models:
       default: astra   # GPT-6.3 Astra
@@ -42,56 +45,31 @@ agents:
     concurrency: 1
     cost_kind: unknown
 
-# Soft budget goes in the brief; the conductor kills the run at soft x hard_multiplier.
-# Subagent tokens count toward the ticket's budget. The $200/day cap stops new runs.
+# The daily limit is the only limit: all work counts toward it as it goes, by local day. At it, runs that are
+# going are saved and paused, and go on by themselves when there is room.
 budgets:
-  S: {minutes: 45, usd: 10}
-  M: {minutes: 120, usd: 25}
-  hard_multiplier: 1.5
   daily_cap_usd: 200
   max_failed_attempts: 2   # then the ticket goes back to the user
 
 # The AI review of every PR once CI has run on its head (docs/plans/reviewer-v1.md). `adapter` names
-# a reviewer in engine/src/review/reviewers.ts. Each size has the review's budget; a ticket with
-# no size gets M's. Reviews count toward daily_cap_usd.
+# a reviewer in engine/src/review/reviewers.ts. Reviews count toward
+# daily_cap_usd and have no limit of their own.
 review:
-  enabled: true   # false stops them: each review may use up to its budget below of plan usage
+  enabled: true   # false stops them: each review uses some of the plan
   adapter: claude
   max_review_rounds: 2   # fix rounds the review may ask for; the next `fix` goes to the user
-  concurrency: 2
-  S: {minutes: 20, usd: 5}
-  M: {minutes: 40, usd: 10}
+  concurrency: 1   # each review installs the packages and may build: one at a time on this Mac
 
 # First match wins. Every rule names a fallback, used when the agent is off or has no adapter yet
-# (later also at capacity). Match keys: type, risk, size; a list matches any of its values.
-# The matched rule and these facts are the routing reason shown at approval and logged.
+# (later also at capacity). Match keys: type, risk, size, complexity; a list matches any of its
+# values, and a ticket with no complexity counts as medium. The matched rule and these facts are
+# the routing reason shown at approval and logged.
+# Claude does every ticket for now (the user, 2026-12-23), so there is one rule. About 100 finished tickets from now,
+# the ledger can earn another agent a rule. The fallback is off, so a ticket Claude can't take goes
+# to the user.
 routing:
-  - name: high-risk-to-strongest
-    match: {risk: high}
-    agent: claude-code
-    model: default
-    fallback: {agent: codex, model: default}
-  - name: research-to-claude
-    match: {type: research}
-    agent: claude-code
-    model: default
-    fallback: {agent: codex, model: default}
-  - name: small-mechanical-to-cheap
-    match: {size: S, type: [chore, docs, test]}
-    agent: codex
-    model: cheap
-    fallback: {agent: claude-code, model: default}
-  - name: migration-to-codex   # the user's example: migration, low risk -> Codex/Astra, fallback Opus
-    match: {type: migration, risk: low}
-    agent: codex
-    model: default
-    fallback: {agent: claude-code, model: default}
   - name: default
     match: {}
     agent: claude-code
     model: default
     fallback: {agent: codex, model: default}
-
-# At first every ticket waits for the user's one-tap dispatch approval. Once the ledger shows
-# routing is reliable, set low to false so low-risk tickets go straight through.
-dispatch_approval: {low: true, medium: true, high: true}

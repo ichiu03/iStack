@@ -28,7 +28,7 @@ const LINES = "People wait seconds for each letter.\n\n- One asked for it.\n- Tw
 
 const waiting: TicketView = {
   ...{ id: "octo/demo#12", number: "#12", title: "Let people undo a deleted list" },
-  ...{ category: "needs_yes", where: "Needs your yes" },
+  ...{ category: "needs_yes", where: "Needs you" },
   goal: "Deleting a list shows an Undo button for ten seconds.",
   reasoning: "Three people wrote in this month after deleting the wrong list by mistake.",
   done: [
@@ -66,7 +66,7 @@ const working: TicketView = {
 const ready: TicketView = {
   ...working,
   ...{ id: "octo/demo#7", number: "#7", title: "Remember the last open list", category: "ready" },
-  ...{ where: "Ready to check", latest: null },
+  ...{ where: "Ready to try", latest: null },
   agents: [
     { role: "builder", label: "Built by", name: "Bob", working: false },
     { role: "reviewer", label: "Reviewed by", name: "Lucy", working: false },
@@ -82,6 +82,36 @@ const ready: TicketView = {
   actions: [{ action: "openPr", label: "Open pull request", main: true, key: null }],
 };
 
+const UNCHANGED = { above: "Unchanged, above", below: "Unchanged, below" };
+/** A finished ticket that changes tests and checks, with the longest names one could have. */
+const checks: TicketView = {
+  ...ready,
+  checks: {
+    intro: "Every line it changes in the tests and checks that judge it. It waits for your label.",
+    files: [
+      {
+        ...{ file: "biome.json", facts: [], fold: null, beside: UNCHANGED },
+        changes: [
+          {
+            ...{ above: '  "suspicious": {', below: "  }" },
+            ...{ before: '    "noVar": "error"', after: '    "noVar": "off"' },
+          },
+          { above: null, before: null, after: "", below: null },
+        ],
+      },
+      {
+        file: "engine/test/a-very-long-name-of-a-test.test.ts",
+        facts: [`The test \u201c${LONG}\u201d is gone.`],
+        fold: "Show its 24 changed lines",
+        beside: UNCHANGED,
+        changes: [{ above: null, before: `it("${LONG}", () => {`, after: null, below: null }],
+      },
+    ],
+    says: "Its agent says: \u201cThe rule counts a table of cases as one long function.\u201d",
+    link: "https://github.com/octo/demo/pull/107/files",
+  },
+};
+
 const stopped: TicketView = {
   ...waiting,
   ...{ id: "octo/demo#5", number: "#5", title: LONG, model: null, why: null, done: [] },
@@ -91,6 +121,53 @@ const stopped: TicketView = {
     { action: "tryAgain", label: "Try again", main: true, key: null },
     { action: "reviewAgain", label: "Review again", main: false, key: null },
   ],
+};
+
+const HOLDS = "1 commit and 3 changed or new files (a.ts, src/b.ts, notes.md)";
+const KEEP_OR_DELETE = [
+  { choice: "keep" as const, label: "Keep it" },
+  { choice: "delete" as const, label: "Delete it" },
+];
+/** Merged, with copies on the Mac that hold work which is nowhere else. */
+const unsaved: TicketView = {
+  ...{ ...ready, id: "octo/demo#3", number: "#3", title: LONG, done: [], actions: [] },
+  ...{ category: "shipped", where: "Shipped" },
+  copies: [
+    {
+      ...{ attempt: 1, path: `/Users/someone/.istack/work/octo/demo/${"x".repeat(60)}/issue-3-1` },
+      text: `Not all of this ticket's work on your Mac is on GitHub: its copy holds ${HOLDS}.`,
+      buttons: KEEP_OR_DELETE,
+    },
+    {
+      ...{ attempt: 2, path: "/Users/someone/.istack/work/octo/demo/issue-3-2", buttons: [] },
+      text: "You gave up the copy that try 2 worked in. It is deleted in a moment.",
+    },
+    {
+      ...{ attempt: null, path: null, buttons: KEEP_OR_DELETE },
+      text: "This ticket was closed without a merge, and this isn't on GitHub: 2 commits.",
+    },
+  ],
+  notDeleted: "iStack couldn't delete all it made for this ticket on your Mac: no permission.",
+};
+
+const NO_LEFTOVERS: View["settings"]["leftovers"] = {
+  ...{ busy: null, said: null, error: null, summary: null, items: [], simulators: [] },
+  ...{ findLabel: "Clean up old leftovers", cleanLabel: null },
+};
+const leftover = (id: string, tick: boolean | null, note: string | null = null) => ({
+  ...{ id, tick, note, text: "Ticket #7, try 1: its copy of the project", size: "1.2 GB" },
+  path: `/Users/someone/.istack/work/octo/demo/${"x".repeat(60)}/${id}`,
+});
+const LEFTOVERS: View["settings"]["leftovers"] = {
+  ...{ ...NO_LEFTOVERS, said: "Deleted 2, which freed 3.0 GB.", findLabel: "Look again" },
+  summary: "4 leftovers, 4.8 GB. 40.2 GB free on this Mac.",
+  error: "Couldn't delete 1: couldn't delete /Users/someone/x: Permission denied",
+  items: [
+    leftover("clean", null),
+    leftover("unticked", false, `Not on GitHub: ${HOLDS}. It stays unless you tick it.`),
+    leftover("ticked", true, "iStack couldn't check what is in it. It stays unless you tick it."),
+  ],
+  ...{ simulators: ["iPhone 17, iOS 26.1: 3.0 GB"], cleanLabel: "Delete 2, 2.4 GB" },
 };
 
 const undo: TicketView = {
@@ -124,7 +201,7 @@ Error: The store (/Users/someone/.istack/conductor.db) is from a newer version o
     at openStore (file:///Applications/iStack.app/Contents/Resources/app.asar/dist/engine/src/conductor/store.js:412:11)`;
 
 const LABELS = {
-  ...{ needs_yes: "Needs your yes", working: "Working", ready: "Ready to check" },
+  ...{ needs_yes: "Needs you", working: "Working", ready: "Ready to try" },
   shipped: "Shipped",
 };
 
@@ -183,8 +260,8 @@ function view(look: Look, more: Partial<View> = {}, cards = CARDS): View {
         { id: "claude-code", label: "Claude Code", hint: null, on: true, disabled: false },
         { id: "codex", label: "Codex", hint: "Not connected yet", on: false, disabled: true },
       ],
-      efforts: ["low", "medium", "high"].map((id) => ({ id, label: id, on: id === "medium" })),
       names: { list: NAMES, starting: true, text: "", canAdd: false, error: null },
+      leftovers: NO_LEFTOVERS,
       ...{ synced: "Checked GitHub 2 minutes ago", syncing: false, error: null },
     },
     report: { label: MISSED, isNew: false, waiting: null, error: null, report: null },
@@ -196,8 +273,8 @@ function view(look: Look, more: Partial<View> = {}, cards = CARDS): View {
 const MISSED = "What you missed";
 
 const missed = (n: number, title: string, more: Partial<ReportEntry> = {}): ReportEntry => ({
-  ...{ id: `e${n}`, number: `#${n}`, title, tag: null, todo: null, why: null },
-  ...{ notes: [], proof: null },
+  ...{ id: `e${n}`, number: `#${n}`, title, tag: null, what: null, advice: null, risk: null },
+  ...{ todo: null, why: null, said: null, notes: [], proof: null },
   buttons: [
     {
       ...{ id: "ticket", label: `Show ticket #${n}` },
@@ -225,14 +302,21 @@ const GROUPS: ReportGroup[] = [
     ...{ id: "waiting", label: "Waits for you" },
     entries: [
       missed(12, waiting.title, {
-        ...{
-          todo: "Say yes to it, or send it back.",
-          why: "It is ready to start and needs your yes.",
+        what: "It is ready to start and needs your yes. The bot is run by one file, not three.",
+        advice: {
+          pick: "Recommended: Say yes.",
+          why: "It says what done means, with 3 checks, and it is low risk.",
         },
+        ...{ risk: "Risk: low", todo: "You can: Say yes to it, or send it back." },
       }),
       missed(7, ready.title, {
-        ...{ todo: "Check the pull request, then merge it on GitHub.", id: "e7-check" },
-        why: "Its checks and its review passed.",
+        ...{ id: "e7-check", what: "It is finished, and waits for you to try and merge it." },
+        advice: {
+          pick: "Recommended: Try it, then merge it.",
+          why: "Its checks and its review passed. It is high risk, so see it work first.",
+        },
+        risk: "Risk: high",
+        todo: "You can: Try it, then merge its pull request on GitHub.",
         notes: ["Not merged: this is a high-risk ticket, so it waits for you."],
       }),
     ],
@@ -248,9 +332,32 @@ const GROUPS: ReportGroup[] = [
     entries: [missed(2, "Sort lists by name", { tag: "Dec 21, 7:05 PM" })],
   },
   {
-    ...{ id: "stopped", label: "Stopped or failed" },
+    ...{ id: "ready", label: "Ready to try" },
     entries: [
-      missed(5, LONG, { tag: "Stopped Dec 21, 8:12 PM", why: "It ran into its time limit twice." }),
+      missed(4, "Pick a colour for each list", {
+        ...{ tag: "low risk", why: "Its checks and its review passed." },
+        notes: ["It passed everything: iStack merges it next."],
+      }),
+    ],
+  },
+  {
+    ...{ id: "stuck", label: "Got stuck" },
+    entries: [
+      missed(5, LONG, {
+        ...{ tag: "Dec 21, 8:12 PM", why: "Opus 5.5: it ended without a pull request." },
+        said: "The agent's own words: “The sample file the ticket names isn't in the repo.”",
+        notes: ["Now: Approved. It is about to start."],
+      }),
+    ],
+  },
+  {
+    ...{ id: "sent_back", label: "Sent back for fixes" },
+    entries: [
+      missed(6, "Remember the last list", {
+        ...{ tag: "Dec 21, 8:40 PM", why: "The review asked for 1 fix." },
+        said: "The reviewer's own words: “The list is forgotten when the app quits.”",
+        notes: ["Now: A run is going."],
+      }),
     ],
   },
   {
@@ -261,8 +368,10 @@ const GROUPS: ReportGroup[] = [
 
 const REPORT: ReportView = {
   ...{ id: "r1", stale: null, groups: GROUPS, period: "From Dec 20, 6:00 PM to Dec 21, 9:14 PM" },
-  summary: "1 merged by iStack; 1 merged by you; 1 stopped; 2 wait for you; $4.20 spent.",
-  spent: "Spent: $4.20 in this time. Today so far: $6.75, of your $200.00 daily limit.",
+  summary:
+    "2 wait for you (1 finished, 1 for your yes); 1 merged by iStack; 1 merged by you; 1 ready to try; 1 got stuck; 1 sent back for fixes; 1 in progress; $4.20 spent.",
+  spent:
+    "Spent: $4.20 in this time (plan usage, not real money). Today so far: $6.75, of your $200.00 daily limit.",
 };
 
 /** As much and as long as a report gets: many entries, and words without a space to break at. */
@@ -275,6 +384,7 @@ const LONG_REPORT: ReportView = {
       missed(20 + i, i % 2 ? "x".repeat(140) : `${LONG}, ${LONG}`, {
         ...{ ...group.entries[0], id: `${group.id}-${i}`, number: `#${1200 + i}` },
         ...{ title: i % 2 ? "x".repeat(140) : `${LONG}, ${LONG}`, why: `${LONG}. ${LONG}.` },
+        ...{ what: `${LONG}. ${LONG}.`, said: `${LONG}. ${"z".repeat(120)}` },
         notes: [LONG, `path/${"y".repeat(120)}`],
       }),
     ),
@@ -327,6 +437,7 @@ export function lookViews(look: Look): Record<string, View> {
     }),
     working: view(look, { ticket: working }),
     ready: view(look, { ticket: ready }),
+    checks: view(look, { ticket: checks }),
     stopped: view(look, { ticket: stopped }),
     undo: view(look, { ticket: undo }),
     empty: view(look, { ticket: null }, NONE),
@@ -371,6 +482,10 @@ export function lookViews(look: Look): Record<string, View> {
     }),
     results: view(look, { panel: "results" }),
     settings: view(look, { panel: "settings" }),
+    unsaved: view(look, { ticket: unsaved }),
+    leftovers: view(look, {
+      ...{ panel: "settings", settings: { ...plain.settings, leftovers: LEFTOVERS } },
+    }),
     mergesHeld: view(look, {
       panel: "settings",
       settings: {
@@ -439,6 +554,13 @@ export function lookViews(look: Look): Record<string, View> {
       phase: "asking",
       messages: [asked, { id: "m2", from: "alfred", text: "Which search is slow?" }],
       choices: ["Search inside a list", "Search across lists"],
+    }),
+    askingMany: alfred({
+      phase: "asking",
+      messages: [asked, { id: "m2", from: "alfred", text: "Where should search work?" }],
+      ticks: ["Inside a list", "Across lists", LONG].map((choice, i) => ({
+        ...{ choice, on: i === 0, recommended: i < 2, disabled: false },
+      })),
     }),
     askingLines: alfred({
       phase: "asking",

@@ -75,7 +75,7 @@
   --floor: 168px;
   --over-bar: calc(102px + var(--bar-more, 0px));
   --slip: "Kitchen Slip", "Avenir Next Condensed", "Arial Narrow", sans-serif;
-  zoom: clamp(0.86, min(100vh / 800px, 100vw / 1222px), 2);
+  zoom: clamp(0.86, min(100 * var(--vh) / 800px, 100 * var(--vw) / 1222px), 2);
   position: fixed;
   inset: 0;
   overflow: clip; /* not hidden: bringing something in sight would slide the room */
@@ -249,10 +249,14 @@
   font-weight: 600;
 }
 /* A long name gives way to the engine's state, which has two lines at most. */
-[data-look="kitchen"] .k-repo + .k-status {
+[data-look="kitchen"] :is(.k-repo, .autopilot-pill) + .k-status {
   flex: 1 1 0;
   min-width: 170px;
   max-width: max-content;
+}
+/* No room for all of it: while the engine can't be reached, autopilot's sign counts for more. */
+[data-look="kitchen"] .k-repo:has(+ .autopilot-pill + .k-status) {
+  display: none;
 }
 [data-look="kitchen"] .k-status[data-state="lost"] {
   background: #8d1d0c;
@@ -307,6 +311,19 @@
 }
 [data-look="kitchen"] .k-notice-act:hover {
   background: #4b3e35;
+}
+/* With a choice: its two buttons one above the other, so that the words keep their room. */
+[data-look="kitchen"] .k-notice[data-choice] {
+  display: grid;
+  grid-template: 28px 28px / 1fr auto;
+  gap: 4px 12px;
+}
+[data-look="kitchen"] .k-notice[data-choice] p {
+  grid-row: 1 / 3;
+  justify-self: end;
+}
+[data-look="kitchen"] .k-notice[data-choice] .k-notice-act {
+  height: 28px;
 }
 
 /* The four stations */
@@ -470,6 +487,10 @@
   font-size: 16px;
   line-height: 20px;
 }
+[data-look="kitchen"] .k-place {
+  margin-right: 4px;
+  font-weight: 700;
+}
 [data-look="kitchen"] .k-slip-tag {
   padding: 0 7px;
   border-radius: 4px;
@@ -506,7 +527,7 @@
   background: #a5230f;
   color: #fff;
 }
-[data-look="kitchen"] [data-tone="live"] :is(.k-cook, .k-slip-line):first-child::before,
+[data-look="kitchen"] [data-tone="live"] :is(.k-cook, .k-place, .k-slip-line):first-child::before,
 [data-look="kitchen"] [data-phase="thinking"] .k-alfred-status::before,
 [data-look="kitchen"] [data-phase="filing"] .k-alfred-status::before {
   content: "";
@@ -921,6 +942,19 @@
   font-size: 15px;
   line-height: 18px;
 }
+[data-look="kitchen"] :is(.tests, .tests-warning) {
+  overflow-wrap: anywhere;
+}
+[data-look="kitchen"] .tests li {
+  padding: 2px 0;
+}
+[data-look="kitchen"] .tests strong {
+  font-weight: 700;
+}
+[data-look="kitchen"] .tests-warning {
+  color: #a5230f;
+  font-weight: 700;
+}
 [data-look="kitchen"] .k-proof {
   flex: 0 1 auto;
   max-width: 52%;
@@ -1033,6 +1067,14 @@
   align-items: center;
   gap: 12px;
   padding: 6px 32px 16px;
+}
+/* What iStack would do, on a line of its own over the buttons. */
+[data-look="kitchen"] .k-advice {
+  flex: 1 0 100%;
+  overflow-wrap: anywhere;
+}
+[data-look="kitchen"] .k-advice b {
+  font-weight: 700;
 }
 [data-look="kitchen"] .k-ticket-foot > button {
   flex: 1;
@@ -1356,6 +1398,19 @@
 [data-look="kitchen"] :is(.k-setting-block, .k-setting) {
   border-top: 1.5px solid #b4bfbb;
 }
+[data-look="kitchen"] .left-all {
+  border-top: 1.5px solid #b4bfbb;
+}
+[data-look="kitchen"] :is(.left-all, .left-copy) small {
+  font-size: 15px;
+  line-height: 18px;
+}
+[data-look="kitchen"] .left-all small {
+  color: #5b4d43;
+}
+[data-look="kitchen"] .left-all input {
+  accent-color: #a5230f;
+}
 [data-look="kitchen"] .k-setting-block {
   padding: 8px 0 12px;
 }
@@ -1363,9 +1418,46 @@
   margin-bottom: 6px;
   font-weight: 700;
 }
+/* What each of Claude's roles runs on: its two choices beside its name, what it covers under both. */
+[data-look="kitchen"] .k-role {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 116px 98px;
+  gap: 2px 6px;
+  align-items: center;
+  padding: 10px 0 2px;
+}
+[data-look="kitchen"] .k-role > p {
+  grid-column: 1 / -1;
+}
+[data-look="kitchen"] .k-roles .k-check {
+  color: #46524e;
+}
+[data-look="kitchen"] .k-role select {
+  height: 38px;
+  padding: 0 6px;
+  border: 2px solid #5b4d43;
+  border-radius: 7px;
+  background: #fffefa;
+  color: inherit;
+  font: inherit;
+}
+[data-look="kitchen"] .k-role select:focus-visible {
+  outline: 3px solid #1c1512;
+  outline-offset: 1px;
+}
+[data-look="kitchen"] .k-role select:disabled {
+  opacity: 0.55;
+}
+[data-look="kitchen"] .k-unusual {
+  color: #a5230f;
+  font-weight: 700;
+}
 [data-look="kitchen"] .k-staff-add {
   display: flex;
   gap: 8px;
+}
+[data-look="kitchen"] .k-check + .k-staff-add {
+  margin-top: 8px;
 }
 [data-look="kitchen"] .k-staff-add :where(input) {
   flex: 1;
@@ -1541,6 +1633,36 @@
   color: #8d1d0c;
   font-weight: 700;
 }
+[data-look="kitchen"] .tick-all {
+  flex: 1 0 100%;
+}
+[data-look="kitchen"] .tick-all legend {
+  color: #4b3e35;
+  font-weight: 600;
+}
+[data-look="kitchen"] .tick-one {
+  border: 2px solid #cf3520;
+  border-radius: 14px;
+  background: #fffefa;
+  color: #221a15;
+  font-weight: 700;
+  line-height: 20px;
+}
+[data-look="kitchen"] .tick-one:has(:checked) {
+  background: #fbe3d3;
+}
+[data-look="kitchen"] .tick-all .tick-one input {
+  accent-color: #a5230f;
+}
+[data-look="kitchen"] .tick-one input:focus-visible {
+  outline: 3px solid #1c1512;
+  outline-offset: 2px;
+}
+[data-look="kitchen"] .tick-one small {
+  color: #8d1d0c;
+  font-size: 15px;
+  font-weight: 600;
+}
 [data-look="kitchen"] .k-public {
   flex: 1 0 100%;
   color: #4b3e35;
@@ -1567,7 +1689,12 @@
 
 /* The board: the results, and a log */
 [data-look="kitchen"]
-  .k-panel:is([data-panel="results"], [data-panel="log"], [data-panel="report"]) {
+  .k-panel:is(
+    [data-panel="results"],
+    [data-panel="log"],
+    [data-panel="decisions"],
+    [data-panel="report"]
+  ) {
   z-index: 6;
   top: 66px;
   right: -8px;
@@ -1584,7 +1711,7 @@
     inset 0 0 0 2px #5b2410;
 }
 [data-look="kitchen"]
-  :is([data-panel="results"], [data-panel="log"], [data-panel="report"])
+  :is([data-panel="results"], [data-panel="log"], [data-panel="decisions"], [data-panel="report"])
   .k-close:hover:enabled {
   background: #46564f;
 }
@@ -1659,6 +1786,13 @@
   display: block;
   color: #d5dedb;
   font-weight: 400;
+}
+[data-look="kitchen"] .k-approvals {
+  padding: 14px 0;
+  border-top: 2px solid #5d6f69;
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 25px;
 }
 [data-look="kitchen"] .k-board-note {
   margin: 28px 0;
@@ -1762,7 +1896,7 @@
 [data-look="kitchen"] .report-waiting .report-entry {
   border-color: #cf3520;
 }
-[data-look="kitchen"] .report-merged .report-entry {
+[data-look="kitchen"] :is(.report-merged, .report-ready) .report-entry {
   border-color: #3d8a2c;
 }
 [data-look="kitchen"] .report-shipped .report-entry {
@@ -1777,12 +1911,18 @@
 [data-look="kitchen"] .report-title b {
   color: #a5240f;
 }
-[data-look="kitchen"] .report-tag {
+[data-look="kitchen"] :is(.report-tag, .report-risk) {
   color: #5b4d43;
   font-size: 15px;
 }
-[data-look="kitchen"] .report-todo {
+[data-look="kitchen"] .report-advice {
+  margin: 6px 0;
+}
+[data-look="kitchen"] .report-pick {
   font-weight: 800;
+}
+[data-look="kitchen"] .report-said {
+  font-style: italic;
 }
 [data-look="kitchen"] .report-proof summary {
   font-weight: 700;
@@ -1826,7 +1966,7 @@
 
 /* All the motion there is, and none for anyone who asked for less */
 @media (prefers-reduced-motion: no-preference) {
-  [data-look="kitchen"] [data-tone="live"] :is(.k-cook, .k-slip-line):first-child::before,
+  [data-look="kitchen"] [data-tone="live"] :is(.k-cook, .k-place, .k-slip-line):first-child::before,
   [data-look="kitchen"] [data-phase="thinking"] .k-alfred-status::before,
   [data-look="kitchen"] [data-phase="filing"] .k-alfred-status::before {
     animation: kitchen-blink 1.6s ease-in-out infinite;
@@ -1847,4 +1987,303 @@
   [data-look="kitchen"] .k-switch::before {
     transition: transform 0.15s ease;
   }
+}
+
+/* A plan is its agent's: a note of its own pinned to the slip. */
+[data-look="kitchen"] :is(.plan, .taste) {
+  margin-top: 12px;
+  padding: 10px 14px 14px;
+  border: 2px solid #8a7a6c;
+  border-radius: 4px;
+  background: #fff;
+}
+[data-look="kitchen"] :is(.plan, .taste) h3 {
+  font: 800 20px / 24px var(--slip);
+}
+[data-look="kitchen"] :is(.plan-says, .taste-says) {
+  color: #5b4d43;
+}
+[data-look="kitchen"] :is(.plan-part, .taste-one) h4 {
+  margin: 8px 0 0;
+  color: #a5230f;
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 20px;
+}
+[data-look="kitchen"] .plan :is(li, .plan-asked) {
+  overflow-wrap: anywhere;
+}
+[data-look="kitchen"] .plan li + li {
+  margin-top: 4px;
+}
+[data-look="kitchen"] .plan-missing {
+  color: #7c1a0a;
+}
+[data-look="kitchen"] .plan-asked {
+  margin-top: 8px;
+}
+[data-look="kitchen"] .plan-whole {
+  margin-top: 10px;
+}
+[data-look="kitchen"] .plan-whole summary {
+  cursor: pointer;
+}
+[data-look="kitchen"] .plan-whole pre {
+  max-height: 40vh;
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  background: #fffefa;
+}
+[data-look="kitchen"] .plan-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  margin-top: 10px;
+}
+[data-look="kitchen"] .plan-form label {
+  flex: 1 1 320px;
+  font-weight: 700;
+}
+[data-look="kitchen"] .plan-text {
+  display: block;
+  width: 100%;
+  padding: 7px 12px;
+  border: 2px solid #5b4d43;
+  border-radius: 7px;
+  background: #fffefa;
+  color: #221a15;
+  font-weight: 400;
+  resize: none;
+}
+[data-look="kitchen"] .plan-text::placeholder {
+  color: #6b5c50;
+  opacity: 1;
+}
+[data-look="kitchen"] .taste {
+  overflow-wrap: anywhere;
+}
+[data-look="kitchen"] .taste h4 {
+  color: inherit;
+}
+[data-look="kitchen"] .taste-answers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+[data-look="kitchen"] .taste-answer {
+  max-width: 100%;
+  margin: 0;
+}
+[data-look="kitchen"] .taste-kept {
+  border: 2px solid #5b4d43;
+  border-radius: 7px;
+  background: #f3e9d6;
+  padding: 6px 14px;
+}
+[data-look="kitchen"] .taste-mark {
+  margin-left: 8px;
+  color: #5b4d43;
+}
+[data-look="kitchen"] .taste-other {
+  padding-block: 6px;
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+}
+[data-look="kitchen"] .taste-note {
+  margin-top: 8px;
+}
+[data-look="kitchen"] :is(.see-soft, .see-results) {
+  color: #5b4d43;
+}
+[data-look="kitchen"] .k-done li:has(.see-results) {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+[data-look="kitchen"] .k-done .see-results {
+  flex: 1 0 100%;
+  margin: 0;
+  padding-left: 44px;
+  font-size: 15px;
+  line-height: 19px;
+}
+[data-look="kitchen"] .see-trying {
+  padding: 6px 12px;
+  border-left: 6px solid #ffb52e;
+  background: #fff0cd;
+  color: #3d2800;
+  font-weight: 600;
+}
+[data-look="kitchen"] .see-trying[data-tone="problem"] {
+  border-color: #cf3520;
+  background: #fde3d8;
+  color: #4d1207;
+}
+
+/* --- What the calls saved --- a pad on the counter, in front of the stove; the slips end above it. */
+[data-look="kitchen"] .call {
+  z-index: 4;
+  border-radius: 6px;
+  background: #fffefa;
+  box-shadow: 0 14px 12px -6px rgb(0 20 15 / 0.6);
+  color: #2b2520;
+  font-size: 17px;
+  line-height: 1.35;
+}
+[data-look="kitchen"] .call[data-open="true"] {
+  position: absolute;
+  right: 0;
+  bottom: 100px;
+  left: var(--right);
+  height: 258px;
+}
+[data-look="kitchen"] .k-stage:has(> .call[data-open="true"]) .k-line {
+  bottom: 366px;
+}
+[data-look="kitchen"] .k-stage:has(> .call[data-open="true"]) .k-line .k-hang {
+  top: 38px;
+  bottom: 0;
+}
+[data-look="kitchen"]
+  .k-stage:has(> .call[data-open="true"])
+  :is(.k-stove, .k-flame, .k-steam, .k-lamp, .k-dish, .k-beam, .k-glow, .k-spike) {
+  display: none;
+}
+[data-look="kitchen"] .call-fold {
+  border: 0;
+  background: #ffe9b8;
+  color: inherit;
+}
+[data-look="kitchen"] .call-body h3 {
+  margin: 6px 0 0;
+  color: #a5230f;
+  font-size: 17px;
+  font-weight: 700;
+}
+[data-look="kitchen"] .call-note {
+  color: #5f564c;
+  font-size: 16px;
+}
+[data-look="kitchen"] .call-problem {
+  color: #a5230f;
+}
+[data-look="kitchen"] .call-answer {
+  margin-top: 4px;
+  padding-left: 10px;
+  border-left: 3px solid #cf3520;
+}
+[data-look="kitchen"] .call-field {
+  padding: 7px 12px;
+  border: 1px solid #8b8074;
+  border-radius: 6px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+}
+[data-look="kitchen"] .call-field::placeholder {
+  color: #5f564c;
+}
+
+/* Autopilot: a lit order lamp on the rail, and its part of the settings. */
+[data-look="kitchen"] .autopilot-pill {
+  flex: 0 1 auto;
+  border-radius: 5px;
+  background: #1f4d2b;
+  color: #fffaf0;
+}
+[data-look="kitchen"] .autopilot {
+  border-top: 1.5px solid #b4bfbb;
+}
+[data-look="kitchen"] .autopilot-note {
+  color: #46524e;
+}
+[data-look="kitchen"] .autopilot-error {
+  color: #8d1d0c;
+  font-weight: 700;
+}
+[data-look="kitchen"] .autopilot-main {
+  background: #221a15;
+  color: #fffaf0;
+}
+[data-look="kitchen"] .k-soft.autopilot-main:hover:enabled {
+  background: #46564f;
+}
+
+/* The repos: the name stamped in the rail, with what waits in the others under it, and the list on a slip. */
+[data-look="kitchen"] .repo-switch {
+  flex: 0 1 auto;
+  color: #1f2a27;
+  text-shadow: 0 1px 0 rgb(255 255 255 / 0.6);
+}
+[data-look="kitchen"] .repo-button.repo-shown {
+  flex-direction: column;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 20px;
+}
+[data-look="kitchen"] .repo-shown:hover .repo-whole {
+  text-decoration: underline 1px;
+  text-underline-offset: 3px;
+}
+[data-look="kitchen"] .repo-elsewhere {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 17px;
+}
+[data-look="kitchen"] .repo-switch + .k-status,
+[data-look="kitchen"] .repo-switch + .autopilot-pill + .k-status {
+  flex: 1 1 0;
+  min-width: 130px;
+  max-width: max-content;
+}
+[data-look="kitchen"] .repo-switch:has(+ .autopilot-pill) {
+  flex: 1 0 110px;
+}
+[data-look="kitchen"] .k-sign:has(.repo-list) {
+  z-index: 11;
+}
+[data-look="kitchen"] .repo-list {
+  border-radius: 3px;
+  background: #fffefa;
+  color: #221a15;
+  box-shadow: 0 5px 12px rgb(0 0 0 / 0.3);
+}
+[data-look="kitchen"] .repo-entry + .repo-entry {
+  border-top: 1.5px solid #ddd5ca;
+}
+[data-look="kitchen"] .repo-entry:not(:disabled):hover {
+  background: #f0ebe2;
+}
+[data-look="kitchen"] .repo-says,
+[data-look="kitchen"] .repo-now {
+  color: #4b3e35;
+}
+[data-look="kitchen"] .repo-wrong {
+  color: #8d1d0c;
+  font-weight: 700;
+}
+[data-look="kitchen"] .repo-of {
+  color: #4b3e35;
+}
+/* On the board, which is dark. */
+[data-look="kitchen"] [data-panel="results"] .repo-of {
+  padding-top: 10px;
+  color: inherit;
+}
+[data-look="kitchen"] .k-panel-head > .repo-of {
+  flex: 1;
+  min-width: 0;
+  margin: 0 12px;
+}
+[data-look="kitchen"] .k-settings > .repo-of {
+  margin-bottom: 10px;
 }

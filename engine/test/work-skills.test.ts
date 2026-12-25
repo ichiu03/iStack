@@ -5,7 +5,6 @@ import { type BriefInput, buildBrief } from "../src/conductor/brief.ts";
 import { systemPrompt } from "../src/review/claude.ts";
 import { proofRows, section, testChanges } from "../src/review/markdown.ts";
 import { type ReviewInput, verdictByRule } from "../src/review/port.ts";
-import type { Finding } from "../src/review/result.ts";
 
 const attempt = {
   ...{ repo: "owner/repo", number: 7, attempt: 1, branch: "istack/7/claude-code/1" },
@@ -27,6 +26,20 @@ const fix = {
 const flat = (text: string) => text.replace(/\s+/g, " ");
 
 describe("the worker's brief", () => {
+  it("puts what must stay true in the code before a test, and in words last", () => {
+    const told = flat(briefWith()).split("What must stay true ")[1] ?? "";
+    const order = [
+      "1. code that leaves no way",
+      "2. types",
+      "3. a lint rule",
+      "4. a test",
+      "judgement",
+    ];
+    const at = order.map((one) => told.indexOf(one));
+    expect(at).toEqual(at.toSorted((one, other) => one - other));
+    expect(at).not.toContain(-1);
+  });
+
   it.each([
     ["a first run", {}],
     ["a fix run", { fix }],
@@ -37,10 +50,27 @@ describe("the worker's brief", () => {
       // prove-it-works
       "Check the real thing directly: run the feature, read the actual value, inspect the diff",
       "Proxies (",
-      // diagnosing-bugs
-      "If the ticket is a bug fix, get a failing repro first.",
-      "goes red on this bug",
-      "Make that the regression test, fix the cause, watch it pass",
+      // the six rules every agent works by (docs/plans/istack-plus-pstack.md, layer 4)
+      "Fix the cause, not the symptom.",
+      "Make the smallest change that does the job.",
+      "Ship no fix that only might help.",
+      "Take small steps, each one working.",
+      "Delete what the change replaces.",
+      "When it touches data, running it twice does no harm.",
+      // the rest of the build plan's 3.3
+      "Test what a user would notice, not how the code is built.",
+      "If a choice can be undone, make it and write down why in the PR.",
+      "In the PR, name the pstack rules you followed where they changed a decision.",
+      // pstack's bug-fix, step 1, and diagnosing-bugs
+      "Force a hard bug to show before giving up on it.",
+      "don't pass a guess off as a fix",
+      // what wins over pstack
+      "This whole brief wins over anything pstack says.",
+      "You lead this ticket and own its result, whoever wrote the code",
+      "is there to use, never required",
+      "The engine pushes, opens the PR and merges.",
+      "Skip a step that needs a tool you don't have",
+      "The PR headings below win over a playbook's.",
       // pr
       "the smallest visual that makes the key point clear",
       "**Before:** and **After:**",
@@ -98,6 +128,12 @@ const SMELLS = [
 ];
 
 describe("the reviewer's prompt", () => {
+  it("has a part left for the user's yes unproven, never unmet or a finding", () => {
+    expect(flat(promptFor("low"))).toContain(
+      "A criterion the PR marks as waiting for the user's yes is unproven, never unmet, and what is missing for it is no finding",
+    );
+  });
+
   it.each(["low", "medium", "high"])("has both axes and the stance at %s risk", (risk) => {
     const prompt = flat(promptFor(risk));
     for (const rule of [
@@ -129,17 +165,16 @@ describe("the reviewer's prompt", () => {
   });
 
   it.each(["medium", "high", null])(
-    "makes an unproven safety fact stop a ship at %s risk",
+    "has an unproven safety fact recorded as such, which stops a ship, and no finding filed at %s risk",
     (risk) => {
       const prompt = flat(promptFor(risk));
-      const rule = /If it is unproven, also file a (\w+) "Spec: " finding naming the case/.exec(
-        prompt,
+      expect(prompt).toContain(
+        "Record it in `safety` too: proven, with the line that shows it, or",
       );
-      const severity = rule?.[1] as Finding["severity"];
-      expect(verdictByRule("ship", [{ severity }], [])).toBe("fix");
-      // The rule to drop what can't be shown comes first, so this has to say it is an exception.
-      expect(prompt.indexOf("Drop what you can't show")).toBeLessThan(rule?.index ?? -1);
-      expect(prompt).toContain("Never drop that one for lack of proof");
+      expect(prompt).toContain("unproven, with the case you couldn't rule out");
+      expect(prompt).toContain("file no finding for it");
+      expect(prompt).not.toContain("also file a major");
+      expect(verdictByRule("ship", [], [], { status: "unproven" })).toBe("block");
     },
   );
 

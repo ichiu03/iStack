@@ -132,21 +132,20 @@ describe(`GET ${ROUTES.conductorBoard}`, () => {
       [6, "needs_user", "needs_yes"],
     ]);
     expect(tickets[5]?.reason).toBe("size L: too big: split it");
-    expect(tickets[2]?.run).toMatchObject({ model: "Opus 5.5", attempt: { number: 3 }, ci: null });
+    expect(tickets[2]?.run).toMatchObject({ model: "Opus 5.6", attempt: { number: 3 }, ci: null });
   });
 
   it("names models and agents in plain words, and never an id", async () => {
     const w = await withIssues(ticket(7, BODY), ticket(8, BODY, ["status:triage", "size:M"]));
     const { tickets, choices } = await w.board();
     expect(choices.map(({ id, name }) => [id, name])).toEqual([
-      ["claude-opus-5-5", "Opus 5.5"],
+      ["claude-opus-5-6", "Opus 5.6"],
       ["claude-fable-5-2", "Fable 5.2"],
     ]);
-    expect(tickets[0]?.model).toBe("Opus 5.5");
+    expect(tickets[0]?.model).toBe("Opus 5.6");
     expect(tickets[0]?.waiting?.why).toBe(
-      "A small docs ticket → Opus 5.5, the fallback of rule small-mechanical-to-cheap: that rule" +
-        " prefers Sol, but Codex has no adapter yet. docs is one of Claude Code's strengths." +
-        " Not Devin: Devin is off in the registry.",
+      "A docs ticket → Opus 5.6, by rule default; docs is one of Claude Code's strengths." +
+        " Not Codex: Codex is off in the registry. Not Devin: Devin is off in the registry.",
     );
     for (const { waiting, reason } of tickets) {
       for (const id of ["claude-", "codex", "astra", "sol)", "devin", "/default", "/cheap"]) {
@@ -290,12 +289,13 @@ describe("a ticket in review", { timeout: 60_000 }, () => {
     expect(world.inStore((store) => store.ciResult(FAKE_REPO, TICKET))).toBeNull();
   });
 
-  it("with reviews off, says nothing of a conflict or of CI it can't read", async () => {
+  it("with reviews off, says that a conflict stops its checks, but not that CI can't be read", async () => {
     const world = await inReview(false);
     const wait = async () => (await world.inReview())?.review_wait;
     Object.assign(world.github, { ci: "pending" }).pr.mergeable = "CONFLICTING";
     await world.review();
-    expect(await wait()).toBeNull();
+    expect(await wait()).toMatch(/^the PR has conflicts, so CI won't run on it/);
+    world.github.pr.mergeable = "MERGEABLE";
     world.github.fail = (args) => {
       if (/\bruns?\b/.test(args.join(" "))) throw new Error("gh is offline");
     };

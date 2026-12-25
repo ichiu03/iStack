@@ -85,7 +85,7 @@ describe("how he is run", () => {
     expect(flag(call, "--permission-mode")).toBe("dontAsk");
     expect(flag(call, "--permission-prompts")).toBe("none");
     expect(flag(call, "--settings")).toBe(reviewerSettings([a.file("conductor.db")]));
-    expect(flag(call, "--model")).toBe("claude-opus-5-5");
+    expect(flag(call, "--model")).toBe("claude-opus-5-6");
     expect(flag(call, "--effort")).toBe("medium");
     for (const needed of ["--restricted", "--strict-mcp-config", "--disable-slash-commands"]) {
       expect(call.args).toContain(needed);
@@ -209,13 +209,13 @@ describe("his cost", () => {
 
   it("at the day's limit he says so and isn't run", async () => {
     a = await alfredWorld([{ answer: drafts("One") }]);
-    a.store((store) => store.startAlfredRun("earlier", 198, new Date().toISOString()));
+    const now = new Date().toISOString();
+    a.store((store) => store.endAlfredRun(store.startAlfredRun("earlier", 0, now), 200, now));
     const refused = await a.call(ROUTES.alfredSend, { text: "a thing" });
     expect(refused).toEqual({
       status: 409,
       body: {
-        error:
-          "$198.00 of today's $200.00 limit is spent, and Alfred may need $3.00: try again tomorrow",
+        error: "$200.00 of today's $200.00 limit is spent: try again tomorrow, or raise the limit",
       },
     });
     expect(await a.state()).toMatchObject({ phase: "idle" });
