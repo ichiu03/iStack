@@ -18,7 +18,7 @@
 // identity (workflow path, commit, repository); everything else is read live from the API, and the
 // PR's commits are only ever read as data (`git diff`, `diff-tree`, `rev-list`), never checked out or run.
 import { blame, everSince, type Get } from "./broke-main.ts";
-import { isProse, leavesChecks, silencersIn } from "./check-files.ts";
+import { isProse, leavesChecks, silencersIn, TESTS } from "./check-files.ts";
 import { undoneMerge } from "./exact-undo.ts";
 import {
   BOT,
@@ -41,8 +41,8 @@ export const TRIGGER_WORKFLOW = ".github/workflows/test-guard-trigger.yml";
 const APPROVAL = /^<!-- test-guard approved ([0-9a-f]{40}) -->/;
 
 /** All of `.github/` (workflows, actions, who reviews, what bots may open), ignore rules, what git and
- * GitHub show of a file (`.gitattributes`), lint and type settings (in any folder: the nearest one
- * counts), packages committed as files (a script in `ci/` would load those first) and any new script in
+ * GitHub show of a file (`.gitattributes`), test, lint and type settings (in any folder and repo: the nearest
+ * one counts, and a new `vitest.config.ts` takes the place of `vite.config.ts`), packages committed as files (a script in `ci/` would load those first) and any new script in
  * `ci/` could fake or switch off a check, and every later agent follows the review rules, `CLAUDE.md`,
  * `.mcp.json` and what is in `.claude/`, so even adding one needs approval. */
 const ALWAYS = [
@@ -50,6 +50,8 @@ const ALWAYS = [
   /(^|\/)\.(git)?ignore$/,
   /(^|\/)\.gitattributes$/,
   /(^|\/)\.?biome\.jsonc?$/,
+  /(^|\/)(vitest|jest|playwright|biome|eslint)[.-][^/]*([cC]onfig|[sS]etup|workspace|preset)[^/]*$/,
+  /(^|\/)\.(eslint|jest|vitest)(rc|ignore)[^/]*$/,
   /(^|\/)(ts|js)config[^/]*\.json$/,
   /^\.claude\//,
   /(^|\/)CLAUDE(\.local)?\.md$/,
@@ -64,11 +66,10 @@ const ALWAYS = [
 ];
 
 /**
- * Protected: tests (`*.test.ts`, `*.spec.tsx` and the like, `e2e/`, `test/` folders, `test-*.sh`, `test-support/`) and what
- * judges them: test, lint and type config, `package.json`, the review rules, the fast-test hook,
+ * Protected: tests (`TESTS`, `test-*.sh`, `test-support/`) and what judges them: `package.json`, the review rules, the fast-test hook,
  * the CI scripts in `ci/` (this guard, the new-tests check and the proof comment), and everything
  * in ALWAYS. Also what sets the limits on agents and judges their work: `AGENTS.md`, the registry,
- * the prices the daily limit is counted in, the risk rules, the code that reads those or asks GitHub for another
+ * the prices the daily limit is counted in, the risk rules, the checking agents' own, the code that reads those or asks GitHub for another
  * repo's, counts what is spent, pauses work at the limit, runs a worker (here or in the cloud), scans for secrets, asks for and keeps the evidence of
  * its work, decides on a review, a verdict, a merge, its undo or autopilot, and shows the user what a change does
  * to the checks, the reviewer, the sandbox a pull request is tried in on the user's Mac and what picks it, and what
@@ -76,17 +77,15 @@ const ALWAYS = [
  * `pnpm-lock.yaml` is left out, since ordinary updates touch it: a known gap (docs/architecture.md).
  */
 const PROTECTED = [
-  /\.(test|spec)\.[cm]?[jt]sx?$/,
+  ...TESTS,
   /(^|\/)__snapshots__\//,
-  /(^|\/)(e2e|test)\//,
   /(^|\/)test-[^/]*\.sh$/,
   /^test-support\//,
-  /^(vitest|playwright)\.config\.ts$/,
   /^(\.jscpd\.json|package\.json)$/,
   /^ci\//,
   /^\.istack\/(agents|prices|risk)\.yaml$/,
   /^AGENTS\.md$/,
-  /^engine\/src\/(gh|kept-places|lines|other-repos|private-names|registry|repo-work|repos|which-repo|wrong-with)\.ts$/,
+  /^engine\/src\/(gh|kept-places|lines|other-repos|private-names|registry|repo-work|repos|which-repo|work-skills|wrong-with)\.ts$/,
   /^engine\/src\/conductor\/(autopilot[^/]*|awake|branch-files|browser|clashes|claude-worker|cloud-[^/]*|check-limit|check-lines|day-spend|dispatch|dispute|evidence[^/]*|group|isolation|latest|left-out|live-spend|main-checks|merge-rows|merges|named-tests|okayed-tests|outside-review(?:-rows)?|pause|piece[^/]*|planted[^/]*|pr-waits|preinstall|proof-(?:brief|desk)|prove-tool|put-back|questions|retest-rows|review-judge|review-rows|reviews|risk|secrets|settled|skill-edit|switched-off(?:-rows)?|trivial(?:-rows)?|turns|undo|undo-git|undo-words|verdict|wanted-proof)\.ts$/,
   /^engine\/src\/review\//,
   /^engine\/src\/pstack\//,
@@ -127,14 +126,14 @@ const ASCII = /^[\x20-\x7e]*$/;
 
 /**
  * Whether a new path would take a protected file's place on such a disk: it is one of PROTECTED but
- * for its case, or a protected file of the base (`baseFiles`) but for its case. A Mac folds more
+ * for its case, whatever else it is, or a protected file of the base (`baseFiles`) but for its case. A Mac folds more
  * letters than this can (a long s is an s there), so any new path beyond plain ASCII counts too.
  */
 function takesPlace(path: string, baseFiles: string[]): boolean {
   if (!ASCII.test(path)) return true;
   if (baseFiles.some((file) => file !== path && folded(file) === folded(path)))
     return PROTECTED.some((pattern) => new RegExp(pattern, "i").test(path));
-  return !matches(PROTECTED, path) && PROTECTED.some((p) => new RegExp(p, "i").test(path));
+  return PROTECTED.some((p) => !p.test(path) && new RegExp(p, "i").test(path));
 }
 
 /**

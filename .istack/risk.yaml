@@ -15,71 +15,21 @@ levels:
       - ".istack/prices.yaml"    # what the daily limit counts in
       - "engine/src/registry.ts" # reads the daily limit
       - "engine/src/settings.ts" # the limit and merge switches
-      - "engine/src/conductor/run.ts"        # pauses a run at the daily limit
-      - "engine/src/conductor/pause.ts"      # says when, and when it goes on
-      - "engine/src/conductor/day-spend.ts"  # counts what the day has cost
-      - "engine/src/conductor/live-spend.ts" # counts what running work has cost so far
-      - "engine/src/conductor/check-limit.ts"    # stops a check at the daily limit
+      - "engine/src/conductor/**" # starts, tries, checks, merges, spending, a yes, deletion: all but `except`
       - "engine/src/lines.ts"    # reads the settings and the registry's lines
       - "engine/src/gh.ts"       # asks GitHub for another repo's risk rules, and for what is merged
-      - "engine/src/conductor/cloud-*.ts"    # runs beside the Claude sign-in
-      - "engine/src/conductor/dispatch.ts"   # starts nothing over the daily limit
-      - "engine/src/conductor/merges.ts"     # merging
-      - "engine/src/conductor/autopilot*.ts" # stands in for the user's approvals
-      - "engine/src/conductor/plan.ts"       # which plans wait for the user's okay
-      - "engine/src/conductor/group.ts"      # who several fresh agents check, and whether they passed
-      - "engine/src/conductor/awake.ts"      # keeps the Mac awake
       - ".claude/skills/alfred/autopilot.sh" # turns autopilot on from a call
-      - "engine/src/conductor/merge-rows.ts"      # keeps what was merged, and what is ready to be
-      - "engine/src/conductor/retest-rows.ts"     # keeps whose turn it is
-      - "engine/src/conductor/latest.ts"     # says whether a check still counts on the newest main
-      - "engine/src/conductor/turns.ts"      # says what is done about one that doesn't, and whose turn it is
-      - "engine/src/conductor/pr-waits.ts"       # says what waits for the user's label
-      - "engine/src/conductor/okayed-tests.ts"   # says which test changes a yes covers
-      - "engine/src/conductor/check-lines.ts"    # finds the changed lines of a check
-      - "engine/src/conductor/named-tests.ts"    # says which tests a ticket names
-      - "engine/src/conductor/clashes.ts"        # holds a review and a merge while files clash
-      - "engine/src/conductor/switched-off.ts"   # holds merges while a check is off
-      - "engine/src/conductor/switched-off-rows.ts"   # keeps which checks are off
-      - "engine/src/conductor/reviews.ts"        # runs the check that judges every change
-      - "engine/src/conductor/review-judge.ts"   # runs its judges
-      - "engine/src/conductor/questions.ts"      # gives them what the user answered an agent
-      - "engine/src/conductor/review-rows.ts"    # keeps what each review said
-      - "engine/src/conductor/undo.ts"       # undoes a merge that broke main
-      - "engine/src/conductor/undo-git.ts"   # says whether an undo is exact
-      - "engine/src/conductor/undo-words.ts"     # holds merges while main is broken
-      - "engine/src/conductor/main-checks.ts"     # says whether main is broken
-      - "engine/src/conductor/verdict.ts"    # turns a check's verdict into the next step
-      - "engine/src/conductor/dispute.ts"    # whether a builder disputes what a check found
-      - "engine/src/conductor/piece*.ts"     # opens, checks and lands a ticket's small pull requests
-      - "engine/src/conductor/planted*.ts"   # tests the check that judges every change
-      - "engine/src/conductor/risk.ts"       # judges a finished change's risk
-      - "engine/src/conductor/trivial.ts"    # says whether a change may go without pstack
-      - "engine/src/conductor/trivial-rows.ts"    # keeps what it said
-      - "engine/src/conductor/outside-review.ts"  # says whether a merge waits for the outside reviewer
-      - "engine/src/conductor/outside-review-rows.ts"  # keeps since when, and what goes on without
-      - "engine/src/conductor/branch-files.ts"    # reads what a branch changed, for that
-      - "engine/src/conductor/claude-worker.ts"   # sign-in and what an agent may do
-      - "engine/src/conductor/secrets.ts"    # the secret scan
-      - "engine/src/conductor/skill-edit.ts" # changes the skill that proves a change
-      - "engine/src/conductor/isolation.ts"  # deletes agents' copies
-      - "engine/src/conductor/left-out.ts"   # what of an agent's files may be saved
-      - "engine/src/conductor/put-back.ts"   # writes a killed run's files back
-      - "engine/src/conductor/settled.ts"    # says whether an agent settled a clash
-      - "engine/src/conductor/evidence*.ts"  # reads untrusted evidence, keeps it and deletes it
-      - "engine/src/conductor/proof-brief.ts" # what an agent has to show
-      - "engine/src/conductor/wanted-proof.ts" # and what proof the user asked for
-      - "engine/src/conductor/proof-desk.ts" # runs an agent's app outside its own sandbox
-      - "engine/src/conductor/prove-tool.ts" # hands a run the tool that shows a change
-      - "engine/src/conductor/browser.ts"    # downloads a program that the engine runs
       - "engine/src/prove/**"    # the tool itself: says whether a change was shown to work
       - "engine/src/review/**"   # the checking agents
       - "engine/src/pstack/**"   # which text from outside steers every agent
       - "engine/src/try/lock.ts" # the sandbox a pull request is tried in
       - "engine/src/try/registry-lock.ts" # the one that packages nobody vouches for are installed in
       - "engine/src/try/packages.ts" # what of those comes out of it
-      - "engine/src/conductor/preinstall.ts" # which packages are installed, and with what in reach
       - "engine/src/try/web-app.ts" # which of its two it gets
+      - "engine/src/hearing.ts"              # says when a run or a check has gone quiet, and is ended
+      - "engine/src/within.ts"               # how long a stopping engine waits for a run or a check
+      - "engine/src/ledger/prices.ts"        # reads the prices the daily limit counts in
+      - "engine/src/ledger/claude-code.ts"   # counts what an agent used, for that limit
       - "engine/src/work-skills.ts"          # the checking agents' rules
       - "engine/src/repos.ts"                # says which other repos there are
       - "engine/src/other-repos.ts"          # turns the work on one on and off
@@ -91,6 +41,22 @@ levels:
       - ".claude/skills/alfred/whose.sh"     # the same for a call
       - ".claude/skills/alfred/file-drafts.sh"    # files tickets from a call
       - "ci/**"                  # judges every change
+    # Not high, each by its whole name, never by a pattern: they only tell the user something, or measure it.
+    except:
+      - engine/src/conductor/approvals.ts       # what became of what the user approved
+      - engine/src/conductor/board.ts           # what the window shows of each ticket
+      - engine/src/conductor/catch-up.ts        # the catch-up report
+      - engine/src/conductor/catch-up-rows.ts   # keeps the reports, and when each ticket moved
+      - engine/src/conductor/clock-time.ts      # a time in words
+      - engine/src/conductor/history.ts         # who changed which lines later, for approvals.ts
+      - engine/src/conductor/last-words.ts      # an agent's last words, for the report
+      - engine/src/conductor/live-reads.ts      # what the page last heard from GitHub
+      - engine/src/conductor/look-rows.ts       # how long the user looked
+      - engine/src/conductor/merged-words.ts    # says why a merge needed no yes, once it is in
+      - engine/src/conductor/name-rows.ts       # the agents' names
+      - engine/src/conductor/page.ts            # the list the window asks for
+      - engine/src/conductor/past-mistakes.ts   # which past mistakes a brief tells of
+      - engine/src/conductor/review-minutes.ts  # the user's review time
   medium:
     areas: [other behaviour changes, new dependencies, changes across several areas, any test change]
     paths:

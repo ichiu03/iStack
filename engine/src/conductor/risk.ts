@@ -76,7 +76,8 @@ function globPattern(glob: string): RegExp {
   return new RegExp(`^${pattern}$`, "s");
 }
 
-type PathRules = Record<RiskLevel, RegExp[]>;
+/** `except` are the files that no high rule rates, each by its whole path. */
+type PathRules = Record<RiskLevel, RegExp[]> & { except: string[] };
 
 const unquoted = (text: string) => /^(["'])(.*)\1$/.exec(text)?.[2] ?? text;
 
@@ -109,16 +110,24 @@ function blocks(lines: YamlLine[], indent: number): Map<string, Block> {
   return found;
 }
 
-/** The globs of a `paths:`, on its own line as `[a, b]` or one to a line under it. */
-function pathList({ value, under }: Block): RegExp[] {
+/** Not a glob: one would leave out a file that nobody thought of. */
+function exception(text: string): string {
+  const path = unquoted(text.trim());
+  if (!path || UNSUPPORTED.test(path) || /[*?]/.test(path))
+    throw new Error(`risk.yaml: except names one file, not "${path}"`);
+  return path;
+}
+
+/** The items of a list, on its key's own line as `[a, b]` or one to a line under it. */
+function itemsOf({ value, under }: Block): string[] {
   const inline = /^\[\s*(.*?)\s*\]$/.exec(value ?? "[]")?.[1];
-  if (inline === undefined) throw new Error("risk.yaml: paths needs a list");
+  if (inline === undefined) throw new Error("risk.yaml: paths and except need a list");
   const items = under.map((line) => {
     const item = /^ *- (.+)$/.exec(uncomment(line.raw))?.[1];
     if (item === undefined) throw unread(line);
     return item;
   });
-  return [...(inline ? inline.split(",") : []), ...items].map(pathRule);
+  return [...(inline ? inline.split(",") : []), ...items];
 }
 
 /** Each level's `paths:`; throws on anything it can't read, so that no rule is ever left out unseen. */
@@ -129,9 +138,13 @@ export function parseRiskRules(text: string): PathRules {
   const paths = (level: RiskLevel) => {
     const list = blocks(levels.get(level)?.under ?? [], 4).get("paths");
     if (!list) throw new Error(`risk.yaml: level ${level} has no paths`);
-    return pathList(list);
+    return itemsOf(list).map(pathRule);
   };
-  const rules = { high: paths("high"), medium: paths("medium"), low: paths("low") };
+  const except = blocks(levels.get("high")?.under ?? [], 4).get("except");
+  const rules = {
+    ...{ high: paths("high"), medium: paths("medium"), low: paths("low") },
+    except: except ? itemsOf(except).map(exception) : [],
+  };
   if (!rules.high.length) throw new Error("risk.yaml: level high has no paths");
   return rules;
 }
@@ -148,7 +161,8 @@ export interface ChangeRisk {
 function byFiles(files: ChangedFile[], rules: PathRules): ChangeRisk {
   const paths = files.flatMap(pathsOf);
   for (const level of LEVELS) {
-    const path = paths.find((one) => rules[level].some((rule) => rule.test(one)));
+    const rated = level === "high" ? paths.filter((one) => !rules.except.includes(one)) : paths;
+    const path = rated.find((one) => rules[level].some((rule) => rule.test(one)));
     if (path) return { level, raised: `it changes ${named(path)}, which is ${level} risk` };
   }
   return { level: null, raised: null };

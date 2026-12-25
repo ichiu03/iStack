@@ -61,9 +61,10 @@ Run all four before you push; CI runs the same ones.
   it on your commits with `node ci/new-tests/run.ts <base>`.
 - A change may not edit the checks that judge it. Editing or deleting an existing test needs the
   user's approval: CI's test-change guard fails until the user adds the `tests-approved` label.
-  The same goes for test helpers and config, `package.json`, anything in `.github/` (new files too), the guard
+  The same goes for test helpers, test and lint settings (new ones too), `package.json`, anything in `.github/` (new files too), the guard
   itself, and the rules you work under: this file, `REVIEW.md`, `.istack/` `agents.yaml`,
-  `risk.yaml` and `prices.yaml`, the code that applies them (`engine/src/registry.ts` and the
+  `risk.yaml` and `prices.yaml`, the checkers' rules (`engine/src/work-skills.ts`), the code that applies them
+  (`engine/src/registry.ts`, `engine/src/lines.ts`, `engine/src/gh.ts` and the
   conductor's `dispatch.ts`, `merges.ts`, `latest.ts`, `clashes.ts`, `settled.ts`, `undo.ts`, `undo-git.ts`,
   `undo-words.ts`, `main-checks.ts`, `pr-waits.ts`, `named-tests.ts`, `okayed-tests.ts`, `check-lines.ts`,
   `switched-off.ts`, `switched-off-rows.ts`, `risk.ts`, `reviews.ts`, `review-judge.ts`,
