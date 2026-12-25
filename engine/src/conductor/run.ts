@@ -723,7 +723,6 @@ export class Runner {
 
   /** How the daily limit holds up all runs now; null while there is room. */
   #overLimit(limits: StartLimits) {
-    if (limits.daily_cap_usd === null) return null;
     return this.#withStore((store) => moneyLimit(store, limits, this.now()));
   }
 

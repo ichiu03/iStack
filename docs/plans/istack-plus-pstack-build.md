@@ -14,7 +14,7 @@ Decisions are in `istack-plus-pstack.md`. Drafted by one agent, checked by anoth
 | # | Problem | What this plan does |
 |---|---|---|
 | 1 | **"Its own cloud session."** The docs say `claude -p` rejects `--cloud` with a task. Scout 3 found that a scheduled task can start one, but with no documented time or money limit, and it pushes before iStack's secret scan. | Runs Claude Code on GitHub Actions, on your Claude plan. Each ticket gets its own machine. You won't see it at claude.ai/code. |
-| 2 | **"No fixed number in the cloud."** GitHub caps jobs at once: 20 on Free, 40 on Pro, 60 on Team, shared with CI. I couldn't read your GitHub plan. | iStack sets no number. A ticket over GitHub's cap waits and says so. With the $200 daily limit on, about five medium tickets run at once, because each counts at its full limit. |
+| 2 | **"No fixed number in the cloud."** GitHub caps jobs at once: 20 on Free, 40 on Pro, 60 on Team, shared with CI. I couldn't read your GitHub plan. | iStack sets no number. A ticket over GitHub's cap waits and says so. A run in the cloud counts at its whole limit from its start, so about five medium ones fit in a $200 day; one on the Mac counts at what it has spent (10.2). |
 | 3 | **"The same agent fixes its own work."** A cloud machine is gone when its job ends. | Saves the agent's conversation and branch, then resumes them on a new machine. Test 0.4 decides if this works. |
 | 4 | **"It asks me and keeps working."** I found no confirmed way to talk to a running GitHub job. | The agent finishes the rest, then hands back its question. Your answer resumes it. You see the question when the run ends, not live. |
 | 5 | **"Likely clashes wait their turn."** The likely-files list is gone, so nothing shows a clash before work starts. | Known order goes in "waits for". Other clashes are found from the files each branch really changed, and the later one waits at merge. |
@@ -420,6 +420,7 @@ change 4.2; those stay as built until their replacement is in.
 
 **10.2 The daily limit is the only limit**
 - Passes when: (a) no ticket, plan or check has a time or money limit of its own; (b) what running work has spent so far counts as it goes; (c) at the limit, running work is saved and paused, nothing new starts, and it goes on from there when there is room, with no try used; (d) an agent that goes quiet is still noticed; (e) with the limit switched off nothing is paused.
+- Not in the cloud yet: a run there can't be saved as it goes until step 4 of 10.4, so it keeps fixed limits and isn't paused.
 - Proof: tests with several runs at once on the Mac and in the cloud, a restart while paused, and midnight passing.
 - Risk: high, it removes limits. Waits for: 10.1, 10.12 (goes quiet has to see helpers) and the open pieces. Reviewer: yes. Lock: yes.
 

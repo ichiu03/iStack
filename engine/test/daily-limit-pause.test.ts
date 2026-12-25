@@ -99,6 +99,15 @@ const message = (id: string, output_tokens: number) =>
 const helper = async (name: string) =>
   join((await transcript()).replace(/\.jsonl$/, ""), "subagents", `agent-${name}.jsonl`);
 
+/** A helper of the last run wrote $180 worth, and that was seen; its transcript. */
+async function spends180() {
+  const path = await helper("one");
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, message("h1", 9_000_000));
+  await expect.poll(() => last().usd, wait).toBeGreaterThan(180);
+  return path;
+}
+
 describe("at the daily limit", { timeout: 60_000 }, () => {
   it("a run is saved with what a helper has half written, paused, and goes on from there the next day", async () => {
     await working("hangs", "pr");
@@ -106,6 +115,7 @@ describe("at the daily limit", { timeout: 60_000 }, () => {
     await writeFile(join(clone, "done.txt"), "done\n");
     execFileSync("sh", ["-c", COMMITS], { cwd: clone });
     await writeFile(join(clone, "half.txt"), "the first half of a sen");
+    w.pass(HOUR);
     others(200);
     await ended("paused");
     expect(last().reason).toMatch(
@@ -113,6 +123,9 @@ describe("at the daily limit", { timeout: 60_000 }, () => {
     );
     await w.runner.idle();
     expect([w.state(), failures()]).toEqual(["approved", 0]);
+    expect((await w.shown()).start?.state).toBe("paused"); // at once, not at the next look
+    const { due_at } = w.read((store) => store.start(KEY.repo, KEY.number)) ?? {};
+    expect(due_at).toBe(last().started_at); // in front of what hasn't begun
 
     await look(); // still the same day
     expect(w.attempts()).toHaveLength(1);
@@ -134,6 +147,38 @@ describe("at the daily limit", { timeout: 60_000 }, () => {
     expect(w.git("show", "FETCH_HEAD:done.txt")).toBe("done");
     expect(w.git("show", "FETCH_HEAD:half.txt")).toBe("the first half of a sen");
     expect(failures()).toBe(0);
+  });
+
+  it("saves what is committed before it stops the run", async () => {
+    await working("hangs");
+    await writeFile(join(last().worktree, "done.txt"), "done\n");
+    execFileSync("sh", ["-c", COMMITS], { cwd: last().worktree });
+    const saved = () => w.read((store) => store.savedBy(last()))?.saved ?? null;
+    const { runner } = w;
+    const [stop, asItStops] = [runner.stop.bind(runner), [] as (string | null)[]];
+    runner.stop = (...args) => {
+      asItStops.push(saved());
+      return stop(...args);
+    };
+    expect(saved()).toBeNull();
+    others(200);
+    await ended("paused");
+    expect(asItStops).toEqual([expect.any(String)]);
+  });
+
+  it("goes on however many days in a row it is paused, by the one yes it had", async () => {
+    const days = 5; // one that is cut short goes on three times
+    await working(...Array<Act>(days).fill("hangs"), "pr");
+    for (let day = 1; day <= days; day++) {
+      others(200);
+      await ended("paused");
+      await w.runner.idle();
+      w.pass(24 * HOUR);
+      await look();
+      await goesOn(day + 1);
+    }
+    await w.runner.idle();
+    expect([w.state(), last().outcome, failures()]).toEqual(["in_review", "pr", 0]);
   });
 
   it("counts what the run and its helpers write as they go, and pauses it by that alone", async () => {
@@ -189,10 +234,7 @@ describe("at the daily limit", { timeout: 60_000 }, () => {
 
   it("is about today alone: what a run had cost by midnight is yesterday's", async () => {
     await working("hangs");
-    const path = await helper("one");
-    await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, message("h1", 9_000_000)); // $180
-    await expect.poll(() => last().usd, wait).toBeGreaterThan(180);
+    const path = await spends180();
     w.pass(12 * HOUR + 60_000);
     await appendFile(path, message("h2", 9_000_000));
     await expect.poll(() => last().usd, wait).toBeGreaterThan(360);
@@ -208,10 +250,7 @@ describe("at the daily limit", { timeout: 60_000 }, () => {
     await working("hangs");
     await setLimit("off");
     others(900);
-    const path = await helper("one");
-    await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, message("h1", 9_000_000));
-    await expect.poll(() => last().usd, wait).toBeGreaterThan(180); // so it was looked at since
+    const path = await spends180(); // so it was looked at since
     await appendFile(path, message("h2", 9_000_000));
     await expect.poll(() => last().usd, wait).toBeGreaterThan(360);
     expect(last().outcome).toBe("running");

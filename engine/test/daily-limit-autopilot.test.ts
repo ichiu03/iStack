@@ -3,7 +3,7 @@
 import { afterEach, expect, it } from "vitest";
 import { type OwnedWorld, ownedWorld } from "../../test-support/autopilot-world.ts";
 import { KEY } from "../../test-support/cant-do-world.ts";
-import { MARKER } from "../../test-support/fake-resuming-claude.ts";
+import { type Act, MARKER } from "../../test-support/fake-resuming-claude.ts";
 import { autopilotView } from "../src/conductor/autopilot.ts";
 import { type Standing, standing } from "../src/conductor/autopilot-work.ts";
 import { startLimits } from "../src/conductor/dispatch.ts";
@@ -36,15 +36,45 @@ async function look() {
 }
 const outcomes = () => w.attempts().map(({ outcome }) => outcome);
 
+const spend = () =>
+  w.read((store) => {
+    const at = w.clock.now.toISOString();
+    store.endAlfredRun(store.startAlfredRun("other", 0, at), 200, at);
+  });
+
+it.each<[string, "low" | "high", Act[], string[]]>([
+  ["a plan", "high", ["hangs", "plans"], ["paused", "planned"]],
+  [
+    "a last look",
+    "low",
+    ["nothing", "nothing", "hangs", "nothing"],
+    ["failed", "failed", "paused", "looked"],
+  ],
+])(
+  "%s is paused too, and made again the next day",
+  async (_what, risk, acts, all) => {
+    w = await ownedWorld(risk, ...acts);
+    const before = all.indexOf("paused");
+    await w.go(before);
+    await look();
+    await expect.poll(async () => (await w.calls()).length, wait).toBe(before + 1);
+    spend();
+    await expect.poll(outcomes, wait).toEqual(all.slice(0, -1));
+    await w.runner.idle();
+    expect([w.state(), (await w.shown()).start?.state]).toEqual(["approved", "paused"]);
+    w.pass(12 * HOUR);
+    await w.go();
+    expect(outcomes()).toEqual(all);
+  },
+  60_000,
+);
+
 it("a paused build waits for tomorrow, stays covered, and goes on without the plan's okay", async () => {
   w = await ownedWorld("high", "plans", "hangs", "pr");
   await w.go();
   await look();
   await expect.poll(async () => (await w.calls()).length, wait).toBe(2);
-  w.read((store) => {
-    const at = w.clock.now.toISOString();
-    store.endAlfredRun(store.startAlfredRun("other", 0, at), 200, at);
-  });
+  spend();
   await expect.poll(outcomes, wait).toEqual(["planned", "paused"]);
   await w.runner.idle();
   await look(); // still the same day

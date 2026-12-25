@@ -426,14 +426,16 @@ type Script = (input: ReviewInput, started?: Started) => unknown;
 
 /**
  * A review that goes on until it is stopped, and a promise for when it has begun. It ends as the
- * Claude adapter's does when its process is killed: a plain error that says nothing of its cost.
+ * Claude adapter's does when its process is killed: a plain error that says nothing of its cost. It was seen to
+ * cost `usd` by then.
  */
-export function hanging() {
+export function hanging(usd = 0) {
   let began = () => {};
   const reviewing = new Promise<void>((resolve) => {
     began = resolve;
   });
-  const hang = ({ signal }: ReviewInput) => {
+  const hang = ({ signal, spent }: ReviewInput) => {
+    if (usd) spent?.(usd);
     began();
     return new Promise((_, reject) =>
       signal.addEventListener("abort", () => reject(new Error("stopped"))),

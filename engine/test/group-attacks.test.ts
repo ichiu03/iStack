@@ -17,7 +17,6 @@ import { answer, hanging, PR } from "../../test-support/review-world.ts";
 import { groupPassed } from "../src/conductor/group.ts";
 import { Runner } from "../src/conductor/run.ts";
 import type { TicketStore } from "../src/conductor/store.ts";
-import type { ReviewInput } from "../src/review/port.ts";
 
 const FLOW = { timeout: 60_000 };
 const ship = safely();
@@ -308,12 +307,8 @@ describe("what a check counts toward the day", FLOW, () => {
   });
 
   it("is what was spent and what was seen of the one that was running, after a crash", async () => {
-    const { hang, reviewing } = hanging();
-    const seen = (input: ReviewInput) => {
-      input.spent?.(0.5);
-      return hang(input);
-    };
-    g = await groupWorld([ship, crashes, seen]);
+    const { hang, reviewing } = hanging(0.5);
+    g = await groupWorld([ship, crashes, hang]);
     const before = spent();
     const crashed = gone();
     await crashed.poll();

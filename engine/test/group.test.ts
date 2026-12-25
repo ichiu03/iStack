@@ -322,12 +322,8 @@ describe("what the group may spend", FLOW, () => {
   const charge = () => g.w.spent();
 
   it("counts what each is seen to cost as it goes", async () => {
-    const { hang, reviewing } = hanging();
-    const seen = (input: ReviewInput) => {
-      input.spent?.(0.5);
-      return hang(input);
-    };
-    g = await groupWorld([ship, seen]);
+    const { hang, reviewing } = hanging(0.5);
+    g = await groupWorld([ship, hang]);
     const before = charge();
     await g.w.reviews.poll();
     await reviewing;

@@ -36,7 +36,8 @@ describe("what one question to claude has cost so far", () => {
     count("not one of its events");
     count(line({ type: "result", total_cost_usd: 99 }));
     await says(delta(60_000), 3.2);
-    expect(heard).toEqual(heard.toSorted((a, b) => a - b));
+    // Each time it grew, and never else.
+    expect(heard).toEqual([...new Set(heard)].toSorted((a, b) => a - b));
   });
 
   it("counts a model with no price as the dearest there is, which the ledger never does", async () => {
