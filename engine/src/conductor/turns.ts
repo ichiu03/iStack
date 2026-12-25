@@ -131,14 +131,15 @@ export function riskStep(
 }
 
 /**
- * The ticket as a check is to take it: one its label calls low is medium when its files are (`level`), and what
- * one of its commits turned out to be when that was checked again.
+ * The ticket as a check is to take it: as risky as its files make it (`level`), and one its label calls low also
+ * as what one of its commits turned out to be when that was checked again.
  */
 export function asRated(
   store: TicketStore,
   ticket: RoutedTicket,
   level: string | null,
 ): RoutedTicket {
+  if (level === "high") return { ...ticket, risk: level };
   if (ticket.risk !== "low") return ticket;
   const more = level === "medium" ? level : store.riskChecks(ticket).at(-1)?.risk;
   return more ? { ...ticket, risk: more } : ticket;

@@ -19,8 +19,8 @@ import type { Gh } from "../engine/src/gh.ts";
 import { ASKS, COMMITS, ends, storeAt } from "./cant-do-world.ts";
 import { FAKE_REPO, world } from "./github-fake.ts";
 import { Switches } from "./github-switches.ts";
+import { safely } from "./proven-change.ts";
 import {
-  answer,
   PR_BODY,
   ReviewGithub,
   scripted,
@@ -239,7 +239,7 @@ esac
   });
   const places = { workDir: file("work"), runsDir: file("runs") };
   const starts = new Starts({ runner, places, repo: FAKE_REPO });
-  const always = scripted("claude", [...answers, ...Array(20).fill(answer("ship"))]);
+  const always = scripted("claude", [...answers, ...Array(20).fill(safely())]);
   const reviews = new Reviews({ runner, repo: FAKE_REPO, reviewers: [always.reviewer] });
   const merges = new Merges({ runner, repo: FAKE_REPO });
   const { read, using } = storeAt(file("conductor.db"));

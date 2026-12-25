@@ -13,7 +13,8 @@ import {
   mergeWorld,
   NEEDS_LABEL,
 } from "../../test-support/merge-world.ts";
-import { answer, PR, TICKET, TICKET_BODY } from "../../test-support/review-world.ts";
+import { safely } from "../../test-support/proven-change.ts";
+import { PR, TICKET, TICKET_BODY } from "../../test-support/review-world.ts";
 import type { Attempt } from "../src/api.ts";
 import { buildBrief } from "../src/conductor/brief.ts";
 import { namedTests, shownTests, withoutComments } from "../src/conductor/named-tests.ts";
@@ -183,7 +184,7 @@ it("counts what the guard protects, each name of a rename by itself", () => {
 describe("a finished PR", { timeout: 60_000 }, () => {
   let m: MergeWorld;
   beforeEach(async () => {
-    const ship = answer("ship");
+    const ship = safely();
     m = await mergeWorld([ship, ship, ship]); // high risk by its files, some of them: a group checks it
     Object.assign(m.w.runner.deps, { gh: m.gh }); // so the review watch asks this GitHub too
     m.wantLabel();
