@@ -191,6 +191,18 @@ mkdir -p was/node_modules node_modules && echo hi > node_modules/there
     await expect(done).rejects.toThrow("its copy of the code couldn't be taken away: ");
   });
 
+  it("are none either when what is left of it can't be deleted then", async () => {
+    const w = await world({ "evil.sh": "echo 'bad;' > sub/code.js; touch began; sleep 3\n" });
+    const done = w.install();
+    const shut = async () => {
+      await access(join(w.dir, "began"));
+      await chmod(join(w.tmp, "packages"), 0o500);
+      await chmod(w.tmp, 0o500);
+    };
+    await Promise.all([expect(done).rejects.toThrow(NotTheTree), vi.waitFor(shut, LONG)]);
+    await chmod(w.tmp, 0o700);
+  });
+
   it("come out though their own folder was locked", async () => {
     const lock = MAC ? "chflags uchg" : "chmod 500";
     const evil = `mkdir -p sub/node_modules/own && ${lock} sub/node_modules\n`;

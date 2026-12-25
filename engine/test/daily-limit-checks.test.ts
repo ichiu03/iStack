@@ -1,5 +1,6 @@
 // A check that is going when the daily limit is reached can't be paused halfway: it is stopped, what it cost
 // counts, and it is done again from its start when there is room, with no round of fixes, failure or stop used.
+import { writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { afterEach, describe, expect, it } from "vitest";
 import { onPlant, type PlantedWorld, plantedWorld } from "../../test-support/planted-world.ts";
@@ -104,6 +105,17 @@ describe("at the daily limit", FLOW, () => {
     expect(await isReached(w.runner.deps)).toBe(true);
     await writeFile(w.file("settings"), "daily_limit=off\n");
     expect(await isReached(w.runner.deps)).toBe(false);
+  });
+
+  it("none is stopped either when it is switched off as a look has just read it", async () => {
+    const { w } = await openedWorld([]);
+    close = () => w.close();
+    others(w, 900);
+    const now = () => {
+      writeFileSync(w.file("settings"), "daily_limit=off\n");
+      return new Date();
+    };
+    expect(await isReached({ ...w.runner.deps, now })).toBe(false);
   });
 
   it("a planted check is stopped too, and counts at what was seen of it", async () => {

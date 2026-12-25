@@ -211,6 +211,23 @@ describe("at the daily limit", { timeout: 60_000 }, () => {
     await expect.poll(() => w.last().usd, wait).toBeGreaterThan(360);
     expect(w.last().outcome).toBe("running");
   });
+
+  it("pauses nothing either when it is switched off as a look has just read it", async () => {
+    w = await working("hangs");
+    const [on, off] = [w.runner.deps.settingsFile, w.file("switched-off")];
+    await writeFile(off, "daily_limit=off\n");
+    let reads = 0;
+    Object.defineProperty(w.runner.deps, "settingsFile", {
+      get() {
+        reads += 1;
+        if (reads > 1) return off;
+        w.others(900); // the limit was off before this was spent
+        return on;
+      },
+    });
+    await expect.poll(() => reads, wait).toBeGreaterThan(5); // a run that is being paused isn't looked at
+    expect(w.last().outcome).toBe("running");
+  });
 });
 
 describe("a run nothing is heard of", { timeout: 60_000 }, () => {
