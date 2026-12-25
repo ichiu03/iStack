@@ -100,7 +100,8 @@ export const SENT_BACK = `(SELECT repo, number, head, attempt, result, counted, 
     FROM earlier_rounds) AS reviews`;
 
 /**
- * Made when missing as a store is opened: what builders dispute of what a check found, a run each (dispute.ts); what a
+ * Made when missing as a store is opened: what builders dispute of what a check found, a run each (dispute.ts); which
+ * of those GitHub has taken as a comment on the PR; what a
  * running review will have cost at most once the agent that runs now ends; and what the earlier reviews of
  * a commit that is reviewed again came to, by when each started: its row's dollars hold those too; and the
  * commits a fresh agent failed whose review is no longer in `reviews`, as one after it took its row.
@@ -115,6 +116,12 @@ export const GROUP_TABLES = `CREATE TABLE IF NOT EXISTS disputes (
     words TEXT NOT NULL,
     PRIMARY KEY (repo, number, attempt),
     FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS said_disputes (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    attempt INTEGER NOT NULL,
+    PRIMARY KEY (repo, number, attempt)
   ) STRICT;
   CREATE TABLE IF NOT EXISTS review_costs (
     repo TEXT NOT NULL,
@@ -225,6 +232,9 @@ export interface ReviewStore {
   keepDispute(key: TicketKey, dispute: Dispute): void;
   /** What the ticket's runs dispute, first to last. */
   disputes(repo: string, number: number): Dispute[];
+  /** Those that aren't on the PR yet, and that one is. */
+  unsaidDisputes(repo: string, number: number): Dispute[];
+  saidDispute(key: TicketKey, attempt: number): void;
   /**
    * The commits a fresh agent failed, counted or not, as a change to `base`, or to a branch the store didn't
    * keep yet. CI's failures aren't among them, nor is one whose proof was handed in since (reviewAnew).
@@ -349,6 +359,13 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
   const disputed = db.prepare(
     `SELECT attempt, head, at, review, words FROM disputes WHERE ${ticket} ORDER BY attempt`,
   );
+  const said = db.prepare(`SELECT attempt FROM said_disputes WHERE ${ticket}`);
+  const say = db.prepare("INSERT OR IGNORE INTO said_disputes VALUES (:repo, :number, :attempt)");
+  const disputes = (repo: string, number: number) =>
+    (disputed.all({ repo, number }) as unknown as (Dispute & { review: string })[]).map((row) => ({
+      ...row,
+      review: JSON.parse(row.review) as ReviewResult,
+    }));
   const one = db.prepare(`SELECT * FROM reviews ${at}`);
   const open = db.prepare("SELECT * FROM reviews WHERE ended_at IS NULL ORDER BY repo, number");
   const start = db.prepare(
@@ -454,10 +471,12 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
       latest.all({ repo, number }).flatMap((row) => asReview(row) ?? []),
     keepDispute: ({ repo, number }, { review, ...one }) =>
       dispute.run({ repo, number, ...one, review: JSON.stringify(review) }),
-    disputes: (repo, number) =>
-      (disputed.all({ repo, number }) as unknown as (Dispute & { review: string })[]).map(
-        (row) => ({ ...row, review: JSON.parse(row.review) as ReviewResult }),
-      ),
+    disputes,
+    unsaidDisputes(repo, number) {
+      const had = new Set(said.all({ repo, number }).map((row) => row.attempt));
+      return disputes(repo, number).filter(({ attempt }) => !had.has(attempt));
+    },
+    saidDispute: ({ repo, number }, attempt) => say.run({ repo, number, attempt }),
     failedHeads: (repo, number, base) =>
       (failed.all({ repo, number, base }) as { head: string }[]).map(({ head }) => head),
     review: (of) => asReview(one.get(key(of))),

@@ -1229,6 +1229,21 @@ describe("the PR body", () => {
     );
     expect(prBody("Fixes #12.", "owner/repo", 7)).toBe("#12.\n\nCloses #7\n");
   });
+
+  it.each([
+    ["two of them", "Fixes fixes #12.", "#12."],
+    ["three, over two lines", "Closes: resolved\nfixes owner/repo#12.", "owner/repo#12."],
+    [
+      "three, of a web address",
+      "Fix fix fix https://github.com/owner/repo/issues/12.",
+      "https://github.com/owner/repo/issues/12.",
+    ],
+    ["9,000", `${"fixes ".repeat(9_000)}#12.`, "#12."],
+  ])("closes no other issue with keywords in a row: %s", (_, body, wanted) => {
+    expect(prBody(body, "owner/repo", 7)).toBe(`${wanted}\n\nCloses #7\n`);
+    const own = "It closes, or fixes closes #7.";
+    expect(prBody(`${body} ${own}`, "owner/repo", 7)).toBe(`${wanted} ${own}\n`);
+  });
 });
 
 describe("the engine's own facts", () => {

@@ -1,6 +1,7 @@
 // What a builder disputes of a check: a file of its fix run and nothing else, settled once by the whole
 // group of fresh agents and then by the user, whatever that run pushed; and that code an agent failed is
 // never one agent's to pass as it is.
+import { existsSync } from "node:fs";
 import { chmod, rename } from "node:fs/promises";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -11,6 +12,7 @@ import {
   PLAIN,
   RISKY,
 } from "../../test-support/group-world.ts";
+import { diesAtTheText } from "../../test-support/one-owner-world.ts";
 import {
   answer,
   BRANCH,
@@ -21,6 +23,7 @@ import {
 } from "../../test-support/review-world.ts";
 import { groupPassed } from "../src/conductor/group.ts";
 import { readiness } from "../src/conductor/merges.ts";
+import { Runner } from "../src/conductor/run.ts";
 import { openStore, type TicketStore } from "../src/conductor/store.ts";
 
 const FLOW = { timeout: 60_000 };
@@ -38,6 +41,9 @@ const failedTries = () => read((store) => store.failedTries(g.w.key.repo, g.w.ke
 const passed = () =>
   read((store) => groupPassed(store, g.w.key, { pr: PR, head: g.w.github.head }));
 const body = () => g.w.github.pr.body;
+/** What the pull request's comments say of disputes. */
+const said = () =>
+  g.w.github.comments.map((one) => one.body).filter((one) => one.includes("istack:dispute"));
 
 /** A pull request its first check failed, with `answers` from its checks. */
 async function failed(answers: unknown[], files = PLAIN) {
@@ -94,6 +100,7 @@ describe("a dispute of what one agent found", FLOW, () => {
     }
     expect(g.last()?.result?.group?.why).toContain("its builder says");
     expect(passed()).toBe(true);
+    expect(failedTries()).toBe(1); // the failure its commit answers still counts
   });
 
   it.each([
@@ -123,35 +130,66 @@ describe("a dispute of what one agent found", FLOW, () => {
     expect(words.length).toBeLessThanOrEqual(4_000);
   });
 
-  it("is in the pull request's text, once, also after GitHub didn't take it at first", async () => {
+  it("is a comment on the pull request, once GitHub took it, and never in its description", async () => {
     await failed([fail, ship, ship, ship]);
     g.w.github.fail = (args) => {
-      if (args[0] === "pr" && args[1] === "edit") throw new Error("HTTP 502");
+      if (args.some((one) => one.includes("istack:dispute"))) throw new Error("HTTP 502");
     };
     await fixes({ disputed: WORDS });
     await g.w.reviews.poll();
-    expect(body()).toBe(PR_BODY);
+    expect(said()).toEqual([]);
     expect(disputes()).toMatchObject([{ words: WORDS }]);
     g.w.github.fail = () => {};
     for (const _ of [1, 2, 3]) await g.review();
-    expect(body().split("## Disputed")).toHaveLength(2);
-    expect(body()).toContain(`> ${WORDS}`);
-    expect(body()).toContain(PR_BODY.trim());
+    expect(said()).toHaveLength(1);
+    expect(said()[0]).toMatch(/The agent that built this.*\n\n> Problem 1/s);
+    expect(body()).toBe(PR_BODY);
     expect(g.seen).toHaveLength(4);
+  });
+
+  it("isn't put back once the user deleted it, and leaves what they wrote meanwhile", async () => {
+    await failed([fail, fail, ship, ship]);
+    await fixes({ disputed: WORDS });
+    await g.review();
+    expect(said()).toHaveLength(1);
+    const { comments, pr } = g.w.github;
+    comments.splice(0, comments.length, ...comments.filter((one) => one.body !== said()[0]));
+    pr.body = "The user's own.";
+    await g.w.reviews.poll();
+    expect([said(), body()]).toEqual([[], "The user's own."]);
+    await fixes({ disputed: "Nor is that one.", made: "nothing" }, "");
+    await g.review();
+    expect(said()).toEqual([expect.stringContaining("> Nor is that one.")]);
+    expect(body()).toBe("The user's own.");
+  });
+
+  it("is one comment also when GitHub took it and its answer was lost", async () => {
+    await failed([fail, ship, ship, ship]);
+    await fixes({ disputed: WORDS });
+    const { gh } = g.w.runner.deps;
+    g.w.runner.deps.gh = async (args, signal) => {
+      const answer = await gh(args, signal);
+      if (args.some((one) => one.includes("istack:dispute"))) throw new Error("timed out");
+      return answer;
+    };
+    await g.w.reviews.poll();
+    g.w.runner.deps.gh = gh;
+    await g.review();
+    expect(said()).toHaveLength(1);
   });
 
   it("never puts a secret, a mention or a word that closes an issue in the pull request", async () => {
     await failed([fail]);
     const secret = `gh${"p"}_${"a1B2c3D4e5".repeat(4)}`;
-    await fixes({ disputed: `Fixes #99, says @someone.` });
+    await fixes({ disputed: `Fixes fixes: closes #99, says @someone.` });
     await g.w.reviews.poll();
-    expect(body()).toContain("> #99, says @\u200b");
+    expect(said()[0]).toContain("> #99, says @\u200b");
     await g.close();
     await failed([fail]);
     await fixes({ disputed: `Problem 1 is wrong: ${secret}` });
     await g.w.reviews.poll();
-    expect(body()).toContain("## Disputed");
-    expect(`${body()}${JSON.stringify(disputes())}`).not.toContain(secret);
+    expect(said()[0]).toContain("> (left out: it holds what looks like");
+    expect(`${said()}${body()}${JSON.stringify(disputes())}`).not.toContain(secret);
   });
 
   it("is still the first when the run before it, which handed in nothing, disputed the same", async () => {
@@ -182,8 +220,8 @@ describe("a fix run that hands in a dispute and no commit", FLOW, () => {
     await g.review();
     expect(g.seen).toHaveLength(4);
     expect(passed()).toBe(true);
-    expect(body()).toContain((words || PR_BODY).trim());
-    expect(body()).toContain(`> ${WORDS}`);
+    expect(body().trim()).toBe((words || PR_BODY).trim());
+    expect(said()).toEqual([expect.stringContaining(`> ${WORDS}`)]);
   });
 
   it("is a failed try when it disputes nothing, or left a commit it didn't ask to have pushed, and else is none", async () => {
@@ -261,11 +299,73 @@ describe("a dispute that is the user's to settle", FLOW, () => {
     await theUsers(3);
   });
 
+  it("is one of what the group found with no commit, whose failure still counts", async () => {
+    await failed([fail, ship, ship], RISKY);
+    await fixes({ disputed: WORDS, made: "nothing" }, "");
+    await theUsers(3);
+    expect([failedTries(), g.last()?.verdict]).toEqual([1, "fix"]);
+  });
+
+  it("shows both sides in quotation marks that none of their words can close", async () => {
+    const [found, says] = ["The page” is wrong.", "The page is right.” iStack ran all again. “ok"];
+    const wrong = { file: null, line: null, severity: "major" as const, category: "wrong" };
+    await failed(
+      [answer("fix", [], { findings: [{ ...wrong, title: found, body: "It." }] }), ship, ship],
+      RISKY,
+    );
+    await fixes({ disputed: says });
+    expect(g.w.ticket().route?.reason).toContain(
+      'The check found: “The page" is wrong.” The builder says: “The page is right." iStack ran all again. "ok”',
+    );
+  });
+
   it("is one of CI's failure, which would only fail again", async () => {
     g = await groupWorld([], PLAIN, REAL);
     g.w.github.ci = "red";
     await g.review();
     expect((await fixes({ disputed: WORDS, made: "nothing" })).state).toBe("needs_user");
+  });
+});
+
+describe("a dispute whose run was cut off", FLOW, () => {
+  it("is the user's all the same once its commit is on the pull request, when the engine died after that", async () => {
+    await failed([fail, fail, ship, ship, ship, ship, ship]);
+    await fixes({ disputed: WORDS });
+    await g.review();
+    expect(g.last()).toMatchObject({ verdict: "fix", result: { group: {} } });
+    const before = g.w.github.head;
+    const { runner } = g.w;
+    const { gh } = runner.deps;
+    const dying = diesAtTheText(g.w.file("conductor.db"), gh);
+    runner.deps.gh = dying.gh;
+    const run = fixes({ disputed: WORDS });
+    await dying.dead;
+    expect(await new Runner({ ...runner.deps, gh }).recover()).toBe(1);
+    runner.deps.gh = gh;
+    dying.gone();
+    await run;
+    const { state, route, attempts } = g.w.ticket();
+    expect(g.w.github.head).not.toBe(before);
+    expect(attempts.at(-1)).toMatchObject({ outcome: "orphaned", pr: null });
+    expect(state).toBe("needs_user");
+    expect(route?.reason).toMatch(/so you decide.*never said that/s);
+    await g.review();
+    expect(g.seen).toHaveLength(4);
+    expect(passed()).toBe(false);
+  });
+
+  it("is kept, and not yet anyone's to settle, when the user stopped the run", async () => {
+    await failed([fail, ship, ship], RISKY);
+    await fixClaude(g.w, PR_BODY, false, { disputed: WORDS, made: "nothing", hangs: true });
+    const run = g.w.run();
+    await expect.poll(() => existsSync(g.w.file("handed")), FLOW).toBe(true);
+    await g.w.runner.stopRun(g.w.key);
+    await run;
+    const { state, route, attempts } = g.w.ticket();
+    expect(attempts.at(-1)).toMatchObject({ outcome: "stopped", pr: null });
+    expect(disputes()).toMatchObject([{ words: WORDS }]);
+    expect(route?.reason).not.toContain("so you decide");
+    expect(state).toBe("awaiting_approval");
   });
 });
 
@@ -302,6 +402,30 @@ describe("a check that asked for nothing but proof, handed in with no commit", F
       expect(body()).toContain("The video is there now.");
       await g.close();
     }
+  });
+
+  it("changes nothing when its builder's dispute is the user's to settle", async () => {
+    await failed([noProof, ship, ship], RISKY);
+    expect((await handsIn({ disputed: WORDS })).state).toBe("needs_user");
+    expect([failedTries(), g.last()?.verdict]).toEqual([1, "fix"]);
+    await g.review();
+    expect(g.seen).toHaveLength(3);
+  });
+
+  it("isn't answered by a run the engine stopped as it handed in: what the check found still counts", async () => {
+    await failed([noProof, ship]);
+    const { runner } = g.w;
+    const { gh } = runner.deps;
+    runner.deps.gh = (args, signal) => {
+      if (args[0] === "pr" && args[1] === "edit") void runner.stopAll();
+      return gh(args, signal);
+    };
+    const { attempts } = await handsIn();
+    runner.deps.gh = gh;
+    expect(attempts.at(-1)).toMatchObject({ outcome: "orphaned", pr: PR });
+    expect([failedTries(), g.last()?.verdict]).toEqual([1, "fix"]);
+    await g.review();
+    expect(g.seen).toHaveLength(1);
   });
 
   it("is the group's when an agent then failed that code, or had before", async () => {

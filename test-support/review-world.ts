@@ -592,6 +592,8 @@ export async function openedWorld(answers: unknown[], options: WorldOptions = {}
 export interface Handed {
   made?: "a commit" | "a file" | "nothing";
   disputed?: string;
+  /** It goes on once it has written all that, and says so in the world's file `handed`. */
+  hangs?: boolean;
 }
 
 /**
@@ -602,7 +604,7 @@ export async function fixClaude(
   w: World,
   body: string,
   held = false,
-  { made = "a commit", disputed }: Handed = {},
+  { made = "a commit", disputed, hangs }: Handed = {},
 ): Promise<string> {
   const go = w.file("go");
   if (!held && !existsSync(go)) await writeFile(go, "");
@@ -614,10 +616,11 @@ box=
 while [ $# -gt 0 ]; do [ "$1" = --add-dir ] && box=$2; shift; done
 echo started > '${w.file("started")}'
 while [ ! -e '${go}' ]; do sleep 0.05; done
-${made === "nothing" ? "" : "echo fixed > fix.md"}
+${made === "nothing" ? "" : "echo fixed >> fix.md"}
 ${made === "a commit" ? "git add . && git -c user.name=f -c user.email=f@example.com commit -qm 'Fix what the review found'" : ""}
 ${body && `cat '${w.file("fixed-body.md")}' > "$box/pr-body.md"`}
 ${disputed === undefined ? "" : `cat '${w.file("disputed.md")}' > "$box/disputed.md"`}
+${hangs ? `echo handed > '${w.file("handed")}'; while :; do sleep 0.05; done` : ""}
 echo '{"type":"result","subtype":"success","is_error":false,"result":"done","permission_denials":[]}'
 `;
   await writeFile(join(w.bin, "claude"), script, { mode: 0o755 });

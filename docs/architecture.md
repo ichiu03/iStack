@@ -56,7 +56,7 @@ process calls the engine.
   and `cloud-seal.ts` (what the two send each other, and its encryption), `brief-again.ts` (the brief of a run that goes on with one, and of a last
   look), `pr-waits.ts` (what makes a PR the user's own to settle, and `alwaysAsks`, what always does), `group.ts` (who gets several fresh agents, and whether they passed), `dispute.ts` (what a builder disputes of what a check found, and whose it is to settle), `commit-words.ts` (a run's commit messages, with no mention), `review-judge.ts` (one claimed review, input to comment), `verdict.ts` (claiming a
   review, and what a verdict or the user's Review again does to its ticket), `review-rows.ts` (the
-  `reviews`, `review_pauses`, `review_waits`, `ci_results`, `disputes`, `review_costs`, `earlier_reviews`, `failed_heads` and `earlier_rounds` tables), `launch.ts` (a run from
+  `reviews`, `review_pauses`, `review_waits`, `ci_results`, `disputes`, `said_disputes`, `review_costs`, `earlier_reviews`, `failed_heads` and `earlier_rounds` tables), `launch.ts` (a run from
   issue to claim, shared by Run and by an approval that starts the work), `starts.ts` (`Starts`:
   the watch of those approvals), `start-rows.ts` (their `starts` table), `waits.ts` (the tickets a
   ticket waits for: read and judged), `wait-rows.ts` (the `awaited` table), `watch.ts` (the watches'
@@ -2148,15 +2148,19 @@ on screen, by running what changed. What it showed is kept on the user's Mac.
   (`conductor/dispute.ts`): any text in it is one, an empty or missing file none, and nothing written in a
   PR's description is. One that is there but can't be read is a dispute too. The store keeps the words
   (`disputes`, at most 4,000 characters, with no secret), with what they answer. The engine gives them to
-  the group and puts them in the PR's description under "Disputed", at each look until GitHub has taken it.
+  the group and puts them on the PR as a comment of their own, once for each dispute: a look at the PR tries until
+  GitHub has taken it (`said_disputes`), and never puts back one the user deleted. The PR's description is
+  never written for a dispute.
 - A ticket gets one dispute, then it is the user's (`usersToSettle`):
   - Its first, of what one fresh agent found: the whole group looks, once, whatever else the run pushed. It
     gets both sides, and is told to take neither's word. A run may hand in the dispute and no commit: then
-    that failure no longer counts, and the group checks the same commit. One that disputes nothing, or left
+    that failure no longer counts, and the group checks the same commit, also when proof came with it. One that disputes nothing, or left
     work it didn't commit, failed as before.
   - One of what the group found, whether or not each of them answered, or of what CI did, or a second one on
     the ticket: it goes to the user, with what was found and the builder's words side by side, whatever that
-    run pushed.
+    run pushed, and also when the engine died once that was on its way to the PR.
+  - A run cut short before it handed anything in hasn't had its last word: its dispute is kept, the whole
+    group looks next, and the next run may dispute again.
 - One agent's `ship` is withdrawn, and the group asked, once the ticket turns high risk after it
   (`stillEnough`): a new label, or a new engine whose rules rate its files higher. So is that of the one that
   looked again, when what it looked at isn't a small fix and nothing else by the rules now. Looked at once for

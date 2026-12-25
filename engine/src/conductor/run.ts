@@ -1359,16 +1359,18 @@ function builtEnd(
 }
 
 /**
- * Has the same commit checked again, after a run that handed in proof alone, or one that only disputes what
- * one fresh agent found: that check then no longer counts, nor as a failed try, and the group looks. Not when
- * the dispute is the user's to settle.
+ * Has the same commit checked again, after a run that made no new one. With a dispute the group settles, the
+ * check it disputes no longer counts, nor as a failed try, whether or not proof came with it; with one that
+ * is the user's, nothing changes. Without any, the proof it handed in is looked at.
  */
 function checkAgain(store: TicketStore, { attempt, provedAt, disputes }: Live, end: Verdict): void {
-  if (provedAt && end.outcome === "pr") store.reviewAnew({ ...keyOf(attempt), head: provedAt });
-  if (disputes !== "only") return;
-  const { head, at } = disputeOf(store, attempt) ?? {};
-  if (!head || !at || usersToSettle(store, attempt) !== null) return;
-  store.withdrawReview({ repo: attempt.repo, number: attempt.number, head, started_at: at });
+  const { repo, number } = attempt;
+  const own = disputes && disputeOf(store, attempt);
+  if (own) {
+    const same = disputes === "only" || provedAt !== undefined;
+    if (!same || usersToSettle(store, attempt) !== null) return;
+    store.withdrawReview({ repo, number, head: own.head, started_at: own.at });
+  } else if (provedAt && end.outcome === "pr") store.reviewAnew({ repo, number, head: provedAt });
 }
 
 /** Why the user is needed at once after a run that ended so (Next.stops), or null. */
@@ -1429,9 +1431,13 @@ function noteUnshown(store: TicketStore, { repo, number, route }: RoutedTicket, 
   store.setRoute(repo, number, { ...route, reason: unshown ? `${own}; ${NOT_SHOWN}` : own });
 }
 
-/** Whether a run got to its own end, so that what it disputes is its last word; not when its PR holds a secret. */
-const cameToAnEnd = ({ outcome, reason, pr }: Verdict & { pr: number | null }) =>
-  pr !== null || (outcome === "failed" && !SECRET_IN_PR.test(reason ?? ""));
+/**
+ * Whether a run got to its own end, so that what it disputes is its last word: also one whose commit was on
+ * its way to the PR as its engine died, however its end is recorded. Not when its PR holds a secret.
+ */
+const cameToAnEnd = (store: TicketStore, attempt: Attempt, end: Verdict & { pr: number | null }) =>
+  end.pr !== null ||
+  (!SECRET_IN_PR.test(end.reason ?? "") && (end.outcome === "failed" || store.hasPushed(attempt)));
 
 /** Moves a ticket whose run just ended; answers whether the issue needs the needs-user label. */
 function nextState(
@@ -1448,7 +1454,7 @@ function nextState(
     toUser(store, ticket, `${says}: ${end.reason}`, now);
     return true;
   }
-  const disputed = cameToAnEnd(end) ? usersToSettle(store, attempt) : null;
+  const disputed = cameToAnEnd(store, attempt, end) ? usersToSettle(store, attempt) : null;
   if (disputed !== null) {
     toUser(store, ticket, disputed, now);
     return true;

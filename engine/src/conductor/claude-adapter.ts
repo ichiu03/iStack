@@ -46,7 +46,6 @@ import {
   toolEnv,
 } from "./claude-worker.ts";
 import { withoutMentions } from "./commit-words.ts";
-import { withoutDisputes } from "./dispute.ts";
 import { ELECTRON, electronVars } from "./electron.ts";
 import { evidenceDir, PROVE } from "./evidence.ts";
 import { type Holders, holders } from "./holders.ts";
@@ -732,7 +731,7 @@ export class ClaudeRun implements WorkerRun {
     }
     const gh = forRepo(deps.gh, attempt.repo);
     const view = JSON.parse(await gh(["pr", "view", String(fix.pr), "--json", "body"]));
-    return { ...fix, body: withoutDisputes((view as { body: string }).body) }; // the engine puts them back
+    return { ...fix, body: (view as { body: string }).body };
   }
 
   /** The work an earlier try left, once it is in the clone; without it, the run starts afresh. */

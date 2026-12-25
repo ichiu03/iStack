@@ -3,7 +3,7 @@
 // (review-judge.ts), acts on the verdict (verdict.ts), and posts the one review comment. Also notices a PR merged or closed while its
 // ticket waits on it. Everything that reaches GitHub is this file's plain code; the reviewer only
 // answers. See docs/architecture.md, "Reviewer".
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Attempt, EvidencePage, RoutedTicket, TicketKey } from "../api.ts";
@@ -14,7 +14,7 @@ import {
   readRunLimits,
   reviewBudget,
 } from "../registry.ts";
-import { markStale, postReview } from "../review/comment.ts";
+import { markStale, postOnce, postReview } from "../review/comment.ts";
 import { doneCheck, leftToUser } from "../review/done-check.ts";
 import { readFacts } from "../review/facts.ts";
 import { type PrView, readCi, viewPr } from "../review/gather.ts";
@@ -29,7 +29,7 @@ import { readChecksChanged } from "./check-lines.ts";
 import { NO_CHECKS } from "./clashes.ts";
 import { descendants, signal as signalAll } from "./claude-adapter.ts";
 import { NEVER_FITS, startLimits } from "./dispatch.ts";
-import { withDisputes } from "./dispute.ts";
+import { disputeComment, disputeMarker } from "./dispute.ts";
 import { evidenceOf, keptFiles } from "./evidence-kept.ts";
 import { groupFor, type Now, stillEnough } from "./group.ts";
 import { testsNote } from "./okayed-tests.ts";
@@ -411,7 +411,7 @@ export class Reviews {
     // Noted before a fix run can rewrite the description.
     const said = { tickets: [], body: pr.body, files: [] };
     this.#withStore((store) => cantBeUndone(store, { repo, pr: number }, said));
-    await this.#sayDisputes({ ticket, attempt, pr: number }, pr.body);
+    await this.#sayDisputes(ticket, number);
     if (ticket.state === "needs_user") return this.#putAway(ticket); // reviewed again only when asked
     const last = await this.#lastReview(ticket, number, head);
     if (ticket.state !== "in_review") return this.#fixWaiting(ticket, last, pr);
@@ -424,17 +424,20 @@ export class Reviews {
   }
 
   /**
-   * Puts what the ticket's builders dispute in the PR's description, where it isn't there already. When
-   * GitHub doesn't take it the next look tries again; meanwhile the store has it, and the group is given that.
+   * Puts what the ticket's builders dispute on the PR, a comment for each, once: when GitHub doesn't take one
+   * the next look tries again, and one it took is never put back, so the user can delete it. Meanwhile the
+   * store has the words, and the group is given those.
    */
-  async #sayDisputes({ ticket, attempt, pr }: Watched, now: string): Promise<void> {
-    const disputes = this.#withStore((store) => store.disputes(ticket.repo, ticket.number));
-    const body = withDisputes(now, ticket, disputes);
-    if (body === now || !(await this.#enabled())) return;
-    const file = attempt.log.replace(/\.log$/, ".disputes.md");
+  async #sayDisputes(ticket: RoutedTicket, pr: number): Promise<void> {
+    const { repo, number } = ticket;
+    const unsaid = this.#withStore((store) => store.unsaidDisputes(repo, number));
+    if (!unsaid.length || !(await this.#enabled())) return;
     try {
-      await writeFile(file, body, { mode: 0o600 });
-      await forRepo(this.#gh, ticket.repo)(["pr", "edit", String(pr), "--body-file", file]);
+      for (const one of unsaid) {
+        const comment = disputeComment(ticket, one);
+        await postOnce(this.#gh, repo, pr, { marker: disputeMarker(ticket, one), body: comment });
+        this.#withStore((store) => store.saidDispute(ticket, one.attempt));
+      }
     } catch (error) {
       this.#say(`${id(ticket)}'s disputes`, message(error));
     }

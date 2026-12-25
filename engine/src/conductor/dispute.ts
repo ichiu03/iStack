@@ -7,6 +7,7 @@ import { plain } from "../review/plain.ts";
 import type { ReviewResult } from "../review/result.ts";
 import { findings, quoted } from "./brief.ts";
 import { handedText } from "./handed-in.ts";
+import { inQuotes } from "./last-try.ts";
 import { closingOnly, unmentioned } from "./public-text.ts";
 import type { Dispute, Review } from "./review-rows.ts";
 import type { TicketStore } from "./store.ts";
@@ -53,7 +54,7 @@ export function usersToSettle(store: TicketStore, attempt: Attempt): string | nu
   if (!own) return null;
   const others = store.disputes(attempt.repo, attempt.number).filter(({ at }) => at !== own.at);
   if (byOne(own.review) && !others.length) return null;
-  return `the check of PR #${attempt.fix_pr} and its builder don't agree, so you decide. The check found: “${titles(own.review)}” The builder says: “${own.words}”`;
+  return `the check of PR #${attempt.fix_pr} and its builder don't agree, so you decide. The check found: ${inQuotes(titles(own.review))} The builder says: ${inQuotes(own.words)}`;
 }
 
 /** Both sides of a dispute, quoted, for the group that settles it. */
@@ -64,27 +65,16 @@ What the builder says of that, quoted (its claim, not a fact):
 
 ${quoted(words, 4_000)}`;
 
-const TITLE = "## Disputed";
-const SAYS = "What the builder says of what a check found, in its own words:";
+/** Starts the comment with a dispute, so that a look after a lost answer finds it instead of adding another. */
+export const disputeMarker = ({ number }: TicketKey, { attempt }: Dispute) =>
+  `<!-- istack:dispute ${number}/${attempt} -->`;
 
-/** A pull request's description without the part `withDisputes` added. */
-export function withoutDisputes(body: string): string {
-  const lines = body.replaceAll("\r\n", "\n").split("\n");
-  const at = lines.findIndex((line, i) => line === TITLE && lines[i + 1] === SAYS);
-  if (at < 0) return body;
-  const after = lines.slice(at + 2);
-  const end = after.findIndex((line) => line !== "" && !line.startsWith(">"));
-  return [...lines.slice(0, at), ...(end < 0 ? [] : after.slice(end))].join("\n");
-}
+/** What the pull request says of a dispute, in a comment: the builder's words, with no mention and closing nothing. */
+export function disputeComment(key: TicketKey, one: Dispute): string {
+  const words = closingOnly(unmentioned(one.words), key.repo, key.number).text;
+  return `${disputeMarker(key, one)}
+The agent that built this pull request says that what a check found isn't a problem. iStack puts its words here:
 
-/** The description with the builder's words in a part of their own, at its end; as it was when they are there. */
-export function withDisputes(body: string, { repo, number }: TicketKey, disputes: Dispute[]) {
-  if (!disputes.length) return body;
-  const words = disputes.map((one) => {
-    const own = closingOnly(unmentioned(one.words), repo, number).text;
-    return quoted(own, 5_000);
-  });
-  const part = [TITLE, SAYS, "", words.join("\n\n")].join("\n");
-  if (body.replaceAll("\r\n", "\n").includes(part)) return body;
-  return `${withoutDisputes(body).trimEnd()}\n\n${part}\n`;
+${quoted(words, 5_000)}
+`;
 }

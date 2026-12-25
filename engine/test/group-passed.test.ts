@@ -11,6 +11,7 @@ import {
   groupWorld,
   PLAIN,
 } from "../../test-support/group-world.ts";
+import { onPlant, plantedWorld } from "../../test-support/planted-world.ts";
 import { seededReview } from "../../test-support/review-seed.ts";
 import { answer, PR } from "../../test-support/review-world.ts";
 import { groupPassed } from "../src/conductor/group.ts";
@@ -120,7 +121,7 @@ describe("whether the group passed", { timeout: 60_000 }, () => {
   });
 });
 
-describe("a review kept as passed that shouldn't be", () => {
+describe("a review kept as passed that shouldn't be", { timeout: 60_000 }, () => {
   const EARLIER = "e".repeat(40);
   const checker = (angle: AngleId, said: Checker["said"] = "pass"): Checker => ({
     ...{ angle, said, why: "" },
@@ -131,9 +132,10 @@ describe("a review kept as passed that shouldn't be", () => {
     base: string,
     group: Omit<GroupResult, "why">,
     verdict: "ship" | "fix" = "ship",
+    w = g.w,
   ) =>
-    change((store) => {
-      const { repo, number } = g.w.key;
+    w.inStore((store) => {
+      const { repo, number } = w.key;
       const review = { ...seededReview(repo, number, head), pr: PR, base };
       const result: ReviewResult = {
         ...{ verdict, findings: [], criteria: [], summary: "Fine.", reviewedHead: head },
@@ -160,6 +162,24 @@ describe("a review kept as passed that shouldn't be", () => {
     expect(whole("main")).toBe(true);
     expect(whole("next")).toBe(false);
     expect(whole("main", { ticket: "0".repeat(64) })).toBe(false);
+  });
+
+  it("is a pass, but a planted check's is none, of its own numbers or of the ticket's", async () => {
+    const p = await plantedWorld([onPlant("ship")]);
+    try {
+      await p.plant();
+      const { pr, ticket } = p.seen[1] ?? {};
+      const { number, head = "" } = pr ?? {};
+      expect([number, ticket?.number]).toEqual([expect.any(Number), expect.any(Number)]);
+      const counts = (key: number, of: { pr: number; head: string }) =>
+        p.w.inStore((store) => groupPassed(store, { ...p.w.key, number: key }, of));
+      for (const key of [ticket?.number ?? 0, p.w.key.number])
+        for (const one of [number ?? 0, PR]) expect(counts(key, { pr: one, head })).toBe(false);
+      kept(p.w.github.head, "main", { checkers: all }, "ship", p.w);
+      expect(counts(p.w.key.number, { pr: PR, head: p.w.github.head })).toBe(true);
+    } finally {
+      await p.close();
+    }
   });
 });
 
