@@ -908,7 +908,7 @@ is here keeps the others apart from it once it works on them too.
   for calls and every temp folder whole (`othersPlaces`), as copies of code are in temp folders too, and its own
   clone, outbox, playbooks and temp folders are let back in (`letIn`): for reading, unlike for writing, the
   sandbox puts what is allowed over the folder it is in. No list names another repo, since Claude Code tells the
-  agent what it may not read. The shell of a check and of a rough version is denied the temp folders the same way
+  agent what it may not read. The shell of a check, `pnpm review`'s too, and of a rough version is denied the temp folders the same way
   (`othersTemps`). This is on top of the rule that hides the whole home folder, and only while there is
   another repo: a run that began before one was turned on has that rule alone.
 - **For calls.** `agent-drafts.md` and `rough.md` are one set per repo (`callFile`, `alfred/call-file.ts`):

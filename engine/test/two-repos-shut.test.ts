@@ -1,16 +1,21 @@
 // What a shell of one repo's agent may not read of another's work (engine/src/kept-places.ts), beside the
 // builder's own (two-repos-refused, two-repos-marker): a rough version's and a checking agent's. The folders are
 // shut whole, so none is named by its repo, and the agent's own places in them stay open.
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
-import { checkWorld, script } from "../../test-support/check-world.ts";
+import { afterEach, expect, it, vi } from "vitest";
+import { checkWorld, GREETS, script } from "../../test-support/check-world.ts";
+import { fakePrGh, prWorld } from "../../test-support/github-pr-fake.ts";
+import { originWithPr, PR_ROWS } from "../../test-support/review-fixtures.ts";
 import { type RoughWorld, roughWorld } from "../../test-support/rough-world.ts";
+import { REGISTRY } from "../../test-support/worker-fake.ts";
 import { claudeTemp } from "../src/conductor/claude-worker.ts";
-import { othersTemps } from "../src/kept-places.ts";
+import { othersPlaces, othersTemps } from "../src/kept-places.ts";
+import { readRepo } from "../src/registry.ts";
 import { readRepos } from "../src/repos.ts";
 import { runReview } from "../src/review/port.ts";
+import { main } from "../src/review/review-cli.ts";
 import { reviewers } from "../src/review/reviewers.ts";
 
 const option = (args: string[] = [], name: string) => args[args.indexOf(name) + 1] ?? "";
@@ -22,6 +27,7 @@ const TEMPS = [tmpdir(), "/tmp", "/private/tmp"];
 
 let x: RoughWorld | undefined;
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await x?.close();
   x = undefined;
 });
@@ -63,6 +69,39 @@ it("nor can a checking agent's, whose own two copies stay open to it", {
   expect(reads(args).denyRead).toEqual(expect.arrayContaining(TEMPS));
   const session = option(args, "--session-id");
   expect(reads(args).allowRead).toEqual(expect.arrayContaining([cwd, claudeTemp(session)]));
+});
+
+it("nor can one that `pnpm review` starts by hand", { timeout: 60_000 }, async () => {
+  const w = await checkWorld(script());
+  const file = (name: string) => join(w.root, name);
+  const origin = await originWithPr(await mkdtemp(file("again-")), { "greet.mjs": GREETS });
+  const pr = prWorld(await readRepo(REGISTRY), origin.head);
+  pr.pr.body = PR_ROWS;
+  const env = { ISTACK_REMOTE_URL: origin.url, ISTACK_SETTINGS: file("settings") };
+  const more = { ISTACK_DB: file("conductor.db"), ISTACK_LEDGER: file("ledger.jsonl") };
+  const PATH = `${file("bin")}:${process.env.PATH}`;
+  for (const [name, value] of Object.entries({ ...env, ...more, PATH })) vi.stubEnv(name, value);
+  await writeFile(file("settings"), "repo.octo/second=on\n");
+  await main(["--pr", "7", "--adapter", "fresh-agent"], fakePrGh(pr));
+  const { args } = w.calls().at(-1) ?? {};
+  expect(reads(args).denyRead).toEqual(expect.arrayContaining(TEMPS));
+});
+
+it("a file Finder left where the runs are kept isn't taken for another repo", async () => {
+  const root = await mkdtemp(join(tmpdir(), "istack-shut-"));
+  const at = (kind: string, repo: string) => join(root, kind, repo);
+  for (const kind of ["work", "runs"]) {
+    await mkdir(at(kind, "octo/demo"), { recursive: true });
+    for (const dir of ["", "octo"]) await writeFile(join(at(kind, dir), ".DS_Store"), "");
+  }
+  const run = {
+    ...{ repo: "octo/demo", worktree: at("work", "octo/demo/issue-7-1") },
+    log: at("runs", "octo/demo/issue-7-1.log"),
+  };
+  const shut = () => othersPlaces(run, join(root, "settings"), { own: "octo/demo", others: [] });
+  expect(await shut()).toEqual([]);
+  await mkdir(at("work", "octo/second"));
+  expect(await shut()).toEqual(expect.arrayContaining([join(root, "work"), join(root, "runs")]));
 });
 
 it("the engine tells every checking agent what it keeps, and shuts those folders", async () => {

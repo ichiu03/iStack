@@ -44,7 +44,9 @@ export const othersTemps = async (repos: () => Promise<Repos>): Promise<string[]
 
 /** Whether `root` has a folder of another repo than `repo`: each is in `<root>/<owner>/<name>/` (dispatch.ts). */
 async function hasOthers(root: string, repo: string): Promise<boolean> {
-  const names = (dir: string) => readdir(dir).catch(() => []);
+  // Finder leaves the one of these in any folder that was looked at.
+  const names = async (dir: string) =>
+    (await readdir(dir).catch(() => [])).filter((one) => one !== ".DS_Store");
   const [owner = "", name = ""] = repo.split("/").map((one) => one.toLowerCase());
   const owners = await names(root);
   if (owners.some((one) => one.toLowerCase() !== owner)) return true;
