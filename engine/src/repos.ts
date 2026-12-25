@@ -78,6 +78,10 @@ export function askedRepo(repos: Repos, asked: string | undefined): string {
   return repo;
 }
 
+/** The same, by the files; iStack's own needs no settings, so a line there that is wrong doesn't keep it. */
+export const repoFor = async (settingsFile: string, registryFile: string, asked?: string) =>
+  asked ? askedRepo(await reposOf(settingsFile, registryFile), asked) : readRepo(registryFile);
+
 /** The repos that are on, iStack's own first. */
 export const reposOn = ({ own, others }: Repos): string[] => [
   own,

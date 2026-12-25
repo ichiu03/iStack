@@ -1,6 +1,7 @@
-// `node engine/src/try/cli.ts --pr <n>`: try a pull request. It opens that exact version of the app
+// `node engine/src/try/cli.ts --pr <n>`: try a pull request of iStack's own. It opens that exact version of the app
 // with sample data, and one page that says what changed, what to click, what is proven and what the
 // user has to decide. `--page-only` makes just the page and runs none of the pull request's code.
+// With that, `--repo <owner>/<name>` names another repo that is on: only iStack's own app can be opened yet.
 // `--head <commit>` is the version the user looked at: a pull request that changed since isn't run.
 // Only reads GitHub. See docs/architecture.md, "Trying a pull request".
 import { execFile } from "node:child_process";
@@ -8,10 +9,12 @@ import { lstat, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs, promisify } from "node:util";
+import { settingsPath } from "../api.ts";
 import { runCli } from "../cli-run.ts";
 import { toolEnv } from "../conductor/claude-worker.ts";
 import { type Gh, runGh } from "../gh.ts";
-import { readRepo, registryPath } from "../registry.ts";
+import { registryPath } from "../registry.ts";
+import { repoFor } from "../repos.ts";
 import { doneCheck } from "../review/done-check.ts";
 import { readFacts } from "../review/facts.ts";
 import { appCopy, openApp } from "./app.ts";
@@ -21,11 +24,12 @@ import { renderPage } from "./page.ts";
 import { readPictures } from "./pictures.ts";
 import { COMMIT, readPull, type TryPull } from "./pull.ts";
 
-const USAGE = `Usage: node engine/src/try/cli.ts --pr <n> [--head <commit>] [--page-only] [--notes <file.json>] [--debug-port <port>]`;
+const USAGE = `Usage: node engine/src/try/cli.ts --pr <n> [--head <commit>] [--page-only [--repo <owner>/<name>]] [--notes <file.json>] [--debug-port <port>]`;
 
 export interface TryDeps {
   gh: Gh;
-  repo: () => Promise<string>;
+  /** The repo asked for, which must be on; iStack's own when none is. */
+  repo: (asked?: string) => Promise<string>;
   env: NodeJS.ProcessEnv;
   say: (line: string) => void;
   /** Shows a page to the user, in what the Mac opens such a file with. */
@@ -56,7 +60,10 @@ async function show(file: string): Promise<void> {
 /** ISTACK_REGISTRY and ISTACK_REMOTE_URL, for tests, are the engine's (main.ts). */
 const realDeps = (): TryDeps => ({
   gh: runGh(),
-  repo: () => readRepo(process.env.ISTACK_REGISTRY || registryPath(import.meta.dirname)),
+  repo: (asked) => {
+    const registry = process.env.ISTACK_REGISTRY || registryPath(import.meta.dirname);
+    return repoFor(settingsPath(process.env), registry, asked);
+  },
   ...(process.env.ISTACK_REMOTE_URL && { url: process.env.ISTACK_REMOTE_URL }),
   env: toolEnv(process.env),
   say: (line) => console.log(line),
@@ -69,6 +76,7 @@ function options(argv: string[]) {
     options: {
       pr: { type: "string" },
       head: { type: "string" },
+      repo: { type: "string" },
       "page-only": { type: "boolean" },
       notes: { type: "string" },
       "debug-port": { type: "string" },
@@ -77,12 +85,15 @@ function options(argv: string[]) {
   if (!/^[1-9]\d{0,8}$/.test(values.pr ?? "")) throw new Error(`Which pull request?\n${USAGE}`);
   const { head } = values;
   if (head !== undefined && !COMMIT.test(head)) throw new Error(`--head is a commit\n${USAGE}`);
+  if (values.repo && !values["page-only"])
+    throw new Error(`iStack can only make the page of another repo's pull request yet\n${USAGE}`);
   const port = values["debug-port"];
   if (port !== undefined && !/^\d{4,5}$/.test(port)) {
     throw new Error(`--debug-port must be a port number\n${USAGE}`);
   }
   const number = Number(values.pr);
-  return { number, head, pageOnly: values["page-only"], notes: values.notes, port };
+  const { repo: asked, notes } = values;
+  return { number, head, asked, pageOnly: values["page-only"], notes, port };
 }
 
 /** The page about the pull request, as HTML. */
@@ -155,9 +166,9 @@ async function tryApp(
 }
 
 export async function main(argv: string[], deps: TryDeps = realDeps()): Promise<string> {
-  const { number, head, pageOnly, notes: file, port } = options(argv);
+  const { number, head, asked, pageOnly, notes: file, port } = options(argv);
   const { gh, say } = deps;
-  const [repo, notes] = await Promise.all([deps.repo(), readNotes(file)]);
+  const [repo, notes] = await Promise.all([deps.repo(asked), readNotes(file)]);
   const pull = await readPull(gh, repo, number);
   if (head !== undefined && head !== pull.head) throw new Error(CHANGED);
   say(`Pull request #${number} of ${repo}, commit ${pull.head}`);
