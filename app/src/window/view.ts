@@ -290,6 +290,8 @@ export interface TicketView {
   where: string;
   goal: string | null;
   reasoning: string | null;
+  /** The proof the user wants to see; left out when the ticket doesn't say. */
+  wanted?: string;
   done: DoneRow[];
   /** The existing tests a yes to it okays; left out when it names none. */
   tests?: TestsView;
@@ -569,6 +571,8 @@ export interface DraftView {
   title: string;
   goal: string;
   reasoning: string;
+  /** As TicketView's. */
+  wanted?: string;
   done: { id: string; text: string; check: string | null }[];
   /** As TicketView's. */
   tests?: TestsView;
@@ -748,6 +752,8 @@ export const IDS = {
   where: "ticket-where",
   goal: "ticket-goal",
   reasoning: "ticket-reasoning",
+  /** The proof the user wants to see, in the ticket and in a draft. */
+  wanted: "proof-wanted",
   /** One per done item, with `data-proof`: the proof's state, or "none". */
   done: "ticket-done",
   /** One per existing test it changes, in the ticket and in a draft; or why they can't be read. */

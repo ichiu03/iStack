@@ -24,7 +24,7 @@ import { decisionLine } from "./decision-parts.ts";
 import { adviceLine, groupBox, groupHeading, noteLine, parts } from "./group-parts.ts";
 import { toDrafts } from "./problem-parts.ts";
 import { repoName } from "./repo-name.ts";
-import { PART, readingOrder, testsPart } from "./review-parts.ts";
+import { askedParts, PART, readingOrder } from "./review-parts.ts";
 import { toRough } from "./rough-parts.ts";
 import { checksBody, doneResults, seeBody } from "./see-parts.ts";
 
@@ -350,7 +350,7 @@ const text = (ticket: TicketView, act: Act): Child[] => [
   ticket.text && h("p", { class: "arc-text", "data-testid": IDS.text }, ticket.text),
   ...sections(ticket),
   checkersPart(ticket, (title, body) => section(title, "arc-tests", body)),
-  ticket.tests && section(PART.tests, "arc-tests", testsPart(ticket.tests)),
+  ...askedParts(ticket, (title, body) => section(title, "arc-tests", body)),
   decisionLine(ticket, act, "arc-button arc-small"),
   ticket.model || ticket.why ? footer(ticket, act) : null,
 ];

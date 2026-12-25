@@ -14,7 +14,7 @@ const NAMED = [
   ...["main-checks.ts", "merges.ts", "named-tests.ts", "okayed-tests.ts", "pr-waits.ts"],
   ...["proof-brief.ts", "proof-desk.ts", "review-judge.ts", "review-rows.ts", "reviews.ts"],
   ...["risk.ts", "secrets.ts", "skill-edit.ts", "switched-off.ts", "switched-off-rows.ts"],
-  ...["undo.ts", "undo-git.ts", "undo-words.ts", "verdict.ts"],
+  ...["undo.ts", "undo-git.ts", "undo-words.ts", "verdict.ts", "wanted-proof.ts"],
 ];
 /** Told of as every one whose name begins so. */
 const FAMILIES = ["cloud-", "evidence", "planted"];
