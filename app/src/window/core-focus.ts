@@ -122,11 +122,15 @@ export function fitAll(): void {
 /** Refits the bar and the call as the keyboard comes and goes, and once a press has had its click. */
 function watchBar(): void {
   let at = [0, 0];
-  const released = () =>
+  let presses = 0;
+  const released = () => {
+    const press = presses;
     setTimeout(() => {
+      if (press !== presses) return; // another began meanwhile, which has a release of its own
       pressing = false;
       fitAll();
     });
+  };
   document.defaultView?.addEventListener("resize", fitAll);
   document.addEventListener("focusin", fitAll);
   document.addEventListener("focusout", ({ relatedTarget }) => relatedTarget || fitAll());
@@ -136,6 +140,7 @@ function watchBar(): void {
   document.addEventListener(
     "pointerdown",
     (event) => {
+      presses += 1;
       pressing = true;
       held(event);
     },
