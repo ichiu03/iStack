@@ -418,7 +418,7 @@ change 4.2; those stay as built until their replacement is in.
 - Proof: a test for each role, and a window test of the settings.
 - Risk: medium. Waits for: nothing. Reviewer: no. Lock: yes.
 
-**10.2 The daily limit is the only limit**
+**10.2 The daily limit is the only limit** (in, #185)
 - Passes when: (a) no ticket, plan or check has a time or money limit of its own; (b) what running work has spent so far counts as it goes; (c) at the limit, running work is saved and paused, nothing new starts, and it goes on from there when there is room, with no try used; (d) an agent that goes quiet is still noticed; (e) with the limit switched off nothing is paused.
 - Not in the cloud yet: a run there can't be saved as it goes until step 4 of 10.4, so it keeps fixed limits and isn't paused.
 - Proof: tests with several runs at once on the Mac and in the cloud, a restart while paused, and midnight passing.
@@ -883,3 +883,11 @@ change 4.2; those stay as built until their replacement is in.
   the same code passed in #189's run. #190 gives the unit tests one limit of 30 seconds, and brings #187's last test fix and the held press that a late release ended. #189's "New tests" was red for one
   file it couldn't judge (`ci/test/small-pr.test.ts`), and its Mac job never got a machine. #185's join of product questions (55c3c4f4) is read, with nothing to redo: a pause keeps open questions, an
   answer starts nothing over the limit, and the two waits are told apart. Step 5 (new packages in a part) may push now.
+- 2026-12-25, 09:26: #190 (the unit tests' time limit, the held press) is in (b57a7a87); its "New tests" was red for one test that pins what didn't change. 10.4's step 5, new packages in a part, is up as
+  the draft #191: what an agent's part brings is installed behind a lock that reaches only the package registry, and only `node_modules` folders come out. Read by me, and its lock tests pass on this Mac
+  behind the real lock, a hard link to a file outside included. Three of its tests failed on a Mac for the test's own sake (there every install has a lock, so none could say it ran outside one) and
+  tell by another mark now. The lock's files are protected and high risk now too. One fresh check of it runs. #185 (10.2) holds all of this but #191, has its text, and waits for GitHub; whichever of
+  the two is second joins the other, as a check's budget, which #191 measures an install by, is gone in #185.
+- 2026-12-25, 09:38: 10.2 (the daily limit is the only limit) is in with #185 (9a40de69): 70 of 75. `check` passed at 5d3c689a; its macos-15 job never got a machine and "New tests" was still running.
+  GitHub couldn't make the merge itself (two merge bases), so this log was joined once more; nothing but this file differs from what was tested. Its join with #191 is made on this Mac (6f2a0c5f, 124
+  related tests pass): a check has no budget of its own any more, so an install in one has its ten minutes. It is pushed once the fresh check of #191 has answered. Left: 10.4, 10.9, 10.13.
