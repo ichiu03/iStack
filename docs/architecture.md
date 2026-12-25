@@ -1018,7 +1018,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
   since an app launched from Finder gets only the system PATH.
 - Sync (`syncTickets`) lists the repo's open issues
   labelled `status:triage` through `gh issue list`, then `gh issue view`s each of its tickets the
-  store still has as `open` that the list left out, and sets its `github` to `closed`,
+  store still has as `open` that the list left out, six at a time, and sets its `github` to `closed`,
   `unlabelled`, or `gone` when gh can't resolve the issue (deleted), keeping the last facts. It
   writes only GitHub facts (never `state`), all in one transaction after every gh call succeeded,
   and moves `updated_at` only on a real change, so a second sync changes nothing. A list of 1000
