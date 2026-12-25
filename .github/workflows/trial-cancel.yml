@@ -28,7 +28,6 @@ jobs:
       - name: Work
         run: exec node .github/actions/trial-loop/work.mjs "$FOLDER" 900 5 
       - name: End the loop by cancel
-        if: always()
         cancel: saves
       - name: Last file
         if: always()
