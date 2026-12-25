@@ -34,7 +34,6 @@ export async function orSay<T>(words: string, work: Promise<T>): Promise<T> {
 
 /** What claude's own failures mean, by what it says of them. */
 const CLAUDE: [RegExp, string][] = [
-  [/error_max_budget/, "Alfred reached his dollar limit for one request and stopped."],
   [
     SIGNED_OUT,
     "Claude Code isn't signed in on this Mac. Run claude in a terminal, sign in, and try again.",

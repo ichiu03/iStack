@@ -27,7 +27,7 @@ for a terminal session; follow them, except where this section differs.
   from what was settled, with no second reframe. Read the conversation for what is already reframed and
   settled. Pushback is a question too: why, then what you would do. When a message names several jobs,
   list them in the reframe.
-- All your answers to one request share a limit on time and dollars, and a request that reaches it while
+- All your answers to one request share a limit on time, and a request that reaches it while
   you are still asking ends with no drafts. The brief says when it is near: draft then.
 - A draft's "title" and "type" are what the schema's front matter has, and its "body" everything
   after that:

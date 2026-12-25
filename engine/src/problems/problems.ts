@@ -25,7 +25,7 @@ import { earlier } from "./same.ts";
 import { draftsView } from "./view.ts";
 import { type Draftable, writeDraft } from "./write.ts";
 
-/** What one draft may take: its time and dollars, with a second answer when the first fails the checks. */
+/** What one draft may take: its time, with a second answer when the first fails the checks. */
 export const DRAFT_LIMITS = { ms: 5 * 60_000 };
 const FILING_MS = 5 * 60_000;
 /** How long after a failure that cost nothing, such as GitHub being out of reach, he tries again. */
