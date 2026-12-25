@@ -99,6 +99,20 @@ describe("a high-risk ticket", { timeout: 60_000 }, () => {
     expect(second?.brief).not.toContain("saved-work");
   });
 
+  it("asks about the copy in which the plan's run changed something, and deletes any other", async () => {
+    await start("plans-and-commits");
+    await w.go();
+    const copy = w.attempts()[0]?.worktree ?? "";
+    const asked = { attempt: 1, holds: expect.stringContaining("1 commit"), going: false };
+    expect(await w.shown()).toMatchObject({ category: "needs_yes", copies: [asked] });
+    expect(existsSync(copy)).toBe(true);
+    await w.close();
+    await start("plans");
+    await w.go();
+    expect((await w.shown()).copies).toBeUndefined();
+    expect(existsSync(w.attempts()[0]?.worktree ?? "")).toBe(false);
+  });
+
   it("is built by the same agent once the user okays its plan, with that plan and every rule", async () => {
     await start("plans", "pr");
     await w.go();

@@ -243,7 +243,7 @@ function until(done: () => boolean) {
 
 /** Behaviour `look`: neither arm goes on before both have the other's folder open. */
 function look() {
-  const denied = flag("--settings").match(/\/tmp\/ist-[0-9a-f]{8}/g) ?? [];
+  const denied = flag("--settings").match(/\/[^"]*\/ist-[0-9a-f]{8}/g) ?? [];
   const other = denied.find((one) => one !== env.CLAUDE_CODE_TMPDIR) ?? "";
   until(() => existsSync(other));
   openSync(other, "r");

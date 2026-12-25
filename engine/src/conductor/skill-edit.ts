@@ -6,12 +6,13 @@
 // Untrusted: only words in the skill's own pages, each found where the draft says, never a script of it,
 // and nothing that does something by itself as an agent loads the skill (noOrders). The pull request shows
 // what it changes, so the user reads it before they add the label.
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { plain } from "../review/plain.ts";
 import { provingSkill } from "../work-skills.ts";
 import { skillEditFile } from "./claude-worker.ts";
+import { removeTemp } from "./delete.ts";
 import { inRepo } from "./handed-in.ts";
 import {
   type Clone,
@@ -187,7 +188,7 @@ async function commitPages(
     const what = `Update the ${basename(skill)} skill for this change`;
     return await g("commit-tree", tree, "-p", tip, "-m", what);
   } finally {
-    await rm(index, { recursive: true, force: true });
+    await removeTemp(index);
   }
 }
 

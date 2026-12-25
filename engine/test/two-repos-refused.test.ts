@@ -4,7 +4,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { alfredWorld, REPO, ticketBody } from "../../test-support/alfred-world.ts";
 import { isAlive } from "../../test-support/alive.ts";
@@ -125,15 +125,14 @@ it(
     // Whole, so that no repo is named: Claude Code tells the agent what it may not read.
     for (const place of ["work", "runs", "rough", "rough-asked", "calls", "agent-drafts.md"])
       expect(denyRead).toContain(file(place));
-    for (const place of [file("rough.md"), await realpath(tmpdir()), await realpath("/tmp")])
+    for (const place of [file("rough.md"), await realpath(file("temp")), await realpath("/tmp")])
       expect(denyRead).toContain(place);
     expect(JSON.stringify(call)).not.toMatch(/octo\/second/);
     // What is allowed in a folder that is shut stays open: the sandbox's own rule for reading.
     const { worktree = "", log = "" } = attempt ?? {};
     const beside = ["out", "tmp", "playbooks"].map((end) => log.replace(/log$/, end));
-    expect(allowRead).toEqual(
-      expect.arrayContaining([worktree, ...beside, claudeTemp(attempt?.session ?? "")]),
-    );
+    const claude = join(file("claude-temp"), basename(claudeTemp(attempt?.session ?? "")));
+    expect(allowRead).toEqual(expect.arrayContaining([worktree, ...beside, claude]));
     for (const place of allowRead) expect(place).not.toBe(file("work"));
     expect(worktree.startsWith(file(`work/${repo}/`))).toBe(true);
   },

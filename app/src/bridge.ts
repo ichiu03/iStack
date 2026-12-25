@@ -11,10 +11,12 @@ import type {
   CallAnswer,
   CallsView,
   CatchUpAnswer,
+  CleanedLeftovers,
   CloudSetting,
   DailyLimitSetting,
   Effort,
   EvidencePage,
+  Leftovers,
   Look,
   LookedAt,
   LookSetting,
@@ -135,6 +137,15 @@ export interface IstackBridge extends AlfredBridge {
   dispatch(key: TicketKey): Promise<void>;
   /** Stops the run going on a ticket; answers once that has ended, which can take a while. */
   stop(key: TicketKey): Promise<RoutedTicket>;
+  /** The user's word on work which is nowhere else, a run's copy or what was saved, by its `print` (CopyQuestion). */
+  answerCopy(
+    key: TicketKey,
+    answer: { attempt: number | null; print: string; choice: "keep" | "delete" },
+  ): Promise<RoutedTicket>;
+  /** What iStack left on this Mac, which can take a while to find. */
+  leftovers(): Promise<Leftovers>;
+  /** Deletes of what the user was `shown`, by id, what is clean, and what isn't only with a `yes`. */
+  cleanLeftovers(ids: { shown: string[]; yes: string[] }): Promise<CleanedLeftovers>;
   /** Ends a pause of automatic reviews. */
   resumeReviews(): Promise<ReviewsState>;
   /** Whether the user has the window in front of them, on a screen that isn't locked. */
@@ -202,6 +213,8 @@ export type Channel =
   | "conductor:log"
   | "conductor:decisions"
   | "evidence:get"
+  | "leftovers:get"
+  | "leftovers:clean"
   | "try:start"
   | "try:stop"
   | "alfred:get"

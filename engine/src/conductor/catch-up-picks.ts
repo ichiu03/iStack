@@ -49,6 +49,9 @@ export interface Known {
 const pick = (what: string, why: string): CatchUpPick => ({ pick: what, why });
 const none = (why: string): CatchUpPick => ({ pick: null, why });
 
+/** The pick for work that is only on this Mac. */
+export const COPY = none("Only you know whether that work is still worth anything.");
+
 /** The pick for a finished PR nothing speaks against. */
 export const MERGE = "Merge it.";
 const NOT_YET = "Don't merge it yet.";
@@ -534,12 +537,13 @@ const TODO: Record<CatchUpWaiting["for"] | Closer, string> = {
   limit_undo: "Raise or switch off the daily limit in the settings, or undo your yes.",
   limit_again: "Raise or switch off the daily limit in the settings, or stop it.",
   sent_back: "Say what to change, or put it back in line.",
+  copy: "Keep that work, or delete it for good.",
   main: "Do what that asks for on GitHub.",
 };
 
 /** The same for a ticket of that status on GitHub: one that isn't open work can't be gone on with. */
 export function todoFor(what: keyof typeof TODO, github: GithubStatus): string {
-  if (github === "open" || ["check", "label", "main"].includes(what)) return TODO[what];
+  if (github === "open" || ["check", "label", "main", "copy"].includes(what)) return TODO[what];
   const reopen = REOPEN[github];
   return reopen ? `Leave it, or ${reopen} to go on with it.` : "Leave it.";
 }
@@ -574,6 +578,7 @@ export const WHAT: Record<
   limit: "You said yes to it, but it can never start under the daily limit.",
   limit_review: "It is built, but its review can never start under the daily limit.",
   sent_back: "You sent it back, and it waits for you to say what to change.",
+  copy: "Some of its work is only on this Mac, and waits for you to keep or delete it.",
   main: "Main waits for you since it was merged.",
 };
 
@@ -594,6 +599,7 @@ const URGENT: Record<CatchUpWaiting["for"], number> = {
     limit: 3,
     yes: 5,
     sent_back: 6,
+    copy: 7,
   },
 };
 const RISK = ["high", "medium", "low"];

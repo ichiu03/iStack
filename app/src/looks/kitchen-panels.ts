@@ -17,6 +17,7 @@ import {
 } from "../window/view.ts";
 import { changing, checklist, field, filedNews, withTickets } from "./alfred-parts.ts";
 import { autopilotSettings } from "./autopilot-parts.ts";
+import { leftovers } from "./clean-up-parts.ts";
 import { decisionBody } from "./decision-parts.ts";
 import { art, button, choices, icon, part } from "./kitchen-parts.ts";
 import { modelRows } from "./model-rows.ts";
@@ -276,6 +277,7 @@ function drawSettings(settings: SettingsView, act: Act): Child {
       ...{ section: "k-setting-block", hint: "k-check", error: "k-error" },
       ...{ form: "k-staff-add", button: "k-soft" },
     }),
+    leftovers(settings.leftovers, act, { button: "k-soft", error: "k-error" }),
     drawStaff(names, act), // last: it grows with the list
   );
 }

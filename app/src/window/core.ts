@@ -29,6 +29,7 @@ import {
   type Shortcut,
   toTop,
 } from "./core-focus.ts";
+import { leftoversPart } from "./core-leftovers.ts";
 import { lookingPart } from "./core-looking.ts";
 import { plainLog } from "./core-names.ts";
 import { listed, ordered, selectedTicket, takeOrder } from "./core-order.ts";
@@ -743,6 +744,17 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     save: (login, keep) => save(() => bridge.setOutside(login), keep, "outsiderError"),
   });
 
+  const leftovers = leftoversPart({ state, bridge, changed: () => draw() });
+
+  /** The user's word on a copy of the ticket on show, as that says it is. */
+  function copy(attempt: number | null, choice: "keep" | "delete") {
+    const ticket = selectedTicket(state);
+    const asked = ticket?.copies?.find((one) => one.attempt === attempt && !one.going);
+    if (!ticket || !asked || Date.now() - swapped < UNREAD_MS) return;
+    turnedTo(idOf(ticket));
+    const answer = { attempt, print: asked.print, choice };
+    return write(ticket, `${choice} the unsaved work of`, () => bridge.answerCopy(ticket, answer));
+  }
   const autopilot = autopilotPart({ bridge, state, changed: draw, refresh: () => refresh() });
   const plan = planPart({
     ...{ state, changed: draw, ticket: () => selectedTicket(state) },
@@ -900,13 +912,12 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     },
     setLook: ({ look }) => setLook(look),
     toggle: ({ id }) => toggle(id),
+    ...{ ...names, ...leftovers, ...plan, ...taste },
+    copy: ({ attempt, choice }) => copy(attempt, choice),
     roleModel: ({ role, model }) => setRole(role, { model }),
     roleEffort: ({ role, effort }) => setRole(role, { effort }),
-    ...names,
     ...outsider,
     ...autopilot.handlers,
-    ...plan,
-    ...taste,
     ...calls.handlers,
     ...problems.handlers,
     rough: (intent) => {
@@ -989,7 +1000,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   /** The buttons that go, or swap for another under the pointer, once they are pressed. */
   const ONCE = [
     ...[IDS.action, IDS.noticeAction, IDS.tastePick, IDS.reportButton],
-    ...[IDS.autopilotAction, IDS.autopilotOff],
+    ...[IDS.autopilotAction, IDS.autopilotOff, IDS.copyChoice, IDS.cleanLeftovers],
   ];
   /** The click before this one was on one of those. */
   let pressedOnce = false;

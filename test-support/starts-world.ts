@@ -16,8 +16,8 @@ import type { WorkerAdapter, WorkerContext } from "../engine/src/conductor/worke
 import type { Gh } from "../engine/src/gh.ts";
 import { startEngine } from "../engine/src/server.ts";
 import { fakeCaffeinate } from "./caffeinate-fake.ts";
-import { FAKE_REPO, world } from "./github-fake.ts";
-import { fakeRunGh, REGISTRY, type RunIssue } from "./worker-fake.ts";
+import { FAKE_REPO, issue, world } from "./github-fake.ts";
+import { DOCS_TICKET, fakeRunGh, REGISTRY, type RunIssue } from "./worker-fake.ts";
 
 /** One run the fake worker was given, and how the test ends it. */
 interface GivenRun {
@@ -185,3 +185,7 @@ export async function startsWorld(...issues: RunIssue[]) {
 }
 
 export type StartsWorld = Awaited<ReturnType<typeof startsWorld>>;
+
+/** The same, with docs tickets of these numbers. */
+export const docsWorld = (...numbers: number[]) =>
+  startsWorld(...numbers.map((number) => issue(number, DOCS_TICKET)));

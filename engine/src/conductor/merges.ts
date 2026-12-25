@@ -40,7 +40,14 @@ import {
 import type { SeenTip } from "./retest-rows.ts";
 import type { Review } from "./review-rows.ts";
 import { evidence, settlePr, unproven } from "./reviews.ts";
-import { type ChangedFile, type ChangeRisk, changeRisk, isLevel, MOST_FILES } from "./risk.ts";
+import {
+  type ChangedFile,
+  type ChangeRisk,
+  changeRisk,
+  isLevel,
+  MOST_FILES,
+  rulesOf,
+} from "./risk.ts";
 import type { Runner } from "./run.ts";
 import { bodyFacts, openStore, type TicketStore } from "./store.ts";
 import {
@@ -75,7 +82,7 @@ export interface MergesDeps {
   repo: string;
   /** How often to look; shorter in tests. */
   pollMs?: number;
-  /** The rules that rate a change's files; the engine's own `.istack/risk.yaml` unless a test says. */
+  /** iStack's own rules that rate a change's files: the engine's `.istack/risk.yaml` unless a test says. */
   riskFile?: string;
 }
 
@@ -230,7 +237,7 @@ export interface Latest extends Standing {
 /** What `readiness` goes by besides the store and GitHub. */
 export interface ReadinessTerms {
   now: () => Date;
-  /** The rules that rate a change's files; the engine's own unless a test says. */
+  /** iStack's own rules that rate a change's files; the engine's unless a test says. */
   riskFile?: string;
   /** The user's setting merges by itself, as when left out; else only what autopilot covers takes turns. */
   setting?: boolean;
@@ -357,6 +364,7 @@ export async function readiness(
   const { head } = checked.pr;
   const tests = await guarded(gh, repo, pr, base, files);
   const page = { ...checked, checks: checksChanged(files, tests.changes, checked) };
+  const rules = await rulesOf(gh, repo, terms.riskFile);
   const { waits, left } = await clashOf(gh, { repo, files }, others, filesOf);
   const ours = await isOurs(store, gh, ticket, { headRefOid: head, baseRefName: base });
   // Last, and together: what the user did to either while the rest was read still counts.
@@ -364,7 +372,7 @@ export async function readiness(
     viewMerge(gh, repo, pr),
     fetchIssue(forRepo(gh, repo), repo, number),
   ]);
-  const risk = await changeRisk(facts.risk, files, terms.riskFile);
+  const risk = await changeRisk(facts.risk, files, rules);
   const asks = alwaysAsks(store, {
     ...{ repo, pr, tests, labels: view.labels, guard: page.guard.state === "needs-label" },
     ...{ agreed, now: body, body: view.body, files },

@@ -24,12 +24,34 @@ Each folder is one case. No test runner, lint or duplicate check reads this fold
   - `hidden_tests`: shell commands, run from the checkout root after `pnpm install` and
     `git apply hidden-tests.patch`; each must fail at the base commit and pass at the fix
   - `hidden_test_sources`: where each hidden file came from
-  - `flaky_tests`: full names of base-suite tests that flake; they're left out of the suite runs
-    and never used to grade. A test in a `describe` is named as Vitest prints it, with ` > `
-    between the parts; any other separator matches nothing, so the test still runs
+  - `flaky_tests`: full names of base-suite tests that flake, or that can't pass in grading's sandbox
+    whatever the attempt did (`notes` says why; validation runs outside it, so only a whole run in the
+    container shows one); they're left out of the suite runs and never used to grade. A test in a
+    `describe` is named as Vitest prints it, with ` > ` between the parts; any other separator matches
+    nothing, so the test still runs
   - `ticket_edit`, `left_out` (PR tests not used, and why), `notes` (fairness caveats)
 
 The whole existing suite at the base commit (`pnpm test`) is the PASS_TO_PASS set.
+
+### A big ticket
+One outcome built as several changes that need each other, in three parts or more. Its folder is the
+same but for this:
+- `ticket.md` is written for the case, in the form of today's tickets
+  (`.claude/skills/alfred/ticket-schema.md`), as the issues are in an older one or asked for a part only:
+  the goal, checks that pass or fail, the proof wanted, what is known and real limits, never how to build
+  it. "Interfaces" is there too, with every name and sentence the hidden tests need. `ticket_edit` says
+  what it was written from.
+- `meta.yaml` has `parts` in place of `hidden_tests`: `<name>: <command>` items, one per part that can be
+  checked by itself. Each must fail at the base commit and pass at the fix, and `-t` must match a test, as
+  Vitest passes when it matches none.
+- `earlier_prs`, when several PRs in a row built it, oldest first: `#<pr>, issue #<issue>, merged as <commit>`
+  items (`no issue` for one without). `source_pr` and `fix_commit` are the last one's, `base_commit` is
+  where the first was cut from. An attempt may make the protected changes of each, and naming any of
+  them voids it.
+- `source_issue: none` for a PR without an issue (any case may say so). `base_commit` is then the main
+  branch just before the merge when the PR was cut from an older one.
+
+An attempt is told only the ticket: neither the parts nor that they are checked one by one.
 
 A case is immutable once frozen. A fix makes a new case id: the old one with `-2` (then `-3`), and
 `notes` saying what changed and why.

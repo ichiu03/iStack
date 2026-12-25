@@ -3,7 +3,7 @@
 // (review-judge.ts), acts on the verdict (verdict.ts), and posts the one review comment. Also notices a PR merged or closed while its
 // ticket waits on it. Everything that reaches GitHub is this file's plain code; the reviewer only
 // answers. See docs/architecture.md, "Reviewer".
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Attempt, EvidencePage, RoutedTicket, TicketKey } from "../api.ts";
@@ -39,6 +39,7 @@ import { settledFirst } from "./clash-turns.ts";
 import { clashWaits, NO_CHECKS, ONLY_GITHUB } from "./clashes.ts";
 import { descendants, signal as signalAll } from "./claude-adapter.ts";
 import { toolEnv } from "./claude-worker.ts";
+import { removeTemp } from "./delete.ts";
 import { NEVER_FITS, startLimits } from "./dispatch.ts";
 import { disputeComment, disputeMarker } from "./dispute.ts";
 import { evidenceOf, keptFiles } from "./evidence-kept.ts";
@@ -1061,7 +1062,7 @@ export class Reviews {
       this.#discard(review, { usd: bill.usd, failed: bill.ran }); // only if it is still open
       this.#waits(review, why);
     } finally {
-      if (dir) await rm(dir, { recursive: true, force: true });
+      if (dir) await removeTemp(dir);
     }
   }
 

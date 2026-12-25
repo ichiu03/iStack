@@ -7,8 +7,9 @@
 // prompt, no lazy fetch, every fetched object checked, only https and local transports, and a
 // timeout that kills the process group.
 // git itself and its base environment are the conductor's (`conductor/isolation.ts`).
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { remove } from "../conductor/delete.ts";
 import {
   hardened as isolated,
   NO_MAINTENANCE,
@@ -88,7 +89,7 @@ async function fetchInto({ url, dir, env: from, signal }: CopyPlace, refs: strin
   /** Leaves only the files of `commit`: checked out, and the git folder removed. */
   const keepFiles = async (commit: string) => {
     await git(["checkout", "--quiet", "--detach", commit]);
-    await rm(join(clone, ".git"), { recursive: true, force: true });
+    await remove(join(clone, ".git"), { in: clone });
   };
   return { clone, git, keepFiles };
 }
@@ -102,7 +103,7 @@ async function oldVersion(
 ) {
   const before = join(dir, "before");
   await git(["worktree", "add", "--quiet", "--detach", before, mergeBase]);
-  await rm(join(before, ".git"), { force: true });
+  await remove(join(before, ".git"), { in: before });
   const since = ["--raw", "-z", "--no-renames", "--no-ext-diff", `${rules}...${mergeBase}`];
   return { before, unsafePackages: unsafePackages(await git(["diff", ...since])) };
 }
@@ -219,7 +220,7 @@ export async function copyMade(
   const tree = (await git(["write-tree"])).trim();
   const who = ["-c", "user.name=istack", "-c", "user.email=istack@localhost"];
   const head = (await git([...who, "commit-tree", tree, "-p", base, "-m", title])).trim();
-  await rm(made, { recursive: true });
+  await remove(made, { in: dir });
   await git(["read-tree", "--empty"]); // so that every file is written now, as in a real copy
   const change = await writeChange(git, dir, base, head);
   const rules = await rulesAt(git, base);

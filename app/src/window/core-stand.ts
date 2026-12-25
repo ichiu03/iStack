@@ -6,6 +6,7 @@ import type {
   BoardTicket,
   BoardWaiting,
   CloudRunView,
+  GithubStatus,
   LastLookView,
   LastTry,
   Press,
@@ -475,11 +476,16 @@ function inReview(ticket: BoardTicket, state: State): Said {
   });
 }
 
+const NO_ISSUE: Partial<Record<GithubStatus, string>> = {
+  ...{ closed: "Its issue is closed", gone: "Its issue was deleted" },
+  unlabelled: "Its issue is no longer for iStack",
+};
+
 /** A merged ticket, and what main waits for the user for since its merge. */
 function shipped(ticket: BoardTicket, state: State): Said {
   const actions = [...openPr(ticket), ...tryActions(ticket, state)];
   const main = waitsFor(ticket, state);
-  if (!main) {
+  if (main?.for !== "main") {
     const because = [ticket.why_merged, ticket.unasked].filter(Boolean).join(" ") || null;
     return said("Shipped", { because, calm: true, actions });
   }
@@ -488,7 +494,8 @@ function shipped(ticket: BoardTicket, state: State): Said {
 }
 
 const STANDS: Record<TicketState, (ticket: BoardTicket, state: State, now: number) => Said> = {
-  new: () => said("New"), // never on the board
+  // Only on the board for what is left of it on this Mac, once its issue is no longer open work.
+  new: ({ github }) => said(NO_ISSUE[github] ?? "New"),
   awaiting_approval: waiting,
   needs_user: stopped,
   approved,

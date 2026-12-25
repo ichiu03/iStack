@@ -72,6 +72,14 @@ export type Intent =
   /** From the report: a page on GitHub, one of its own links. */
   | { do: "openLink"; link: string }
   | { do: "resumeReviews" }
+  /** On the selected ticket: what becomes of one of its `copies`. */
+  | { do: "copy"; attempt: number | null; choice: "keep" | "delete" }
+  /** Looks for what iStack left on this Mac. */
+  | { do: "findLeftovers" }
+  /** Ticks one of them, or takes its tick away: a yes to deleting it though it isn't clean. */
+  | { do: "tickLeftover"; id: string }
+  /** Deletes the clean ones on the list, and the ticked ones. */
+  | { do: "cleanLeftovers" }
   /** From the report: agents work by the pstack before this one again. */
   | { do: "pstackBack"; id: number }
   /** Every keystroke in the bar: the core keeps the text. */
@@ -364,6 +372,20 @@ export interface TicketView {
   still?: string | null;
   /** A write is on its way: buttons are disabled. */
   busy: boolean;
+  /** Copies on this Mac that hold work which is nowhere else; left out or empty for none. */
+  copies?: CopyView[];
+  /** That what iStack made for it couldn't all be deleted, and why. */
+  notDeleted?: string | null;
+}
+
+export interface CopyView {
+  /** The run a copy is of; null for the work its runs saved. */
+  attempt: number | null;
+  /** What it holds, and the question; or that it is about to go, which has no buttons. */
+  text: string;
+  /** Where a copy is, so the user can look before they say. */
+  path: string | null;
+  buttons: { choice: "keep" | "delete"; label: string }[];
 }
 
 /** What a change does to the tests and checks: plain facts and its own lines, no word on which is
@@ -645,10 +667,37 @@ export interface SettingsView {
   names: NamesView;
   /** Null or left out until the board has been read. */
   outsider?: OutsiderView | null;
+  leftovers: LeftoversView;
   /** "Checked GitHub 2 minutes ago". */
   synced: string;
   syncing: boolean;
   error: string | null;
+}
+
+/** "Clean up old leftovers": first the list of what iStack left on this Mac, then its deletion. */
+export interface LeftoversView {
+  /** What is being waited for; its buttons are off meanwhile. */
+  busy: string | null;
+  /** What the last cleaning up did. */
+  said: string | null;
+  error: string | null;
+  /** "7 leftovers, 3.1 GB. 40.2 GB free on this Mac."; null until they were looked for. */
+  summary: string | null;
+  items: {
+    id: string;
+    text: string;
+    size: string;
+    path: string;
+    /** Why it isn't clean; else null. */
+    note: string | null;
+    /** Null for a clean one, which goes without a tick. */
+    tick: boolean | null;
+  }[];
+  /** "iPhone 17, iOS 26.1: 3.0 GB": only listed. */
+  simulators: string[];
+  findLabel: string;
+  /** "Delete 5, 1.2 GB"; null when there is nothing to delete. */
+  cleanLabel: string | null;
 }
 
 /** What each of Claude's roles runs on, for the user to change. */
@@ -880,6 +929,11 @@ export const IDS = {
   action: "ticket-action",
   /** role="status". */
   note: "ticket-note",
+  /** One per copy the user is asked about, with `data-id`, its run's number. */
+  copy: "ticket-copy",
+  /** In it, with `data-id`: "keep" or "delete". */
+  copyChoice: "ticket-copy-choice",
+  notDeleted: "ticket-not-deleted",
   /** The open panel, role="dialog" with an accessible name and `data-panel`; one at a time. */
   panel: "panel",
   panelClose: "panel-close",
@@ -956,6 +1010,18 @@ export const IDS = {
   /** role="alert", under that field. */
   outsiderError: "settings-outsider-error",
   sync: "settings-sync",
+  findLeftovers: "leftovers-find",
+  cleanLeftovers: "leftovers-clean",
+  /** role="status": what is being done, was done, and is left. */
+  leftoversSaid: "leftovers-said",
+  /** role="alert". */
+  leftoversError: "leftovers-error",
+  /** One per leftover, with `data-id`. */
+  leftover: "leftover",
+  /** A checkbox, on one that isn't clean, with `data-id`. */
+  leftoverTick: "leftover-tick",
+  /** A <details> that lists the Mac's simulators. */
+  simulators: "leftovers-simulators",
   settingsError: "settings-error",
   /** Makes a new one; disabled while it is being made. */
   makeReport: "report-make",

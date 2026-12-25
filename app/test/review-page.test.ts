@@ -64,6 +64,12 @@ for (const look of LOOKS) {
       rising(placed(shown, [...first, ...last], { checkers }));
     });
 
+    it("asks what becomes of a copy right after why it needs the user, before what was built", () => {
+      const copies = [{ attempt: 1, path: "/copy", text: "Keep it?", buttons: [] }];
+      const order = [IDS.because, IDS.copy, IDS.notDeleted, IDS.finished, IDS.see];
+      rising(placed(view({ notes: [NOTE] }), order, { copies, notDeleted: "Not deleted." }));
+    });
+
     it("has the proof the user wanted right after what done means, and where it was on any other ticket", () => {
       const more = {
         wanted: "A video of the list.",

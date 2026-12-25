@@ -6,6 +6,8 @@ import {
   type Board,
   type BoardRun,
   type BoardTicket,
+  type Category,
+  type CopyQuestion,
   modelName,
   plainName,
   type ReviewsState,
@@ -206,6 +208,25 @@ function notInCloud(store: TicketStore, { repo, number, state }: RoutedTicket) {
   return why ? { not_cloud: why } : {};
 }
 
+/** What is left on this Mac of the ticket's runs that the user should know of. */
+function leftOf(
+  store: TicketStore,
+  ticket: TicketKey,
+): Pick<BoardTicket, "copies" | "not_deleted"> {
+  const runs = store.attempts(ticket.repo, ticket.number);
+  const asked = [
+    ...store.keptCopies(ticket),
+    ...[store.keptSaved(ticket) ?? []].flat().map((one) => ({ ...one, attempt: null })),
+  ];
+  const copies = asked.flatMap(({ attempt, what, print, choice }): CopyQuestion[] => {
+    const path = runs.find((run) => run.attempt === attempt)?.worktree ?? null;
+    if (choice === "keep" || (attempt !== null && !path)) return [];
+    return [{ attempt, holds: what, print, path, going: choice === "delete" }];
+  });
+  const why = store.cleanupFailure(ticket);
+  return { ...(copies.length && { copies }), ...(why && { not_deleted: why }) };
+}
+
 /** What every ticket on the board is read with. */
 interface Reading {
   store: TicketStore;
@@ -228,15 +249,30 @@ function unaskedOf(store: TicketStore, ticket: RoutedTicket): { unasked?: string
 /** Where a ticket's pull request is with the user, or on its way to them. */
 const HAS_WORK: readonly TicketState[] = ["in_review", "needs_user"];
 
-/** One ticket as the board shows it; none for a `new` one. It waits for nothing before its log. */
+/**
+ * Where a ticket is whose issue is no longer open work, for what is left of it on this Mac: with the user
+ * while it asks about that, else with iStack, which goes on trying to delete it. Null when nothing is.
+ */
+function placeOfLeft({ github }: RoutedTicket, left: ReturnType<typeof leftOf>): Category | null {
+  if (github === "open") return null;
+  if (left.copies?.some(({ going }) => !going)) return "needs_yes";
+  return left.copies || left.not_deleted ? "working" : null;
+}
+
+/**
+ * One ticket as the board shows it; none for a `new` one, unless something is left of it (placeOfLeft).
+ * It waits for nothing before its log.
+ */
 async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<BoardTicket[]> {
   const { store, input, reviews, most, now } = reading;
   const { state, route } = ticket;
   const run = boardRun(store, ticket, reviews);
   const { review = null, ci = null } = run ?? {};
+  const left = leftOf(store, ticket);
   const body = bodyOf(store, ticket);
   const missed = missedPick(store, ticket);
-  const category = ticketCategory({ state, review, ci, reviews, missed });
+  const category =
+    ticketCategory({ state, review, ci, reviews, missed }) ?? placeOfLeft(ticket, left);
   if (!category) return [];
   const named = (text: string) => plain(route ? plainNames(text, route, input) : text, BLOCK, true);
   const waiting = state === "awaiting_approval" ? waitingOn(store, ticket, input) : null;
@@ -269,6 +305,7 @@ async function boardTicket(ticket: RoutedTicket, reading: Reading): Promise<Boar
     ...roughOn(store, ticket, body),
     ...(isSentBack(ticket) && { sent_back: true as const }),
     ...agentsOf(store, ticket),
+    ...left,
   };
   return [run ? { ...shown, run: await withLog(run, state) } : shown];
 }
@@ -294,7 +331,8 @@ export async function readBoard(
     merged.toSorted((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, SHIPPED_SHOWN),
   );
   const reading = { store, input, reviews: reviews.state, most, now };
-  const shown = all.filter((ticket) => ticket.state !== "merged" || last.has(ticket));
+  const tells = (ticket: TicketKey) => Object.keys(leftOf(store, ticket)).length > 0;
+  const shown = all.filter((one) => one.state !== "merged" || last.has(one) || tells(one));
   const paused = reviews.state === "paused" && reviews.why;
   const left = store.left().flatMap((one) => (one.repo === repo ? [one.number] : []));
   const tickets = await Promise.all(shown.map((ticket) => boardTicket(ticket, reading)));

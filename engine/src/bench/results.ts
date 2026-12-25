@@ -53,6 +53,11 @@ export interface AttemptResult extends AttemptKey {
   run: string;
   /** The golden case's hidden tests (FAIL_TO_PASS) on the attempt's final commit, fresh checkout. */
   hidden_tests: CheckResult;
+  /**
+   * A big ticket's parts, each by its own hidden tests; `hidden_tests` passes only when all do. Left
+   * out for any other ticket, so it also tells the two kinds apart.
+   */
+  parts?: Record<string, CheckResult>;
   /** The base commit's existing suite (PASS_TO_PASS), flaky tests listed in meta.yaml left out. */
   suite: CheckResult;
   /** The test guard: "pass" when it found no edit or deletion of an existing test the ticket didn't ask for. */
@@ -106,6 +111,8 @@ export interface ErrorResult extends AttemptKey {
   kind: "error";
   recorded_at: string;
   run: string;
+  /** Set for a big ticket, whose results are reported apart. */
+  big?: true;
   reason: string;
 }
 
@@ -123,6 +130,7 @@ export interface SkipResult extends AttemptKey {
   kind: "skip";
   recorded_at: string;
   run: string;
+  big?: true;
   cause: SkipCause;
   reason: string;
 }
@@ -139,6 +147,13 @@ const KEY_FIELDS: Record<keyof AttemptKey, Check> = {
 };
 
 const check = oneOf(CHECK_RESULTS);
+const isTrue: Check = (v) => v === true;
+const partChecks: Check = (v) =>
+  typeof v === "object" &&
+  v !== null &&
+  !Array.isArray(v) &&
+  Object.keys(v).length > 0 &&
+  Object.values(v).every(check);
 const userVerdict = oneOf(USER_VERDICTS);
 
 /** The fields of a line about an attempt that didn't run. */
@@ -151,12 +166,17 @@ const NOT_RUN: Record<string, Check> = {
   reason: text,
 };
 
-/** Fields an `attempt` line may leave out: lines written before they existed have none. */
-const OPTIONAL: Record<string, Check> = {
-  grading: text,
-  harness_error: text,
-  review_usd: amount,
-  review_usd_unknown: (v) => v === true,
+/** Fields a line may leave out: lines written before they existed have none. */
+const OPTIONAL: Partial<Record<ResultLine["kind"], Record<string, Check>>> = {
+  attempt: {
+    grading: text,
+    harness_error: text,
+    review_usd: amount,
+    review_usd_unknown: isTrue,
+    parts: partChecks,
+  },
+  error: { big: isTrue },
+  skip: { big: isTrue },
 };
 
 const FIELDS: Record<ResultLine["kind"], Record<string, Check>> = {
@@ -197,15 +217,30 @@ export function keyOf({ case: id, arm, repeat, attempt }: AttemptKey): string {
 }
 
 function parseResult(line: string, number: number): ResultLine {
-  const result = checkedLine<ResultLine>("Results", RESULTS_VERSION, FIELDS, line, number, {
-    attempt: OPTIONAL,
-  });
-  if (result.kind === "attempt" && result.resolved !== grade(result)) {
+  const kinds = [FIELDS, line, number, OPTIONAL] as const;
+  const result = checkedLine<ResultLine>("Results", RESULTS_VERSION, ...kinds);
+  if (result.kind !== "attempt") return result;
+  const agree = (field: string, is: unknown, by: string, says: unknown) => {
+    if (is === says) return;
     throw new Error(
-      `Results line ${number}: "resolved" is ${result.resolved} but the checks say ${grade(result)}. Fix or remove it by hand; nothing was changed.`,
+      `Results line ${number}: "${field}" is ${is} but the ${by} say ${says}. Fix or remove it by hand; nothing was changed.`,
     );
-  }
+  };
+  agree("resolved", result.resolved, "checks", grade(result));
+  if (result.parts) agree("hidden_tests", result.hidden_tests, "parts", allParts(result.parts));
   return result;
+}
+
+/** What a big ticket's hidden tests come to: a pass only when every part is one. */
+export const allParts = (parts: Record<string, CheckResult>): CheckResult =>
+  Object.values(parts).every((part) => part === "pass") ? "pass" : "fail";
+
+/** The big tickets among the cases these lines are about: any line on one says so. */
+export function bigCases(lines: ResultLine[]): Set<string> {
+  const big = lines.filter(
+    (line) => (line.kind === "attempt" && line.parts) || ("big" in line && line.big),
+  );
+  return new Set(big.map((line) => line.case));
 }
 
 export async function readResults(path: string): Promise<ResultLine[]> {

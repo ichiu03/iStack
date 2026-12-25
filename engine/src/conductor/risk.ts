@@ -4,13 +4,30 @@
 // See docs/architecture.md, "Merging by itself".
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { Gh } from "../gh.ts";
 import { uncomment, type YamlLine, yamlLines } from "../lines.ts";
 import { packageRoot } from "../registry.ts";
+import { isOwnRepo } from "../repos.ts";
 import { plain } from "../review/plain.ts";
 import type { TicketStore } from "./store.ts";
 
-/** The rules of the package the engine runs from, so never the ones a PR brings. */
+/** iStack's own rules: those of the package the engine runs from, so never the ones a PR brings. */
 export const RISK_FILE = join(packageRoot(import.meta.dirname), ".istack", "risk.yaml");
+
+/** Where a change's rules are: a file here, or what reads them. */
+type Rules = string | (() => Promise<string>);
+
+/**
+ * The rules a change in `repo` is rated by: iStack's own (`file`), or the ones on another repo's default branch,
+ * read now, so never the ones a PR brings.
+ */
+export async function rulesOf(gh: Gh, repo: string, file = RISK_FILE): Promise<Rules> {
+  if (await isOwnRepo(repo)) return file;
+  const raw = "Accept: application/vnd.github.raw+json";
+  const path = `repos/${repo}/contents/.istack/risk.yaml`;
+  const text = await gh(["api", "-H", raw, path]).catch(() => ""); // which has no rules, so all is high
+  return async () => text;
+}
 
 /** Highest first. */
 const LEVELS = ["high", "medium", "low"] as const;
@@ -166,14 +183,14 @@ export function leftOut(files: ChangedFile[]): string | null {
   return hidden ? `GitHub doesn't show what it changes in ${named(hidden.filename)}` : null;
 }
 
-async function judged(files: ChangedFile[], riskFile: string): Promise<ChangeRisk> {
+async function judged(files: ChangedFile[], from: Rules): Promise<ChangeRisk> {
   const high = (why: string): ChangeRisk => ({
     level: "high",
     raised: `${why}, so it counts as high risk`,
   });
   const left = leftOut(files);
   if (left && unlisted(files)) return high(left);
-  const rules = await readFile(riskFile, "utf8")
+  const rules = await (typeof from === "string" ? readFile(from, "utf8") : from())
     .then(parseRiskRules)
     .catch(() => null);
   if (!rules) return high("the risk rules (.istack/risk.yaml) can't be read");
@@ -181,13 +198,13 @@ async function judged(files: ChangedFile[], riskFile: string): Promise<ChangeRis
   return found.level === "high" || !left ? found : high(left);
 }
 
-/** The risk of a change to `files` whose ticket is labelled `label`: the files can only raise it. */
+/** The risk of a change to `files` whose ticket is labelled `label`, by `rules`: the files can only raise it. */
 export async function changeRisk(
   label: string | null,
   files: ChangedFile[],
-  riskFile = RISK_FILE,
+  rules: Rules = RISK_FILE,
 ): Promise<ChangeRisk> {
-  const found = await judged(files, riskFile);
+  const found = await judged(files, rules);
   // No label, or one iStack doesn't know, is no rating to raise: only high says more than that.
   if (!isLevel(label)) return found.level === "high" ? found : { level: null, raised: null };
   const raises = found.level !== null && higher(found.level, label);

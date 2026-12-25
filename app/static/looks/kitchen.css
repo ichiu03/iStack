@@ -1398,6 +1398,19 @@
 [data-look="kitchen"] :is(.k-setting-block, .k-setting) {
   border-top: 1.5px solid #b4bfbb;
 }
+[data-look="kitchen"] .left-all {
+  border-top: 1.5px solid #b4bfbb;
+}
+[data-look="kitchen"] :is(.left-all, .left-copy) small {
+  font-size: 15px;
+  line-height: 18px;
+}
+[data-look="kitchen"] .left-all small {
+  color: #5b4d43;
+}
+[data-look="kitchen"] .left-all input {
+  accent-color: #a5230f;
+}
 [data-look="kitchen"] .k-setting-block {
   padding: 8px 0 12px;
 }

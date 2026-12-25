@@ -6,7 +6,7 @@
 // It can't be merged or pushed, count as a ticket's work or move a ticket: there is no branch and no pull
 // request, and this file writes to no table but its own and nothing to GitHub. It gives way to real work
 // that needs a check. See docs/architecture.md, "Reviewer".
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { kindsFound } from "../alfred/found-twice.ts";
@@ -19,6 +19,7 @@ import { type Reviewer, type ReviewInput, tryReview } from "../review/port.ts";
 import type { Verdict } from "../review/result.ts";
 import { reviewerNamed } from "../review/reviewers.ts";
 import { readPlanted } from "../settings.ts";
+import { removeTemp } from "./delete.ts";
 import { moneyLimit, type StartLimits, startLimits } from "./dispatch.ts";
 import type { NewPlant, PlantEnd, PlantOutcome } from "./planted-rows.ts";
 import { mostCost, type ReviewsDeps, stopLeft } from "./reviews.ts";
@@ -223,7 +224,7 @@ export class Plants {
       const id = signal.aborted ? null : this.#claim(due, plant);
       if (id !== null) await this.#check(id, due.reviewer, input);
     } finally {
-      await rm(dir, { recursive: true, force: true });
+      await removeTemp(dir);
     }
   }
 

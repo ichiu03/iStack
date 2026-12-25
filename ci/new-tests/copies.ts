@@ -112,7 +112,7 @@ export class Copies {
   /** The TypeScript files at the head that aren't on the tests' side: the code under test. */
   sources(): string[] {
     const files = git(this.repo, ["ls-tree", "-r", "-z", "--name-only", this.head]).split("\0");
-    return files.filter((file) => /(?<!\.d)\.ts$/.test(file) && !isTestSide(file));
+    return files.filter((file) => /(?<!\.d)\.tsx?$/.test(file) && !isTestSide(file));
   }
 
   /** A fresh copy of a commit, sharing the installed packages. It is a clone, so its git can be told to
