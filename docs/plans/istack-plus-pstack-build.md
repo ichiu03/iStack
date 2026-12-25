@@ -782,3 +782,8 @@ change 4.2; those stay as built until their replacement is in.
   engines take over one run, and when a run that did nothing yet saves over a fuller save: with its builder, before 10.2 goes on.
   10.4's second step (small PRs into a ticket's branch) starts on top of #172, and 10.9 (a second repo) in two parts at once: each repo by its own
   rules, and two repos that never mix. Not started: 10.6, 10.10, 10.11, 10.13.
+- 2026-12-25, later: #175 and #176 are in; still 61 of 75. The trivial path (10.5) is up as #177. Its fresh check found no way past a check or the
+  high-risk list; five small points go back: a picture was always refused, a fix run that pushed nothing counted as trivial, eight rules had no test.
+  A window test that failed now and then (`why-merged`) held up #164, #169 and #173: the check of contrast measured pages that still moved. #178 has it
+  measure only one that kept still, which showed that its own style moved scrolled lists: #164's fix for that goes in with it.
+  Autopilot (#156) is joined with the newest merge rules and has its last fresh check. 10.4's second step is pushed and still being tested.
