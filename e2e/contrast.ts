@@ -4,7 +4,9 @@
 // be worse than the figure given: the shadow or edge that only a text's box touches.
 import type { Page } from "@playwright/test";
 
-const NO_TEXT = `*, *::before, *::after, *::first-letter {
+// Not `*::first-letter`: that has the browser build each text anew, after which it moves a list that is
+// scrolled, so the pixels are of another place. A first letter takes its text's colour anyway.
+const NO_TEXT = `*, *::before, *::after {
   color: transparent !important; -webkit-text-fill-color: transparent !important;
   text-shadow: none !important; caret-color: transparent !important; }
 *::placeholder { color: transparent !important; -webkit-text-fill-color: transparent !important; }`;
