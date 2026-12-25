@@ -200,8 +200,11 @@ export function checkSystem(input: ReviewInput): string {
   ].join("\n");
 }
 
-/** How a mistake is named: one kind found on two tickets gets a check of its own (alfred/found-twice.ts). */
-const kindWords = (known: string[]) => [
+/**
+ * How a mistake is named: one kind found on two tickets gets a check of its own (alfred/found-twice.ts). Only a
+ * test that asks for the words alone leaves `known` out.
+ */
+const kindWords = (known: string[] = []) => [
   "A dodge keeps its own `category` from the list above, letter for letter. Any other finding's names the kind",
   "of mistake, so closely that one type, lint rule or test could stop every mistake of that name:",
   "`utc-day-shown-as-local`, never `wrong-behavior`.",
