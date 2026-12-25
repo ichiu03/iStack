@@ -853,3 +853,9 @@ change 4.2; those stay as built until their replacement is in.
   tests pass here; it opens once #187 is in and it has joined that and #188.
 - 2026-12-25, 07:21: 10.4 step 5 (a part that adds a package is checked with its packages, inside the sandbox) has begun, before step 3: that one changes the run loop
   that #185 and 10.6 are changing now, and 10.13 needs step 5 first.
+- 2026-12-25, 07:36: 10.4 step 2 (#187) failed one job on GitHub: a test in `pstack-newest` that makes about 100 git calls ran past Vitest's 5 seconds. It does
+  less now and names its own limit, as other tests that run real git do (79a46ddf). Several more come to 4.5 s or more there; one that goes over is mended the same way.
+- 2026-12-25, 07:36: 10.2's fixes (331e9567) read: right. The window that once didn't close wasn't found again in 74 closes; the engine no longer waits for ever for
+  a request without an answer, and a slow close says what it waits for. 10.2 and 10.6 each join #187's branch now, before it is merged.
+- 2026-12-25, 07:36: the secret scan's fix (1a048f93, #186) read and tried with 16 made-up npm tokens: 15 are refused, 13 of them passed before. One that begins with
+  `${` was never seen by the pattern, and stays so.
