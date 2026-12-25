@@ -918,3 +918,5 @@ change 4.2; those stay as built until their replacement is in.
   picked up from an upload 3 min 51 s old, the job ends 1 s after its agent, and the agent's user can't find the token. It also fixes cloud runs losing all uncommitted files where the repo ignores its packages, as
   iStack does. I read it and found nothing wrong; its fresh check starts once the Mac is free. For the user, before the cloud is switched on: GitHub's own machine has a token any user on it can read
   (`/opt/hca/.settings`), so an agent there could too; it isn't ours, and what it allows is unknown.
+- 2026-12-25, 12:08: #194's CI is red for one of its own new tests ("is what red CI is, told within a minute by a real engine's times"): at the real pace a part is taken after two looks 5 s apart, so 10 of
+  the 15 s it waited were gone before anything could happen. The product is right; its session fixes the wait in that test, not by running it again. Its two macos-26 jobs never got a machine.
