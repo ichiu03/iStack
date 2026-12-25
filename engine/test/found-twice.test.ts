@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { type AlfredWorld, alfredWorld, drafts, REPO } from "../../test-support/alfred-world.ts";
 import { type MergeWorld, mergeWorld } from "../../test-support/merge-world.ts";
 import { pushLog } from "../../test-support/mistakes-log.ts";
+import { onPlant, plantedWorld } from "../../test-support/planted-world.ts";
 import { seededReview, seedInReview } from "../../test-support/review-seed.ts";
 import { answer } from "../../test-support/review-world.ts";
 import { kindsFound } from "../src/alfred/found-twice.ts";
@@ -15,12 +16,19 @@ import type { ReviewInput } from "../src/review/port.ts";
 import type { Finding, ReviewResult } from "../src/review/result.ts";
 
 let a: AlfredWorld;
-let m: MergeWorld | undefined;
+let m: { close(): Promise<unknown> } | undefined;
 afterEach(async () => {
   await a?.close();
   await m?.close();
   m = undefined;
 });
+
+/** The world, closed when the test ends. */
+async function opened<T extends { close(): Promise<unknown> }>(world: Promise<T>): Promise<T> {
+  const open = await world;
+  m = open;
+  return open;
+}
 
 const KIND = "utc-day-shown-as-local";
 const mistake = (title: string, more: Partial<Finding> = {}): Finding => ({
@@ -160,13 +168,22 @@ describe("a kind of mistake the final check found on two tickets", () => {
     expect(a.store((store) => kindsFound(store, REPO))).toEqual(["lost-write", KIND]);
   });
 
+  it("is told of a planted change as well, or that would show it is one", async () => {
+    const before = async ({ w }: MergeWorld) => {
+      const back = { repo: w.key.repo, dir: w.dir, number: 21 };
+      w.inStore((store) => sentBack(store, back, [mistake("The day is wrong.")]));
+    };
+    const { plant, seen } = await opened(plantedWorld([onPlant("fix")], { before }));
+    await plant();
+    expect(seen.map(({ kinds }) => kinds)).toEqual([[KIND], [KIND]]);
+  }, 60_000);
+
   it("is what a checker calls the same kind by, on any ticket of that repo", async () => {
-    m = await mergeWorld([answer("ship")]);
-    const { repo } = m.w.key;
-    const back = { repo, dir: m.w.dir, number: 21 };
-    m.w.inStore((store) => sentBack(store, back, [mistake("The day is wrong.")]));
-    await m.w.review();
-    const [input] = m.seen;
+    const { w, seen } = await opened(mergeWorld([answer("ship")]));
+    const back = { repo: w.key.repo, dir: w.dir, number: 21 };
+    w.inStore((store) => sentBack(store, back, [mistake("The day is wrong.")]));
+    await w.review();
+    const [input] = seen;
     expect(input?.kinds).toEqual([KIND]);
     const told = checkSystem(input as ReviewInput).replace(/\s+/g, " ");
     expect(told).toContain(`Found in this repo before: \`${KIND}\`. Take one of these`);

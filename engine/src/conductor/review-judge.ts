@@ -120,13 +120,13 @@ export async function judgeReview(deps: RunnerDeps, job: Job, bill: Bill): Promi
   if (typeof approved === "string") return failedReview(review, approved);
   const transcript = (await tail(job.attempt.log, TRANSCRIPT_LINES)).join("\n") || null;
   const kinds = inStore(deps.storeFile, (store) => kindsFound(store, review.repo));
-  const gathered = await gatherInput({
+  const input = await gatherInput({
     ...{ gh: deps.gh, repo: review.repo, pr: review.pr, dir: job.dir, env: deps.env, signal },
     ...{ url: deps.isolation.remote?.(review.repo), ticket: approved, transcript },
     kept: await keptFiles(evidenceOf(deps), review),
+    kinds,
     budgetFor: (size) => reviewBudget(settings, size),
   });
-  const input = { ...gathered, kinds };
   const settled = await settledIn(deps, review, input.pr.body);
   Object.assign(input.pr, toldOf(settled));
   const { ci } = input.proof;
