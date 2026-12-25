@@ -63,6 +63,7 @@ process calls the engine.
   ticket waits for: read and judged), `wait-rows.ts` (the `awaited` table), `watch.ts` (the watches'
   loop), `board.ts` (the one-page window's data), `merges.ts` (`Merges`: the watch that merges by
   itself, and `readiness`, whether a PR may be), `merge-rows.ts` (its `merges` and `merge_facts` tables),
+  `merged-words.ts` (what the ticket and the report say of one it merged),
   `risk.ts` (a finished change's risk by its files, and whether it can be undone), `one-way-rows.ts`
   (its `one_ways` table), `named-tests.ts` (the existing tests a ticket says change, which the
   user's yes covers: read, and told to the worker), `wanted-proof.ts` (the proof the user wants to see, told to the worker),
@@ -72,7 +73,7 @@ process calls the engine.
   `clashes.ts` (open PRs that changed the same file, whose clash is settled first), `clash-run.ts` (what a PR
   clashes on or settled, and the merge its agent ends), `settled.ts` (whether it is settled, and what was done by hand),
   `clash-turns.ts` (whose clash is settled next), `latest.ts` (whether a PR's verdict still stands on the
-  newest code), `turns.ts` (what is done about one that doesn't, and whose turn it is), `retest-rows.ts` (its `retests` and `seen_tips` tables),
+  newest code), `turns.ts` (what is done about one that doesn't, and whose turn it is), `retest-rows.ts` (its `retests`, `seen_tips` and `risk_checks` tables),
   `gh-problem.ts` (a gh failure in plain words), `catch-up.ts` (the catch-up report),
   `page.ts` and `live-reads.ts` (the main page's lists, and what GitHub last showed of each PR),
   `catch-up-picks.ts` (what it recommends, and what comes first), `last-words.ts` (an agent's final
@@ -2478,7 +2479,10 @@ pstack's text steers every agent, so a run works by the newest version, but neve
   draft, from the branch the ticket's run opened it on, into the default branch, its head is the one
   the review shipped and the done check read, the guard passed (not merely for want of
   `tests-approved`), the done check passed, and GitHub says `MERGEABLE` with `CLEAN` or `HAS_HOOKS`.
-  `UNSTABLE` (a check that isn't required fails or still runs) waits too. A criterion
+  `UNSTABLE` (a check that isn't required fails or still runs) waits too. So does a run of CI that succeeded
+  without its job `check` (`ciGate`, `done-check.ts`): GitHub takes a skipped one for passed. The run needs at
+  least one job of that name, each of them `success`, and no more jobs than iStack reads (100). Any other job may
+  be skipped. A criterion
   without proof fails the done check, so it holds the merge. The done check's flags, such as rows
   matched by order, don't; the report shows them.
 - A review counts only for the branch it judged the PR against (`reviews.base`, migration 8): moved to
@@ -2498,9 +2502,25 @@ pstack's text steers every agent, so a run works by the newest version, but neve
   nothing. Okayed or not, the label stays the user's to add: iStack never does. The done check's notes
   say the same, so the ticket in the window does while merging by itself is off. A PR of 3000 files or more, GitHub's limit
   for that list, waits.
-- A change that is high risk, or whose ticket has no `risk:` label it knows, waits for the user
-  (`docs/vision.md`), and so does one whose issue was closed or lost `status:triage`, by the store or
-  by GitHub now.
+- By risk (`risky`, `pr-waits.ts`): a low or medium change merges on the fresh agent's PASS and on PASS+NOTES,
+  as both are a review that shipped it. Above low that review must have proven what makes the change safe (next point). A high one waits for the user whatever the review said, a
+  whole group's pass included (`docs/vision.md`), and so does one whose ticket has no `risk:` label it knows. Their yes
+  is merging it on GitHub: the window has no button for it, and `tests-approved` isn't it. The review watch
+  then moves the ticket, and the report has it as theirs. Of several `risk:` labels the highest counts
+  in any spelling, `Risk: High` too (`ticketLabels`, `gh.ts`), and a word it doesn't know counts above medium.
+- A review takes a ticket labelled low as medium when its files are, by what GitHub lists as it starts
+  (`groupFor`, `asRated`), so it is asked what makes the change safe and nothing has to be checked twice. That
+  alone brings no group: only high risk, a dispute or a failed check does. The label itself stays.
+- A change whose risk rose after its check, by its label or its files: a review is asked what makes the change safe
+  only for the risk it knew. So one that is above low now, and whose pass has no proven safety fact, doesn't
+  merge. It is checked again as what it is now (`riskStep` and `asRated`, `turns.ts`), and its ticket says so
+  meanwhile. That is done once per head and risk (`risk_checks`), and only once nothing else holds the
+  merge: the newest code comes first, and nothing is checked again while the switch or a check is off. When the
+  new check can't prove the safety either, the change goes to the user, as any such review does. Review again,
+  by the user, starts afresh. While iStack merges nothing by itself, the report doesn't recommend merging such a
+  change, and says under "Look closely" what its check hasn't shown (`Readiness.unsafe`). With reviews off or
+  paused its ticket says that, not that it is checked again.
+- A change whose issue was closed or lost `status:triage`, by the store or by GitHub now, waits too.
 - Its risk (`changeRisk`, `conductor/risk.ts`) is the higher of the ticket's label and what
   `.istack/risk.yaml`'s `paths:` make of the files GitHub lists for the PR, a rename by both its names.
   The files only raise it, and `why` names the one that did. It is high when the rules can't be read
@@ -2529,6 +2549,12 @@ pstack's text steers every agent, so a run works by the newest version, but neve
   was closed (`earlierThan`, `isOver`). Any other is nobody's work, so a PR that shares a file with it waits
   for the user to close or merge that one (`leftBefore`, `Clash.left`). With none in its way, it is checked
   against the newest code, as below.
+- Once merged, the ticket's page and the report say that iStack did it, how risky the change was, and why that
+  was enough (`why_merged`, by `whyMerged` in `merged-words.ts`). The risk is the one it merged at, by its files
+  too, kept with what the merge went by (`MergeProof.risk`), never the label as it is now. A merge from
+  before that was kept has only its label's risk in the report, and no such words. One the user merged has none.
+  Nor has one that hasn't settled: only a `merged` row says that iStack's own request did it, for the commit that
+  was checked. The words go once the merge broke main or was undone.
 - The ticket in the window says why it wasn't merged (`BoardRun.merge_wait`, from the `merges` row for
   the reviewed head) while merging by itself is on; the report says what was raised with it off too.
   A clash is nothing for the user to do only while it is on and not held; else the report asks for the
@@ -2567,7 +2593,8 @@ pstack's text steers every agent, so a run works by the newest version, but neve
     as soon as that has a commit the PR lacks: until then GitHub has nothing to update it with, and it waits,
     holding up no other. A review from before `seen_tips` was kept isn't known of, nor what CI alone passed with.
   - Not looked for: a push or merge by hand, or by an engine on another Mac, between the last look and the
-    merge.
+    merge. Nor a `risk:` label raised in the seconds between reading the issue and asking for the merge: the
+    claim reads nothing from GitHub, and the last answer from there is about the PR, not its issue.
 - **One at a time** (`conductor/turns.ts`): of the PRs that only have to be checked again, or wait for their
   turn (`MergeRow.ready`), the one opened first is updated, checked and merged, whether or not they share files;
   the others wait and say "after #n". So each of five ready at once is checked again about once.
