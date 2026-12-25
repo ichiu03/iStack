@@ -56,7 +56,7 @@ type End = (now: Problem, store: TicketStore) => Partial<Problem>;
 const spendOf = ({ id, writes }: Problem) => `${id}/${writes}`;
 
 const ROOM = {
-  never: "Alfred writes it up once the limit is raised or off",
+  never: "Alfred writes it up once you switch the limit off in the settings",
   tomorrow: "Alfred writes it up tomorrow",
   righted: "Alfred writes it up once that is put right",
   sooner: "Alfred writes it up when there is room, or tomorrow",

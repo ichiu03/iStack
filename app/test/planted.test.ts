@@ -54,11 +54,11 @@ async function windowWith(over: Partial<PlantedSetting> | null = {}, tickets = [
 }
 
 describe("a mistake the check passed", () => {
-  it("is a card above the tickets that need the user, and changes nothing about them", async () => {
+  it("is a card under the tickets that need the user, and changes nothing about them", async () => {
     const { cards, needs, view } = await windowWith();
-    expect(cards()).toEqual(["planted-4", idOf(10), idOf(11)]);
+    expect(cards()).toEqual([idOf(10), idOf(11), "planted-4"]);
     expect(needs()).toMatchObject({ count: 3 });
-    expect(needs()?.cards[0]).toEqual({
+    expect(needs()?.cards[2]).toEqual({
       ...{ id: "planted-4", number: "Check", title: "The final check passed a mistake" },
       ...{ line: "Made on purpose: Double a number", tag: null, tone: "problem" },
       ...{ agent: null, selected: false },

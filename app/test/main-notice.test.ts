@@ -48,3 +48,20 @@ it("isn't hidden while reviews are paused, which keep their button", () => {
   });
   expect(shown(UNSURE, "on", "you paused them", "paused")?.notice?.text).not.toContain("#7");
 });
+
+it("comes before what GitHub didn't answer, as paused reviews and wrong limits do, which nothing else does", () => {
+  const first = firstState();
+  const kind = (over: Partial<Board>, auto_merge: AutoMergeSetting["auto_merge"] = "on") =>
+    noticeOf({
+      ...{ ...first, board: boardOf([], over), autoMerge: { auto_merge, held: null } },
+      sync: { ...first.sync, error: "gh is offline" },
+    })?.kind;
+  expect(kind({ main: BROKEN })).toBe("main");
+  expect(kind({ reviews: { state: "paused", why: "you paused them" } as Board["reviews"] })).toBe(
+    "paused",
+  );
+  expect(kind({ limits_wrong: "no number" })).toBe("limits");
+  expect([kind({}), kind({ main: UNSURE }), kind({ left_conversations: [7] })]).toEqual([
+    ...["sync", "sync", "sync"],
+  ]);
+});

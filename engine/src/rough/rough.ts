@@ -55,7 +55,7 @@ const spendOf = ({ id, tries }: Row) => `${id}/${tries}`;
 
 /** When he makes one that the daily limit holds up. */
 const ROOM = {
-  never: "once the limit is raised or off",
+  never: "once you switch the limit off in the settings",
   tomorrow: "tomorrow",
   righted: "once that is put right",
 };

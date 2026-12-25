@@ -129,11 +129,13 @@ const mergeHint = (
 };
 
 /** Where tickets run. That GitHub has to be ready for it is said here; that it wasn't, on the ticket. */
-const cloudHint = ({ cloud, at_once, why }: CloudSetting): string => {
+const cloudHint = ({ cloud, limit: { minutes, usd }, why }: CloudSetting): string => {
   if (why !== undefined) return start(why);
-  return cloud === "on"
-    ? `Up to ${at_once} tickets at once on GitHub's machines. Those that need the Mac run here, and so does one that GitHub won't run`
-    : "Every ticket runs on this Mac";
+  const where =
+    cloud === "on"
+      ? "Tickets run on GitHub's machines. Those that need the Mac run here, and so does one that GitHub won't run"
+      : "Every ticket runs on this Mac";
+  return `${where}. A run in the cloud ends at ${minutes} minutes or ${dollars(usd)} at the latest, and works by the pstack that iStack ships, not a newer one`;
 };
 
 const COSTS: Record<CostKind, string> = {

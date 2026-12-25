@@ -153,7 +153,7 @@ describe("the check of a small pull request at the daily limit", FLOW, () => {
       w.pass(24 * HOUR);
     }
     expect(w.route()).toMatch(
-      /^the check of small pull request #201 doesn't fit in a day: .* raise the limit or switch it off$/,
+      /^the check of small pull request #201 doesn't fit in a day: .* switch the limit off in the settings$/,
     );
     await w.look(2);
     expect(w.seen).toHaveLength(2);

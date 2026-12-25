@@ -115,9 +115,6 @@ function facts(rule: Rule, ticket: Labels): string {
   return used.join(", ") || "any ticket";
 }
 
-/** The sizes a run takes on. A ticket with none is taken on too. */
-const SIZES_RUN: readonly string[] = ["S", "M"];
-
 const userDecision = (reason: string): Decision => ({
   state: "needs_user",
   route: { agent: null, model: null, effort: null, minutes: null, usd: null, reason },
@@ -132,13 +129,11 @@ export function toUser(store: TicketStore, { repo, number }: TicketKey, why: str
 
 /**
  * Where a ticket goes: the first matching rule's agent, or its fallback when that agent can't
- * take work; to the user when it is too big or neither agent can take it. How hard the agent thinks
+ * take work; to the user when neither can. How hard the agent thinks
  * is the agent's own (roles.ts), whatever the ticket and its earlier tries.
  */
 export function decideRoute(ticket: Labels, input: RoutingInput): Decision {
   const { table, unavailable } = input;
-  if (ticket.size && !SIZES_RUN.includes(ticket.size))
-    return userDecision(`size ${ticket.size}: too big: split it`);
   const rule = table.rules.find((one) => matches(one, ticket));
   if (!rule) return userDecision("no routing rule matches");
   const { fallback } = rule;

@@ -1,10 +1,12 @@
-// Which runs go to the cloud, how many, what they count for in the day's money, and the ticket that falls
+// Which runs go to the cloud, what they count for in the day's money, and the ticket that falls
 // back to the Mac when GitHub won't run it.
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { KEY } from "../../test-support/cant-do-world.ts";
 import { type CloudWorld, cloudWorld, ghFails, isAsk } from "../../test-support/cloud-world.ts";
-import { REGISTRY } from "../../test-support/worker-fake.ts";
+import { issue } from "../../test-support/github-fake.ts";
+import { DOCS_TICKET, REGISTRY } from "../../test-support/worker-fake.ts";
+import { CLOUD_LIMIT } from "../src/conductor/cloud-limits.ts";
 import { dayStart } from "../src/conductor/dispatch.ts";
 import { readCloud } from "../src/settings.ts";
 
@@ -35,13 +37,13 @@ describe("the day's money", () => {
       world = await cloudWorld({ script: `echo '${USED}'\necho '${SAYS}'` });
       await world.approve();
       await world.begin();
-      expect(spent()).toBe(15);
+      expect(spent()).toBe(37.5);
       await world.runner.idle();
-      expect(world.attempts()).toMatchObject([{ usd: 15 }]);
-      expect(spent()).toBe(15);
+      expect(world.attempts()).toMatchObject([{ usd: 37.5 }]);
+      expect(spent()).toBe(37.5);
       const about = world.place()?.about_usd ?? 0;
       expect(about).toBeGreaterThan(0.01);
-      expect(about).toBeLessThan(15);
+      expect(about).toBeLessThan(37.5);
     },
     SLOW,
   );
@@ -53,7 +55,7 @@ describe("the day's money", () => {
       const registryFile = world.file("agents.yaml");
       const text = readFileSync(REGISTRY, "utf8").replace(
         "daily_cap_usd: 200",
-        "daily_cap_usd: 15",
+        "daily_cap_usd: 37.5",
       );
       writeFileSync(registryFile, text);
       const engine = world.engine({ registryFile });
@@ -68,48 +70,44 @@ describe("the day's money", () => {
   );
 });
 
+describe("the limit of a run", () => {
+  it.each([["size:S"], ["size:M"], ["size:L"], []])(
+    "is the same one in the cloud whatever the size label: %s",
+    async (...sizes) => {
+      world = await cloudWorld({ plan: ["pr"] });
+      const unsized = DOCS_TICKET.filter((one) => !one.startsWith("size:"));
+      world.github.issue = issue(7, [...unsized, ...sizes]);
+      await world.sync();
+      await world.approve();
+      await world.go();
+      const [run] = world.runs();
+      const { request } = world.asked(run as NonNullable<typeof run>);
+      expect(request).toMatchObject({ usd: "37.50", minutes: "180" });
+      expect(spent()).toBe(37.5);
+    },
+    SLOW,
+  );
+});
+
 describe("where a run goes", () => {
   it(
-    "is the cloud unless the ticket needs the Mac, and neither place fills the other",
+    "is the cloud unless the ticket needs the Mac, and only the Mac has a most at once",
     async () => {
-      world = await cloudWorld({ plan: Array(6).fill("hangs") });
-      appendFileSync(world.file("settings"), "cloud_at_once=2\n");
-      // Three each: the Mac takes two at once by the registry.
-      await world.others(MAC, MAC, MAC, "", "", "");
+      world = await cloudWorld({ plan: Array(8).fill("hangs") });
+      appendFileSync(world.file("settings"), "daily_limit=off\n");
+      // The Mac takes two at once by the registry.
+      await world.others(MAC, MAC, MAC, "", "", "", "", "", "");
       await world.begin();
       await world.begin();
       expect(world.where()).toEqual([
         [8, "mac"],
         [9, "mac"],
-        [11, "cloud"],
-        [12, "cloud"],
+        ...[11, 12, 13, 14, 15, 16].map((number) => [number, "cloud"]),
       ]);
       expect(startOf(10)).toMatchObject({
         wait: "slot",
         why: "2 runs are going, the most at once; it starts when one ends",
       });
-      expect(startOf(13)).toMatchObject({
-        wait: "slot",
-        why: "2 runs are going in the cloud, the most at once; it starts when one ends",
-      });
-    },
-    SLOW,
-  );
-
-  it(
-    "is the Mac while the cloud is full, which was full first",
-    async () => {
-      world = await cloudWorld({ plan: Array(4).fill("hangs") });
-      appendFileSync(world.file("settings"), "cloud_at_once=2\n");
-      await world.others("", "", "", MAC, MAC);
-      await world.begin();
-      await world.begin();
-      expect(world.where()).toEqual([
-        [8, "cloud"],
-        [9, "cloud"],
-        [11, "mac"],
-        [12, "mac"],
-      ]);
     },
     SLOW,
   );
@@ -119,7 +117,7 @@ describe("where a run goes", () => {
     async () => {
       world = await cloudWorld({ plan: ["pr"] });
       writeFileSync(world.file("settings"), "");
-      expect(await readCloud(world.file("settings"))).toEqual({ cloud: "off", at_once: 5 });
+      expect(await readCloud(world.file("settings"))).toEqual({ cloud: "off", limit: CLOUD_LIMIT });
       await world.approve();
       await world.go();
       expect(world.attempts()).toMatchObject([{ outcome: "pr" }]);

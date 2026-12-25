@@ -35,7 +35,7 @@ describe("work the engine doesn't take in", () => {
       world.tamper((result) => ({ ...result, pack: "AAAA", drafts: "## A typo\nIn it.\n" }));
       await world.approve();
       await world.go();
-      expect(world.attempts()).toMatchObject([{ outcome: "failed", usd: 15 }]);
+      expect(world.attempts()).toMatchObject([{ outcome: "failed", usd: 37.5 }]);
       expect(why()).toContain(REFUSED);
       expect(world.read((store) => store.failedAttempts(KEY.repo, KEY.number))).toBe(1);
       expect(world.read((store) => store.spotted(KEY.repo))).toMatchObject([{ title: "A typo" }]);
@@ -87,7 +87,7 @@ describe("work the engine doesn't take in", () => {
       await world.approve();
       await world.go();
       expect(why()).toContain(REFUSED);
-      expect(world.attempts()).toMatchObject([{ outcome: "failed", usd: 15 }]);
+      expect(world.attempts()).toMatchObject([{ outcome: "failed", usd: 37.5 }]);
       expect(world.ghCalls.filter(isFetch)).toHaveLength(1);
       expect(await world.calls()).toHaveLength(1);
     },
@@ -106,7 +106,7 @@ describe("work the engine doesn't take in", () => {
       world = await cloudWorld({ script: `${ASKS}\necho '${JSON.stringify(line)}'` });
       await world.approve();
       await world.go(2);
-      expect(world.attempts()).toMatchObject([{ outcome: "pr", usd: 15 }]);
+      expect(world.attempts()).toMatchObject([{ outcome: "pr", usd: 37.5 }]);
       expect(await world.log(1)).toContain("passed over a line it printed: ");
       expect(world.runs()).toHaveLength(1);
     },
@@ -199,7 +199,7 @@ describe("what a run says it used", () => {
       await world.go();
       expect(world.attempts()).toMatchObject([{ outcome: "pr" }]);
       const rows = await readLedger(world.runner.deps.ledgerFile);
-      expect(rows).toMatchObject([{ tokens: { input: 7, output: 2 }, usd: 15 }]);
+      expect(rows).toMatchObject([{ tokens: { input: 7, output: 2 }, usd: 37.5 }]);
     },
     SLOW,
   );

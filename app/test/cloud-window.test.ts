@@ -93,11 +93,19 @@ it("leads to GitHub's list of runs while one may be there that iStack can't find
 
 it("has a switch for it once the engine has said how it is set", () => {
   const switchFor = (cloud: "on" | "off" | null) =>
-    settingsView({ ...firstState(), cloud: cloud && { cloud, at_once: 3 } }, NOW).toggles.find(
-      ({ id }) => id === "cloud",
-    );
+    settingsView(
+      { ...firstState(), cloud: cloud && { cloud, limit: { minutes: 180, usd: 37.5 } } },
+      NOW,
+    ).toggles.find(({ id }) => id === "cloud");
   expect(switchFor(null)).toBeUndefined();
-  expect(switchFor("off")).toMatchObject({ on: false, hint: "Every ticket runs on this Mac" });
+  expect(switchFor("off")).toMatchObject({ on: false });
+  expect(switchFor("off")?.hint).toMatch(/^Every ticket runs on this Mac\. /);
   expect(switchFor("on")?.on).toBe(true);
-  expect(switchFor("on")?.hint).toContain("Up to 3 tickets at once");
+  expect(switchFor("on")?.hint).toMatch(/^Tickets run on GitHub's machines\. /);
+  // Both before it is switched on and after.
+  for (const cloud of ["off", "on"] as const) {
+    const hint = switchFor(cloud)?.hint;
+    expect(hint).toContain("A run in the cloud ends at 180 minutes or $37.50 at the latest");
+    expect(hint).toContain("works by the pstack that iStack ships, not a newer one");
+  }
 });

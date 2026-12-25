@@ -233,6 +233,10 @@ describe("a run that plans", { timeout: 60_000 }, () => {
     const [call] = await w.calls();
     expect(call?.args).not.toContain("--max-budget-usd");
     expect(call?.brief).toContain("The run has no time or money limit of its own.");
+    const pauses =
+      /you are\s+paused, and go on in this conversation later\. 40 minutes without a word/;
+    expect(call?.brief).toMatch(pauses);
+    expect(call?.brief).not.toContain("saved as it stands"); // it may change nothing
     expect(w.read((store) => store.spentSince("2026-01-01"))).toBeGreaterThan(0);
     await w.approve();
     await w.go();
@@ -240,6 +244,9 @@ describe("a run that plans", { timeout: 60_000 }, () => {
     await w.go(3);
     expect(outcomes()).toEqual(["planned", "failed", "failed", "looked"]);
     expect((await w.shown()).last_look?.tries).toHaveLength(2);
+    const briefs = (await w.calls()).map(({ brief }) => brief);
+    expect(briefs.map((brief) => pauses.test(brief))).toEqual([true, false, false, true]);
+    expect(briefs[1]).toMatch(/your\s+work is saved as it stands/);
   });
 
   it("is stopped once it goes quiet, with what it had written by then", async () => {
