@@ -913,3 +913,44 @@ change 4.2; those stay as built until their replacement is in.
 - 2026-12-25, 11:40: #192 (035184b0) and #193 (aa04c41c) are in, `check` green on both. `mac-lock (macos-15)` passed on #192; it was red on #193 for the fault #192 fixes, and `macos-26` there got no machine. "New tests
   prove something" was still running on #193. #193 was joined with #192 here first: types, lint, duplicates and 64 related tests pass, and what landed is that very tree. 10.9 has one piece left, the window's switch
   between repos (piece 4), briefed to the session that built piece 3. Still 70 of 75.
+- 2026-12-25, 11:58: 10.4 step 3 is up as a draft, #194 (d26d9b3a), with all nine findings fixed. I read the fixes and found nothing wrong; a second fresh check runs on them, as the rule for a no is new. 10.4 step 4 is handed over
+  (6652fe1c on claude/wonderful-einstein-09sitk, on top of #194): a cloud run's file goes up every 4 minutes and 30 s after a small pull request, by a step beside the agent's. Tried on GitHub: a job killed by force was
+  picked up from an upload 3 min 51 s old, the job ends 1 s after its agent, and the agent's user can't find the token. It also fixes cloud runs losing all uncommitted files where the repo ignores its packages, as
+  iStack does. I read it and found nothing wrong; its fresh check starts once the Mac is free. For the user, before the cloud is switched on: GitHub's own machine has a token any user on it can read
+  (`/opt/hca/.settings`), so an agent there could too; it isn't ours, and what it allows is unknown.
+- 2026-12-25, 12:08: #194's CI is red for one of its own new tests ("is what red CI is, told within a minute by a real engine's times"): at the real pace a part is taken after two looks 5 s apart, so 10 of
+  the 15 s it waited were gone before anything could happen. The product is right; its session fixes the wait in that test, not by running it again. Its two macos-26 jobs never got a machine.
+- 2026-12-25, 12:18: 10.4 step 3's hand-over is in (56708660): the test at the real pace now waits the minute it claims and was seen failing with the news held back; the shared wait is as it was. Its session's own
+  run: 271 related files, 4586 tests, pass. Decided: a run with a part taken and a refused last hand-in ends as waiting, no failed try, with the reason in the next brief. One merge commit in it (3cebc7be) has
+  Claude as its author, so #194 and step 4, which holds it too, go in as one commit each under Ivan's name.
+- 2026-12-25, 12:31: #194's second check: eight of the nine fixes hold, no blocker, five findings, all sent to its session. The main one: a no is forgotten once its run ends, so in the next run refused work could land with
+  nobody asked. New rule: whoever is checked, part or whole, is told of every no still open on the ticket's branch, from any run, and has to answer for each; naming a no only matters within one run. Also: a part that
+  names a no and is folded no longer holds up the whole, Stop is looked at once more right before a check is paid for, and a part's title no longer stands inside the quoted no. The check of 10.4 step 4 has started.
+  To do: on a Mac some tests fetch iStack's browser (about 70 MB) when the folder of ISTACK_DB has none; that check's runs fetched it again and again, 4.5 GB in all, into its scratch folder, since deleted.
+- 2026-12-25, 12:33: two tests red on #194 at 56708660. One is its own ("stops a check that goes on then, and lands one that passed before"): the test races the engine's look at the daily limit, and its session splits it
+  into two with a fixed order. The other is build/pstack's (both-repos-apart, "the minutes the user looked at a change"): the first repo's first run had no pull request after 30 s, where it takes a few. Not seen on
+  this Mac, three at once included; starts.ts tries a failed start again after 30 s, so something may fail once on Linux. Given to a session there, on claude/first-start-late, to find the cause.
+- 2026-12-25, 12:44: 10.9 part 4, the window's switch between repos, is up as a draft, #195 (a48ec8ce, on the branch #193 came from). The name in the header opens a list with what waits, runs and is wrong in each repo; each
+  repo's part of the window has a bridge that can only ask about that one. I read it and looked at its pictures. One fault, sent back with two tests to write: when a second repo refuses to answer, as with a settings
+  file that can't be read, the header keeps its old state. Its session's own window run goes on; then one fresh check, as a press on the wrong repo would be costly.
+- 2026-12-25, 12:59: #195's fault is fixed (ba1a24c5), read; its fresh check waits for the Mac. The late first run is explained: each opening of the store had SQLite read all of its statements, 298 where a few
+  would do, and on a busy machine the run got too little time. Now a statement is read at its first use. Ten copies at once: 30 of 30 failed before, none of 30 after; here one takes 7.5 s, not 12.7. It goes in as a pull request
+  of its own, on a clean branch: its session's branch also carried the journaling app's first commit, which I keep as `new-repo-start` (acd2ced3), on this Mac and in that branch's past.
+- 2026-12-25, 13:02: The late first run's fix is #196. 10.4 step 4's fresh check (6652fe1c): fix first. One fault that matters: after an upload that fails half way, GitHub keeps its name taken for the rest of the run
+  (actions/upload-artifact issue 839, read), and the sender tried that name for ever, so one bad upload ended all sending. Also: one file that GitHub can't hand over hid a newer one, and nothing tested the times the promise
+  rests on. Eight findings went back, all to be fixed, with one trial on GitHub of an upload stopped half way. #195's fresh check runs.
+- 2026-12-25, 13:11: #196 turned red in units (1) and (3), not by its own doing: three tests fail each day from 18:00 to midnight by the machine's clock, as iStack keeps the Mac awake when midnight is under six hours off.
+  GitHub runs in UTC, so every pull request would be red from 1 pm here. Fixed in #197: the world they share starts at noon. A cloud session runs all unit tests at five times of day to find others.
+  10.4 step 4's trial on GitHub: a sender that fails at its start doesn't stop the agent's step; an upload killed as it began left its name free, against what issue 839 says of one that fails at the end, so its session tries more places.
+- 2026-12-25, 13:15: #194's five findings are fixed (483d44ad), read by me and found right: each check, of a part or of the whole, is told of every no still open on the ticket's branch, from any run (`openNoes`, `piece_told`).
+  No second full check for that rule: it is part of the integration review. Joined with build/pstack and #197 (f1b601e4), text updated, GitHub tests it. #196 is joined with #197 too (7902a52e).
+  #195's fresh check (ba1a24c5): fix first. No request can reach a wrong repo, but when the shown repo goes off, the window goes to iStack's own by itself while the user types or presses, and that goes on there. Sent back with eight smaller
+  points: with one repo it asks for the list every 15 s, not 2; "File it" is held after a switch; four rules get the tests they lack.
+- 2026-12-25, 13:28: #197's first version broke two tests in `switched-off.test.ts` on GitHub: the world starts at noon, but the pretend GitHub's checks still went by the real clock, so how far apart they were went by the hour.
+  They go by the world's clock now (61ff6d38), and the same is joined into #194 (62b1d6a7) and #196 (fd1a7a3e). The session that runs every unit test at five times of day looks for the same mix elsewhere.
+  New: #198, tests on a Mac fetch no browser any more: two test files asked for it 84 times before, none of eleven does now, and a test run has a store of its own.
+  #195's nine findings are fixed (0619c8eb), read by me and right, each with a test. Its session's hand-over is still to come; then it is joined with #197 and tested once more. GitHub's machines are all busy, so nothing is merged yet.
+- 2026-12-25, 13:39: step 4 of 10.4: the check's eight findings are fixed (18783a9a) and read by me. After an upload that failed the sender goes on by a new name, and the engine reads past a file GitHub can't hand over.
+  Two of its new tests are being made steadier: one failed once here in 9 runs, one leans on a 5 s line. One trial on GitHub still waits for a machine.
+  All six open branches join: one small clash (`become` in `test-support/going-world.ts`, #194's stays), types, lint and duplicates clean, 193 of 194 related tests pass (the other is the one above).
+  The check of the whole has begun on that join, while GitHub is short of machines: seven reviewers (the way into main, a ticket's life with the carry-over of noes, what an agent can reach, two repos, the decisions, what the user sees, pstack), then one or two that try to refute what they find.

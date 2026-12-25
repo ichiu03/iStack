@@ -59,17 +59,18 @@ const areChecks = (value: unknown): value is string[] =>
   value.length <= PIECE_LIMITS.checks &&
   value.every((one) => isText(one, PIECE_LIMITS.check));
 
-/** Whether these are parts of a run, by number, each below `n`. */
-const areParts = (value: unknown, n: number): value is number[] =>
-  Array.isArray(value) &&
-  value.length <= PIECE_LIMITS.pieces &&
-  value.every((one) => Number.isInteger(one) && one > 0 && one < n);
+/** Whether these are numbers of parts; one that names none of the run's that got a no is passed over (piece-rows.ts). */
+const areParts = (value: unknown): value is number[] =>
+  Array.isArray(value) && value.every(Number.isInteger);
 
-/** What is wrong with the piece `n` as it was written; null when nothing is. */
-function wrongWith(
-  n: number,
-  { commit, title, body, checks, rights = [] }: Record<string, unknown>,
-): string | null {
+/** What is wrong with a piece as it was written; null when nothing is. */
+function wrongWith({
+  commit,
+  title,
+  body,
+  checks,
+  rights = [],
+}: Record<string, unknown>): string | null {
   if (typeof commit !== "string" || !/^[0-9a-f]{40}$/.test(commit))
     return "`commit` isn't a full commit id";
   if (!isText(title, PR_LIMITS.title)) return "it has no `title`, or one that is too long";
@@ -77,7 +78,7 @@ function wrongWith(
   if (!areChecks(checks)) {
     return `\`checks\` isn't a list of 1 to ${PIECE_LIMITS.checks} checks, each a sentence of at most ${PIECE_LIMITS.check} characters`;
   }
-  if (!areParts(rights, n)) return "`rights` isn't a list of the numbers of parts below it";
+  if (!areParts(rights)) return "`rights` isn't a list of the numbers of parts, as [1]";
   return null;
 }
 
@@ -88,7 +89,7 @@ export function readRights(text: string | null): number[] {
   try {
     found = JSON.parse(text);
   } catch {}
-  if (areParts(found, PIECE_LIMITS.pieces + 1)) return found;
+  if (areParts(found)) return found;
   throw new Refused(`pr-rights.json isn't a list of the numbers of your parts, as [1]`);
 }
 
@@ -103,7 +104,7 @@ export function readPiece(n: number, text: string, dir: string): Asked {
   } catch {
     return { ...none, problem: `pieces/${n}.json isn't JSON` };
   }
-  const wrong = wrongWith(n, found);
+  const wrong = wrongWith(found);
   if (wrong) return { ...none, problem: `pieces/${n}.json can't be used: ${wrong}` };
   const { commit, title, body, checks, rights } = found as unknown as Asked;
   const secret = findSecret([title, body, ...checks].join("\n"));

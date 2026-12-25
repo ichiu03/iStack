@@ -28,12 +28,22 @@ export const NEEDS_LABEL = {
   description: "Changes 1 existing test or check: add the tests-approved label to pass this check.",
 };
 
+/**
+ * How long until it is noon. The world begins then, whenever it runs: with the day's money spent, what
+ * iStack does goes by how far off midnight is.
+ */
+function toNoon(): number {
+  const noon = new Date();
+  if (noon.getHours() >= 12) noon.setDate(noon.getDate() + 1);
+  return noon.setHours(12, 0, 0, 0) - Date.now();
+}
+
 /** The ticket's PR open and its run's review given `answers`; `ship` unless the test says otherwise. */
 export async function mergeWorld(
   answers: unknown[] = [answer("ship")],
   options: WorldOptions = {},
 ) {
-  const clock = { ahead: 0 };
+  const clock = { ahead: toNoon() };
   const now = () => new Date(Date.now() + clock.ahead);
   const { w, seen } = await openedWorld(answers, { now, ...options });
   const github = {
@@ -52,7 +62,7 @@ export async function mergeWorld(
     mergedAt: null as string | null,
     guard: { state: "success", description: "No existing tests or checks changed." },
     /** Which of its checks are on. */
-    switches: new Switches(FAKE_REPO),
+    switches: new Switches(FAKE_REPO, now),
     calls: [] as string[][],
     /** Runs before each call: throws to fail it, or changes what it will find. */
     before: async (_args: string[]): Promise<unknown> => undefined,

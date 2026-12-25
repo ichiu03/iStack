@@ -27,6 +27,7 @@ import { CLOUD_TABLES, type CloudStore, cloudStore } from "./cloud-rows.ts";
 import { DAY_STARTS_TABLE, type DayStore, dayStore } from "./day-spend.ts";
 import { DECISIONS_TABLE, type DecisionStore, decisionStore } from "./decision-rows.ts";
 import { KEPT_TABLES, type KeptStore, keptStore } from "./kept-rows.ts";
+import { readOnUse } from "./lazy-statements.ts";
 import { LOOKS_TABLE, type LookStore, lookStore } from "./look-rows.ts";
 import { MERGE_FACTS_TABLE, MERGES_TABLE, type MergeStore, mergeStore } from "./merge-rows.ts";
 import { NAMES_TABLE, type NameStore, nameStore } from "./name-rows.ts";
@@ -477,9 +478,23 @@ function connect(file: string): DatabaseSync {
   }
 }
 
-/** Opens (creating if need be) the store at `file`; `:memory:` gives a throwaway one. */
+/** The files this process has opened, and so read every statement for. */
+const opened = new Set<string>();
+
+/**
+ * Opens (creating if need be) the store at `file`; `:memory:` gives a throwaway one. The first time, every
+ * statement is read, so that one its tables don't fit fails here and not halfway through some work.
+ */
 export function openStore(file: string): TicketStore {
   const db = connect(file);
+  if (opened.has(file)) readOnUse(db);
+  const store = storeOn(db, file);
+  opened.add(file);
+  return store;
+}
+
+/** The store on its connection. */
+function storeOn(db: DatabaseSync, file: string): TicketStore {
   const key = "WHERE repo = :repo AND number = :number";
   const one = db.prepare(`SELECT * FROM tickets ${key}`);
   const all = db.prepare("SELECT * FROM tickets ORDER BY repo, number");

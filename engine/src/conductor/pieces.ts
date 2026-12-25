@@ -440,23 +440,23 @@ export class Pieces extends Watch<PiecesDeps> {
       return;
     }
     const started_at = this.#now().toISOString();
-    const claimed = this.#tx((store) => {
-      if (this.stopped || !this.#may(store, waiting, input)) return false;
+    const noes = this.#tx((store) => {
+      if (this.stopped || !this.#may(store, waiting, input)) return null;
       const busy = store.openReviews().length + piecesInCheck(store) >= settings.concurrency;
       // With CI red no agent runs: that takes no slot and costs nothing.
-      if (ci === "green" && (busy || moneyLimit(store, limits, this.#now()))) return false;
+      if (ci === "green" && (busy || moneyLimit(store, limits, this.#now()))) return null;
       store.keepCheckCost(piece);
       store.changePiece(piece, {
         ...{ state: "checking", owner_pid: owner.pid, owner_started: owner.started },
         ...{ pid: null, pid_started: null, started_at, usd: 0 },
       });
-      return true;
+      return store.tellCheck(piece);
     });
-    if (!claimed) return;
+    if (!noes) return;
     const abort = new AbortController();
     const asked = typeof reviewer === "string" ? NOBODY : reviewer;
     const now = { ...piece, state: "checking" as const, started_at };
-    const end = this.#judge(now, { ...waiting, piece: now }, { ci, asked, abort })
+    const end = this.#judge(now, { ...waiting, piece: now }, { ci, asked, noes, abort })
       .catch((error) => this.#say(`#${piece.number}`, message(error)))
       .finally(() => this.#checks.delete(idOf(piece)));
     this.#checks.set(idOf(piece), { abort, end });
@@ -469,15 +469,15 @@ export class Pieces extends Watch<PiecesDeps> {
     {
       ci,
       asked: reviewer,
+      noes,
       abort,
-    }: { ci: "green" | "red"; asked: Reviewer; abort: AbortController },
+    }: { ci: "green" | "red"; asked: Reviewer; noes: PieceRow[]; abort: AbortController },
   ): Promise<void> {
     const { signal } = abort;
     const { repo, number } = piece;
-    const [ticket, approved, noes, kinds] = this.#withStore((store) => [
+    const [ticket, approved, kinds] = this.#withStore((store) => [
       store.routedTicket(repo, number) as RoutedTicket,
       withAnswers(store, piece, store.approvedBody(repo, number)?.text ?? null),
-      store.rightedBy(piece),
       kindsFound(store, repo),
     ]);
     const started = (pid: number) => {
@@ -485,12 +485,18 @@ export class Pieces extends Watch<PiecesDeps> {
         .then((at) => at && this.#tx((s) => s.changePiece(piece, { pid, pid_started: at })))
         .catch((error) => this.#say(`#${number}`, message(error)));
     };
+    // Its user may have pressed Stop since it was claimed, as GitHub was read.
+    const may = async () => {
+      const input = await this.#input().catch(() => null);
+      const still = input && this.#withStore((store) => this.#may(store, waiting, input));
+      if (!still) abort.abort();
+    };
     const spent = (usd: number) =>
       this.#tx((store) => store.setPieceSpent(piece, usd, this.#now()));
     const its = piece as PieceRow & { pr: number; tip: string };
     const { deps } = this.deps.runner;
     const check = checkPiece(deps, {
-      ...{ ticket, piece: its, approved, noes, kinds, reviewer, signal, started, spent },
+      ...{ ticket, piece: its, approved, noes, kinds, reviewer, signal, started, spent, may },
     });
     let limited = false;
     const stop = () => {

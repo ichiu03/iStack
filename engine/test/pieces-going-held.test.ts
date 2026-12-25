@@ -59,17 +59,20 @@ describe("Stop pressed while something is under way", LONG, () => {
   it.each([
     ["looked at its pull request", "pr view 201"],
     ["scanned it for secrets", "pr diff 201"],
+    ["claimed it, and gathers what its agent is given", null],
   ])("has no check paid for once the watch had %s", async (_, call) => {
     const w = await openPart();
     // Its end isn't recorded for as long as its work is being saved, so the ticket still says it works.
     const { letGo } = holdGit(w, FETCH);
     let stopped: Promise<boolean> | undefined;
     w.github.before = (args) => {
-      if (args.join(" ").startsWith(call)) stopped ??= w.engine.runner.stopRun(KEY);
+      const isThen = call ? args.join(" ").startsWith(call) : w.pieces()[0] === "1 checking";
+      if (isThen) stopped ??= w.engine.runner.stopRun(KEY);
     };
     w.github.ci("Part 1", "green");
     await w.look();
     expect([w.state(), w.pieces(), w.seen]).toEqual(["running", ["1 open"], []]);
+    expect(w.rows()).toMatchObject([{ usd: 0, tries: 0 }]);
     letGo();
     expect(await stopped).toBe(true);
     await w.look(2);

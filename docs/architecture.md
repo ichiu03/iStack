@@ -1077,6 +1077,10 @@ What keeps them apart:
 - Ticket store: SQLite through Node's built-in `node:sqlite`, at `~/.istack/conductor.db`, or
   `ISTACK_DB`. Never in the repo. Created 0600 (SQLite gives its `-wal` and `-shm` files the same
   mode). WAL mode, so the engine and `pnpm conductor` can both open it; each opens it per use.
+  An engine does that many times a second, so SQLite reads a statement when it is first used
+  (`lazy-statements.ts`): reading all 300 at each opening took about three quarters of the time of
+  a test with two repos. Only a process's first opening of a file reads them all, so that one the
+  tables don't fit fails there.
   The engine's one read at startup (runs left open, see "Runs") logs a failure and starts
   anyway.
 - Schema: `PRAGMA user_version` counts the migrations applied (`MIGRATIONS` in `store.ts`). Later
@@ -1975,19 +1979,23 @@ Mac and in the cloud.
   of each part, with a no's reason as a quote until what puts it right is in, and what to do about a file that wasn't taken. It reads
   that before each part, and again right before it writes a part's file, the big pull request's text, or ends, and never waits for it.
 - **A no while it works** is put right in the same run, by what says so: a part names the noes it puts right (`"rights": [1]` in its
-  file), the big pull request in `pr-rights.json` (`piece_rights`). While a no is open (`isOpenNo`: nothing on its way or landed names it),
-  a part that doesn't name it is `stopped`, which is no failed try, and a whole that doesn't isn't taken. When the part that named it
-  gets a no too, both are open again. Whoever checks what names one gets its reason as a quote, and a done
-  criterion of iStack's own to answer (`Criterion.own`): one left unanswered never ships. Each no is a failed try, as if it had ended the run, so
+  file), the big pull request in `pr-rights.json`. That is only the sign that the agent had heard of it before it handed in (`piece_files.named_by`,
+  `isOpenNo`): until then a part that doesn't name it is `stopped`, which is no failed try, and a whole that doesn't isn't taken. When the part that named it
+  gets a no too, both have to be named again; when nobody could answer that part, the whole needn't. A number that names no such part of this run is passed over. Each no is a failed try, as if it had ended the run, so
   at the most of them (`max_failed_attempts`, read only once there is a no) nothing more of the run counts (`shutFor`); one that then fails another way too is one more. Someone else's hand, or a secret on GitHub, does the same,
   and gives the user the ticket once the run has ended.
-- **Kept** in four tables (`piece-rows.ts`, made when missing): `piece_files` and `piece_rights` (above); `pieces`, one per piece, with its state, its PR, why it got a no,
+- **Whoever checks what comes next is asked about every no still open** on the ticket's own branch, from any run (`openNoes`), a part's check
+  and the big pull request's: each gets the reason as a quote, and a done criterion of iStack's own to answer (`Criterion.own`), that it is put
+  right or isn't in this work. One left unanswered never ships. What a part's check is told is noted as it is claimed (`piece_told`), and its landing puts
+  those right: nothing goes by the clock, or by what the agent says. Until then the reason stays, in the brief of each next run too, which
+  puts it right first and names nothing, as its numbers start again at 1. A no to a file that couldn't be taken is only told: no check found that.
+- **Kept** in four tables (`piece-rows.ts`, made when missing): `piece_files` and `piece_told` (above); `pieces`, one per piece, with its state, its PR, why it got a no,
   its check's owner, and that check's cost, which counts on the days it was spent ("The daily money limit"; `earlier_piece_checks` keeps those of the checks before it); and `ticket_branches`: the ticket's branch, its
   `landed` commit, whether it is `on_github`, and the title, text and commit of the whole once a run asked for the big PR. `attempts.pr` holds only that one,
   so nothing else in iStack sees a small one.
 - **The outcome of a run that ends before they are all answered is `waiting`.** Its ticket is `approved` with the next start held as `piece`: nothing runs, and the ticket
   says which part it waits for. An undone yes, a Stop, or a ticket that changed since its yes lands nothing: that is asked
-  again right before each push and each pull request (`GithubDeps.still`), and as a check is claimed; only one GitHub has been sent already goes through.
+  again right before each push and each pull request (`GithubDeps.still`), as a check is claimed, and right before its agent starts; only one GitHub has been sent already goes through.
   A new yes goes on where it was. One that is held takes none of the two places in CI.
 - **A run stopped to go on later** (`paused` at the daily limit, or `quiet`; `pause.ts`) keeps that outcome, and the parts it had handed in are
   seen to like any other's (`handedParts`): its next run waits for them, then goes on in the same conversation from what
@@ -2007,7 +2015,7 @@ Mac and in the cloud.
   3. A yes moves the ticket's branch to that very commit, with a lease on where iStack left it, if the PR still has that head and base
      and the ticket still waits. GitHub then shows it as merged; one it doesn't is closed after 2 minutes.
 - **A no** (the agent's `fix`, or red CI) stops it and those above it, whose PRs are closed. The same agent goes on from
-  what landed, with the reason quoted in its brief (`piecesNews`). It counts as a failed try, but the count starts again
+  what landed, with the reason quoted in its brief (`piecesNews`), as is any other still open from its earlier runs. It counts as a failed try, but the count starts again
   once something landed. After 10 runs of one yes that handed in parts, however they ended but for a pause, the user is asked again; one that only asked them something isn't counted.
 - **No answer** (no CI after 20 minutes, CI cancelled or without an end after 90, the agent couldn't tell twice, or a step failed twice for a reason other than GitHub or the network being away) is no no:
   that piece and those above go into the big one, whose checks are harder.
@@ -2026,7 +2034,7 @@ Mac and in the cloud.
   so a PR into `build/…` stays guarded, and so does one from a piece's branch into anything but its ticket's.
 - **A piece that brings packages** is checked with them, and so are those after it ("New packages"). When they can't be
   installed that is no answer, not a no. The ticket names a piece that went into the big one, and why (`unchecked_part`, `foldedWords`).
-- Known limits: a run in the cloud hears of a no only in its next run's brief; the small PRs' branches stay on GitHub; the ledger's row of a run that waits is written as it ends, so it is `open` with no PR,
+- Known limits: a run in the cloud hears of a no only in its next run's brief, whose checks are asked about it all the same; the small PRs' branches stay on GitHub; the ledger's row of a run that waits is written as it ends, so it is `open` with no PR,
   also once the big one is there.
 
 ## New packages

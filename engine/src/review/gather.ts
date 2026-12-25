@@ -81,19 +81,19 @@ interface IssueView {
 /** A ticket's facts with the body to judge it by. */
 export type TicketText = Pick<ReviewTicket, "number" | "title" | "type" | "risk" | "size"> & {
   body: string;
-  /** What an earlier check found in a part of this work, which it says it puts right, each quoted already. */
+  /** What an earlier check found in a part of this work that isn't known to be put right, each quoted already. */
   found?: readonly Found[];
 };
 
 export interface Found {
-  /** The part's number in its run. */
-  part: number;
+  /** Which part it was, as "part 1 of attempt 2": a run's numbers begin at 1 again. */
+  part: string;
   why: string;
 }
 
 /** What iStack asks of each: a line of its own, so that the answer has to say. */
 const isRight = ({ part }: Found) =>
-  `Everything an earlier check found in part ${part}, quoted under "Found before", is put right.`;
+  `Everything an earlier check found in ${part}, quoted under "Found before", is put right, or isn't in this work.`;
 
 /** The section of a ticket's text that holds what the user answered while it was built. */
 export const ANSWERED = "Answered since";
@@ -115,7 +115,7 @@ export function reviewTicket({ body, found = [], ...facts }: TicketText): Review
     answered: parts.get(ANSWERED),
     wanted: saidUnder(body, "Proof wanted") ?? undefined,
     ...(found.length && {
-      found: found.map(({ part, why }) => `In part ${part}:\n\n${why}`).join("\n\n"),
+      found: found.map(({ part, why }) => `In ${part}:\n\n${why}`).join("\n\n"),
     }),
     criteria: [...asked, ...own],
   };

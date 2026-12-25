@@ -17,14 +17,14 @@ import type { RunnerDeps } from "./run.ts";
 /** What a check came to: a yes; a no, with why; or none, with why nobody could tell. */
 export type Answer = { is: "yes" } | { is: "no" | "none"; why: string };
 
-/** The noes that work says it puts right, for who checks it (TicketText). */
+/** The noes that are open on work's branch, for who checks it (TicketText): nothing that its agent wrote. */
 export const foundIn = (noes: readonly PieceRow[]): Found[] =>
-  noes.map(({ n, title, reason }) => ({
-    part: n,
-    why: quotedWords(`"${title}" got a no:\n\n${reason ?? "no reason given"}`, 12_000),
+  noes.map(({ attempt, n, reason }) => ({
+    part: `part ${n} of attempt ${attempt}`,
+    why: quotedWords(reason ?? "no reason given", 12_000),
   }));
 
-/** The piece as a ticket of its own, whose done criteria are its checks; `noes`, which it says it puts right. */
+/** The piece as a ticket of its own, whose done criteria are its checks; `noes`, those open on its branch. */
 export function pieceTicket(
   ticket: Pick<RoutedTicket, "number" | "title" | "type" | "size">,
   { title, checks }: Pick<PieceRow, "title" | "checks">,
@@ -60,7 +60,7 @@ export interface Check {
   ticket: RoutedTicket;
   piece: PieceRow & { pr: number; tip: string };
   approved: string | null;
-  /** The noes it says it puts right. */
+  /** The noes that are open on its branch. */
   noes: readonly PieceRow[];
   /** The kinds of mistake found in the repo before (kindsFound). */
   kinds: string[];
@@ -69,6 +69,8 @@ export interface Check {
   started(pid: number): void;
   /** Hears what it has cost so far. */
   spent(usd: number): void;
+  /** Asked right before the agent starts: aborts `signal` when the ticket may no longer go on. */
+  may(): Promise<void>;
 }
 
 /**
@@ -77,7 +79,7 @@ export interface Check {
  */
 export async function checkPiece(
   { gh, env, isolation }: RunnerDeps,
-  { ticket, piece, approved, noes, kinds, reviewer, signal, started, spent }: Check,
+  { ticket, piece, approved, noes, kinds, reviewer, signal, started, spent, may }: Check,
 ): Promise<{ answer: Answer; usd: number | null }> {
   const dir = await mkdtemp(join(tmpdir(), "istack-review-"));
   try {
@@ -87,7 +89,15 @@ export async function checkPiece(
       ...{ ticket: pieceTicket(ticket, piece, approved, noes), transcript: null, kinds },
     });
     if (input.pr.head !== piece.tip) throw new Error(`its head moved to ${input.pr.head}`);
-    const { result } = await tryReview(reviewer, { ...input, spent }, { started });
+    const asked: Reviewer = {
+      name: reviewer.name,
+      async review(...its) {
+        await may();
+        signal.throwIfAborted();
+        return reviewer.review(...its);
+      },
+    };
+    const { result } = await tryReview(asked, { ...input, spent }, { started });
     const { verdict, summary, costUsd } = result;
     if (verdict === "ship") return { answer: { is: "yes" }, usd: costUsd };
     if (verdict === "fix") {

@@ -40,7 +40,7 @@ const OFTEN = { every: 0.2, soon: 0.1 };
 const LONG = { timeout: 120_000 };
 /** What it hands in goes by way of a save, an upload and a look first. */
 const become = (w: PieceWorld, pieces: string[]) =>
-  soon(w, pieces, 1, { timeout: 60_000, interval: 20 });
+  soon(w, pieces, 1, 60_000);
 
 const hubs: CloudHub[] = [];
 const hubOf = (w: PieceWorld) => {
