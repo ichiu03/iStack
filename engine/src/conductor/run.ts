@@ -1484,13 +1484,14 @@ export class Runner {
 
   /** Settles it, or has `recover` do it later: when what that goes by can't be read, such as a registry that is wrong. */
   async #settleOrLater(attempt: Attempt, end: Verdict & { pr: number | null }): Promise<void> {
-    const part = `settle ${id(attempt)}`;
     try {
       await this.#settle(attempt, end);
-      this.#trouble.delete(part);
     } catch (error) {
       this.#taken.add(attempt.session);
-      this.#warn(part, `ticket #${attempt.number} can't go on yet: ${message(error)}`);
+      this.#warn(
+        `settle ${id(attempt)}`,
+        `ticket #${attempt.number} can't go on yet: ${message(error)}`,
+      );
     }
   }
 
@@ -1518,7 +1519,8 @@ export class Runner {
     await this.#endStrays();
     for (const attempt of this.#withStore(unsettled)) {
       if (this.live.has(id(attempt)) || (await this.#isTheirs(attempt))) continue;
-      await this.#settleOrLater(attempt, attempt);
+      await this.#settle(attempt, attempt);
+      this.#trouble.delete(`settle ${id(attempt)}`);
     }
     await this.#saveKept(); // last: it makes them this engine's
     return taken;
