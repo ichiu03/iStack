@@ -77,6 +77,12 @@ function kindOf(path: string): "script" | "style" | "unnamed" | null {
   return CHECKED.test(path) && /(?:^|\/)[^./]+$/.test(path) ? "unnamed" : null;
 }
 
+/** The same for another repo, whose checks look where its own settings say: iStack only knows what every such
+ * tool passes over. */
+const isPassedOver = (path: string) =>
+  /\.(?:[cm]?[jt]sx?|css)$/i.test(path) &&
+  (PASSED_OVER.test(path) || /\.d\.(?:[^/]*\.)?[cm]?ts$/i.test(path));
+
 /** Which of those checks read a file of code. All there is of them for a style sheet is lint. TypeScript
  * passes over a file of types alone (`skipLibCheck`), which is any with `.d.` in its name. */
 function readBy(path: string): string[] {
@@ -92,8 +98,10 @@ export const isUnchecked = (path: string) =>
   kindOf(path) !== null && readBy(path).length < EVERY.length;
 
 /** Whether a file that is added at `path`, or moved there from `from`, is code that one of those checks
- * doesn't read, and read there before if it was code of that kind already. */
-export function leavesChecks(path: string, from?: string): boolean {
+ * doesn't read, and read there before if it was code of that kind already. `isOwn` is false for a repo that
+ * isn't iStack's. */
+export function leavesChecks(path: string, from?: string, isOwn = true): boolean {
+  if (!isOwn) return isPassedOver(path) && (from === undefined || !isPassedOver(from));
   if (!isUnchecked(path)) return false;
   const now = readBy(path);
   const isSameKind = from !== undefined && kindOf(from) === kindOf(path);

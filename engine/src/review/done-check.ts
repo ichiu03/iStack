@@ -5,6 +5,7 @@
 // user's `tests-approved` label still reaches the user, flagged. The verdict is read, never trusted
 // for CI, the guard or the proof: those come from GitHub's own records.
 
+import { isCollected } from "../../../ci/check-files.ts";
 import { BOT, type Job, MARKER, type Step } from "../../../ci/proof-comment.ts";
 import type { CriterionEvidence, EvidencePage, Gate, Proof } from "../api.ts";
 import type { PrFacts } from "./facts.ts";
@@ -36,10 +37,11 @@ export const NO_VERDICT = "no review verdict yet";
  */
 export const NEEDS_LABEL = /(?:add the tests-approved label|add it again) to pass this check\.$/;
 
-/** The commands CI runs each kind of test file with; a test counts when that step passed. */
+/** The commands CI runs each kind of test file with; a test counts when that step passed. A `.spec` file outside
+ * `e2e/` may be anyone's, so none is known to run it. */
 const RUNNERS = [
-  { files: /\.test\.ts$|(?:^|\/)test-[\w-]+\.sh$/, command: "pnpm test" },
-  { files: /\.spec\.ts$/, command: "pnpm e2e" },
+  { files: /\.test\.tsx?$|(?:^|\/)test-[\w-]+\.sh$/, command: "pnpm test" },
+  { files: /(?:^|\/)e2e\/.*\.spec\.tsx?$/, command: "pnpm e2e" },
 ];
 
 const short = (sha: string) => sha.slice(0, 7);
@@ -139,6 +141,12 @@ function findStep(jobs: Job[], command: string) {
 
 const passed = (conclusion: string | null) => conclusion === "success";
 
+/** The command that runs a test file; in iStack itself, only one of those its commands look for. */
+function runnerOf(path: string, { is_own }: PrFacts): string | undefined {
+  if (is_own && !isCollected(path)) return undefined;
+  return RUNNERS.find((runner) => runner.files.test(path))?.command;
+}
+
 function testProof(name: string, facts: PrFacts, link: Links): Proof {
   const files = facts.files ?? [];
   const matches = files.includes(name) ? [name] : files.filter((f) => f.endsWith(`/${name}`));
@@ -148,7 +156,7 @@ function testProof(name: string, facts: PrFacts, link: Links): Proof {
     const why = matches.length > 1 ? "names several files at the head" : "not in the head commit";
     return { ...proof, ok: false, note: why };
   }
-  const command = RUNNERS.find((runner) => runner.files.test(path))?.command;
+  const command = runnerOf(path, facts);
   const found = command ? findStep(facts.jobs, command) : undefined;
   if (!found) return { ...proof, ok: false, note: "at the head, but no CI step runs it" };
   const ok = passed(found.step.conclusion);
