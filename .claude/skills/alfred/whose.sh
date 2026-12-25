@@ -22,7 +22,7 @@ other_repos() {
   [ -e "$settings" ] || return 0
   text="$(cat "$settings")" || { echo "iStack's settings can't be read, so nothing can be kept from another repo." >&2; return 1; }
   OWN="$(own_repo)" perl -C0 -ne 'next unless /^[^a-z0-9#]*repo/i; s/\s+$//;
-    m{^repo\.([a-z0-9][a-z0-9_-]*/(?!\.{1,2}=)[\w.-]+)=(?:on|off)$}i && $1 !~ /\.git$/i or do {
+    m{^repo\.((?i:[a-z0-9][a-z0-9_-]{0,38}/(?!\.{1,2}=)[\w.-]{1,100}))=(?:on|off)$} && $1 !~ /\.git$/i or do {
       print STDERR "line $. of the settings file is not one iStack can read: one for another repo reads repo.<owner>/<name>=on, or =off\n"; exit 1 };
     print lc($1), "\n" if lc($1) ne $ENV{OWN}' <<< "$text"
 }

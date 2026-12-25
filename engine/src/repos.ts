@@ -17,7 +17,7 @@ const NAME = /^[a-z0-9][a-z0-9_-]{0,38}\/(?!\.{1,2}$)[\w.-]{1,100}$/i;
 /** Whether two names are one repo: GitHub tells no difference by case. */
 export const sameRepo = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
-/** Thrown for a line that can't be read. Nobody's work is at fault: an engine that meets it only waits. */
+/** Thrown for a line, or a file, that can't be read. Nobody's work is at fault: an engine that meets it only waits. */
 export class OddSettings extends Error {}
 
 /** What any line about a repo begins with, however it is mistyped after that; one behind a `#` says nothing. */
@@ -39,7 +39,10 @@ function readLine(line: string): { repo: string; on: boolean } | string {
  */
 export async function readRepos(settingsFile: string, own: string): Promise<Repos> {
   const others = new Map<string, { repo: string; on: boolean }>();
-  for (const [index, raw] of (await readLines(settingsFile)).entries()) {
+  const lines = await readLines(settingsFile).catch((error: NodeJS.ErrnoException) => {
+    throw new OddSettings(`the settings file can't be read (${error.code})`);
+  });
+  for (const [index, raw] of lines.entries()) {
     if (!ABOUT.test(raw)) continue;
     const line = readLine(raw.trimEnd());
     if (typeof line === "string") {

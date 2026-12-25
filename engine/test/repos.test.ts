@@ -1,9 +1,9 @@
 // Which repos iStack works on (engine/src/repos.ts): its own, and those the user's settings turn on.
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { tempDir } from "../../test-support/ledger-fixtures.ts";
-import { readRepos, reposOf, reposOn, sameRepo } from "../src/repos.ts";
+import { OddSettings, readRepos, reposOf, reposOn, sameRepo } from "../src/repos.ts";
 import { readVoice, writeVoice } from "../src/settings.ts";
 
 const OWN = "octo/demo";
@@ -63,6 +63,15 @@ describe("the repos iStack works on", () => {
       await expect(asked).rejects.not.toThrow(/octo|second/);
     },
   );
+
+  it("are refused too when the settings can't be read at all, as for an odd line", async () => {
+    await mkdir(settings);
+    const asked = readRepos(settings, OWN);
+    await expect(asked).rejects.toThrow(
+      new OddSettings("the settings file can't be read (EISDIR)"),
+    );
+    await expect(asked).rejects.toBeInstanceOf(OddSettings);
+  });
 
   it("take nothing from a line behind a #", async () => {
     expect((await read("# repo.octo/second=on")).others).toEqual([]);

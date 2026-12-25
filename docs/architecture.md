@@ -906,8 +906,9 @@ on this Mac: this repo is public, so no other repo's name is ever written in it.
 (`engine/src/repos.ts`) is the one place that reads them. The engine works on its own repo only, so far; what
 is here keeps the others apart from it once it works on them too.
 - **An odd line** (`repo.` with no repo's name, or neither on nor off) may be a private repo's. So until it is
-  put right no run starts, no call's script prints anything and nothing is written to GitHub, each saying which
-  line it is. The engine says it as it starts too, or how many other repos it knows. A run that is at work as a
+  put right no run starts, no call's script prints anything of a ticket or draft and nothing is written to GitHub, an
+  undo's branch neither, each saying which line it is. So it is for a file that can't be read at all. The engine says
+  it as it starts too, or how many other repos it knows. A run that is at work as a
   line breaks counts as stopped from outside, not as a failed try.
 - **At once.** Each repo has watches of its own on the one store. A review or a planted check is ended only by
   its own repo's; the limit on reviews at once counts all repos' (`isTaken`, `conductor/verdict.ts`), and one
@@ -925,17 +926,19 @@ is here keeps the others apart from it once it works on them too.
 - **For calls.** `agent-drafts.md` and `rough.md` are one set per repo (`callFile`, `alfred/call-file.ts`):
   iStack's own beside the settings, any other's in `calls/<owner>/<name>/`. The scripts pick by the remotes of
   the folder the call is in (the skill's `whose.sh`), and say nothing in a copy of two of the repos. What a call
-  about another repo asked for stays, and iStack's own file says only that something does.
+  about another repo asked for stays, and iStack's own file says only that something does. Autopilot covers
+  iStack's own tickets, so such a call can turn it off and no more.
 - **The last guard** (`private-names.ts`), beside the secret scan. A push (its files, their names, its
   messages), a pull request, an issue, a comment or a label to one repo that names another in the settings, on
   or off, is refused with the reason, unless GitHub says that anyone can read that one; when GitHub can't be
-  asked, it counts as private. Pushes are looked over in `pushIncoming`, every `gh` call that writes in
-  `guarded`, and drafts filed on a call in `whose.sh`. The reason never says the name, for a run's next agent
-  is told it.
+  asked, it counts as private. Pushes are looked over in `checkIncoming`, so that what is saved of a run leaves
+  such files and commits out as it does a secret, and once more in `pushIncoming`; every `gh` call that writes in
+  `guarded`; and drafts filed on a call in `whose.sh`. The reason never says the name, for a run's next agent
+  is told it. A check's or a dispute's comment that is refused goes up without its words (`orShort`).
 - **What the guard doesn't do:** it catches the name, `owner/name` in any case and as addresses, JSON, Markdown
   and HTML write it. It doesn't look over an undo's push, whose code is on that repo already, nor what a cloud run
-  is sent, which is encrypted. It doesn't catch the name without its owner, nor code or words copied without it: what keeps those
-  apart is that no agent on one repo can read another's.
+  is sent, which is encrypted. It doesn't catch the name without its owner, over two lines, or inside a compressed
+  file or picture, nor code or words copied without it: what keeps those apart is that no agent on one repo can read another's.
 
 ## Name tags
 - Each coding run and each AI review is given a name from the user's list as it starts, in the

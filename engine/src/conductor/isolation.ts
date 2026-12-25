@@ -651,7 +651,7 @@ const RULES = /(^|\/)\.git(ignore|attributes)$/;
  * submodule, which git would run in. `without` is for files left out by name.
  */
 async function commitRest(
-  { mirror, dir, base, merged, begun }: Clone,
+  { mirror, dir, base, merged, begun, apart }: Clone,
   attempt: Attempt,
   tip: string,
   env: NodeJS.ProcessEnv,
@@ -688,10 +688,10 @@ async function commitRest(
   ];
   const refused = all.filter((path) => without?.test(path));
   const looked = all.filter((path) => !without?.test(path));
-  const said = (
+  const used = (
     await g("rev-list", "--disk-usage", "--objects", ...ownCommits({ base, merged }, tip))
   ).trim();
-  const room = Math.max(0, PUSH_LIMITS.bytes - Number(said));
+  const room = Math.max(0, PUSH_LIMITS.bytes - Number(used));
   const known = async (path: string) => {
     if (!merged) return null;
     const show = ["-C", mirror, ...SAFE, "cat-file", "blob", `${merged}:${path}`];
@@ -699,7 +699,8 @@ async function commitRest(
     return had?.toString("latin1") ?? null;
   };
   const read = (path: string) => readUntrusted(join(dir, path), room);
-  const { take, gone, left } = await sortOut(dir, looked, { room, read, known });
+  const names = (await apart?.()) ?? null;
+  const { take, gone, left } = await sortOut(dir, looked, { room, read, known, names });
   const index = async (input: string[], ...how: string[]) => {
     const raw = { ...own, GIT_ATTR_SOURCE: await g("hash-object", "-t", "tree", "/dev/null") };
     const args = [...paths, "-c", "core.ignorecase=false", "update-index", "-z", ...how, "--stdin"];
@@ -707,9 +708,13 @@ async function commitRest(
   };
   await index([...gone, ...old], "--force-remove");
   await index(take, "--add", "--replace");
-  const named = (some: string[], why: LeftOut["why"]) =>
-    some.map((path): LeftOut => ({ path: sayable(path), why }));
-  const out = [...left, ...named(refused, "rules"), ...named(never, "folder")];
+  const said = async (some: string[], why: LeftOut["why"]) =>
+    Promise.all(
+      some.map(async (path): Promise<LeftOut> => {
+        return { path: (await names?.(path)) ? null : sayable(path), why };
+      }),
+    );
+  const out = [...left, ...(await said(refused, "rules")), ...(await said(never, "folder"))];
   const tree = await g("write-tree");
   const none = [await g("rev-parse", `${tip}^{tree}`), ...(tip === base ? [begun] : [])];
   if (none.includes(tree)) return { commit: tip, left: out };
@@ -964,7 +969,7 @@ export class GithubFiles extends Refused {
 /**
  * Checks the snapshot before it is pushed: at least one commit, descending from where the clone
  * started, no merges (a merge could bring in a whole other history) but the one of the newest base in a
- * run that settles a clash, within PUSH_LIMITS, and no secret in anything it pushes (scanObjects). What
+ * run that settles a clash, within PUSH_LIMITS, and no secret or other repo's name in anything it pushes (scanObjects). What
  * that base has is on GitHub already, so it isn't the run's. `own` of the commits are iStack's, on top.
  */
 export async function checkIncoming(clone: Clone, tip: string, env: NodeJS.ProcessEnv, own = 0) {
@@ -987,6 +992,14 @@ export async function checkIncoming(clone: Clone, tip: string, env: NodeJS.Proce
   await refuseGithubFiles(clone.mirror, range, env);
   const secret = await scanObjects(clone.mirror, range, env, clone.merged);
   if (secret) throw new Refused(`its commits hold what looks like a secret: ${secret}`);
+  const named = await namedIn(clone, range, env);
+  if (named) throw new Refused(`its commits name ${named}`);
+}
+
+/** Where the commits of a range name another repo that may be private, in the guard's words; null for nowhere. */
+async function namedIn(clone: Clone, range: string[], env: NodeJS.ProcessEnv) {
+  const check = await clone.apart?.();
+  return check ? scanObjects(clone.mirror, range, env, clone.merged, check) : null;
 }
 
 /** For git, the commits up to `tip` that are the run's: none that its base has, or the one it merges in. */
@@ -1268,9 +1281,7 @@ export async function pushIncoming(
   tip: string,
   env: NodeJS.ProcessEnv,
 ) {
-  const check = await clone.apart?.();
-  const range = ownCommits(clone, tip);
-  const named = check && (await scanObjects(clone.mirror, range, env, clone.merged, check));
+  const named = await namedIn(clone, ownCommits(clone, tip), env);
   if (named) throw new Error(`its commits name ${named}, so nothing was pushed`);
   const lease = `--force-with-lease=refs/heads/${attempt.branch}:${clone.base}`;
   const push = ["push", "--quiet", "--no-verify", ...(attempt.fix_pr ? [lease] : []), "origin"];

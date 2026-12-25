@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { access, readFile, writeFile } from "node:fs/promises";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { REPO } from "../../test-support/alfred-world.ts";
+import { approvalsWorld } from "../../test-support/autopilot-world.ts";
 import { written } from "../../test-support/problems-world.ts";
 import { seedProblem } from "../../test-support/review-seed.ts";
 import { callCopy } from "../../test-support/rough-claude.ts";
@@ -106,6 +107,50 @@ it("takes nothing asked in a copy of both repos for iStack's own", SCRIPTS, asyn
   expect(await x.claude.calls()).toEqual([]);
   await access(x.file("rough-asked/1.json"));
 });
+
+it(
+  "hears nothing of autopilot in another repo's copy, or a doubtful one, and can still turn it off",
+  SCRIPTS,
+  async () => {
+    const w = await approvalsWorld();
+    x.call.port = `${w.port}`;
+    const autopilot = async (...args: string[]) => {
+      const { code, said } = await x.script("autopilot.sh", args);
+      return [code, said];
+    };
+    try {
+      await w.approve(7);
+      const [, ours] = await autopilot();
+      expect(ours).toContain("Say this back, and wait for their yes:");
+      const version = /^Version: (\w+)$/m.exec(String(ours))?.[1] ?? "";
+      x.call.copy = theirs;
+      const others = [
+        ["is about another of your repos", `repo.${SECOND}=on\n`],
+        ["line 1 of the settings file", "repo.octo=on\n"],
+      ] as const;
+      for (const [why, settings] of others) {
+        await writeFile(x.file("settings"), settings);
+        for (const args of [[], ["--on", version, "I'm going to bed"]]) {
+          const [code, said] = await autopilot(...args);
+          expect([code, said]).toEqual([1, expect.stringContaining(why)]);
+          expect(said).not.toMatch(/#7|Autopilot is o/);
+        }
+        expect((await w.view()).on).toBeNull();
+        await w.turnOn({ bed: false });
+        expect(await autopilot("--off")).toEqual([
+          0,
+          expect.stringMatching(/^Autopilot is off\.$/m),
+        ]);
+        expect((await w.view()).on).toBeNull();
+      }
+      await w.start(7); // it goes on once autopilot is off, which only iStack's own calls hear
+      await w.turnOn({ bed: false });
+      expect((await autopilot("--off"))[1]).not.toContain("#7");
+    } finally {
+      await w.close();
+    }
+  },
+);
 
 it(
   "says nothing in a copy of two of the repos, or while the settings can't be read",

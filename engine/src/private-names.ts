@@ -76,10 +76,13 @@ export function apart(gh: Gh, repos: () => Promise<Repos>): Apart {
 /** What a run asks of its pull request, as a refusal calls it. */
 export const OF_PR = "its PR's title or body";
 
+/** Thrown for a text that names a repo it may not, however often it is sent. */
+export class NamesOther extends Error {}
+
 /** Throws when `text`, called `what`, names a repo that it may not. */
 export async function refuseNames(check: NameCheck | null, what: string, text: string) {
   const named = await check?.(text);
-  if (named) throw new Error(`${what} names ${named}, so nothing was sent to GitHub`);
+  if (named) throw new NamesOther(`${what} names ${named}, so nothing was sent to GitHub`);
 }
 
 /** gh commands that only read, by their first two words. Any other counts as one that writes. */

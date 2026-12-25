@@ -7,10 +7,11 @@ import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { callCopy } from "../../test-support/rough-claude.ts";
 import { commitFiles, gitIn, type RunClone, runClone } from "../../test-support/run-clone.ts";
-import { harvest, pushIncoming } from "../src/conductor/isolation.ts";
+import { bringBase } from "../src/conductor/clash-run.ts";
+import { checkIncoming, harvest, pushIncoming } from "../src/conductor/isolation.ts";
 import type { Gh } from "../src/gh.ts";
 import { apart, guarded, NAMED } from "../src/private-names.ts";
-import type { Repos } from "../src/repos.ts";
+import { type Repos, readRepos } from "../src/repos.ts";
 
 const [OURS, SECOND, THIRD] = ["octo/demo", "octo/second", "octo/third"];
 const REPOS: Repos = {
@@ -237,6 +238,38 @@ describe("a push", () => {
   );
 });
 
+describe("a push that settles a clash", () => {
+  it(
+    "may keep a name the same file has on GitHub already, and bring none of its own",
+    async () => {
+      const run = await runClone(OURS, "istack/7/claude-code/1");
+      run.clone.apart = () => over(PRIVATE)(OURS);
+      const newest = await commitFiles(run.machine, [["a.md", `As ${SECOND}, theirs.\n`]]);
+      gitIn(run.machine, "push", "-q", "origin", "HEAD:main");
+      gitIn(run.clone.mirror, "fetch", "-q", run.origin, "+refs/heads/main:refs/heads/main");
+      await commitFiles(run.clone.dir, [["a.md", "ours\n"]]);
+      await bringBase(run.clone, newest, process.env);
+      const settle = async (files: Record<string, string>) => {
+        const { dir } = run.clone;
+        spawnSync("git", ["-C", dir, "merge", "-q", "--no-ff", "--no-commit", newest]); // they clash
+        for (const [name, text] of Object.entries(files)) await writeFile(join(dir, name), text);
+        gitIn(dir, "add", "-A");
+        gitIn(dir, "commit", "-qm", "Merge the newest base");
+        const tip = await harvest(run.clone, run.attempt, process.env);
+        await checkIncoming(run.clone, tip, process.env);
+        await pushIncoming(run.clone, run.attempt, tip, process.env);
+      };
+      const both = `As ${SECOND}, theirs and ours.\n`;
+      await expect(settle({ "a.md": both, "b.md": both })).rejects.toThrow(`name ${NAMED} in b.md`);
+      gitIn(run.clone.dir, "reset", "-q", "--hard", "HEAD~1");
+      await settle({ "a.md": both });
+      expect(run.refs()).toContain(`refs/heads/${run.attempt.branch}`);
+      await run.close();
+    },
+    GIT_HEAVY,
+  );
+});
+
 describe("a call's drafts", () => {
   const SKILL = resolve(import.meta.dirname, "../../.claude/skills/alfred");
   let dir: string;
@@ -299,11 +332,18 @@ describe("a call's drafts", () => {
     expect(checked("It.")).toEqual([1, expect.stringContaining("settings can't be read")]);
   });
 
-  it.each(["repo:octo/x=on", "repos.octo/x=on", "repo .octo/x=on", "\ufeffrepo.octo/x=on"])(
-    "are refused whole for %j in the settings, which is nearly a repo's line",
+  it.each([
+    ...["repo:octo/x=on", "repos.octo/x=on", "repo .octo/x=on", "\ufeffrepo.octo/x=on"],
+    ...["repo.octo/x=ON", "REPO.octo/x=on", `repo.${"o".repeat(40)}/x=on`],
+    `repo.octo/${"x".repeat(101)}=on`,
+  ])(
+    "are refused whole for %j in the settings, which is nearly a repo's line, as the engine does",
     async (line) => {
       await writeFile(join(dir, "settings"), `${line}\nvoice=on\n`);
       expect(checked("It.")).toEqual([1, expect.stringContaining("line 1 of the settings file")]);
+      await expect(readRepos(join(dir, "settings"), OURS)).rejects.toThrow(
+        "line 1 of the settings",
+      );
     },
   );
 

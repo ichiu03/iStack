@@ -68,7 +68,12 @@ it("nor can a checking agent's, whose own two copies stay open to it", {
   const { args, cwd = "" } = w.calls().at(-1) ?? {};
   expect(reads(args).denyRead).toEqual(expect.arrayContaining(TEMPS));
   const session = option(args, "--session-id");
-  expect(reads(args).allowRead).toEqual(expect.arrayContaining([cwd, claudeTemp(session)]));
+  // Its copies, and with `--add-dir` where it hands in and what it is given to read.
+  const [, after = ""] = (args ?? []).join("\n").split("--add-dir\n");
+  const added = after.split("\n--")[0]?.split("\n") ?? [];
+  expect(added).toEqual([expect.stringMatching(/\.out$/), expect.stringMatching(/\.given$/)]);
+  const own = [cwd, claudeTemp(session), ...added];
+  expect(reads(args).allowRead).toEqual(expect.arrayContaining(own));
 });
 
 it("nor can one that `pnpm review` starts by hand", { timeout: 60_000 }, async () => {

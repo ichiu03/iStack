@@ -14,7 +14,14 @@ import {
   readRunLimits,
   reviewBudget,
 } from "../registry.ts";
-import { markStale, postOnce, postReview, renderReview } from "../review/comment.ts";
+import {
+  markStale,
+  orShort,
+  postOnce,
+  postReview,
+  renderReview,
+  wordless,
+} from "../review/comment.ts";
 import { doneCheck, leftToUser } from "../review/done-check.ts";
 import { readFacts } from "../review/facts.ts";
 import { type PrView, readCi, viewPr } from "../review/gather.ts";
@@ -462,8 +469,9 @@ export class Reviews {
     if (!unsaid.length || !(await this.#enabled())) return;
     try {
       for (const one of unsaid) {
-        const comment = disputeComment(ticket, one);
-        await postOnce(this.#gh, repo, pr, { marker: disputeMarker(ticket, one), body: comment });
+        const marker = disputeMarker(ticket, one);
+        const post = (body: string) => postOnce(this.#gh, repo, pr, { marker, body });
+        await orShort(post, disputeComment(ticket, one), disputeComment(ticket, one, false));
         this.#withStore((store) => store.saidDispute(ticket, one.attempt));
       }
     } catch (error) {
@@ -1034,7 +1042,8 @@ export class Reviews {
     if (!review.comment) return;
     try {
       if (!(await this.#enabled())) return; // the poll after they are on again posts it
-      const { id: comment } = await postReview(this.#gh, review.repo, review.pr, review.comment);
+      const post = (body: string) => postReview(this.#gh, review.repo, review.pr, body);
+      const { id: comment } = await orShort(post, review.comment, wordless(review.comment));
       this.#withStore((store) => store.setReviewComment(review, comment));
     } catch (error) {
       this.#say(id(review), `couldn't post its comment: ${message(error)}`); // the next poll tries
