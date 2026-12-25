@@ -20,6 +20,8 @@ import { runGh } from "./gh.ts";
 import { ledgerPath } from "./ledger/ledger.ts";
 import { loadPrices } from "./ledger/prices.ts";
 import { Problems } from "./problems/problems.ts";
+import { PSTACK_URL } from "./pstack/copy.ts";
+import { Newest } from "./pstack/newest.ts";
 import { readRepo, registryPath } from "./registry.ts";
 import { dropLeft } from "./review/check-place.ts";
 import { reviewers } from "./review/reviewers.ts";
@@ -135,6 +137,13 @@ try {
   void dropLeft(checksDir).catch((error: Error) =>
     console.error(`istack engine: the checks' folder: ${error.message}`),
   );
+  // Likewise: once a day, whether there is a newer pstack. An engine on another store than the user's, as a
+  // test's or a sample's, looks only where ISTACK_PSTACK_URL says.
+  const pstackUrl = process.env.ISTACK_PSTACK_URL || (process.env.ISTACK_DB ? null : PSTACK_URL);
+  const pstack = pstackUrl
+    ? new Newest({ runner: runs.runner, url: pstackUrl, engineFiles })
+    : undefined;
+  pstack?.start();
   // Likewise: starts the work of approvals that asked for it, those left by the last engine too.
   const starts = new Starts({ ...runs, repo });
   starts.start();
@@ -188,6 +197,7 @@ try {
         runs.runner.shutdown(20_000),
         reviews.stop(),
         plants.stop(),
+        pstack?.stop(),
         alfred.stop(),
         problems.stop(),
         rough.stop(),

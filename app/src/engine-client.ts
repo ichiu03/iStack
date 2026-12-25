@@ -19,6 +19,7 @@ import {
   type LookSetting,
   type NamesSetting,
   type PlantedSetting,
+  type PstackView,
   type ReportWindow,
   type Results,
   type ReviewsState,
@@ -215,6 +216,10 @@ export const putDailyLimit = (url: string, daily_limit: Voice) =>
 
 export const putPlanted = (url: string, planted: Voice) =>
   call<PlantedSetting>(url, ROUTES.planted, { planted });
+
+/** The user's word on a newer pstack that waits for it. */
+export const answerPstack = (url: string, id: number, use: boolean) =>
+  call<PstackView>(url, ROUTES.pstackAnswer, { id, use }, "POST");
 
 /** The user has seen a mistake the final check passed. */
 export const seePlanted = (url: string, id: number) =>
