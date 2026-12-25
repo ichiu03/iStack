@@ -872,7 +872,7 @@ async function newCase(
   return same.filter((_, i) => found[i]);
 }
 
-type InMirror = (...args: string[]) => Promise<string>;
+export type InMirror = (...args: string[]) => Promise<string>;
 
 /** What `commit-tree` is told of the commit of a run's uncommitted work: it ends a merge still going. */
 async function parentsOf(g: InMirror, tip: string, merged?: string): Promise<string[]> {
