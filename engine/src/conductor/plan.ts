@@ -1,13 +1,16 @@
 // A high-risk ticket is planned before it is built: its first run hands in a plan and builds nothing,
-// the user okays that plan or says what to change, and the same agent goes on. What a ticket's next run
+// the user okays that plan or says what to change, and the same agent goes on. While autopilot covers the
+// ticket, the plan doesn't wait for that. What a ticket's next run
 // is to do is worked out here alone, from the store, inside the transaction that acts on it. See
 // docs/architecture.md, "High risk: a plan first".
+import { randomUUID } from "node:crypto";
 import type { PlanView, RoutedTicket, RunOutcome, TicketKey, TicketState } from "../api.ts";
 import { settles } from "./clash-turns.ts";
 import { plainWhy } from "./last-try.ts";
 import type { Plan } from "./plan-rows.ts";
 import type { TicketStore } from "./store.ts";
 import { queuedTastes } from "./taste.ts";
+import type { BuiltPlan } from "./worker.ts";
 
 /** How a run that planned ended by itself: no try at the ticket's work. */
 export const PLANNED: readonly RunOutcome[] = ["planned", "unplanned"];
@@ -34,16 +37,32 @@ function needsPlan(store: TicketStore, ticket: Rated): boolean {
 }
 
 /**
- * What the ticket's next run may do. An okay is for one plan of the ticket as it was then, so another
- * title, text or label, or a change the user asked for, needs another plan.
+ * What the ticket needs next from its agent and the user. An okay is for one plan of the ticket as it was
+ * then, so another title, text or label, or a change the user asked for, needs another plan.
  */
-export function planStep(store: TicketStore, ticket: Rated): PlanStep {
+function stepOf(store: TicketStore, ticket: Rated): PlanStep {
   const { repo, number } = ticket;
   if (!needsPlan(store, ticket)) return "build";
   const plan = store.plan(repo, number);
   if (!plan?.same || plan.asked !== null) return "plan";
   return plan.okayed ? "build" : "okay";
 }
+
+/** Whether a plan the user hasn't okayed waits for them: not while autopilot covers its ticket. */
+const planWaits = (store: TicketStore, key: TicketKey): boolean => !store.isCovered(key);
+
+/**
+ * What the ticket's next run may do. That a plan doesn't wait is never kept as an okay: once autopilot is
+ * off, one that isn't being built yet waits for the user after all.
+ */
+export function planStep(store: TicketStore, ticket: Rated): PlanStep {
+  const step = stepOf(store, ticket);
+  return step === "okay" && !planWaits(store, ticket) ? "build" : step;
+}
+
+/** Whether the user's okay to a plan is still to come, for a ticket whose plan would wait for that. */
+export const needsOkay = (store: TicketStore, ticket: Rated & { state: TicketState }): boolean =>
+  BEFORE.includes(ticket.state) && stepOf(store, ticket) !== "build";
 
 /** What of the plan step the user approves with the ticket, for its version; none for no plan. */
 export function planPart(store: TicketStore, ticket: Rated): string[] {
@@ -61,9 +80,15 @@ export function okayPlan(store: TicketStore, ticket: RoutedTicket): void {
 
 /**
  * Moves on a ticket whose run planned and ended by itself: it waits for the user, whose yes was only for
- * that plan. This is the one place a plan starts to wait: autopilot will okay it and queue its build here.
+ * that plan. While autopilot covers it, a plan that was handed in is built at once, by the yes it had.
  */
-export function afterPlan(store: TicketStore, { repo, number }: TicketKey, now: Date): void {
+export function afterPlan(store: TicketStore, ticket: RoutedTicket, now: Date): void {
+  const { repo, number } = ticket;
+  if (planStep(store, ticket) === "build") {
+    store.setState(repo, number, "approved", now);
+    store.queueStart({ repo, number, id: randomUUID(), due_at: now.toISOString() });
+    return;
+  }
   store.dropYes({ repo, number });
   store.setState(repo, number, "awaiting_approval", now);
 }
@@ -71,12 +96,35 @@ export function afterPlan(store: TicketStore, { repo, number }: TicketKey, now: 
 /** The states in which a ticket's plan is still to be made, okayed or built. */
 const BEFORE: readonly TicketState[] = ["awaiting_approval", "approved", "running"];
 
-/** What a ticket's next run, or the one going on, is to do with its plan. */
-function viewStep(store: TicketStore, ticket: RoutedTicket, okayed: boolean): PlanView["step"] {
+/** What a ticket's next run, or the one going on, is to do with its plan, and whether that waits. */
+function viewStep(
+  store: TicketStore,
+  ticket: RoutedTicket,
+  plan: Plan | undefined,
+): Pick<PlanView, "step" | "skips"> {
   const going = ticket.state === "running" && store.attempts(ticket.repo, ticket.number).at(-1);
   const plans = going ? store.isPlanRun(going) : planStep(store, ticket) === "plan";
-  if (plans) return "plans";
-  return okayed ? "okayed" : "waits";
+  if (plans) return { step: "plans", ...(!planWaits(store, ticket) && { skips: true as const }) };
+  if (plan?.okayed) return { step: "okayed" };
+  const builds = going ? plan !== undefined : planStep(store, ticket) === "build";
+  if (builds) return { step: "okayed", skips: true };
+  return { step: "waits", ...(plan && wasBuilt(store, plan, ticket) && { skips: true as const }) };
+}
+
+/** Whether a run has built a plan, or tried to: without the user's okay, when it has none. */
+const wasBuilt = (store: TicketStore, plan: Plan, { repo, number }: TicketKey): boolean =>
+  store.attempts(repo, number).some((run) => run.attempt > plan.attempt && !store.isPlanRun(run));
+
+/** Whether the ticket's work was built by a plan the user never okayed. */
+export function builtUnread(store: TicketStore, key: TicketKey): boolean {
+  const plan = store.plan(key.repo, key.number);
+  return plan !== undefined && !plan.okayed && wasBuilt(store, plan, key);
+}
+
+/** The plan a run that isn't for planning builds, and whether the user never read it. */
+export function builtPlan(plan: Plan | undefined): BuiltPlan | undefined {
+  if (!plan?.same || plan.asked !== null) return undefined;
+  return plan.okayed ? plan.words : { ...plan.words, unread: true };
 }
 
 /** Why the run that handed in the plan was stopped before it ended, for the user to read; none for one that wasn't. */
@@ -101,6 +149,11 @@ export function planView(store: TicketStore, ticket: RoutedTicket): { plan?: Pla
   if (!BEFORE.includes(state) || !needsPlan(store, ticket)) return {};
   const plan = store.plan(repo, number);
   const raised = store.raisedRisk(repo, number);
-  const step = viewStep(store, ticket, plan?.okayed === true);
-  return { plan: { step, ...shownPlan(store, ticket, plan), ...(raised && { raised }) } };
+  return {
+    plan: {
+      ...viewStep(store, ticket, plan),
+      ...shownPlan(store, ticket, plan),
+      ...(raised && { raised }),
+    },
+  };
 }

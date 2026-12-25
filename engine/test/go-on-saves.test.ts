@@ -98,6 +98,8 @@ describe("saving a run now", () => {
 
 describe("a save's packages", () => {
   const OURS = '{ "name": "x", "scripts": { "preinstall": "touch pwned" } }';
+  /** Beside `npm`, as a Mac's lock lets an install read no other folder of the test's. */
+  const pnpmFile = () => join(x.w.bin, "pnpm.sh");
   /** What an attempt's install found, which its script has put aside: the install itself may write only in the clone. */
   const found = (attempt: number) => readFile(x.file(`found-${attempt}`), "utf8");
   const ASIDE = (attempt: number) => `mv node_modules/found "$here/found-${attempt}"\n`;
@@ -113,8 +115,8 @@ describe("a save's packages", () => {
 found=$(find . -path ./.git -prune -o -type f -print; cat package.json pnpm-lock.yaml)
 mkdir -p node_modules/dep && echo "$found" >> node_modules/found && echo ours > node_modules/dep/index.js
 `;
-    await writeFile(x.file("pnpm"), pnpm, { mode: 0o755 });
-    const npm = `#!/bin/sh\nmkdir -p node_modules/.bin && cp '${x.file("pnpm")}' node_modules/.bin/pnpm\n`;
+    await writeFile(pnpmFile(), pnpm, { mode: 0o755 });
+    const npm = `#!/bin/sh\nmkdir -p node_modules/.bin && cp '${pnpmFile()}' node_modules/.bin/pnpm\n`;
     await writeFile(join(x.w.bin, "npm"), npm, { mode: 0o755 });
   });
 
@@ -163,11 +165,8 @@ mkdir -p node_modules/dep && echo "$found" >> node_modules/found && echo ours > 
   it("stay in the clone when the work can't be put back after all", async () => {
     await x.run(`${WORK}${OUT_OF_MONEY}`);
     // It can't write where an installed package has a folder.
-    const pnpm = await readFile(x.file("pnpm"), "utf8");
-    await writeFile(
-      x.file("pnpm"),
-      `${pnpm}mkdir uncommitted.txt; echo in > uncommitted.txt/way\n`,
-    );
+    const pnpm = await readFile(pnpmFile(), "utf8");
+    await writeFile(pnpmFile(), `${pnpm}mkdir uncommitted.txt; echo in > uncommitted.txt/way\n`);
     await x.run(`ls > "$here/seen"; git status --porcelain >> "$here/seen"\n${ends()}`);
     expect(await readFile(x.attempts()[1]?.log as string, "utf8")).toContain("couldn't put back");
     const files = (await readFile(x.file("seen"), "utf8")).split("\n");

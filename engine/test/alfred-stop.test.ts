@@ -137,7 +137,8 @@ describe("in one engine", () => {
     const { request } = await a.say("a thing");
     await a.call(ROUTES.alfredSend, { text: "make it smaller", request });
     await running(a.w, 2);
-    a.store((store) => store.setAlfredSpent(2, 0.7, new Date().toISOString())); // seen so far
+    const change = 3; // after his drafts, and the reader of those
+    a.store((store) => store.setAlfredSpent(change, 0.7, new Date().toISOString())); // seen so far
     await cancel(request);
     const now = await a.more("make it bigger");
     expect(now).toMatchObject({ phase: "drafted", drafts: [{ title: "Two" }] });

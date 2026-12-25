@@ -20,6 +20,7 @@ import { PSTACK_TABLE, type UpdateStore, updateStore } from "../pstack/rows.ts";
 import type { ReviewResult } from "../review/result.ts";
 import { ROUGH_TABLE, type RoughStore, roughStore } from "../rough/rows.ts";
 import { AGAIN_TABLES, type AgainStore, againStore } from "./again-rows.ts";
+import { AUTOPILOT_TABLES, type AutopilotStore, autopilotStore } from "./autopilot-rows.ts";
 import { CATCH_UP_TABLES, type CatchUpStore, catchUpStore } from "./catch-up-rows.ts";
 import { CLOUD_TABLES, type CloudStore, cloudStore } from "./cloud-rows.ts";
 import { DAY_STARTS_TABLE, type DayStore, dayStore } from "./day-spend.ts";
@@ -286,6 +287,7 @@ export interface TicketStore
     ProblemStore,
     RoughStore,
     AgainStore,
+    AutopilotStore,
     PlantStore,
     UpdateStore,
     PlanStore,
@@ -444,6 +446,7 @@ function connect(file: string): DatabaseSync {
     db.exec(GROUP_TABLES);
     db.exec(TASTE_TABLES);
     db.exec(PROBLEM_TABLE);
+    db.exec(AUTOPILOT_TABLES);
     db.exec(ROUGH_TABLE);
     db.exec(CLOUD_TABLES);
     db.exec(PLANTED_TABLE);
@@ -579,6 +582,7 @@ export function openStore(file: string): TicketStore {
     ...decisionStore(db),
     ...keptStore(db),
     ...problemStore(db),
+    ...autopilotStore(db),
     ...roughStore(db),
     ...agains,
     ...planStore(db),

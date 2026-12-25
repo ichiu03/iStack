@@ -9,10 +9,10 @@ import { plain } from "../review/plain.ts";
 import type { Checker } from "../review/result.ts";
 import { findings, quoted } from "./brief.ts";
 import { bothSides } from "./dispute.ts";
-import { realRisk } from "./pr-waits.ts";
+import { realRisk, risky } from "./pr-waits.ts";
 import type { Review } from "./review-rows.ts";
 import { reviewWords } from "./review-words.ts";
-import { type ChangedFile, changeRisk, pathsOf } from "./risk.ts";
+import { type ChangedFile, type ChangeRisk, changeRisk, pathsOf } from "./risk.ts";
 import type { TicketStore } from "./store.ts";
 
 /** The most that may have changed since the whole group looked, for one of them to look again. */
@@ -213,6 +213,28 @@ export function inDispute(store: TicketStore, key: TicketKey, ship: Review | nul
   if (!ship || !store.disputes(key.repo, key.number).length || groupPassed(store, key, ship))
     return null;
   return "a problem a check found is in dispute, and no group of fresh agents has passed it since";
+}
+
+/** What a high-risk pull request that autopilot covers says besides, while the group hasn't passed it. */
+export const NO_GROUP = ", and no whole group of fresh agents has passed it as it is now";
+
+/**
+ * Why a pull request of this risk is the user's to merge at this commit, or null (`risky`). For a ticket
+ * autopilot covers, high risk waits for the group to pass that very commit, and not for the user; while it
+ * hasn't, it is theirs. `autopilot` says that only this lets it merge. A risk iStack doesn't know is no
+ * agent's to judge.
+ */
+export function riskWaits(
+  store: TicketStore,
+  { pr, head, ...key }: TicketKey & Pick<Now, "pr" | "head">,
+  covered: boolean,
+  risk: ChangeRisk,
+) {
+  const waits = risky(risk);
+  if (risk.level !== "high" || !covered) return { waits, autopilot: false };
+  if (groupPassed(store, key, { pr, head })) return { waits: null, autopilot: true };
+  const raised = `${risk.raised ?? "it is high risk"}${NO_GROUP}`;
+  return { waits: risky({ ...risk, raised }), autopilot: false };
 }
 
 /** What each of the group came to, for the ticket; nothing for one a single fresh agent checked. */

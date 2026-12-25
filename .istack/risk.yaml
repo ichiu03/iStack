@@ -23,6 +23,11 @@ levels:
       - "engine/src/conductor/cloud-*.ts"    # runs beside the Claude sign-in
       - "engine/src/conductor/dispatch.ts"   # starts nothing over the daily limit
       - "engine/src/conductor/merges.ts"     # merging
+      - "engine/src/conductor/autopilot*.ts" # stands in for the user's approvals
+      - "engine/src/conductor/plan.ts"       # which plans wait for the user's okay
+      - "engine/src/conductor/group.ts"      # who several fresh agents check, and whether they passed
+      - "engine/src/conductor/awake.ts"      # keeps the Mac awake
+      - ".claude/skills/alfred/autopilot.sh" # turns autopilot on from a call
       - "engine/src/conductor/merge-rows.ts"      # keeps what was merged, and what is ready to be
       - "engine/src/conductor/retest-rows.ts"     # keeps whose turn it is
       - "engine/src/conductor/latest.ts"     # says whether a check still counts on the newest main
@@ -42,7 +47,6 @@ levels:
       - "engine/src/conductor/undo-words.ts"     # holds merges while main is broken
       - "engine/src/conductor/main-checks.ts"     # says whether main is broken
       - "engine/src/conductor/verdict.ts"    # turns a check's verdict into the next step
-      - "engine/src/conductor/group.ts"      # who several fresh agents check, and whether they passed
       - "engine/src/conductor/dispute.ts"    # whether a builder disputes what a check found
       - "engine/src/conductor/planted*.ts"   # tests the check that judges every change
       - "engine/src/conductor/risk.ts"       # judges a finished change's risk

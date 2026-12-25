@@ -23,6 +23,8 @@ import type { Attempt } from "../src/api.ts";
 import { Runner } from "../src/conductor/run.ts";
 
 const wait = { timeout: 10_000, interval: 20 };
+/** Each of these is several whole runs, or hundreds of commits. */
+const FLOW = { timeout: 60_000 };
 const RUN = { ...KEY, attempt: 1 };
 /** What git does to make a commit of a run's uncommitted files, and to give a save its name. */
 const [REST, NAME] = ["commit-tree", "refs/istack/saved/7-1:"];
@@ -82,7 +84,7 @@ it.each([
   expect(x.inMirror("for-each-ref", "refs/istack/saved")).toBe("");
 });
 
-describe("a run whose work couldn't be saved", () => {
+describe("a run whose work couldn't be saved", FLOW, () => {
   it("has its clone kept, which the ticket and the log say, with where, and is saved at the next look", async () => {
     const { worktree } = await kept();
     expect(await readFile(join(worktree, "uncommitted.txt"), "utf8")).toBe("rest\n");

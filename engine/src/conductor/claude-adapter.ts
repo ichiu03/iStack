@@ -1074,12 +1074,12 @@ export class ClaudeRun implements WorkerRun {
    * worker still runs (its command line carries the session id, so a reused pid is never killed).
    */
   async recover(): Promise<void> {
-    const { pid, session, log, usd } = this.context.attempt;
+    const { pid, session, log } = this.context.attempt;
     const { earlier, clone } = await readNote(log);
     if (clone) await this.#takeClone(clone);
     if (earlier) {
       this.#without(new Set(earlier));
-      this.#usd = usd > 0 ? usd : undefined; // as last seen live; $0 may be a cost nobody could tell
+      this.#usd = undefined; // nothing of it was seen by this engine: what its row has stands
     }
     if (!pid || !(await isWorker(pid, session))) return;
     const tree = [pid, ...(await descendants(pid))];
