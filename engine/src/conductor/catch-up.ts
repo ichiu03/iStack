@@ -43,11 +43,13 @@ import {
   closeFirst,
   hasPick,
   isForeign,
+  isToLookAt,
   isUnproven,
   type Known,
   labelPick,
   MERGE,
   mainPick,
+  notReady,
   outsideOf,
   pickOf,
   planWaits,
@@ -603,7 +605,7 @@ function toCheck(reading: Reading, ticket: BoardTicket): CatchUpWaiting | CatchU
     const may = merges(reading, ticket);
     const off = may ? checksOff(reading.store, reading.board.repo) : null;
     const recommended = checkPick({ now, passed, one_way, merges: may, first, off, asking });
-    return { ...entry, recommended, why: passed };
+    return { ...entry, ...notReady(recommended, now?.alone), recommended, why: passed };
   }
   const tests = changesChecks(now?.page.checks);
   const says = now ? `${tests ? "It changes tests or checks: the" : "The"} ${ASKS}.` : GUARD_ASKED;
@@ -734,7 +736,7 @@ function stoppedFor({ sent_back, last_try }: BoardTicket, known: Known) {
     return known.corrected ? "corrected" : "problem";
   }
   if (known.clashes) return "clash_stuck";
-  return isUnproven(known.reason) ? "unproven" : null;
+  return isToLookAt(known.reason) ? "unproven" : null;
 }
 
 /** The ones of those that are said to be so, and not only that work on it stopped. */

@@ -1365,7 +1365,9 @@ export class ClaudeRun implements WorkerRun {
   }
 
   #titleOf(title: string): string {
-    return (title.split("\n")[0]?.trim() || this.context.title).slice(0, 256);
+    const line = title.split("\n")[0]?.trim() || this.context.title;
+    // GitHub puts it in the merge's message, where it would close an issue: the PR's body closes its own.
+    return closingOnly(line, "", 0).text.slice(0, 256);
   }
 
   /**

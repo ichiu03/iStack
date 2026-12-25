@@ -15,6 +15,7 @@ import type {
   TicketState,
 } from "../api.ts";
 import { plain } from "../review/plain.ts";
+import { yesStands } from "./again.ts";
 import { prOf } from "./approval.ts";
 import type { AutopilotEnd } from "./autopilot-rows.ts";
 import { namedTests } from "./named-tests.ts";
@@ -58,9 +59,7 @@ const APPROVED: readonly TicketState[] = ["approved", "running", "in_review"];
 
 /** Whether the user's yes to the ticket as it reads now stands: what "approved by then" means. */
 function standsApproved(store: TicketStore, { repo, number, state, github }: RoutedTicket) {
-  const body = store.body(repo, number);
-  const same = store.yes(repo, number)?.same && body && body.hash === body.approved;
-  return Boolean(same) && github === "open" && APPROVED.includes(state);
+  return yesStands(store, { repo, number }) && github === "open" && APPROVED.includes(state);
 }
 
 /**

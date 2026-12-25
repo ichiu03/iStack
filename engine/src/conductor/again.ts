@@ -15,7 +15,7 @@ import {
   termsNow,
   toUser,
 } from "./route.ts";
-import { CRASHED, type TicketStore } from "./store.ts";
+import { bodyFacts, CRASHED, type TicketStore } from "./store.ts";
 
 /** How often a ticket goes on by itself after what is no failed try: work cut short, or a clash. */
 export const MOST_CUT_SHORT = 3;
@@ -69,6 +69,29 @@ export function isAgain(store: TicketStore, key: TicketKey): boolean {
   return yes !== undefined && (lastOf(store, key)?.attempt ?? 0) > yes.after;
 }
 
+/** Whether the ticket still reads as the user said yes to it: its title, its labels and its text. */
+export function yesStands(store: TicketStore, { repo, number }: TicketKey): boolean {
+  const body = store.body(repo, number);
+  return store.yes(repo, number)?.same === true && !!body && body.hash === body.approved;
+}
+
+/**
+ * Whether the ticket's words, as they are `now` (the store's when left out), aren't the ones the user said yes
+ * to. Its labels don't count, nor does it need a yes: one that came back to the user has none, and Review again
+ * goes on with the same words.
+ */
+export function wordsChanged(
+  store: TicketStore,
+  { repo, number }: TicketKey,
+  now?: { title: string; body: string },
+): boolean {
+  const hash = now ? bodyFacts(now.body).hash : store.body(repo, number)?.hash;
+  const title = now?.title ?? store.ticket(repo, number)?.title;
+  const said = store.approvedBody(repo, number);
+  const yes = store.yes(repo, number);
+  return (said !== undefined && said.hash !== hash) || (yes !== undefined && yes.title !== title);
+}
+
 /**
  * Why a run the yes covers can't go on as the user said yes to it, in plain words; null when it can.
  * Asked as the next try is queued, and again with GitHub's newest facts as it is claimed.
@@ -78,21 +101,18 @@ export function changedSinceYes(
   ticket: RoutedTicket,
   input: RoutingInput,
 ): string | null {
-  const { repo, number, github } = ticket;
+  const { github } = ticket;
   const last = lastOf(store, ticket);
-  const body = store.body(repo, number);
   if (github !== "open") return "its issue is no longer open for work on GitHub";
-  if (!store.yes(repo, number)?.same || !body || body.hash !== body.approved) {
-    return "the ticket or its labels changed since you said yes";
-  }
+  if (!yesStands(store, ticket)) return "the ticket or its labels changed since you said yes";
   if (!last) return null;
   if (input.unavailable.has(last.agent)) return "its agent is off";
   const { model } = termsNow(ticket, last.agent, input);
   return model ? null : "its agent's model is no longer listed";
 }
 
-/** Why nothing more of the ticket's work may start by itself, in plain words; null when it may. */
-const noYes = (store: TicketStore, ticket: RoutedTicket, input: RoutingInput) =>
+/** Why nothing more of the ticket's work may start or go in by itself, in plain words; null when it may. */
+export const noYes = (store: TicketStore, ticket: RoutedTicket, input: RoutingInput) =>
   store.yes(ticket.repo, ticket.number)
     ? changedSinceYes(store, ticket, input)
     : "it has no yes to go on";

@@ -63,6 +63,8 @@ export const AGAIN_TABLES = `CREATE TABLE IF NOT EXISTS yeses (
 export interface Yes {
   /** Whether the ticket's title and labels are still those it was said to. */
   same: boolean;
+  /** The title it was said to. */
+  title: string;
   /** The ticket's last run when it was said: the runs after it are the ones it covers. */
   after: number;
   /** Why the next try needs a new yes all the same, in plain words, once it does. */
@@ -140,8 +142,8 @@ export function againStore(db: DatabaseSync): AgainStore {
   );
   const dropAside = db.prepare(`DELETE FROM yeses_before_picks ${key}`);
   const yes = db.prepare(
-    `SELECT yeses.title = tickets.title AND yeses.labels = ${LABELS} AS same, after, waits
-      FROM yeses JOIN tickets USING (repo, number) ${key}`,
+    `SELECT yeses.title = tickets.title AND yeses.labels = ${LABELS} AS same,
+      yeses.title, after, waits FROM yeses JOIN tickets USING (repo, number) ${key}`,
   );
   const dropYes = db.prepare(`DELETE FROM yeses ${key}`);
   const undo = db.prepare(

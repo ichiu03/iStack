@@ -100,6 +100,9 @@ export function findings({ review }: Pick<ReviewFix, "review">): string {
   return [review.summary, ...found, ...unmet].join("\n\n");
 }
 
+/** The same, quoted, for who checks the work next. */
+export const quotedFindings = (one: Pick<ReviewFix, "review">) => quoted(findings(one), 20_000);
+
 const bodyNow = (body: string, what: string) =>
   `The PR's body now, quoted. Write the whole new body, updated for ${what} (leave out the
 \`> \`); the title stays as it is.

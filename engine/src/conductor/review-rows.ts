@@ -114,9 +114,10 @@ export const SENT_BACK = `(SELECT repo, number, head, attempt, result, counted, 
 
 /**
  * Made when missing as a store is opened: what builders dispute of what a check found, a run each (dispute.ts); which
- * of those GitHub has taken as a comment on the PR; and what the earlier reviews of
+ * of those GitHub has taken as a comment on the PR; what the earlier reviews of
  * a commit that is reviewed again came to, by when each started: its row's dollars hold those too; and the
- * commits a fresh agent failed whose review is no longer in `reviews`, as one after it took its row.
+ * commits a fresh agent failed whose review is no longer in `reviews`, as one after it took its row;
+ * and the last check that failed the ticket's PR, until one passes it.
  */
 export const GROUP_TABLES = `CREATE TABLE IF NOT EXISTS disputes (
     repo TEXT NOT NULL,
@@ -148,6 +149,16 @@ export const GROUP_TABLES = `CREATE TABLE IF NOT EXISTS disputes (
     head TEXT NOT NULL,
     base TEXT,
     PRIMARY KEY (repo, number, head)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS last_failures (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    pr INTEGER NOT NULL,
+    head TEXT NOT NULL,
+    at TEXT NOT NULL,
+    review TEXT NOT NULL,
+    PRIMARY KEY (repo, number),
+    FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
   ) STRICT`;
 
 /** What a `reviews` row's dollars hold of the reviews before its last one. */
@@ -234,6 +245,11 @@ export interface ReviewEnd {
   ended_at: string;
 }
 
+/** A check that failed a PR, and when it started. */
+export interface LastFailure extends Pick<Dispute, "head" | "at" | "review"> {
+  pr: number;
+}
+
 export interface ReviewStore {
   /** The ticket's last review with a verdict since it was last requeued; stale ones included. */
   latestReview(repo: string, number: number): Review | undefined;
@@ -251,6 +267,11 @@ export interface ReviewStore {
    * keep yet. Neither CI's failures nor clashes are among them, nor is one whose proof was handed in since (reviewAnew).
    */
   failedHeads(repo: string, number: number, base: string): string[];
+  /**
+   * The last check by fresh agents that failed the ticket's PR, counted or not, until one passes it. Neither
+   * CI's failure, a clash nor what the outside reviewer asks for.
+   */
+  lastFailure(repo: string, number: number): LastFailure | undefined;
   /** This head's review, whatever became of it. */
   review(key: ReviewKey): Review | undefined;
   /** Every review that hasn't ended, in any repo. */
@@ -412,6 +433,18 @@ export function reviewStore(db: DatabaseSync, beginDay: BeginDay): ReviewStore {
     `UPDATE reviews SET verdict = :verdict, result = :result, comment = :comment,
       adapter = :adapter, ${cost}, ended_at = :ended_at ${mine}`,
   );
+  const keepFailure = db.prepare(
+    "INSERT OR REPLACE INTO last_failures VALUES (:repo, :number, :pr, :head, :at, :review)",
+  );
+  const failure = db.prepare(`SELECT pr, head, at, review FROM last_failures WHERE ${ticket}`);
+  const dropFailure = db.prepare(`DELETE FROM last_failures WHERE ${ticket}`);
+  const noteFailure = ({ pr, started_at: at, ...of }: NewReview, result: ReviewResult) => {
+    if (["ci", CLASH, OUTSIDE].includes(result.adapter)) return;
+    const { repo, number, head } = of;
+    if (result.verdict === "ship") dropFailure.run({ repo, number });
+    if (result.verdict !== "fix") return;
+    keepFailure.run({ repo, number, pr, head, at, review: JSON.stringify(result) });
+  };
   const discard = db.prepare(
     `UPDATE reviews SET ${cost}, failures = failures + :failed,
       stops = stops + :stopped, ended_at = :ended_at ${mine}`,
@@ -494,6 +527,10 @@ export function reviewStore(db: DatabaseSync, beginDay: BeginDay): ReviewStore {
     saidDispute: ({ repo, number }, attempt) => say.run({ repo, number, attempt }),
     failedHeads: (repo, number, base) =>
       (failed.all({ repo, number, base }) as { head: string }[]).map(({ head }) => head),
+    lastFailure(repo, number) {
+      const row = failure.get({ repo, number }) as (LastFailure & { review: string }) | undefined;
+      return row && { ...row, review: JSON.parse(row.review) as ReviewResult };
+    },
     review: (of) => asReview(one.get(key(of))),
     openReviews: () => open.all().flatMap((row) => asReview(row) ?? []),
     startReview(review, usd) {
@@ -511,7 +548,9 @@ export function reviewStore(db: DatabaseSync, beginDay: BeginDay): ReviewStore {
       const said = { verdict, adapter, result: JSON.stringify(result), comment };
       const row = { ...owned(review), ...said, usd, ended_at };
       beginDay(new Date(ended_at));
-      return Number(end.run(row).changes) === 1;
+      const kept = Number(end.run(row).changes) === 1;
+      if (kept) noteFailure(review, result);
+      return kept;
     },
     discardReview(review, { usd, failed, stopped, ended_at }) {
       const how = { usd, failed: Number(failed), stopped: Number(stopped), ended_at };

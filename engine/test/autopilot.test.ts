@@ -13,6 +13,7 @@ import {
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { MINUTE } from "../../test-support/merge-world.ts";
 import { answer, rate, TICKET, type WorldOptions } from "../../test-support/review-world.ts";
+import { DOCS_TICKET } from "../../test-support/worker-fake.ts";
 import { ROUTES } from "../src/api.ts";
 import { autopilotMerges } from "../src/conductor/autopilot.ts";
 import { riskWaits } from "../src/conductor/group.ts";
@@ -490,7 +491,7 @@ describe("what autopilot merges", FLOW, () => {
   it("is nothing the look before it was for the setting, and GitHub has the ticket otherwise", async () => {
     await ready();
     await m.set("on");
-    m.w.github.issue.body += "\nAnd more.";
+    m.w.github.issue.labels = [...DOCS_TICKET.filter((one) => one !== "size:S"), "size:M"];
     // As it is about to merge by the setting, the user turns that off and autopilot on.
     vi.mocked(withLock).mockImplementationOnce(async (...args) => {
       await m.set("off");

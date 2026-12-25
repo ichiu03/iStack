@@ -18,7 +18,7 @@ import { AGAIN as CHECK_AGAIN, type leftOpenBy, settlesItself } from "./clashes.
 import { NO_GROUP } from "./group.ts";
 import type { Cause } from "./last-try.ts";
 import type { Readiness } from "./merges.ts";
-import { PUSHED } from "./pr-waits.ts";
+import { CHANGED, PUSHED } from "./pr-waits.ts";
 import { heldByChecks } from "./switched-off.ts";
 import { TRIAGE_LABEL } from "./sync.ts";
 
@@ -136,9 +136,11 @@ const SECRET = pick(
   "If it is a real one, change it: anyone may have read it.",
 );
 
+const YOU_STOPPED = none("You stopped it yourself, so only you know whether it should go on.");
+
 /** Another yes, after a run that opened no pull request: by what ended it (last-try.ts). */
 const AGAIN: Record<Cause, (last: LastTry, known: Known) => CatchUpPick> = {
-  user: () => none("You stopped it yourself, so only you know whether it should go on."),
+  user: () => YOU_STOPPED,
   problem: answered,
   limit: (last) =>
     pick(
@@ -181,6 +183,13 @@ const UNPROVEN =
 
 /** Whether that is why the ticket came to the user, and not what a reviewer said against it. */
 export const isUnproven = (reason: string | null): boolean => UNPROVEN.test(reason ?? "");
+
+/** What it writes when the user stopped the run as it handed in its PR (run.ts, `stoppedLate`). */
+const STOPPED_LATE = /^you stopped it as it handed in PR #\d+/;
+
+/** Whether its open PR is what the user has to look at, by why the ticket came to them. */
+export const isToLookAt = (reason: string): boolean =>
+  isUnproven(reason) || STOPPED_LATE.test(reason);
 
 /** What iStack writes on a ticket whose issue somebody else filed (dispatch.ts, `untrusted`): no try can work. */
 const FOREIGN = /^its issue was filed by /;
@@ -286,6 +295,7 @@ const STOPPED: [RegExp, CatchUpPick][] = [
     /^PR #\d+ was closed without merging$/,
     none("Its pull request was closed by hand, so only you know whether it should go on."),
   ],
+  [STOPPED_LATE, YOU_STOPPED],
   [/^PR #\d+ holds what looks like a secret: /, SECRET],
   [
     /; correct that on its issue, then try again$/, // waits.ts, `judgeWaits`
@@ -519,8 +529,12 @@ type Closer =
   | ("again" | "problem" | "corrected" | "foreign" | "limit_undo" | "limit_again")
   | ("clash_late" | "clash_left" | "plan" | "pick" | "missed" | "unanswered" | "words_only");
 
+/** A finished PR that isn't to be merged yet: whatever holds it, or its ticket having changed since the yes. */
+type NotReady = "not_ready" | "changed";
+const NOT_READY = "It isn't ready to merge.";
+
 /** What the user can do about each thing that waits. */
-const TODO: Record<CatchUpWaiting["for"] | Closer, string> = {
+const TODO: Record<CatchUpWaiting["for"] | Closer | NotReady, string> = {
   yes: "Say yes to it, or send it back.",
   plan: "Read its plan, then okay it or say what to change.",
   pick: "Say yes to the change, or keep it as it is.",
@@ -533,6 +547,8 @@ const TODO: Record<CatchUpWaiting["for"] | Closer, string> = {
   unanswered: "Let it go on without that review, or ask for it again.",
   words_only: "Read that review. Then let it go on without an approval, or ask for another review.",
   check: "Try it, then merge its pull request on GitHub.",
+  not_ready: "See why on its pull request.",
+  changed: "Put its ticket's old text back, or merge its pull request on GitHub.",
   label: "Look at the test changes, then add the tests-approved label on GitHub.",
   foreign: "File it again yourself, if you want it done.",
   resume: "Resume the automatic reviews.",
@@ -560,7 +576,8 @@ export function todoFor(what: keyof typeof TODO, github: GithubStatus): string {
 export const WHAT: Record<
   | CatchUpWaiting["for"]
   | ("again" | "saved" | "fix" | "problem" | "corrected")
-  | ("clash_late" | "clash_left" | "plan" | "pick" | "missed" | "unanswered" | "words_only"),
+  | ("clash_late" | "clash_left" | "plan" | "pick" | "missed" | "unanswered" | "words_only")
+  | NotReady,
   string
 > = {
   yes: "It is ready to start and needs your yes.",
@@ -577,6 +594,8 @@ export const WHAT: Record<
   words_only:
     "iStack's own check passed it, but the outside reviewer neither approved it nor asked for a change.",
   check: "It is finished, and waits for you to try and merge it.",
+  not_ready: NOT_READY,
+  changed: NOT_READY,
   label: "It is finished, but the test-change guard asks for your yes to what it changes.",
   resume: "It is built, but its review waits until you resume automatic reviews.",
   clash: "It is built, but it clashes with other work, so nothing checks it.",
@@ -590,6 +609,13 @@ export const WHAT: Record<
   copy: "Some of its work is only on this Mac, and waits for you to keep or delete it.",
   main: "Main waits for you since it was merged.",
 };
+
+/** What a finished PR is and what to do about it when it isn't to be merged yet, by why (`Readiness`); else nothing. */
+export function notReady({ pick: said }: CatchUpPick, why: string | null | undefined) {
+  if (said !== NOT_YET) return {};
+  const held = why === CHANGED ? "changed" : "not_ready";
+  return { what: WHAT[held], todo: TODO[held] };
+}
 
 /**
  * How urgent each is, most urgent first: what holds up everything else; finished work, which goes out

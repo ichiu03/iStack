@@ -81,12 +81,12 @@ interface IssueView {
 /** A ticket's facts with the body to judge it by. */
 export type TicketText = Pick<ReviewTicket, "number" | "title" | "type" | "risk" | "size"> & {
   body: string;
-  /** What an earlier check found in a part of this work that isn't known to be put right, each quoted already. */
+  /** What an earlier check found in this work, or a part of it, that isn't known to be put right, each quoted already. */
   found?: readonly Found[];
 };
 
 export interface Found {
-  /** Which part it was, as "part 1 of attempt 2": a run's numbers begin at 1 again. */
+  /** What it looked at, as "part 1 of attempt 2": a run's numbers begin at 1 again. */
   part: string;
   why: string;
 }
