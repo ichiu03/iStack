@@ -107,15 +107,19 @@ describe("a no to a part of a run that still works", LONG, () => {
     expect(w.subjects(OWN)).toEqual(["Part 1", "Part 2", "Put part 1 right"]);
   });
 
-  it("is what red CI is, told within a minute by a real engine's times", async () => {
-    // Without `partsMs` it looks as often as for real.
+  it("is what red CI is, told within a minute by a real engine's times", {
+    timeout: 120_000,
+  }, async () => {
+    // Without `partsMs` it looks as often as for real, so each wait here is as long as what it claims.
     const w = await going([partThen(1, "end")], "end", { partsMs: undefined });
+    const began = Date.now();
     w.github.ci("Part 1", "red");
-    await become(w, ["1 no"]);
+    await become(w, ["1 no"], 1, 60_000);
     const since = Date.now();
-    await hears(w, "CI job check ended failure");
+    await hears(w, "CI job check ended failure", 1, 30_000);
     // Beside the watch's own look, twice a minute.
     expect(Date.now() - since).toBeLessThan(30_000);
+    expect(Date.now() - began).toBeLessThan(60_000);
     expect(w.seen).toEqual([]);
     isGoing(w);
   });

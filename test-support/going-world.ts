@@ -54,13 +54,16 @@ export async function goOn(w: PieceWorld, name: string, to?: string) {
 export const reaches = (w: PieceWorld, name: string) =>
   expect.poll(() => w.exists(`at-${name}`), wait).toBe(true);
 
-/** Looks at the ticket's parts until this run's are these. */
-export const become = (w: PieceWorld, pieces: string[], run = 1) =>
+/** Looks at the ticket's parts until this run's are these; `within` is for a run that is looked at as rarely as for real. */
+export const become = (w: PieceWorld, pieces: string[], run = 1, within = wait.timeout) =>
   expect
-    .poll(async () => {
-      await w.look();
-      return w.pieces(run);
-    }, wait)
+    .poll(
+      async () => {
+        await w.look();
+        return w.pieces(run);
+      },
+      { ...wait, timeout: within },
+    )
     .toEqual(pieces);
 
 /** What the run was told so far of what it handed in; "" for nothing. */
@@ -74,8 +77,8 @@ export function told(w: PieceWorld, run = 1): string {
 }
 
 /** Waits until the run is told that. */
-export const hears = (w: PieceWorld, words: string, run = 1) =>
-  expect.poll(() => told(w, run), wait).toContain(words);
+export const hears = (w: PieceWorld, words: string, run = 1, within = wait.timeout) =>
+  expect.poll(() => told(w, run), { ...wait, timeout: within }).toContain(words);
 
 /** How many of the ticket's tries failed since something landed. */
 export const failed = (w: PieceWorld) => w.read((s) => s.failedTries(KEY.repo, KEY.number));
