@@ -780,3 +780,5 @@ change 4.2; those stay as built until their replacement is in.
   #173's check found a finding's file name and invisible characters reaching the public ticket, and a naming rule that could have made a checker call a dodge
   something iStack doesn't know as one: both fixed, with a test for each rule that had none. #172's check found work lost when the last save fails, when two
   engines take over one run, and when a run that did nothing yet saves over a fuller save: with its builder, before 10.2 goes on.
+  10.4's second step (small PRs into a ticket's branch) starts on top of #172, and 10.9 (a second repo) in two parts at once: each repo by its own
+  rules, and two repos that never mix. Not started: 10.6, 10.10, 10.11, 10.13.
