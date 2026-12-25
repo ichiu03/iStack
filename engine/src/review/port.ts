@@ -120,6 +120,8 @@ export interface ReviewInput {
   signal: AbortSignal;
   /** For one of a group (group.ts): what it looks for besides. */
   angle?: Angle;
+  /** The kinds of mistake found in this repo before, by the names they were given (alfred/found-twice.ts). */
+  kinds?: string[];
 }
 
 /** What one fresh agent of a group is told, that the others aren't. */

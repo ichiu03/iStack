@@ -2,6 +2,7 @@
 // GitHub has it, the reviewer's answer. It decides nothing about the ticket and writes nothing to
 // GitHub or the store: reviews.ts does, with what this answers. See docs/architecture.md, "Reviewer".
 import { readFile } from "node:fs/promises";
+import { kindsFound } from "../alfred/found-twice.ts";
 import type { Attempt, RoutedTicket } from "../api.ts";
 import { forRepo } from "../gh.ts";
 import { tail } from "../lines.ts";
@@ -18,7 +19,7 @@ import { evidenceOf, keptFiles } from "./evidence-kept.ts";
 import { mirrorNow } from "./isolation.ts";
 import type { NewReview } from "./review-rows.ts";
 import type { RunnerDeps } from "./run.ts";
-import { type ApprovedBody, bodyFacts } from "./store.ts";
+import { type ApprovedBody, bodyFacts, inStore } from "./store.ts";
 import { fetchIssue } from "./sync.ts";
 
 /** How many of the run's last log lines the reviewer gets. */
@@ -118,12 +119,14 @@ export async function judgeReview(deps: RunnerDeps, job: Job, bill: Bill): Promi
   const approved = await approvedTicket(deps, job);
   if (typeof approved === "string") return failedReview(review, approved);
   const transcript = (await tail(job.attempt.log, TRANSCRIPT_LINES)).join("\n") || null;
-  const input = await gatherInput({
+  const kinds = inStore(deps.storeFile, (store) => kindsFound(store, review.repo));
+  const gathered = await gatherInput({
     ...{ gh: deps.gh, repo: review.repo, pr: review.pr, dir: job.dir, env: deps.env, signal },
     ...{ url: deps.isolation.remote?.(review.repo), ticket: approved, transcript },
     kept: await keptFiles(evidenceOf(deps), review),
     budgetFor: (size) => reviewBudget(settings, size),
   });
+  const input = { ...gathered, kinds };
   const settled = await settledIn(deps, review, input.pr.body);
   Object.assign(input.pr, toldOf(settled));
   const { ci } = input.proof;
