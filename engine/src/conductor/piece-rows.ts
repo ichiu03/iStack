@@ -1,6 +1,6 @@
 // The store's tables for a ticket's small pull requests (pieces.ts): `pieces`, one row for each piece a run
-// handed in, with the file it came in in `piece_files` and the noes its run says it puts right in `piece_rights`,
-// and `ticket_branches`, the branch they land in, which its one big pull request then comes from.
+// handed in, with the file it came in in `piece_files`; `piece_told`, the noes each one's check was told of; and
+// `ticket_branches`, the branch they land in, which its one big pull request then comes from.
 // A row is written before GitHub is asked for anything, so an engine that dies in between leaves enough to go
 // on from. `attempts.pr` never holds a small one, so nothing else in iStack takes one for the ticket's work.
 // See docs/architecture.md, "Small pull requests".
@@ -42,15 +42,17 @@ export const PIECE_TABLES = `CREATE TABLE IF NOT EXISTS pieces (
     n INTEGER NOT NULL,
     hash TEXT,
     made TEXT,
+    named_by INTEGER,
     PRIMARY KEY (repo, number, attempt, n)
   ) STRICT;
-  CREATE TABLE IF NOT EXISTS piece_rights (
+  CREATE TABLE IF NOT EXISTS piece_told (
     repo TEXT NOT NULL,
     number INTEGER NOT NULL,
     attempt INTEGER NOT NULL,
     n INTEGER NOT NULL,
-    refused INTEGER NOT NULL,
-    PRIMARY KEY (repo, number, attempt, n, refused)
+    no_attempt INTEGER NOT NULL,
+    no_n INTEGER NOT NULL,
+    PRIMARY KEY (repo, number, attempt, n, no_attempt, no_n)
   ) STRICT;
   CREATE TABLE IF NOT EXISTS earlier_piece_checks (
     repo TEXT NOT NULL,
@@ -125,13 +127,13 @@ export interface PieceRow extends RunKey {
   /** What its last check has cost so far; one before it is kept apart. */
   usd: number;
   started_at: string | null;
-  /** The part of its run that says it puts right what was found in this one, while that is on its way or once it is in. */
+  /** The part of its run that says it puts right what was found in this one, unless that was sent back too. */
   by: number | null;
-  /** What was found in it is put right: by a part that is in, or by the whole of its run. */
+  /** What was found in it is put right, by a part that is in and whose check was asked of it; or its run's whole sees to it. */
   righted: boolean;
 }
 
-/** A no that nothing handed in since says it puts right. */
+/** A no that its run hasn't named since, as far as nothing that did was sent back too: it may not have heard of it. */
 export const isOpenNo = ({ state, by, righted }: Pick<PieceRow, "state" | "by" | "righted">) =>
   state === "no" && by === null && !righted;
 
@@ -178,7 +180,7 @@ export type NewPiece = Pick<PieceRow, "n" | "tip" | "title" | "body" | "checks">
   /** Why it couldn't be taken, which is its no. */
   problem?: string;
   file?: PieceFile;
-  /** The parts of its run that got a no it says it puts right. */
+  /** The parts of its run that it says it puts right; what names none that got a no is passed over. */
   rights?: readonly number[];
 };
 export type Whole = { title: string; body: string; tip: string; rights?: readonly number[] };
@@ -218,8 +220,13 @@ export interface PieceStore {
   piecesOf(run: RunKey): PieceRow[];
   /** The files those came in. */
   pieceFiles(run: RunKey): TakenFiles;
-  /** The noes a part says it puts right; for the big pull request `pr`, those its whole says so of. */
-  rightedBy(of: (RunKey & { n: number }) | { repo: string; pr: number }): PieceRow[];
+  /**
+   * The noes of checks that are still open on a ticket's own branch, or on that of the big pull request `pr`, from
+   * any run: no part whose check was told of them has landed since.
+   */
+  openNoes(of: Pick<TicketBranch, "repo" | "branch"> | { repo: string; pr: number }): PieceRow[];
+  /** Notes that a part's check is told of all that is open on its branch, and answers that: its landing puts it right. */
+  tellCheck(piece: PieceRow): PieceRow[];
   /** All of a ticket's, oldest first. */
   ticketPieces(key: TicketKey): PieceRow[];
   changePiece(key: RunKey & { n: number }, change: Partial<PieceRow>): void;
@@ -282,22 +289,29 @@ function asHanded(pieces: readonly NewPiece[], at: string) {
 /** Another row of the same run. */
 const SAME_RUN =
   "its.repo = pieces.repo AND its.number = pieces.number AND its.attempt = pieces.attempt";
-/** How `piece_rights` names the whole of a run, which is no part. */
+/** How `named_by` names the whole of a run, which is no part. */
 const THE_WHOLE = 0;
+/** The part that named this one's no (PieceRow.by). */
+const NAMER = `(SELECT its.n FROM piece_files AS file JOIN pieces AS its USING (repo, number, attempt)
+    WHERE ${SAME_RUN} AND file.n = pieces.n AND its.n = file.named_by
+      AND its.state IN ('landed', 'folded', ${PENDING.slice(1)})`;
+/** Whether a part has landed whose check was told of this one's no. */
+const IS_RIGHTED = `EXISTS (SELECT 1 FROM piece_told AS told JOIN pieces AS its USING (repo, number, attempt, n)
+    WHERE its.repo = pieces.repo AND its.number = pieces.number AND its.state = 'landed'
+      AND told.no_attempt = pieces.attempt AND told.no_n = pieces.n)`;
+const IN_WHOLE = `EXISTS (SELECT 1 FROM ticket_branches AS its WHERE ${SAME_RUN})`;
+const WHOLE_NAMES = `EXISTS (SELECT 1 FROM piece_files AS its
+    WHERE ${SAME_RUN} AND its.n = pieces.n AND its.named_by = ${THE_WHOLE})`;
 /**
  * A piece with `by` and `righted` (PieceRow). What was stopped above a no has none of its own to put right: it is in
- * with any part above it, or with the whole, which goes nowhere while a no is open.
+ * with any part above it, or with the whole. That goes nowhere while its run hasn't named a no.
  */
-const PIECE = `pieces.*,
-  (SELECT max(its.n) FROM piece_rights AS its JOIN pieces AS part USING (repo, number, attempt, n)
-    WHERE ${SAME_RUN} AND its.refused = pieces.n AND part.state IN ('landed', ${PENDING.slice(1)}) AS "by",
-  (state IN ('no', 'stopped') AND (
-    EXISTS (SELECT 1 FROM pieces AS its LEFT JOIN piece_rights AS said USING (repo, number, attempt, n)
-      WHERE ${SAME_RUN} AND its.state = 'landed' AND its.n > pieces.n
-        AND (pieces.state = 'stopped' OR said.refused = pieces.n))
-    OR EXISTS (SELECT 1 FROM ticket_branches AS its LEFT JOIN piece_rights AS said
-        ON said.repo = its.repo AND said.number = its.number AND said.attempt = its.attempt AND said.n = ${THE_WHOLE}
-      WHERE ${SAME_RUN} AND (pieces.state = 'stopped' OR said.refused = pieces.n)))) AS righted`;
+const PIECE = `pieces.*, ${NAMER} AS "by",
+  CASE state
+    WHEN 'no' THEN ${IS_RIGHTED} OR (${IN_WHOLE} AND (${NAMER} IS NOT NULL OR ${WHOLE_NAMES}))
+    WHEN 'stopped' THEN ${IN_WHOLE}
+      OR EXISTS (SELECT 1 FROM pieces AS its WHERE ${SAME_RUN} AND its.state = 'landed' AND its.n > pieces.n)
+    ELSE 0 END AS righted`;
 
 /** What a part or a whole is told that doesn't say it puts right what was found. */
 const UNSAID = "it doesn't say that it puts right what was found in part";
@@ -335,18 +349,21 @@ export function pieceStore(db: DatabaseSync, beginDay: BeginDay): PieceStore {
     `SELECT n, hash, made FROM pieces LEFT JOIN piece_files USING (repo, number, attempt, n)
       WHERE ${ticket} AND attempt = :attempt`,
   );
-  const right = db.prepare(
-    `INSERT INTO piece_rights (repo, number, attempt, n, refused)
-      VALUES (:repo, :number, :attempt, :n, :refused) ON CONFLICT DO NOTHING`,
+  // Also for one that an engine from before noted without its file.
+  const name = db.prepare(
+    `INSERT INTO piece_files (repo, number, attempt, n, named_by) VALUES (:repo, :number, :attempt, :n, :by)
+      ON CONFLICT DO UPDATE SET named_by = :by`,
   );
-  const saidOf = db.prepare(
-    `SELECT pieces.* FROM pieces JOIN piece_rights AS said ON said.repo = pieces.repo AND said.number = pieces.number
-        AND said.attempt = pieces.attempt AND said.refused = pieces.n
-      WHERE pieces.repo = :repo AND pieces.number = :number AND pieces.attempt = :attempt AND said.n = :n
-      ORDER BY pieces.n`,
+  // One that couldn't be taken has no commit, and no check that found anything in it.
+  const openOn = db.prepare(
+    `SELECT ${PIECE} FROM pieces JOIN attempts USING (repo, number, attempt)
+      WHERE repo = :repo AND state = 'no' AND tip IS NOT NULL AND NOT ${IS_RIGHTED} AND attempts.branch IN
+        (SELECT branch FROM ticket_branches WHERE repo = :repo AND (branch = :branch OR ticket_branches.pr = :pr))
+      ORDER BY attempt, n`,
   );
-  const wholeOf = db.prepare(
-    "SELECT number, attempt FROM ticket_branches WHERE repo = :repo AND pr = :pr AND attempt IS NOT NULL",
+  const tell = db.prepare(
+    `INSERT INTO piece_told (repo, number, attempt, n, no_attempt, no_n)
+      VALUES (:repo, :number, :attempt, :n, :no_attempt, :no_n) ON CONFLICT DO NOTHING`,
   );
   const ofRun = db.prepare(
     `SELECT ${PIECE} FROM pieces WHERE ${ticket} AND attempt = :attempt ORDER BY n`,
@@ -407,7 +424,7 @@ export function pieceStore(db: DatabaseSync, beginDay: BeginDay): PieceStore {
   const piecesOf = (key: RunKey) => ofRun.all(run(key)).map(asPiece);
   /**
    * Whether the part `n` of a run, or its whole, counts given what is open of what was sent back: it does when it
-   * says that it puts all of that right, which is then noted. Else `why` it doesn't, where the run can help that.
+   * names all of that, which is then noted. Else `why` it doesn't, where the run can help that.
    */
   const counts = (key: RunKey, n: number, rights: readonly number[] = [], shut = false) => {
     const before = piecesOf(key);
@@ -416,8 +433,12 @@ export function pieceStore(db: DatabaseSync, beginDay: BeginDay): PieceStore {
     if (isTheirs || (shut && bad.length)) return { is: false, why: null };
     const left = bad.filter((one) => !rights.includes(one));
     if (left.length) return { is: false, why: `${UNSAID} ${left.join(" and ")}` };
-    for (const refused of bad) right.run({ ...run(key), n, refused });
+    for (const one of bad) name.run({ ...run(key), n: one, by: n });
     return { is: true, why: null };
+  };
+  const openNoes: PieceStore["openNoes"] = (of) => {
+    const { repo, branch = null, pr = null } = of as { repo: string; branch?: string; pr?: number };
+    return openOn.all({ repo, branch, pr }).map(asPiece);
   };
   /** Notes a piece as it is handed in, with its file. */
   const note = (key: RunKey, row: ReturnType<typeof asHanded>[number], shut?: boolean) => {
@@ -461,10 +482,13 @@ export function pieceStore(db: DatabaseSync, beginDay: BeginDay): PieceStore {
       const rows = files.all(run(key)) as unknown as File[];
       return new Map(rows.map(({ n, ...file }) => [n, file]));
     },
-    rightedBy(of) {
-      if ("n" in of) return saidOf.all({ ...run(of), n: of.n }).map(asPiece);
-      const its = wholeOf.get({ repo: of.repo, pr: of.pr }) as Omit<RunKey, "repo"> | undefined;
-      return its ? saidOf.all({ repo: of.repo, ...its, n: THE_WHOLE }).map(asPiece) : [];
+    openNoes,
+    tellCheck(piece) {
+      const own = ticketBranch(piece);
+      const noes = own ? openNoes(own) : [];
+      for (const { attempt, n } of noes)
+        tell.run({ ...run(piece), n: piece.n, no_attempt: attempt, no_n: n });
+      return noes;
     },
     ticketPieces: (key) => all.all(only(key)).map(asPiece),
     changePiece: (key, to) =>

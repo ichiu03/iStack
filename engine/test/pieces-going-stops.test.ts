@@ -15,7 +15,7 @@ import {
   told,
   until,
 } from "../../test-support/going-world.ts";
-import { HOUR } from "../../test-support/limit-world.ts";
+import { HOUR, wait } from "../../test-support/limit-world.ts";
 import { others, pause } from "../../test-support/piece-limit.ts";
 import {
   ALL_IN,
@@ -173,16 +173,38 @@ describe("the daily limit as a run works", LONG, () => {
     expect(failed(w)).toBe(0);
   });
 
-  it("stops a check that goes on then, and lands one that passed before", async () => {
-    const w = await going([`${part(1)}${until("end")}`, ALL_IN], "end", {
-      answers: {
-        "Title 1": async () => {
-          others(w, 200);
-          return "ship";
-        },
-      },
-    });
+  it("stops a check that goes on then, for no try, and begins none while it is reached", async () => {
+    const w = await going([`${part(1)}${until("end")}`], "end");
+    let begun = 0;
+    let stopped = 0;
+    w.reviewer.review = async ({ signal }) => {
+      begun++;
+      const aborted = once(signal, "abort");
+      others(w, 200);
+      await aborted;
+      stopped++;
+      throw new Error("stopped");
+    };
+    await expect.poll(() => w.look().then(() => stopped), wait).toBe(1);
+    await w.engine.runner.idle();
+    expect(w.attempts()).toMatchObject([{ outcome: "paused" }]);
+    await stays(w, ["1 open"]);
+    expect(begun).toBe(1);
+    expect(w.rows()).toMatchObject([{ tries: 0 }]);
+    expect(failed(w)).toBe(0);
+  });
+
+  it("lands a part whose yes was noted before it was reached", async () => {
+    const w = await going([`${part(1)}${until("end")}`], "end");
+    let isReached = false;
+    // The first that is asked of GitHub once the yes is noted.
+    w.github.before = () => {
+      if (isReached || w.pieces()[0] !== "1 landing") return;
+      isReached = true;
+      others(w, 200);
+    };
     await become(w, ["1 landed"]);
+    expect(isReached).toBe(true);
     await w.engine.runner.idle();
     expect(w.attempts()).toMatchObject([{ outcome: "paused" }]);
   });

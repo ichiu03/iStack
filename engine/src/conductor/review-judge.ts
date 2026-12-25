@@ -30,7 +30,7 @@ export interface Job {
   /** The run that opened or last fixed the PR. */
   attempt: Attempt;
   approved: ApprovedBody | undefined;
-  /** What was found in its parts, which it says it puts right (TicketText). */
+  /** What was found in its parts and isn't known to be put right (TicketText). */
   found: readonly Found[];
   review: NewReview;
   settings: ReviewSettings;

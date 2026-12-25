@@ -1102,7 +1102,7 @@ export class Reviews {
       return body && { ...body, text: withAnswers(store, review, body.text) };
     });
     const ticket = this.#withStore((store) => asRated(store, claimed.ticket, claimed.level));
-    const found = this.#withStore((store) => foundIn(store.rightedBy(review)));
+    const found = this.#withStore((store) => foundIn(store.openNoes(review)));
     const save = (pid: number, started: string) =>
       this.#withStore((store) => store.setReviewPid(review, pid, started));
     const started = (pid: number) => {

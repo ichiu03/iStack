@@ -37,9 +37,7 @@ function lineOf(piece: PieceRow): string {
   if (piece.righted) return `${line}, ${rightedWords(piece)}.`;
   if (piece.state === "stopped") return `${line}${piece.reason ? `: ${piece.reason}` : BELOW}.`;
   if (piece.state !== "no") return `${line}.`;
-  const says = piece.by
-    ? ` Part ${piece.by} says that it puts that right, and has no answer yet.`
-    : "";
+  const says = piece.by ? ` Part ${piece.by} says that it puts that right.` : "";
   return `${line}.${says}${piece.reason ? why(piece.reason, "a check's words") : ""}`;
 }
 

@@ -26,7 +26,7 @@ early. For a trivial change, or work that is one part, hand in none: ask for the
 - Read \`${newsFile(log)}\` before each part, and once more right before you write a part's file, the big pull
   request's text, or end: what became of each is there, and what to put right. With no such file, nothing is yet.
 - When one got a no, put it right in new commits on top, and say so in what you hand in next: \`"rights": [1]\` in
-  a part's file names each part it puts right. For the big pull request, write \`[1]\` to \`${rightsFile(log)}\`. Its
+  a part's file names each part of this run it puts right. For the big pull request, write \`[1]\` to \`${rightsFile(log)}\`. Its
   check is told what was found. What names none while a no is open isn't looked at.
 - End your run once ${MOST_HANDED} wait for their answer with more still to do: commit all you have. You go on in this
   conversation when they are answered, and hear what was sent back.
