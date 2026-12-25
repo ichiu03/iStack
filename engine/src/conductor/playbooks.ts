@@ -1,6 +1,7 @@
-// pstack's playbooks (`vendor/pstack/`, an unedited copy) for a run: its own copy of them, and the
-// part of its brief with the one that fits the ticket. A copy, because in the packaged app the
-// originals are inside app.asar, which only this process can read (Electron's node:fs).
+// pstack (`vendor/pstack/`, an unedited copy of its Claude Code build) for a run: its own copy, which
+// its Claude Code loads as a plugin (claudeArgs), and how its brief starts pstack. A copy, because in
+// the packaged app the originals are inside app.asar, which only this process can read (Electron's
+// node:fs).
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { packageRoot } from "../registry.ts";
@@ -17,58 +18,81 @@ export interface Vendored {
   files: Record<string, string>;
 }
 
-export const readVendored = async (): Promise<Vendored> =>
-  JSON.parse(await readFile(join(PSTACK, "vendored.json"), "utf8"));
+export const readVendored = async (from = PSTACK): Promise<Vendored> =>
+  JSON.parse(await readFile(join(from, "vendored.json"), "utf8"));
 
 /** One of the playbooks, whole and as pstack has it. */
 export const playbookText = (name: string) => readFile(join(PSTACK, FOLDER, `${name}.md`), "utf8");
 
-/** The playbook for each `type:` label. Chores, docs and tests work by the brief's rules alone. */
-const BY_TYPE = new Map([
-  ["feature", "feature"],
-  ["bugfix", "bug-fix"],
-  ["refactor", "refactoring"],
-  ["migration", "refactoring"],
-  ["research", "investigation"],
-]);
-
-/** Every vendored file, by its path in a run's copy. */
-export async function readPlaybooks(): Promise<[path: string, text: string][]> {
-  const paths = Object.keys((await readVendored()).files);
+/** Every file of the pstack in `from`, by its path in a run's copy: the one iStack ships, or a newer one (pstack/). */
+export async function readPlaybooks(from = PSTACK): Promise<[path: string, text: string][]> {
+  const paths = Object.keys((await readVendored(from)).files);
   return Promise.all(
-    paths.map(
-      async (path) => [path, await readFile(join(PSTACK, path), "utf8")] as [string, string],
-    ),
+    paths.map(async (path) => [path, await readFile(join(from, path), "utf8")] as [string, string]),
   );
 }
 
-/** Puts a fresh copy of every vendored file in `dir`, for one run to read. */
-export async function placePlaybooks(dir: string): Promise<void> {
+/** Puts a fresh copy of every file of the pstack in `from` in `dir`, for one run to read. */
+export async function placePlaybooks(dir: string, from = PSTACK): Promise<void> {
   await rm(dir, { recursive: true, force: true }); // what a crashed engine left there
-  for (const [path, text] of await readPlaybooks()) {
+  for (const [path, text] of await readPlaybooks(from)) {
     const to = join(dir, path);
     await mkdir(dirname(to), { recursive: true, mode: 0o700 });
     await writeFile(to, text, { mode: 0o400 });
   }
 }
 
+const ROUTER = "skills/poteto-mode";
+
 /**
- * The brief's part on playbooks for a ticket of this type, whose run's copy is `dir`: its playbook
- * whole, and a line naming the others; or, where none fits, what to follow if the job is large.
+ * pstack's router, the `poteto-mode` skill, as a brief starts with it: whole, but for its front matter.
+ * Not as its slash command, for which Claude Code would send the brief twice.
  */
-export async function playbookSection(type: string | null, dir: string): Promise<string> {
-  const skills = `A skill named there is \`${dir}/skills/<name>/SKILL.md\`, or \`${dir}/skills/principle-<name>/SKILL.md\` for a principle; an agent, \`${dir}/agents/<name>.md\`.`;
-  const large = `if the job is large, follow \`${dir}/skills/figure-it-out/SKILL.md\`. ${skills}`;
-  const name = BY_TYPE.get(type ?? "");
-  if (!name) return `## Playbook\nNone fits this type of ticket: ${large}\n`;
-  const { files } = await readVendored();
-  const others = Object.keys(files)
-    .filter((path) => dirname(path) === FOLDER && path !== `${FOLDER}/${name}.md`)
-    .map((path) => `\`${path.slice(FOLDER.length + 1)}\``);
-  const whole = await playbookText(name);
-  return `## Playbook
-${whole}
-The other playbooks, in \`${dir}/${FOLDER}/\`: ${others.join(", ")}.
-If none fits: ${large}
+export async function potetoMode(dir: string, from = PSTACK): Promise<string> {
+  const skill = await readFile(join(from, ROUTER, "SKILL.md"), "utf8");
+  return `You work in pstack's poteto mode. This is its skill, whole. Paths in it start from \`${dir}/${ROUTER}/\`.
+
+${skill.replace(/^---\n[\s\S]*?\n---\n+/, "").trim()}
+
+---
+
 `;
 }
+
+export interface PstackInput {
+  /** The run's copy of pstack. */
+  dir: string;
+  /** The ticket's `type:` label. */
+  type: string | null;
+}
+
+const place = (
+  dir: string,
+) => `pstack is in \`${dir}\`: \`<pstack>\` in its guide. Read a skill of it with
+the Read tool, at \`${dir}/skills/<name>/SKILL.md\`: you have no \`Skill\` tool.`;
+
+/** The brief's part on pstack: where it is, who picks the playbook, and what differs here for helpers. */
+export const pstackSection = ({ dir, type }: PstackInput): string => `## pstack
+${place(dir)}
+- Its router picks the playbook${type ? ` for this ticket, which is labelled ${type}` : ""}. Every run here is unattended, so that alone is no
+  reason for \`figure-it-out\`: use it for large work, or when no playbook fits.
+- Give no helper a \`model\` or an \`effort\`, whatever a skill or its guide says: the user sets both, and
+  every helper already has them.
+- You and your helpers share this one clone. Hand code to a helper as pstack says, but only one agent
+  writes at a time, and helpers that only read can run side by side. None can have a copy of its own here,
+  so give none an \`isolation\`.
+- You commit, not your helpers, once you have read the diff and seen its checks pass.
+- A helper has the same limits as you. Say so in its kickoff, with this clone's folder, that it doesn't
+  commit or open a PR, and a folder of its own in your outbox for files it throws away.
+- If the whole change is trivial, such as a typo, a word or one plain line, skip pstack: no playbook,
+  helper, decision log or comment step. You decide what is trivial, but a change to what the code decides,
+  allows or deletes never is, however short. Say in the PR, under What and why, that you took it as
+  trivial and why. The proof and the PR's parts stay the same.
+`;
+
+/** The same for a run that changes nothing: one that plans, or the last look. */
+export const pstackReading = (dir: string): string => `## pstack
+${place(dir)}
+This run changes nothing, and you have no helpers. So follow no playbook's steps: use pstack's principles, and the
+playbook that fits the ticket, to judge the work.
+`;

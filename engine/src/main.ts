@@ -11,6 +11,7 @@ import { conversationsBeside } from "./conductor/conversations.ts";
 import { evidenceBeside } from "./conductor/evidence-kept.ts";
 import { Merges } from "./conductor/merges.ts";
 import { Plants } from "./conductor/planted.ts";
+import { ReviewMinutes } from "./conductor/review-minutes.ts";
 import { Reviews } from "./conductor/reviews.ts";
 import { Runner } from "./conductor/run.ts";
 import { Starts } from "./conductor/starts.ts";
@@ -20,9 +21,12 @@ import { runGh } from "./gh.ts";
 import { ledgerPath } from "./ledger/ledger.ts";
 import { loadPrices } from "./ledger/prices.ts";
 import { Problems } from "./problems/problems.ts";
+import { PSTACK_URL } from "./pstack/copy.ts";
+import { Newest } from "./pstack/newest.ts";
 import { readRepo, registryPath } from "./registry.ts";
 import { dropLeft } from "./review/check-place.ts";
 import { reviewers } from "./review/reviewers.ts";
+import { roleTerms } from "./roles.ts";
 import { Rough } from "./rough/rough.ts";
 import { type EngineOptions, startEngine } from "./server.ts";
 import { Tries } from "./try/runner.ts";
@@ -124,6 +128,7 @@ try {
   const checkers = reviewers({
     engineFiles: [...engineFiles, ...["mirrors", "work", "runs"].map((name) => join(home, name))],
     checksDir,
+    terms: () => roleTerms("checker", { registryFile, settingsFile }),
   });
   const reviews = new Reviews({ runner: runs.runner, repo, reviewers: checkers });
   reviews.start();
@@ -134,6 +139,13 @@ try {
   void dropLeft(checksDir).catch((error: Error) =>
     console.error(`istack engine: the checks' folder: ${error.message}`),
   );
+  // Likewise: once a day, whether there is a newer pstack. An engine on another store than the user's, as a
+  // test's or a sample's, looks only where ISTACK_PSTACK_URL says.
+  const pstackUrl = process.env.ISTACK_PSTACK_URL || (process.env.ISTACK_DB ? null : PSTACK_URL);
+  const pstack = pstackUrl
+    ? new Newest({ runner: runs.runner, url: pstackUrl, engineFiles })
+    : undefined;
+  pstack?.start();
   // Likewise: starts the work of approvals that asked for it, those left by the last engine too.
   const starts = new Starts({ ...runs, repo });
   starts.start();
@@ -145,6 +157,9 @@ try {
   // Likewise: watches what those merges do to the default branch, and undoes one that breaks it.
   const undos = new Undos({ runner: runs.runner, repo });
   undos.start();
+  // Likewise: puts the time the user looked at a change in the ledger once they have answered.
+  const minutes = new ReviewMinutes({ runner: runs.runner, repo });
+  minutes.start();
   // Likewise: settles what a stopped engine left Alfred doing.
   void alfred.start();
   // Likewise: makes drafts of what agents report.
@@ -183,9 +198,11 @@ try {
         merges.stop(),
         autopilot.stop(),
         undos.stop(),
+        minutes.stop(),
         runs.runner.shutdown(20_000),
         reviews.stop(),
         plants.stop(),
+        pstack?.stop(),
         alfred.stop(),
         problems.stop(),
         rough.stop(),

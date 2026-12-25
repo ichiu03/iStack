@@ -37,9 +37,8 @@ Run all four before you push; CI runs the same ones.
   on it.
 - **Scope:** do what the ticket's goal and done criteria need, and leave alone what it puts out of
   scope. If the right fix lies there, say so instead of doing it.
-- **Subagents:** your call, never required (forced delegation added ~55% cost in Anthropic's
-  harness tests). Worth it for wide reading or searching; you stay the one writer on the ticket, so
-  edits never collide. Not worth it on an S ticket.
+- **Subagents:** in a conductor run, hand code to helpers as pstack says and the brief limits. Elsewhere
+  they are your call. Agents that share a clone write one at a time, so edits never collide.
 - **Research tickets** (`type:research`; their done criteria name the report) return a report in
   `research_notes/` instead of code.
 - **Push back:** if the ticket is wrong, unclear or clashes with `docs/vision.md`, say so before
@@ -58,21 +57,31 @@ Run all four before you push; CI runs the same ones.
   has no assertion proves nothing and fails the check; so does one that shares its full name with
   another in its file. When a test only crashes on the old code, or names code that
   is new, a check in it must also fail once the lines the PR wrote are broken. One it can't judge
-  fails too
-  (inconclusive is not a pass). Try it on your commits with `node ci/new-tests/run.ts <base>`.
+  fails too (inconclusive is not a pass), and so does one it had no time left for, which it names. Try
+  it on your commits with `node ci/new-tests/run.ts <base>`.
 - A change may not edit the checks that judge it. Editing or deleting an existing test needs the
   user's approval: CI's test-change guard fails until the user adds the `tests-approved` label.
   The same goes for test helpers and config, `package.json`, anything in `.github/` (new files too), the guard
   itself, and the rules you work under: this file, `REVIEW.md`, `.istack/` `agents.yaml`,
   `risk.yaml` and `prices.yaml`, the code that applies them (`engine/src/registry.ts` and the
-  conductor's `dispatch.ts`, `merges.ts`, `undo.ts`, `undo-git.ts`, `main-checks.ts`, `risk.ts`,
-  `verdict.ts`, `claude-worker.ts`, `secrets.ts`, `isolation.ts`, `pr-waits.ts`, `group.ts` and `awake.ts`, and every `cloud-*.ts` and
-  `autopilot*.ts`) and the reviewer (`engine/src/review/`). Adding any of
-  these needs it as well: `CLAUDE.md`, `.mcp.json`, anything in `.claude/`; ignore files and Biome or
-  TypeScript settings, in any folder; pnpm's settings (`pnpm-workspace.yaml`, `.npmrc`,
-  `.pnpmfile.cjs`); a script in `ci/` outside `ci/test/`; anything under a `node_modules/`; a path that
-  isn't plain ASCII, or differs from a protected one only in case. Approval covers the commit the
-  user labelled; changing those files afterwards removes it.
+  conductor's `dispatch.ts`, `merges.ts`, `latest.ts`, `clashes.ts`, `settled.ts`, `undo.ts`, `undo-git.ts`,
+  `undo-words.ts`, `main-checks.ts`, `pr-waits.ts`, `named-tests.ts`, `okayed-tests.ts`, `check-lines.ts`,
+  `switched-off.ts`, `switched-off-rows.ts`, `risk.ts`, `reviews.ts`, `review-judge.ts`,
+  `review-rows.ts`, `verdict.ts`, `skill-edit.ts`, `proof-brief.ts`, `wanted-proof.ts`, `proof-desk.ts`,
+  `prove-tool.ts`, `browser.ts`, `claude-worker.ts`, `secrets.ts`, `isolation.ts`, `group.ts` and `awake.ts`, and every
+  `autopilot*.ts`, `planted*.ts`, `evidence*.ts` and `cloud-*.ts`), the reviewer (`engine/src/review/`), what proves a
+  change in a web app (`engine/src/prove/`), what takes a newer pstack (`engine/src/pstack/`) and the sandbox a pull request is tried in
+  (`engine/src/try/lock.ts`). Adding any of these needs it as well: `CLAUDE.md`, `.mcp.json`, anything
+  in `.claude/`; ignore files, `.gitattributes` and Biome or TypeScript settings, in any folder; pnpm's
+  settings (`pnpm-workspace.yaml`, `.npmrc`, `.pnpmfile.cjs`); a script in `ci/` outside `ci/test/`;
+  anything under a `node_modules/`; a path that isn't plain ASCII, or differs from a protected one only
+  in case. So does a new line, in any file but Markdown, that can silence a check, wherever in it the
+  words stand: `biome-ignore`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck` or `jscpd:ignore`; one
+  taken out that ended such a stretch (`biome-ignore-end`, `jscpd:ignore-end`); a link; and code added or
+  moved to where a check passes over it: outside `engine/`, `app/`, `ci/`, `e2e/` and `test-support/`, in
+  a folder git ignores or whose name begins with a dot, or in a file that isn't `.ts`, `.mts`, `.cts` or
+  `.css`, or is of types alone (`.d.ts`), or has no ending. Approval covers the commit the user labelled;
+  changing those files afterwards removes it, and so does any later commit where a link is among them.
 - Never add or remove a PR's labels, `tests-approved` above all: only the user does. You act with
   the user's `gh` login, so GitHub can't stop you; this rule does. If a test or the ticket looks
   wrong, stop and report.

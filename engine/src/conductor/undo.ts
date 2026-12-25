@@ -15,6 +15,7 @@ import {
   type Commit,
   checksOn,
   everSince,
+  REQUIRE_THEM,
   RUN_THEM,
 } from "../../../ci/broke-main.ts";
 import { APPROVED } from "../../../ci/test-guard.ts";
@@ -40,7 +41,8 @@ import {
 } from "./merges.ts";
 import { routingInput, toUser } from "./route.ts";
 import { NEEDS_USER_LABEL } from "./run.ts";
-import { inStore, type TicketStore } from "./store.ts";
+import { inStore, openStore, type TicketStore } from "./store.ts";
+import { heldByChecks, lookAtChecks } from "./switched-off.ts";
 import { fetchIssue, UNRESOLVABLE } from "./sync.ts";
 import {
   GitFailed,
@@ -103,6 +105,10 @@ Main passed its required checks before pull request #${pr} was merged, and fails
 ## How it goes in
 iStack merges it once its checks pass, if git shows that it gives back each file that merge touched exactly as it was, and changes nothing else. If anyone changed one of those files since, or it changes something in \`.github/\`, it waits for you. If \`test-guard\` fails on it, it waits for the \`tests-approved\` label, which only you add.
 `;
+
+/** What an undo's own checks came to that only the user can do something about; else null. */
+const badChecks = ({ state, why, todo }: Checks): string | null =>
+  state === "red" || state === "unknown" ? `on it, ${why}, ${todo ? `so ${todo}` : YOURS}` : null;
 
 export class Undos extends Watch<MergesDeps> {
   /** The last thing that failed for each merge, so one that keeps failing is logged once. */
@@ -316,7 +322,9 @@ export class Undos extends Watch<MergesDeps> {
     const tip = await this.#tip();
     const checks = await this.#checks(tip.sha, tip.branch);
     if (checks.state === "green") return this.#passes(row);
-    const stuck = this.#stuck(checks, tip);
+    const alone = this.#stuck(checks, tip);
+    const isSaid = !alone || checks.todo === REQUIRE_THEM;
+    const stuck = isSaid ? alone : await this.#offFirst(alone);
     return { stuck, ...(await this.#stillFails(row, undo, checks.state, tip)) };
   }
 
@@ -438,7 +446,8 @@ export class Undos extends Watch<MergesDeps> {
     return pushed === "taken" ? { why: NOT_OURS, next_at: this.#in(AGAIN_MS) } : null;
   }
 
-  /** Whether the undo's PR may go in now, all of it asked of git and GitHub again; then merges it. */
+  /** Whether the undo's PR may go in now, all of it asked of git and GitHub again; then merges it. While a
+   * check is off its own may never pass, so that is asked whatever else holds it. */
   async #judge(row: WatchRow, undo: UndoPr): Promise<Change> {
     const undo_pr = undo.number;
     const head = row.undo_head as string;
@@ -450,14 +459,12 @@ export class Undos extends Watch<MergesDeps> {
     if (!current) return { undo_pr, ...(await this.#make(row, head)) };
     if (!exact) return { undo_pr, why: NOT_EXACT, next_at: this.#in(AGAIN_MS) };
     const { branch } = await this.#tip();
-    const { state, why, todo } = await this.#checks(head, branch, "pull_request");
-    if (state === "red" || state === "unknown") {
-      const says = `on it, ${why}, ${todo ? `so ${todo}` : YOURS}`;
-      return { undo_pr, why: says, next_at: this.#in(AGAIN_MS) };
-    }
-    if (state !== "green") return { undo_pr, why: null };
-    const waits = await this.#waits(undo, branch, github);
-    return waits ? { undo_pr, why: waits } : this.#merge({ ...row, undo_pr }, head);
+    const checks = await this.#checks(head, branch, "pull_request");
+    const isGreen = checks.state === "green";
+    const own = isGreen ? await this.#waits(undo, branch, github) : badChecks(checks);
+    const why = await this.#offFirst(own);
+    if (isGreen && !why) return this.#merge({ ...row, undo_pr }, head);
+    return { undo_pr, why, ...(!isGreen && own && { next_at: this.#in(AGAIN_MS) }) };
   }
 
   /** Why GitHub itself wouldn't merge the undo now, or null. */
@@ -486,6 +493,17 @@ export class Undos extends Watch<MergesDeps> {
     if (guard?.state === "pending") return "`test-guard` is still looking at it";
     if (github && !(guard?.state === "success" && said.startsWith(APPROVED))) return IN_GITHUB;
     return this.#unready(undo, base);
+  }
+
+  /** Why something waits, `own`, after a check that is switched off on GitHub, which holds it too. */
+  async #offFirst(own: string | null): Promise<string | null> {
+    const store = openStore(this.#with.storeFile);
+    try {
+      const looked = await lookAtChecks(store, this.#gh, this.deps.repo, () => this.#now());
+      return [heldByChecks(looked), own].filter(Boolean).join("; and ") || null;
+    } finally {
+      store.close();
+    }
   }
 
   /** Asks GitHub once to merge the undo at the commit judged. What it shows next settles it. */

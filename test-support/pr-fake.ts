@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import type { Job, Run } from "../ci/proof-comment.ts";
 import type { Gh } from "../engine/src/gh.ts";
 import type { CommitStatus, IssueComment } from "../engine/src/review/facts.ts";
+import { Switches } from "./github-switches.ts";
 
 export const PR_REPO = "owner/repo";
 export const HEAD = "a".repeat(40);
@@ -32,6 +33,10 @@ export interface PrWorld {
   comments: IssueComment[];
   files: string[];
   artifact: { id: number; files: string[]; size_in_bytes?: number } | null;
+  /** The files the PR changes, as GitHub lists them; its README when left out. */
+  changed?: object[];
+  /** What GitHub says of its checks, where it isn't that all are on (github-switches.ts). */
+  switches?: Partial<Pick<Switches, "required" | "workflows">>;
 }
 
 export const TICKET_BODY = `### Type
@@ -120,6 +125,8 @@ function closing(world: PrWorld) {
 }
 
 /** The endpoints answered, each with its answer from the world and the endpoint's match. */
+const README = { filename: "README.md", status: "modified", patch: "+ x" };
+
 const ENDPOINTS: [RegExp, (world: PrWorld, match: RegExpExecArray) => unknown][] = [
   [
     /^actions\/runs\?head_sha=(\w+)/,
@@ -136,9 +143,15 @@ const ENDPOINTS: [RegExp, (world: PrWorld, match: RegExpExecArray) => unknown][]
   ],
   [/^commits\/\w+\/status$/, (world) => ({ statuses: world.statuses })],
   [/^issues\/\d+\/comments/, (world) => [world.comments]],
-  // What the PR changes, and that its base has gained nothing since (conductor/clashes.ts).
-  [/^pulls\/\d+\/files/, () => [[{ filename: "README.md", status: "modified", patch: "+ x" }]]],
-  [/^compare\/\w+\.\.\.main$/, () => ({ files: [] })],
+  // What the PR changes, and that its base has gained nothing since (conductor/latest.ts).
+  [/^pulls\/\d+\/files/, (world) => [world.changed ?? [README]]],
+  [
+    /^compare\/\w+\.\.\.main$/,
+    () => ({
+      ...{ ahead_by: 0, behind_by: 0, total_commits: 0, commits: [] },
+      merge_base_commit: { sha: "b".repeat(40) },
+    }),
+  ],
   [
     /^git\/trees\/\w+\?recursive=1$/,
     (world) => ({ tree: world.files.map((path) => ({ path, type: "blob" })), truncated: false }),
@@ -147,6 +160,8 @@ const ENDPOINTS: [RegExp, (world: PrWorld, match: RegExpExecArray) => unknown][]
 
 /** The answer to `gh api repos/<repo>/<endpoint>`. */
 function api(world: PrWorld, endpoint: string): unknown {
+  const said = Object.assign(new Switches(world.repo), world.switches).answer(endpoint);
+  if (said !== undefined) return said;
   for (const [pattern, answer] of ENDPOINTS) {
     const match = pattern.exec(endpoint);
     if (match) return answer(world, match);

@@ -3,6 +3,7 @@
 import type { RoutedTicket, TicketState } from "../api.ts";
 import { prOf } from "./approval.ts";
 import * as limits from "./dispatch.ts";
+import { NO_GROUP } from "./group.ts";
 import { MISSED } from "./merges.ts";
 import type { TicketStore } from "./store.ts";
 import { judgeWaits } from "./waits.ts";
@@ -34,9 +35,12 @@ export interface WorkFacts {
 }
 
 const GONE: readonly TicketState[] = ["new", "awaiting_approval", "needs_user"];
-/** How merges.ts says that a pull request is the user's to merge. */
-const YOURS = /waits for (?:you|your yes|your tests-approved label)$/;
+/** How merges.ts says that a pull request is the user's to merge, or its checks theirs to switch back on. */
+const YOURS =
+  /waits for (?:you|your yes|your tests-approved label)$|, or merge it yourself$|^(?:a check is|\d+ checks are) switched off on GitHub /;
 const BEHIND = /\(ticket #(\d+)\) was opened first .*waits for that one to merge$/;
+/** The same of one whose turn it is to be checked on the newest code (turns.ts). */
+const AFTER = /^it goes in after #\d+ \(ticket #(\d+)\), /;
 
 function limited(limit: limits.Limit | null): Standing {
   if (!limit || "slots" in limit) return "works";
@@ -98,11 +102,22 @@ function merging(
   if (!merges) return "theirs";
   if (main) return main;
   const why = (row?.head === head && row.why) || "";
+  // The group is asked by itself for one that a single fresh agent passed (`stillEnough`, group.ts).
+  if (why.includes(NO_GROUP)) return "outside";
   if (why === MISSED || YOURS.test(why)) return "theirs";
-  // The one it waits for may have merged since that was written, minutes ago.
+  return isBehind(store, ticket.repo, why) ? "behind" : "outside";
+}
+
+/**
+ * Whether it waits for another ticket's to merge, which may have since that was written, minutes ago. A turn
+ * of one that autopilot doesn't cover ends by itself, which nothing else is awake for.
+ */
+function isBehind(store: TicketStore, repo: string, why: string): boolean {
+  const merges = (one: string) => store.ticket(repo, Number(one))?.state === "merged";
   const first = BEHIND.exec(why)?.[1];
-  const waits = first !== undefined && store.ticket(ticket.repo, Number(first))?.state !== "merged";
-  return waits ? "behind" : "outside";
+  if (first !== undefined) return !merges(first);
+  const turn = AFTER.exec(why)?.[1];
+  return turn !== undefined && !merges(turn) && store.isCovered({ repo, number: Number(turn) });
 }
 
 /** How far a ticket has got, for the time it may hang there (autopilot-watch.ts). */

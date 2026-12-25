@@ -148,7 +148,7 @@ export async function gatherPlant(request: PlantRequest): Promise<Planted> {
     pr: {
       ...{ repo, number: request.pr, title: change.title, body, baseRef: branch },
       ...{ base: copy.mergeBase, head: copy.head, diff: copy.diff, clone: copy.clone },
-      ...{ before: copy.before, unsafePackages: copy.unsafePackages },
+      ...{ before: copy.before, changed: copy.changed, unsafePackages: copy.unsafePackages },
     },
     ticket: reviewTicket({ ...facts, body: ticketBody(change, files) }),
     // It changes no test there was, so a guard there is lets it by.

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { type MergeWorld, MINUTE, mergeWorld } from "../../test-support/merge-world.ts";
+import { safely } from "../../test-support/proven-change.ts";
 import { seededReview, seedInReview } from "../../test-support/review-seed.ts";
 import { answer, BRANCH, PR, TICKET } from "../../test-support/review-world.ts";
 import type { CatchUpReady, CatchUpWaiting } from "../src/api.ts";
@@ -18,7 +19,7 @@ const FLOW = { timeout: 60_000 };
 
 let m: MergeWorld;
 beforeEach(async () => {
-  m = await mergeWorld([answer("ship"), answer("ship"), answer("ship")]);
+  m = await mergeWorld([answer("ship"), safely(), answer("ship")]);
 });
 afterEach(() => m.close());
 
@@ -84,6 +85,9 @@ describe("a change's real files", FLOW, () => {
     await ready();
     approveTests();
     m.github.files = [{ filename: "AGENTS.md", status: "modified" }];
+    expect(await look()).toMatch(/what makes it safe, so iStack checks it again as that$/);
+    leftAlone();
+    await m.w.review();
     expect(await look()).toBeNull();
     expect(m.state()).toBe("merged");
     expect((await m.catchUp()).merged).toMatchObject([
@@ -209,7 +213,7 @@ describe("what always asks the user", FLOW, () => {
     [
       "a change to an existing test",
       () => m.wantLabel(),
-      "it changes existing tests, so it waits for your tests-approved label",
+      "the test-change guard asks for your yes, so it waits for your tests-approved label",
     ],
     [
       "a change GitHub doesn't show",
@@ -243,7 +247,7 @@ describe("what always asks the user", FLOW, () => {
     m.github.view.isDraft = true;
     expect(await asks()).toMatchObject({
       why: "it is a draft",
-      always: "it changes existing tests, so it waits for your tests-approved label",
+      always: "the test-change guard asks for your yes, so it waits for your tests-approved label",
     });
   });
 });
@@ -381,7 +385,7 @@ describe("two open PRs that changed the same file", FLOW, () => {
     leftAlone();
   });
 
-  it("don't when the first was closed, or changed other files, or main gained other files", async () => {
+  it("don't when the first was closed, or changed other files, but are checked on what main gained", async () => {
     expect(await look()).toMatch(/^PR #105 /);
     first.state = "CLOSED";
     m.github.view.isDraft = true;
@@ -393,8 +397,12 @@ describe("two open PRs that changed the same file", FLOW, () => {
       seedInReview(store, FAKE_REPO, m.w.dir, 4, "Merged");
       store.setState(FAKE_REPO, 4, "merged", m.now());
     });
+    expect(await look()).toBe(
+      "since it was checked, main gained changes to other.md, so iStack updates its branch and checks it again",
+    );
+    expect(updates).toHaveLength(1);
+    await m.w.review();
     expect(await look()).toBeNull();
-    expect(updates).toEqual([]);
     expect(m.state()).toBe("merged");
   });
 
@@ -495,6 +503,18 @@ describe("two open PRs that changed the same file", FLOW, () => {
     expect(await picks()).toEqual([expect.objectContaining({ pick: null }), later]);
   });
 
+  it("say who merges it after that, with the label it needs first", async () => {
+    relabel("high");
+    await look();
+    const after = async () => /After that .*/.exec((await readyInReport())?.next ?? "")?.[0];
+    expect(await after()).toBe("After that it waits for you to merge it.");
+    m.wantLabel();
+    await look();
+    expect(await after()).toBe(
+      "After that it needs your tests-approved label, then waits for you to merge it.",
+    );
+  });
+
   it.each([
     ["off", () => m.set("off")],
     ["held", async () => m.w.inStore((store) => store.pauseReviews(FAKE_REPO, "it broke", ""))],
@@ -509,7 +529,7 @@ describe("two open PRs that changed the same file", FLOW, () => {
     const waits = {
       for: "label",
       not_merged:
-        "Not merged: it changes existing tests, so it waits for your tests-approved label.",
+        "Not merged: the test-change guard asks for your yes, so it waits for your tests-approved label.",
     };
     expect(await inReport()).toMatchObject(waits);
     await firstMerges(); // and nothing updates its branch now

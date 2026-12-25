@@ -6,9 +6,10 @@ import type { Attempt, DailyLimitSetting, Route, RoutedTicket, TicketKey } from 
 import { type RunLimits, readCostKind, readRunLimits } from "../registry.ts";
 import { readDailyLimit } from "../settings.ts";
 import { changedSinceYes, isAgain } from "./again.ts";
+import { settledFirst, settles } from "./clash-turns.ts";
 import { fullUsd } from "./cloud-kept.ts";
 import { nextBudget, planStep } from "./plan.ts";
-import { macNeed, type RoutingInput, toUser } from "./route.ts";
+import { macNeed, type RoutingInput, refreshTerms, toUser } from "./route.ts";
 import { type NewAttempt, onTicket, Refusal, type TicketStore } from "./store.ts";
 import { changeOf, queuedTastes } from "./taste.ts";
 import { judgeWaits } from "./waits.ts";
@@ -82,6 +83,8 @@ export interface FixedPr {
   headRefOid: string;
   /** CI, whose failure asked for the fix, passes on that commit now. */
   ciPassed?: boolean;
+  /** The clash that asked for the fix is gone. */
+  unclashed?: boolean;
   /** Why it waits for the user (prWaits), asked for a fix that would go on by itself; null for not. */
   waits?: string | null;
 }
@@ -298,11 +301,20 @@ const picksMoved = (pr?: FixedPr | null): Moved | undefined =>
     ? undefined
     : { back: `its PR is ${pr?.state.toLowerCase() ?? "gone"}`, to: "in_review" };
 
+/** Whether what asked for a fix of an open PR is gone on the same commit: CI's failure, or a clash. */
+function nothingToFix(pr: FixedPr, name: string): Moved | undefined {
+  if (!pr.ciPassed && !pr.unclashed) return undefined;
+  const now = pr.unclashed ? `${name} no longer clashes` : `CI passes on ${name} now`;
+  return {
+    ...{ back: `${now}, so there is nothing to fix`, to: "in_review" },
+    withdraw: pr.headRefOid,
+  };
+}
+
 /**
  * Why an approved fix can't run on its PR, and where its ticket goes, or undefined when it can: in
- * review again when the PR merged, has commits the review never saw, or CI passes after all;
- * waiting, for the user to
- * send back and requeue, when it was closed.
+ * review again when the PR merged, has commits the review never saw, or CI passes or its clash is gone
+ * after all; waiting, for the user to send back and requeue, when it was closed.
  */
 function fixMoved(
   store: TicketStore,
@@ -318,10 +330,7 @@ function fixMoved(
     const back = `${name} is closed, so there is nothing to fix; send the ticket back and requeue it for a new run`;
     return { back, to: "awaiting_approval" };
   }
-  if (pr?.state === "OPEN" && pr.headRefOid === fix.head) {
-    const back = `CI passes on ${name} now, so there is nothing to fix`;
-    return pr.ciPassed ? { back, to: "in_review", withdraw: fix.head } : undefined;
-  }
+  if (pr?.state === "OPEN" && pr.headRefOid === fix.head) return nothingToFix(pr, name);
   const back = pr?.state === "MERGED" ? `${name} is merged` : `${name} changed since its review`;
   return { back, to: "in_review" };
 }
@@ -421,8 +430,14 @@ function keptBack(
     return waitAgain(store, ticket, "its plan waits for your okay", now);
   }
   const waits = judgeWaits(store, ticket);
-  return waits && (waits.stuck ? giveToUser : hold)(store, ticket, waits.why, now);
+  if (waits) return (waits.stuck ? giveToUser : hold)(store, ticket, waits.why, now);
+  const turn = waitsItsTurn(store, ticket);
+  return turn === null ? null : hold(store, ticket, turn, now);
 }
+
+/** Why a run that settles a clash waits for the one that does so now; null when it needn't, or is no such run. */
+export const waitsItsTurn = (store: TicketStore, ticket: TicketKey): string | null =>
+  settles(store, ticket) ? settledFirst(store, ticket, ["running"]) : null;
 
 /** The run whose agent goes on under the name it had: the last try's, or the one's that planned or built the work. */
 function sameAgent(store: TicketStore, ticket: RoutedTicket): Attempt | undefined {
@@ -453,9 +468,10 @@ function noteRun(store: TicketStore, ticket: RoutedTicket, next: NewAttempt, run
  * to the user; a ticket that no longer fits its route (issue not open or edited since approval,
  * agent off, labels changed, no budget) goes back to `awaiting_approval`; both with the reason. One
  * whose run would fix a PR that has moved on (fixMoved) goes back to `in_review`. One that waits for
- * tickets that haven't merged (waits.ts) stays `approved`, with a start queued if it had none, or goes
- * to the user when it could never start. The run of a high-risk ticket with no okayed plan only plans
- * (plan.ts), which its attempt's row in `plans` says from this moment on.
+ * tickets that haven't merged (waits.ts), or for another's clash to be settled, stays `approved`, with a
+ * start queued if it had none, or goes to the user when it could never start. The run of a high-risk
+ * ticket with no okayed plan only plans (plan.ts), which its attempt's row in `plans` says from this
+ * moment on.
  * Refuses (`Refusal`, nothing written) a ticket in another state or whose queued start (`run.start`)
  * is gone, an agent at its concurrency where the run would go (inCloud), and a run whose most dollars
  * don't fit in the daily limit.
@@ -473,7 +489,8 @@ export function claimRun(store: TicketStore, key: TicketKey, run: ClaimInput, no
       return;
     }
     checkLimits(store, ticket, run, now);
-    noteRun(store, ticket, nextAttempt(store, ticket, run, now), run);
+    const set = refreshTerms(store, ticket, run.input);
+    noteRun(store, set, nextAttempt(store, set, run, now), run);
     store.setState(repo, number, "running", now);
     claim = { attempt: store.attempts(repo, number).at(-1) as Attempt };
   });

@@ -379,7 +379,7 @@ test("Send back puts the cursor in the bar only when the bar is about that ticke
   expect(focused).toContain(IDS.card);
 });
 
-test("the second click of a double-click presses no ticket or notice button", async () => {
+test("the second click of a double-click presses no button of a ticket, notice or report", async () => {
   await open(10);
   const click = (detail: number, id: string) => {
     const stopPropagation = vi.fn();
@@ -387,7 +387,8 @@ test("the second click of a double-click presses no ticket or notice button", as
     clicked({ detail, target: { closest }, stopPropagation });
     return stopPropagation.mock.calls.length;
   };
-  expect([IDS.action, IDS.noticeAction, IDS.card].map((id) => click(2, id))).toEqual([1, 1, 0]);
+  const presses = [IDS.action, IDS.noticeAction, IDS.reportButton, IDS.card];
+  expect(presses.map((id) => click(2, id))).toEqual([1, 1, 1, 0]);
   expect([0, 1].map((detail) => click(detail, IDS.action))).toEqual([0, 0]); // a key, a click
 });
 
@@ -464,6 +465,27 @@ test("Merge by itself is saved with the engine, and a failed save says why and c
   await press({ do: "toggle", id: "auto_merge" });
   expect([engine.merges, merging()?.on]).toEqual(["on", true]);
   expect(view.settings.error).toBe("Couldn't save: the disk is full");
+});
+
+test("a check that goes off after Resume is told at once, though the settings were never opened", async () => {
+  const paused = { state: "paused", why: "you paused them" };
+  const now = { reviews: paused, checks_off: undefined as Board["checks_off"] };
+  const board = engine.board.bind(engine);
+  const held = () => (now.reviews === paused ? "Reviews are paused" : null);
+  Object.assign(engine, {
+    getAutoMerge: async () => ({ auto_merge: "on", held: held() }),
+    resumeReviews: async () => Object.assign(now, { reviews: { state: "on", why: null } }),
+    board: async () => ({ ...(await board()), ...now }),
+  });
+  await open(10);
+  expect(view.notice).toMatchObject({ action: "Resume" });
+  await press({ do: "notice" });
+  await wait(2_000);
+  expect(view.notice).toBeNull();
+  const what = "the workflow “CI” is disabled";
+  now.checks_off = { off: [{ what, since: "2026-12-24T07:31:00.000Z" }], unread: null };
+  await wait(2_000);
+  expect(view.notice?.text).toContain(what);
 });
 
 test("the settings ask again whether merging is held back, each time they open", async () => {

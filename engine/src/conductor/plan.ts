@@ -5,6 +5,7 @@
 // docs/architecture.md, "High risk: a plan first".
 import { randomUUID } from "node:crypto";
 import type { PlanView, RoutedTicket, RunOutcome, TicketKey, TicketState } from "../api.ts";
+import { settles } from "./clash-turns.ts";
 import { plainWhy } from "./last-try.ts";
 import type { Plan } from "./plan-rows.ts";
 import type { TicketStore } from "./store.ts";
@@ -25,12 +26,17 @@ type Rated = TicketKey & Pick<RoutedTicket, "risk">;
 /**
  * Whether what is next on the ticket needs a plan: it is high risk, by its label or by what a pull request of
  * it changed. Not a last look, which builds nothing, nor an answer the user picked: they just said what they
- * want, and it goes through the same checks and the same yes to merge.
+ * want, and it goes through the same checks and the same yes to merge. Nor the settling of a clash, which
+ * the yes to the plan covers.
  */
 function needsPlan(store: TicketStore, ticket: Rated): boolean {
   const { repo, number, risk } = ticket;
   if (risk !== "high" && store.raisedRisk(repo, number) === null) return false;
-  return !store.lastLook(repo, number) && !queuedTastes(store, ticket).length;
+  return !(
+    store.lastLook(repo, number) ||
+    queuedTastes(store, ticket).length ||
+    settles(store, ticket)
+  );
 }
 
 /**

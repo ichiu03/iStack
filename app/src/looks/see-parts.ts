@@ -2,7 +2,14 @@
 // of its own; base.css lays the `see-` classes out and the look's CSS colours them. All the text is a
 // child, so it is only ever text.
 import { type Child, h, type VNode } from "../window/h.ts";
-import { type DoneRow, IDS, type RunView, type SeeView } from "../window/view.ts";
+import {
+  type Act,
+  type ChecksView,
+  type DoneRow,
+  IDS,
+  type RunView,
+  type SeeView,
+} from "../window/view.ts";
 
 /** What each look calls it. */
 export const SEE = "See it for yourself";
@@ -66,5 +73,65 @@ export const doneResults = (id: string, results: DoneRow["results"] = []): Child
     { class: "see-results", "data-testid": IDS.doneResults, "data-id": id },
     results.map(({ text, picture }) =>
       h("li", null, text, picture && h("img", { class: "see-picture", src: picture, alt: text })),
+    ),
+  );
+
+/** The heading over what its change does to the tests and checks that judge it, or could get past them. */
+export const CHECKS = "What the test-change guard asks about";
+
+/** Lines under their name; ones with nothing in them are told in words, as nobody would see them. */
+function side(name: string, lines: string | null): Child {
+  const blank = lines !== null && !lines.trim() ? lines.split("\n").length : 0;
+  const told = lines === null ? "nothing" : blank > 1 ? `${blank} blank lines` : "a blank line";
+  if (lines === null || blank) return h("p", { class: "checks-side" }, `${name}: ${told}`);
+  return [h("p", { class: "checks-side" }, name), h("pre", null, lines)];
+}
+
+const drawBeside = (name: string, lines: string | null): Child =>
+  lines?.trim() &&
+  h(
+    "div",
+    { class: "checks-beside" },
+    h("p", { class: "checks-side" }, name),
+    h("pre", null, lines),
+  );
+
+const drawChanges = ({ changes, beside }: ChecksView["files"][number]): Child =>
+  changes.map(({ above, before, after, below }, i) =>
+    h(
+      "div",
+      { key: `${i}`, class: "checks-change" },
+      drawBeside(beside.above, above),
+      side("Before", before),
+      side("After", after),
+      drawBeside(beside.below, below),
+    ),
+  );
+
+export const checksBody = ({ intro, files, says, link }: ChecksView, act: Act): Child =>
+  h(
+    "div",
+    { class: "checks-changed", "data-testid": IDS.checks },
+    h("p", null, intro),
+    files.map((one) =>
+      h(
+        "div",
+        { key: one.file, class: "checks-file", "data-testid": IDS.checksFile },
+        h("p", null, h("b", null, one.file)),
+        one.facts.map((fact) => h("p", null, fact)),
+        // Folded by the page itself, which keeps it open through every redraw.
+        one.fold
+          ? h("details", null, h("summary", null, one.fold), drawChanges(one))
+          : drawChanges(one),
+      ),
+    ),
+    says !== null && h("p", { "data-testid": IDS.checksSays }, says),
+    h(
+      "button",
+      {
+        ...{ type: "button", class: "checks-link", "data-testid": IDS.checksLink },
+        onclick: () => act({ do: "openLink", link }),
+      },
+      "See all it changes on GitHub",
     ),
   );

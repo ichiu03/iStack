@@ -142,8 +142,14 @@ it("says of what waits or is ready that the user never okayed its plan", () => {
 it("says of a merge what the user never okayed", () => {
   const unasked = "Merged on autopilot: you didn't okay this merge.";
   const [one] = FULL.merged;
-  const { groups } = shownOf(report("a", { merged: [{ ...one, unasked }, one] }));
-  expect(groups[0]?.entries.map(({ notes }) => notes)).toEqual([[unasked], []]);
+  const why_merged = "iStack merged it by itself.";
+  const merged = [{ ...one, why_merged, unasked }, one] as CatchUp["merged"];
+  const { groups } = shownOf(report("a", { merged }));
+  // Why it was merged stands above that.
+  expect(groups[0]?.entries.map(({ why, notes }) => [why, notes])).toEqual([
+    [why_merged, [unasked]],
+    [null, []],
+  ]);
 });
 
 it("says what to do about each ticket that waits, and why it wasn't merged", () => {

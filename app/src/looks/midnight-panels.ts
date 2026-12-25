@@ -18,9 +18,10 @@ import { autopilotSettings } from "./autopilot-parts.ts";
 import { decisionBody } from "./decision-parts.ts";
 import { icon } from "./midnight-art.ts";
 import { button, closer, dialog, part, segments } from "./midnight-parts.ts";
+import { modelRows } from "./model-rows.ts";
 import { nameForm } from "./name-form.ts";
-import { makeReport, reportBody } from "./report-parts.ts";
-import { TESTS, testsPart } from "./tests-part.ts";
+import { approvalsLine, makeReport, reportBody } from "./report-parts.ts";
+import { askedParts } from "./wanted-part.ts";
 
 /** A tick each for up to this many shipped tickets; more would be wallpaper. */
 const TICKS = 24;
@@ -43,8 +44,9 @@ const ticks = (figures: Figure[]): Child => {
   );
 };
 
-const results = ({ windows, figures, empty }: ResultsView, act: Act): VNode =>
-  dialog(
+const results = (view: ResultsView, act: Act): VNode => {
+  const { windows, figures, empty } = view;
+  return dialog(
     "results",
     "Results",
     "page",
@@ -62,10 +64,16 @@ const results = ({ windows, figures, empty }: ResultsView, act: Act): VNode =>
       "div",
       { class: "scroll" },
       figures
-        ? [...figures.slice(0, 1).map(figure), ticks(figures), figures.slice(1).map(figure)]
+        ? [
+            ...figures.slice(0, 1).map(figure),
+            ticks(figures),
+            figures.slice(1).map(figure),
+            approvalsLine(view, "approvals"),
+          ]
         : h("p", { "data-testid": IDS.resultsEmpty, class: "goal" }, empty ?? "Loading…"),
     ),
   );
+};
 
 const log = ({ title, text }: { title: string; text: string }, act: Act): VNode =>
   dialog(
@@ -190,6 +198,9 @@ const settings = (view: SettingsView, act: Act): VNode =>
           h("span", { class: "track" }, h("span", { class: "knob" })),
         ),
       ),
+      modelRows(view.models, act, {
+        ...{ section: "roles", hint: "covers", row: "role", note: "unusual" },
+      }),
       h(
         "div",
         { class: "setting" },
@@ -206,7 +217,7 @@ const settings = (view: SettingsView, act: Act): VNode =>
     ),
   );
 
-const draft = ({ id, title, goal, reasoning, done, tests }: DraftView): VNode =>
+const draft = ({ id, title, goal, reasoning, done, ...asked }: DraftView): VNode =>
   h(
     "article",
     { key: id, class: "draft", "data-testid": IDS.draft },
@@ -233,7 +244,7 @@ const draft = ({ id, title, goal, reasoning, done, tests }: DraftView): VNode =>
         ),
       ),
     ),
-    tests && part(TESTS, testsPart(tests)),
+    ...askedParts(asked, part),
   );
 
 /** What was said, Alfred's last line the largest. */

@@ -20,10 +20,14 @@ import {
   type LookSetting,
   type NamesSetting,
   type PlantedSetting,
+  type PstackView,
   type ReportWindow,
   type Results,
   type ReviewsState,
   ROUTES,
+  type Role,
+  type RolesSetting,
+  type RoleTerms,
   type RoughView,
   type RoutedTicket,
   type RunDecisions,
@@ -203,6 +207,11 @@ export const getCloud = (url: string) => call<CloudSetting>(url, ROUTES.cloud);
 export const putCloud = (url: string, cloud: Voice) =>
   call<CloudSetting>(url, ROUTES.cloud, { cloud });
 
+export const getRoles = (url: string) => call<RolesSetting>(url, ROUTES.roles);
+
+export const putRole = (url: string, role: Role, change: Partial<RoleTerms>) =>
+  call<RolesSetting>(url, ROUTES.roles, { role, ...change });
+
 export const putDailyLimit = (url: string, daily_limit: Voice) =>
   call<DailyLimitSetting>(url, ROUTES.dailyLimit, { daily_limit });
 
@@ -214,6 +223,10 @@ export const autopilotOff = (url: string) =>
 
 export const putPlanted = (url: string, planted: Voice) =>
   call<PlantedSetting>(url, ROUTES.planted, { planted });
+
+/** The user's word on a newer pstack that waits for it. */
+export const answerPstack = (url: string, id: number, use: boolean) =>
+  call<PstackView>(url, ROUTES.pstackAnswer, { id, use }, "POST");
 
 /** The user has seen a mistake the final check passed. */
 export const seePlanted = (url: string, id: number) =>
@@ -290,6 +303,7 @@ export const DECISIONS = [
   "conductorDispatch",
   "conductorReviewAgain",
   "conductorStop",
+  "conductorLooked",
 ] as const;
 export type Decision = (typeof DECISIONS)[number];
 

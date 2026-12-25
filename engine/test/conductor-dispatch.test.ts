@@ -195,10 +195,12 @@ const FLAGS = [
   "--add-dir",
   expect.stringMatching(/\/runs\/owner\/repo\/issue-7-1\.out$/),
   expect.stringMatching(/\/runs\/owner\/repo\/issue-7-1\.playbooks$/),
+  "--plugin-dir",
+  expect.stringMatching(/\/runs\/owner\/repo\/issue-7-1\.playbooks$/),
   "--model",
-  "claude-opus-5-5",
+  "claude-opus-5-6",
   "--effort",
-  "low",
+  "medium",
   "--session-id",
   expect.stringMatching(/^[0-9a-f-]{36}$/),
   "--max-budget-usd",
@@ -278,18 +280,31 @@ describe(`POST ${ROUTES.conductorDispatch}`, RUNS, () => {
     const settings = JSON.parse(call?.args[call.args.indexOf("--settings") + 1] ?? "");
     // The settings themselves are pinned in "the worker's sandbox"; here, the run's own paths.
     const db = file("conductor.db");
-    const engine = [file("mirrors"), db, `${db}-wal`, `${db}-shm`, file("ledger.jsonl")];
-    engine.push(file("settings"), file("checks"), file("conversations"), file("evidence"));
-    engine.push(file("cloud"));
+    const engine = [
+      file("mirrors"),
+      file("pstack"),
+      db,
+      `${db}-wal`,
+      `${db}-shm`,
+      file("ledger.jsonl"),
+    ];
+    engine.push(file("settings"), file("checks"), file("proofs"));
+    engine.push(file("conversations"), file("evidence"), file("cloud"));
     const tmp = join(file("runs"), "owner", "repo", "issue-7-1.tmp");
     const readOnly = [join(file("runs"), "owner", "repo", "issue-7-1.playbooks")];
     const onMac = process.platform === "darwin"; // where the engine opens the app for it (proof-desk.ts)
     const desk = onMac ? [join(file("runs"), "owner", "repo", "issue-7-1.desk", "answers")] : [];
     const sandbox = sandboxFor(CLONE(), tmp, engine, readOnly, desk);
-    expect(settings).toEqual(JSON.parse(workerSettings(sandbox)));
+    expect(settings).toEqual(
+      JSON.parse(workerSettings(sandbox, { model: "claude-opus-5-6", effort: "medium" })),
+    );
     // The engine's Claude Code session variables and API key stay out; the plan's login stays in,
     // with the run's own temp folder for Claude Code.
-    expect(call?.claudeEnv.sort()).toEqual(["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_TMPDIR"]);
+    expect(call?.claudeEnv.sort()).toEqual([
+      "CLAUDE_CODE_OAUTH_TOKEN",
+      "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS",
+      "CLAUDE_CODE_TMPDIR",
+    ]);
     // Nothing else of the engine's: only the variables a worker is allowed and the run's own.
     const run = Object.keys(runEnv({}, "/t", "/c", "s"));
     const shell = ["PWD", "OLDPWD", "SHLVL", "_", "__CF_USER_TEXT_ENCODING"];
@@ -307,7 +322,7 @@ describe(`POST ${ROUTES.conductorDispatch}`, RUNS, () => {
     const outbox = join(file("runs"), "owner", "repo", "issue-7-1.out");
     for (const part of [
       "# Ticket #7 of owner/repo: Issue 7",
-      "Effort: low. Budget: 45 min and $10",
+      "Effort: medium. Budget: 45 min and $10",
       "stopped at 67.5 min or $15.00",
       "You don't push and you don't open the PR",
       "reach only the npm registry",
@@ -367,8 +382,8 @@ describe(`POST ${ROUTES.conductorDispatch}`, RUNS, () => {
         risk: "low",
         size: "S",
         agent: "claude-code",
-        models: ["claude-opus-5-5"],
-        effort: ["low"],
+        models: ["claude-opus-5-6"],
+        effort: ["medium"],
         tokens: expect.objectContaining({ input: 2000, output: 200 }),
         usd: 0.012,
         outcome: "open",
@@ -381,7 +396,7 @@ describe(`POST ${ROUTES.conductorDispatch}`, RUNS, () => {
     expect(runs.in_review[0]?.log_tail.at(-1)).toBe("ended: pr");
   });
 
-  it("fails a run whose action was denied, reporting the denial, and routes a retry one effort step up", async () => {
+  it("fails a run whose action was denied, reporting the denial, and routes a retry at the same effort", async () => {
     await w.plan({ 7: ["denied"] });
     await approve(7);
     const attempt = await runToEnd(7);
@@ -395,7 +410,6 @@ describe(`POST ${ROUTES.conductorDispatch}`, RUNS, () => {
     const ticket = stored(7);
     expect(ticket).toMatchObject({ state: "approved", route: { effort: "medium" } });
     expect(ticket.route?.reason).toMatch(/^retry after attempt 1 failed: it ended without/);
-    expect(ticket.route?.reason).toContain("effort medium (retry, one step up from low)");
     const [row] = await readLedger(file("ledger.jsonl"));
     expect(row).toMatchObject({ pr: null, outcome: "failed", ticket: 7 });
   });
@@ -525,7 +539,7 @@ describe("budgets", RUNS, () => {
     expect(ghCalls.some((call) => call[1] === "edit")).toBe(false);
     expect(await runToEnd(7)).toMatchObject({ attempt: 3, outcome: "looked" });
     expect((await w.calls()).map((call) => call.args[call.args.indexOf("--effort") + 1])).toEqual([
-      "low",
+      "medium",
       "medium",
       "medium",
     ]);
@@ -571,7 +585,7 @@ describe("a route pass", () => {
     await post(ROUTES.conductorSync);
     await post(ROUTES.conductorRoute);
     expect(stored(7)).toMatchObject({ state: "new", route: null });
-    expect(stored(8)).toMatchObject({ state: "awaiting_approval", route: { effort: "high" } });
+    expect(stored(8)).toMatchObject({ state: "awaiting_approval", route: { effort: "medium" } });
   });
 });
 
@@ -638,7 +652,7 @@ describe("how a run ends", RUNS, () => {
     expect(attempt.outcome).toBe("unstarted");
     expect(attempt.reason).toMatch(/^couldn't start: git clone failed: .*nowhere\.git/);
     expect(await w.calls()).toEqual([]);
-    expect(stored(7)).toMatchObject({ state: "approved", route: { effort: "low" } });
+    expect(stored(7)).toMatchObject({ state: "approved", route: { effort: "medium" } });
     expect(await readLedger(file("ledger.jsonl"))).toEqual([]);
   });
 
@@ -764,7 +778,7 @@ describe("after an engine restart", () => {
       expect(await runner.recover()).toBe(1);
       expect(isAlive(other.pid as number)).toBe(true);
       expect(stored(7)).toMatchObject({
-        state: "awaiting_approval",
+        state: "approved", // it goes on, on the model the builder runs on now
         attempts: [{ outcome: "orphaned" }],
       });
     } finally {
@@ -845,6 +859,7 @@ describe("the worker's sandbox", () => {
         blockWritesOutsideWorkingDirectories: true,
         disableBypassPermissionsMode: "disable",
       },
+      disableAllHooks: true, // a plugin's would run outside the sandbox
       disableAutoMode: "disable",
       attribution: { commit: "", pr: "" },
     });
@@ -888,6 +903,7 @@ describe("the worker's sandbox", () => {
     expect(runEnv(from, "/t", "/w/c", "0123456789ab")).toEqual({
       ...base,
       CLAUDE_CODE_TMPDIR: "/tmp/ist-01234567",
+      CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "0",
       PATH: `/t/bin:${base.PATH}`,
       pnpm_config_workspace_dir: "/w/c",
       TMPDIR: "/t/tmp",
@@ -1219,6 +1235,21 @@ describe("the PR body", () => {
       "#12, owner/repo#13 and https://github.com/owner/repo/issues/14.\nother/repo#7, fixes: #7 here.\n",
     );
     expect(prBody("Fixes #12.", "owner/repo", 7)).toBe("#12.\n\nCloses #7\n");
+  });
+
+  it.each([
+    ["two of them", "Fixes fixes #12.", "#12."],
+    ["three, over two lines", "Closes: resolved\nfixes owner/repo#12.", "owner/repo#12."],
+    [
+      "three, of a web address",
+      "Fix fix fix https://github.com/owner/repo/issues/12.",
+      "https://github.com/owner/repo/issues/12.",
+    ],
+    ["9,000", `${"fixes ".repeat(9_000)}#12.`, "#12."],
+  ])("closes no other issue with keywords in a row: %s", (_, body, wanted) => {
+    expect(prBody(body, "owner/repo", 7)).toBe(`${wanted}\n\nCloses #7\n`);
+    const own = "It closes, or fixes closes #7.";
+    expect(prBody(`${body} ${own}`, "owner/repo", 7)).toBe(`${wanted} ${own}\n`);
   });
 });
 

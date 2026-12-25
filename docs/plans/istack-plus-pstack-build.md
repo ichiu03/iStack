@@ -341,10 +341,10 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
 ## Phase 8: merging and autopilot
 **You can try:** turn autopilot on over sample tickets, and see what it merges and what it leaves for you.
 
-**8.1 Low and medium merge by themselves** (not built; 10.5 replaces it)
+**8.1 Low and medium merge by themselves** (for the PR to `main`, with or without small ones under it)
 - Passes when: a low or medium PR merges on the fresh agent's PASS or PASS+NOTES, and a high one waits for you.
 - Proof: tests on the merge rule, plus one live low-risk merge.
-- Risk: high, it merges without you. Waits for: 1.1, 1.3, 6.2, 8.2, 8.7, your `risk.yaml` yes. Reviewer: yes. Lock: yes.
+- Risk: high, it merges without you. Waits for: 1.1, 1.3, 6.2, 8.2, 8.7. Reviewer: yes. Lock: yes.
 
 **8.2 Check against the latest code**
 - Passes when: (a) if `main` moved in a way that could affect the change, it's tested again first; otherwise its PASS stands; (b) two that changed the same files merge one at a time.
@@ -409,11 +409,11 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
 ---
 
 ## Phase 10: what changed on 2026-12-24
-The decisions are at the top of `istack-plus-pstack.md`. These pieces replace 1.4, 2.6, 3.1, 3.2, 3.7 and 8.1 and
+The decisions are at the top of `istack-plus-pstack.md`. These pieces replace 1.4, 2.6, 3.1, 3.2 and 3.7 and
 change 4.2; those stay as built until their replacement is in.
 **You can try:** give Alfred one big ticket for your journaling app, and get one PR to approve.
 
-**10.1 Opus 5.6 at medium effort for every role**
+**10.1 Opus 5.6 at medium effort for every role** (in, #160)
 - Passes when: (a) builders, checkers, Alfred and the group all run `claude-opus-5-6` at medium effort, whatever a ticket's labels or its earlier tries; (b) each role's model and effort can be changed in settings and hold for the next run; (c) its price is in `prices.yaml`, from Anthropic's page.
 - Proof: a test for each role, and a window test of the settings.
 - Risk: medium. Waits for: nothing. Reviewer: no. Lock: yes.
@@ -421,9 +421,9 @@ change 4.2; those stay as built until their replacement is in.
 **10.2 The daily limit is the only limit**
 - Passes when: (a) no ticket, plan or check has a time or money limit of its own; (b) what running work has spent so far counts as it goes; (c) at the limit, running work is saved and paused, nothing new starts, and it goes on from there when there is room, with no try used; (d) an agent that goes quiet is still noticed; (e) with the limit switched off nothing is paused.
 - Proof: tests with several runs at once on the Mac and in the cloud, a restart while paused, and midnight passing.
-- Risk: high, it removes limits. Waits for: 10.1 and the open pieces. Reviewer: yes. Lock: yes.
+- Risk: high, it removes limits. Waits for: 10.1, 10.12 (goes quiet has to see helpers) and the open pieces. Reviewer: yes. Lock: yes.
 
-**10.3 Bigger tickets, with the proof you want**
+**10.3 Bigger tickets, with the proof you want** (in, #159)
 - Passes when: (a) Alfred files one ticket for each result that could ship by itself, and never splits it into steps; (b) a ticket holds the goal, checks that pass or fail, the proof you want, what you know and real limits, plus risk and "waits for", and nothing on how to build it; (c) he asks what proof you want; (d) old tickets, with size and complexity, still open and run.
 - Proof: tests from filing to brief to check on an old and a new ticket, and sample requests run for real.
 - Risk: medium, several parts read this format. Waits for: nothing. Reviewer: yes. Lock: yes.
@@ -431,19 +431,19 @@ change 4.2; those stay as built until their replacement is in.
 **10.4 One big PR, made of small ones, saved as it goes**
 - Passes when: (a) a ticket has its own branch, and small PRs reach it while the run goes on, each only after CI and a verifier that didn't write it; (b) the big PR is the only one that goes to `main`, and the only one the test guard holds; (c) everything pushed is scanned for secrets first, and the agent still holds no login; (d) work is saved every few minutes, and a run that dies goes on from the last save.
 - Proof: tests on the Mac and in the cloud with a pretend Claude, killed at each step, and one real run on GitHub.
-- Risk: high, it pushes and merges during a run. Waits for: 10.12, #146, #153. Reviewer: yes. Lock: yes. Designed before it is built.
+- Risk: high, it pushes and merges during a run. Waits for: 10.12, #146, #150, #153, #156. Reviewer: yes. Lock: yes. Design, in five steps: `istack-plus-pstack-big-pr.md`.
 
-**10.5 You approve once, on the big PR** (replaces 8.1)
-- Passes when: (a) with autopilot off, only trivial work merges by itself, after CI; (b) the agent says it is trivial, and iStack refuses that for anything on the high-risk list, any change to an existing test or check, `.github/` and what can't be undone; (c) all else waits for your one yes; (d) autopilot works as built.
+**10.5 The trivial path**
+- Passes when: (a) a change the agent calls trivial skips pstack and merges after CI and the usual checks; (b) iStack refuses that for anything on the high-risk list, any change to an existing test or check, `.github/` and what can't be undone; (c) a refused one goes on as an ordinary ticket, and says why.
 - Proof: a test for each refusal, and one real trivial merge.
-- Risk: high, it merges without you. Waits for: 10.4. Reviewer: yes. Lock: yes.
+- Risk: high, it merges without you. Waits for: 8.1, 10.12. Reviewer: yes. Lock: yes.
 
 **10.6 A product question comes to you**
 - Passes when: (a) a real product question pauses only that piece, and Alfred asks you; (b) your answer reaches the running work; (c) on autopilot it works as built (5.5).
 - Proof: a test with a pretend worker that asks one while two other pieces go on.
 - Risk: medium. Waits for: 10.4. Reviewer: yes. Lock: likely.
 
-**10.7 The review page times you**
+**10.7 The review page times you** (in, #162)
 - Passes when: (a) one page for each ticket shows what was built, how to try it, the proof for each check and the risky parts; (b) the minutes you look at it reach the ledger, and a page left open doesn't count; (c) approvals later fixed or undone are counted and shown.
 - Proof: window tests, and ledger tests with a clock.
 - Risk: medium. Waits for: nothing. Reviewer: no. Lock: likely.
@@ -456,7 +456,7 @@ change 4.2; those stay as built until their replacement is in.
 **10.9 iStack works on a second repo**
 - Passes when: (a) tickets from two repos run at once, each by its own repo's rules, and never mix; (b) a private repo's tickets, code and logs never reach the public one.
 - Proof: tests with two pretend repos, and one real private one.
-- Risk: high, it could leak private code. Waits for: 10.4. Reviewer: yes. Lock: yes. Designed before it is built.
+- Risk: high, it could leak private code. Waits for: 10.4. Reviewer: yes. Lock: yes. Design, in five steps: `istack-plus-pstack-second-repo.md`.
 
 **10.10 A seat for an outside reviewer**
 - Passes when: with one set, the big PR waits for its verdict; with none, a fresh Claude checks it. Off until you have one.
@@ -468,17 +468,18 @@ change 4.2; those stay as built until their replacement is in.
 - Proof: a run with a pretend Claude, and the graders shown to fail on wrong work.
 - Risk: low. Waits for: 10.4. Reviewer: no. Lock: yes.
 
-**10.12 pstack whole, in every worker** (built in another session, `claude/pstack-in-workers`)
-- Passes when: (a) every worker starts with pstack's Claude Code build loaded and picks its own playbook; (b) helpers write code, and one that takes over ten minutes isn't cut off; (c) iStack's one page of rules wins; (d) a new pstack is taken only after its smoke test, else the last good one stays.
+**10.12 pstack whole, in every worker** (in, #161 and #166)
+- Passes when: (a) every worker starts with pstack's Claude Code build loaded and picks its own playbook; (b) helpers write code, and one that takes over ten minutes isn't cut off; (c) iStack's one page of rules wins; (d) a new pstack is taken only after a fresh agent has read what changed and its smoke test passes, else the last good one stays; no run fetches it.
 - Proof: its own, then the usual fresh check here.
 - Risk: high, text from outside steers every agent. Waits for: nothing. Reviewer: yes. Lock: yes.
 
 **10.13 The journaling app** (replaces 3.7)
 - Passes when: its first ticket goes from your call to one approved PR in its own private repo.
+- Before its first feature, the repo has strict types, lint, tests and the check for repeated code, and CI requires them (row 18 of 2026-12-24).
 - Proof: the ticket, the run, the PR and the ledger row.
 - Risk: medium, first live use. Waits for: 10.1 to 10.6, 10.8, 10.9, 10.12, and you. Reviewer: no. Lock: no.
 
-**Order:** 10.1, 10.3 and 10.7 now, beside the open pieces. Then 10.2, 10.4, 10.5, 10.6, 10.8, 10.9, 10.13.
+**Order:** 10.1, 10.3 and 10.7 now, beside the open pieces. 8.1 once #149 and #153 are in. Then 10.2, 10.4, 10.5, 10.6, 10.8, 10.9, 10.13.
 10.10 and 10.11 fit anywhere after 10.4. Old comments (row 17) come later, `engine/src/ledger` first.
 
 ---
@@ -671,3 +672,104 @@ change 4.2; those stay as built until their replacement is in.
   replace 3.7 and 8.1, so 74 in all. 10.1, 10.3 and 10.7 start now.
 - 2026-12-24: #152 is in (0.5, 6.1, 6.4): builders use their change in the real app, filmed, and the app gets no login. Proven on
   this Mac and on GitHub's Linux and Mac machines.
+- 2026-12-24: row 8 was changed at 15:13, just after I had read it. Low and medium risk do merge by themselves once
+  proven, so 8.1 is back and 10.5 is only the trivial path: 75 pieces in all.
+- 2026-12-24: 10.4 and 10.9 are designed. My choices, until you say otherwise: the last stretch of a ticket may go
+  straight into the big PR, which gets the harder checks; a ticket's two failed tries start again once a small PR has
+  landed; and new packages get installed inside the sandbox, as the journaling app starts with them.
+- 2026-12-24: Checking pstack in every worker (#157: 10.12) showed that a planning run couldn't write its plan with the Claude Code
+  we pin, so a high-risk ticket would have come back without one. No test saw it, as the pretend Claude writes whatever it likes.
+  Fixed (#158), with a check on the real Claude Code that GitHub's Macs run too. #157 itself has no blocker; eleven points went back.
+- 2026-12-24: #143 is in (8.4): any change to a test or to what checks code waits for your label and shows each changed line, and
+  nothing merges by itself while a required check is switched off. 48 of 75 pieces are in.
+- 2026-12-24: The group (#150: 7.5) came back from its third check with close variants still open: disputes could go round without end,
+  and a one-line commit got a disputed finding past with one checker. So its rules get simpler (decided without you): a dispute is a
+  file the agent hands in, not a line looked for in text; the group settles one dispute, and a dispute with the group goes to you; one
+  checker after a small fix only when nothing else happened in between.
+- 2026-12-24: #158 is in: a planning run and a last look can write their answer with Claude Code 2.1.347. The whole of pstack in every
+  worker (10.12, built in the user's other chat) moved from #157 to #161, the same files under his name. All eleven points of its check
+  are answered: planning runs work by pstack too, "unattended" alone no longer sends a ticket to figure-it-out, a trivial change says so
+  in its pull request and is never one to what the code decides, allows or deletes, the brief is sent once, and no hook runs.
+- 2026-12-24: Built and up: bigger tickets (10.3, #159) and Opus 5.6 for every role (10.1, #160). The plan for the daily limit as the
+  only limit (10.2) is approved: spend is read from the saved files, as the live count misses most of what agents write; a run at the
+  limit is saved, paused and goes on; a run that is quiet twice counts as a failed try only if nothing was saved in between.
+- 2026-12-24: #149 is in: checks the builder never sees (6.5), the hunt for dodges (7.2) and proof for each line (7.3). 51 of 75.
+- 2026-12-24: The check against the newest code (8.2, #153) came back from its check: something that landed on `main` and was then taken
+  back left a pass standing that was made with it in place. The rule gets simpler again: a pass stands only when nothing at all landed
+  since, read from one answer of GitHub's.
+- 2026-12-24: Bigger tickets (10.3, #159) came back too: a round that only adds missing proof may now hand in without a new commit, and
+  iStack itself checks that a file named as proof was kept. The review page (10.7) is built and joins #149 first.
+- 2026-12-24: #161 is in: every worker runs on the whole of pstack, and its helpers write code (10.12). 52 of 75. Its two runs on the newest
+  macOS never got a machine; the same ones passed on the version before.
+- 2026-12-24: The review page (10.7) is up as #162. Playwright for every worker (10.8) starts: the two pieces it waited for are in.
+- 2026-12-24: The plan for Playwright in every worker (10.8) is approved: iStack brings Playwright and a small browser, starts the repo's own
+  app behind #152's lock, and films it. My changes: a worker may write a real Playwright script, run behind that same lock; a missing
+  browser never fails a run, its proof is inconclusive then. It found that on a Mac the fresh agent can't open any app today, and fixes
+  that. "Try it" for a web app follows as a second pull request of 10.8.
+- 2026-12-24: The clean-up (5.6, 9.5) is with two fresh checkers. The newest pstack (the last part of 10.12) is built in the other
+  session as #163: iStack looks once a day, a fresh agent reads what changed, a clean one is used from the next run, an odd one waits
+  for the user. It gets its own fresh check.
+- 2026-12-24: The review page (#162) went back for one thing its tests found: in the Arcade look, why a ticket waits was out of sight. That
+  line now comes first on the page.
+- 2026-12-24: Opus 5.6 at medium effort for every role is in (10.1, #160): 53 of 75. The Mac jobs never got a machine; the rest passed.
+- 2026-12-24: The clean-up is up as #164. The first of its two fresh checkers found a blocker: what somebody put inside a copy's `.git`
+  folder by hand went unasked. New rule for it: a copy goes unasked only when everything in it was read and recognised. Bigger tickets
+  (#159) came back with all eleven points fixed and are being joined.
+- 2026-12-24: The review page is in (10.7, #162): 54 of 75. CI's unit tests are shared over three machines (#165), as one machine took up to 15
+  minutes and was cut off there; the same tests run. The clean-up's second checker found no way to delete outside the
+  folder, but tests that can't pass on a Mac and a guard without a test. GitHub's run lost a copy with an open question once; its session
+  finds out how before anything else.
+- 2026-12-24: The newest pstack (#163) was checked and goes back: a version could be used though its reader never saw one of its lines, one
+  fetch that was cut off ended all updates, and the limits missed names in another case. Decided: allow a list of files instead of forbidding
+  names, and the catch-up says when a clean version came in, with one button to go back.
+- 2026-12-24: Bigger tickets are in (10.3, #159): 55 of 75. GitHub called its branch clashing although git merged it cleanly: with two merge bases
+  GitHub takes one, so a branch that was joined in both directions needs one more join. The check against the newest code (#153) had its
+  last fresh check: the design held, ten small points. Decided there: a pass stands only when `main` has nothing at all that the change
+  lacks, so an empty commit costs one more check.
+- 2026-12-24: The newest pstack is in (#166, in place of #163, the same files under his name): the last part of 10.12. Counted again, piece by
+  piece: 57 of 75 are in. The count was two too low since #152 and #143 (0.5, 6.1, 6.4 and 8.4 are four pieces, not two), and 10.12 was counted
+  with #161. Being built or checked: 5.6, 7.5, 8.2, 8.6, 9.3, 9.5, 10.8. Not started: 8.1, 10.2, 10.4, 10.5, 10.6, 10.9, 10.10, 10.11, 10.13.
+  Waiting for the user: 0.2, and 0.4's second machine. The group (#150) came back with its four simpler rules and is with one fresh checker.
+- 2026-12-24: Playwright for every worker (10.8) is up as #167, with one fresh checker on it. The group (#150): all nine old points are fixed; its last
+  check found that a second dispute could skip the user when the engine died right after a push. Going by the store fixes it. Decided there: an
+  agent's dispute goes on the pull request as a comment, so iStack never writes over the user's description for it.
+- 2026-12-24: The check against the newest code is in (8.2, #153): 58 of 75. Its twelve failing window tests came from a sample ticket that waited
+  until 2099, which the new rule takes for a wrong clock. 8.1 starts in the session of #149: the rule is mostly there, so it proves it end to
+  end and builds only what is missing. The browser (#167) passed its fresh check: no way to a login or a faked proof. Three small things are
+  left there, one of them a message that depended on which of two programs was faster.
+- 2026-12-24: Playwright for every worker is in (10.8, #167): 59 of 75. "Try it" for web apps follows as its second pull request. The one test
+  that failed on macOS 26 was a race in the tool. GitHub had no free Mac for the last run, so the start-up code ran on this Mac instead,
+  old against new, 24 tries each where something is left running: the old one gave the short message 13 times, the new one never. The rest of the web tests ran on both Macs before
+  that fix. 8.1 is up as #168 with one fresh checker on it. Most of the rule was there; it closes two gaps: with two risk labels the first
+  counted, and a skipped `check` job counted as passed. To decide with 10.4: a button for the one yes a high-risk ticket needs, as
+  today that yes is merging it on GitHub.
+- 2026-12-24: The group of checkers is in (7.5, #150): 60 of 75. When its checkers can't open the app, as while another run has its port, they
+  try again, and never fail the change for it. #167 has passed on macOS 26 since. The window tests now need five machines: with three, two
+  runs in which every test had passed were cut off at 15 minutes. That goes in with #146, which joins once more.
+  The clean-up (#164): 17 of 18 old points are fixed, one is partly; its check found two ways left to lose a file unasked, by a folder's name alone
+  (`build/.env`, new files under a tracked `node_modules`). Decided there: a commit that was only reworded or rebased, and a helper's clean
+  work tree, aren't asked about. 8.1 (#168): its check found that a change checked as low and raised later could merge unproven; it is checked
+  again as what it is now. "Try it" for web apps is up as #169: its check found that a version could pick the looser lock by calling itself
+  iStack; what a repo is, is now asked of its default branch. 10.4 has started with its first step, going on from the save.
+- 2026-12-24: The trivial path (10.5) has started, and its first version is read: the agent says why a change is trivial, iStack answers from
+  the files really changed before anything is pushed, and refuses once per ticket. It is proven with real engine runs once #168 is in, then
+  gets one fresh check. Going on from the save (10.4, first step) is read too, with nothing to redo: a killed run's successor starts where the
+  work began, with the packages of that commit. #168 now checks a change again as the risk it has now, once for each commit and risk. #146 has
+  joined the group: a settled clash is never a small fix, and a run that settles one has nothing to dispute. Both are with a fresh checker for
+  just that. "Try it" for web apps (#169) has its four points fixed and waits for GitHub's tests. Found on the way, in code that is in: another
+  repo's run could add a proof tool of its own and get the looser lock, as the clone was asked and not the default branch. Being fixed.
+- 2026-12-24: Row 18, from the other chat: what must stay true belongs in the code itself. Its first part is up as #170: a mistake made twice is stopped by
+  the first that works of the code's own shape, types, a lint rule or a hook, and a test, with words last, and every worker is told the same
+  order. It is read, and right. The second part, a mistake that the final check finds on two tickets, is being built there. A new repo that
+  starts strict goes with 10.13. The fix for the proof tool's lock is read too, and opens once #169 is in.
+- 2026-12-25: Agents settling their own clashes is in (#146). It belongs to 8.2, which was counted already, so still 60 of 75. Its last check found nothing
+  that gets past the group; three small notes come as a follow-up. #168's last check found no way to merge what should have waited, but wrong
+  words (a change its files make medium was called high, and got the whole group) and checks paid for twice: fixed there with the join. After it, on its own: the
+  group is told the ticket's label and not what the files make of it, so for a high change nobody is asked what makes it safe.
+  "Try it" for web apps (#169) waits, though the required checks pass: a real Vite app didn't open on GitHub's macOS 26, where it had been tried once before and did.
+  On the user's Mac, also macOS 26, it opened 225 of 225 times behind the same lock, with Vite's packages there already. The test didn't print why; it does now. By itself it
+  opened 25 of 25 times on GitHub too, so a throwaway branch now runs its whole file many times there.
+  GitHub's tests also caught that the checker of a planted mistake wasn't told the names of earlier ones, by which it could tell the two apart (#173): fixed.
+  The three small notes of #146 are up as #174.
+  Going on from the save (10.4, first step) is up as #172, and row 18's two parts, joined under one name, as #173 in place of #170 and #171. Each has one
+  fresh checker. The daily limit as the only limit (10.2) starts on top of #172. The trivial path (10.5) is read again and waits for #168.

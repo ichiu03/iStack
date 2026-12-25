@@ -19,6 +19,8 @@ import {
   type NamesSetting,
   REPORT_WINDOWS,
   type ReportWindow,
+  type Results,
+  ROLES,
   ROUTES,
   type RoughView,
   type Runs,
@@ -41,6 +43,7 @@ import {
   unapprove,
   undoSendBack,
 } from "./conductor/approval.ts";
+import { approvals } from "./conductor/approvals.ts";
 import { autopilotView, stillGoes, turnOff, turnOn } from "./conductor/autopilot.ts";
 import type { AutopilotWatch } from "./conductor/autopilot-watch.ts";
 import { readWords } from "./conductor/autopilot-words.ts";
@@ -48,15 +51,18 @@ import { runView } from "./conductor/board.ts";
 import { type CatchUpSource, catchUp, lastCatchUp } from "./conductor/catch-up.ts";
 import { runDecisions } from "./conductor/decision-log.ts";
 import { dailyLimitSetting } from "./conductor/dispatch.ts";
+import { readHistory } from "./conductor/history.ts";
 import { canRun, launch, type Workers } from "./conductor/launch.ts";
 import { liveReads } from "./conductor/live-reads.ts";
 import { autoMergeSetting } from "./conductor/merges.ts";
 import { readPage } from "./conductor/page.ts";
 import { plantedSetting } from "./conductor/planted.ts";
 import { noteHead } from "./conductor/pr-waits.ts";
-import { evidence, settlePr } from "./conductor/reviews.ts";
-import { requeue, routeTickets, routingInput } from "./conductor/route.ts";
-import { openStore, Refusal, type TicketStore } from "./conductor/store.ts";
+import { noteLooked } from "./conductor/review-minutes.ts";
+import { evidenceShown, settlePr } from "./conductor/reviews.ts";
+import { refreshWaiting, requeue, routeTickets, routingInput } from "./conductor/route.ts";
+import { inStore, openStore, Refusal, type TicketStore } from "./conductor/store.ts";
+import { checksOff, heldByChecks } from "./conductor/switched-off.ts";
 import { syncTickets } from "./conductor/sync.ts";
 import { draftedTaste, pickTaste } from "./conductor/taste.ts";
 import { heldAs, mainView } from "./conductor/undo-words.ts";
@@ -64,18 +70,19 @@ import { reviewAgain, reviewsState } from "./conductor/verdict.ts";
 import { ADAPTERS } from "./conductor/workers.ts";
 import type { Gh } from "./gh.ts";
 import { errorWords, inWords } from "./gh-words.ts";
-import { readLedger } from "./ledger/ledger.ts";
+import { type LedgerLine, readLedger } from "./ledger/ledger.ts";
 import { buildReport, results } from "./ledger/report.ts";
 import { cleanNames, faultOf } from "./names.ts";
 import type { Problems } from "./problems/problems.ts";
+import { NO_LOOK, noteLook, pstackHome, pstackView } from "./pstack/in-use.ts";
 import { readRegistry } from "./registry.ts";
 import { viewPr } from "./review/gather.ts";
+import { rolesSetting } from "./roles.ts";
 import type { RoughSays } from "./rough/asked.ts";
 import { heardIn } from "./rough/on-ticket.ts";
 import type { Rough } from "./rough/rough.ts";
 import {
   readAgentChoices,
-  readAutoMerge,
   readCloud,
   readLook,
   readNames,
@@ -88,6 +95,7 @@ import {
   writeLook,
   writeNames,
   writePlanted,
+  writeRole,
   writeVoice,
 } from "./settings.ts";
 import { finishedPage } from "./try/finished.ts";
@@ -244,15 +252,38 @@ async function putAgent(
   send(res, 200, await agentSwitches(options));
 }
 
+/** The ledger's results, with what became of the changes the user approved. */
+async function withApprovals(
+  lines: LedgerLine[],
+  window: ReportWindow,
+  now: Date,
+  { ticketsFile, repo, dispatch }: EngineOptions,
+): Promise<Results> {
+  const store = openStore(ticketsFile);
+  try {
+    const { isolation: places, env } = dispatch?.runner.deps ?? {};
+    const history = async (since: Date) =>
+      places && env ? readHistory({ places, env, repo }, since) : null;
+    const all = await approvals({ store, repo, lines, history }, window, now);
+    return { ...results(lines, window, now), ...(all && { approvals: all }) };
+  } finally {
+    store.close();
+  }
+}
+
 /** A GET of what `read` makes of the ledger for its `?window=`. */
-function ledgerView(read: typeof buildReport | typeof results): Handler {
+function ledgerView(read: typeof buildReport | typeof withApprovals): Handler {
   return async (_req, res, options, url) => {
     const window = url.searchParams.get("window") as ReportWindow;
     if (!REPORT_WINDOWS.includes(window)) {
       return send(res, 400, { error: `window must be ${REPORT_WINDOWS.join(", ")}` });
     }
     // A malformed ledger throws, naming the line; route() answers 500 with that message.
-    send(res, 200, read(await readLedger(options.ledgerFile), window, new Date()));
+    send(
+      res,
+      200,
+      await read(await readLedger(options.ledgerFile), window, clock(options), options),
+    );
   };
 }
 
@@ -305,25 +336,35 @@ async function viewAutopilot(store: TicketStore, options: EngineOptions): Promis
   const { repo, autopilot } = options;
   const now = clock(options);
   const auto = await autoMergeSetting(store, repo, options, now);
-  const setting = { ...auto, held: heldAs(store, repo, auto, now) };
+  const goes = auto.auto_merge === "on" || store.autopilot(repo)?.merges === true;
+  // Only while something merges are the checks looked at, so that this is still so.
+  const checks = goes ? heldByChecks(checksOff(store, repo)) : null;
+  const setting = { ...auto, held: heldAs(store, repo, auto, now) ?? checks };
   return autopilotView(store, repo, setting, (bed) => autopilot?.mac(bed) ?? null);
 }
 
 async function getBoard(_req: IncomingMessage, res: ServerResponse, options: EngineOptions) {
   const { ticketsFile, repo, tries } = options;
   await withStore(ticketsFile, async (store) => {
-    const [board, daily_limit, planted, auto, autopilot] = await Promise.all([
+    const [board, daily_limit, planted, pstack, auto, autopilot] = await Promise.all([
       readPage(catchUpSource(options)),
       dailyLimit(store, options).catch(() => undefined),
       plantedSetting(store, repo, options.settingsFile).catch(() => undefined),
-      readAutoMerge(options.settingsFile),
+      pstackView(ticketsFile).catch(() => undefined),
+      autoMergeSetting(store, repo, options, clock(options)),
       viewAutopilot(store, options),
     ]);
+    const on = auto.auto_merge === "on";
+    // While something holds all merging nobody asks GitHub, so what was last found may no longer be so.
+    const goes = on || store.autopilot(repo)?.merges === true;
+    const checks_off = goes && auto.held === null && checksOff(store, repo);
     const more = {
-      ...mainView(store, repo, clock(options), auto === "on"),
+      ...mainView(store, repo, clock(options), on),
+      ...(checks_off && { checks_off }),
       ...(daily_limit && { daily_limit }),
       autopilot,
       ...(planted && { planted }),
+      ...(pstack && { pstack }),
       ...(tries?.state && { trying: tries.state }),
     };
     send(res, 200, { ...board, ...more } satisfies Board);
@@ -423,7 +464,7 @@ const postTaste = decision(async (store, key, { attempt, place, choice }, option
   if (!over && view?.state !== "MERGED") {
     canRun(options.dispatch);
     // Said beside the answers from now on; what GitHub can't say now, the review watch does.
-    if (view) await noteHead(store, options.gh, key, view.headRefOid).catch(() => {});
+    if (view) await noteHead(store, options.gh, key, view).catch(() => {});
     return pickTaste(store, key, pick, clock(options)) satisfies TasteAnswer;
   }
   // First, or a pick that waits for its run would start the finished work over.
@@ -537,7 +578,7 @@ async function postEvidence(req: IncomingMessage, res: ServerResponse, options: 
   const { pr } = named;
   const { ticketsFile, gh, repo } = options;
   await withStore(ticketsFile, async (store) => {
-    const read = () => evidence(store, gh, repo, pr);
+    const read = () => evidenceShown(store, gh, repo, pr);
     const shipped = store.ticketOfPr(repo, pr)?.state === "merged";
     send(res, 200, await finishedPage({ ticketsFile, gh, repo, pr, shipped, read }));
   });
@@ -653,6 +694,36 @@ const catchUpSource = (options: EngineOptions): CatchUpSource => ({
   ...{ now: () => clock(options), agents: options.dispatch?.runner.agents },
 });
 
+const getRoles: Handler = async (_req, res, options) => send(res, 200, await rolesSetting(options));
+
+const putRoles: Handler = async (req, res, options, url) => {
+  const body = await readJson(req, res);
+  if (!body) return;
+  const role = ROLES.find((one) => one === body.role);
+  if (!role) return send(res, 400, { error: `role must be ${ROLES.join(", ")}` });
+  const { usual, models } = await rolesSetting(options);
+  const { model, effort } = body;
+  if ((model === undefined) === (effort === undefined)) {
+    return send(res, 400, { error: "say either a model or an effort" });
+  }
+  const may = model === undefined ? EFFORTS : models.map(({ id }) => id);
+  const value = may.find((one) => one === (model ?? effort));
+  if (!value) {
+    const what = model === undefined ? "effort must be" : "a model needs a price to be picked:";
+    return send(res, 400, { error: `${what} ${may.join(", ")}` });
+  }
+  const of = model === undefined ? "effort" : "model";
+  // The usual is saved as nothing of its own, so a role left on it follows it.
+  await writeRole(options.settingsFile, role, of, value === usual[of] ? "" : value);
+  if (role === "builder") {
+    const input = await routing(options);
+    await withStore(options.ticketsFile, async (store) =>
+      store.transaction(() => refreshWaiting(store, options.repo, input)),
+    );
+  }
+  await getRoles(req, res, options, url);
+};
+
 const getCatchUp: Handler = async (_req, res, options) =>
   send(res, 200, await lastCatchUp(catchUpSource(options)));
 
@@ -676,6 +747,25 @@ const postPlantedSeen: Handler = async (req, res, options) => {
     if (!known) return send(res, 404, { error: "there is no such miss" });
     send(res, 200, await plantedSetting(store, options.repo, options.settingsFile));
   });
+};
+
+const getPstack: Handler = async (_req, res, { ticketsFile }) =>
+  send(res, 200, await pstackView(ticketsFile));
+
+const postPstackAnswer: Handler = async (req, res, options) => {
+  const body = await readJson(req, res);
+  if (!body) return;
+  const { id, use } = body;
+  if (!Number.isInteger(id) || typeof use !== "boolean")
+    return send(res, 400, { error: "say which one, by id, and whether to use it" });
+  const { ticketsFile } = options;
+  if (id === NO_LOOK && !use) await noteLook(pstackHome(ticketsFile), null);
+  const known = inStore(ticketsFile, (store) =>
+    store.answerUpdate(id as number, use ? "taken" : "left"),
+  );
+  if (!known && (id !== NO_LOOK || use))
+    return send(res, 404, { error: "that version of pstack doesn't wait for you" });
+  await getPstack(req, res, options, new URL("http://engine"));
 };
 
 const postCatchUp: Handler = async (req, res, options) => {
@@ -810,14 +900,18 @@ const HANDLERS: Record<string, Handler> = {
     "save that setting",
     putOneOf("planted", ["on", "off"], writePlanted, getPlanted),
   ),
+  [`GET ${ROUTES.pstack}`]: plainly("say which pstack is in use", getPstack),
+  [`POST ${ROUTES.pstackAnswer}`]: plainly("note that about pstack", postPstackAnswer),
   [`POST ${ROUTES.plantedSeen}`]: plainly("mark that as seen", postPlantedSeen),
+  [`GET ${ROUTES.roles}`]: plainly("read that setting", getRoles),
+  [`PUT ${ROUTES.roles}`]: plainly("save that setting", putRoles),
   [`GET ${ROUTES.catchUp}`]: plainly("read its last report", getCatchUp),
   [`POST ${ROUTES.catchUp}`]: plainly("make a report", postCatchUp),
   [`POST ${ROUTES.catchUpSeen}`]: plainly("mark that report as seen", postCatchUpSeen),
   [`GET ${ROUTES.names}`]: getNames,
   [`PUT ${ROUTES.names}`]: putNames,
   [`GET ${ROUTES.ledgerReport}`]: ledgerView(buildReport),
-  [`GET ${ROUTES.ledgerResults}`]: ledgerView(results),
+  [`GET ${ROUTES.ledgerResults}`]: ledgerView(withApprovals),
   [`POST ${ROUTES.conductorSync}`]: postSync,
   [`POST ${ROUTES.conductorRoute}`]: postRoute,
   [`POST ${ROUTES.conductorRequeue}`]: decision(async (store, key, { undo }) =>
@@ -843,6 +937,9 @@ const HANDLERS: Record<string, Handler> = {
   [`POST ${ROUTES.conductorReviewAgain}`]: postReviewAgain,
   [`POST ${ROUTES.conductorResumeReviews}`]: postResumeReviews,
   [`POST ${ROUTES.conductorStop}`]: postStop,
+  [`POST ${ROUTES.conductorLooked}`]: decision(async (store, key, body, options) =>
+    noteLooked(store, key, body, clock(options)),
+  ),
   [`GET ${ROUTES.conductorRuns}`]: getRuns,
   [`POST ${ROUTES.evidence}`]: postEvidence,
   [`GET ${ROUTES.drafts}`]: async (_req, res, { problems }) =>

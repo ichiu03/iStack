@@ -1,8 +1,18 @@
 // The one rule that puts a group's answers together, what each checker is told, and the real fresh agent
 // asked three times, each in a room of its own; its claude is a pretend one that really runs commands.
-import { readdir } from "node:fs/promises";
+import { mkdtemp, readdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { checkWorld, script } from "../../test-support/check-world.ts";
+import {
+  checkRun,
+  checkWorld,
+  GREETS,
+  PASS,
+  PLAN,
+  said,
+  script,
+} from "../../test-support/check-world.ts";
 import { fixSection } from "../src/conductor/brief.ts";
 import { checkSystem, planBrief, planSystem } from "../src/review/check-words.ts";
 import { renderReview } from "../src/review/comment.ts";
@@ -99,10 +109,14 @@ describe("the group's one answer", () => {
 });
 
 describe("the builder's word on it", () => {
-  it("is asked for, on a fix, as the line that makes the check contested", () => {
+  it("is asked for, on a fix, in a file of its own, and nowhere else", () => {
     const review = { summary: "One bug.", findings: [], criteria: [] };
     const fix = { ...{ pr: 9, head: HEAD, body: "OLD" }, review } as unknown as FixGiven;
-    expect(fixSection(fix)).toMatch(/if one is wrong.*starts with `\*\*Disputed:\*\*`/s);
+    const said = fixSection(fix, "/box/disputed.md");
+    expect(said).toMatch(
+      /is wrong, leave it.*`\/box\/disputed\.md`.*nothing you write elsewhere does/s,
+    );
+    expect(said).not.toContain("**Disputed");
   });
 });
 
@@ -154,6 +168,52 @@ describe("the real fresh agent, as a group", { timeout: 60_000 }, () => {
     expect(check).toContain("IT LOST A FILE");
     expect(planBrief("before")).not.toContain("earlier");
   });
+
+  // As with the port its app needs taken by another run's: the tool ends with 126 (prove/proof.ts).
+  it.each([
+    ["never opens", false, "block", "unproven"],
+    ["opens when they try again", true, "ship", "pass"],
+  ] as const)(
+    "is no fail of theirs when the app they check %s",
+    async (_, again, verdict, came) => {
+      const tries = await mkdtemp(join(tmpdir(), "istack-tries-"));
+      const text = `import { existsSync, writeFileSync } from "node:fs";
+const [, , version, check] = process.argv;
+const tried = "${tries}/" + check + version.replaceAll("/", "-");
+if (${!again} || !existsSync(tried)) {
+  writeFileSync(tried, "");
+  process.exit(126);
+}
+process.exit(version.endsWith("before") ? 1 : 0);`;
+      const checks = PLAN.checks.map((one) => ({ ...one, file: "opens.mjs" }));
+      const once = checks.flatMap(({ id }) =>
+        (["before", "after"] as const).map((version) => ({
+          run: checkRun(id, version, "opens.mjs"),
+        })),
+      );
+      const unmet = PASS.criteria.map((one) => ({ ...one, status: "unmet" as const }));
+      const w = await checkWorld(
+        script({
+          plan: { checks, files: [{ name: "opens.mjs", text }] },
+          acts: again ? [...once, ...once] : once,
+          answer: again ? PASS : said({ verdict: "FAIL", criteria: unmet }),
+        }),
+        {
+          files: { "greet.mjs": GREETS, "package.json": '{ "scripts": { "dev": "node a.mjs" } }' },
+        },
+      );
+      const { result: all } = await askGroup(w.agent, w.input, ASKED);
+      expect([all.verdict, all.findings]).toEqual([verdict, []]);
+      expect(all.group?.checkers.map((one) => one.said)).toEqual([came, came, came]);
+      const calls = w.calls();
+      expect(calls).toHaveLength(6); // each was asked once
+      const told = calls.filter(({ step }) => step === "check").map(({ args }) => args.join(" "));
+      const tryAgain = expect.stringMatching(
+        /another run's app has its port.*: run it again then/s,
+      );
+      expect(told).toEqual([tryAgain, tryAgain, tryAgain]);
+    },
+  );
 
   it("asks nobody more once the review is stopped, and counts the one that was cut off whole", async () => {
     const w = await checkWorld(script());

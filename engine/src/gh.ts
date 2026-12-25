@@ -52,6 +52,10 @@ export function forRepo(gh: Gh, repo: string): Gh {
   return (args, ...rest) => gh([...args, "-R", repo], ...rest);
 }
 
+/** Every page of a list GitHub gives. */
+export const listed = async <T>(gh: Gh, path: string): Promise<T[]> =>
+  (JSON.parse(await gh(["api", "--paginate", "--slurp", `${path}?per_page=100`])) as T[][]).flat();
+
 export interface TicketLabels {
   type: string | null;
   risk: string | null;
@@ -63,8 +67,20 @@ export function labelValue(labels: { name: string }[], prefix: string): string |
   return labels.find((l) => l.name.startsWith(`${prefix}:`))?.name.slice(prefix.length + 1) ?? null;
 }
 
+/** Least first; a word iStack doesn't know waits for the user as high does, so it counts above medium. */
+const RISKS = ["low", "medium", null, "high"];
+const rankOf = (risk: string) => RISKS.indexOf(RISKS.includes(risk) ? risk : null);
+
+const RISK_LABEL = /^\s*risk\s*:(.*)$/is;
+
+/** A ticket's risk: the highest of its `risk:` labels, in any spelling, whatever order GitHub lists them in. */
+function riskLabel(labels: { name: string }[]): string | null {
+  const all = labels.flatMap(({ name }) => RISK_LABEL.exec(name)?.[1]?.trim().toLowerCase() ?? []);
+  return all.sort((a, b) => rankOf(b) - rankOf(a))[0] ?? null;
+}
+
 /** A ticket's `type:`, `risk:` and `size:` labels, each null when missing. */
 export function ticketLabels(labels: { name: string }[]): TicketLabels {
   const value = (prefix: string) => labelValue(labels, prefix);
-  return { type: value("type"), risk: value("risk"), size: value("size") };
+  return { type: value("type"), risk: riskLabel(labels), size: value("size") };
 }

@@ -7,8 +7,14 @@ import { SEEDED_AT, seededReview, seedInReview } from "./review-seed.ts";
 
 export type Seed = (store: TicketStore, dir: string) => void;
 
-/** A ticket ready to check: in review as PR `number + 100`, with a posted `ship` on `head`. */
-export function seedReady(repo: string, number: number, head: string, title: string): Seed {
+/** A ticket ready to check: in review as PR `number + 100`, with a posted `ship` on `head`; `more` is in it. */
+export function seedReady(
+  repo: string,
+  number: number,
+  head: string,
+  title: string,
+  more: Partial<ReviewResult> = {},
+): Seed {
   return (store, dir) => {
     const at = SEEDED_AT.toISOString();
     seedInReview(store, repo, dir, number, title);
@@ -16,6 +22,7 @@ export function seedReady(repo: string, number: number, head: string, title: str
     const result: ReviewResult = {
       ...{ verdict: "ship", findings: [], criteria: [], summary: "Fine.", reviewedHead: head },
       ...{ adapter: "fresh-agent", model: "m", costUsd: 1, minutes: 1 },
+      ...more,
     };
     store.startReview(review, 0);
     store.endReview(review, { result, comment: "posted", usd: 1, ended_at: at });
@@ -31,7 +38,8 @@ export function seedPassed(repo: string, number: number, title: string): Seed {
     store.putMerge({
       ...{ repo, number, pr: number + 100, head: HEAD, state: "waiting", tries: 0, proof: null },
       why: "#130 changes README.md too, so it waits for that one to merge",
-      ...{ next_at: "2099-01-01T00:00:00Z", claimed_at: null },
+      // The longest anything waits (merges.ts): one further off is from a wrong clock, and due now.
+      ...{ next_at: new Date(Date.now() + 60 * 60_000).toISOString(), claimed_at: null },
     });
   };
 }

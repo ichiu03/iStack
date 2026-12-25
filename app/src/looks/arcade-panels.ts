@@ -21,9 +21,10 @@ import { changing, checklist, field, filedNews, withTickets } from "./alfred-par
 import { alfredFace, box, icon } from "./arcade-art.ts";
 import { autopilotSettings } from "./autopilot-parts.ts";
 import { decisionBody } from "./decision-parts.ts";
+import { modelRows } from "./model-rows.ts";
 import { nameForm } from "./name-form.ts";
-import { makeReport, openReport, reportBody } from "./report-parts.ts";
-import { TESTS, testsPart } from "./tests-part.ts";
+import { approvalsLine, makeReport, openReport, reportBody } from "./report-parts.ts";
+import { askedParts } from "./wanted-part.ts";
 
 export const press = (act: Act, intent: Intent) => ({ type: "button", onclick: () => act(intent) });
 
@@ -138,7 +139,12 @@ function results(view: ResultsView, ticket: string | undefined, act: Act): VNode
       "div",
       { class: "arc-panel-body" },
       view.figures
-        ? h("div", { class: "arc-figures" }, view.figures.map(figure))
+        ? h(
+            "div",
+            { class: "arc-figures" },
+            view.figures.map(figure),
+            approvalsLine(view, "arc-approvals"),
+          )
         : h(
             "p",
             { class: "arc-results-empty", "data-testid": IDS.resultsEmpty },
@@ -205,6 +211,9 @@ function settings(view: SettingsView, act: Act): VNode {
       ),
       autopilotSettings(view, act, "arc-button arc-small"),
       view.toggles.map((toggle) => switchRow(toggle, act)),
+      modelRows(view.models, act, {
+        ...{ section: "arc-roles", hint: "arc-hint", row: "arc-role", note: "arc-unusual" },
+      }),
       h(
         "div",
         { class: "arc-row" },
@@ -378,7 +387,7 @@ const news = ({ status, error, filed = [] }: AlfredView, act: Act): Child[] => [
     ),
 ];
 
-const draftCard = ({ id, title, goal, reasoning, done, tests }: DraftView): VNode =>
+const draftCard = ({ id, title, goal, reasoning, done, ...asked }: DraftView): VNode =>
   h(
     "article",
     { key: id, class: "arc-draft", "data-testid": IDS.draft },
@@ -401,7 +410,7 @@ const draftCard = ({ id, title, goal, reasoning, done, tests }: DraftView): VNod
         ),
       ),
     ),
-    tests && section(TESTS, "arc-tests", testsPart(tests)),
+    ...askedParts(asked, (title, body) => section(title, "arc-tests", body)),
   );
 
 function alfredFoot(view: AlfredView, act: Act): VNode | null {

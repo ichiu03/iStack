@@ -84,6 +84,13 @@ export function mainHolds(store: TicketStore, repo: string, now: Date): string |
   return `iStack hasn't been able to look at main since it merged ${pull(unseen.pr)}, so it merges nothing else by itself until it has.`;
 }
 
+/**
+ * Why no clash with the default branch is settled now, or null: what is undone there may change what
+ * clashes, and what was settled would fail the same checks.
+ */
+export const mainFirst = (...of: Parameters<typeof mainHolds>): string | null =>
+  mainHolds(...of) && "main has to pass its checks first";
+
 /** How things are with the default branch after the engine's merges, and the merge that is about. */
 export interface MainStand extends MainView {
   row: WatchRow;

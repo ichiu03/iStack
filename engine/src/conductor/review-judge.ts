@@ -6,11 +6,16 @@ import type { Attempt, RoutedTicket } from "../api.ts";
 import { forRepo } from "../gh.ts";
 import { tail } from "../lines.ts";
 import { type ReviewSettings, reviewBudget } from "../registry.ts";
+import type { LinePicture } from "../review/check-pictures.ts";
 import { linkablePaths, renderReview } from "../review/comment.ts";
 import { gatherInput, type TicketText, viewPr } from "../review/gather.ts";
 import { type Asked, askGroup } from "../review/group.ts";
 import { errorResult, type Reviewer, type ReviewInput, tryReview } from "../review/port.ts";
-import type { ReviewResult } from "../review/result.ts";
+import { LIMITS, type ReviewResult } from "../review/result.ts";
+import { clashesSettled, type Settled } from "./clash-run.ts";
+import { toolEnv } from "./claude-worker.ts";
+import { evidenceOf, keptFiles } from "./evidence-kept.ts";
+import { mirrorNow } from "./isolation.ts";
 import type { NewReview } from "./review-rows.ts";
 import type { RunnerDeps } from "./run.ts";
 import { type ApprovedBody, bodyFacts } from "./store.ts";
@@ -35,6 +40,8 @@ export interface Job {
   dir: string;
   signal: AbortSignal;
   started: (pid: number) => void;
+  /** As each of a group starts: what the review will have cost once that one ends, at most. */
+  running: (usd: number) => void;
 }
 
 /** What the reviewer has cost so far: null from when it starts until it says. */
@@ -47,7 +54,10 @@ export interface Bill {
  * What a review came to: its result and comment; `dropped`, since the commit, the base or the CI
  * result it was claimed on isn't what would be judged; or `broken`, why the reviewer can't review at all for now.
  */
-export type Judged = { result: ReviewResult; comment: string } | "dropped" | { broken: string };
+export type Judged =
+  | { result: ReviewResult; comment: string; pictures?: LinePicture[] }
+  | "dropped"
+  | { broken: string };
 
 /**
  * The ticket with the body the user approved. Approved before the store kept the text, it is the
@@ -75,9 +85,26 @@ export function failedReview(review: NewReview, why: string) {
   return { result, comment: renderReview(result, review.repo, null, new Set()) };
 }
 
+/** What the PR settled a clash in, for the reviewer and the user: nothing for one into another branch. */
+async function settledIn(
+  deps: RunnerDeps,
+  { repo, head, base }: NewReview,
+  body: string,
+): Promise<Settled> {
+  const env = toolEnv(deps.env);
+  const { mirror, branch } = await mirrorNow(deps.isolation, repo, env);
+  return branch === base
+    ? clashesSettled(mirror, { head, branch, body }, env)
+    : { lines: [], kept: [] };
+}
+
+/** What its reviewer is told of it. Nothing at all when it is none, as in a change that is wrong on purpose (plant.ts). */
+const toldOf = ({ lines }: Settled) => (lines.length ? { settled: lines } : {});
+
 /** The answer of the one reviewer, or of the group, and what it cost. */
-async function ask({ reviewer, group, started }: Job, input: ReviewInput) {
-  if (group) return askGroup(reviewer, input, group, started);
+async function ask({ reviewer, group, approved, started, running }: Job, input: ReviewInput) {
+  const ticket = approved && { ticket: approved.hash };
+  if (group) return askGroup(reviewer, input, { ...group, ...ticket }, { started, running });
   const tried = await tryReview(reviewer, input, { started });
   return { ...tried, usd: tried.result.costUsd };
 }
@@ -94,18 +121,23 @@ export async function judgeReview(deps: RunnerDeps, job: Job, bill: Bill): Promi
   const input = await gatherInput({
     ...{ gh: deps.gh, repo: review.repo, pr: review.pr, dir: job.dir, env: deps.env, signal },
     ...{ url: deps.isolation.remote?.(review.repo), ticket: approved, transcript },
+    kept: await keptFiles(evidenceOf(deps), review),
     budgetFor: (size) => reviewBudget(settings, size),
   });
+  const settled = await settledIn(deps, review, input.pr.body);
+  Object.assign(input.pr, toldOf(settled));
   const { ci } = input.proof;
   const { head, baseRef } = input.pr;
   const same = head === review.head && baseRef === review.base && ci.state === job.ci;
   if (!same || signal.aborted) return "dropped";
   if (ci.state === "green") Object.assign(bill, { ran: true, usd: null });
-  const { result, broken, usd } = await ask(job, input);
+  const { result, broken, usd, pictures } = await ask(job, input);
   if (bill.ran) bill.usd = usd;
   if (signal.aborted || (await moved(deps, review))) return "dropped";
   if (broken) return { broken: result.summary };
+  // Whatever the reviewer makes of it, the user is told what an agent handed in as it found it.
+  result.findings = [...settled.kept, ...result.findings].slice(0, LIMITS.findings);
   const diff = await readFile(input.pr.diff, "utf8");
   const linkable = await linkablePaths(result.findings, diff, input.pr.clone);
-  return { result, comment: renderReview(result, review.repo, ci.runId, linkable) };
+  return { result, comment: renderReview(result, review.repo, ci.runId, linkable), pictures };
 }

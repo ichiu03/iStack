@@ -16,10 +16,12 @@ import {
   plainCriterion,
   proofRefs,
   readProof,
+  saidUnder,
   testChanges,
 } from "./markdown.ts";
 import { BLOCK, plain } from "./plain.ts";
 import { changedWords } from "./prose.ts";
+import { isKept, shownNames } from "./shown-files.ts";
 import type { ReviewResult } from "./verdict.ts";
 
 export { plain } from "./plain.ts";
@@ -59,10 +61,32 @@ function links(repo: string, head: string) {
 }
 type Links = ReturnType<typeof links>;
 
-function ciGate({ run, head }: PrFacts, link: Links): Gate {
+/** CI's one job that needs all the others, which GitHub takes for passed also when it was skipped. */
+const REQUIRED_JOB = "check";
+
+/** Why a run that concluded success doesn't show that every check passed, or null. */
+function emptyPass({ jobs, more_jobs }: PrFacts): string | null {
+  if (more_jobs) return "it has more jobs than iStack reads";
+  const required = jobs.filter((job) => job.name === REQUIRED_JOB);
+  const job = `job \`${REQUIRED_JOB}\``;
+  if (!required.length) return `it has no ${job}, so nothing says what it checked`;
+  const other = required.find((one) => one.conclusion !== "success");
+  if (!other) return null;
+  if (other.conclusion === "skipped") return `its ${job} was skipped, so it checked nothing`;
+  return `its ${job} ended as ${plain(other.conclusion ?? "unfinished", 30)}`;
+}
+
+/** What to call a CI that didn't pass: that it failed, or what is missing from a run that succeeded. */
+export const ciFailed = ({ summary }: Gate): string =>
+  summary?.includes(" concluded success, but ") ? `CI ${summary}` : "CI failed";
+
+function ciGate(facts: PrFacts, link: Links): Gate {
+  const { run, head } = facts;
   if (!run) return { state: "missing", summary: `CI hasn't run on ${short(head)}`, link: null };
   const result = run.conclusion ?? run.status;
   const summary = `run ${run.id} ${run.status === "completed" ? "concluded" : "is"} ${plain(result, 30)}`;
+  const but = result === "success" && emptyPass(facts);
+  if (but) return { state: "failure", summary: `${summary}, but ${but}`, link: link.run(run.id) };
   const state =
     run.status !== "completed" ? "pending" : result === "success" ? "success" : "failure";
   return { state, summary, link: link.run(run.id) };
@@ -167,11 +191,24 @@ function ciProof(span: string, facts: PrFacts, link: Links): Proof | null {
   };
 }
 
+/** The kept files a row names, in a ticket that says what proof the user wants: whether they show it is the review's. */
+function shownProof(claim: string, { ticket, kept = [] }: PrFacts): Proof[] {
+  if (!ticket || saidUnder(ticket.body, "Proof wanted") === null) return [];
+  const names = shownNames(claim).filter((name) => isKept(name, kept));
+  const said = { ok: true, note: "kept on your Mac, from a run of this ticket", link: null };
+  return names.map((name) => ({ kind: "shown", name, ...said }));
+}
+
 function proofFor(claim: string, facts: PrFacts, link: Links): Proof[] {
   const refs = proofRefs(claim);
+  const shown = shownProof(claim, facts);
+  const fromCi = refs.screenshots.filter(
+    (path) => !shownNames(path).some((name) => shown.some((one) => one.name === name)),
+  );
   return [
     ...refs.tests.map((name) => testProof(name, facts, link)),
-    ...refs.screenshots.map((name) => screenshotProof(name, facts, link)),
+    ...fromCi.map((name) => screenshotProof(name, facts, link)),
+    ...shown,
     ...refs.spans.flatMap((span) => ciProof(span, facts, link) ?? []),
   ];
 }
@@ -230,6 +267,8 @@ function criterionEvidence(
   const claim = claims.get(criterion.id) ?? null;
   const proof = claim === null ? [] : proofFor(claim, facts, link);
   const review = verdict?.criteria.find((one) => one.id === criterion.id);
+  // By running it, and this very commit: what a reader rests a line on is no check of its own.
+  const ran = verdict?.ran && verdict.reviewedHead === facts.head;
   const reviewLine = review ? plain(`${review.status}: ${review.why}`) : null;
   const status = withReview(judged(claim, proof, problem), review);
   return {
@@ -238,6 +277,7 @@ function criterionEvidence(
     claim: claim === null ? null : plain(claim, BLOCK),
     proof,
     review: reviewLine,
+    ...(review?.status === "met" && ran && { checked: plain(review.proof, BLOCK) }),
   };
 }
 

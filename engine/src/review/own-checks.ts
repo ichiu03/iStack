@@ -66,23 +66,156 @@ const parts = (line: string) =>
     line.slice(at, at + PART),
   ).filter((part) => SIGN.test(part));
 
-/** A function that takes every line that quotes `code`, whole or in part, out of a text. */
+const NAME_OUT = "(a name in the check)";
+const REMARK = /^\s*(?:\/\/+|\/\*+|\*+|#+)\s*(.*?)\s*(?:\*+\/)?\s*$/;
+const REMARK_SIGNS = ["//", "/*", "*", "#"];
+/** Letters of a remark's start that, after its sign, are a quote of it. */
+const REMARK_START = 8;
+/** Words of a remark that are a quote of it with no sign: fewer are only words. */
+const REMARK_WORDS = 5;
+const IMPORT = /^\s*import\b[^"']*/gm;
+/** A name standing for itself: no field of something it read, which whoever wrote the change must hear. */
+const NAME = /(?<![.\w$])[A-Za-z_$][\w$]*(?!\s*:|[\w$])/g;
+/** What tells a name in code from a word: `zebraPage`, `zebra_page`. */
+const IS_NAMED = /[a-z\d][A-Z]|[^\W_]_[^\W_]/;
+
+const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const remarksIn = (code: string[]) =>
+  code.flatMap((text) => text.split("\n")).flatMap((line) => REMARK.exec(line)?.[1] ?? []);
+
+/** What the code calls things: names of its own, not one it imports or that every program has. */
+function namesIn(code: string[]): string[] {
+  const texts = code.map((text) =>
+    text
+      .split("\n")
+      .filter((line) => !REMARK.test(line))
+      .join("\n"),
+  );
+  const own = texts.flatMap((text) => text.replace(LITERAL, "").match(NAME) ?? []);
+  const imported = new Set(
+    texts
+      .join("\n")
+      .match(IMPORT)
+      ?.flatMap((one) => one.match(NAME) ?? []),
+  );
+  return own.filter((name) => IS_NAMED.test(name) && !imported.has(name) && !(name in globalThis));
+}
+
+/**
+ * A function that takes out of a text what an agent may say of its checks in passing: a name in one, a
+ * remark, the name of one of its `files`. Not what `known` holds, all of which its reader has already:
+ * the ticket, the change, and what each check does in words.
+ */
+export function withoutTraces(code: string[], files: string[], known: string) {
+  const all = known.replace(/\s+/g, " ");
+  const isOwn = (text: string) => !new RegExp(`(?<![\\w$])${literal(text)}(?![\\w$])`).test(all);
+  const words = [...new Set(remarksIn(code))]
+    .map((text) => text.split(/\s+/))
+    .filter((one) => one.length >= REMARK_WORDS && isOwn(one.join(" ")));
+  const names = [...new Set(namesIn(code))].filter(isOwn);
+  // One in a path is a file of the version's, whatever the check's own is called.
+  const own = [
+    ...[...new Set(files)].filter(isOwn).map((name) => `(?<![\\w$./-])${literal(name)}`),
+    ...names.map((name) => `(?<![\\w$/])${literal(name)}(?!/)`),
+  ];
+  const remarks = words.map((one) => new RegExp(one.map(literal).join("\\s+"), "g"));
+  const named = own.length ? new RegExp(`(?:${own.join("|")})(?![\\w$])`, "g") : null;
+  return (text: string) => {
+    const quiet = remarks.reduce((said, remark) => said.replace(remark, LEFT_OUT), text);
+    return named ? quiet.replace(named, NAME_OUT) : quiet;
+  };
+}
+
+/** Whether a line is code, and no text or remark alone. */
+const isCode = (line: string) => SIGN.test(line.replace(LITERAL, "")) || KEYWORD.test(line);
+
+/** Every quote of the code of one program: runs of PART letters, also over the end of a line. */
+function quotesOf(code: string): string[] {
+  const lines = code.split("\n");
+  const blocks = lines.map((line) => (isCode(line) ? bare(line) : "\n")).join("");
+  const texts = lines.flatMap((line) => [...line.matchAll(LITERAL)].map(([, , text = ""]) => text));
+  const said = new Set(texts.flatMap((text) => parts(bare(text))));
+  return blocks
+    .split("\n")
+    .flatMap(parts)
+    .filter((part) => !said.has(part));
+}
+
+/** A text's letters as compared, all on one line, with the line each is on. */
+function onOneLine(lines: string[]) {
+  const all = lines.map(bare);
+  return {
+    letters: all.join(""),
+    at: all.flatMap((line, n) => Array<number>(line.length).fill(n)),
+  };
+}
+
+/** Every place where `one` starts in `text`. */
+function places(text: string, one: string): number[] {
+  const found: number[] = [];
+  for (let at = text.indexOf(one); at !== -1; at = text.indexOf(one, at + 1)) found.push(at);
+  return found;
+}
+
+/**
+ * A function that takes every line that quotes `code`, whole or in part, out of a text; also a quote
+ * broken over several lines, with all of those.
+ */
 export function hidden(code: string[]): (text: string) => string {
   const lines = [...new Set(code.flatMap((text) => text.split("\n")))];
-  const isCode = (line: string) => SIGN.test(line.replace(LITERAL, "")) || KEYWORD.test(line);
-  const whole = [...new Set(lines.filter(isCode).map(bare))].filter(
-    ({ length }) => length >= SHORTEST,
-  );
-  const quoted = new Set(whole.flatMap(parts));
-  for (const line of lines)
-    for (const [, , text = ""] of line.matchAll(LITERAL))
-      for (const part of parts(bare(text))) quoted.delete(part);
-  const isOwn = (line: string) => {
-    const said = bare(line);
-    return whole.some((one) => said.includes(one)) || parts(said).some((one) => quoted.has(one));
-  };
+  const whole = lines
+    .filter(isCode)
+    .map(bare)
+    .filter(({ length }) => length >= SHORTEST);
+  const starts = remarksIn(code)
+    .map((text) => bare(text).slice(0, PART))
+    .filter(({ length }) => length >= REMARK_START)
+    .flatMap((one) => REMARK_SIGNS.map((sign) => `${sign}${one}`));
+  const quotes = [...new Set([...whole, ...starts])];
+  const quoted = new Set(code.flatMap(quotesOf));
   return (text) => {
-    const kept = text.split("\n").map((line) => (isOwn(line) ? LEFT_OUT : line));
-    return kept.filter((line, at) => line !== LEFT_OUT || kept[at - 1] !== LEFT_OUT).join("\n");
+    const said = text.split("\n");
+    const { letters, at } = onOneLine(said);
+    const own = new Set<number>();
+    const leaveOut = (from: number, length: number) => {
+      for (let n = at[from] ?? 0; n <= (at[from + length - 1] ?? -1); n += 1) own.add(n);
+    };
+    for (const one of quotes) for (const from of places(letters, one)) leaveOut(from, one.length);
+    for (let from = 0; from <= letters.length - PART; from += 1)
+      if (quoted.has(letters.slice(from, from + PART))) leaveOut(from, PART);
+    const kept = said.map((line, n) => (own.has(n) ? LEFT_OUT : line));
+    return kept.filter((line, n) => line !== LEFT_OUT || kept[n - 1] !== LEFT_OUT).join("\n");
   };
+}
+
+/**
+ * Any sign that what follows is how a check failed: what it wanted, by whatever printed that. Told by
+ * words and signs alone, for there are more ways to print it than can be listed.
+ */
+const FAILURE =
+  /error|exception|assert|expect|actual|receiv|fail|not ok\b|uncaught|unhandled|thrown?\b|reject|falsy|truthy|equal|must\b|should|want|[!=]==?|[✖✗✕×❯]|^\s*(?:\^+\s*$|at\s|[-+] )/i;
+const HOW_IT_FAILED = "(left out: how a check of its own failed)";
+
+/** What a check of its own that failed printed, up to the first line that may tell how it did. */
+export function withoutFailure(text: string): string {
+  const lines = text.split("\n");
+  const from = lines.findIndex((line) => FAILURE.test(line));
+  return from < 0 ? text : [...lines.slice(0, from), HOW_IT_FAILED].join("\n");
+}
+
+/** A shorter line that tells how a check failed is too common a word to look for. */
+const SHORTEST_FAILURE = 12;
+
+/**
+ * A function that takes each line telling how a check failed, in what `printed` holds, out of a text; not
+ * one the change's own programs print too, in `open`.
+ */
+export function withoutCopies(printed: string[], open: string): (text: string) => string {
+  const lines = printed
+    .flatMap((text) => text.split("\n"))
+    .filter((line) => FAILURE.test(line))
+    .map((line) => line.trim())
+    .filter((line) => line.length >= SHORTEST_FAILURE && !open.includes(line));
+  const longestFirst = [...new Set(lines)].toSorted((a, b) => b.length - a.length);
+  return (text) => longestFirst.reduce((all, line) => all.replaceAll(line, HOW_IT_FAILED), text);
 }

@@ -16,12 +16,17 @@ import type {
   Effort,
   EvidencePage,
   Look,
+  LookedAt,
   LookSetting,
   NamesSetting,
   PlantedSetting,
+  PstackView,
   ReportWindow,
   Results,
   ReviewsState,
+  Role,
+  RolesSetting,
+  RoleTerms,
   RoughView,
   RoutedTicket,
   RunDecisions,
@@ -57,6 +62,10 @@ export interface IstackBridge extends AlfredBridge {
   setAutoMerge(on: Voice): Promise<AutoMergeSetting>;
   getCloud(): Promise<CloudSetting>;
   setCloud(on: Voice): Promise<CloudSetting>;
+  /** What each of Claude's roles runs on. */
+  getRoles(): Promise<RolesSetting>;
+  /** Changes a role's model or its effort, from its next run on. */
+  setRole(role: Role, change: Partial<RoleTerms>): Promise<RolesSetting>;
   /** The board has the setting itself. */
   setDailyLimit(on: Voice): Promise<DailyLimitSetting>;
   /** The user's yes to the offer of that version, `bed` when they say they're going to bed. */
@@ -66,6 +75,8 @@ export interface IstackBridge extends AlfredBridge {
   setPlanted(on: Voice): Promise<PlantedSetting>;
   /** The user has seen that the check passed mistake `id`. */
   seePlanted(id: number): Promise<PlantedSetting>;
+  /** The user's word on a newer pstack that waits for it: use it, or leave it. */
+  answerPstack(id: number, use: boolean): Promise<PstackView>;
   /** The last report of what the user missed. */
   catchUp(): Promise<CatchUpAnswer>;
   /** Makes a new one, which can take half a minute. The one as the app quits is main's to ask for. */
@@ -120,6 +131,10 @@ export interface IstackBridge extends AlfredBridge {
   stop(key: TicketKey): Promise<RoutedTicket>;
   /** Ends a pause of automatic reviews. */
   resumeReviews(): Promise<ReviewsState>;
+  /** Whether the user has the window in front of them, on a screen that isn't locked. */
+  present(): Promise<boolean>;
+  /** How long their visit to the page of a ticket that waits for their yes is by now. */
+  looked(key: TicketKey, at: LookedAt): Promise<RoutedTicket>;
   /** The done check on PR `pr` of the engine's repo. */
   evidence(pr: number): Promise<EvidencePage>;
   /** Opens PR `pr`'s own version, at commit `head`, on sample data; the board then says how far it is (`trying`). */
@@ -145,6 +160,7 @@ export type Channel =
   | "settings:get"
   | "planted:set"
   | "planted:seen"
+  | "pstack:answer"
   | "settings:voice"
   | "agents:get"
   | "agents:set"
@@ -156,6 +172,8 @@ export type Channel =
   | "auto-merge:set"
   | "cloud:get"
   | "cloud:set"
+  | "roles:get"
+  | "roles:set"
   | "daily-limit:set"
   | "autopilot:on"
   | "autopilot:off"
@@ -182,6 +200,7 @@ export type Channel =
   | "alfred:get"
   | "alfred:write"
   | "alfred:dictate"
+  | "window:present"
   | "unsent:get"
   | "unsent:keep"
   | "ticket:last"

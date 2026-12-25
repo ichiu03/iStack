@@ -21,6 +21,12 @@ const controls = (
   /** The user's yes to what is offered now: a press unless `yes` says otherwise. */
   turnOn: async (yes: object = { bed: false }) =>
     post(ROUTES.autopilotOn, { version: (await get()).offer?.version, ...yes }),
+  /** The same press, which has to be taken. */
+  async press() {
+    const { version } = (await get()).offer ?? {};
+    const { status } = await post(ROUTES.autopilotOn, { version, bed: false });
+    if (status !== 200) throw new Error(`autopilot wasn't turned on: ${status}`);
+  },
   turnOff: () => post(ROUTES.autopilotOff, {}),
 });
 

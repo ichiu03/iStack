@@ -1,38 +1,20 @@
 // Whether the existing tests a finished PR changes are the ones the user okayed: those their ticket names
 // (named-tests.ts), in the text they approved. This only says which they are: the `tests-approved` label
 // stays the user's. See docs/architecture.md, "Merging by itself".
+import {
+  isProse,
+  leavesChecks,
+  letterOf,
+  nameStatus,
+  silencersIn,
+} from "../../../ci/check-files.ts";
 import { protectedChanges } from "../../../ci/test-guard.ts";
 import type { EvidencePage, TicketKey } from "../api.ts";
-import type { Gh } from "../gh.ts";
+import { type Gh, listed } from "../gh.ts";
 import { plain } from "../review/plain.ts";
 import { MOST_SHOWN, namedTests } from "./named-tests.ts";
-import { type ChangedFile, MOST_FILES } from "./risk.ts";
+import { type ChangedFile, EMPTY, isCut, MOST_FILES } from "./risk.ts";
 import type { TicketStore } from "./store.ts";
-
-/** Every page of a list GitHub gives of a PR. */
-export const listed = async <T>(gh: Gh, path: string): Promise<T[]> =>
-  (JSON.parse(await gh(["api", "--paginate", "--slurp", `${path}?per_page=100`])) as T[][]).flat();
-
-/** git's letter for how GitHub says a file changed; any other is a change of its kind (`T`). */
-const LETTER: Record<string, string> = {
-  added: "A",
-  modified: "M",
-  removed: "D",
-  renamed: "R100",
-  copied: "C100",
-};
-const letterOf = ({ status }: ChangedFile) => LETTER[status] ?? "T";
-
-/** A PR's files as `git diff --name-status -z` lists them, which is what the guard's rule reads. */
-const nameStatus = (files: ChangedFile[]) =>
-  files
-    .map((file) => {
-      const { filename, previous_filename = filename } = file;
-      const letter = letterOf(file);
-      const paths = /^[RC]/.test(letter) ? [previous_filename, filename] : [filename];
-      return `${[letter, ...paths].join("\0")}\0`;
-    })
-    .join("");
 
 /** What a PR does to a file, by git's letter for it. A yes to a named test covers only "changes". */
 const DOES = {
@@ -41,22 +23,46 @@ const DOES = {
   T: "changes the kind of",
   A: "adds",
   M: "changes",
+  S: "adds what can silence a check to",
+  U: "changes what GitHub doesn't show of",
+  L: "brings in a link at",
+  O: "adds code that lint, the types or the duplicate check pass over in",
 } as const;
 
 export interface Guarded {
   path: string;
   did: (typeof DOES)[keyof typeof DOES];
+  /** Only for its lines that silence a check: the guard doesn't hold the file. */
+  lines_only?: true;
+  /** It is a link in the PR. */
+  link?: true;
+  /** It is no file the guard holds, whatever is changed in it: no test or check. */
+  other?: true;
+}
+
+/** Whether a PR changes more in a file than GitHub shows. GitHub always counts the lines. */
+export function isUnseen(file: ChangedFile): boolean {
+  const { status, patch, changes, sha } = file;
+  if (changes === undefined || status === "removed") return false;
+  if (patch === undefined) return changes > 0 || (status !== "renamed" && sha !== EMPTY);
+  return isCut(file);
 }
 
 /**
  * A PR's files that need the user's approval, by the guard's own rule, and what it does to each: the
- * existing tests and checks it changes, renames or deletes, and the few files that need it even when
- * new. A rename counts by each of its names that would need it alone. `baseFiles` are all the files of
- * the branch it goes into: a new one that differs from one of them only in case may take its place.
+ * existing tests and checks it changes, renames or deletes, the few files that need it even when new,
+ * any but Markdown in which it silences a check, the `links` it brings in, and code it puts where lint
+ * and the duplicate check don't look. A rename counts by each of its names that would need it alone.
+ * `baseFiles` are all the files of the branch it goes into: a new one that differs from one of them only
+ * in case may take its place.
  */
-export function guardedFiles(files: ChangedFile[], baseFiles: string[]): Guarded[] {
+export function guardedFiles(
+  files: ChangedFile[],
+  baseFiles: string[],
+  links: ReadonlySet<string> = new Set(),
+): Guarded[] {
   const rule = (list: string) => protectedChanges(list, baseFiles);
-  return rule(nameStatus(files)).flatMap(({ status, paths: [from = "", to] }): Guarded[] => {
+  const held = rule(nameStatus(files)).flatMap(({ status, paths: [from = "", to] }) => {
     if (to === undefined) return [{ path: from, did: DOES[status as keyof typeof DOES] }];
     if (status.startsWith("C")) return [{ path: to, did: DOES.A }];
     return rule(`D\0${from}\0A\0${to}\0`).map((one) => ({
@@ -64,20 +70,69 @@ export function guardedFiles(files: ChangedFile[], baseFiles: string[]): Guarded
       did: one.status === "D" ? DOES.R : DOES.A,
     }));
   });
+  const byName = new Map(files.map((file) => [file.filename, file]));
+  const names = new Set(held.map(({ path }) => path));
+  const others = files.filter(({ filename }) => !names.has(filename));
+  return [
+    ...held.map(({ path, did }) => {
+      const file = byName.get(path);
+      const instead = did === DOES.M && file && (silences(file) ? "S" : isUnseen(file) && "U");
+      return { path, did: instead ? DOES[instead] : did, ...isLink(links, path) };
+    }),
+    ...others.flatMap((file): Guarded[] => {
+      const { filename: path } = file;
+      if (links.has(path)) return [{ path, did: DOES.L, link: true, other: true }];
+      if (isAway(file)) return [{ path, did: DOES.O, other: true }];
+      return silences(file) ? [{ path, did: DOES.S, lines_only: true, other: true }] : [];
+    }),
+  ];
 }
 
-/** Every file of a branch, or null when GitHub doesn't give them all. */
-async function filesOn(gh: Gh, repo: string, branch: string): Promise<string[] | null> {
+const isLink = (links: ReadonlySet<string>, path: string) =>
+  links.has(path) ? { link: true as const } : {};
+
+/** Whether a PR puts code where lint, the types or the duplicate check pass over it. */
+export const isAway = ({ filename, previous_filename: from, status }: ChangedFile) =>
+  /^(?:added|copied|renamed)$/.test(status) &&
+  leavesChecks(filename, status === "renamed" ? from : undefined);
+
+/** Whether a file gets a line that silences a check, or loses one that ended that, or was Markdown until
+ * now, where one silenced nothing: GitHub doesn't show what a file that only moved has in it. */
+const silences = ({ filename, previous_filename = filename, patch = "", status }: ChangedFile) =>
+  status !== "removed" &&
+  !isProse(filename) &&
+  (isProse(previous_filename) || silencersIn(patch).length > 0);
+
+/** The files a PR changes, as GitHub lists them. */
+export const changedFiles = (gh: Gh, repo: string, pr: number) =>
+  listed<ChangedFile>(gh, `repos/${repo}/pulls/${pr}/files`);
+
+/** Every file of a branch or commit with its mode, or null when GitHub doesn't give them all. */
+async function filesOn(gh: Gh, repo: string, at: string) {
   try {
-    const at = `repos/${repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`;
-    const { tree, truncated } = JSON.parse(await gh(["api", at])) as {
-      tree: { path: string; type: string }[];
+    const path = `repos/${repo}/git/trees/${encodeURIComponent(at)}?recursive=1`;
+    const { tree, truncated } = JSON.parse(await gh(["api", path])) as {
+      tree: { path: string; type: string; mode?: string }[];
       truncated: boolean;
     };
-    return truncated ? null : tree.flatMap(({ path, type }) => (type === "tree" ? [] : [path]));
+    return truncated ? null : tree.filter(({ type }) => type !== "tree");
   } catch {
     return null;
   }
+}
+
+/** A link's content is where it leads, with no line break at its end. GitHub's list of a PR's files says
+ * nothing else of one. */
+const mayBeLink = ({ status, patch }: ChangedFile) =>
+  status !== "removed" && /(?:^|\n)\+[^\n]*\n\\ No newline at end of file$/.test(patch ?? "");
+
+/** The links among a PR's files, asked for only when one looks as they do; null when GitHub can't say. */
+async function linksIn(gh: Gh, repo: string, pr: number, files: ChangedFile[]) {
+  if (!files.some(mayBeLink)) return new Set<string>();
+  const changed = new Set(files.map(({ filename }) => filename));
+  const all = await filesOn(gh, repo, `refs/pull/${pr}/head`);
+  const links = all?.filter(({ path, mode }) => mode === "120000" && changed.has(path));
+  return links ? new Set(links.map(({ path }) => path)) : null;
 }
 
 export interface GuardedChanges {
@@ -89,15 +144,18 @@ export interface GuardedChanges {
 /** `guardedFiles` of a PR into `base`, whose files are read only when the PR brings new names. */
 export async function guardedChanges(
   gh: Gh,
-  repo: string,
-  base: string | null,
+  { repo, pr, base }: { repo: string; pr: number; base: string | null },
   files: ChangedFile[],
 ): Promise<GuardedChanges> {
   const names = files.some((file) => /^[ARC]/.test(letterOf(file)));
-  const known = names ? base && (await filesOn(gh, repo, base)) : [];
+  const [known, links] = await Promise.all([
+    names ? base && filesOn(gh, repo, base) : [],
+    linksIn(gh, repo, pr, files),
+  ]);
+  const paths = (known || []).map(({ path }) => path);
   return {
-    guarded: guardedFiles(files, known || []),
-    all: Array.isArray(known) && files.length < MOST_FILES,
+    guarded: guardedFiles(files, paths, links ?? undefined),
+    all: Array.isArray(known) && links !== null && files.length < MOST_FILES,
   };
 }
 
@@ -142,8 +200,8 @@ export async function testsNote(
 ): Promise<string[]> {
   if (guard.state !== "needs-label") return [];
   const approved = store.approvedBody(repo, number)?.text;
-  const files = await listed<ChangedFile>(gh, `repos/${repo}/pulls/${pr.number}/files`);
+  const files = await changedFiles(gh, repo, pr.number);
   if (files.length >= MOST_FILES) return []; // GitHub cuts that list short
-  const changes = await guardedChanges(gh, repo, base, files);
+  const changes = await guardedChanges(gh, { repo, base, pr: pr.number }, files);
   return changes.guarded.length ? [testsWhy(changes, approved)] : [];
 }

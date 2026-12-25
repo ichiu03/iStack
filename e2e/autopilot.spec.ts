@@ -89,7 +89,7 @@ for (const look of win.LOOKS) {
       await s.openPanel(IDS.openSettings, "#21 merges without you");
       await expect(s.by(IDS.autopilot)).toHaveAttribute("data-on", "false");
       await expect(s.by(IDS.autopilotSays)).toHaveText(
-        "Autopilot covers #21 and #32 and no ticket you approve later: #21 merges without you once every check and review has passed, #32 (high risk, and only one fresh agent passed it) waits for you to merge, whatever turns out to be high risk needs a whole group of fresh agents to pass it, and whatever can't be undone or changes existing tests waits for you.",
+        "Autopilot covers #21 and #32 and no ticket you approve later: #21 merges without you once every check and review has passed, #32 (high risk) merges without you once a whole group of fresh agents has passed it too, whatever turns out to be high risk needs a whole group of fresh agents to pass it, and whatever can't be undone or changes existing tests waits for you.",
       );
       await s.by(IDS.autopilot).scrollIntoViewIfNeeded();
       await check(s, "autopilot-offer");

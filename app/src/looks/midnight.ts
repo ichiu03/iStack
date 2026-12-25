@@ -131,6 +131,11 @@ const notice = ({ notice: one }: View, act: Act): Child =>
     h("p", null, one.text),
     one.action !== null &&
       button(IDS.noticeAction, "soft small", () => act({ do: "notice" }), {}, one.action),
+    one.other &&
+      button(
+        ...([IDS.noticeOther, "soft small", () => act({ do: "notice", other: true }), {}] as const),
+        one.other,
+      ),
   );
 
 /** No ticket: either there are none, or the engine hasn't said yet, and then its status says so. */

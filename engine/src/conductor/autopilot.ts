@@ -17,7 +17,6 @@ import type {
 import { plain } from "../review/plain.ts";
 import { prOf } from "./approval.ts";
 import type { AutopilotEnd } from "./autopilot-rows.ts";
-import { groupPassed } from "./group.ts";
 import { namedTests } from "./named-tests.ts";
 import { builtUnread, needsOkay } from "./plan.ts";
 import { FOR_LABEL } from "./pr-waits.ts";
@@ -77,17 +76,7 @@ function foreseen(store: TicketStore, { repo, number, risk }: RoutedTicket): str
   const label =
     said?.head === store.latestReview(repo, number)?.head && said?.why?.endsWith(FOR_LABEL);
   if (label || namedTests(approved).length) return "changes existing tests";
-  if (!isLevel(risk)) return "no risk label";
-  return isHigh(store, { repo, number, risk }) && passedByOne(store, { repo, number }, pr)
-    ? "high risk, and only one fresh agent passed it"
-    : null;
-}
-
-/** Whether a check passed the pull request as it is without the whole group: no other is asked by itself. */
-function passedByOne(store: TicketStore, key: TicketKey, pr: number | null): boolean {
-  const last = store.latestReview(key.repo, key.number);
-  if (pr === null || last?.verdict !== "ship" || last.stale) return false;
-  return !groupPassed(store, key, { pr, head: last.head });
+  return isLevel(risk) ? null : "no risk label";
 }
 
 /** By its label, or by what a pull request of it changed. */

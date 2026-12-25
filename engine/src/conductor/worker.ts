@@ -9,6 +9,7 @@ import type { Tokens } from "../ledger/ledger.ts";
 import type { PriceTable } from "../ledger/prices.ts";
 import type { Row } from "../mistakes.ts";
 import type { ReviewResult } from "../review/result.ts";
+import type { PrClash } from "./clash-run.ts";
 import type { IsolationPlaces } from "./isolation.ts";
 import type { Undone } from "./undo-words.ts";
 
@@ -22,6 +23,8 @@ export interface ReviewFix {
   /** The PR's head the review judged, and the commit the run must start from. */
   head: string;
   review: ReviewResult;
+  /** What clashes as its run starts, for one that settles a clash (its adapter says so). */
+  clash?: PrClash;
 }
 
 /** Another answer the user picked to a question of taste, all in the agent's own words. */
@@ -137,6 +140,16 @@ export interface WorkerContext {
    */
   pushing?(commit: string): void;
   /**
+   * Says that a fix run made nothing, and answers whether it is done all the same, as it disputes what the
+   * check found (`Said.disputed`).
+   */
+  onlyDisputes?(): boolean;
+  /**
+   * Says that the run handed in proof alone, as its review asked for nothing else (asksOnlyProof), so its
+   * PR is still at this commit, which is then reviewed again.
+   */
+  provedOnly?(head: string): void;
+  /**
    * The last look after the ticket's last failed try: read-only, nothing of it is pushed or saved, and
    * its answer is `looked`. How each try went, oldest first.
    */
@@ -163,6 +176,11 @@ export interface WorkerContext {
    * answers its brief's part on them; "" for none. They never leave this Mac.
    */
   rough?(dir: string): Promise<string>;
+  /**
+   * The folder of the pstack the run works by (pstack/newest.ts); the one iStack ships when left out. For one
+   * that goes on with a conversation, the one that began with, the commit `began`, while runs may work by it.
+   */
+  pstack?(began?: string): Promise<string>;
   /** The engine's own files a worker may neither read nor write. */
   engineFiles: string[];
   /** The engine's places, tools and environment (see RunnerDeps). */
@@ -209,6 +227,8 @@ export interface Said {
   drafts: string | null;
   /** Questions of taste it answered itself (readTastes). */
   taste?: string | null;
+  /** Of a fix run: which problem of the check isn't one, and why. */
+  disputed?: string | null;
 }
 
 /** What a run's usage was, for its ledger row. */

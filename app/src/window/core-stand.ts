@@ -374,17 +374,19 @@ const REVIEWS: Record<ReviewsState["state"], string> = {
 
 /** Why a ticket in review isn't ready yet. */
 function reviewWait({ run }: BoardTicket, { board }: State): string {
-  const { review, review_wait } = run ?? {};
+  const { review, review_wait, merge_wait } = run ?? {};
+  const reviews = board?.reviews.state ?? "on";
   if (review_wait) {
-    const what = board?.reviews.state === "off" ? "It" : "Its review";
+    const what = reviews === "off" ? "It" : "Its review";
     return `${what} is waiting: ${review_wait}`;
   }
   if (review?.verdict === "ship") {
     const left = review.notes.join("; ") || "the last checks are still running";
     return `The review passed. Not ready yet: ${left}`;
   }
+  if (merge_wait && reviews === "on") return `Not merged: ${merge_wait}.`; // it is checked again for that
   if (review) return "Its pull request is being reviewed.";
-  return REVIEWS[board?.reviews.state ?? "on"];
+  return REVIEWS[reviews];
 }
 
 /** Why iStack hasn't merged a ready ticket by itself, while it may; null when it has nothing to say. */
@@ -420,7 +422,7 @@ function flags(ticket: BoardTicket, state: State): string | null {
 const GONE = "Its pull request isn't open any more. iStack is about to note it.";
 
 /** Whether its pull request is finished, and the user's or iStack's to merge: as the engine lists it. */
-function isDone(ticket: BoardTicket, state: State): boolean {
+export function isDone(ticket: BoardTicket, state: State): boolean {
   if (ticket.category === "ready") return !state.board || partOf(ticket, state.board) !== "working";
   return ["check", "label"].includes(waitsFor(ticket, state)?.for ?? "");
 }
@@ -459,7 +461,10 @@ function inReview(ticket: BoardTicket, state: State): Said {
 function shipped(ticket: BoardTicket, state: State): Said {
   const actions = [...openPr(ticket), ...tryActions(ticket, state)];
   const main = waitsFor(ticket, state);
-  if (!main) return said("Shipped", { because: ticket.unasked ?? null, calm: true, actions });
+  if (!main) {
+    const because = [ticket.why_merged, ticket.unasked].filter(Boolean).join(" ") || null;
+    return said("Shipped", { because, calm: true, actions });
+  }
   const because = plainText(state, main.what);
   return said("Main needs you", { tag: "Main needs you", tone: "problem", because, actions });
 }

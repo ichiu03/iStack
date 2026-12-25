@@ -14,8 +14,10 @@ import type {
   TasteView,
   TicketState,
 } from "../../../engine/src/api.ts";
+import { when } from "./core-checks.ts";
 import { quoted as inQuotes, plainProof } from "./core-names.ts";
 import { missGroup } from "./core-planted.ts";
+import { pstackGroup } from "./core-pstack.ts";
 import { idOf, type State } from "./core-state.ts";
 import type {
   ReportButton,
@@ -54,11 +56,6 @@ export function unread({ report }: State): CatchUp | null {
 /** Whether to tell the user of it: not while they are looking at it. */
 export const hasNews = (state: State): boolean =>
   state.panel !== "report" && !state.report.making && unread(state) !== null;
-
-const when = (at: string): string =>
-  new Date(at).toLocaleString("en-US", {
-    ...{ month: "short", day: "numeric", hour: "numeric", minute: "2-digit" },
-  });
 
 const usd = (dollars: number): string => `$${dollars.toFixed(2)}`;
 
@@ -246,7 +243,7 @@ function groups(state: State, report: CatchUp): ReportGroup[] {
     {
       ...{ id: "merged", label: "Merged by itself" },
       entries: of(merged, "merged", (one) => ({
-        ...{ tag: mergedTag(one), proof: proof(one) },
+        ...{ tag: mergedTag(one), why: one.why_merged ?? null, proof: proof(one) },
         notes: unasked(one),
       })),
     },
@@ -272,6 +269,7 @@ function groups(state: State, report: CatchUp): ReportGroup[] {
     ...{ id: "rough", label: "Made to settle a question" },
     entries: (report.rough ?? []).map((one, i) => made(one, `rough-${i}`)),
   });
+  all.push(pstackGroup(state, report, when));
   return all.filter(({ id, entries }) => entries.length && (id === "waiting" || !report.empty));
 }
 

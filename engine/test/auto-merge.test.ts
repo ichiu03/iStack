@@ -11,6 +11,7 @@ import {
   mergeWorld,
   NEEDS_LABEL,
 } from "../../test-support/merge-world.ts";
+import { safely } from "../../test-support/proven-change.ts";
 import { answer, hanging, PR, switchReviews, TICKET } from "../../test-support/review-world.ts";
 import { ROUTES, type Ticket } from "../src/api.ts";
 import { SETTLE_MS } from "../src/conductor/merges.ts";
@@ -32,7 +33,7 @@ afterEach(async () => {
 
 /** The ticket reviewed (`ship`), its PR ready, and the setting on. */
 async function ready(on = "on") {
-  m = await mergeWorld();
+  m = await mergeWorld([answer("ship"), safely()]);
   await m.w.review();
   await m.set(on);
   return m.w.github.head;
@@ -357,7 +358,9 @@ describe("what only the user may merge", FLOW, () => {
       { for: "check", not_merged: `Not merged: ${high}.` },
     ]);
     expect(await whyNot(() => risk())).toMatch(/^its ticket has no risk label/);
-    risk("risk:medium");
+    // It passed as a low one, so it is checked as what it is now first.
+    expect(await whyNot(() => risk("risk:medium"))).toMatch(/iStack checks it again as that$/);
+    await m.w.review();
     m.pass(5 * MINUTE);
     await m.merges.poll();
     expect(m.state()).toBe("merged");

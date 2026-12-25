@@ -26,6 +26,35 @@ export interface Settings {
 export const EFFORTS = ["low", "medium", "high"] as const;
 export type Effort = (typeof EFFORTS)[number];
 
+/**
+ * The parts Claude plays: the builder of a ticket, also of its next tries and fixes; the final check,
+ * whoever does it, and the changes planted to test it, which it must not be able to tell apart; Alfred;
+ * his drafts of what agents report; and his rough versions.
+ */
+export const ROLES = ["builder", "checker", "alfred", "drafts", "rough"] as const;
+export type Role = (typeof ROLES)[number];
+
+/** What a role runs on: a model's id, and how hard it thinks. */
+export interface RoleTerms {
+  model: string;
+  effort: Effort;
+}
+
+export interface RoleSetting extends RoleTerms {
+  role: Role;
+  /** While it isn't the usual: "not the usual Opus 5.6, medium effort". */
+  not_usual?: string;
+}
+
+/** What each role's next run runs on (engine/src/roles.ts). */
+export interface RolesSetting {
+  /** What a role runs on that the user hasn't changed. */
+  usual: RoleTerms;
+  roles: RoleSetting[];
+  /** The models a role may run on: those with a price in `.istack/prices.yaml`. */
+  models: { id: string; name: string }[];
+}
+
 /** How the one-page window looks: one app, three skins. Midnight when nothing valid is saved. */
 export const LOOKS = ["arcade", "kitchen", "midnight"] as const;
 export type Look = (typeof LOOKS)[number];
@@ -57,6 +86,29 @@ export interface PlantedMiss {
   said: string;
   /** When (ISO). */
   at: string;
+}
+
+/** The pstack every run works by, and a newer one that waits for the user (pstack/newest.ts). */
+export interface PstackView {
+  /** The update it came by, for the user to go back from; null for the copy iStack ships. */
+  id: number | null;
+  version: string;
+  commit: string;
+  /** What was new in it, in the words of the agent that read it; null for the copy iStack ships. */
+  changed: string | null;
+  waiting: PstackWaiting | null;
+}
+
+export interface PstackWaiting {
+  /** 0 for none: no look for a newer one has worked for a week, as `why` says. */
+  id: number;
+  /** "" when it couldn't be read as far as that. */
+  version: string;
+  /** False when runs couldn't work by it: then there is nothing to choose. */
+  usable: boolean;
+  changed: string;
+  /** What is odd in it, or why runs couldn't work by it, each in a sentence. */
+  why: string[];
 }
 
 /**
@@ -167,6 +219,40 @@ export interface Results {
   current: ResultNumbers;
   /** The window of the same length before it; null for `all`. */
   previous: ResultNumbers | null;
+  /** What the user approved in the window; left out while they approved nothing in it. */
+  approvals?: Approvals;
+}
+
+/** The changes the user approved: how long they looked first, and which went wrong later. */
+export interface Approvals {
+  approved: number;
+  /** How many of them they looked at in the window, and the mean minutes of those; null for none. */
+  looked: number;
+  minutes: number | null;
+  /** Those undone or fixed within 30 days, first approved first. */
+  wrong: ApprovedWrong[];
+  /** The code's history couldn't be read: only what the ticket store and the ledger know is in `wrong`. */
+  no_history?: true;
+}
+
+/** A change the user approved that was undone or fixed later (docs/architecture.md says what counts). */
+export interface ApprovedWrong {
+  /** The ticket's number. */
+  number: number;
+  how: "undone" | "fixed";
+  /** The ticket or pull request that did it; null when none is known. */
+  by: number | null;
+}
+
+/** One visit of the user's to a ticket's page while it waits for their yes, as long as it is by now. */
+export interface LookedAt {
+  /** Names the visit: a name never used before. */
+  visit: string;
+  /** The pull request the page showed. */
+  pr: number;
+  /** What the page waited for: their merge, or their label. */
+  waits: "check" | "label";
+  ms: number;
 }
 
 /**
@@ -233,7 +319,7 @@ export interface Route {
   /** The soft budget, from `budgets` by the ticket's size. */
   minutes: number | null;
   usd: number | null;
-  /** The matched rule, the facts behind it, the fallback, the effort and the budget, in words. */
+  /** The matched rule, the facts behind it, the fallback, the budget and what the user changed, in words. */
   reason: string;
   routed_at: string;
 }
@@ -319,7 +405,10 @@ export interface DoneItem {
  */
 export interface TicketBrief {
   goal: string | null;
+  /** Its `### Why`, then what is already known and its limits, when it has those. */
   reasoning: string | null;
+  /** The proof the user wants to see (`### Proof wanted`); left out for a ticket that doesn't say. */
+  proof_wanted?: string;
   /** Empty when the ticket lists none. An id here names the same criterion in EvidencePage. */
   done: DoneItem[];
   /** The body's own text, for a ticket that lacks any of the three; null for one with all, or no body. */
@@ -379,8 +468,11 @@ export interface RunShown {
 
 /** What a PR names as proof of a done criterion, and whether GitHub bears it out. */
 export interface Proof {
-  /** A test file at the head, a CI job or step, or a screenshot in CI's `e2e-results`. */
-  kind: "test" | "ci" | "screenshot";
+  /**
+   * A test file at the head, a CI job or step, a screenshot in CI's `e2e-results`, or a file iStack kept of
+   * what a run showed, for a ticket that says what proof the user wants.
+   */
+  kind: "test" | "ci" | "screenshot" | "shown";
   name: string;
   ok: boolean;
   /** What was checked, in words: "at the head; `Run pnpm test` passed". */
@@ -410,6 +502,10 @@ export interface CriterionEvidence {
   proof: Proof[];
   /** The reviewer's status and line for it, or null with no verdict. */
   review: string | null;
+  /** How the fresh agent checked it on this commit by running it, and what came out; only once met. */
+  checked?: string;
+  /** What it pictured then, as `data:` addresses, on a finished ticket's page (try/finished.ts). */
+  pictures?: string[];
 }
 
 /** A gate on the head commit: CI, or `test-guard` (which may fail only for want of the label). */
@@ -420,6 +516,41 @@ export interface Gate {
   /** In words: "run 123 concluded success", or the guard's own description. */
   summary: string;
   link: string | null;
+}
+
+/**
+ * What a finished PR does to one file of the tests and checks that judge it, as its diff has it: no word
+ * on whether they got looser. All of it is PR text made plain: text only.
+ */
+export interface ChangedCheck {
+  file: string;
+  /** What became of the file or a test in it, in sentences: "This file is gone." */
+  facts: string[];
+  changes: ChangedLines[];
+  /** `changes` has only its lines that silence a check, or that ended that: the rest is code, and free. */
+  lines_only?: true;
+  /** It is no test or check itself: the guard asks about it for what it could get past one. */
+  other?: true;
+}
+
+/** Lines that changed together, whole, how many, and up to two on each side of them as they are now. Null
+ * for none: "" is one blank line. What doesn't show in a line is marked, as in "⟨U+000D⟩". */
+export interface ChangedLines {
+  above: string | null;
+  before: string | null;
+  after: string | null;
+  below: string | null;
+  lines: number;
+}
+
+export interface ChecksChanged {
+  files: ChangedCheck[];
+  /** There are test files too that only moved, to where the tests are run from; else left out. */
+  moved?: true;
+  /** Nothing GitHub left out could make for more of them. */
+  all: boolean;
+  /** What its agent says of them, in quotation marks; null for nothing. */
+  says: string | null;
 }
 
 /**
@@ -458,6 +589,9 @@ export interface EvidencePage {
   criteria: CriterionEvidence[];
   /** The PR's "Test changes" section, as the worker wrote it. */
   testChanges: string;
+  /** What it does to the tests and checks that judge it. Null when GitHub couldn't say what the PR
+   * changes; left out by the done check alone. */
+  checks?: ChecksChanged | null;
   verdict: {
     verdict: string;
     reviewedHead: string;
@@ -765,7 +899,7 @@ export interface ReviewView {
   notes: string[];
 }
 
-/** The group of fresh agents on a high-risk or contested ticket, in plain words. */
+/** The group of fresh agents on a high-risk or disputed ticket, or code one failed, in plain words. */
 export interface CheckersView {
   /** How many looked, and why several. */
   title: string;
@@ -878,7 +1012,7 @@ export function plainName(id: string): string {
   return named.join(" ");
 }
 
-/** A model id as the window says it: "claude-opus-5-5" is "Opus 5.5"; any other id in words. */
+/** A model id as the window says it: "claude-opus-5-6" is "Opus 5.6"; any other id in words. */
 export const modelName = (id: string): string => plainName(id.replace(/^claude-(?=[a-z])/, ""));
 
 /**
@@ -942,8 +1076,10 @@ export interface BoardTicket extends RoutedTicket {
    * issue has no such line. Plain, length-capped text.
    */
   tests?: NamedTest[] | null;
-  /** The route's model in plain words ("Opus 5.5"); null for a ticket with none. */
+  /** The route's model in plain words ("Opus 5.6"); null for a ticket with none. */
   model: string | null;
+  /** While its run, or its next one, isn't on the usual: "not the usual Opus 5.6, medium effort". */
+  not_usual?: string;
   /** The route's reason with plain names: for `needs_user`, why it stopped. */
   reason: string | null;
   /** While it waits for approval: what approving sends back, and why this model (WaitingTicket). */
@@ -983,12 +1119,29 @@ export interface BoardTicket extends RoutedTicket {
   /** The PR its runs opened, if any. */
   pr: number | null;
   /**
+   * That iStack merged that PR by itself, how risky it was and why that was enough, in plain words; left
+   * out for one the user merged, and for a merge from before its risk was kept.
+   */
+  why_merged?: string;
+  /**
    * Who is building it now, else who built what its PR holds; left out when nobody did, or the run
    * is from before agents had names.
    */
   builder?: AgentTag;
   /** Who is reviewing it now, else whose verdict stands on its PR's head; left out as `builder` is. */
   reviewer?: AgentTag;
+}
+
+/**
+ * The checks every change must pass that are switched off on GitHub: no longer required on the default
+ * branch, in a disabled workflow, or no longer reporting. Nothing merges by itself meanwhile. iStack
+ * looks only while merging by itself is on, so this is what the last look found.
+ */
+export interface ChecksOff {
+  /** Each in plain words, and when iStack first noticed (ISO). */
+  off: { what: string; since: string }[];
+  /** Why GitHub couldn't say whether they are on, and since when; null when it could. */
+  unread: { why: string; since: string } | null;
 }
 
 /** What became of the default branch after something the engine merged, while that isn't simply fine. */
@@ -1022,8 +1175,13 @@ export interface Board {
   trying?: TryState;
   /** As GET dailyLimit; left out while it can't be read. */
   daily_limit?: DailyLimitSetting;
+  /** Left out while the checks are all on, as far as iStack knows, and while nothing merges by itself
+   * anyway. */
+  checks_off?: ChecksOff;
   /** As GET planted; left out while it can't be read. */
   planted?: PlantedSetting;
+  /** As GET pstack; left out while it can't be read. */
+  pstack?: PstackView;
   /** The tickets with a saved conversation that iStack should have deleted and couldn't; else left out. */
   left_conversations?: number[];
   /** As GET autopilot; left out while it can't be read. */
@@ -1143,13 +1301,17 @@ export interface MergeProof {
   notes: string[];
   /** What autopilot did without the user's okay: this merge, and building the plan. Left out for neither. */
   autopilot?: { merge?: true; plan?: true };
+  /** How risky it was, by its files and its ticket's label; left out by a merge from before this was kept. */
+  risk?: string | null;
 }
 
 /** A PR the engine merged by itself. */
 export interface CatchUpMerged extends CatchUpTicket, MergeProof {
   at: string;
-  /** The ticket's `risk:` label. */
+  /** How risky the change really was; its ticket's `risk:` label for a merge that didn't keep that. */
   risk: string | null;
+  /** As `BoardTicket.why_merged`. */
+  why_merged?: string;
 }
 
 /** A ticket shipped some other way: the user merged its PR. */
@@ -1215,6 +1377,8 @@ export interface CatchUpWaiting extends CatchUpTicket {
   notes: string[];
   /** For `check` and `label`: why the engine hasn't merged it; else null. */
   not_merged: string | null;
+  /** For `check` and `label`: what makes merging it risky, a sentence each; empty when nothing does. */
+  risky?: string[];
 }
 
 /** A PR that passed everything, which iStack merges by itself: to try, with nothing to decide. */
@@ -1268,6 +1432,15 @@ export interface CatchUpRough extends Pick<RoughWork, "id" | "kind" | "title" | 
   at: string;
 }
 
+/** A newer pstack that every run works by since, taken without the user's word (pstack/newest.ts). */
+export interface CatchUpPstack {
+  id: number;
+  version: string;
+  /** What the agent that read it said is new. */
+  changed: string;
+  at: string;
+}
+
 export interface CatchUp {
   id: string;
   reason: CatchUpReason;
@@ -1293,6 +1466,8 @@ export interface CatchUp {
   planted_missed?: PlantedMiss[];
   /** The rough versions and measurements that ended in the period, unheard of; left out for none. */
   rough?: CatchUpRough[];
+  /** The last one in the period; left out for none. */
+  pstack?: CatchUpPstack;
   spent: CatchUpSpent;
   auto_merge: AutoMergeSetting;
   /**
@@ -1358,6 +1533,8 @@ export interface AlfredDraft {
   title: string;
   goal: string;
   reasoning: string;
+  /** As TicketBrief's. */
+  proof_wanted?: string;
   done: DoneItem[];
   /** As BoardTicket's `tests`. */
   tests?: NamedTest[] | null;
@@ -1594,6 +1771,11 @@ export interface RoughView {
  * - GET planted: PlantedSetting. PUT planted {planted: "on" | "off"}: PlantedSetting. Off, one that is
  *   running is stopped at the engine's next look. POST plantedSeen {id}: PlantedSetting. The user has seen
  *   that miss; 404 for an unknown one
+ * - GET pstack: PstackView. POST pstackAnswer {id, use}: PstackView. The user's word on the one that waits: with
+ *   `use` runs work by it from the next one on, else it is left; 404 when that one doesn't wait, or can't be used.
+ *   Without it for the one in use, runs go back to the one before until there is a newer one
+ * - GET roles: RolesSetting. PUT roles {role, model} or {role, effort}: RolesSetting, holding from that
+ *   role's next run; 400 for a model with no price
  * - GET catchUp: CatchUpAnswer, the last report made, also after a restart, and whether it is
  *   `behind`. POST catchUp {reason?}: CatchUpAnswer. Makes one, `requested` unless `session_end`, which waits less long for GitHub.
  *   As a session ends, one the user hasn't seen stays, and is answered, if nothing happened since.
@@ -1605,11 +1787,12 @@ export interface RoughView {
  *   or Alfred. An empty list puts the starting names back
  * - GET `${ledgerReport}?window=7d|30d|all`: LedgerReport; 500 with the reader's error, naming
  *   the line, when the ledger can't be read
- * - GET `${ledgerResults}?window=7d|30d|all`: Results, the same ledger's; errors as ledgerReport's
+ * - GET `${ledgerResults}?window=7d|30d|all`: Results, the same ledger's, with what became of the
+ *   changes the user approved; errors as ledgerReport's
  * - POST conductorSync {}: SyncResult. Pulls open `status:triage` issues through `gh` into the
  *   ticket store; 500 saying in plain words why gh failed (gh-words.ts), leaving the store unchanged
  * - POST conductorRoute {}: RouteResult. Routes the repo's `new` tickets whose issue is open, by
- *   `.istack/agents.yaml` and the user's switches, its effort by its complexity
+ *   `.istack/agents.yaml`, the user's switches and what the builder runs on (roles)
  * - GET conductorQueue: ApprovalQueue, for the repo the conductor works on
  * - GET conductorBoard: Board, what the one-page window shows of that repo
  * - The user's decisions on one ticket, each {repo, number, ...}: RoutedTicket. Each reads and
@@ -1656,6 +1839,9 @@ export interface RoughView {
  *     pushed, no failure counted, and nothing starts it again but another approval. A second one waits
  *     for the same end. A run already handing in its work ends as it would have. 409 when no run is
  *     going, or another engine has it
+ *   - POST conductorLooked {repo, number, ...LookedAt}: how long the user's visit to a finished ticket's
+ *     page is by now; told again as it goes on, and the longest it was told counts. 400 unless `pr` is
+ *     one of the ticket's
  *   - POST conductorReviewAgain {repo, number}: a `needs_user` ticket back to `in_review`, its
  *     earlier reviews no longer counted; 409 unless its PR is open and reviews are on
  * - POST conductorResumeReviews {}: ReviewsState. Ends a pause of automatic reviews
@@ -1717,6 +1903,9 @@ export const ROUTES = {
   dailyLimit: "/settings/daily-limit",
   planted: "/settings/planted",
   plantedSeen: "/settings/planted/seen",
+  pstack: "/pstack",
+  pstackAnswer: "/pstack/answer",
+  roles: "/settings/roles",
   catchUp: "/catch-up",
   catchUpSeen: "/catch-up/seen",
   names: "/settings/names",
@@ -1742,6 +1931,7 @@ export const ROUTES = {
   conductorUnapprove: "/conductor/unapprove",
   conductorDispatch: "/conductor/dispatch",
   conductorStop: "/conductor/stop",
+  conductorLooked: "/conductor/looked",
   conductorRuns: "/conductor/runs",
   evidence: "/evidence",
   tryStart: "/try/start",

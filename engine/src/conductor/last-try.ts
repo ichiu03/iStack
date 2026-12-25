@@ -11,7 +11,7 @@ import type {
   TicketKey,
 } from "../api.ts";
 import { plain } from "../review/plain.ts";
-import type { ReviewResult } from "../review/result.ts";
+import { CLASH, type ReviewResult } from "../review/result.ts";
 import { isAgain, lastClashed } from "./again.ts";
 import { isUnproven } from "./catch-up-picks.ts";
 import { PLANNED } from "./plan.ts";
@@ -94,6 +94,11 @@ const MEANS: [RegExp, string, Cause][] = [
     "It ended without handing in any work",
     "own",
   ],
+  [
+    /^couldn't (?:open its|push to) PR.*?: it didn't settle the clash/,
+    "It didn't settle what clashes with the changes merged since",
+    "own",
+  ],
   [/^couldn't (?:open its|push to) PR/, "Its work couldn't be handed in on GitHub", "own"],
   [
     /^it ended without asking for (?:a PR|its fixes to be pushed)(?:, but listed \d+ other problems?)?; denied: /,
@@ -148,9 +153,12 @@ const WITHOUT_PR: readonly RunOutcome[] = [
 /** What iStack writes in place of what an agent said of its ticket, when it has none of it. */
 export const UNSAID = /^(?:It gave a reason iStack couldn't read: |It didn't say what is wrong\.$)/;
 
+/** Somebody else's words in quotation marks that only iStack closes, so that none are taken for its own. */
+export const inQuotes = (words: string): string => `“${words.replace(/[“”]/g, '"')}”`;
+
 /** Somebody else's words for the user, never to be taken for iStack's: named, and closed only by iStack. */
 export const ownWords = (who: "agent" | "reviewer", words: string): string =>
-  `The ${who}'s own words: “${words.replace(/[“”]/g, '"')}”`;
+  `The ${who}'s own words: ${inQuotes(words)}`;
 
 /** What iStack says of a ticket its agent says can't be done; the agent's own words are apart from it. */
 export const CANT_DO = "Its agent says this ticket can't be done as it is written.";
@@ -164,8 +172,14 @@ const RETRY = /^retry after attempt /;
 
 /** Why nothing can take a ticket, by how its reason ends (route.ts, `decideRoute`). */
 const NOT_TAKEN: [RegExp, string][] = [
-  [/(?:^|; )size [^;]+: too big: split it$/, "It is too big for one run now: split it."],
-  [/(?:^|; )no size: too big: split it$/, "It has no size label now: give it one on GitHub."],
+  [
+    /(?:^|; )size [^;]+: too big: split it$/,
+    "Its size label stops it: take that off on GitHub and try again, unless it holds more than one result.",
+  ],
+  [
+    /(?:^|; )no size: too big: split it$/,
+    "It had no size, which tickets no longer need: try again.",
+  ],
   [/(?:^|; )no routing rule matches$/, "No routing rule says who takes it now."],
 ];
 
@@ -259,7 +273,7 @@ export function triesOf(store: TicketStore, { repo, number }: TicketKey): string
 /** What its review, or CI, sent the ticket's PR back for, in a sentence or two. */
 function sentBack(store: TicketStore, ticket: TicketKey, fix: PendingFix): string {
   const asked = askedFor(fix.review, fix.pr);
-  if (!lastClashed(store, ticket)) return asked;
+  if (!lastClashed(store, ticket) || fix.review.adapter === CLASH) return asked;
   return `Its work had passed, then other changes came into its branch. ${asked}`;
 }
 

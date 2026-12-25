@@ -11,6 +11,7 @@ import { Runner } from "../engine/src/conductor/run.ts";
 import { Undos } from "../engine/src/conductor/undo.ts";
 import type { Gh } from "../engine/src/gh.ts";
 import { FAKE_REPO, type FakeIssue, issue } from "./github-fake.ts";
+import { ACTIONS } from "./github-switches.ts";
 import { MINUTE, mergeWorld, NEEDS_LABEL } from "./merge-world.ts";
 import { seedInReview } from "./review-seed.ts";
 import { answer, PR, TICKET, type WorldOptions } from "./review-world.ts";
@@ -124,6 +125,9 @@ export async function undoWorld(options: WorldOptions & { answers?: unknown[] } 
   m.github.merge = async (head) => {
     if (head !== w.github.head) throw new Error("Head branch was modified. Review and try again.");
     const { title } = w.github.pr;
+    // Someone's push lands between the last look at main and this: only then does what goes in differ from
+    // what passed, so that the merge, and not a check that changed its mind, can be what broke main.
+    world.moveOn();
     git("update-ref", "refs/heads/merging", head);
     const commit = merge("merging", PR);
     w.github.merge(); // its branch goes, and GitHub notes when
@@ -169,13 +173,22 @@ export async function undoWorld(options: WorldOptions & { answers?: unknown[] } 
     const passes = pull.labelled || protectedChanges(files).length === 0;
     return passes ? { state: "success", description: "Fine." } : NEEDS_LABEL;
   };
+  const clashes = (pull: UndoPull) => {
+    try {
+      git("merge-tree", "--write-tree", "main", headOf(pull));
+      return false;
+    } catch {
+      return pull.state === "OPEN";
+    }
+  };
   const view = (pull: UndoPull) => {
     const open = github.onUndo === "success" && guardOf(pull).state === "success";
     return {
       ...{ number: pull.number, state: pull.state, isDraft: pull.draft },
       isCrossRepository: pull.fork,
       ...{ baseRefName: pull.base, headRefName: pull.branch, headRefOid: headOf(pull) },
-      ...{ mergeable: "MERGEABLE", mergeStateStatus: open ? "CLEAN" : "BLOCKED", labels: [] },
+      ...{ mergeable: clashes(pull) ? "CONFLICTING" : "MERGEABLE", labels: [] },
+      mergeStateStatus: open ? "CLEAN" : "BLOCKED",
       ...{ mergedAt: null, body: pull.body },
     };
   };
@@ -190,7 +203,9 @@ export async function undoWorld(options: WorldOptions & { answers?: unknown[] } 
     [
       /^rules\/branches\/main/,
       () => {
-        const required_status_checks = github.required.map((context) => ({ context }));
+        const required_status_checks = github.required.map((context) => ({
+          ...{ context, integration_id: ACTIONS },
+        }));
         const parameters = { required_status_checks };
         return [{ type: "deletion" }, { type: "required_status_checks", parameters }];
       },
@@ -387,10 +402,17 @@ export async function undoWorld(options: WorldOptions & { answers?: unknown[] } 
       });
       return commit;
     },
+    /** #7's PR, which main has moved on under, is brought up to date by the engine, passes there and goes in. */
+    async catchesUp(by = m.newMerges({ gh })) {
+      await by.poll();
+      await w.review();
+      m.pass(5 * MINUTE);
+      await by.poll();
+    },
     /** The world's own ticket, #7: reviewed, and its PR #107 merged by the engine itself. */
     async merge107(check: Check = "failure") {
       await w.review();
-      await m.newMerges({ gh }).poll();
+      await world.catchesUp();
       const commit = github.merged.get(PR);
       if (!commit) throw new Error(`not merged: ${m.row()?.why}`);
       github.main.set(commit, check);
@@ -466,7 +488,6 @@ export async function undoWorld(options: WorldOptions & { answers?: unknown[] } 
     },
   };
   await m.set("on");
-  world.moveOn(); // since #7's PR was made
   return world;
 }
 

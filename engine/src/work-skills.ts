@@ -1,6 +1,6 @@
 // How the worker works and the reviewer judges, from published skills, shortened to what a headless
-// run can do. They are text here because both run with skills and slash commands off. Every run pays
-// for these words. pstack's playbooks reach the worker whole instead (conductor/playbooks.ts).
+// run can do. They are text here because neither has the `Skill` tool. Every run
+// pays for these words. The worker has pstack whole as well (conductor/playbooks.ts).
 //
 // Credits, all MIT (the licence is at the end of this file):
 // - Lauren Tan's pstack: `principle-prove-it-works`, `interrogate` and `blast-radius`
@@ -10,12 +10,21 @@
 // - `pr`'s menu of visuals is Dex Horthy's `show-me`, HumanLayer
 //   https://github.com/humanlayer/skills/tree/main/plugins/show-me/skills/show-me
 
-/** The skill that proves a change by using the real app, in a repo that has it: this one, for now. */
-export const PROVING_SKILL = ".claude/skills/verify-istack";
+const PROVING = /^\.claude\/skills\/verify-[\w-]+(?=\/SKILL\.md$)/;
 
 /**
- * The worker's rules, in its brief: the user's own, what wins over a pstack playbook's steps here
- * (the playbooks are copied word for word: playbooks.ts), and the PR body.
+ * The skill that proves a change by using the real app, in a repo that has one: its only folder
+ * `.claude/skills/verify-<app>`, as pstack's `create-verification-skill` names it. `paths` are the repo's
+ * files. With several there is no telling which, so none is it.
+ */
+export function provingSkill(paths: string[]): string | null {
+  const [found, ...more] = paths.flatMap((path) => PROVING.exec(path)?.[0] ?? []);
+  return found && !more.length ? found : null;
+}
+
+/**
+ * The worker's rules, in its brief: the user's own, what wins over pstack here (it is copied word for
+ * word: playbooks.ts), and the PR body.
  */
 export const BUILDER_RULES = `## How to work
 The ticket and \`AGENTS.md\` win where they differ.
@@ -37,14 +46,16 @@ what you tried and mark the criterion inconclusive.
 In the PR, name the pstack rules you followed where they changed a decision.
 
 ## In iStack
-This wins over any playbook step:
-- You own this ticket: you do the fix yourself, even where a step hands it to a subagent.
+This whole brief wins over anything pstack says. Where they clash most:
+- You lead this ticket and own its result, whoever wrote the code: read every diff a helper made.
 - Building several versions (\`arena\`) is there to use, never required, even where a step says
   mandatory. It costs several times as much, so it pays only when a choice is costly to undo.
 - The engine pushes, opens the PR and merges. A finished ticket always gets a PR, a research report's
   included, even where a playbook says none.
-- Skip a step that needs a tool you don't have (Cursor's \`/loop\`, \`/deslop\`, \`control-ui\` or model
-  names, a command this run denies) and name it in the PR.
+- Where pstack uses \`control-ui\`, a browser or Playwright to use an app, use the one command under
+  "Before you hand in": it takes a Playwright script too.
+- Skip a step that needs a tool you don't have (Cursor's \`/loop\` or \`/deslop\`, a profile of a running app, a
+  command this run denies) and name it in the PR.
 - The PR headings below win over a playbook's.
 
 ## The PR body
@@ -56,7 +67,8 @@ headings, spelled this way (iStack reads them):
 - \`## Evidence\`: **Before:** and **After:**, the same test or command failing, then passing, as
   output you saw. Quote only the lines that show it, and take out secrets, home folder paths and anything
   private: the PR may be public, and anything shaped like a secret, even a fake one, stops the push.
-- \`## Test changes\`: every test added, changed or deleted, and why, or "None".
+- \`## Test changes\`: every test added, changed or deleted, and why; every check you made looser or
+  silenced (a limit, a rule, an ignore comment), with its file and why; or "None".
 - \`## Risk and rollback\`: **Door:** two-way (cheap to walk back) or one-way. **Blast radius:** one word,
   then what merging could break elsewhere.
 `;

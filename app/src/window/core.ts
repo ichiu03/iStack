@@ -5,6 +5,7 @@ import type {
   Board,
   BoardTicket,
   Look,
+  RoleTerms,
   TasteAnswer,
   TryState,
   Voice,
@@ -28,11 +29,13 @@ import {
   type Shortcut,
   toTop,
 } from "./core-focus.ts";
+import { lookingPart } from "./core-looking.ts";
 import { plainLog } from "./core-names.ts";
 import { listed, ordered, selectedTicket, takeOrder } from "./core-order.ts";
 import { planPart, planUndone } from "./core-plan.ts";
 import { missCards, missOf } from "./core-planted.ts";
 import { problemsPart } from "./core-problems.ts";
+import { PSTACK_CARD, pstackAnswer, pstackCards } from "./core-pstack.ts";
 import { reportPart } from "./core-report.ts";
 import { roughPart } from "./core-rough.ts";
 import { stand, waitsFor } from "./core-stand.ts";
@@ -52,7 +55,7 @@ import {
 } from "./core-state.ts";
 import { namesPart } from "./core-tags.ts";
 import { tastePart } from "./core-taste.ts";
-import { buildView, noticeOf } from "./core-view.ts";
+import { buildView, type Notice, noticeOf } from "./core-view.ts";
 import { render } from "./h.ts";
 import {
   type AlfredView,
@@ -113,6 +116,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       state.failed = why;
     },
   });
+  const looking = lookingPart({ state, bridge });
   const calls = callPart({ bridge, problems, rough, changed: () => draw() });
 
   /** The board's own name for a ticket it has. */
@@ -355,17 +359,20 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     draw();
   }
 
-  async function readCloud(): Promise<void> {
-    const was = state.cloud;
+  /** Reads what the settings show, each time they open; the cloud's switch at the start too. */
+  async function readAgain<K extends "cloud" | "roles">(what: K, read: () => Promise<State[K]>) {
+    const was = state[what];
     try {
-      const now = await bridge.getCloud();
-      if (state.saving || state.cloud !== was) return; // saved meanwhile
-      state.cloud = now;
+      const now = await read();
+      if (state.saving || state[what] !== was) return; // saved meanwhile
+      state[what] = now;
       draw();
     } catch {
       // What they show stays, and they ask again as they open.
     }
   }
+  const readCloud = () => readAgain("cloud", () => bridge.getCloud());
+  const readRoles = () => readAgain("roles", () => bridge.getRoles());
 
   async function readResults(): Promise<void> {
     const { window } = state.results;
@@ -546,7 +553,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     const left = asked !== null && idOf(asked) !== id;
     if (left) alfred.leaveQuestion(true);
     if (id !== state.selected) Object.assign(state, { whyOpen: false, log: "Loading…" });
-    Object.assign(state, { selected: id, arriving: null, miss: null });
+    Object.assign(state, { selected: id, arriving: null, miss: null, pstackOpen: false });
     swapped = 0;
     turned = true;
     turnedTo(id);
@@ -570,7 +577,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
 
   // --- Panels and settings
 
-  const readSwitches = () => Promise.all([readAutoMerge(), readCloud()]);
+  const readSwitches = () => Promise.all([readAutoMerge(), readCloud(), readRoles()]);
 
   const OPENED: Record<Panel, () => unknown> = {
     ...{ alfred: () => {}, settings: readSwitches, results: readResults, log: readLog },
@@ -711,6 +718,19 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     );
   }
 
+  /** Has `role` run on what they picked, from its next run on; the board says what tickets then run on. */
+  const setRole = (role: string, change: Partial<RoleTerms>): Promise<void> => {
+    const one = state.roles?.roles.find((known) => known.role === role)?.role;
+    if (!one) return Promise.resolve();
+    return save(
+      () => bridge.setRole(one, change),
+      (saved) => {
+        state.roles = saved;
+        quietly(refresh);
+      },
+    );
+  };
+
   const names = namesPart({
     ...{ state, changed: draw, focus: focus.to },
     save: (list, keep) => save(() => bridge.setNames(list), keep, "namesError"),
@@ -753,6 +773,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
   /** Opens what is said of a mistake the check passed, or closes it. */
   function openMiss(id: number): void {
     state.miss = state.miss === id ? null : id;
+    state.pstackOpen = false;
     draw();
     reveal(byTestId(IDS.notice));
   }
@@ -773,7 +794,31 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     );
   }
 
-  const NOTICES = {
+  /** Opens what is said of a newer pstack, or closes it. */
+  function openPstack(): void {
+    state.pstackOpen = !state.pstackOpen;
+    state.miss = null;
+    draw();
+    reveal(byTestId(IDS.notice));
+  }
+
+  /** The user has said whether to use it, or that they want one in use no longer. */
+  function answerPstack(said: { id: number; use: boolean } | null): Promise<void> | undefined {
+    if (!said) return;
+    return bridge.answerPstack(said.id, said.use).then(
+      () => {
+        state.pstackOpen = false;
+        return refresh();
+      },
+      (error) => {
+        state.failed = `Couldn't note that about pstack: ${whyNot(error)}`;
+        draw();
+      },
+    );
+  }
+
+  /** What the button of each does; `other` for its second one. */
+  const NOTICES: Record<Notice["kind"], (other: boolean) => unknown> = {
     failed: () => {
       state.failed = null;
       draw();
@@ -785,9 +830,11 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     proof: () => readProof(true),
     sync,
     planted: seeMiss,
+    pstack: (other) => answerPstack(pstackAnswer(state, other)),
     paused: resumeReviews,
     main: () => {},
     report: () => showPanel("report"),
+    checks: () => {}, // it has no button: only GitHub's settings can switch a check back on
     left: () => {},
     off: () => {},
   };
@@ -796,12 +843,13 @@ export function startCore(root: Element, bridge: IstackBridge): void {
 
   const handlers: Handlers = {
     select: ({ ticket }) => {
+      if (ticket === PSTACK_CARD) return openPstack();
       const miss = missOf(ticket);
       return miss === null ? pick(ticket) : openMiss(miss);
     },
     openGroup: ({ category }) => {
       const [first] = ordered(state, category);
-      const [miss] = category === "needs_yes" ? missCards(state) : [];
+      const [miss] = category === "needs_yes" ? [...missCards(state), ...pstackCards(state)] : [];
       if (!first && miss) return focus.to(`[data-ticket="${miss.id}"]`);
       if (first) pick(idOf(first));
       focus.to(SELECTED);
@@ -835,9 +883,9 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     openRepo: () => {
       if (state.board) window.open(`https://github.com/${state.board.repo}`);
     },
-    notice: () => {
+    notice: ({ other = false }) => {
       const shown = noticeOf(state);
-      if (shown) return NOTICES[shown.kind]();
+      if (shown) return NOTICES[shown.kind](other);
     },
     resultsWindow: ({ window }) => {
       state.results = { window, read: null, error: null };
@@ -845,6 +893,8 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     },
     setLook: ({ look }) => setLook(look),
     toggle: ({ id }) => toggle(id),
+    roleModel: ({ role, model }) => setRole(role, { model }),
+    roleEffort: ({ role, effort }) => setRole(role, { effort }),
     ...names,
     ...autopilot.handlers,
     ...plan,
@@ -880,6 +930,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
     },
     openLink: ({ link }) => window.open(link), // main opens only what it knows the engine gave
     resumeReviews,
+    pstackBack: ({ id }) => answerPstack({ id, use: false }),
   };
 
   /** The user is at the window: what they look at or point at stays where it is (core-order.ts). */
@@ -929,7 +980,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
 
   /** The buttons that go, or swap for another under the pointer, once they are pressed. */
   const ONCE = [
-    ...[IDS.action, IDS.noticeAction, IDS.tastePick],
+    ...[IDS.action, IDS.noticeAction, IDS.tastePick, IDS.reportButton],
     ...[IDS.autopilotAction, IDS.autopilotOff],
   ];
   /** The click before this one was on one of those. */
@@ -980,6 +1031,7 @@ export function startCore(root: Element, bridge: IstackBridge): void {
       rough.poll(),
     ]);
     readProof();
+    quietly(looking.tick);
     setTimeout(poll, POLL_MS);
   }
 

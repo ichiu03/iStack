@@ -407,8 +407,8 @@ describe("what autopilot merges", FLOW, () => {
     expect([m.asked().length, m.state()]).toEqual([1, "merged"]);
   });
 
-  it("isn't high-risk work that one fresh agent passed, and says so", async () => {
-    await ready();
+  it("isn't high-risk work that one fresh agent passed, and says so, until the group it then asks has", async () => {
+    await ready({}, 4);
     await rate(m.w, "high");
     await turnOn();
     const why =
@@ -417,7 +417,10 @@ describe("what autopilot merges", FLOW, () => {
     waiting();
     expect((await m.w.board()).tickets[0]?.run?.merge_wait).toBe(why);
     await m.night.poll();
-    expect(await m.isOn()).toBe(false); // nothing is left but the user's
+    expect(await m.isOn()).toBe(true); // the group is asked by itself
+    await m.w.review();
+    await look();
+    expect([m.state(), m.seen.length]).toEqual(["merged", 4]);
   });
 
   it("is said right in the offer, for what iStack knows of the pull request by then", async () => {
@@ -431,7 +434,8 @@ describe("what autopilot merges", FLOW, () => {
     m.w.inStore((store) => store.dropMerge(FAKE_REPO, m.row()?.pr ?? 0));
     expect(await waits()).toBeNull();
     m.w.inStore((store) => store.raiseRisk(m.w.key, "it changes the sign-in"));
-    expect(await waits()).toBe("high risk, and only one fresh agent passed it");
+    const [ticket] = (await m.view()).offer?.tickets ?? [];
+    expect(ticket).toMatchObject({ waits: null, group: true }); // the group is asked by itself
   });
 
   it("asks for the group's pass again as it claims the merge", async () => {
@@ -505,9 +509,9 @@ describe("what autopilot merges", FLOW, () => {
     await ready();
     await turnOn();
     let done = false;
-    // What `main` gained is asked for after the rest was read, right before the last look.
+    // By the time the last look at the pull request begins, after all the rest was read.
     m.github.before = async (args) => {
-      if (done || !args.at(-1)?.includes("/compare/")) return;
+      if (done || !args.some((one) => one.includes("mergeStateStatus"))) return;
       done = true;
       Object.assign(m.w.github.issue, edit());
     };
@@ -550,7 +554,10 @@ describe("what autopilot merges", FLOW, () => {
     const head = await m.w.push({ "main.md": "Main moved on.\n" });
     m.github.answer = async (args) =>
       args.at(-1)?.endsWith(`/commits/${head}`)
-        ? { parents: [{ sha: before }, { sha: "f".repeat(40) }] }
+        ? {
+            parents: [{ sha: before }, { sha: m.w.github.git("rev-parse", "main") }],
+            committer: { login: "web-flow" },
+          }
         : undefined;
     await m.w.review();
     await look();
@@ -579,7 +586,17 @@ describe("what autopilot merges", FLOW, () => {
     const report = await m.catchUp();
     expect(report.merged).toMatchObject([{ number: TICKET, unasked: words }]);
     expect(report.summary).toContain("1 merged by iStack on autopilot;");
-    expect((await m.w.board()).tickets[0]?.unasked).toBe(words);
+    const shown = async () => (await m.w.board()).tickets[0] ?? {};
+    // Why it was merged is said with it, as of any merge of iStack's.
+    const why_merged = expect.stringMatching(/^iStack merged it by itself\. It was low risk/);
+    expect(report.merged).toMatchObject([{ why_merged }]);
+    expect(await shown()).toMatchObject({ why_merged, unasked: words });
+    m.w.inStore((store) => {
+      for (const row of store.mainWatches(FAKE_REPO)) store.putWatch({ ...row, state: "broke" });
+    });
+    // It broke main, so nothing calls it merged.
+    expect(Object.keys(await shown())).not.toContain("why_merged");
+    expect(Object.keys(await shown())).not.toContain("unasked");
   });
 
   it("says from the start that nobody okayed the plan, as it waits, is ready and is merged", async () => {

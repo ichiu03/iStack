@@ -19,9 +19,10 @@ import { changing, checklist, field, filedNews, withTickets } from "./alfred-par
 import { autopilotSettings } from "./autopilot-parts.ts";
 import { decisionBody } from "./decision-parts.ts";
 import { art, button, choices, icon, part } from "./kitchen-parts.ts";
+import { modelRows } from "./model-rows.ts";
 import { nameForm } from "./name-form.ts";
-import { makeReport, openReport, reportBody } from "./report-parts.ts";
-import { TESTS, testsPart } from "./tests-part.ts";
+import { approvalsLine, makeReport, openReport, reportBody } from "./report-parts.ts";
+import { askedParts } from "./wanted-part.ts";
 
 export function drawBar(view: View, act: Act): VNode {
   const { bar, alfred, panel } = view;
@@ -189,7 +190,7 @@ function drawAnswers(alfred: AlfredView, act: Act): VNode {
   );
 }
 
-function drawDraft({ id, title, goal, reasoning, done, tests }: DraftView): VNode {
+function drawDraft({ id, title, goal, reasoning, done, ...asked }: DraftView): VNode {
   return h(
     "article",
     { key: id, "data-testid": IDS.draft, class: "k-draft" },
@@ -211,15 +212,17 @@ function drawDraft({ id, title, goal, reasoning, done, tests }: DraftView): VNod
         ),
       ),
     ),
-    tests && part(TESTS, testsPart(tests)),
+    ...askedParts(asked, part),
   );
 }
 
-function drawResults({ windows, figures, empty }: ResultsView, act: Act): Child[] {
+function drawResults(view: ResultsView, act: Act): Child[] {
+  const { windows, figures, empty } = view;
   const show = (id: string) => act({ do: "resultsWindow", window: id as ReportWindow });
   return [
     choices(IDS.resultsWindow, "Which results", windows, show),
     figures && h("dl", { key: "figures", class: "k-figures" }, figures.map(drawFigure)),
+    approvalsLine(view, "k-approvals"),
     empty !== null && h("p", { "data-testid": IDS.resultsEmpty, class: "k-board-note" }, empty),
     !figures && empty === null && h("p", { class: "k-board-note" }, "Adding it up…"),
   ];
@@ -238,7 +241,7 @@ function drawFigure({ id, label, value, compared }: Figure): VNode {
 }
 
 function drawSettings(settings: SettingsView, act: Act): Child {
-  const { looks, toggles, names, synced, syncing, error } = settings;
+  const { looks, toggles, models, names, synced, syncing, error } = settings;
   const look = (id: string) => act({ do: "setLook", look: id as Look });
   return h(
     "div",
@@ -253,6 +256,14 @@ function drawSettings(settings: SettingsView, act: Act): Child {
     ),
     autopilotSettings(settings, act, "k-soft"),
     toggles.map((toggle) => drawToggle(toggle, act)),
+    modelRows(models, act, {
+      ...{
+        section: "k-setting-block k-roles",
+        hint: "k-check",
+        row: "k-role",
+        note: "k-unusual",
+      },
+    }),
     h(
       "div",
       { class: "k-setting" },

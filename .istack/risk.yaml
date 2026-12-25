@@ -22,23 +22,45 @@ levels:
       - "engine/src/conductor/autopilot*.ts" # stands in for the user's approvals
       - "engine/src/conductor/plan.ts"       # which plans wait for the user's okay
       - "engine/src/conductor/group.ts"      # who several fresh agents check, and whether they passed
-      - "engine/src/conductor/pr-waits.ts"   # what waits for the user
       - "engine/src/conductor/awake.ts"      # keeps the Mac awake
       - ".claude/skills/alfred/autopilot.sh" # turns autopilot on from a call
+      - "engine/src/conductor/merge-rows.ts"      # keeps what was merged, and what is ready to be
+      - "engine/src/conductor/retest-rows.ts"     # keeps whose turn it is
+      - "engine/src/conductor/latest.ts"     # says whether a check still counts on the newest main
+      - "engine/src/conductor/turns.ts"      # says what is done about one that doesn't, and whose turn it is
+      - "engine/src/conductor/pr-waits.ts"       # says what waits for the user's label
+      - "engine/src/conductor/okayed-tests.ts"   # says which test changes a yes covers
+      - "engine/src/conductor/check-lines.ts"    # finds the changed lines of a check
+      - "engine/src/conductor/named-tests.ts"    # says which tests a ticket names
+      - "engine/src/conductor/clashes.ts"        # holds a review and a merge while files clash
+      - "engine/src/conductor/switched-off.ts"   # holds merges while a check is off
+      - "engine/src/conductor/switched-off-rows.ts"   # keeps which checks are off
+      - "engine/src/conductor/reviews.ts"        # runs the check that judges every change
+      - "engine/src/conductor/review-judge.ts"   # runs its judges
+      - "engine/src/conductor/review-rows.ts"    # keeps what each review said
       - "engine/src/conductor/undo.ts"       # undoes a merge that broke main
       - "engine/src/conductor/undo-git.ts"   # says whether an undo is exact
+      - "engine/src/conductor/undo-words.ts"     # holds merges while main is broken
       - "engine/src/conductor/main-checks.ts"     # says whether main is broken
       - "engine/src/conductor/verdict.ts"    # turns a check's verdict into the next step
+      - "engine/src/conductor/dispute.ts"    # whether a builder disputes what a check found
       - "engine/src/conductor/planted*.ts"   # tests the check that judges every change
       - "engine/src/conductor/risk.ts"       # judges a finished change's risk
       - "engine/src/conductor/claude-worker.ts"   # sign-in and what an agent may do
       - "engine/src/conductor/secrets.ts"    # the secret scan
       - "engine/src/conductor/skill-edit.ts" # changes the skill that proves a change
       - "engine/src/conductor/isolation.ts"  # deletes agents' copies
+      - "engine/src/conductor/settled.ts"    # says whether an agent settled a clash
       - "engine/src/conductor/evidence*.ts"  # reads untrusted evidence, keeps it and deletes it
       - "engine/src/conductor/proof-brief.ts" # what an agent has to show
+      - "engine/src/conductor/wanted-proof.ts" # and what proof the user asked for
       - "engine/src/conductor/proof-desk.ts" # runs an agent's app outside its own sandbox
+      - "engine/src/conductor/prove-tool.ts" # hands a run the tool that shows a change
+      - "engine/src/conductor/browser.ts"    # downloads a program that the engine runs
+      - "engine/src/prove/**"    # the tool itself: says whether a change was shown to work
       - "engine/src/review/**"   # the checking agents
+      - "engine/src/pstack/**"   # which text from outside steers every agent
+      - "engine/src/try/lock.ts" # the sandbox a pull request is tried in
       - "engine/src/work-skills.ts"          # the checking agents' rules
       - "ci/**"                  # judges every change
   medium:

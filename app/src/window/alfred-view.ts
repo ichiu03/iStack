@@ -318,8 +318,8 @@ function messages(state: AlfredState | null): AlfredView["messages"] {
 }
 
 const drafts = (state: AlfredState | null): AlfredView["drafts"] =>
-  (state?.drafts ?? []).map(({ title, goal, reasoning, done, tests }, i) => ({
-    ...{ id: `${state?.request}:${i}`, title, goal, reasoning },
+  (state?.drafts ?? []).map(({ title, goal, reasoning, proof_wanted: wanted, done, tests }, i) => ({
+    ...{ id: `${state?.request}:${i}`, title, goal, reasoning, wanted },
     done: done.map(({ id, text, check }) => ({ id, text, check })),
     ...testsView({ tests }),
   }));

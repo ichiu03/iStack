@@ -2,10 +2,13 @@
 // repo-scoped call; `gh api`, which has no `-R`, names the repo in its path), CI's run for the head
 // by workflow path, `test-guard`'s status, the ticket the PR closes, and a clean copy of the head.
 // Everything read here is data for the reviewer, never instructions to the engine.
-import { forRepo, type Gh, labelValue } from "../gh.ts";
+import { forRepo, type Gh, ticketLabels } from "../gh.ts";
 import { withOutput } from "./ci-log.ts";
 import { copyPr } from "./clone.ts";
+import { withScreenshots } from "./facts.ts";
+import { saidUnder } from "./markdown.ts";
 import type { CiJob, CiResult, Criterion, ReviewInput, ReviewTicket } from "./port.ts";
+import { shownFacts } from "./shown-files.ts";
 
 /** The CI workflow, by path: a PR could add another workflow named "CI". */
 export const CI_WORKFLOW = "ci.yml";
@@ -87,8 +90,10 @@ export function reviewTicket({ body, ...facts }: TicketText): ReviewTicket {
     ...facts,
     goal: parts.get("Goal") ?? "",
     why: parts.get("Why") ?? "",
-    scope: parts.get("Scope") ?? "",
+    scope: parts.get("Scope") ?? parts.get("Limits") ?? "",
     decisions: parts.get("Decisions already made"),
+    known: saidUnder(body, "Already known") ?? undefined,
+    wanted: saidUnder(body, "Proof wanted") ?? undefined,
     criteria: parseCriteria(parts.get("Done criteria") ?? ""),
   };
 }
@@ -106,9 +111,7 @@ export async function readTicket(gh: Gh, repo: string, body: string): Promise<Re
     number: issue.number,
     title: issue.title,
     body: issue.body ?? "",
-    type: labelValue(issue.labels, "type"),
-    risk: labelValue(issue.labels, "risk"),
-    size: labelValue(issue.labels, "size"),
+    ...ticketLabels(issue.labels),
   });
 }
 
@@ -177,6 +180,8 @@ export interface GatherRequest {
   transcript: string | null;
   /** The ticket to judge by, with the body the user approved; else the issue the PR closes. */
   ticket?: TicketText;
+  /** The files kept of what the ticket's runs showed (keptFiles); left out when that isn't known. */
+  kept?: string[];
   /** The review's budget for a ticket of this size (null: no ticket, or no `size:` label). */
   budgetFor: (size: string | null) => ReviewInput["budget"];
   signal: AbortSignal;
@@ -205,10 +210,18 @@ export async function gatherInput(request: GatherRequest): Promise<ReviewInput> 
     env: request.env,
     both: true,
   });
+  const kept = ticket?.wanted ? request.kept : undefined;
+  const pictures = async () => {
+    const shots =
+      ci.runId === null ? null : await withScreenshots(gh, repo, ci.runId, (one) => one);
+    return shots && "files" in shots ? shots.files : [];
+  };
+  const shown =
+    kept && (await shownFacts(pr.body, kept, [copy.clone, copy.before ?? copy.clone], pictures));
   return {
     pr: {
       ...{ repo, number, title: pr.title, body: pr.body, baseRef: pr.baseRefName },
-      ...{ base: copy.mergeBase, head, diff: copy.diff, clone: copy.clone },
+      ...{ base: copy.mergeBase, head, diff: copy.diff, clone: copy.clone, changed: copy.changed },
       ...{ before: copy.before, unsafePackages: copy.unsafePackages },
     },
     ticket,
@@ -216,6 +229,7 @@ export async function gatherInput(request: GatherRequest): Promise<ReviewInput> 
       ci,
       testGuard,
       claims: proofClaims(pr.body),
+      ...(shown && { shown }),
     },
     transcript: request.transcript,
     rules: copy.rules,

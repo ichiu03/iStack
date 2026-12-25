@@ -108,7 +108,8 @@ describe("the report", FLOW, () => {
     expect(await waits()).toMatchObject([{ not_merged: "Not merged: it is a draft." }]);
     m.github.view.isDraft = false;
     m.github.guard = NEEDS_LABEL;
-    const label = "it changes existing tests, so it waits for your tests-approved label";
+    const label =
+      "the test-change guard asks for your yes, so it waits for your tests-approved label";
     expect(await waits()).toMatchObject([{ for: "label", not_merged: `Not merged: ${label}.` }]);
     m.w.inStore((store) => store.pauseReviews(FAKE_REPO, "it broke", "2026-12-22"));
     m.github.guard = { state: "success", description: "" };
@@ -183,7 +184,7 @@ describe("the report", FLOW, () => {
       const report = await m.catchUp();
       const of = <T extends { number: number }>(list: T[], number: number) =>
         list.filter((one) => one.number === number);
-      const broke = "Opus 5.5 failed; see a local file and a local file";
+      const broke = "Opus 5.6 failed; see a local file and a local file";
       expect(of(report.waiting, 20)).toMatchObject([
         { for: "stopped", why: broke, not_merged: null },
       ]);

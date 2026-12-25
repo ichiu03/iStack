@@ -140,7 +140,7 @@ describe("a run of both arms", () => {
     expect(control.prompt).toBe(
       `### Goal\nadd(2, 2) must be 4.\n\nCommit your work on the current branch, and write a PR description to ${box}/pr.md.\n\n${packages}\n`,
     );
-    for (const call of calls) expect(flag(call, "--model")).toBe("claude-opus-5-5");
+    for (const call of calls) expect(flag(call, "--model")).toBe("claude-opus-5-6");
   });
 
   it("gives both arms the same sandbox, allowed list and environment, and a clean Claude config", () => {
@@ -283,7 +283,7 @@ describe("a run of both arms", () => {
       expect(await stat(bundle)).toBeTruthy();
     }
     const run = JSON.parse(await readFile(join(dir, "run.json"), "utf8"));
-    expect(run).toMatchObject({ seed: 7, repeats: 1, cap_usd: 600, model: "claude-opus-5-5" });
+    expect(run).toMatchObject({ seed: 7, repeats: 1, cap_usd: 600, model: "claude-opus-5-6" });
   });
 });
 
@@ -318,7 +318,7 @@ describe("the run's caps", () => {
       const istack = calls.filter((call) => call.arm === "istack");
       const control = calls.filter((call) => call.arm === "control");
       expect(istack.map((call) => call.attempt)).toEqual([1, 2]);
-      expect(flag(istack[1] as BenchCall, "--effort")).toBe("high");
+      expect(flag(istack[1] as BenchCall, "--effort")).toBe("medium");
       expect(control[1]?.prompt).toMatch(/^The previous attempt failed: it committed nothing\n/);
       const lines = await attempts(w);
       expect(byArm(lines, "istack").map((line) => line.hidden_tests)).toEqual(["fail", "pass"]);
