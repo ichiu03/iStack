@@ -19,6 +19,7 @@ import {
   Totals,
 } from "../ledger/claude-code.ts";
 import { costUsd } from "../ledger/prices.ts";
+import { OF_PR, refuseNames } from "../private-names.ts";
 import { CLASH } from "../review/result.ts";
 import { type LockPlaces, locked } from "../try/lock.ts";
 import { branchChange } from "./branch-files.ts";
@@ -33,6 +34,7 @@ import {
   claudeTemp,
   denial,
   deniedActions,
+  letIn,
   logLines,
   lookFile,
   outbox,
@@ -552,8 +554,10 @@ export class ClaudeRun implements WorkerRun {
     const desk =
       process.platform === "darwin" && !look ? await this.#openDesk(clone, playbooks) : [];
     Object.assign(env, desk[0] ? { PROVE_DESK: desk[0] } : browserHere(deps.env));
-    const { engineFiles } = this.context;
-    const sandbox = sandboxFor(clone.dir, clone.tmp, engineFiles, readOnly, desk);
+    const { engineFiles, shut = [] } = this.context;
+    const own = [clone.dir, clone.tmp, outbox(attempt.log), playbooks, claudeTemp(attempt.session)];
+    const made = sandboxFor(clone.dir, clone.tmp, engineFiles, readOnly, desk);
+    const sandbox = letIn(made, shut, own);
     const start = async (told?: News) => {
       const text = await brief(told);
       const options = { playbooks, plugin: true, look, resume: told && resume?.file };
@@ -1359,6 +1363,8 @@ export class ClaudeRun implements WorkerRun {
     const title = (await readHanded(attempt.log, files.title, PR_LIMITS.title)) ?? "";
     const secret = findSecret(`${title}\n${body}`);
     if (secret) throw new Error(`its PR's title or body holds what looks like a secret: ${secret}`);
+    const check = (await github(Promise.resolve(this.clone?.apart?.()))) ?? null;
+    await refuseNames(check, OF_PR, `${title}\n${body}`);
     const dir = this.clone?.dir ?? "";
     return { title: publicText(title, dir), body: publicText(body, dir) };
   }

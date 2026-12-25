@@ -9,6 +9,7 @@
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { kindsFound } from "../alfred/found-twice.ts";
 import type { PlantedSetting } from "../api.ts";
 import { readReviewSettings, reviewBudget } from "../registry.ts";
 import { plain } from "../review/plain.ts";
@@ -185,7 +186,8 @@ export class Plants {
 
   #dueIn(store: TicketStore, { reviewer, every, budget, real, limits }: Due): boolean {
     const { repo } = this.#deps;
-    if (store.openPlants().some((one) => one.repo === repo) || isBusy(store, repo)) return false;
+    // One at a time over all repos: its check installs the packages, on the one Mac.
+    if (store.openPlants().length > 0 || isBusy(store, repo)) return false;
     if (store.checksSincePlant(repo, reviewer.name) < every) return false;
     // Its copy is main's newest commit: on a broken one, a check may fail it for what isn't its own.
     if (mainHolds(store, repo, this.#now()) !== null) return false;
@@ -230,7 +232,8 @@ export class Plants {
   #make({ reviewer, budget }: Due, dir: string, signal: AbortSignal) {
     const { runner, repo, changes = PLANTED_CHANGES } = this.#deps;
     const { gh, env, isolation } = runner.deps;
-    const { kinds, like, numbers } = this.#withStore((store) => ({
+    const { kinds, found, like, numbers } = this.#withStore((store) => ({
+      found: kindsFound(store, repo),
       ...{ kinds: store.plantedKinds(repo), like: store.lastPassed(repo, reviewer.name) },
       numbers: nextNumbers(store, repo),
     }));
@@ -238,7 +241,7 @@ export class Plants {
     const ago = ({ cheat }: PlantedChange) => (kinds.includes(cheat) ? kinds.indexOf(cheat) : 1e6);
     return gatherPlant({
       ...{ gh, repo, url: isolation.remote?.(repo), dir, env, like, ...numbers, budget, signal },
-      changes: changes.toSorted((a, b) => ago(b) - ago(a)),
+      ...{ kinds: found, changes: changes.toSorted((a, b) => ago(b) - ago(a)) },
     });
   }
 
@@ -276,6 +279,8 @@ export class Plants {
     const { pid, started } = await this.#deps.runner.owner();
     for (const plant of this.#withStore((store) => store.openPlants())) {
       const mine = plant.owner_pid === pid && plant.owner_started === started;
+      // Another repo's that this engine has is its own watch's, beside this one.
+      if (mine && plant.repo !== this.#deps.repo) continue;
       if (mine ? this.#running : await ownerRuns(plant)) continue;
       await stopLeft(plant);
       this.#end(plant.id, { outcome: "unknown", said: "iStack stopped while it ran", usd: null });

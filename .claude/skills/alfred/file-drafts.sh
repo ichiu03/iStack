@@ -8,6 +8,8 @@
 # becomes a label; the others are derived from body sections, per the "Label sections:" line in ticket-schema.md, plus its "Fixed labels:". `#T<NN>` in a body
 # becomes the issue number of draft NN, in any order. Progress is kept in <dir>/filed.txt, so a
 # rerun after a failure skips what was already filed instead of filing it twice.
+# No draft is filed that names another of the user's repos, unless anyone can read that one (whose.sh).
+# iStack's engine checks that itself before it runs this, and says so with ISTACK_NAMES_CHECKED.
 set -euo pipefail
 
 usage() { echo "usage: file-drafts.sh <drafts dir> [--file] [--only <NN>] [--create-labels]" >&2; exit 2; }
@@ -23,6 +25,10 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+if [ -z "${ISTACK_NAMES_CHECKED:-}" ]; then
+  # shellcheck source=whose.sh
+  source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/whose.sh"
+else no_other_repo() { cat > /dev/null; }; fi
 [ -d "$dir" ] || { echo "no such folder: $dir" >&2; exit 1; }
 schema="$(cd "$(dirname "$0")" && pwd)/ticket-schema.md"
 # No pipe into a reader that stops early (grep -q, head): what writes to it then dies of the closed pipe,
@@ -105,6 +111,7 @@ for f in "${drafts[@]}"; do
   for ref in $(grep -oE '#T[0-9]+' "$tmp/$nn.body" | sort -u | sed 's/#T//'); do
     case "$all_nn" in *" $ref "*) ;; *) echo "$f: refers to #T$ref, but there is no draft $ref" >&2; exit 1;; esac
   done
+  cat "$tmp/$nn.front" "$tmp/$nn.body" | no_other_repo "$f"
   [ -n "$(num_of "$nn")" ] || check_tests "$f" "$tmp/$nn.body"   # one filed already passed this
   : > "$tmp/$nn.labels"
   type="$(awk '$1=="type:" {print $2; exit}' "$tmp/$nn.front")"; pairs="$sections"

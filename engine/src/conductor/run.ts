@@ -10,10 +10,12 @@ import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promi
 import { rowOf } from "../alfred/correction-rows.ts";
 import type { Attempt, PlanWords, RoutedTicket, RunOutcome, TicketKey } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
-import { type AttemptRow, appendRow, SCHEMA_VERSION } from "../ledger/ledger.ts";
+import { othersPlaces } from "../kept-places.ts";
+import { type AttemptRow, appendRow, rowRepo, SCHEMA_VERSION } from "../ledger/ledger.ts";
 import type { PriceTable } from "../ledger/prices.ts";
 import { pstackHome, pstackInUse } from "../pstack/in-use.ts";
-import { type RunLimits, readRunLimits } from "../registry.ts";
+import { type RunLimits, readRepo, readRunLimits } from "../registry.ts";
+import { reposOf } from "../repos.ts";
 import { roughHome } from "../rough/kept.ts";
 import { forRun, namedIn } from "../rough/on-ticket.ts";
 import { readCloud, readCloudKey } from "../settings.ts";
@@ -200,6 +202,8 @@ interface Live {
   refused?: string;
   /** Why a fix run's PR moved on without it (Superseded). */
   superseded?: string;
+  /** Other repos' folders, which it may not read. */
+  shut: string[];
   started: number;
 }
 
@@ -383,6 +387,7 @@ export class Runner {
       over,
       drafts: [],
       tastes: [],
+      shut: [],
     };
   }
 
@@ -459,6 +464,7 @@ export class Runner {
         this.evidence.folder,
         this.#cloudFolder,
       ],
+      shut: live.shut,
       deps: {
         gh: deps.gh,
         env: deps.env,
@@ -537,10 +543,17 @@ export class Runner {
       await this.#saveKept(live.attempt);
     live.saved = this.#withStore((store) => savedFor(store, live.attempt));
     live.hard = (await readRunLimits(this.deps.registryFile)).hard_multiplier;
+    live.shut = await this.#shut(live.attempt);
     await this.#resume(live);
     // Before there is any work, whose clone could be deleted: its path may hold someone's.
     const older = await makeRoom(this.deps.isolation, live.attempt, toolEnv(this.deps.env));
     if (older) this.#write(live, older);
+  }
+
+  /** The folders that other repos' work is in, too. */
+  async #shut(attempt: Attempt): Promise<string[]> {
+    const { settingsFile, registryFile } = this.deps;
+    return othersPlaces(attempt, settingsFile, await reposOf(settingsFile, registryFile));
   }
 
   /**
@@ -952,7 +965,12 @@ export class Runner {
       this.#write(live, `its copy stays, as iStack couldn't check it: ${message(error)}`);
       return undefined;
     });
-    if (held) this.#write(live, `its copy stays, for it holds ${held.what}: ${attempt.worktree}`);
+    // Not what: a file's path may name another repo, which a log never says. The window tells the user.
+    if (held)
+      this.#write(
+        live,
+        `its copy stays, for it holds work that is nowhere else: ${attempt.worktree}`,
+      );
     if (held !== null) return held ?? null;
     const said = await this.removeCopy(attempt, null, false, worked).then(
       (gone) => (gone ? null : "its copy stays, for something was only just saved in it"),
@@ -1325,6 +1343,7 @@ export class Runner {
         recorded_at: ended.toISOString(),
         ticket: attempt.number,
         pr,
+        ...rowRepo(attempt.repo, await readRepo(this.deps.registryFile)),
         type: ticket?.type ?? null,
         risk: ticket?.risk ?? null,
         size: ticket?.size ?? null,

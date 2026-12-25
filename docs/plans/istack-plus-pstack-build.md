@@ -803,3 +803,7 @@ change 4.2; those stay as built until their replacement is in.
   instant into every folder it is told to stay out of, and the harness took that for the agent's own failure. Checks and other runs could be hit the same way.
   Benchmark results from before may hold such failures.
   Started: the product question that waits for the user (10.6), the outside reviewer's seat (10.10), and big tickets in the benchmark (10.11). Not started: 10.13.
+- 2026-12-25, 03:35: The trivial path (10.5, #177) is in: 64 of 75. Row 18's two parts are in as #173, which closes #170 and #171. The clean-up (#164) has its last
+  check's points fixed: work an agent took back, and a file an amend took out, are asked about before their copy goes; it waits for GitHub's tests, as do
+  #169, #179 and #181.
+- 2026-12-25, 03:40: 10.9's first part, each repo by its own rules, is ready as #182 and gets its fresh check. 10.4's second step joins what came in since.

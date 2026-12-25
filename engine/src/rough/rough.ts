@@ -6,7 +6,7 @@
 import { randomUUID } from "node:crypto";
 import type { AlfredDeps } from "../alfred/alfred.ts";
 import { ByItself, inFolder, leftBehind, payFrom } from "../alfred/by-itself.ts";
-import { CallFile } from "../alfred/call-file.ts";
+import { CallFile, callFile } from "../alfred/call-file.ts";
 import { newFolder } from "../alfred/leftovers.ts";
 import { wordsOf } from "../alfred/words.ts";
 import type { RoughState, RoughView, RoughWork } from "../api.ts";
@@ -15,9 +15,11 @@ import { removeAll } from "../conductor/delete.ts";
 import { moneyLimit, moneyWords, type StartLimits, startLimits } from "../conductor/dispatch.ts";
 import { CLAUDE_TEMP } from "../conductor/isolation.ts";
 import { inStore, Refusal, type TicketStore } from "../conductor/store.ts";
+import { othersTemps } from "../kept-places.ts";
+import { readRepos, sameRepo } from "../repos.ts";
 import { roleTerms } from "../roles.ts";
 import { type Asked, askedFolder, askOf, type RoughSays, takeAsked } from "./asked.ts";
-import { forCall, roughFile } from "./for-call.ts";
+import { forCall } from "./for-call.ts";
 import { keepFiles, letGo, pageOf, roughHome } from "./kept.ts";
 import { type Made, make } from "./make.ts";
 import type { RoughAsk, Rough as Row } from "./rows.ts";
@@ -60,6 +62,8 @@ const asked = (id: string, repo: string, ask: RoughAsk, on_call: boolean, at: st
   ...{ tries: 0, cuts: 0, misses: 0, later: null, ...ENDED, owner_pid: 0, owner_started: "" },
 });
 
+const ANOTHER = "another of your repos";
+
 export class Rough extends ByItself {
   readonly #deps: RoughDeps;
   readonly #limits: typeof ROUGH_LIMITS;
@@ -69,13 +73,15 @@ export class Rough extends ByItself {
   #looked = 0;
   /** What calls about other repos asked for, by those repos: it waits until iStack is on that one. */
   #elsewhere: string[] = [];
+  /** Whether a repo is another of the user's, by the settings; every one but its own while those can't be read. */
+  #another: (repo: string) => boolean = () => false;
 
   constructor(deps: RoughDeps) {
     super(deps);
     this.#deps = deps;
     this.#limits = deps.limits ?? ROUGH_LIMITS;
     this.#home = roughHome(deps.settingsFile);
-    this.#callFile = new CallFile(roughFile(deps.settingsFile));
+    this.#callFile = new CallFile(callFile("rough.md", deps));
   }
 
   #put = (store: TicketStore, row: Row) => store.putRough(row, this.now().toISOString());
@@ -85,10 +91,18 @@ export class Rough extends ByItself {
     this.#noteSleep();
     await this.#recover(); // first: what is asked of one an engine died at is then said of what it is now
     this.#elsewhere = [];
+    this.#another = await this.#others();
     await takeAsked(askedFolder(this.#deps.settingsFile), (one) => this.#take(one));
     this.#endStopped();
     await this.#next();
     await this.#callFile.write(forCall(this.#deps.repo, this.#lately(), this.#leftNote()));
+  }
+
+  async #others(): Promise<(repo: string) => boolean> {
+    const { settingsFile, repo, own = repo } = this.#deps;
+    const known = await readRepos(settingsFile, own).catch(() => null);
+    const all = known && [known.own, ...known.others.map((one) => one.repo)];
+    return (one) => !sameRepo(one, repo) && (!all || all.some((other) => sameRepo(other, one)));
   }
 
   /** Marks what is under way when no look came for a while: this Mac slept, and what he did may break. */
@@ -123,14 +137,17 @@ export class Rough extends ByItself {
 
   /**
    * Whether an ask is for the repo this engine is on, by what is there of that name or, when that is
-   * nothing yet, by the copy the call was in. One that couldn't be read says it to whoever finds it.
+   * nothing yet, by the copy the call was in: one that is a copy of another of the user's repos too is not
+   * taken for ours. One that couldn't be read says it to whoever finds it.
    */
   #isOurs({ id, repos, does }: Asked): boolean {
     const row = inStore(this.#deps.storeFile, (store) => store.rough(id));
     if (row) return row.repo === this.#deps.repo;
-    const ours = this.#deps.repo.toLowerCase();
-    if (repos.some((one) => one.toLowerCase() === ours) || !repos.length) return true;
-    if (does === "make") this.#elsewhere.push(repos[0] as string);
+    const another = repos.some(this.#another);
+    const ours = repos.some((one) => sameRepo(one, this.#deps.repo));
+    if (!another && (ours || !repos.length)) return true;
+    // This is told on calls about our repo, which may be a public one: no name of the user's others.
+    if (does === "make") this.#elsewhere.push(another ? ANOTHER : (repos[0] as string));
     return false;
   }
 
@@ -284,7 +301,8 @@ export class Rough extends ByItself {
   }
 
   async #make(row: Row, signal: AbortSignal): Promise<End> {
-    const { repo, command, engineFiles, url = `https://github.com/${repo}.git` } = this.#deps;
+    const { repo, own = repo, settingsFile, command, engineFiles } = this.#deps;
+    const { url = `https://github.com/${repo}.git` } = this.#deps;
     const over = "it cost more than one rough version may.";
     const purse = { key: spendOf(row), usd: this.#limits.usd, over };
     const paid = payFrom(this.#deps, purse, signal, this.now);
@@ -295,8 +313,9 @@ export class Rough extends ByItself {
       });
     try {
       const terms = await roleTerms("rough", this.#deps);
+      const shut = await othersTemps(() => readRepos(settingsFile, own));
       const made = await inFolder(this.#deps, { dir: row.dir as string, signal, note }, (run) =>
-        make(row, { url, command, engineFiles, terms, paid }, run),
+        make(row, { url, command, engineFiles, shut, terms, paid }, run),
       );
       await keepFiles(this.#home, row, made.files);
       return () => this.#made(made);

@@ -76,7 +76,7 @@ import { buildReport, results } from "./ledger/report.ts";
 import { cleanNames, faultOf } from "./names.ts";
 import type { Problems } from "./problems/problems.ts";
 import { NO_LOOK, noteLook, pstackHome, pstackView } from "./pstack/in-use.ts";
-import { readRegistry } from "./registry.ts";
+import { readRegistry, readRepo } from "./registry.ts";
 import { viewPr } from "./review/gather.ts";
 import { rolesSetting } from "./roles.ts";
 import type { RoughSays } from "./rough/asked.ts";
@@ -258,14 +258,15 @@ async function withApprovals(
   lines: LedgerLine[],
   window: ReportWindow,
   now: Date,
-  { ticketsFile, repo, dispatch }: EngineOptions,
+  { ticketsFile, registryFile, repo, dispatch }: EngineOptions,
 ): Promise<Results> {
+  const own = await readRepo(registryFile);
   const store = openStore(ticketsFile);
   try {
     const { isolation: places, env } = dispatch?.runner.deps ?? {};
     const history = async (since: Date) =>
       places && env ? readHistory({ places, env, repo }, since) : null;
-    const all = await approvals({ store, repo, lines, history }, window, now);
+    const all = await approvals({ store, repo, own, lines, history }, window, now);
     return { ...results(lines, window, now), ...(all && { approvals: all }) };
   } finally {
     store.close();
