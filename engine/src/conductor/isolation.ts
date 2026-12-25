@@ -652,6 +652,9 @@ export async function bringSaved(
   return (await g("merge-base", base, `refs/tags/${SAVED_TAG}`)).trim() !== base;
 }
 
+/** A run asked for a PR, or for its fixes to be pushed, with no commit. */
+export class NoCommits extends Error {}
+
 /**
  * Checks the snapshot before it is pushed: at least one commit, descending from where the clone
  * started, no merges (a merge could bring in a whole other history), within PUSH_LIMITS, and no
@@ -661,7 +664,7 @@ export async function checkIncoming(clone: Clone, tip: string, env: NodeJS.Proce
   const g = (...args: string[]) => git(["-C", clone.mirror, ...SAFE, ...args], hardened(env));
   const range = `${clone.base}..${tip}`;
   const commits = Number((await g("rev-list", "--count", range)).trim());
-  if (commits === 0) throw new Error("it asked for a PR but committed nothing");
+  if (commits === 0) throw new NoCommits("it asked for a PR but committed nothing");
   await g("merge-base", "--is-ancestor", clone.base, tip).catch(() => {
     throw new Error(`its branch doesn't start from ${clone.baseBranch}`);
   });
