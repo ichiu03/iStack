@@ -1191,9 +1191,10 @@ export class ClaudeRun implements WorkerRun {
     );
   }
 
-  answers(text: string): Promise<void> {
+  async answers(text: string): Promise<boolean> {
     const { log } = this.context.attempt;
-    return writePrivate(playbooksDir(log), answersFile(log), text);
+    await writePrivate(playbooksDir(log), answersFile(log), text);
+    return true;
   }
 
   async looked(): Promise<string | null> {

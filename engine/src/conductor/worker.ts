@@ -309,7 +309,8 @@ export interface WorkerRun {
    * (questions.ts). Absent for an agent that can't be: it hears in its next run.
    */
   asking?(): Promise<string | null>;
-  answers?(text: string): Promise<void>;
+  /** Answers whether it can read it. */
+  answers?(text: string): Promise<boolean>;
   /**
    * Sets up its isolation and starts the agent; resolves once it runs, with a promise that
    * resolves when it ends (on its own or stopped). Throws why it couldn't start.

@@ -301,7 +301,8 @@ process calls the engine.
   - `again`, `yes_again` and `last_look` (`last-try.ts`, `board.ts`): that the ticket goes on by itself,
     which try it is and why; why it didn't; and what its used-up tries came to. See "One agent per ticket".
   - `plan` (`PlanView`, by `planView`) and `taste` (`TasteView`, by `tasteView`): what a high-risk ticket's
-    agent plans, and the questions of taste on finished work. See "High risk: a plan first" and "Questions
+    agent plans, and the questions of taste on finished work, and `questions` for the user while it is built
+    ("Product questions"). See "High risk: a plan first" and "Questions
     of taste". In the window: `core-plan.ts`, `core-taste.ts`, `looks/agent-parts.ts`.
     The sentences are made from the reasons `judge` (`run.ts`) writes (`plainWhy`), so a new one there
     needs its sentence. Only a `ticket_problem` shows the agent's own words, for they are what the user
@@ -2069,9 +2070,13 @@ pstack's text steers every agent, so a run works by the newest version, but neve
   written to `answers.md` in the run's read-only playbooks folder, and quoted in the next run's brief.
 - A run that ends by itself with no PR and a question open, or answered since it started, is `waiting`, which is no
   failed try. The next start is held (`questionWait`, start state `question`) while one is open, no answer is
-  still to be told, and that run had nothing else to do (`rested`). Its small parts are checked and land meanwhile.
+  still to be told, no part got a no, and that run had nothing else to do (`rested`): not one cut short, that
+  handed in three parts, or whose whole couldn't be taken. Its small parts are checked and land meanwhile.
 - `POST /conductor/answer` keeps the user's answer as they said it; the first stands, another is a 409. The held
-  start then goes by itself. Who checks the work gets the answers with the ticket's text (`withAnswers`).
+  start then goes by itself. Who checks the work, each part and the whole, gets the answers with
+  the ticket's text (`withAnswers`, under `ANSWERED`), a changed ticket counting over an older one.
+- One given as the run that built the whole ended is in no work: neither `told` to a run that starts nor `heard`
+  by one that works. The start watch then has the finished work changed to it, as a taste's pick is (`pickLate`).
 - `settleQuestions` has the agent's own pick stand: when autopilot covers the ticket (as one is asked, at each
   tick and as a run is claimed), when the whole is handed in, and on "Let it decide". Those join the questions of
   taste. A question asked of a text of the ticket that has changed since is over.

@@ -15,7 +15,7 @@ import {
   waitsItsTurn,
 } from "./dispatch.ts";
 import { launch, type Workers } from "./launch.ts";
-import { ownWait } from "./questions.ts";
+import { ownWait, pickLate } from "./questions.ts";
 import { routingInput } from "./route.ts";
 import type { QueuedStart, StartWait } from "./start-rows.ts";
 import { openStore, Refusal, type TicketStore } from "./store.ts";
@@ -99,6 +99,7 @@ export class Starts {
       const store = openStore(this.#deps.runner.deps.storeFile);
       try {
         const since = this.#deps.runner.now();
+        pickLate(store, this.#deps.repo, since);
         for (const start of store.dueStarts(this.#deps.repo, since)) {
           if (this.#stop.signal.aborted) return;
           await this.#look(store, start, since);

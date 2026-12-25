@@ -1,15 +1,30 @@
 import { writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { questionWait, takeQuestions } from "../../engine/src/conductor/questions.ts";
+import {
+  endQuestions,
+  mayAsk,
+  pickLate,
+  questionWait,
+  takeQuestions,
+  withAnswers,
+} from "../../engine/src/conductor/questions.ts";
+import type { TicketStore } from "../../engine/src/conductor/store.ts";
+import { keepLeft } from "../../engine/src/conductor/taste.ts";
+import { ticketText } from "../../engine/src/review/claude.ts";
+import { reviewTicket } from "../../engine/src/review/gather.ts";
+import type { ReviewInput } from "../../engine/src/review/port.ts";
 import { KEY } from "../../test-support/cant-do-world.ts";
+import { asLeftByADeadEngine, sqlOn } from "../../test-support/one-owner-world.ts";
 import { closeWorlds, type PieceWorld, part, WHOLE } from "../../test-support/piece-world.ts";
+import { TICKET_BODY } from "../../test-support/pr-fake.ts";
 import { ASKED } from "../../test-support/question-file.ts";
 import {
   answer,
   askedWorld,
   askingWorld,
   asks,
+  autopilotOff,
   autopilotOn,
   hears,
   questionsOf,
@@ -130,6 +145,93 @@ describe("a question about the product", LONG, () => {
     await w.close();
   });
 
+  it("goes on with an answer given while it worked also when its run then had nothing to hand in", async () => {
+    const w = await askingWorld(`${asks(C2)}${until("on")}`, WHOLE);
+    const run = w.go();
+    await reached(w, "on");
+    answer(w, { choice: 0 });
+    touch(w, "on");
+    await run;
+    expect(outcomes(w)).toEqual(["waiting"]);
+    await w.go();
+    expect(outcomes(w)).toEqual(["waiting", "pr"]);
+    await w.close();
+  });
+
+  it("changes the finished work to an answer its run never heard, once", async () => {
+    const w = await askedWorld(`${asks(C2)}${WHOLE}`, "echo > none");
+    // As one given in the moment between that run's last look and its end.
+    sqlOn(
+      w.file("conductor.db"),
+      "UPDATE questions SET by = 'user', answer = 'Only the cheapest'; DELETE FROM tastes",
+    );
+    const [run] = w.attempts();
+    if (!run) throw new Error("no run");
+    const how = { pr: true, well: true, handed: false, now: w.clock.now.toISOString() };
+    const left = w.read((s) => endQuestions(s, run, how));
+    const options = ["No, only members", "Yes, everyone", "Only the cheapest"];
+    expect(left).toEqual([{ question: ASKED.question, options }]);
+    w.read((s) => keepLeft(s, run, left));
+    expect(w.state()).toBe("in_review");
+    const look = () => w.read((s) => pickLate(s, KEY.repo, w.clock.now));
+    look();
+    expect(w.state()).toBe("approved");
+    expect((await w.shown()).taste).toMatchObject([{ current: 0, picked: 2, went: "queued" }]);
+    w.hold();
+    look();
+    expect([w.state(), (await w.shown()).taste?.[0]?.picked]).toEqual(["in_review", undefined]);
+  });
+
+  it("leaves finished work as it is when its run heard the answer", async () => {
+    const w = await askingWorld(`${asks(C2)}${until("on")}${hears("Yes, everyone")}${WHOLE}`);
+    const run = w.go();
+    await reached(w, "on");
+    answer(w, { choice: 1 });
+    touch(w, "on");
+    await run;
+    w.read((s) => pickLate(s, KEY.repo, w.clock.now));
+    expect(w.state()).toBe("in_review");
+    expect((await w.shown()).taste).toBeUndefined();
+    await w.close();
+  });
+
+  it("is what who checks the big pull request is told too, under what the ticket decided", async () => {
+    const w = await askedWorld(asks(C2));
+    answer(w, { text: WORDS });
+    const told = () => {
+      const body = w.read((s) => withAnswers(s, KEY, TICKET_BODY)) ?? "";
+      const facts = { number: 7, title: "T", type: null, risk: "low", size: "small" };
+      return ticketText({ ticket: reviewTicket({ ...facts, body }) } as ReviewInput);
+    };
+    expect(told()).toMatch(
+      /## Decided since[\s\S]*> Should a guest[\s\S]*The user answered:\n\n> Only members\./,
+    );
+    expect(told()).toContain("C2. The window shows it.");
+    w.hold();
+    const body = `${w.github.issue.body}\nOnly members see prices.`;
+    w.github.issue = { ...w.github.issue, body };
+    await w.sync();
+    await w.sendOn();
+    expect(told()).toContain("before the ticket was changed: where they differ, the ticket counts");
+  });
+
+  it("holds back no part that got a no, and no run that was cut short or had more to hand in", async () => {
+    const no = await askedWorld(`${asks(C2)}${part(1)}`, REST);
+    no.answers["Title 1"] = "fix";
+    await no.settle();
+    expect(no.pieces()).toEqual(["1 no"]);
+    await no.go();
+    expect(no.brief(2)).toContain('"Title 1", got a no.');
+    const secret = `echo "ghp_${"a1B2c3D4e5".repeat(4)}" >> "$box/pr-body.md"\n`;
+    for (const ends of [`${part(2)}exit 1\n`, `${part(2)}${part(3)}`, `${WHOLE}${secret}`]) {
+      const w = await askedWorld(`${asks(C2)}${part(1)}${ends}`, "echo > none");
+      expect(outcomes(w)).toEqual(["waiting"]);
+      await w.settle();
+      await w.go();
+      expect(outcomes(w)).toHaveLength(2);
+    }
+  });
+
   it("waits for as long as the user doesn't answer, and holds up nothing else", async () => {
     const w = await askedWorld(GOES_ON, REST);
     await w.settle();
@@ -166,6 +268,18 @@ describe("a question about the product", LONG, () => {
     expect(() => answer(w, { choice: 1 })).toThrow(
       "its agent went on with its own answer, “No, only members”. On the finished work you can pick another",
     );
+  });
+
+  it("is over too when the engine stops as that pull request is opened", async () => {
+    const w = await askingWorld(`${asks(C2)}${WHOLE}`);
+    let stopped: Promise<unknown> | undefined;
+    w.github.before = (args) => {
+      if (args[1] === "create") stopped = w.engine.runner.stopAll();
+    };
+    await w.go();
+    await stopped;
+    expect(outcomes(w)).toEqual(["orphaned"]);
+    expect(await decided(w)).toEqual(ITS_OWN);
   });
 
   it("leaves it to its agent on the user's word", async () => {
@@ -213,7 +327,10 @@ describe("a question about the product", LONG, () => {
   it("outlives the engine: the next one reads the same question once, and holds the rest", async () => {
     const w = await askedWorld(GOES_ON, REST);
     await w.close();
+    asLeftByADeadEngine(w.file("conductor.db"), 1);
     const next = w.newEngine();
+    expect(await next.runner.recover()).toBe(1);
+    await next.runner.idle();
     await w.look(12, next);
     await w.go(next);
     expect(outcomes(w)).toEqual(["waiting"]);
@@ -244,6 +361,18 @@ describe("on autopilot, a question about the product", LONG, () => {
     expect(w.brief(2)).toMatch(/^Nobody answers this one\./m);
     expect(await decided(w)).toEqual(ITS_OWN);
   });
+
+  it("is the user's again once autopilot is off, but for one its agent has answered", async () => {
+    const other = { ...ASKED, question: "May a guest write a comment?", waits: ["C2"] };
+    const w = await askingWorld(asks(C2), asks(C2, other));
+    autopilotOn(w);
+    await w.go();
+    autopilotOff(w);
+    await w.go();
+    const open = (await questionsOf(w)).filter((one) => one.answer === undefined);
+    expect(open.map(({ question }) => question)).toEqual([other.question]);
+    await w.close();
+  });
 });
 
 describe("what counts as a question for the user", LONG, () => {
@@ -256,6 +385,12 @@ describe("what counts as a question for the user", LONG, () => {
     const technical = [
       ...["Should `limit` be 5?", "Which of get_price or list_price?", "Use usePrice here?"],
       ...["Change src/price.ts?", "Call price() twice?", "Is ./docs right?"],
+      ...[
+        "Move app/src/window?",
+        "Should docs/plans hold it?",
+        "Rename notes.md?",
+        "Keep start.js?",
+      ],
     ];
     for (const question of technical) expect(why({ ...ASKED, question })).toMatch(/names code/);
     expect(why({ ...ASKED, pick: "Yes, in `price`" })).toMatch(/names code/);
@@ -266,11 +401,36 @@ describe("what counts as a question for the user", LONG, () => {
     expect(why({ ...ASKED, waits: ["C9"] })).toMatch(/must name the done criteria/);
     expect(why({ ...ASKED, why: `ghp_${"a1B2c3D4e5".repeat(4)}` })).toMatch(/password or a key/);
     expect(w.read((s) => s.questions(KEY))).toEqual([]);
-    const fine = ["Does it run on macOS and/or iPhone?", "Is €5 the limit?", "Who may read it?"];
+    const fine = [
+      "Does it run on macOS and/or iPhone?",
+      "Is €5 the limit?",
+      "Does Next.js export it?",
+    ];
     for (const question of fine) expect(why({ ...ASKED, question })).toBeUndefined();
-    expect(why({ ...ASKED, question: "Who may read it" })).toBeUndefined(); // the same one again
+    expect(why({ ...ASKED, question: "Does next.js export it" })).toBeUndefined(); // the same one again
     expect(why({ ...ASKED, question: "Who pays?" })).toMatch(/gets 3 questions/);
     expect(w.read((s) => s.questions(KEY))).toHaveLength(3);
+  });
+
+  it("is for a run that builds the ticket alone", async () => {
+    const w = await askedWorld(asks());
+    const [run] = w.attempts();
+    if (!run) throw new Error("no run");
+    expect(w.read((s) => mayAsk(s, run))).toBe(true);
+    expect(w.read((s) => mayAsk(s, { ...run, fix_pr: 9 }))).toBe(false);
+    const only: ((s: TicketStore) => void)[] = [
+      (s) => s.noteTasteRun(run),
+      (s) => s.startPlan(run),
+      (s) => {
+        s.keepLastLook(run, "It passed.");
+        s.claimLastLook(run);
+      },
+    ];
+    for (const note of only) {
+      const its = await askedWorld(asks());
+      its.read(note);
+      expect(its.read((s) => mayAsk(s, run))).toBe(false);
+    }
   });
 
   it("is told to its agent when it doesn't, and a run with nothing else has failed", async () => {

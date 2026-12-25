@@ -13,8 +13,9 @@ import {
   type TicketKey,
   type TicketState,
 } from "../api.ts";
+import { ANSWERED } from "../review/gather.ts";
 import { ticketBrief } from "../review/markdown.ts";
-import { agentLine } from "./agent-words.ts";
+import { agentLine, namesPath } from "./agent-words.ts";
 import { quoted } from "./brief.ts";
 import { MOST_HANDED } from "./piece-brief.ts";
 import { isNo, piecesWait } from "./piece-words.ts";
@@ -28,22 +29,23 @@ import {
 import { findSecret } from "./secrets.ts";
 import type { StartWait } from "./start-rows.ts";
 import { Refusal, type TicketStore } from "./store.ts";
-import { same } from "./taste.ts";
+import { pickTaste, same, tasteView } from "./taste.ts";
 import type { Asked } from "./taste-rows.ts";
 
 const LONG = { question: 300, option: 120, why: 300 };
 
-/** What gives a question about code away: a code span, a call, a name or a file as code has them, or a path. */
+/** What gives a question about code away: a code span, a call, or a name or a file as code has them. */
 const CODE = [
   /`/,
   /\w\(\)/,
   /\b[a-z\d]+_[a-z\d_]+\b/i,
-  /\b(?!(?:mac|tv|watch|vision)OS\b)[a-z]{2,}\d*[A-Z]\w*/,
-  /\w\.(?:[cm]?[jt]sx?|json|css|html|py|sh|sql|ya?ml|toml)\b/i,
-  /(?:^|\s)(?:~|\.{1,2})?\/\w/,
+  /\b[a-z]{2,}\d*[A-Z][a-z\d]/,
+  /\w\.(?:[cm]?tsx?|[cm]js|jsx|json|css|html|md|py|sh|sql|ya?ml|toml)\b/i,
+  /(?<![\w.])[a-z][\w-]*\.js\b/, // not Next.js
+  /(?:^|\s)~\/\w/,
 ];
 const isAboutCode = (words: string[]) =>
-  words.some((one) => CODE.some((pattern) => pattern.test(one)));
+  words.some((one) => namesPath(one) || CODE.some((pattern) => pattern.test(one)));
 
 const TECHNICAL =
   "it names code, so it is a technical call and yours to make. If it is about what the product should do, ask that in plain words";
@@ -168,22 +170,70 @@ function hasNews(store: TicketStore, key: TicketKey): boolean {
   return store.questions(key).some(({ by, told }) => by !== null && (told ?? Infinity) > last);
 }
 
+/** An answer that is in no run's work: given as the one that built it ended, and not what that went on with. */
+const isLate = ({ by, answer, options, told, heard }: Question) =>
+  by === "user" && told === null && heard === null && answer !== options[0];
+
 /**
  * What a run's end means for its ticket's questions. One that handed in the whole was built on its own answer
  * to each still open; one that ended by itself (`well`) has nothing left but what waits for the user, unless it
- * ended to hear of its small pull requests. Answers those it settled itself, for the user as questions of taste.
+ * ended to hear of its small pull requests, or iStack couldn't take the whole it `handed` in. Answers those it
+ * went on with its own answer to, for the user as questions of taste.
  */
 export function endQuestions(
   store: TicketStore,
   run: Attempt,
-  { pr, well, now }: { pr: boolean; well: boolean; now: string },
+  { pr, well, handed, now }: { pr: boolean; well: boolean; handed: boolean; now: string },
 ): Asked[] {
-  const whole = pr || store.ticketBranch(run)?.attempt === run.attempt;
+  const own = store.ticketBranch(run);
+  const more = store.piecesOf(run).length >= MOST_HANDED || (handed && own?.problem);
+  const whole = pr || own?.attempt === run.attempt;
   if (whole) settleQuestions(store, run, new Date(now));
-  else if (well && store.piecesOf(run).length < MOST_HANDED) store.restOnQuestions(run);
-  return store
-    .questions(run)
-    .flatMap(({ by, question, options }) => (by === "agent" ? [{ question, options }] : []));
+  else if (well && !more) store.restOnQuestions(run);
+  return store.questions(run).flatMap((one) => {
+    const { by, question, options, answer } = one;
+    if (by === "agent") return [{ question, options }];
+    const late = whole && isLate(one);
+    return late ? [{ question, options: [...new Set([...options, answer as string])] }] : [];
+  });
+}
+
+/**
+ * Has finished work changed to an answer that came too late for the run that built it, as the user's pick of
+ * another answer to a question of taste does.
+ */
+export function pickLate(store: TicketStore, of: string, now: Date): void {
+  const done = store
+    .routedTickets()
+    .filter(({ repo, state }) => repo === of && state === "in_review");
+  for (const ticket of done) {
+    const picks = store
+      .questions(ticket)
+      .flatMap((one) => (isLate(one) ? lateTaste(store, ticket, one) : []));
+    if (!picks.length) continue;
+    for (const pick of picks) pickTaste(store, ticket, pick, now);
+    const attempt = Math.max(...picks.map((pick) => pick.attempt));
+    store.tellAnswers({ repo: ticket.repo, number: ticket.number, attempt }); // once: they may undo it
+  }
+}
+
+/** The answer as a pick on the question of taste that endQuestions left for it. */
+function lateTaste(store: TicketStore, ticket: RoutedTicket, { question, answer }: Question) {
+  const its = tasteView(store, ticket).taste ?? [];
+  const one = its.findLast((taste) => same(taste.question) === same(question));
+  const choice = one?.options.indexOf(answer as string) ?? -1;
+  return !one || choice < 0 || choice === one.current ? [] : [{ ...one, choice }];
+}
+
+/** Notes which answers a run that works was told. */
+export function hearAnswers(
+  store: TicketStore,
+  { repo, number, attempt: by_run }: Attempt,
+  asked: readonly Question[],
+): void {
+  for (const { attempt, place, by } of asked) {
+    if (by !== null) store.hearAnswer({ repo, number, attempt, place }, by_run);
+  }
 }
 
 /**
@@ -330,14 +380,17 @@ export const answerQuestion = (
 export function withAnswers(store: TicketStore, key: TicketKey, text: string | null) {
   const told = store.questions(key).filter(({ by }) => by === "user");
   if (text === null || !told.length) return text;
-  const each = told.map(({ question, answer }) =>
-    quoted(`Its agent asked: ${question}\nThe user answered: ${answer}`, 4_000),
-  );
+  const now = bodyNow(store, key);
+  const each = told.map(({ question, answer, body }) => {
+    const old =
+      body === now ? "" : ", before the ticket was changed: where they differ, the ticket counts";
+    return `Its agent asked:\n\n${quoted(question, 500)}\n\nThe user answered${old}:\n\n${quoted(answer ?? "", 8_000)}`;
+  });
   return `${text.trimEnd()}
 
-### Answered since
-What the user answered while it was built, quoted. An answer is part of what the ticket asks for; the
-question is only its agent's words.
+### ${ANSWERED}
+What the user answered while it was built, quoted. An answer is part of what the ticket asks for; a question
+is only its agent's words.
 
 ${each.join("\n\n")}
 `;

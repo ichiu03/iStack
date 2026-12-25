@@ -7,8 +7,8 @@ import type { AttemptKey } from "./store.ts";
 /**
  * `body` is the ticket's text, as a hash, that the question was asked of. `by` is who answered: the user, or
  * the agent, whose own answer (the first option) then stands. `told` is the first run that started knowing the
- * answer, and `rested` the run that ended with nothing left to do but what waits for it. Made when missing as
- * a store is opened.
+ * answer, `heard` the one that was told it while it worked, and `rested` the last that ended with nothing left
+ * to do but what waits for it. Made when missing as a store is opened.
  */
 export const QUESTIONS_TABLE = `CREATE TABLE IF NOT EXISTS questions (
     repo TEXT NOT NULL,
@@ -25,6 +25,7 @@ export const QUESTIONS_TABLE = `CREATE TABLE IF NOT EXISTS questions (
     by TEXT,
     answered_at TEXT,
     told INTEGER,
+    heard INTEGER,
     rested INTEGER,
     PRIMARY KEY (repo, number, attempt, place),
     FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
@@ -59,6 +60,7 @@ export interface Question extends NewQuestion {
   answer: string | null;
   by: "user" | "agent" | null;
   told: number | null;
+  heard: number | null;
   rested: number | null;
 }
 
@@ -74,6 +76,8 @@ export interface QuestionStore {
   settleQuestion(key: QuestionKey, at: string): void;
   /** Notes that a run starts knowing every answer there is. */
   tellAnswers(run: AttemptKey): void;
+  /** Notes that a run that works was told the answer. */
+  hearAnswer(key: QuestionKey, attempt: number): void;
   /** Notes that a run ended with only what waits for an answer left to do. */
   restOnQuestions(run: AttemptKey): void;
 }
@@ -85,7 +89,7 @@ export function questionStore(db: DatabaseSync): QuestionStore {
   const ticket = "repo = :repo AND number = :number";
   const one = `${ticket} AND attempt = :attempt AND place = :place AND by IS NULL`;
   const all = db.prepare(
-    `SELECT attempt, place, question, options, why, waits, body, asked_at, answer, by, told, rested
+    `SELECT attempt, place, question, options, why, waits, body, asked_at, answer, by, told, heard, rested
       FROM questions WHERE ${ticket} ORDER BY attempt, place`,
   );
   const add = db.prepare(
@@ -99,6 +103,10 @@ export function questionStore(db: DatabaseSync): QuestionStore {
   const settle = db.prepare(`UPDATE questions SET by = 'agent', answered_at = :at WHERE ${one}`);
   const tell = db.prepare(
     `UPDATE questions SET told = :attempt WHERE ${ticket} AND by IS NOT NULL AND told IS NULL`,
+  );
+  const hear = db.prepare(
+    `UPDATE questions SET heard = :by_run
+      WHERE ${ticket} AND attempt = :attempt AND place = :place AND heard IS NULL`,
   );
   const rest = db.prepare(`UPDATE questions SET rested = :attempt WHERE ${ticket} AND by IS NULL`);
   const run = ({ repo, number, attempt }: AttemptKey) => ({ repo, number, attempt });
@@ -117,6 +125,7 @@ export function questionStore(db: DatabaseSync): QuestionStore {
       answer.run({ ...run(key), place: key.place, answer: said, at }),
     settleQuestion: (key, at) => settle.run({ ...run(key), place: key.place, at }),
     tellAnswers: (key) => tell.run(run(key)),
+    hearAnswer: (key, by_run) => hear.run({ ...run(key), place: key.place, by_run }),
     restOnQuestions: (key) => rest.run(run(key)),
   };
 }

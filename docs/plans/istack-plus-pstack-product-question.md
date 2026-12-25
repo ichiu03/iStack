@@ -17,7 +17,7 @@ Plain rules, no model. A question counts only when all hold:
 1. It has every part, and holds no secret.
 2. **`waits` names done criteria of the ticket.** What no criterion hangs on is a detail, and the agent's to decide. A
    ticket without criteria needs none.
-3. **It reads without code:** a backtick, a path, a file name or a name_like_this in it means a technical call.
+3. **It reads without code:** a backtick, a path, a file name or a name_like_this (not a product's, as Next.js) in it means a technical call.
 4. It isn't one asked before, and the ticket has had fewer than three.
 
 A refused one is told to the agent with the reason, at once on the Mac. It decides by itself, or asks again in plain
@@ -29,8 +29,8 @@ The agent goes on with every criterion that doesn't wait, and hands its parts in
 and before it ends it reads `answers.md` in its read-only playbooks folder, which iStack writes. When only waiting parts
 are left, it commits and ends. That run is `waiting`, as one that handed in small parts: saved, no failed try, nothing
 running, no money spent. Its parts are checked and land meanwhile. The next start is held (`question`) while one is
-open, nothing answered is still to be told, and the last run ended by itself with nothing else to do. A run that was cut short, had a
-part sent back, or ended because three parts were handed in goes on at once, and is told what is still open.
+open, no answer is still to be told, and the last run ended by itself with nothing else to do. A run that was cut short, had a
+part sent back, handed in three parts, or handed in a whole that couldn't be taken goes on at once, and is told what is still open.
 
 ## How it reaches Ivan
 - **In the window** the ticket is under "Needs you", also while its agent works. It shows the question, what waits, why,
@@ -40,8 +40,8 @@ part sent back, or ended because three parts were handed in goes on at once, and
 
 ## How the answer gets back
 It is kept as he said it. A run that is going finds it in `answers.md` within seconds. With none going, the held start
-goes by itself and the brief quotes every question with its answer. The fresh agents that check the work get the answers
-too, as part of what was asked for: else they would judge it by a ticket that doesn't say.
+goes by itself and the brief quotes every question with its answer. The fresh agents that check the work, each part and the
+whole, get the answers too, as part of what was asked for: else they would judge it by a ticket that doesn't say.
 
 ## What happens when
 | | |
@@ -53,6 +53,7 @@ too, as part of what was asked for: else they would judge it by a ticket that do
 | He never answers | It waits, for nothing |
 | He answers twice | The first stands. The same again is fine; another is refused, saying which one stands |
 | He answers after the piece went on | Refused, saying what it went on with; on finished work he picks another there |
+| He answers just as the whole is handed in | If it isn't the pick, the finished work is changed to it at once, as his pick on a question of taste is |
 | Two are open | Each has its own row. One answer sets the work going again; the other stays open |
 | The engine dies | Rows are written first, and all else is worked out from them. The next engine reads the same file and keeps nothing twice. An answer counts as told once a run started after it, so one given as a run ended is told again |
 

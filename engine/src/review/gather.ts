@@ -83,6 +83,9 @@ export type TicketText = Pick<ReviewTicket, "number" | "title" | "type" | "risk"
   body: string;
 };
 
+/** The section of a ticket's text that holds what the user answered while it was built. */
+export const ANSWERED = "Answered since";
+
 /** The ticket as a review is given it: its body's sections, its done criteria numbered. */
 export function reviewTicket({ body, ...facts }: TicketText): ReviewTicket {
   const parts = sections(body, "###");
@@ -93,6 +96,7 @@ export function reviewTicket({ body, ...facts }: TicketText): ReviewTicket {
     scope: parts.get("Scope") ?? parts.get("Limits") ?? "",
     decisions: parts.get("Decisions already made"),
     known: saidUnder(body, "Already known") ?? undefined,
+    answered: parts.get(ANSWERED),
     wanted: saidUnder(body, "Proof wanted") ?? undefined,
     criteria: parseCriteria(parts.get("Done criteria") ?? ""),
   };

@@ -50,7 +50,14 @@ import { savedOnLanded } from "./piece-take.ts";
 import { piecesNews, piecesOn } from "./piece-words.ts";
 import { afterPlan, builtPlan, PLANNED } from "./plan.ts";
 import { questionsNews } from "./question-brief.ts";
-import { asksUser, endQuestions, mayAsk, standing, takeQuestions } from "./questions.ts";
+import {
+  asksUser,
+  endQuestions,
+  hearAnswers,
+  mayAsk,
+  standing,
+  takeQuestions,
+} from "./questions.ts";
 import { routingInput, toUser } from "./route.ts";
 import { secretInPr } from "./secrets.ts";
 import { keyOf, openStore, type TicketStore } from "./store.ts";
@@ -735,12 +742,11 @@ export class Runner {
     const look = async () => {
       const file = (await work.asking?.()) ?? null;
       const { refused } = this.#takeQuestions(live, file);
-      const news = this.#withStore((store) =>
-        questionsNews(standing(store, live.attempt), refused),
-      );
-      if (news === heard.told || !news) return;
-      await work.answers?.(news);
+      const asked = this.#withStore((store) => standing(store, live.attempt));
+      const news = questionsNews(asked, refused);
+      if (news === heard.told || !news || !(await work.answers?.(news))) return;
       heard.told = news;
+      this.#withStore((store) => hearAnswers(store, live.attempt, asked));
     };
     heard.going = look()
       .catch((error) => this.#write(live, `couldn't look at its questions: ${message(error)}`))
@@ -913,7 +919,8 @@ export class Runner {
       store.transaction(() => {
         if (!store.endAttempt(keyOf(attempt), end)) return false;
         const well = !live.stopped && !outcome.failure;
-        keepSaid(store, live, { outcome: end.outcome, well, picked, decisions, now: ended_at });
+        const how = { outcome: end.outcome, pr: pr !== null, well, picked, decisions };
+        keepSaid(store, live, { ...how, now: ended_at });
         if (pr !== null) checkAgain(store, live, end);
         return true;
       }),
@@ -1681,6 +1688,8 @@ function lookEnd(
 /** How a run ended, for what it leaves: whether it made the user's picks, and its log and unfinished work. */
 interface Leaves {
   outcome: RunOutcome;
+  /** It has a pull request, however it ended. */
+  pr: boolean;
   /** It ended by itself, and didn't fail. */
   well: boolean;
   picked: boolean;
@@ -1695,9 +1704,10 @@ function keepSaid(store: TicketStore, live: Live, how: Leaves): void {
   if (picked) store.madeTastes(attempt);
   if (decisions) store.keepDecisions(keyOf(attempt), decisions);
   store.keepSpotted(attempt, drafts);
-  if (outcome === "pr" || outcome === "waiting") {
-    const own = endQuestions(store, attempt, { ...how, pr: outcome === "pr" });
-    keepLeft(store, attempt, [...own, ...tastes]);
+  const done = outcome === "pr" || outcome === "waiting";
+  if (done || how.pr) {
+    const own = endQuestions(store, attempt, { ...how, handed: live.handed === true });
+    keepLeft(store, attempt, done ? [...own, ...tastes] : own);
   }
   if (outcome === "planned" && planned?.words) {
     store.keepPlan(attempt, planned.words, planned.committed);

@@ -493,7 +493,9 @@ class CloudRun extends ClaudeRun {
   override async asking(): Promise<string | null> {
     return null;
   }
-  override async answers(): Promise<void> {}
+  override async answers(): Promise<boolean> {
+    return false;
+  }
 
   /** Puts what the job handed back where a local agent would have left it. */
   async #take(clone: Clone, result: OpenedResult): Promise<void> {
