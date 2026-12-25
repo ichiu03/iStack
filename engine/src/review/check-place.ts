@@ -178,7 +178,7 @@ export async function dropLeft(checksDir: string): Promise<void> {
  * The first step's settings: it reads its working folders and nothing else of the machine, so not
  * the change either, wherever that is.
  */
-const planSettings = (engineFiles: string[], after: string) =>
+const planSettings = (engineFiles: string[], unseen: string[]) =>
   JSON.stringify({
     permissions: {
       deny: [
@@ -186,7 +186,7 @@ const planSettings = (engineFiles: string[], after: string) =>
         "Skill",
         ...HOME_SECRETS.flatMap((name) => [`Read(~/${name})`, `Read(~/${name}/**)`]),
         ...engineFiles.map((file) => `Read(/${file})`),
-        `Read(/${after}/**)`,
+        ...unseen.map((dir) => `Read(/${dir}/**)`),
       ],
       blockReadsOutsideWorkingDirectories: true,
       disableBypassPermissionsMode: "disable",
@@ -486,7 +486,10 @@ class Room implements CheckPlace {
     return this.#stoppable((run) =>
       askClaude({
         ...{ clone: this.before, model, effort, usd, system, engineFiles, command, ...run },
-        ...{ schema: PLAN_SCHEMA, settings: planSettings(engineFiles, this.#after) },
+        ...{
+          schema: PLAN_SCHEMA,
+          settings: planSettings(engineFiles, this.#hasOwn ? [this.#after] : []),
+        },
         ...{ cwd: join(this.#dir, "plan"), env: this.#env, stdin: brief },
       }),
     );
@@ -548,11 +551,12 @@ class Room implements CheckPlace {
   /**
    * Installs the new version's own packages, when it brings others: in a sandbox (try/packages.ts), as nobody has
    * looked at them. Without them its tests can't run, so nothing here could say yes to it. In a repo whose own
-   * lockfile isn't installed from, neither version has any.
+   * lockfile isn't installed from, neither version has any; and one that holds its packages keeps those.
    */
   async #installNew(): Promise<void> {
     const { clone, before = "" } = this.#input.pr;
-    if (!clone || !(await bringsOthers(before, clone))) return;
+    if (!clone || existsSync(join(clone, "node_modules"))) return;
+    if (!(await bringsOthers(before, clone))) return;
     if (this.#noPackages !== null && (await isRefused(before)) && (await isRefused(clone))) return;
     await cp(clone, this.#after, WITH_LINKS);
     this.stuck = await this.#apart(this.#after, "this change");

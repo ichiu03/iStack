@@ -1902,7 +1902,7 @@ Design: `docs/plans/istack-plus-pstack-big-pr.md`; this is its step 2, so they l
 A package, a lockfile or a pnpm setting that nobody has looked at is installed behind a lock, for the check of
 the change that brings it and for the ticket's runs that begin from it. `installApart` (`engine/src/try/packages.ts`) does it.
 - **Who gets them so.** The fresh agent's new version, when a file pnpm reads other than `package.json` differs from
-  the old version's and it has a lockfile (`bringsOthers`); its old version, when that holds a landed piece's packages; and a run
+  the old version's and it has a lockfile (`bringsOthers`), unless it holds a `node_modules` of its own, which it keeps; its old version, when that holds a landed piece's packages; and a run
   whose branch changed such a file (`unsafeToInstall`). All else is installed as before, once, the new version getting a copy.
   A change to `package.json` alone brings nothing: pnpm refuses one that its lockfile doesn't match. A cloud run's machine is thrown away, so its job installs as before.
 - **The lock** (`registry-lock.ts`) is the benchmark's on Linux (bubblewrap, no network of its own) and "Try it"'s on a Mac

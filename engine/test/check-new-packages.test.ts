@@ -161,8 +161,16 @@ describe("a change that brings no package", LONG, () => {
   });
 });
 
+const from = "    resolution: {commit: 0123abc, repo: git+ssh://git@github.com/a/b}\n";
+
+it("a repo whose own lockfile is never installed from is checked as ever", LONG, async () => {
+  const before = { "pnpm-lock.yaml": `${LOCKFILE}${from}` };
+  const after = { "pnpm-lock.yaml": `${OTHER_LOCKFILE}${from}` };
+  const { result, outside } = await review({ before, after });
+  expect([result.verdict, outside]).toEqual(["ship", []]);
+});
+
 it("a package from elsewhere than the registry gets no answer", LONG, async () => {
-  const from = "    resolution: {commit: 0123abc, repo: git+ssh://git@github.com/a/b}\n";
   const { result, calls } = await review({
     after: { ...BROUGHT, "pnpm-lock.yaml": `${LOCKFILE}${from}` },
   });
