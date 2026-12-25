@@ -190,7 +190,10 @@ function toggles(state: State): SettingsView["toggles"] {
 /** Each role in the user's words, and what it covers. */
 const ROLES: Record<Role, [string, string]> = {
   builder: ["Building", "Tickets, their next tries and their fixes, with any helpers"],
-  checker: ["The final check", "All who check a finished change, and the tests of that check"],
+  checker: [
+    "The final check",
+    "All who check a finished change or a new pstack, and the tests of that check",
+  ],
   alfred: ["Alfred", "His questions and the tickets he writes with you"],
   drafts: ["Drafts from agents’ notes", "Tickets he writes from problems your agents report"],
   rough: ["Rough versions", "The quick sketches and measurements he shows you"],

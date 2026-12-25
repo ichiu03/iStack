@@ -17,7 +17,7 @@ export const DECISIONS_LIMIT = 128 * 1024;
 /** The most characters of a cell that are kept. */
 const CELL = 1000;
 /** pstack's columns, in order (references/decision-log-template.tsv). */
-const HEADER = "ts\tphase\tdecision\twhy\tevidence\tresult";
+export const DECISIONS_HEADER = "ts\tphase\tdecision\twhy\tevidence\tresult";
 /** What `ts` starts with: its log.sh writes the full time, a worker by hand maybe only the day. */
 const TIME = /^\d{4}-\d\d-\d\d/;
 
@@ -45,7 +45,7 @@ export async function takeDecisions({
 /** Its rows with no path of this Mac: one in the run's clone is given as in the repo. */
 function cleaned(text: string, clone: string): KeptLog {
   // A header may come again: log.sh writes one more when it can't see that the file has any.
-  const lines = text.split(/\r\n?|\n/).filter((line) => line.trim() && line !== HEADER);
+  const lines = text.split(/\r\n?|\n/).filter((line) => line.trim() && line !== DECISIONS_HEADER);
   if (!lines.length) return none("The one it left is empty.");
   const cell = (words: string) => handedText(words, clone, CELL);
   const rows = lines
@@ -55,7 +55,7 @@ function cleaned(text: string, clone: string): KeptLog {
   const left = lines.length - rows.length;
   const lost = left === 1 ? "1 line of it" : `${left} lines of it`;
   return {
-    log: [HEADER, ...rows.map((cells) => cells.map(cell).join("\t"))].join("\n"),
+    log: [DECISIONS_HEADER, ...rows.map((cells) => cells.map(cell).join("\t"))].join("\n"),
     note: left ? `${lost} can't be read, so not every decision is here.` : null,
   };
 }
