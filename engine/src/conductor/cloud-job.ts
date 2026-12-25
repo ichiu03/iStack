@@ -454,13 +454,14 @@ class Work {
     const skill = await words("its edit of the skill", skillEditFile(log));
     const looked = await words("what it found", lookFile(log));
     const plan = await words("its plan", planFile(log));
-    // Nothing wrong with this one makes the run a failure: the engine says why none is kept.
+    // Nothing wrong with these makes the run a failure: a dispute is one, and the engine says why there is no log.
     const unread = "(it couldn't be read)";
+    const disputed = await asked(saidFiles(log).disputed, PR_LIMITS.body).catch(() => unread);
     const decisions = await asked(decisionsFile(log), DECISIONS_LIMIT).catch(() => unread);
     const problem = problems.join("; ") || null;
     const { base, branch } = this.#request;
     const rest = { finished: false, exit: null, ...end, problem, base, branch, title, body };
-    const said = { ticketProblem, drafts, taste, skill, looked, plan, decisions };
+    const said = { ticketProblem, drafts, taste, disputed, skill, looked, plan, decisions };
     const more = { restProblem, ...said, resumed: this.resumed };
     const state = JSON.stringify([rest, more, this.#commits.tip, this.#commits.rest, printed]);
     if (state === this.#saved) return;

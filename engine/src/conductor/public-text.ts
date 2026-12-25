@@ -173,3 +173,27 @@ const outsideCode = (text: string) => unmentioned(text, withoutCode(text));
 /** A PR's title or body as it may be public. Twice, since a link's words may be a picture. */
 export const publicText = (text: string, clone: string): string =>
   outsideCode(unlinked(unlinked(noHome(inRepo(text, clone)))));
+
+/**
+ * GitHub's closing keywords, however many in a row, as one left would close it too; then the issue they close,
+ * if they do: `#N`, `owner/repo#N` or its URL.
+ */
+const CLOSER =
+  /\b(?:(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+)+(?:((?:[\w.-]+\/[\w.-]+)?#(\d+)|https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/(\d+))\b)?/gi;
+
+/**
+ * The text with closing keywords for any issue but `number` of `repo` dropped, keeping the reference, so a
+ * PR can't close other issues; and whether it closes that one.
+ */
+export function closingOnly(text: string, repo: string, number: number) {
+  let closes = false;
+  const kept = text.replace(CLOSER, (whole, ref: string | undefined, short, urlRepo, urlNumber) => {
+    if (!ref) return whole;
+    const target = urlRepo ?? (ref.includes("/") ? ref.split("#")[0] : repo);
+    const own =
+      target.toLowerCase() === repo.toLowerCase() && Number(short ?? urlNumber) === number;
+    closes ||= own;
+    return own ? whole : ref;
+  });
+  return { text: kept, closes };
+}

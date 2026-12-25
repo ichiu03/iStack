@@ -245,15 +245,37 @@ interface IssueComment {
 }
 
 /**
- * The PR's review comment: marked, and written by gh's own login (anyone can post a marked
- * comment, and the repo's owner could edit theirs). `gh api` names the repo in its path.
+ * iStack's comment on the PR that starts with `marker`, its review if none is named: written by gh's own
+ * login (anyone can post a marked comment, and the repo's owner could edit theirs). `gh api` names the
+ * repo in its path.
  */
-export async function findReviewComment(gh: Gh, repo: string, pr: number) {
+export async function findReviewComment(
+  gh: Gh,
+  repo: string,
+  pr: number,
+  marker: string = REVIEW_MARKER,
+) {
   const me = (await gh(["api", "user", "--jq", ".login"])).trim();
   const pages = JSON.parse(
     await gh(["api", "--paginate", "--slurp", `repos/${repo}/issues/${pr}/comments`]),
   ) as IssueComment[][];
-  return pages.flat().find((c) => c.user?.login === me && c.body?.startsWith(REVIEW_MARKER));
+  return pages.flat().find((c) => c.user?.login === me && c.body?.startsWith(marker));
+}
+
+async function addComment(gh: Gh, repo: string, pr: number, body: string): Promise<number> {
+  const path = `repos/${repo}/issues/${pr}/comments`;
+  const made = JSON.parse(await gh(["api", "--method", "POST", path, "-f", `body=${body}`]));
+  return (made as IssueComment).id;
+}
+
+/** Posts a comment that starts with `marker`, unless one is there: GitHub may have taken it, its answer lost. */
+export async function postOnce(
+  gh: Gh,
+  repo: string,
+  pr: number,
+  { marker, body }: { marker: string; body: string },
+): Promise<void> {
+  if (!(await findReviewComment(gh, repo, pr, marker))) await addComment(gh, repo, pr, body);
 }
 
 const editComment = (gh: Gh, repo: string, id: number, body: string) =>
@@ -271,9 +293,7 @@ export async function postReview(
     await editComment(gh, repo, existing.id, body);
     return { id: existing.id, action: "edited" };
   }
-  const path = `repos/${repo}/issues/${pr}/comments`;
-  const made = JSON.parse(await gh(["api", "--method", "POST", path, "-f", `body=${body}`]));
-  return { id: (made as IssueComment).id, action: "created" };
+  return { id: await addComment(gh, repo, pr, body), action: "created" };
 }
 
 /** Marks the PR's review comment stale if it judged a commit other than `head`. */

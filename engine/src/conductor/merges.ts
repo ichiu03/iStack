@@ -20,6 +20,7 @@ import { prOf } from "./approval.ts";
 import { checksChanged } from "./check-lines.ts";
 import { CONFLICTS, clashOf, earlierThan, FIRST, leftBefore } from "./clashes.ts";
 import { type GhProblem, ghProblem } from "./gh-problem.ts";
+import { inDispute } from "./group.ts";
 import { type Standing, stillStands } from "./latest.ts";
 import type { MergeRow } from "./merge-rows.ts";
 import { changedFiles } from "./okayed-tests.ts";
@@ -285,6 +286,7 @@ export async function readiness(
     [view.headRefOid !== page.pr.head, "new commits arrived while it was checked"],
     withdrawn(stored) ?? withdrawn(facts.github),
     unreviewed(shipped, view.headRefOid, base),
+    inDispute(store, ticket, shipped),
     [missed, MISSED],
     [files.length >= MOST_FILES, "it changes more files than GitHub lists, so it waits for you"],
     waits,

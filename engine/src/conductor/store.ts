@@ -33,8 +33,9 @@ import { PLANTED_TABLE, type PlantStore, plantStore } from "./planted-rows.ts";
 import { RETESTS_TABLE, type RetestStore, retestStore } from "./retest-rows.ts";
 import {
   CI_TABLE,
-  CONTESTED_TABLE,
+  EARLIER,
   EARLIER_ROUNDS_TABLE,
+  GROUP_TABLES,
   REVIEW_BASE,
   REVIEWS_MIGRATION,
   type ReviewStore,
@@ -448,7 +449,7 @@ function connect(file: string): DatabaseSync {
     db.exec(UNDO_TABLES);
     db.exec(AGAIN_TABLES);
     db.exec(PLAN_TABLES);
-    db.exec(CONTESTED_TABLE);
+    db.exec(GROUP_TABLES);
     db.exec(TASTE_TABLES);
     db.exec(PROBLEM_TABLE);
     db.exec(ROUGH_TABLE);
@@ -514,7 +515,8 @@ export function openStore(file: string): TicketStore {
   const day = db.prepare(
     `SELECT coalesce(sum(spent), 0) AS spent, coalesce(sum(held), 0) AS held FROM (
       SELECT usd AS spent, iif(ended_at IS NULL, ${left}, 0) AS held, started_at FROM attempts
-      UNION ALL SELECT usd - charge, charge, started_at FROM reviews
+      UNION ALL SELECT usd - charge - ${EARLIER}, charge, started_at FROM reviews
+      UNION ALL SELECT usd, 0, started_at FROM earlier_reviews
       UNION ALL SELECT usd - charge, charge, started_at FROM planted_checks
       UNION ALL SELECT usd - charge, charge, started_at FROM pstack_updates
       UNION ALL SELECT iif(ended_at IS NULL, 0, usd), iif(ended_at IS NULL, usd, 0), started_at

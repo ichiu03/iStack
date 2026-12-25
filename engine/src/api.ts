@@ -899,7 +899,7 @@ export interface ReviewView {
   notes: string[];
 }
 
-/** The group of fresh agents on a high-risk or contested ticket, in plain words. */
+/** The group of fresh agents on a high-risk or disputed ticket, or code one failed, in plain words. */
 export interface CheckersView {
   /** How many looked, and why several. */
   title: string;
