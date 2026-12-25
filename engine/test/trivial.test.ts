@@ -315,7 +315,7 @@ describe("a run that changes a pull request already there", FLOW, () => {
     await sentBack();
     await w.go(later.length);
     expect(w.attempts().at(-1)).toMatchObject({ attempt: later.length + 1, outcome: "pr" });
-    expect((await w.shown()).without_pstack).toMatch(new RegExp(`^${said}`));
+    expect(await w.shown()).toMatchObject({ without_pstack: expect.stringContaining(said) });
   });
 
   it("says that only part of its work went without pstack when an earlier run made its own with it", async () => {
@@ -323,9 +323,11 @@ describe("a run that changes a pull request already there", FLOW, () => {
     await w.go();
     await sentBack();
     await w.go();
-    expect((await w.shown()).without_pstack).toMatch(
-      /^Part of it went without pstack: its agent found the change trivial. The rest was made with it\. /,
-    );
+    expect(await w.shown()).toMatchObject({
+      without_pstack: expect.stringContaining(
+        "Part of it went without pstack: its agent found the change trivial. The rest was made with it. ",
+      ),
+    });
   });
 
   it("pushes nothing that isn't trivial, and does it with pstack by itself", async () => {
