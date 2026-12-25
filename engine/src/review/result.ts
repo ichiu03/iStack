@@ -100,7 +100,7 @@ export interface ReviewResult {
   reviewedHead: string;
   /**
    * Which adapter ran (`claude`, `fake`); or `ci` when CI's failures stood in for a review, and CLASH
-   * when a clash with the branch the PR goes into did.
+   * when a clash with the branch the PR goes into did, and OUTSIDE when the outside reviewer's own review did.
    */
   adapter: string;
   model: string | null;
@@ -110,6 +110,9 @@ export interface ReviewResult {
 
 /** The adapter of a `fix` nobody reviewed for: the PR clashes with what has merged since. */
 export const CLASH = "clash";
+
+/** The adapter of a `fix` that the outside reviewer asked for on GitHub (outside.ts). */
+export const OUTSIDE = "outside";
 
 type SchemaType = "object" | "array" | "string" | "integer" | "number" | "boolean";
 

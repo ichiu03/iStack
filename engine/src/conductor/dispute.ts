@@ -5,7 +5,7 @@
 import type { Attempt, TicketKey } from "../api.ts";
 import { LEFT_OUT } from "../review/comment.ts";
 import { plain } from "../review/plain.ts";
-import { CLASH, type ReviewResult } from "../review/result.ts";
+import { CLASH, OUTSIDE, type ReviewResult } from "../review/result.ts";
 import { findings, quoted } from "./brief.ts";
 import { handedText } from "./handed-in.ts";
 import { inQuotes } from "./last-try.ts";
@@ -40,9 +40,9 @@ export function noteDispute(store: TicketStore, attempt: Attempt, said: string):
 export const disputeOf = (store: TicketStore, { repo, number, attempt }: Attempt) =>
   store.disputes(repo, number).find((one) => one.attempt === attempt);
 
-/** Whether one fresh agent found it, by itself: not the whole group, nor CI. */
+/** Whether one fresh agent found it, by itself: not the whole group, nor CI, nor the outside reviewer. */
 const byOne = ({ adapter, group }: ReviewResult) =>
-  adapter !== "ci" && (!group || group.after !== undefined);
+  !["ci", OUTSIDE].includes(adapter) && (!group || group.after !== undefined);
 
 /** What a check found, a line for each. */
 const titles = ({ findings: found, criteria, summary }: ReviewResult) => {

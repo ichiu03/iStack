@@ -21,7 +21,7 @@ import { leftovers } from "./clean-up-parts.ts";
 import { decisionBody } from "./decision-parts.ts";
 import { art, button, choices, icon, part } from "./kitchen-parts.ts";
 import { modelRows } from "./model-rows.ts";
-import { nameForm } from "./name-form.ts";
+import { nameForm, outsider } from "./name-form.ts";
 import { approvalsLine, makeReport, openReport, reportBody } from "./report-parts.ts";
 import { askedParts } from "./wanted-part.ts";
 
@@ -273,6 +273,10 @@ function drawSettings(settings: SettingsView, act: Act): Child {
         ...{ class: "k-soft", disabled: syncing },
       }),
     ),
+    outsider(settings.outsider, act, {
+      ...{ section: "k-setting-block", hint: "k-check", error: "k-error" },
+      ...{ form: "k-staff-add", button: "k-soft" },
+    }),
     leftovers(settings.leftovers, act, { button: "k-soft", error: "k-error" }),
     drawStaff(names, act), // last: it grows with the list
   );

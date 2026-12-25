@@ -75,7 +75,8 @@ process calls the engine.
   (its `one_ways` table), `trivial.ts` (whether a change may go without pstack), `trivial-rows.ts` (its
   `trivial_claims` table), `branch-files.ts` (what a branch changes, before it is pushed), `named-tests.ts` (the existing tests a ticket says change, which the
   user's yes covers: read, and told to the worker), `wanted-proof.ts` (the proof the user wants to see, told to the worker),
-  `okayed-tests.ts` (a finished PR compared with them),
+  `okayed-tests.ts` (a finished PR compared with them), `outside-review.ts` (whether a PR waits for the outside
+  reviewer), `outside-review-rows.ts` (its `outside_waits` and `outside_skips` tables),
   `check-lines.ts` (what a change does to the tests and checks, line by line),
   `switched-off.ts` (checks switched off on GitHub) and `switched-off-rows.ts` (its `checks_off` table),
   `clashes.ts` (open PRs that changed the same file, whose clash is settled first), `clash-run.ts` (what a PR
@@ -123,7 +124,8 @@ process calls the engine.
   claude), `fake.ts`, `gather.ts` and `clone.ts` (the input
   from gh and git), `planted-changes.ts` (the changes that are wrong on purpose: data, for any test of
   what a check catches too) and `plant.ts` (one of them made into that input), `ci-log.ts` (what a failed CI step printed, made safe to quote), `comment.ts` (the PR comment), `diff.ts`, `review-cli.ts`. See "Reviewer"
-  below. Done check: `done-check.ts` (the rules, pure), `plain.ts` (makes PR and reviewer text plain),
+  below. Done check: `done-check.ts` (the rules, pure), `plain.ts` (makes PR and reviewer text plain), `outside.ts` (what the outside reviewer says of a PR),
+  `outside-login.ts` (who may be it),
   `facts.ts` (reads the PR, ticket, CI, guard and proof comment through gh), `markdown.ts` (the
   ticket's goal, reasoning and done criteria, and the PR body's proof rows), `prose.ts` (the body's own
   words as plain sentences, also for `engine/src/try/`), `verdict.ts` (reads a review verdict
@@ -352,7 +354,7 @@ process calls the engine.
     `looks/leftover-parts.ts` for the one and `looks/clean-up-parts.ts` for the other, and their layout in `app/static/base.css`.
   - Agents' name tags (below, Name tags): `GET`/`PUT /settings/names`, the list, and `builder` and
     `reviewer` on a board's ticket. The window's part is `app/src/window/core-tags.ts`; the looks
-    draw its fields, and share `looks/name-form.ts`.
+    draw its fields, and share `looks/name-form.ts`, which has the outside reviewer's field too (`core-outsider.ts`).
 - Alfred's requests (`/alfred…`): `engine/src/alfred/`, `engine/src/server.ts`,
   `.claude/skills/alfred/`.
 - Calls on screen (`GET /calls`, `POST /calls/answer`): `engine/src/calls/`, the skill's
@@ -389,7 +391,7 @@ process calls the engine.
   `retest-rows.ts`, `undo.ts`, `undo-git.ts`,
   `undo-words.ts`, `main-checks.ts`, `pr-waits.ts`, `named-tests.ts`, `okayed-tests.ts`, `check-lines.ts`,
   `switched-off.ts`, `switched-off-rows.ts`, `risk.ts`, `reviews.ts`, `review-judge.ts`, `review-rows.ts`,
-  `trivial.ts`, `trivial-rows.ts`, `branch-files.ts`, `verdict.ts`, `group.ts`, `awake.ts`, `skill-edit.ts`, `proof-brief.ts`, `wanted-proof.ts`, `proof-desk.ts`, `prove-tool.ts`, `browser.ts`, `claude-worker.ts`, `secrets.ts`,
+  `trivial.ts`, `trivial-rows.ts`, `outside-review.ts`, `outside-review-rows.ts`, `branch-files.ts`, `verdict.ts`, `group.ts`, `awake.ts`, `skill-edit.ts`, `proof-brief.ts`, `wanted-proof.ts`, `proof-desk.ts`, `prove-tool.ts`, `browser.ts`, `claude-worker.ts`, `secrets.ts`,
   `isolation.ts` (it runs the secret scan), `left-out.ts` and `put-back.ts` (what is saved of a killed run, and
   how it comes back) and every `planted*.ts`, `evidence*.ts`, `cloud-*.ts` and `autopilot*.ts`; `engine/src/prove/`, what
   proves a change in a web app; `engine/src/try/lock.ts`, the sandbox a pull request is
@@ -914,6 +916,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
 - `role.<role>.model=<id>` and `role.<role>.effort=low|medium|high`: what one of Claude's roles runs on
   instead of the usual ("Models and effort"). Missing means the usual, and so does a model with no
   price or any other effort. The engine refuses to write those (400).
+- `outside_reviewer=<login>`: whose review on GitHub a PR also waits for ("An outside reviewer"). Missing or empty
+  means nobody. A hand-edited line that is no login lets nothing merge past it.
 - `cloud=on|off`: whether tickets run on GitHub's machines ("Runs in the cloud"). Only a valid `on` turns
   it on. `cloud_at_once=<1 to 99>`: the most at once there; 5 when missing or anything else.
   `cloud_key`: the public half of the job's key, written by `pnpm cloud-key`.
@@ -2886,6 +2890,7 @@ skips nothing else: CI, the fresh agent, the newest code and the high-risk list 
   draft, from the branch the ticket's run opened it on, into the default branch, its head is the one
   the review shipped and the done check read, the guard passed (not merely for want of
   `tests-approved`), the done check passed, and GitHub says `MERGEABLE` with `CLEAN` or `HAS_HOOKS`.
+  With an outside reviewer named, that one's review lets it too ("An outside reviewer").
   `UNSTABLE` (a check that isn't required fails or still runs) waits too. So does a run of CI that succeeded
   without its job `check` (`ciGate`, `done-check.ts`): GitHub takes a skipped one for passed. The run needs at
   least one job of that name, each of them `success`, and no more jobs than iStack reads (100). Any other job may
@@ -3039,6 +3044,74 @@ skips nothing else: CI, the fresh agent, the newest code and the high-risk list 
 - As with any merge, the ledger's row stays as it was (`pnpm ledger mark`).
 - The window's switch is "Merge by itself" in every look's settings, among `settings.toggles` (id
   `auto_merge`). Its line says who merges, or `held`, which is read again each time the settings open.
+
+## An outside reviewer
+The user can name one more reviewer, a login on GitHub (`outside_reviewer` in the settings file, nobody by
+default). iStack then merges a PR only once that login has approved its newest commit, on top of
+everything in "Merging by itself". It takes no check away: iStack's own fresh agent still runs the change first.
+With nobody named GitHub isn't asked for reviews at all.
+
+**What the known services really post.** Their pages couldn't be opened from where this was built, so this comes
+from web searches limited to those official pages, read on 2026-12-25 as the results quote them. It hasn't been
+seen on a real PR of iStack's.
+
+| Service, its login | On a finding | On a clean change | Asked by |
+| --- | --- | --- | --- |
+| CodeRabbit, `coderabbitai[bot]` | a review with comments on lines; what it can't put on a line is in the review's text, under "Outside diff range" | nothing but its own summary comment and a commit status. With its automatic approvals on (`reviews.auto_approvals`, off by default, older name `request_changes_workflow`) an approval | `@coderabbitai review`; it reviews each push, and pauses after several |
+| Greptile, `greptile-apps[bot]` | comments on lines, a summary comment with a score | the summary comment, and a status check if set. With `autoApprove` on (off by default) an approval | `@greptileai`; a later push only with `triggerOnUpdates` |
+| Codex, `chatgpt-codex-connector[bot]` | a review with comments on lines | a comment that it found nothing. Its docs name no approval | `@codex review` |
+
+- CodeRabbit: docs.coderabbit.ai, its pages on automatic approvals, the configuration reference, status checks,
+  missing reviews and review commands. Greptile: www.greptile.com/docs, on triggering a review and the
+  `greptile.json` reference. Codex: developers.openai.com/codex and learn.chatgpt.com/docs, on GitHub. That
+  Codex's clean pass is only a comment was seen on public PRs.
+- So with their defaults none of them approves a clean change. The safe reading: only an approval lets a PR go on.
+  A comment, a status, a check run, an emoji or a review that only has words never does: CodeRabbit's reviews on
+  public PRs hold real findings in their words alone ("Inline review comments failed to post", duplicate comments,
+  those outside the diff). The PR waits, and then it is the user's. The settings say what to switch on: each one's
+  automatic approvals, which Codex doesn't have.
+
+**What counts** (`wordOf`, `review/outside.ts`), read in one GraphQL question each time and never kept as a yes:
+- Only reviews and comments on lines whose author is that login to the letter. An app's has `[bot]`, which GitHub
+  shows as the author's kind, so a person called `coderabbitai` isn't CodeRabbit.
+- *It passes* only by its approval of the PR's newest commit, while that stands and it wrote no review with words
+  after it.
+- *It asks for changes*, once it has reviewed the newest commit, while its last deciding review does, or while a
+  comment it left on a line is neither resolved nor outdated and it hasn't approved since. What it then says is
+  outside the diff range goes along. An answer in a conversation is no review.
+- *Only words* on the newest commit, and none of those: no code can tell praise from a problem, so they are the user's
+  to judge. The ticket quotes them.
+- It is judged by what stands now: a dismissed review says nothing, an edited one says what it says now.
+- A PR that doesn't go into the default branch never waits for it. While GitHub doesn't say which branch that is, it waits.
+
+**The seat** (`conductor/outside-review.ts`). `readiness` asks it last, so with the setting, on autopilot and for a
+trivial change alike, no merge goes past it. `#merge` reads the setting once more under its lock, and lets go when the
+user has named somebody else since. The exact undo of a merge that broke main ("When main breaks") doesn't wait for
+it: it brings back code that was there, and main stays broken meanwhile. The review watch acts on it, once iStack's own check has passed the commit:
+- *It waits.* The ticket isn't ready, and says for whom and since when (`outside_waits`). After 10 minutes iStack asks
+  once, by the comment above or, for a person, by requesting their review; when GitHub doesn't take that, the ticket
+  says so. 2 hours after it asked, never before it did, the ticket goes to the user, as it does at once when there are only words:
+  "Merge without it" ("Go on without it" while iStack merges nothing by itself) or "Ask it again". Two hours is room
+  for services that answer in minutes and limit reviews by the hour, and as long as a turn lasts, so its silence holds
+  no other PR for longer.
+- *Without it* (`outside_skips`) holds for that commit and iStack's own updates of its branch on top. Everything else
+  still holds the PR.
+- *Asked again*, words the user has had are no answer any more; it has 2 hours anew.
+- *It asks for changes.* A `fix` by adapter `outside` takes the place of iStack's pass: the same agent, within the same
+  rounds and tries as a finding of iStack's own, then the user, who can have it go on without. The builder's dispute of
+  it is the user's to settle, not the group's, so once they have it go on without, one check looks and no group does
+  (`inDoubt`, `group.ts`). It isn't counted among what iStack's own reviewers found. Taken back
+  before the agent starts, the ticket goes back to review.
+- Its words reach the agent as quoted data, and the window as text. iStack's comment on the PR has none of them.
+
+**The setting** (`GET`/`PUT /settings/outside-reviewer`, `review/outside-login.ts`; in every look's settings) is saved
+only once GitHub knows the login, as GitHub writes it. Refused, saying why: an unknown one, an organization, the user
+themselves (GitHub lets nobody approve their own PR), `github-actions[bot]` (any workflow writes as it, the PR's own
+too), and a service's nickname, which someone else may go by. A login that GitHub answers with another one is
+refused too: its reviews may carry either.
+
+It is for iStack's own repo only (`outsiderOf`): another repo's PRs wait for nobody, so nothing of one repo reaches
+who the user named for the other. A line of its own for another repo can come once the engine works on those.
 
 ## Autopilot
 While autopilot is on, the user's yes to a merge isn't asked for on the tickets it covers, whatever
