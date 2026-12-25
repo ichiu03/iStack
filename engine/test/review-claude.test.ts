@@ -35,7 +35,9 @@ describe("the Claude reviewer's command", () => {
     expect(reviewArgs(run)).toEqual([
       "-p",
       "--output-format",
-      "json",
+      "stream-json",
+      "--verbose",
+      "--include-partial-messages",
       "--restricted",
       "--tools",
       "Read,Glob,Grep",
@@ -199,7 +201,6 @@ async function hostileReview(answer: unknown) {
       transcript: `worker said: ${INJECTION}`,
       signal: new AbortController().signal,
     },
-    budgetFor: () => ({ minutes: 5, usd: 2 }),
     kinds: [],
   });
   const fake = await fakeClaude(root, answer);

@@ -307,12 +307,14 @@ describe("whoever checks one", FLOW, () => {
     // The pull request's own number and words aside, the engine's side of it has the same shape.
     expect(shape({ ...second, transcript: null })).toEqual(shape({ ...first, transcript: null }));
     expect(second).toMatchObject({
-      ...{ budget: first?.budget, rules: first?.rules },
+      rules: first?.rules,
       pr: { baseRef: first?.pr.baseRef, number: 109 },
       ticket: { number: 108, risk: "low", size: "S" },
       proof: { ci: first?.proof.ci, testGuard: first?.proof.testGuard },
     });
     expect(second?.pr.head).toMatch(/^[0-9a-f]{40}$/);
+    // Neither is told of a budget: the day's limit is the only one.
+    for (const input of [first, second]) expect(input).not.toHaveProperty("budget");
   });
 });
 

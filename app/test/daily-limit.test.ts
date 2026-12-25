@@ -54,13 +54,6 @@ describe("the daily money limit's switch", () => {
     });
   });
 
-  it("says what is set aside for work going on, apart from what is spent", async () => {
-    const { shown } = await settingsWith({ held_usd: 15 });
-    expect(shown()?.hint).toContain(
-      "$12.50 of $200.00 spent today, $15.00 set aside for work going on. ",
-    );
-  });
-
   it.each([
     ["charge", "These are real charges"],
     ["mixed", "Part Claude plan usage at API prices, part real charges"],

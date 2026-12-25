@@ -116,7 +116,7 @@ describe("a run cut short", () => {
     });
   });
 
-  it("by its time budget with nothing to show is to be made smaller", async () => {
+  it("by its silence with nothing to show can be tried again", async () => {
     await x.start(HANGS);
     await vi.waitFor(() => expect(existsSync(x.file("hanging"))).toBe(true), 20_000);
     await changes();
@@ -125,7 +125,7 @@ describe("a run cut short", () => {
     await rm(x.file("hanging"));
     expect(await waits()).toMatchObject({
       ...{ what: expect.stringMatching(/nothing to show/), said: null },
-      recommended: { pick: "Send it back, and ask for a smaller piece." },
+      recommended: { pick: "Try again." },
     });
   });
 });

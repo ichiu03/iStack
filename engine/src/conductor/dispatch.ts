@@ -7,8 +7,12 @@ import { type RunLimits, readCostKind, readRunLimits } from "../registry.ts";
 import { readDailyLimit } from "../settings.ts";
 import { changedSinceYes, isAgain } from "./again.ts";
 import { settledFirst, settles } from "./clash-turns.ts";
-import { fullUsd } from "./cloud-kept.ts";
-import { nextBudget, planStep } from "./plan.ts";
+import { cloudLimits } from "./cloud-limits.ts";
+import { dayStart } from "./day-spend.ts";
+
+export { dayStart } from "./day-spend.ts";
+
+import { planStep } from "./plan.ts";
 import { ownWait, settleQuestions } from "./questions.ts";
 import { macNeed, type RoutingInput, refreshTerms, toUser } from "./route.ts";
 import type { StartWait } from "./start-rows.ts";
@@ -34,22 +38,73 @@ export interface CloudRoom {
   at_once: number;
 }
 
-/** The registry's limits as the user has them: `daily_cap_usd` is null while the daily limit is off. */
-export type StartLimits = Omit<RunLimits, "daily_cap_usd"> & { daily_cap_usd: number | null };
-
-/** The project's registry and the user's settings. */
-interface LimitFiles {
-  registryFile: string;
-  settingsFile: string;
+/** The daily limit as the user has it. */
+export interface DayLimit {
+  /** Null while the user has it off. */
+  daily_cap_usd: number | null;
+  /** Why iStack can't tell whether it is reached: then it holds everything up, as if it were. */
+  unknown?: string | undefined;
 }
 
-export async function startLimits({
-  registryFile,
-  settingsFile,
-}: LimitFiles): Promise<StartLimits> {
+/** The registry's limits as the user has them. */
+export type StartLimits = Omit<RunLimits, "daily_cap_usd"> & DayLimit;
+
+/** The project's registry and the user's settings, and what work is priced by. */
+export interface LimitFiles {
+  registryFile: string;
+  settingsFile: string;
+  prices?: () => Promise<unknown>;
+}
+
+/** The last limits each registry gave, for what is going while it can't be read. */
+const lastRead = new Map<string, RunLimits>();
+
+async function readLimits(registryFile: string): Promise<RunLimits> {
   const limits = await readRunLimits(registryFile);
-  const on = (await readDailyLimit(settingsFile)) === "on";
-  return { ...limits, daily_cap_usd: on ? limits.daily_cap_usd : null };
+  lastRead.set(registryFile, limits);
+  return limits;
+}
+
+/** The registry's limits, or while it is wrong the last it gave, with what is `wrong` with it. */
+export async function limitsNow(
+  registryFile: string,
+): Promise<{ limits: RunLimits | null; wrong?: string }> {
+  try {
+    return { limits: await readLimits(registryFile) };
+  } catch (error) {
+    const wrong = `iStack can't read its limits: ${(error as Error).message}`;
+    return { limits: lastRead.get(registryFile) ?? null, wrong };
+  }
+}
+
+/** Why what work costs can't be told now: it would then count as nothing, and never reach the limit. */
+const unpriced = async ({ prices }: LimitFiles): Promise<string | undefined> =>
+  prices?.().then(
+    () => undefined,
+    (error: Error) => `iStack can't tell what work costs: ${error.message}`,
+  );
+
+/** What a start goes by. Throws while the registry is wrong: nothing starts by an old one. */
+export async function startLimits(files: LimitFiles): Promise<StartLimits> {
+  const limits = await readLimits(files.registryFile);
+  if ((await readDailyLimit(files.settingsFile)) !== "on")
+    return { ...limits, daily_cap_usd: null };
+  return { ...limits, unknown: await unpriced(files) };
+}
+
+/** The daily limit for what is going, which goes by the last one iStack could read; `wrong` says that it does. */
+export async function goingLimit(files: LimitFiles): Promise<DayLimit & { wrong?: string }> {
+  const { limits, wrong } = await limitsNow(files.registryFile);
+  const said = wrong === undefined ? {} : { wrong };
+  if ((await readDailyLimit(files.settingsFile)) !== "on") return { daily_cap_usd: null, ...said };
+  if (!limits) return { daily_cap_usd: 0, unknown: wrong, ...said };
+  return { daily_cap_usd: limits.daily_cap_usd, unknown: await unpriced(files), ...said };
+}
+
+/** What keeps iStack from telling where the daily limit stands, or what may run, for the user; undefined while nothing does. */
+export async function limitTrouble(files: LimitFiles): Promise<string | undefined> {
+  const { wrong, unknown } = await goingLimit(files);
+  return wrong ?? unknown;
 }
 
 /** What a claim checks a ticket against, besides the store. */
@@ -108,61 +163,58 @@ export function misfit(
   const off = input.unavailable.get(route.agent);
   if (off) return off;
   if (store.routeIsStale(ticket.repo, ticket.number)) return "its labels changed since routing";
-  if (route.minutes === null || route.usd === null) return "its route has no budget";
 }
 
-/** The start of the local day containing `now`, as an ISO time: the daily cap's day. */
-export function dayStart(now: Date): string {
-  const day = new Date(now);
-  day.setHours(0, 0, 0, 0);
-  return day.toISOString();
-}
+/** Today's dollars so far. */
+export const spentToday = (store: TicketStore, now: Date): number =>
+  store.spentSince(dayStart(now));
 
-/** Today's dollars: spent so far, and set aside for work going on (`hard` as in spentSince). */
-export function today(store: TicketStore, hard: number, now: Date) {
-  const since = dayStart(now);
-  const held = store.heldSince(since, hard);
-  return { spent: store.spentSince(since, hard) - held, held };
-}
-
-/** The daily limit as it holds up work that may cost `usd`. */
+/** The daily limit as it holds work up. */
 export interface MoneyLimit {
-  usd: number;
   spent: number;
-  held: number;
   cap: number;
+  /** What a run in the cloud counts at from its start, when it is that which doesn't fit. */
+  usd?: number;
+  /** Why nobody can tell whether it is reached (DayLimit). */
+  unknown?: string;
 }
 
 /**
- * How the daily limit holds up work that may cost `usd`; null when that fits beside what today has
- * spent and set aside, or the user has the limit off.
+ * How the daily limit holds up work; null while today has room, or the user has the limit off. `usd` is what
+ * a run in the cloud may cost, all of which has to fit (cloud-limits.ts).
  */
 export function moneyLimit(
   store: TicketStore,
-  usd: number,
-  { daily_cap_usd: cap, hard_multiplier }: Pick<StartLimits, "daily_cap_usd" | "hard_multiplier">,
+  { daily_cap_usd: cap, unknown }: DayLimit,
   now: Date,
+  usd = 0,
 ): MoneyLimit | null {
   if (cap === null) return null;
-  const { spent, held } = today(store, hard_multiplier, now);
-  return spent + held + usd > cap ? { usd, spent, held, cap } : null;
+  const spent = spentToday(store, now);
+  if (unknown !== undefined) return { spent, cap, unknown };
+  if (spent >= cap) return { spent, cap };
+  return spent + usd > cap ? { spent, cap, usd } : null;
 }
 
 const dollars = (usd: number) => `$${usd.toFixed(2)}`;
 
-/** Why the daily limit holds a run up, in plain words, and when there may be room for it. */
-export function moneyWords({ usd, spent, held, cap }: MoneyLimit): {
+/** Why the daily limit holds work up, in plain words, and when there is room for it: `righted`, once that is put right. */
+export function moneyWords({ usd, spent, cap, unknown }: MoneyLimit): {
   why: string;
-  room: "never" | "tomorrow" | "sooner";
+  room: "never" | "tomorrow" | "righted";
 } {
-  const most = `it may cost up to ${dollars(usd)}`;
-  if (usd > cap) return { why: `${most} and the daily limit is $${cap}`, room: "never" };
+  if (unknown !== undefined) return { why: unknown, room: "righted" };
+  if (cap === 0) return { why: "the daily limit is $0, so nothing may run", room: "never" };
+  const most = `it may cost up to ${dollars(usd ?? 0)} in the cloud`;
+  if (usd !== undefined && usd > cap)
+    return { why: `${most} and the daily limit is $${cap}`, room: "never" };
   const today = `${dollars(spent)} is spent today`;
-  if (spent >= cap) return { why: `${today} and the daily limit is $${cap}`, room: "tomorrow" };
-  const past = `${most}, which would pass the daily limit of $${cap}`;
-  if (spent + usd > cap) return { why: `${today} and ${past}`, room: "tomorrow" };
-  const aside = `${dollars(held)} is set aside for work going on`;
-  return { why: `${today}, ${aside}, and ${past}`, room: "sooner" };
+  return {
+    why: usd
+      ? `${today} and ${most}, which would pass the daily limit of $${cap}`
+      : `${today} and the daily limit is $${cap}`,
+    room: "tomorrow",
+  };
 }
 
 /**
@@ -182,8 +234,7 @@ function inCloud(
 export type Limit = { slots: number; cloud: boolean } | MoneyLimit;
 
 /**
- * The limit the ticket's next run would break now, where it would go, or null. The run counts as the
- * most it may cost, its budget times `hard_multiplier`, so runs that start at once see each other.
+ * The limit that holds the ticket's next run up now, where it would go, or null.
  */
 export function limitReached(
   store: TicketStore,
@@ -192,22 +243,21 @@ export function limitReached(
   now: Date,
 ): Limit | null {
   const { agent } = ticket.route as Route;
-  const { usd } = nextBudget(store, ticket, limits.hard_multiplier);
   const there = inCloud(store, ticket, cloud);
   const slots = there ? cloud.at_once : (limits.concurrency[agent as string] ?? 1);
   if (store.runningIn(there ? "cloud" : "mac", agent as string) >= slots) {
     return { slots, cloud: there };
   }
-  return moneyLimit(store, usd * limits.hard_multiplier, limits, now);
+  return moneyLimit(store, limits, now, there ? cloudLimits(store, ticket).usd : 0);
 }
 
-/** What is said of a run or a review whose most dollars are more than the daily limit. */
+/** What is said of a run in the cloud whose most dollars are more than the daily limit. */
 export const NEVER_FITS = "can't start while the limit is on";
 
 const RUN_AGAIN = {
   never: `it ${NEVER_FITS}`,
   tomorrow: "try again tomorrow",
-  sooner: "try again once some of it ends, or tomorrow",
+  righted: "try again once that is put right",
 };
 
 /** Turns down a run that would break the agent's concurrency or the daily limit. */
@@ -219,8 +269,8 @@ function checkLimits(store: TicketStore, ticket: RoutedTicket, run: ClaimInput, 
     const going = `${ticket.route?.agent} is already running ${limit.slots}${where}`;
     throw new Refusal(409, `${going}, its concurrency; try once one ends`);
   }
-  const { spent, cap } = limit;
-  if (spent >= cap) {
+  const { spent, cap, unknown } = limit;
+  if (unknown === undefined && cap > 0 && spent >= cap) {
     const why = `${dollars(spent)} spent today, the daily cap is $${cap}`;
     throw new Refusal(409, `${why}: no new runs until tomorrow`);
   }
@@ -240,18 +290,17 @@ export async function dailyLimitSetting(
     readDailyLimit(settingsFile),
     readCostKind(registryFile, agents),
   ]);
-  const { spent, held } = today(store, limits.hard_multiplier, now);
   const limit_usd = limits.daily_cap_usd;
-  return { daily_limit, limit_usd, today_usd: spent, held_usd: held, cost };
+  return { daily_limit, limit_usd, today_usd: spentToday(store, now), cost };
 }
 
 /**
- * The ticket's next attempt: its own number, branch, clone, log, session and budget.
+ * The ticket's next attempt: its own number, branch, clone, log and session.
  */
 function nextAttempt(
   store: TicketStore,
   ticket: RoutedTicket,
-  { places, owner, limits }: ClaimInput,
+  { places, owner, cloud }: ClaimInput,
   now: Date,
 ) {
   const { repo, number } = ticket;
@@ -260,7 +309,7 @@ function nextAttempt(
   const attempt = (store.attempts(repo, number).at(-1)?.attempt ?? 0) + 1;
   const fix = changeOf(store, ticket);
   const slug = `issue-${number}-${attempt}`;
-  const { minutes, usd } = nextBudget(store, ticket, limits.hard_multiplier);
+  const most = inCloud(store, ticket, cloud) ? cloudLimits(store, ticket) : { minutes: 0, usd: 0 };
   const made: NewAttempt = {
     repo,
     number,
@@ -268,8 +317,8 @@ function nextAttempt(
     agent,
     model: route.model as string,
     effort: route.effort as NonNullable<typeof route.effort>,
-    minutes,
-    usd_budget: usd,
+    minutes: most.minutes,
+    usd_budget: most.usd,
     // AGENTS.md's branch convention; the ledger joins on it. A fix run works on its PR's branch.
     branch:
       fix?.branch ??
@@ -486,7 +535,7 @@ function noteRun(store: TicketStore, ticket: RoutedTicket, next: NewAttempt, run
   if (inCloud(store, ticket, run.cloud)) {
     store.startCloudRun(next);
     // From here on, so that two starts at once see each other's.
-    store.setAttemptUsd(next, Number(fullUsd(next.usd_budget, run.limits.hard_multiplier)));
+    store.setAttemptUsd(next, next.usd_budget);
   }
   store.nameAgent(next, run.names ?? [], before);
   store.claimLastLook(next);
@@ -496,7 +545,7 @@ function noteRun(store: TicketStore, ticket: RoutedTicket, next: NewAttempt, run
  * Moves an approved ticket to `running` and records its attempt, in one `BEGIN IMMEDIATE`
  * transaction that re-reads it first. An issue filed by someone the conductor doesn't trust goes
  * to the user; a ticket that no longer fits its route (issue not open or edited since approval,
- * agent off, labels changed, no budget) goes back to `awaiting_approval`; both with the reason. One
+ * agent off, labels changed) goes back to `awaiting_approval`; both with the reason. One
  * whose run would fix a PR that has moved on (fixMoved) goes back to `in_review`. One that waits for
  * tickets that haven't merged (waits.ts), or for another's clash to be settled, stays `approved`, with a
  * start queued if it had none, or goes to the user when it could never start. The run of a high-risk

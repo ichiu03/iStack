@@ -1,6 +1,7 @@
 // The store's `pstack_updates` table: one row for each newer pstack iStack looked at (newest.ts), and what
 // became of it. The last one taken is what runs work by.
 import type { DatabaseSync } from "node:sqlite";
+import type { BeginDay } from "../conductor/day-spend.ts";
 
 /** Made when missing as a store is opened, as `planted_checks` is: an engine without it opens the store. */
 export const PSTACK_TABLE = `CREATE TABLE IF NOT EXISTS pstack_updates (
@@ -49,7 +50,7 @@ export interface UpdateEnd {
   changed?: string;
   /** What is odd or wrong in it, each in a sentence. */
   why?: string[];
-  /** What the check cost; null when it ran and never said: then its whole budget counts. */
+  /** What the check cost; null when it ran and never said: then what it had cost so far stands. */
   usd: number | null;
   ended_at: string;
 }
@@ -65,8 +66,10 @@ export interface Update extends NewUpdate {
 }
 
 export interface UpdateStore {
-  /** Records one as being looked at, with `charge` counted in its dollars; answers its id. */
-  startUpdate(update: NewUpdate, charge: number): number;
+  /** Records one as being looked at, with what that has cost so far; answers its id. */
+  startUpdate(update: NewUpdate, usd: number): number;
+  /** Keeps what the check of one has cost so far, at `at`. */
+  setUpdateSpent(id: number, usd: number, at: Date): void;
   setUpdatePid(id: number, pid: number, started: string): void;
   /** Ends one that is still open; false when it isn't. */
   endUpdate(id: number, end: UpdateEnd): boolean;
@@ -81,16 +84,19 @@ export interface UpdateStore {
 }
 
 /** The store's methods for them, on its connection. */
-export function updateStore(db: DatabaseSync): UpdateStore {
+export function updateStore(db: DatabaseSync, beginDay: BeginDay): UpdateStore {
   const start = db.prepare(
     `INSERT INTO pstack_updates (tree, commit_id, version, manifest, shipped, usd, charge, owner_pid,
-      owner_started, started_at) VALUES (:tree, :commit_id, :version, :manifest, :shipped, :charge, :charge,
+      owner_started, started_at) VALUES (:tree, :commit_id, :version, :manifest, :shipped, :usd, 0,
       :owner_pid, :owner_started, :started_at)`,
   );
   const ran = db.prepare("UPDATE pstack_updates SET pid = :pid, pid_started = :at WHERE id = :id");
   const end = db.prepare(
-    `UPDATE pstack_updates SET outcome = :outcome, changed = :changed, why = :why, charge = 0,
+    `UPDATE pstack_updates SET outcome = :outcome, changed = :changed, why = :why,
       ended_at = :ended_at, usd = coalesce(:usd, usd) WHERE id = :id AND ended_at IS NULL`,
+  );
+  const spent = db.prepare(
+    "UPDATE pstack_updates SET usd = :usd WHERE id = :id AND ended_at IS NULL",
   );
   const all = db.prepare("SELECT * FROM pstack_updates WHERE shipped = :shipped ORDER BY id DESC");
   const open = db.prepare("SELECT * FROM pstack_updates WHERE ended_at IS NULL ORDER BY id");
@@ -107,10 +113,16 @@ export function updateStore(db: DatabaseSync): UpdateStore {
     return { ...rest, why: JSON.parse(why) };
   };
   return {
-    startUpdate: (update, charge) => Number(start.run({ ...update, charge }).lastInsertRowid),
+    startUpdate: (update, usd) => Number(start.run({ ...update, usd }).lastInsertRowid),
+    setUpdateSpent(id, usd, at) {
+      beginDay(at);
+      spent.run({ id, usd });
+    },
     setUpdatePid: (id, pid, at) => ran.run({ id, pid, at }),
-    endUpdate: (id, { changed = "", why = [], ...how }) =>
-      Number(end.run({ id, ...how, changed, why: JSON.stringify(why) }).changes) === 1,
+    endUpdate(id, { changed = "", why = [], ...how }) {
+      beginDay(new Date(how.ended_at));
+      return Number(end.run({ id, ...how, changed, why: JSON.stringify(why) }).changes) === 1;
+    },
     updates: (shipped) => all.all({ shipped }).map(read),
     openUpdates: () => open.all().map(read),
     tookUpdate: (since, until) => {

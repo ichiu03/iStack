@@ -2,9 +2,9 @@
 // by its label or by what its pull request changes, or whose builder disputes a check, gets all of them, and
 // so does code a check failed already; after a small fix, and nothing else, one looks again. Every other
 // ticket gets one fresh agent. See docs/architecture.md, "The group".
-import type { CheckersView, Ticket, TicketKey } from "../api.ts";
+import type { CheckersView, TicketKey } from "../api.ts";
 import type { Gh } from "../gh.ts";
-import { ASKS, type Asked, checkerLine, GROUP } from "../review/group.ts";
+import { type Asked, checkerLine, GROUP } from "../review/group.ts";
 import { plain } from "../review/plain.ts";
 import { type Checker, OUTSIDE } from "../review/result.ts";
 import { findings, quoted } from "./brief.ts";
@@ -220,32 +220,6 @@ export function groupPassed(
 export function inDispute(store: TicketStore, key: TicketKey, ship: Review | null): string | null {
   if (!ship || !inDoubt(store, key).length || groupPassed(store, key, ship)) return null;
   return "a problem a check found is in dispute, and no group of fresh agents has passed it since";
-}
-
-/** All a review may cost: of a group, each asked twice, so that it never stops halfway for money. */
-export const mayCost = ({ usd }: { usd: number }, group: Pick<Asked, "angles"> | null) =>
-  usd * (group ? group.angles.length * ASKS : 1);
-
-/**
- * What the ticket's next review may cost, as far as the store knows who gets the group: the `most`, and
- * the `least` when a small fix since the whole group looked needs only one of them, or when the group is
- * only for code that a check failed and that has changed since.
- */
-export function nextCost(
-  store: TicketStore,
-  { repo, number, risk }: TicketKey & Pick<Ticket, "risk">,
-  budget: { usd: number },
-): { most: number; least: number } {
-  const [group, one] = [mayCost(budget, { angles: GROUP }), mayCost(budget, null)];
-  const judged = store.judgedReviews(repo, number);
-  const high = risk === "high" || store.raisedRisk(repo, number) !== null;
-  if (high || inDoubt(store, { repo, number }).length)
-    return {
-      most: group,
-      least: judged.some(isWhole) ? mayCost(budget, { angles: ["fix"] }) : group,
-    };
-  const base = judged[0]?.base ?? "";
-  return { most: store.failedHeads(repo, number, base).length ? group : one, least: one };
 }
 
 /** What a high-risk pull request that autopilot covers says besides, while the group hasn't passed it. */

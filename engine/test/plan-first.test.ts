@@ -227,38 +227,28 @@ describe("the okay to a plan", { timeout: 60_000 }, () => {
 });
 
 describe("a run that plans", { timeout: 60_000 }, () => {
-  it("has a small budget of its own, counts toward the day, and isn't one of the tries", async () => {
+  it("has no limit of its own, counts toward the day, and isn't one of the tries", async () => {
     await start("plans", "nothing", "nothing", "looks");
     await w.go();
     const [call] = await w.calls();
-    expect(Number(flagOf(call?.args, "--max-budget-usd"))).toBeCloseTo(3);
-    expect(call?.brief).toContain("It is stopped at 15 min or $3.00.");
-    const [first] = w.attempts();
-    const { route } = await w.shown();
-    expect([first?.minutes, first?.usd_budget]).not.toEqual([route?.minutes, route?.usd]);
+    expect(call?.args).not.toContain("--max-budget-usd");
+    expect(call?.brief).toContain("The run has no time or money limit of its own.");
     expect(w.read((store) => store.spentSince("2026-01-01"))).toBeGreaterThan(0);
     await w.approve();
     await w.go();
-    expect(w.attempts()[1]).toMatchObject({ minutes: route?.minutes, usd_budget: route?.usd });
     expect(await w.shown()).toMatchObject({ again: { try: 2, most: 2 } });
     await w.go(3);
     expect(outcomes()).toEqual(["planned", "failed", "failed", "looked"]);
     expect((await w.shown()).last_look?.tries).toHaveLength(2);
   });
 
-  it("is stopped at 15 minutes, with what it had written by then", async () => {
+  it("is stopped once it goes quiet, with what it had written by then", async () => {
     await plansAndHangs();
-    const real = Date.now;
-    let ahead = 13 * 60_000;
-    const clock = vi.spyOn(Date, "now").mockImplementation(() => real() + ahead);
-    try {
-      expect(outcomes()).toEqual(["running"]);
-      ahead = 15.1 * 60_000;
-      await vi.waitFor(() => expect(outcomes()).toEqual(["planned"]), { timeout: 20_000 });
-    } finally {
-      clock.mockRestore();
-      await w.runner.stopAll();
-    }
+    expect(outcomes()).toEqual(["running"]);
+    const { timing } = w.runner.deps;
+    Object.assign(timing ?? {}, { minuteMs: 5 }); // 40 of quiet are 200 ms
+    await vi.waitFor(() => expect(outcomes()).toEqual(["planned"]), { timeout: 20_000 });
+    expect(await w.log(1)).toMatch(/^stopping: it said nothing for \d+ minutes$/m);
   });
 
   /** Has the plan's run have cost `usd`. */
@@ -268,18 +258,15 @@ describe("a run that plans", { timeout: 60_000 }, () => {
     db.close();
   };
 
-  it("takes what is left of the day when only it fits: the build waits, with its own cost", async () => {
-    await start("plans", "plans", "pr");
+  it("leaves the build to wait once the day's limit is reached", async () => {
+    await start("plans", "pr");
     await w.go();
-    spent(196.9); // of $200, and the plan may take $3
-    await change("Do less.");
-    await w.go();
-    expect(outcomes()).toEqual(["planned", "planned"]);
+    spent(200);
     await w.approve();
     await w.go();
-    expect(outcomes()).toHaveLength(2);
+    expect(outcomes()).toEqual(["planned"]);
     expect((await w.shown()).start).toMatchObject({
-      ...{ state: "daily_limit", why: expect.stringMatching(/may cost up to \$(15|37\.50)/) },
+      ...{ state: "daily_limit", why: expect.stringContaining("$200.00 is spent today") },
     });
   });
 
@@ -324,8 +311,7 @@ describe("a run that plans", { timeout: 60_000 }, () => {
     await w.approve();
     await w.go();
     const [, , build] = w.attempts();
-    const { route } = await w.shown();
-    expect(build).toMatchObject({ outcome: "pr", minutes: route?.minutes, usd_budget: route?.usd });
+    expect(build).toMatchObject({ outcome: "pr" });
   });
 });
 

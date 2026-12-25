@@ -144,10 +144,10 @@ function stored(number: number) {
 }
 
 /**
- * Dispatches #7, whose run hangs, then lets its time budget run out (45 min × 1.5 is now
- * 67.5 ms, long past) and waits until the run has been stopped and recorded.
+ * Dispatches #7, whose run hangs, then lets the time it may say nothing run out (40 minutes are now 40 ms)
+ * and waits until the run has been stopped and recorded.
  */
-async function runPastItsTime(): Promise<void> {
+async function runGoesQuiet(): Promise<void> {
   await approve(7);
   expect((await dispatch(7)).status).toBe(200);
   // The worker and its child; node takes a while to start under a loaded test run.
@@ -204,8 +204,6 @@ const FLAGS = [
   "medium",
   "--session-id",
   expect.stringMatching(/^[0-9a-f-]{36}$/),
-  "--max-budget-usd",
-  "15.00",
   "--allowedTools",
   "Edit(/**)",
   "Write(/**)",
@@ -323,8 +321,8 @@ describe(`POST ${ROUTES.conductorDispatch}`, RUNS, () => {
     const outbox = join(file("runs"), "owner", "repo", "issue-7-1.out");
     for (const part of [
       "# Ticket #7 of owner/repo: Issue 7",
-      "Effort: medium. Budget: 45 min and $10",
-      "stopped at 67.5 min or $15.00",
+      "Effort: medium. The run has no time or money limit of its own.",
+      "say\n  something, or have a long command print, at least every 30 minutes.",
       "You don't push and you don't open the PR",
       "reach only the npm registry",
       "(`pnpm test`, `pnpm lint`)",
@@ -463,26 +461,29 @@ describe(`POST ${ROUTES.conductorDispatch}`, RUNS, () => {
   });
 });
 
-describe("budgets", RUNS, () => {
-  it("stops a run past its minutes × hard_multiplier, with its child processes", async () => {
+describe("what stops a run", RUNS, () => {
+  it("stops a run that goes quiet, with its child processes", async () => {
     await w.plan({ 7: ["slow"] });
-    await runPastItsTime();
+    await runGoesQuiet();
     const attempt = stored(7).attempts[0];
     expect(attempt).toMatchObject({
-      outcome: "killed",
-      reason: "past its time budget, 45 min × 1.5",
+      outcome: "quiet",
+      reason: expect.stringMatching(/^it said nothing for \d+ minutes$/),
     });
     const pids = await w.pids();
     await expect.poll(() => pids.filter(isAlive)).toEqual([]);
     expect(stored(7).state).toBe("approved"); // the next try, by itself
   });
 
-  it("stops a run past its dollars × hard_multiplier", async () => {
+  it("stops a run at the daily limit, with its child processes", async () => {
     await w.plan({ 7: ["costly"] });
     await approve(7);
+    const store = openStore(file("conductor.db"));
+    store.startAlfredRun("the day so far", 170, new Date().toISOString());
+    store.close();
     const attempt = await runToEnd(7);
-    expect(attempt.outcome).toBe("killed");
-    expect(attempt.reason).toBe("past its dollar budget, $40.01 > $10 × 1.5");
+    expect(attempt.outcome).toBe("paused");
+    expect(attempt.reason).toBe("the daily limit is reached: $210.01 of $200 is spent today");
     const pids = await w.pids();
     expect(pids).toHaveLength(2);
     await expect.poll(() => pids.filter(isAlive)).toEqual([]);
@@ -710,10 +711,10 @@ describe("how a run ends", RUNS, () => {
   it("moves a run that was stopped but already has a PR to in_review", async () => {
     await w.plan({ 7: ["slow"] });
     await writeFile(w.prsFile, JSON.stringify({ [BRANCH]: 107 }));
-    await runPastItsTime();
+    await runGoesQuiet();
     expect(stored(7)).toMatchObject({
       state: "in_review",
-      attempts: [{ outcome: "killed", pr: 107 }],
+      attempts: [{ outcome: "quiet", pr: 107 }],
     });
   });
 
@@ -732,14 +733,23 @@ describe("how a run ends", RUNS, () => {
     });
   });
 
-  it("keeps running when its prices can't be loaded, and says so in the log", async () => {
-    prices = () => Promise.reject(new Error("prices.yaml is missing"));
-    await approve(7);
-    const attempt = await runToEnd(7);
-    expect(attempt).toMatchObject({ outcome: "pr", pr: 107 });
-    const log = await readFile(attempt.log, "utf8");
-    expect(log.match(/can't price this run: prices.yaml is missing/g)).toHaveLength(1);
-  });
+  it.each([
+    ["off, keeps running", "pr", { outcome: "pr", pr: 107 }, "can't price this run: "],
+    // It is at work until it is stopped: one that is done first hands in its work instead.
+    ["on, is paused", "slow", { outcome: "paused", pr: null }, "ended: paused .*"],
+  ])(
+    "with the daily limit %s when its prices can't be loaded, and says so in the log",
+    async (how, does, end, said) => {
+      await w.plan({ 7: [does] });
+      await writeFile(file("settings"), `daily_limit=${how.split(",")[0]}\n`);
+      prices = () => Promise.reject(new Error("prices.yaml is missing"));
+      await approve(7);
+      const attempt = await runToEnd(7);
+      expect(attempt).toMatchObject(end);
+      const log = await readFile(attempt.log, "utf8");
+      expect(log.match(new RegExp(`${said}prices.yaml is missing`, "g"))).toHaveLength(1);
+    },
+  );
 });
 
 describe("after an engine restart", () => {
@@ -1246,8 +1256,8 @@ describe("what the engine trusts of a run's repository and outbox", RUNS, () => 
 
   it("opens no PR for a run that asked for one but was stopped", async () => {
     await w.plan({ 7: ["slow-pr"] });
-    await runPastItsTime();
-    expect(stored(7).attempts).toMatchObject([{ outcome: "killed", pr: null }]);
+    await runGoesQuiet();
+    expect(stored(7).attempts).toMatchObject([{ outcome: "quiet", pr: null }]);
     expect(ghCalls.some((args) => args[1] === "create")).toBe(false);
     expect(refs(w.origin).trim()).toBe("refs/heads/main");
   });

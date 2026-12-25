@@ -43,7 +43,7 @@ it("someone else reads his first drafts once, with only them, the repo and the c
   expect(system).toContain("# Readiness checklist");
   expect(system).not.toContain("# Ticket schema");
   expect(flag(call, "--tools")).toBe("Read,Glob,Grep");
-  expect(flag(call, "--max-budget-usd")).toBe("0.75");
+  expect(call.args).not.toContain("--max-budget-usd");
   expect(call.clone).toContain("AGENTS.md");
   const told = flag((await a.claudeCalls())[0] as ClaudeCall, "--append-system-prompt");
   expect(told).not.toContain("Be the fresh reader yourself");
@@ -78,7 +78,7 @@ it("a gap that is the user's choice is asked, and the drafts wait for the answer
 it.each([
   ["it fails", { result: { is_error: true, subtype: "error_during_execution" } }, 0.25],
   ["it answers something else", { answer: { fine: true } }, 0.25],
-  ["too little is left for it", { answer: { gaps: GAPS } }, 2.3],
+  ["the day's limit is reached before it", { answer: { gaps: GAPS } }, 200],
 ])("when %s, the drafts are there and Alfred says nobody else read them", async (_, turn, usd) => {
   a = await alfredWorld([{ answer: drafts("One"), usd }]);
   await a.reader(turn);

@@ -7,15 +7,11 @@
 import { kindsFound } from "../alfred/found-twice.ts";
 import type { RoutedTicket, TicketKey } from "../api.ts";
 import { forRepo } from "../gh.ts";
-import {
-  type ReviewSettings,
-  readReviewSettings,
-  readRunLimits,
-  reviewBudget,
-} from "../registry.ts";
+import { type ReviewSettings, readReviewSettings, readRunLimits } from "../registry.ts";
 import { type PrView, readCi, viewPr } from "../review/gather.ts";
 import type { CiResult, Reviewer } from "../review/port.ts";
 import { reviewerNamed } from "../review/reviewers.ts";
+import { NO_DAY, noDayFor, untilLimit } from "./check-limit.ts";
 import { toolEnv } from "./claude-worker.ts";
 import { moneyLimit, startLimits } from "./dispatch.ts";
 import { NOT_SHOWN } from "./evidence.ts";
@@ -248,7 +244,7 @@ export class Pieces extends Watch<PiecesDeps> {
     const why = message(error);
     if (error instanceof Theirs) {
       if (piece) await this.#over(waiting, { state: "theirs", reason: why });
-      else await this.#toUser(waiting, `someone else ${why}`);
+      else await this.#toUser(waiting, `attempt ${run.attempt} waiting: someone else ${why}`);
       return;
     }
     if (isOutside(error)) return;
@@ -281,14 +277,14 @@ export class Pieces extends Watch<PiecesDeps> {
     if (isUsers) await this.#label(run.number);
   }
 
-  /** Gives the ticket to the user, unless it has gone on since. */
+  /** Gives the ticket to the user for that reason, unless it has gone on since. */
   async #toUser(waiting: Waiting, why: string): Promise<void> {
-    const { repo, number, attempt } = waiting.run;
+    const { repo, number } = waiting.run;
     const gave = this.#tx((store) => {
       const ticket = store.routedTicket(repo, number);
       if (!ticket || !this.#waiting(store, ticket, waiting)) return false;
       store.setState(repo, number, "running", this.#now()); // where a run's end goes on from
-      toUser(store, ticket, `attempt ${attempt} waiting: ${why}`, this.#now());
+      toUser(store, ticket, why, this.#now());
       return true;
     });
     if (gave) await this.#label(number);
@@ -421,39 +417,40 @@ export class Pieces extends Watch<PiecesDeps> {
       await this.#over(waiting, { state: "folded", reason: reviewer });
       return;
     }
-    const usd = ci === "red" ? 0 : reviewBudget(settings, this.#size(piece)).usd;
+    const started_at = this.#now().toISOString();
     const claimed = this.#tx((store) => {
       if (this.stopped || !this.#waiting(store, piece, waiting)) return false;
       const busy = store.openReviews().length + piecesInCheck(store) >= settings.concurrency;
-      if (usd && (busy || moneyLimit(store, usd, limits, this.#now()))) return false;
+      // With CI red no agent runs: that takes no slot and costs nothing.
+      if (ci === "green" && (busy || moneyLimit(store, limits, this.#now()))) return false;
       store.keepCheckCost(piece);
       store.changePiece(piece, {
         ...{ state: "checking", owner_pid: owner.pid, owner_started: owner.started },
-        ...{ pid: null, pid_started: null, started_at: this.#now().toISOString() },
-        ...{ usd, charge: usd },
+        ...{ pid: null, pid_started: null, started_at, usd: 0 },
       });
       return true;
     });
     if (!claimed) return;
     const abort = new AbortController();
     const asked = typeof reviewer === "string" ? NOBODY : reviewer;
-    const now = { ...piece, state: "checking" as const };
-    const end = this.#judge(now, { ...waiting, piece: now }, { settings, asked, abort })
+    const now = { ...piece, state: "checking" as const, started_at };
+    const end = this.#judge(now, { ...waiting, piece: now }, { ci, asked, abort })
       .catch((error) => this.#say(`#${piece.number}`, message(error)))
       .finally(() => this.#checks.delete(idOf(piece)));
     this.#checks.set(idOf(piece), { abort, end });
   }
 
-  #size = ({ repo, number }: TicketKey) =>
-    this.#withStore((store) => store.ticket(repo, number)?.size ?? null);
-
-  /** One check to its end, and what its answer makes of the piece. */
+  /** One check to its end, or until the daily limit is reached, and what its answer makes of the piece. */
   async #judge(
     piece: PieceRow,
     waiting: Waiting,
-    how: { settings: ReviewSettings; asked: Reviewer; abort: AbortController },
+    {
+      ci,
+      asked: reviewer,
+      abort,
+    }: { ci: "green" | "red"; asked: Reviewer; abort: AbortController },
   ): Promise<void> {
-    const { signal } = how.abort;
+    const { signal } = abort;
     const { repo, number } = piece;
     const [ticket, approved, kinds] = this.#withStore((store) => [
       store.routedTicket(repo, number) as RoutedTicket,
@@ -465,12 +462,24 @@ export class Pieces extends Watch<PiecesDeps> {
         .then((at) => at && this.#tx((s) => s.changePiece(piece, { pid, pid_started: at })))
         .catch((error) => this.#say(`#${number}`, message(error)));
     };
-    const { settings, asked: reviewer } = how;
+    const spent = (usd: number) =>
+      this.#tx((store) => store.setPieceSpent(piece, usd, this.#now()));
     const its = piece as PieceRow & { pr: number; tip: string };
-    const got = await checkPiece(this.deps.runner.deps, {
-      ...{ ticket, piece: its, approved, kinds, settings, reviewer, signal, started },
-    }).catch((error) => ({ usd: 0, answer: undefined, error }));
-    this.#paid(piece, got.usd);
+    const { deps } = this.deps.runner;
+    const check = checkPiece(deps, {
+      ...{ ticket, piece: its, approved, kinds, reviewer, signal, started, spent },
+    });
+    let limited = false;
+    const stop = () => {
+      limited = true;
+      abort.abort();
+    };
+    const got = await (ci === "red" ? check : untilLimit(deps, stop, check)).catch((error) => ({
+      ...{ usd: null, answer: undefined, error },
+    }));
+    // Null when nobody can tell: it stays at what was last seen of it.
+    if (got.usd !== null) spent(got.usd);
+    if (limited) return this.#limited(piece, waiting);
     if (signal.aborted) return this.#again(piece, piece.tries);
     if (!got.answer) {
       this.#say(`#${number}`, message(got.error));
@@ -479,12 +488,17 @@ export class Pieces extends Watch<PiecesDeps> {
     await this.#answered(piece, waiting, got.answer ?? { is: "none", why: message(got.error) });
   }
 
-  /** Puts what a check cost in place of all it might have; null when nobody can tell. */
-  #paid(piece: PieceRow, usd: number | null): void {
-    this.#tx((store) => {
-      const now = store.piecesOf(piece).find((one) => one.n === piece.n);
-      if (now) store.changePiece(piece, { charge: 0, usd: usd ?? now.usd });
-    });
+  /**
+   * One stopped at the daily limit is done again when there is room, from its start, and no try of it is used;
+   * its ticket is the user's once that was so two days in a row.
+   */
+  async #limited(piece: PieceRow, waiting: Waiting): Promise<void> {
+    this.#again(piece, piece.tries);
+    const { repo, number, pr } = piece;
+    const of = { repo, number, head: piece.tip as string };
+    if (!this.#tx((store) => noDayFor(store, of, this.#now()))) return;
+    const now = { ...waiting, piece: { ...piece, state: "open" as const } };
+    await this.#toUser(now, `the check of small pull request #${pr} ${NO_DAY}`);
   }
 
   /** Has a piece whose check came to nothing checked again. */
@@ -558,7 +572,10 @@ export class Pieces extends Watch<PiecesDeps> {
     this.#tx((store) => store.changeBranch(own, { opened: pr }));
     const secret = await secretInPr(forRepo(this.deps.runner.deps.gh, repo), pr);
     if (secret) {
-      return this.#toUser(waiting, `its PR #${pr} holds what looks like a secret: ${secret}`);
+      return this.#toUser(
+        waiting,
+        `attempt ${run.attempt} waiting: its PR #${pr} holds what looks like a secret: ${secret}`,
+      );
     }
     this.#tx((store) => {
       const ticket = store.routedTicket(repo, number);
@@ -590,14 +607,13 @@ export class Pieces extends Watch<PiecesDeps> {
     return !!owner_pid && ownerRuns({ owner_pid, owner_started: owner_started ?? "" });
   }
 
-  /** Has the checks that an engine that is gone left done again, at their whole budget: nobody knows the cost. */
+  /** Has the checks that an engine that is gone left done again; each counts at what was last seen of its cost. */
   async #dropAbandoned(): Promise<void> {
     // Of any repo, as they all hold the one slot.
     const open = this.#withStore((store) => store.openPieces());
     for (const piece of open.filter(({ state }) => state === "checking")) {
       if (await this.#hasEngine(piece)) continue;
       await stopLeft(piece);
-      this.#paid(piece, null);
       this.#again(piece, piece.tries);
     }
   }

@@ -1,5 +1,6 @@
 // The watch that keeps this Mac clear of what iStack made for its tickets. Of a ticket that is over,
-// everything goes by itself; of any ticket, the copies and temp files of its ended runs do. A copy that
+// everything goes by itself; of any ticket, the copies and temp files of its ended runs do, but for a run
+// that is paused, as its next one goes on from there. A copy that
 // holds something nowhere else stays, and is a question on its ticket (left_copies) until the user answers
 // it, and so is the saved work of a ticket that was closed without a merge (left_saved). What is
 // left is read from the folders each time, so whatever an engine that was stopped half way left goes
@@ -13,6 +14,7 @@ import { deadTries, removeTry } from "../try/owner.ts";
 import type { KeptCopy, KeptWork } from "./cleanup-rows.ts";
 import { GONE, nameOf, remove } from "./delete.ts";
 import { lastTry } from "./last-try.ts";
+import { haltedRun } from "./pause.ts";
 import type { Runner } from "./run.ts";
 import { inStore, type TicketStore } from "./store.ts";
 import { UNRESOLVABLE } from "./sync.ts";
@@ -62,7 +64,7 @@ const failureWords = ([first, ...more]: string[]) =>
  * The ticket when it is over and nothing of it is going on, as far as the store knows: its PR has merged,
  * with nothing left that could bring it back (undo.ts), or its issue is closed or deleted with no PR of its own in review. One that lost its label isn't over.
  */
-function isDone(store: TicketStore, { repo, number }: TicketKey): Ticket | null {
+export function isDone(store: TicketStore, { repo, number }: TicketKey): Ticket | null {
   const ticket = store.ticket(repo, number);
   if (!ticket) return null;
   const { state, github } = ticket;
@@ -252,10 +254,16 @@ export class Cleanups {
         await work().catch((error: Error) => void failed.push(error.message));
       }
     };
-    await each(found.traces.filter(({ kind }) => kind === "temp").map((one) => one.remove));
     const rest = this.#rest(found);
     const over = rest !== null && (await this.#isOver(found, rest));
-    await each(found.copies.map((copy) => () => this.#copy(copy, over)));
+    // Of a paused run nothing goes, and nothing is asked, before its ticket is over: it goes on from there.
+    const paused = over ? undefined : this.#store((store) => haltedRun(store, found))?.attempt;
+    const temp = found.traces.filter(({ kind, run }) => kind === "temp" && run.attempt !== paused);
+    await each(temp.map((one) => one.remove));
+    const copies = found.copies.filter(
+      ({ run, gone, aside }) => gone || aside || run?.attempt !== paused,
+    );
+    await each(copies.map((copy) => () => this.#copy(copy, over)));
     await this.#dropGone(found);
     if (over && this.#store((store) => isDone(store, found)))
       await each([...rest.records.map((one) => one.remove), () => this.#saved(found, rest.saved)]);

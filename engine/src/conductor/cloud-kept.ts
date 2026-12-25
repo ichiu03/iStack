@@ -37,9 +37,6 @@ export interface KeptRun {
   stray?: AttemptOf & { since: string; loose: number[] };
 }
 
-/** The most a run may cost, as GitHub is told: what it counts for until it is over, and after. */
-export const fullUsd = (usd: number, hard: number): string => (usd * hard).toFixed(2);
-
 const dirOf = (folder: string, { repo }: TicketKey) => join(folder, repo);
 const nameOf = ({ number, attempt }: AttemptOf) => `${number}-${attempt}`;
 const fileOf = (folder: string, of: AttemptOf) => join(dirOf(folder, of), `${nameOf(of)}.json`);

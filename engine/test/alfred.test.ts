@@ -210,13 +210,12 @@ describe("his cost", () => {
   it("at the day's limit he says so and isn't run", async () => {
     a = await alfredWorld([{ answer: drafts("One") }]);
     const now = new Date().toISOString();
-    a.store((store) => store.endAlfredRun(store.startAlfredRun("earlier", 198, now), 198, now));
+    a.store((store) => store.endAlfredRun(store.startAlfredRun("earlier", 0, now), 200, now));
     const refused = await a.call(ROUTES.alfredSend, { text: "a thing" });
     expect(refused).toEqual({
       status: 409,
       body: {
-        error:
-          "$198.00 of today's $200.00 limit is spent, and Alfred may need $3.00: try again tomorrow",
+        error: "$200.00 of today's $200.00 limit is spent: try again tomorrow, or raise the limit",
       },
     });
     expect(await a.state()).toMatchObject({ phase: "idle" });

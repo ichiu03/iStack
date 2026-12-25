@@ -27,26 +27,6 @@ export const packagesLine = (packages: string) =>
 export const askedFor = (arm: Arm, log: string) =>
   arm === "control" ? `${outbox(log)}/pr.md` : prFiles(log).body;
 
-/** A case's caps for the whole ticket (all attempts together): its size's budget × hard. */
-export interface TicketCaps {
-  minutes: number;
-  usd: number;
-  /** The soft budget the iStack brief states. */
-  soft: { minutes: number; usd: number };
-}
-
-/** The ticket's caps, from the routing table's budget for its size; null when it has none. */
-export function ticketCaps(
-  golden: GoldenCase,
-  input: RoutingInput,
-  hard: number,
-): TicketCaps | null {
-  const { route } = decideRoute(labels(golden), input);
-  if (route.minutes === null || route.usd === null) return null;
-  const soft = { minutes: route.minutes, usd: route.usd };
-  return { minutes: soft.minutes * hard, usd: soft.usd * hard, soft };
-}
-
 function labels(golden: GoldenCase) {
   const known = (value: string) => (value === "unlabelled" ? null : value);
   return {
@@ -72,7 +52,6 @@ export interface PromptInput {
   scripts: string[];
   /** What the pre-install did, in words: both arms are told. */
   packages: string;
-  hardMultiplier: number;
   /** Why the previous attempt failed, on a retry. */
   previous: string | null;
 }
@@ -89,7 +68,6 @@ export function promptFor(input: PromptInput): string {
     title: attempt.repo.split("/").at(-1) ?? "",
     body: ticket,
     agents: input.agents,
-    hardMultiplier: input.hardMultiplier,
     scripts: input.scripts,
     packages: input.packages,
   });

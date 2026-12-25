@@ -142,15 +142,16 @@ export interface AutoMergeSetting {
  */
 export type CostKind = "plan" | "charge" | "mixed" | "unknown";
 
-/** The daily money limit, which new runs, reviews and Alfred wait at. On unless a valid `off` is saved. */
+/**
+ * The daily money limit, the only limit there is: at it, runs that are going are saved and paused, and
+ * nothing new starts. On unless a valid `off` is saved.
+ */
 export interface DailyLimitSetting {
   daily_limit: Voice;
   /** `daily_cap_usd` in `.istack/agents.yaml`, whether the limit is on or off. */
   limit_usd: number;
   /** Dollars spent since local midnight. */
   today_usd: number;
-  /** Dollars set aside for work going on, which count toward the limit until it ends. */
-  held_usd: number;
   /** What the engine's agents' dollars are. */
   cost: CostKind;
 }
@@ -331,10 +332,10 @@ export interface Route {
   /** The model id from the agent's `models:` in `.istack/agents.yaml`. */
   model: string | null;
   effort: Effort | null;
-  /** The soft budget, from `budgets` by the ticket's size. */
+  /** Null. A route from before the daily limit was the only one still names the budget it had. */
   minutes: number | null;
   usd: number | null;
-  /** The matched rule, the facts behind it, the fallback, the budget and what the user changed, in words. */
+  /** The matched rule, the facts behind it, the fallback and what the user changed, in words. */
   reason: string;
   routed_at: string;
 }
@@ -374,7 +375,7 @@ export interface AgentChoice {
 
 /**
  * A ticket waiting for approval as the queue shows it. `version` stands for its route's agent,
- * model, effort and budget, and its issue's body: approving sends it back, so the user approves
+ * model and effort, and its issue's body: approving sends it back, so the user approves
  * only what they saw. `excerpt` is the start of the issue body, whitespace collapsed.
  */
 export interface WaitingTicket extends RoutedTicket {
@@ -668,8 +669,10 @@ export interface TryState {
 
 /**
  * How a run ended: still `running`; `pr` (it asked for a PR, which the engine opened); `failed`
- * (it ended without one, or with an error); `killed` (past its hard time or dollar budget, or its
- * agent crashed);
+ * (it ended without one, or with an error); `killed` (its agent crashed, or a run in the cloud used all it
+ * may); `paused` (the daily limit was reached: its work is saved, and it goes on from there); `quiet` (nothing
+ * was heard of it for long, so it was saved and goes on; the second time in a row with nothing new done, it
+ * is `failed`);
  * `orphaned` (the engine stopped or restarted mid-run); `unstarted` (claude never ran: no
  * clone, no `claude`); `superseded` (a fix run whose PR was merged, closed or pushed to while it
  * ran, so nothing of it was pushed); `stopped` (by the user); `ticket_problem` (it handed in why the
@@ -693,6 +696,8 @@ export const RUN_OUTCOMES = [
   "stopped",
   "ticket_problem",
   "outside",
+  "paused",
+  "quiet",
   "looked",
   "planned",
   "unplanned",
@@ -915,7 +920,7 @@ export interface Attempt {
   agent: string;
   model: string;
   effort: Effort;
-  /** The soft budget the brief states; the run is stopped at these × `hard_multiplier`. */
+  /** The most a run in the cloud may use (cloud-limits.ts); 0 for one on the Mac, which has no such limit. */
   minutes: number;
   usd_budget: number;
   branch: string;
@@ -1002,7 +1007,7 @@ export const UNDO_MS = 6_000;
  * An approval that starts the work (conductorApprove's `start`), until its run starts. `undo`: it
  * starts after `at` unless un-approved; `starting`: any moment now. The rest wait and start by
  * themselves: `slot` for a run to end, `daily_limit` for room in the daily money limit, tomorrow at
- * the latest, `retrying` after something failed, such as reaching GitHub, `ticket` for the tickets its
+ * the latest, `paused` for the same with a run of it saved to go on from, `retrying` after something failed, such as reaching GitHub, `ticket` for the tickets its
  * issue says it waits for to merge, `piece` for its own small pull requests to be checked and land.
  */
 export interface StartView {
@@ -1011,6 +1016,7 @@ export interface StartView {
     | "starting"
     | "slot"
     | "daily_limit"
+    | "paused"
     | "retrying"
     | "ticket"
     | "piece"
@@ -1097,7 +1103,7 @@ export interface CloudRunView {
   state: CloudState;
   /**
    * What its conversation says it cost, once it is finished: only an estimate, since its agent could
-   * have written it. The daily limit counts the run's whole budget instead (`attempt.usd`).
+   * have written it. The daily limit counts all the run may cost instead (`attempt.usd`).
    */
   about_usd: number | null;
   /** The user stopped it, and GitHub hasn't ended it yet; else left out. */
@@ -1280,6 +1286,11 @@ export interface Board {
   trying?: TryState;
   /** As GET dailyLimit; left out while it can't be read. */
   daily_limit?: DailyLimitSetting;
+  /**
+   * Why iStack can't tell what may run, such as a limit that is wrong in `.istack/agents.yaml`: nothing new
+   * starts until that is put right. Left out while it can.
+   */
+  limits_wrong?: string;
   /** Left out while the checks are all on, as far as iStack knows, and while nothing merges by itself
    * anyway. */
   checks_off?: ChecksOff;
@@ -1925,7 +1936,7 @@ export interface RoughView {
  * - GET autoMerge: AutoMergeSetting. PUT autoMerge {auto_merge: "on" | "off"}: AutoMergeSetting. Once
  *   turning it off has answered, no merge starts; one already with GitHub still ends
  * - GET dailyLimit: DailyLimitSetting. PUT dailyLimit {daily_limit: "on" | "off"}: DailyLimitSetting.
- *   Off, what today has cost holds nothing up; each ticket's own budget still does. What waits at the
+ *   Off, what today has cost holds nothing up. What waits at the
  *   limit starts by itself once it is off
  * - GET outside: OutsideSetting. PUT outside {login}: OutsideSetting. "" for nobody; 400, saying why, for a
  *   login that GitHub doesn't know, or whose review couldn't count; 502 while GitHub can't be asked
@@ -1993,9 +2004,9 @@ export interface RoughView {
  *     again, its failures forgotten. `undo: true` undoes a Send back instead: straight back to
  *     `awaiting_approval`, its route and failures as they were; 409 when the user didn't send it back
  *   - POST conductorDispatch {repo, number}: starts a worker on an `approved` ticket, answering
- *     its Attempt once the run has started. 409 when the agent is at its concurrency, what the run
- *     may cost doesn't fit in the daily limit, or the ticket no longer fits its route (issue not open,
- *     agent off, labels changed, no budget), which also sends it back to `awaiting_approval`
+ *     its Attempt once the run has started. 409 when the agent is at its concurrency, the daily limit
+ *     is reached, or the ticket no longer fits its route (issue not open,
+ *     agent off, labels changed), which also sends it back to `awaiting_approval`
  *     with the reason, or to `in_review` when the PR it was to fix merged or got new commits; also
  *     when it waits for tickets that haven't merged, and then it starts by itself once they have,
  *     or goes to `needs_user` when it never could (a circle, or one closed unmerged or missing);

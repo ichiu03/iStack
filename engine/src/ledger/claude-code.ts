@@ -93,7 +93,8 @@ async function jsonlIn(dir: string): Promise<string[]> {
   return names.filter((name) => name.endsWith(".jsonl")).map((name) => join(dir, name));
 }
 
-async function withSubagents(transcript: string): Promise<string[]> {
+/** A session's transcript, and those of its helpers so far. */
+export async function withSubagents(transcript: string): Promise<string[]> {
   const session = join(dirname(transcript), basename(transcript, ".jsonl"));
   return [transcript, ...(await jsonlIn(join(session, "subagents")))];
 }
@@ -187,6 +188,9 @@ function pushNew(list: string[], value: unknown): void {
   if (!list.includes(value)) list.push(value);
 }
 
+/** What usage in fast mode or in the US alone is counted for while it goes on: no model has this name. */
+export const NO_PRICE = "usage without a price";
+
 /**
  * Sums the kept entries. Streaming writes one message on several lines: count each id once. The
  * conductor also feeds it a run's stream-json events, which have the same `assistant` shape.
@@ -194,6 +198,7 @@ function pushNew(list: string[], value: unknown): void {
 export class Totals {
   /** Messages that don't count here: another run's, paid for already. */
   readonly #without: ReadonlySet<string>;
+  readonly #asDearest: boolean;
   seen = new Set<string>();
   models: string[] = [];
   effort: string[] = [];
@@ -202,8 +207,13 @@ export class Totals {
   first = Number.POSITIVE_INFINITY;
   last = Number.NEGATIVE_INFINITY;
 
-  constructor(without: ReadonlySet<string> = new Set()) {
+  /**
+   * `asDearest`: usage that the price table doesn't cover is counted for a model it doesn't have (NO_PRICE),
+   * so that work that is going is seen (costSoFar); else it can't be counted, and throws.
+   */
+  constructor(without: ReadonlySet<string> = new Set(), asDearest = false) {
     this.#without = without;
+    this.#asDearest = asDearest;
   }
 
   add(entry: Entry): void {
@@ -217,15 +227,19 @@ export class Totals {
     if (entry.type !== "assistant" || !id || !model || !usage || model === "<synthetic>") return;
     if (this.seen.has(id)) return;
     this.seen.add(id);
-    if (usage.speed === "fast" || usage.inference_geo === "us") {
-      throw new Error(
-        `Message ${id} used fast mode or US-only inference, which the price table doesn't cover`,
-      );
-    }
-    this.#count(model, usage, `Message ${id}`);
+    this.#count(this.#pricedAs(model, usage, id), usage, `Message ${id}`);
     pushNew(this.models, model);
     pushNew(this.effort, entry.effort);
     pushNew(this.sessions, entry.sessionId);
+  }
+
+  /** The model whose price a message's tokens have. */
+  #pricedAs(model: string, { speed, inference_geo }: Usage, id: string): string {
+    if (speed !== "fast" && inference_geo !== "us") return model;
+    if (this.#asDearest) return NO_PRICE;
+    throw new Error(
+      `Message ${id} used fast mode or US-only inference, which the price table doesn't cover`,
+    );
   }
 
   /** Adds a message's tokens to its model's; throws, adding none, when they or it can't be counted. */

@@ -19,6 +19,7 @@ import {
 import { ROUTES } from "../src/api.ts";
 import { processStart, Runner } from "../src/conductor/run.ts";
 import { type AttemptRow, readLedger } from "../src/ledger/ledger.ts";
+import type { ReviewInput } from "../src/review/port.ts";
 import { ReviewFailure } from "../src/review/port.ts";
 
 const FLOW = { timeout: 60_000 };
@@ -59,7 +60,7 @@ describe("a ticket entering review", FLOW, () => {
     await w.review();
     expect(seen).toHaveLength(1);
     expect(seen[0]?.pr.head).toBe(w.github.head);
-    expect(seen[0]?.budget).toEqual({ minutes: 20, usd: 5 });
+    expect(seen[0]?.budget).toBeUndefined(); // the daily limit is the only one
     expect(await w.inReview()).toMatchObject({
       state: "in_review",
       review: { verdict: "ship", head: w.github.head, adapter: "claude", done: true, notes: [] },
@@ -263,7 +264,11 @@ describe("a PR whose head moves", FLOW, () => {
 
   it("during its review: the review is stopped and discarded, and the new head gets its own", async () => {
     const { hang, reviewing } = hanging();
-    const seen = await inReview([hang, answer("ship")]);
+    const counted = (input: ReviewInput) => {
+      input.spent?.(0.5);
+      return hang(input);
+    };
+    const seen = await inReview([counted, answer("ship")]);
     const old = w.github.head;
     await w.reviews.poll();
     await reviewing;
@@ -276,8 +281,8 @@ describe("a PR whose head moves", FLOW, () => {
     await w.review();
     expect(seen.map((input) => input.pr.head)).toEqual([old, head]);
     expect(verdictOf(head)).toBe("ship");
-    // The stopped one can't say what it cost, so its whole $5 budget counts: $2 run, $5 + $1.
-    expect(w.spent()).toBe(8);
+    // The stopped one counts at what was seen of it: $2 run, $0.50 + $1.
+    expect(w.spent()).toBe(3.5);
   });
 
   it("just as its review ends: the verdict for the old head is never acted on", async () => {

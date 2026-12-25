@@ -85,7 +85,7 @@ describe("a ticket that says what proof the user wants", () => {
     expect(labels).toEqual(["type:feature", "risk:medium", "status:triage"]);
     expect(ticket).toMatchObject({
       ...{ state: "awaiting_approval", size: null, complexity: null },
-      route: { agent: "claude-code", effort: "medium", minutes: 120, usd: 25 },
+      route: { agent: "claude-code", effort: "medium", minutes: null, usd: null },
     });
     expect(ticket?.route?.reason).not.toMatch(/size|complexity/);
     const brief = briefFor(text);
@@ -279,7 +279,7 @@ describe("a ticket from before tickets said it, with a size and a complexity", {
     );
     expect(ticket).toMatchObject({
       state: "awaiting_approval",
-      route: { agent: "claude-code", effort: "medium", minutes: 45, usd: 10 },
+      route: { agent: "claude-code", effort: "medium", minutes: null, usd: null },
     });
     expect(ticketBrief(text)).not.toHaveProperty("proof_wanted");
     expect(ticketBrief(text)).toMatchObject({ text: null });

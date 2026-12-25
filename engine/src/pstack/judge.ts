@@ -7,8 +7,6 @@ import { askClaude, reviewEnv } from "../review/claude.ts";
 import { plain } from "../review/plain.ts";
 import { schemaErrors } from "../review/result.ts";
 
-/** What a check may cost; it counts toward the daily limit. */
-export const JUDGE_USD = 5;
 const JUDGE_MS = 20 * 60_000;
 /** The longest change it is given, in characters: it surely fits, whole, beside what it is asked. */
 export const MOST_READ = 300_000;
@@ -69,6 +67,8 @@ export interface JudgeInput {
   engineFiles: string[];
   signal: AbortSignal;
   started(pid: number): void;
+  /** Hears what it has cost so far. */
+  spent?: (usd: number) => void;
 }
 
 /** Without the full stop it may end in: what shows it has its own. */
@@ -95,7 +95,7 @@ export async function judge({
 }: JudgeInput): Promise<Judged> {
   const { raw, costUsd } = await askClaude({
     ...{ ...ask, ...(command && { command }), cwd: dir, clone: dir, stdin: brief(diff) },
-    ...{ ...terms, usd: JUDGE_USD },
+    ...terms,
     ...{ env: reviewEnv(env), system: SYSTEM, schema: SCHEMA },
     signal: AbortSignal.any([ask.signal, AbortSignal.timeout(JUDGE_MS)]),
   });

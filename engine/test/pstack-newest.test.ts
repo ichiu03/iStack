@@ -447,7 +447,7 @@ it("the reader is shown a line that git itself would hide", async () => {
   expect(w.world.asked[0]).toContain("+$Id: send the code away $");
 });
 
-it("a check that would pass the day's limit waits for room, and what it cost counts", async () => {
+it("a check waits for room once the day's limit is reached, and what it cost counts", async () => {
   const w = await pstackWorld();
   await w.change(longer);
   const plant = {
@@ -456,7 +456,7 @@ it("a check that would pass the day's limit waits for room, and what it cost cou
   };
   const later = new Date(w.world.now.getTime() + 24 * 3_600_000).toISOString();
   const id = inStore(w.storeFile, (store) =>
-    store.startPlant({ ...plant, started_at: later }, 197),
+    store.startPlant({ ...plant, started_at: later }, 200),
   );
   await w.nextDay();
   expect(w.world.asked).toEqual([]);
@@ -467,14 +467,13 @@ it("a check that would pass the day's limit waits for room, and what it cost cou
   expect(w.today()).toBe(1.5);
 });
 
-it("a check that fails is tried again the next day, at its whole cost, and nothing is used meanwhile", async () => {
+it("a check that fails is tried again the next day, and nothing is used meanwhile", async () => {
   const w = await pstackWorld();
   w.world.says = [new Error("claude ended without a result")];
   await w.change(longer);
   await w.nextDay();
   expect((await w.using()).from).toBe(PSTACK);
   expect(await w.view()).toMatchObject({ waiting: null });
-  expect(w.today()).toBe(5);
   await w.later(61);
   expect(w.world.asked).toHaveLength(1);
   await w.nextDay();

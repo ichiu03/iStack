@@ -89,7 +89,7 @@ export function enginesOf(
   dir: string,
   env: NodeJS.ProcessEnv,
   github: PieceGithub,
-  how: { reviewer: Reviewer; now: () => Date },
+  how: { reviewer: Reviewer; now: () => Date; minuteMs?: number },
 ) {
   const file = (name: string) => join(dir, name);
   const runner = new Runner({
@@ -102,7 +102,13 @@ export function enginesOf(
         ...{ own: FAKE_REPO, others: github.others.map((repo) => ({ repo, on: true })) },
       })),
     },
-    timing: { minuteMs: 60_000, tickMs: 20, graceMs: 300, fetchMs: 10_000, scanRetryMs: 1 },
+    timing: {
+      minuteMs: how.minuteMs ?? 60_000,
+      tickMs: 20,
+      graceMs: 300,
+      fetchMs: 10_000,
+      scanRetryMs: 1,
+    },
     now: how.now,
   });
   const places = { workDir: file("work"), runsDir: file("runs") };
@@ -118,6 +124,8 @@ export interface PieceOptions {
   answers?: Answers;
   /** The user's other repos, for `ranWorld`. */
   others?: string[];
+  /** How long a minute of a run's quiet takes. */
+  minuteMs?: number;
   /** The registry's text changed. */
   registry?: (text: string) => string;
   /** The ticket's text. */
@@ -159,8 +167,9 @@ exit $code
   const clock = { now: new Date(2026, 11, 21, 12) };
   const seen: ReviewInput[] = [];
   const answers = options.answers ?? {};
-  const newEngine = () =>
-    enginesOf(w.dir, w.env, github, { reviewer: byTitle(answers, seen), now: () => clock.now });
+  const { minuteMs = 60_000 } = options;
+  const how = { reviewer: byTitle(answers, seen), now: () => clock.now, minuteMs };
+  const newEngine = () => enginesOf(w.dir, w.env, github, how);
   const engine = newEngine();
   const store = storeAt(file("conductor.db"));
   const { read, attempts } = store;
@@ -186,6 +195,8 @@ exit $code
   };
   const state = () => read((s) => s.ticket(KEY.repo, KEY.number)?.state);
   return {
+    /** Who checks the pieces, for a test to have it do something else. */
+    reviewer: how.reviewer,
     ...{
       w,
       file,
@@ -316,11 +327,14 @@ export type PieceWorld = Awaited<ReturnType<typeof pieceWorld>>;
 
 const ran: PieceWorld[] = [];
 
+/** Has `closeWorlds` close it. */
+export const untilClosed = (w: PieceWorld) => ran.push(w);
+
 /** That world with its first run done, until `closeWorlds`. */
 export async function ranWorld(turns: string[], options?: PieceOptions): Promise<PieceWorld> {
   const w = await pieceWorld(turns, options);
   w.github.others.push(...(options?.others ?? []));
-  ran.push(w);
+  untilClosed(w);
   await w.go();
   return w;
 }

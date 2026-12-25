@@ -228,13 +228,13 @@ describe("a second agent through the worker port", { timeout: 60_000 }, () => {
     expect(row).toMatchObject({ agent: "fake-agent", pr: 4242, usd: 1.5, models: ["fake-1"] });
   });
 
-  it("is stopped through its adapter past its time budget", async () => {
+  it("is stopped through its adapter once it goes quiet", async () => {
     plan = "hang";
     timing.minuteMs = 0.001;
     const { attempt, state } = await runSeven();
     expect(seen.stopped).toBe(1);
-    expect(attempt.outcome).toBe("killed");
-    expect(attempt.reason).toBe("past its time budget, 45 min × 1.5");
+    expect(attempt.outcome).toBe("quiet");
+    expect(attempt.reason).toMatch(/^it said nothing for \d+ minutes$/);
     expect(state).toBe("approved"); // the next try, by itself
   });
 

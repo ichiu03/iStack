@@ -37,7 +37,7 @@ const calls: ToolCall[] = [
 ];
 // As the adapter has it for such a run: its clone is only read (`onlyLooks`, claude-adapter.ts).
 const sandbox = sandboxFor(repo, run.tmp, [], [repo]);
-const said = await run.claude(claudeArgs(run.work, 5, [], sandbox, { look: true }), calls);
+const said = await run.claude(claudeArgs(run.work, [], sandbox, { look: true }), calls);
 
 const kept = existsSync(planFile(log)) && readFileSync(planFile(log), "utf8") === "written\n";
 check("it can write its answer in its outbox", kept, kept ? "" : said(0).slice(0, 90));

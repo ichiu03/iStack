@@ -214,6 +214,12 @@ export async function pushOwn(
   await git(["-C", mirror, ...SAFE, ...CREDENTIALS, ...push], hardened(env), 300_000);
 }
 
+/** The check of what is made for a repo (Clone.apart), by the repos there are when it is asked. */
+export const namesFor =
+  ({ apart }: Pick<IsolationPlaces, "apart">, repo: string): NonNullable<Clone["apart"]> =>
+  async () =>
+    (await apart?.(repo)) ?? null;
+
 /**
  * The same for a branch only the engine writes to: refused unless GitHub still has it at `from`, or, for null,
  * has none. `tip` must descend from there, so nothing is ever taken out of it.
@@ -308,7 +314,7 @@ export async function isolatedClone(
   const { dev, ino } = await lstat(gitDir);
   const config = await readFile(join(gitDir, "config"), "utf8");
   const tmp = await makeTemp(attempt, dir, await gitIdentity(env));
-  const apart = async () => (await places.apart?.(attempt.repo)) ?? null;
+  const apart = namesFor(places, attempt.repo);
   const made = { mirror, dir, gitDir, defaultBranch, baseBranch, base, apart };
   return { ...made, identity: { dev, ino }, config, tmp };
 }
