@@ -126,6 +126,24 @@ describe("a ticket whose small pull requests aren't answered", LONG, () => {
     expect(w.pieces()).toEqual(["1 landed"]);
   });
 
+  it("shares that slot with the small ones of the user's other repos", async () => {
+    const w = await ranWorld([`${part(1)}${WHOLE}`]);
+    w.another(8);
+    const db = w.file("conductor.db");
+    const elsewhere = (state: string) =>
+      sqlOn(
+        db,
+        `PRAGMA foreign_keys = OFF;
+          UPDATE pieces SET repo = 'octo/second', number = 7, state = '${state}' WHERE number = 8 OR repo <> '${FAKE_REPO}'`,
+      );
+    elsewhere("checking");
+    await w.look(3);
+    expect(w.pieces()).toEqual(["1 open"]);
+    elsewhere("landed");
+    await w.look();
+    expect(w.pieces()).toEqual(["1 landed"]);
+  });
+
   it("goes on by one yes for ten runs that handed in parts, and then asks for another", async () => {
     const after = async (runs: number) => {
       const w = await ranWorld([part(1), WHOLE]);

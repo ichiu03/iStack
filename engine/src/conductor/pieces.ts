@@ -56,6 +56,9 @@ const MOST_OPEN = 2;
 /** How often one step may come to nothing for a reason that isn't GitHub or the network being away. */
 const MOST_TRIES = 2;
 
+const isSame = (one: TicketKey, other: TicketKey) =>
+  one.repo === other.repo && one.number === other.number;
+
 export interface PiecesDeps {
   /** Its store, registry, settings, gh and environment are the watch's too, and its owner. */
   runner: Runner;
@@ -338,8 +341,8 @@ export class Pieces extends Watch<PiecesDeps> {
       if (!this.#waiting(store, piece, waiting)) return false;
       // Not those of a ticket that is held: it may never go on.
       const others = store
-        .openPieces(piece.repo)
-        .filter((one) => one.number !== piece.number && this.#waiting(store, one));
+        .openPieces()
+        .filter((one) => !isSame(one, piece) && this.#waiting(store, one));
       if (others.length >= MOST_OPEN) return false;
       store.changePiece(piece, { state: "opening", over: false });
       return true;
@@ -417,7 +420,7 @@ export class Pieces extends Watch<PiecesDeps> {
     const usd = ci === "red" ? 0 : reviewBudget(settings, this.#size(piece)).usd;
     const claimed = this.#tx((store) => {
       if (this.stopped || !this.#waiting(store, piece, waiting)) return false;
-      const checks = store.openPieces(piece.repo).filter(({ state }) => state === "checking");
+      const checks = store.openPieces().filter(({ state }) => state === "checking");
       const busy = store.openReviews().length + checks.length >= settings.concurrency;
       if (usd && (busy || moneyLimit(store, usd, limits, this.#now()))) return false;
       store.changePiece(piece, {

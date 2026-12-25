@@ -28,6 +28,7 @@ import {
   claudeArgs,
   claudeTemp,
   HOME_SECRETS,
+  letIn,
   outbox,
   parseEvent,
   runEnv,
@@ -103,6 +104,8 @@ export interface PlaceOptions {
   env: NodeJS.ProcessEnv;
   /** The engine's state files, denied to the agent and all it runs. */
   engineFiles: string[];
+  /** Folders all it runs may not read but for its own places in them, while there is another repo (kept-places.ts). */
+  shut?: (() => Promise<string[]>) | undefined;
   /** The sandbox as this machine can enforce it (bench/container.ts's linuxSandbox). */
   confine?: (sandbox: Sandbox, work: string) => Sandbox;
 }
@@ -408,7 +411,7 @@ class Room implements CheckPlace {
   }
 
   async open(): Promise<void> {
-    const { before } = this.#input.pr;
+    const { before, ownTool = false } = this.#input.pr;
     if (!before) throw new Error("the fresh agent needs a copy of the version before the PR");
     const plan = join(this.#dir, "plan");
     await mkdir(this.#dir, { mode: 0o700 });
@@ -421,7 +424,7 @@ class Room implements CheckPlace {
     await cp(before, this.before, WITH_LINKS);
     await writeFile(join(plan, "ticket.md"), ticketText(this.#input));
     // What its checks may open a web app with, which they are written for before it is there.
-    if (opensApp(before)) await writeFile(join(plan, "web-app.md"), await readGuide());
+    if (opensApp(before, ownTool)) await writeFile(join(plan, "web-app.md"), await readGuide());
     await makeTemp({ log: this.#log, session: this.#session }, this.before, "");
     // Before a step is paid for.
     this.#noPackages = await this.#install();
@@ -440,7 +443,7 @@ class Room implements CheckPlace {
 
   async bring({ files, checks: planned }: CheckPlan): Promise<string> {
     this.#checks = planned;
-    const { clone } = this.#input.pr;
+    const { clone, ownTool = false } = this.#input.pr;
     if (!clone) throw new Error("the fresh agent needs a copy of the PR");
     await cp(clone, this.#after, WITH_LINKS);
     const checks = join(this.given, "checks");
@@ -450,7 +453,7 @@ class Room implements CheckPlace {
     for (const { name, text } of files) await writeFile(join(checks, name), text, { mode: 0o400 });
     await writeFile(join(this.given, ALONE), ALONE_CODE, { mode: 0o400 });
     await placeTool(this.given);
-    const opens = [this.before, this.#after].some(opensApp);
+    const opens = [this.before, this.#after].some((dir) => opensApp(dir, ownTool));
     if (process.platform === "darwin" && opens) await this.#openDesk();
     const said = this.#noPackages ?? (await this.#share());
     // Before that puts an empty folder where a version has none.
@@ -528,14 +531,16 @@ class Room implements CheckPlace {
   }
 
   async check({ system, brief, usd }: Step): Promise<Checked> {
-    const { model, effort, command, engineFiles, confine } = this.#options;
+    const { model, effort, command, engineFiles, shut, confine } = this.#options;
     const heard = new Heard(this.wrote);
     const run = { model, effort: effort as never, session: this.#session, log: this.#log };
     const { allowWrite = [], denyWrite = [] } = this.#packages ?? {};
     const own = [this.given, this.#own, ...denyWrite];
     const answers = this.#desk ? [answersDir(this.#log)] : [];
     const worker = sandboxFor(this.#work, this.#tmp, engineFiles, own, answers);
-    const sandbox = { ...worker, allowWrite: [...worker.allowWrite, ...allowWrite] };
+    const mine = [this.#work, this.#tmp, this.given, outbox(this.#log), claudeTemp(this.#session)];
+    const open = { ...worker, allowWrite: [...worker.allowWrite, ...allowWrite] };
+    const sandbox = letIn(open, (await shut?.()) ?? [], mine);
     const args = [
       ...claudeArgs(run, usd, await this.#scripts(), confine?.(sandbox, this.#work) ?? sandbox, {
         web: false,

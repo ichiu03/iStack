@@ -1,14 +1,16 @@
 name: Mac lock
 
 # The lock around a pull request that is tried exists only on a Mac (engine/src/try/lock.ts). On
-# changes to it, or to what runs behind it: its tests, then one press of "Try it" that installs,
-# builds and opens a version behind it. Its own workflow, since GitHub can be short of Macs and no
+# changes to it, or to what runs behind it: its tests, a real Vite app opened behind it, then one press of
+# "Try it" that installs, builds and opens a version of iStack. Its own workflow, since GitHub can be short of Macs and no
 # other change should wait for one. No secrets; the job reads the repo and nothing else.
 
 on:
   pull_request:
     paths:
       - engine/src/try/**
+      - engine/src/prove/web-script.ts
+      - engine/src/prove/web-setting.ts
       - engine/src/conductor/claude-adapter.ts
       - engine/src/conductor/isolation.ts
       - package.json
@@ -19,6 +21,8 @@ on:
       - e2e/try-it.spec.ts
       - test-support/practice.ts
       - test-support/try-world.ts
+      - test-support/try-web-world.ts
+      - test-support/vite-app/**
       - .github/workflows/mac-lock.yml
 
 permissions:
@@ -47,6 +51,10 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm vitest run engine/test/try-lock.test.ts engine/test/try-left.test.ts engine/test/try.test.ts engine/test/conductor-preinstall.test.ts
+      - run: pnpm vitest run engine/test/try-web.test.ts
+        if: always()
+        env:
+          ISTACK_REAL_PACKAGES: "1"
       - run: pnpm build
         if: always()
       - run: pnpm playwright test e2e/try-it.spec.ts --grep "one press"

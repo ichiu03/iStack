@@ -807,3 +807,17 @@ change 4.2; those stay as built until their replacement is in.
   check's points fixed: work an agent took back, and a file an amend took out, are asked about before their copy goes; it waits for GitHub's tests, as do
   #169, #179 and #181.
 - 2026-12-25, 03:40: 10.9's first part, each repo by its own rules, is ready as #182 and gets its fresh check. 10.4's second step joins what came in since.
+- 2026-12-25, 04:15: #181 is in: a run's end no longer kills another run's Claude. #182's check held on ratings, the guard, its token and iStack's own rules, and
+  found two ways to hide a skipped test in a page file; its session fixes those and five smaller points. #169's red window test had a real cause: after a start,
+  tickets missing from GitHub's list were asked about one after another, and new ones showed only then; six at a time now. #164 has two red tests, with its session.
+  #179 clashed on GitHub only and is joined. 10.2 (the daily limit as the only one) and 10.10 (the outside reviewer's seat) are pushed and end their last runs.
+- 2026-12-25, 04:30: #179 (two repos that never mix) and #169 ("Try it" for web apps) are in. The lock for a repo's own proof tool, which waited for #169, is up.
+  10.4's second step is joined, read and with a fresh checker, and so is the outside reviewer's seat (10.10). The daily limit as the only limit (10.2) is read
+  and joins #179 before its check: at the limit every run on the Mac is saved, paused and goes on by itself with no try used; a run in the cloud keeps fixed
+  limits until 10.4's fourth step. Started: 10.9's third part, iStack at work on two repos at once.
+- 2026-12-25, 04:55: #183 is in: the tool that proves a repo's work runs behind the lock its default branch asks for, not the one an agent's copy asks for. Its Mac
+  lock job got no machine on GitHub, so those 81 tests ran on the user's Mac. #164's red tests showed a real bug: the clean-up would never have deleted the
+  benchmark's temp folders; fixed, with GitHub's tests. #184, big tickets in the benchmark (10.11), passed its first runs in real containers. #182's seven points
+  are fixed. The daily limit as the only limit (10.2) is up as #185 with a fresh checker. The outside reviewer's seat (10.10) was held back by its check: a review
+  that only left comments counted as a yes, though that is where such services put findings; from now only an approval counts. Found on the way: the secret scan
+  refuses any run that edits `docs/architecture.md`, as that file names a kind of key; it gets its own small fix.

@@ -32,6 +32,9 @@ export interface PrWorld {
   statuses: CommitStatus[];
   comments: IssueComment[];
   files: string[];
+  /** What package.json says on the default branch, and in the PR's version; left out, GitHub has none there. */
+  mainPackageJson?: string;
+  packageJson?: string;
   artifact: { id: number; files: string[]; size_in_bytes?: number } | null;
   /** The files the PR changes, as GitHub lists them; its README when left out. */
   changed?: object[];
@@ -86,6 +89,7 @@ export function greenWorld(repo = PR_REPO): PrWorld {
   const steps = [step(8, "Run pnpm test"), step(10, "Run xvfb-run --auto-servernum pnpm e2e")];
   return {
     repo,
+    mainPackageJson: '{"name":"istack"}',
     pr: {
       number: 5,
       title: "Make it work",
@@ -151,6 +155,14 @@ const ENDPOINTS: [RegExp, (world: PrWorld, match: RegExpExecArray) => unknown][]
       ...{ ahead_by: 0, behind_by: 0, total_commits: 0, commits: [] },
       merge_base_commit: { sha: "b".repeat(40) },
     }),
+  ],
+  [
+    /^contents\/package\.json(\?ref=refs\/pull\/\d+\/head)?$/,
+    ({ mainPackageJson, packageJson }, [, pull]) => {
+      const text = pull ? packageJson : mainPackageJson;
+      if (text === undefined) throw new Error("gh: Not Found (HTTP 404)");
+      return { content: Buffer.from(text).toString("base64"), encoding: "base64" };
+    },
   ],
   [
     /^git\/trees\/\w+\?recursive=1$/,

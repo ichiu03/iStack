@@ -71,7 +71,7 @@ Run all four before you push; CI runs the same ones.
   `prove-tool.ts`, `browser.ts`, `claude-worker.ts`, `secrets.ts`, `isolation.ts`, `group.ts` and `awake.ts`, and every
   `autopilot*.ts`, `piece*.ts`, `planted*.ts`, `evidence*.ts` and `cloud-*.ts`), the reviewer (`engine/src/review/`), what proves a
   change in a web app (`engine/src/prove/`), what takes a newer pstack (`engine/src/pstack/`) and the sandbox a pull request is tried in
-  (`engine/src/try/lock.ts`). Adding any of these needs it as well: `CLAUDE.md`, `.mcp.json`, anything
+  (`engine/src/try/lock.ts`) with what picks how tight it is (`engine/src/try/web-app.ts`). Adding any of these needs it as well: `CLAUDE.md`, `.mcp.json`, anything
   in `.claude/`; ignore files, `.gitattributes` and Biome or TypeScript settings, in any folder; pnpm's
   settings (`pnpm-workspace.yaml`, `.npmrc`, `.pnpmfile.cjs`); a script in `ci/` outside `ci/test/`;
   anything under a `node_modules/`; a path that isn't plain ASCII, or differs from a protected one only

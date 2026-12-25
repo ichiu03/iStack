@@ -19,8 +19,10 @@ import {
   Totals,
 } from "../ledger/claude-code.ts";
 import { costUsd } from "../ledger/prices.ts";
+import { OF_PR, refuseNames } from "../private-names.ts";
 import { CLASH } from "../review/result.ts";
 import { type LockPlaces, locked } from "../try/lock.ts";
+import { atWork, claudesAtWork } from "./at-work.ts";
 import { branchChange, NotTrivial } from "./branch-files.ts";
 import { type BriefInput, buildBrief, clashOf } from "./brief.ts";
 import { lookBrief, type News, newPlace, resumedBrief } from "./brief-again.ts";
@@ -33,6 +35,7 @@ import {
   claudeTemp,
   denial,
   deniedActions,
+  letIn,
   logLines,
   lookFile,
   outbox,
@@ -52,7 +55,7 @@ import {
 import { withoutMentions } from "./commit-words.ts";
 import { isFolder } from "./drop-tree.ts";
 import { ELECTRON, electronVars } from "./electron.ts";
-import { evidenceDir, PROVE } from "./evidence.ts";
+import { evidenceDir } from "./evidence.ts";
 import { type Holders, holders } from "./holders.ts";
 import {
   bringSaved,
@@ -98,7 +101,7 @@ import {
 } from "./playbooks.ts";
 import { type ProofInput, proofAgain, proofSection, toolFor } from "./proof-brief.ts";
 import { answersDir, Desk, dropDesk } from "./proof-desk.ts";
-import { opensApp, placeTool } from "./prove-tool.ts";
+import { defaultTool, opensApp, placeTool } from "./prove-tool.ts";
 import { pstackSteps, stepsAgain } from "./pstack-steps.ts";
 import { closingOnly, publicText } from "./public-text.ts";
 import { cantGoOn, putBack } from "./put-back.ts";
@@ -179,7 +182,8 @@ async function isRealFolder(path: string): Promise<boolean> {
  * folders that are still the real folders at those paths: a worker could swap one for a link to
  * `/`, and every process would be found. And any whose environment says that its Claude Code's own
  * temp folder is one of `dirs` (marked), which finds one that left and holds nothing. Answers how
- * many it killed. Best effort: a process that holds nothing there and dropped its environment
+ * many it killed. Never a claude of another run that is still at work, nor what runs below it (at-work.ts):
+ * it only looks into the folder. Best effort: a process that holds nothing there and dropped its environment
  * survives until runs get a container.
  */
 export async function sweep(dirs: string[], tree: number[] = [], look = holders): Promise<number> {
@@ -201,9 +205,19 @@ async function sweepHolders(dirs: string[], gone: number[], look: Holders): Prom
   const holding = await look(real, roots);
   // A folder swapped for a link meanwhile: the answer may name anything, so drop it.
   if ((await realFolders(real)).length !== real.length) return 0;
-  const found = holding.filter((one) => one !== process.pid && !gone.includes(one));
+  const left = holding.filter((one) => one !== process.pid && !gone.includes(one));
+  // The run's own claude is among those gone, so it shelters nothing here.
+  const others = claudesAtWork().filter((one) => !gone.includes(one));
+  const found = await notBelow(others, left);
   signal(found, "SIGKILL");
   return found.length;
+}
+
+/** Those of `pids` that are none of `claudes`, nor below one. */
+async function notBelow(claudes: number[], pids: number[]): Promise<number[]> {
+  if (!pids.length || !claudes.length) return pids;
+  const spared = [...claudes, ...(await Promise.all(claudes.map(descendants))).flat()];
+  return pids.filter((pid) => !spared.includes(pid));
 }
 
 /** The variable every program of a run inherits, naming a folder that is that run's alone (runEnv). */
@@ -491,6 +505,8 @@ export class ClaudeRun implements WorkerRun {
   /** Stops its pre-install and the question of its ticket's type; aborted by stop(), after which claude never starts. */
   protected readonly install = new AbortController();
   protected clone?: Clone;
+  /** Whether its repo has a tool of its own that opens its app: asked once, of its default branch. */
+  #ownTool = false;
   /** Claude was started in it, by this engine or the one before, so its files are the run's. */
   #worked = false;
   /** Its last commit that is saved. */
@@ -553,8 +569,10 @@ export class ClaudeRun implements WorkerRun {
     const desk =
       process.platform === "darwin" && !look ? await this.#openDesk(clone, playbooks) : [];
     Object.assign(env, desk[0] ? { PROVE_DESK: desk[0] } : browserHere(deps.env));
-    const { engineFiles } = this.context;
-    const sandbox = sandboxFor(clone.dir, clone.tmp, engineFiles, readOnly, desk);
+    const { engineFiles, shut = [] } = this.context;
+    const own = [clone.dir, clone.tmp, outbox(attempt.log), playbooks, claudeTemp(attempt.session)];
+    const made = sandboxFor(clone.dir, clone.tmp, engineFiles, readOnly, desk);
+    const sandbox = letIn(made, shut, own);
     const start = async (told?: News) => {
       const text = await brief(told);
       const options = { playbooks, plugin: true, look, resume: told && resume?.file };
@@ -599,10 +617,11 @@ export class ClaudeRun implements WorkerRun {
     const { attempt, deps, log } = this.context;
     const places = { log: attempt.log, clone: dir, session: attempt.session, env: deps.env };
     const web = { playbooks, tmp, browser: () => getBrowser(deps.env) };
-    this.#desk = new Desk({ ...places, web, say: log });
+    this.#desk = new Desk({ ...places, ...(!this.#ownTool && { web }), say: log });
     await this.#desk.open();
     // Meanwhile, so that it is there once the agent asks; why it isn't is said then, in the proof.
-    if (opensApp(dir)) web.browser().catch((error) => log(`no browser yet: ${message(error)}`));
+    if (opensApp(dir, this.#ownTool))
+      web.browser().catch((error) => log(`no browser yet: ${message(error)}`));
     return [answersDir(attempt.log)];
   }
 
@@ -630,6 +649,7 @@ export class ClaudeRun implements WorkerRun {
     const { deps, attempt } = this.context;
     const made = await isolatedClone(deps.isolation, attempt, tools, from, this.onItsBranch);
     this.clone = { ...made, ticket: this.#ticketHash() };
+    this.#ownTool = await defaultTool(this.clone, tools);
     return this.clone;
   }
 
@@ -730,9 +750,8 @@ export class ClaudeRun implements WorkerRun {
     const files = findings.map(({ file }) => file ?? "");
     const touched = [title, body, ...files].join("\n");
     const type = await this.#ticketType();
-    const own = (await lstat(join(clone.dir, PROVE)).catch(() => null))?.isFile() === true;
     const proof: ProofInput = {
-      ...{ log: seen.log, base: clone.base, tool: toolFor(own, playbooks) },
+      ...{ log: seen.log, base: clone.base, tool: toolFor(this.#ownTool, playbooks) },
       ...{ bug: type === "bugfix", fixes: attempt.fix_pr != null },
     };
     await this.#noteStart({ bug: proof.bug && !this.onlyLooks });
@@ -783,7 +802,7 @@ export class ClaudeRun implements WorkerRun {
     await this.#noteStart({ clone });
     this.#worked = true;
     log(`run ${id}: claude in ${clone.dir} on ${attempt.branch} from ${clone.base}`);
-    const child = spawn("claude", args, { cwd: clone.dir, env, detached: true });
+    const child = atWork(spawn("claude", args, { cwd: clone.dir, env, detached: true }));
     this.#child = child; // at once, so a stop while it starts finds it
     await new Promise<void>((resolve, reject) => {
       child.once("spawn", resolve);
@@ -1355,6 +1374,7 @@ export class ClaudeRun implements WorkerRun {
   /** The big pull request its ticket's branch is to be, if it asked for one. */
   async #whole(clone: Clone, made: string, note?: string): Promise<Whole | null> {
     const words = await this.#words().catch((error) => {
+      if (error instanceof Outside) throw error;
       throw new Refused((error as Error).message); // it is what its agent wrote
     });
     if (words === null) return null;
@@ -1449,6 +1469,8 @@ export class ClaudeRun implements WorkerRun {
     const title = (await readHanded(attempt.log, files.title, PR_LIMITS.title)) ?? "";
     const secret = findSecret(`${title}\n${body}`);
     if (secret) throw new Error(`its PR's title or body holds what looks like a secret: ${secret}`);
+    const check = (await github(Promise.resolve(this.clone?.apart?.()))) ?? null;
+    await refuseNames(check, OF_PR, `${title}\n${body}`);
     const dir = this.clone?.dir ?? "";
     return { title: publicText(title, dir), body: publicText(body, dir) };
   }

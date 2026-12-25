@@ -15,6 +15,7 @@ import {
   isIn,
   mirrorOf,
   pushFrom,
+  refuseNamed,
   SAFE,
   SAVER,
   serial,
@@ -150,6 +151,7 @@ export async function openPiece(
     const { mirror, now } = await branchNow(deps, { ...own, branch });
     if (now === tip) return;
     if (now) throw new Theirs(`pushed to ${branch}, the branch of small part ${piece.n}`);
+    await refuseNamed(deps.isolation, own, tip, deps.env);
     deps.still();
     await pushFrom(mirror, tip, { branch, from: null }, deps.env);
   });
@@ -261,6 +263,7 @@ export async function pushWhole(deps: GithubDeps, own: TicketBranch, tip: string
     const { mirror, now } = await branchNow(deps, own);
     if (now === tip) return;
     asLeft(own, now);
+    await refuseNamed(deps.isolation, own, tip, deps.env);
     deps.still();
     await pushFrom(mirror, tip, { branch: own.branch, from: now }, deps.env);
   });

@@ -120,10 +120,13 @@ export async function checkPieces(
   const g = (...args: string[]) => git(["-C", clone.mirror, ...SAFE, ...args], hardened(env));
   const line = await g("rev-list", `${clone.base}..${made}`);
   const since = new Set([clone.base, ...line.split("\n")]);
+  const names = await clone.apart?.();
   const taken: NewPiece[] = [];
   let below = clone.base;
   let stopped = false;
-  const check = async (commit: string) => {
+  const check = async ({ commit, title, body, checks }: Asked) => {
+    const named = await names?.([title, body, ...checks].join("\n"));
+    if (named) throw new Refused(`its words name ${named}`);
     if (!since.has(commit)) throw new Refused("its commit isn't on the run's branch");
     // Empty when all of `below` is in `commit`; unlike a yes or no, it can't be mistaken for a git that failed.
     const missing = await g("rev-list", "--max-count=1", below, `^${commit}`);
@@ -135,14 +138,15 @@ export async function checkPieces(
     await checkIncoming(clone, commit, env);
     return withoutMentions(clone, commit, env);
   };
-  for (const { commit, ...piece } of asked) {
+  for (const one of asked) {
+    const { commit, ...piece } = one;
     if (stopped || piece.problem !== undefined) {
       taken.push({ ...piece, tip: null });
       stopped = true;
       continue;
     }
     try {
-      taken.push({ ...piece, tip: await check(commit) });
+      taken.push({ ...piece, tip: await check(one) });
       below = commit;
     } catch (error) {
       if (!(error instanceof Refused)) throw error; // nothing is wrong with the piece

@@ -2,10 +2,11 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { REPORT_WINDOWS, type ReportWindow } from "../api.ts";
+import { REPORT_WINDOWS, type ReportWindow, settingsPath } from "../api.ts";
 import { runCli } from "../cli-run.ts";
 import { runGh } from "../gh.ts";
-import { readRepo, registryPath } from "../registry.ts";
+import { registryPath } from "../registry.ts";
+import { reposOf, reposOn, sameRepo } from "../repos.ts";
 import { claudeCodeReader } from "./claude-code.ts";
 import { ledgerPath, type Outcome, readLedger } from "./ledger.ts";
 import { loadPrices } from "./prices.ts";
@@ -13,8 +14,8 @@ import { markOutcome, recordAttempt } from "./record.ts";
 import { renderReport } from "./report.ts";
 
 const USAGE = `Usage:
-  pnpm ledger record --pr <n> [--review-minutes <n>] [--transcript <file>] [--from <ISO time>] [--to <ISO time>]
-  pnpm ledger mark --pr <n> --outcome <merged|closed|reverted>
+  pnpm ledger record --pr <n> [--review-minutes <n>] [--transcript <file>] [--from <ISO time>] [--to <ISO time>] [--repo <owner/name>]
+  pnpm ledger mark --pr <n> --outcome <merged|closed|reverted> [--repo <owner/name>]
   pnpm ledger report --window <7d|30d|all>`;
 
 const MARKS: Outcome[] = ["merged", "closed", "reverted"];
@@ -42,6 +43,19 @@ function optionalMinutes(value: string | undefined): number | undefined {
     : fail("--review-minutes must be a number");
 }
 
+/** The repo a pull request is of: iStack's own, or the one of `--repo`, which must be on. */
+async function whose(
+  asked: string | undefined,
+): Promise<{ repo: string; own: string; several: boolean }> {
+  const repos = await reposOf(settingsPath(process.env), registryPath(import.meta.dirname));
+  const repo = asked ? reposOn(repos).find((one) => sameRepo(one, asked)) : repos.own;
+  return {
+    repo: repo ?? fail(`--repo must be one iStack is on for, not ${asked}`),
+    own: repos.own,
+    several: repos.others.length > 0,
+  };
+}
+
 async function main(argv: string[]): Promise<string> {
   const [command, ...args] = argv;
   const { values } = parseArgs({
@@ -54,6 +68,7 @@ async function main(argv: string[]): Promise<string> {
       "review-minutes": { type: "string" },
       outcome: { type: "string" },
       window: { type: "string" },
+      repo: { type: "string" },
     },
   });
   const ledger = ledgerPath();
@@ -64,7 +79,7 @@ async function main(argv: string[]): Promise<string> {
       ledger,
       now,
       gh: runGh(),
-      repo: await readRepo(registryPath(import.meta.dirname)),
+      ...(await whose(values.repo)),
       reader: claudeCodeReader(join(claudeHome, "projects")),
       prices: await loadPrices(),
     };
@@ -81,7 +96,8 @@ async function main(argv: string[]): Promise<string> {
   if (command === "mark") {
     const outcome = values.outcome as Outcome;
     if (!MARKS.includes(outcome)) fail("--outcome must be merged, closed or reverted");
-    const line = await markOutcome(prNumber(values.pr), outcome, { ledger, now });
+    const deps = { ledger, now, ...(await whose(values.repo)) };
+    const line = await markOutcome(prNumber(values.pr), outcome, deps);
     return `Marked PR ${line.pr} ${line.outcome}`;
   }
   if (command === "report") {

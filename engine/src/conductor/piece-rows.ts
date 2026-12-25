@@ -157,8 +157,8 @@ export interface PieceStore {
   ticketPieces(key: TicketKey): PieceRow[];
   changePiece(key: RunKey & { n: number }, change: Partial<PieceRow>): void;
   changeBranch(of: Pick<TicketBranch, "repo" | "branch">, change: Partial<TicketBranch>): void;
-  /** Those of the repo with a PR open. */
-  openPieces(repo: string): PieceRow[];
+  /** Those with a PR open: of the repo, or of all of them. */
+  openPieces(repo?: string): PieceRow[];
   /** Those whose PR iStack still has to see closed; without `pr`, one it never learnt the number of. */
   leftOpen(repo: string): PieceRow[];
   /** The branches whose big PR is open for a ticket whose issue isn't, and that never went on with it. */
@@ -230,7 +230,7 @@ export function pieceStore(db: DatabaseSync): PieceStore {
     `SELECT * FROM pieces WHERE ${ticket} AND attempt = :attempt ORDER BY n`,
   );
   const all = db.prepare(`SELECT * FROM pieces WHERE ${ticket} ORDER BY attempt, n`);
-  const open = db.prepare(`SELECT * FROM pieces WHERE repo = :repo AND state IN ${OPEN}`);
+  const open = db.prepare(`SELECT * FROM pieces WHERE :repo IN ('', repo) AND state IN ${OPEN}`);
   const left = db.prepare(
     `SELECT * FROM pieces WHERE repo = :repo AND over = 0
       AND state NOT IN ${PENDING} AND state <> 'theirs'`,
@@ -303,7 +303,7 @@ export function pieceStore(db: DatabaseSync): PieceStore {
         to,
       ),
     changeBranch,
-    openPieces: (repo) => open.all({ repo }).map(asPiece),
+    openPieces: (repo = "") => open.all({ repo }).map(asPiece),
     leftOpen: (repo) => left.all({ repo }).map(asPiece),
     leftWhole: (repo) => whole.all({ repo }).map(asBranch),
     refused: (key) => no.all(only(key)) as unknown as { attempt: number; reason: string }[],

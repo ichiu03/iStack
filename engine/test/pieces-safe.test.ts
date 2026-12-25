@@ -23,8 +23,8 @@ const KEY = `AKIA${"Q7".repeat(8)}`;
 const inShell = `printf 'AKIA%s' ${"Q7".repeat(8)}`;
 
 describe("a small pull request that may not be public", LONG, () => {
-  const refused = async (bad: string, why: RegExp) => {
-    const w = await opened(`${part(1)}${bad}${part(3)}${WHOLE}`, WHOLE);
+  const refused = async (bad: string, why: RegExp, others: string[] = []) => {
+    const w = await ranWorld([`${part(1)}${bad}${part(3)}${WHOLE}`, WHOLE], { others });
     expect(w.pieces()).toEqual(["1 handed", "2 no", "3 stopped"]);
     expect(w.rows()[1]?.reason).toMatch(why);
     await w.settle();
@@ -51,6 +51,24 @@ describe("a small pull request that may not be public", LONG, () => {
     const bad = `${part(2)}sed -i "s/Body 2/$(${inShell})/" "$box/pieces/2.json"\n`;
     const w = await refused(bad, /secret/);
     expect(JSON.stringify(w.rows())).not.toContain(KEY);
+  });
+
+  it("names no other repo of the user's that may be private, in its words or its commits", async () => {
+    const words = part(2).replace("Body 2", "As in octo/second");
+    await refused(words, /its words name another of your repos/, ["octo/second"]);
+    const inFile = part(2, { text: "See octo/second." });
+    await refused(inFile, /its commits name another of your repos/, ["octo/second"]);
+  });
+
+  it("isn't pushed, nor is the big one, when it names a repo the user added while it waited", async () => {
+    const w = await opened(`${part(1, { text: "See octo/second." })}${WHOLE}`);
+    w.github.others.push("octo/second");
+    await w.settle();
+    await w.look(3);
+    expect(w.pieces()).toEqual(["1 folded"]);
+    expect(w.attempts()[0]?.reason).toContain("its commits name another of your repos");
+    expect(w.github.prs).toEqual([]);
+    expect([w.github.at(pieceOf(1, 1)), w.subjects("--all")]).toEqual(["", []]);
   });
 
   it("comes after the one below it", async () => {

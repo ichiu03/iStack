@@ -258,6 +258,40 @@ test("starts the script the repo names, else dev, else start, with nothing of th
   expect(existsSync(resolve(repo, ".verify"))).toBe(false);
 });
 
+test("has the sample data the repo's own script makes, and says so when it can't be made", () => {
+  const file = join(repo, "server.mjs");
+  const from =
+    'import { existsSync } from "node:fs"; const items = existsSync("made") ? ["Milk"] : [];';
+  writeFileSync(file, readFileSync(file, "utf8").replace("const items = [];", from));
+  const scripts = { dev: "node server.mjs", seed: "touch made" };
+  setting({ scripts, istack: { seed: "seed" } });
+  expect(prove("seeded", "see text:Milk\n").status).toBe(0);
+  expect(existsSync(join(repo, "made"))).toBe(false); // it ran in the copy
+  setting({ scripts: { ...scripts, seed: "echo no table; exit 1" } });
+  const { status, stdout } = prove("unseeded", "see text:Milk\n");
+  expect(status).toBe(125);
+  expect(stdout).toContain('its script "seed", which makes its sample data: it ended with 1');
+  expect(stdout).toContain("no table");
+});
+
+test("shows nothing of a program that took the app's port while its data was made", () => {
+  const theirs = `require("node:http").createServer((_, a) => a.end("Theirs")).listen(process.env.PORT, "localhost")`;
+  const pid = join(dir, "theirs.pid");
+  writeFileSync(
+    join(repo, "seed.cjs"),
+    `const { pid } = require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(theirs)}], { detached: true, stdio: "ignore" });
+    require("node:fs").writeFileSync(${JSON.stringify(pid)}, String(pid));
+    const look = () => fetch("http://localhost:" + process.env.PORT).then(() => process.exit(0), () => setTimeout(look, 20));
+    look();`,
+  );
+  const scripts = { dev: "sleep 60", seed: "node seed.cjs" };
+  setting({ scripts, istack: { seed: "seed" } });
+  const { status, proof } = prove("taken-later", "see text:Theirs\n");
+  process.kill(Number(readFileSync(pid, "utf8")));
+  expect(status).toBe(126);
+  expect(proof().steps[0]?.answer).toMatch(/^inconclusive: another program is on port \d+/);
+});
+
 test("keeps what the steps showed when no video can be made of them", () => {
   rmSync(join(toolDir(dir), "video-page.html"));
   const { status, stderr, proof } = prove("unfilmed", ADD);

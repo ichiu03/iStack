@@ -31,6 +31,14 @@ export async function commitFiles(cwd: string, files: [string, string | null][])
   return gitIn(cwd, "rev-parse", "HEAD");
 }
 
+/** Merged on GitHub since the run began, and in the engine's mirror: `files`; answers the newest commit. */
+export async function mergedSince(run: RunClone, files: [string, string][]): Promise<string> {
+  const newest = await commitFiles(run.machine, files);
+  gitIn(run.machine, "push", "-q", "origin", "HEAD:main");
+  gitIn(run.clone.mirror, "fetch", "-q", run.origin, "+refs/heads/main:refs/heads/main");
+  return newest;
+}
+
 export interface RunClone {
   dir: string;
   /** A checkout of the repo that isn't the engine's: the machine a cloud run works on. */

@@ -38,6 +38,8 @@ export class PieceGithub {
   readonly #file: string;
   /** Every call that changes something. */
   readonly writes: string[] = [];
+  /** The user's other repos, which GitHub shows nobody. */
+  readonly others: string[] = [];
   /** Runs before a call is answered, and after: a test's hand in it. */
   before: (args: string[]) => void = () => {};
   after: (args: string[]) => void = () => {};
