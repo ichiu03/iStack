@@ -165,8 +165,9 @@ function filesOf(hub: CloudHub, run: number) {
 
 const artifacts = (hub: CloudHub, run: number) => ({
   artifacts: filesOf(hub, run).flatMap(({ id, name, path }) => {
-    const { size } = statSync(path, { throwIfNoEntry: false }) ?? {};
-    return size === undefined ? [] : [{ id, name, expired: false, size_in_bytes: size }];
+    const { size, mtime } = statSync(path, { throwIfNoEntry: false }) ?? {};
+    const more = { expired: false, created_at: mtime?.toISOString() };
+    return size === undefined ? [] : [{ id, name, size_in_bytes: size, ...more }];
   }),
 });
 

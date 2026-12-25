@@ -1800,9 +1800,11 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   The job itself ends the agent at its time limit, so a Mac asleep changes nothing.
 - Sent on the way (`cloud-send.ts`, `.github/actions/send-saves`): the job seals its file again every few seconds, and a
   step that runs beside the agent's uploads it, every 4 minutes when anything is new and 30 s after a small pull request
-  is in it. It has two names in turn (`savedNames`), since an upload takes the old file of its name away first: one is
-  always whole. An upload may take 45 s, and one that failed is made again under the same name, so with one
-  failure 6 minutes at most are lost. A `cancel` step ends it, which GitHub runs however the agent's step ended but for a cancel
+  is in it. It has two names in turn (`savedName`), since an upload takes the old file of its name away first: one is
+  always whole. An upload may take 45 s. One that failed is made again 15 s later, or a minute after another that failed, as
+  a job may make 500 at most, and by a name never used before: GitHub can keep the old one for a half-made file it doesn't list,
+  and refuse every later one of it (409; actions/upload-artifact, issue 839). With one failure 6 minutes at most are lost, with two in a row 8.
+  Those numbers are `SEND_SECONDS`, and a test holds them to this. A `cancel` step ends it, which GitHub runs however the agent's step ended but for a cancel
   by force; the job's last upload follows, within a minute of the agent. Nothing but an `uses:` step gets the token to
   upload with, so it is an action, in a process the agent's user can't read or signal, and what it sends is in the
   folder that user can't open. The `sends-saves` job proves both on GitHub's machine for a pull request that changes any of it.
@@ -1810,11 +1812,13 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   checks of a finished run's file (its size, the seal with run, attempt and request, `readResult`), and the newest is
   told by the job's own number inside the seal, never by name or time. One that is half there, old, another's or without a
   number is passed over, with a line in the run's log; when a newer one replaces it as it is read, the list is read again.
+  One that GitHub can't hand over hides none of the others. Which was made last goes by its time there, as a later one may have a lower id.
   Its small pull requests land as on the Mac ("While the run works"), and its work, with what wasn't committed, is saved every
   5 minutes. Its commits go into the quarantine alone, never into the run's clone, so an engine that takes over
   finds nothing half done there; `sent` in the run's file on disk says which was saved last.
 - At its end the last file counts. When there is none, or it is older than what was taken in (`fetchResult`), the
-  newest one sent stands in for it, as an unfinished run's. One that is there but can't be used is refused, as ever. Of a run
+  newest one sent stands in for it, as an unfinished run's. A file GitHub has but can't hand over is asked
+  for four times first, so a short trouble of GitHub's costs no work. One that is there but can't be used is refused, as ever. Of a run
   whose end never comes, what was saved on the way stands. A job from before this sends nothing, and ends as it did.
 - What it can't do: say anything to a job that works. A no, an answer to a question and a pause at the daily
   limit reach its next run. GitHub may take long to say that a machine is lost (one it had lost was `in_progress` for 24 more

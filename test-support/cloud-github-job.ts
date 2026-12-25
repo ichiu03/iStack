@@ -139,14 +139,15 @@ function send(dir: string, out: string) {
   mkdirSync(program, { recursive: true });
   const upload = JSON.stringify(join(import.meta.dirname, "pretend-upload.ts"));
   writeFileSync(join(program, "index.js"), `import(${upload});\n`);
-  const { every, soon } = JSON.parse(readFileSync(sendsFile(hub), "utf8"));
+  const seconds = Object.entries(JSON.parse(readFileSync(sendsFile(hub), "utf8")));
   const script = join(import.meta.dirname, "..", "engine", "src", "conductor", "cloud-send.ts");
   return spawn(process.execPath, [script], {
     stdio: "ignore",
     env: {
       ...{ PATH: process.env.PATH, INPUT_ATTEMPT: "1", RUNNER_WORKSPACE: join(dir, "repo") },
       ...{ INPUT_FOLDER: out, INPUT_UPLOADER: "pretend", ACTIONS_RUNTIME_TOKEN: "for-uploads" },
-      ...{ INPUT_EVERY: String(every), INPUT_SOON: String(soon), PRETEND_UPLOADS: uploads },
+      ...Object.fromEntries(seconds.map(([name, s]) => [`INPUT_${name.toUpperCase()}`, `${s}`])),
+      PRETEND_UPLOADS: uploads,
     },
   });
 }

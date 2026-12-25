@@ -624,7 +624,9 @@ class Work {
     // `git add` fails when it is told to leave out one that the repo ignores, and leaves those out anyway.
     const asked = [...all.slice(0, -1), TOOLS.git, ...SAFE, "check-ignore", "-z", "--stdin"];
     const input = made.map((path) => `${path}\0`).join("");
-    const ignored = new Set(names(await run(repo, asked, { ...limits, input }, hardened({}))));
+    const ignored = new Set(
+      names(await run(repo, asked, { ...limits, input }, { ...hardened({}), ...own })),
+    );
     return made.filter((path) => !ignored.has(path));
   }
 

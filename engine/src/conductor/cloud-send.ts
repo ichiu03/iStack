@@ -2,7 +2,9 @@
 // .github/actions/send-saves, a step of cloud-run.yml that runs beside the agent's. The sealed file that
 // cloud-job.ts writes goes up as an artifact every few minutes, and soon after a small pull request is handed
 // in, under two names in turn: an upload takes the old one of its name away first, so the other is whole
-// whatever ends this in the middle. Which is the newest is told by the number inside the seal.
+// whatever ends this in the middle. One that failed may keep its name for good on GitHub, unseen, and have every
+// later one refused (409), so its turn goes on by a name never used before. Which is the newest is told by the
+// number inside the seal.
 //
 // Only an action's own program gets the token to upload with, so it is here alone, never with the agent or
 // the script that starts it. The upload itself is the pinned actions/upload-artifact's program, which GitHub
@@ -11,7 +13,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { copyFile, mkdir, readFile, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { resultName, savedNames, sendNowFile } from "./cloud-names.ts";
+import { resultName, SEND_SECONDS, savedName, sendNowFile } from "./cloud-names.ts";
 
 const { env } = process;
 const need = (name: string) => {
@@ -19,7 +21,8 @@ const need = (name: string) => {
   if (!value) throw new Error(`${name} is missing`);
   return value;
 };
-const seconds = (name: string, otherwise: number) => Number(env[name] || otherwise) * 1000;
+const ms = (name: keyof typeof SEND_SECONDS) =>
+  Number(env[`INPUT_${name.toUpperCase()}`] || SEND_SECONDS[name]) * 1000;
 
 const folder = need("INPUT_FOLDER");
 const attempt = Number(need("INPUT_ATTEMPT"));
@@ -32,11 +35,7 @@ const program = join(
     "dist/upload/index.js",
   ],
 );
-/** From one upload's start to the next, when there is anything new; and when a small pull request is in it. */
-const [everyMs, soonMs] = [seconds("INPUT_EVERY", 240), seconds("INPUT_SOON", 30)];
-/** How long an upload may take before it is given up, and how long after one that failed it is tried again: with one
- * that failed so, 6 minutes at most are between what two that went well hold. */
-const [UPLOAD_MS, AGAIN_MS] = [45_000, 15_000];
+const [everyMs, soonMs, limitMs] = [ms("every"), ms("soon"), ms("limit")];
 /** How long an upload going on may still take once the job is over: GitHub kills this 10 s after its stop. */
 const LAST_MS = 5_000;
 
@@ -57,10 +56,11 @@ function end({ pid }: ChildProcess): void {
   }
 }
 
-/** Uploads the file as `name`, which is also its artifact's; answers whether that worked. */
-async function upload(name: string): Promise<boolean> {
+/** Uploads the file as `name`, which is also its artifact's; answers whether that worked, null when it is too late to. */
+async function upload(name: string): Promise<boolean | null> {
   const path = join(sending, name);
   await copyFile(sealed, path); // the job puts a newer one in its place at any time
+  if (over.signal.aborted) return null;
   const { GITHUB_OUTPUT: _, GITHUB_STATE: __, ...vars } = env;
   const inputs = {
     INPUT_NAME: name,
@@ -75,7 +75,7 @@ async function upload(name: string): Promise<boolean> {
   // At the head of a group of its own: the stop is for this process, which gives it a moment more.
   const options = { env: { ...vars, ...inputs }, stdio: "ignore", detached: true } as const;
   const child = spawn(process.execPath, [program], options);
-  const late = setTimeout(() => end(child), UPLOAD_MS);
+  const late = setTimeout(() => end(child), limitMs);
   let last: NodeJS.Timeout | undefined;
   const stop = () => {
     last = setTimeout(() => end(child), LAST_MS);
@@ -103,6 +103,10 @@ let sent: { file: string | null; now: string; at: number } = {
   ...{ file: null, now: "", at: -Infinity },
 };
 let turn = 0;
+/** The numbers of the two names in use; how many there were; and how many uploads failed since one went well. */
+const names: [number, number] = [1, 2];
+let used = 2;
+let failed = 0;
 
 /** Sends what there is, if it is new and due. */
 async function look(): Promise<void> {
@@ -111,16 +115,23 @@ async function look(): Promise<void> {
   const at = performance.now();
   if (file === null || file === sent.file) return;
   if (at - sent.at < (now === sent.now ? everyMs : soonMs)) return;
-  const name = savedNames(attempt)[turn % 2] as string;
-  if (await upload(name).catch(() => false)) {
+  const its = turn % 2;
+  const went = await upload(savedName(attempt, names[its] as number)).catch(() => false);
+  if (went) {
     sent = { file, now, at };
     turn += 1;
+    failed = 0;
     say("Sent the work so far.");
-    return;
   }
-  // The same name again: the other one still holds the last that went well.
+  if (went !== false) return;
+  // The same turn again: the other name still holds the last that went well.
+  used += 1;
+  names[its] = used;
+  failed += 1;
   say("The work so far couldn't be sent. It is tried again.");
-  await sleep(AGAIN_MS, undefined, { signal: over.signal }).catch(() => {});
+  // A job may make 500 artifacts at most, one that failed counted.
+  const wait = failed > 1 ? ms("later") : ms("again");
+  await sleep(wait, undefined, { signal: over.signal }).catch(() => {});
 }
 
 await mkdir(sending, { recursive: true, mode: 0o700 });

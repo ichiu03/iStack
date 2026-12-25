@@ -41,6 +41,10 @@ export interface Working {
 /** A save with only what is taken of it while the run works. */
 export type Going = OpenedResult & SeenSave;
 
+/** Whether that is the save `had`: a job that is run again counts its own from 1. */
+const isSame = ({ save }: { save: number }, had: SeenSave | undefined, attempt: number) =>
+  had?.attempt === attempt && had.save === save;
+
 /** What a run sent so far, looked for now and then. */
 export class SentSaves {
   readonly #working: () => Working | null;
@@ -83,16 +87,17 @@ export class SentSaves {
     if (sent.problem) this.#log(`passed over what it sent while it works: ${sent.problem.message}`);
     sent.problem = undefined;
     const { newest } = sent;
-    if (!newest || newest.save === this.#newest?.save) return;
+    if (!newest || isSame(newest, this.#newest, attempt)) return;
     // What is only of use once it is over isn't kept in memory: it may be a great deal.
     this.#newest = { ...newest, attempt, conversation: "", transcript: null, evidence: null };
     sent.newest = this.#newest;
   }
 
-  /** Reads what is there; answers whether one of it went as a newer came. */
+  /** Reads what is there; answers whether one of it went, as when a newer took its place. */
   async #wasReplaced({ gh, repo, run, attempt }: Working): Promise<boolean> {
-    return readSent(gh, repo, run, attempt, this.#sent).then(
-      () => false,
+    const sent = this.#sent;
+    return readSent(gh, repo, run, attempt, sent).then(
+      () => sent.missed?.gone === true,
       (error: unknown) => {
         if (!(error instanceof GithubError)) throw error;
         return error.gone; // any other is GitHub's trouble, which whoever follows the run says
@@ -158,7 +163,7 @@ export async function piecesSent(
 
 /**
  * Saves the work of a save here: what the agent had committed and, on top, what it hadn't, or its commits
- * alone when that doesn't pass. Null when none of it can be saved, which is said once the run is over.
+ * alone when that doesn't pass. `saved` is null, and `lost` says why, when none of it can be; null when there is nothing.
  */
 export async function saveSent(
   attempt: Attempt,
@@ -170,7 +175,7 @@ export async function saveSent(
     return serial(clone.mirror, () => saveWork(clone, attempt, env, fetchMs, { left, bring }));
   };
   const all = await save(got.rest || got.tip, got.restProblem || null);
-  if (all?.saved || !got.rest || got.rest === got.tip) return all?.saved ? all : null;
+  if (all?.saved || !got.rest || got.rest === got.tip) return all;
   const commits = await save(got.tip, all?.lost ?? null);
-  return commits?.saved ? commits : null;
+  return commits?.saved ? commits : (all ?? commits);
 }

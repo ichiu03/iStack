@@ -160,6 +160,10 @@ class CloudRun extends ClaudeRun {
   readonly #sent: SentSaves;
   #parts?: SeenSave;
   #saved?: Going;
+  /** Why the last of it couldn't be saved, said once. */
+  #unsaved = "";
+  /** How often a file GitHub has of a run that is over, but can't hand over, is still asked for before an older one is taken. */
+  #patience = TRIES;
   /** Not before then is its clone made again for what it sent, once that went wrong. */
   #again = 0;
   /** Its clone being made again, and got ready. */
@@ -508,7 +512,9 @@ class CloudRun extends ClaudeRun {
     // Before its work is fetched: this may need GitHub too, and what goes wrong after is the work's fault.
     const clone = await this.#ownClone(request);
     const run = { id: kept.run as number, request, privateKey };
-    const result = await fetchResult(this.#gh, attempt.repo, run, this.#seenSave(kept));
+    const [seen, isPatient] = [this.#seenSave(kept), this.#patience > 0];
+    this.#patience -= 1;
+    const result = await fetchResult(this.#gh, attempt.repo, run, seen, isPatient);
     await this.#take(clone, result).catch((error) => {
       throw new WorkRefused(message(error));
     });
@@ -579,11 +585,21 @@ class CloudRun extends ClaudeRun {
     if (!next) return null;
     const { got, clone } = next;
     const before = this.#saved;
-    this.#saved = got;
-    if (got.tip === before?.tip && got.rest === before.rest) return null;
+    if (got.tip === before?.tip && got.rest === before.rest) {
+      this.#saved = got;
+      return null;
+    }
     const saved = await saveSent(attempt, got, {
       ...{ clone, env: toolEnv(deps.env), fetchMs: deps.fetchMs },
     });
+    if (saved && !saved.saved) {
+      // Not counted as saved: the same is tried again at the next go, should nothing newer have come.
+      const why = `couldn't save what it sent while it works: ${saved.lost}`;
+      if (why !== this.#unsaved) this.context.log(why);
+      this.#unsaved = why;
+      return null;
+    }
+    this.#saved = got;
     if (saved && this.#kept) {
       const { attempt, save } = got;
       await this.#keep(Object.assign(this.#kept, { sent: { attempt, save } }));

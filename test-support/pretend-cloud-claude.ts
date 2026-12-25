@@ -153,6 +153,10 @@ const EXTRAS: Record<string, (box: string) => unknown> = {
     writeFileSync(join("node_modules", "a", "a.js"), "a\n");
     writeFileSync("half.md", "Half done.\n");
   },
+  /** One of those added by force, and not committed. */
+  "forced-package": () => {
+    execFileSync("git", ["add", "-f", "node_modules/a/a.js"]);
+  },
   /** A fixture's packages committed; beside them a new file, and packages an install made, both not. */
   packages: () => {
     for (const one of ["fix", "lib"]) mkdirSync(join(one, "node_modules"), { recursive: true });

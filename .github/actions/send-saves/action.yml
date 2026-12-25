@@ -20,6 +20,15 @@ inputs:
   soon:
     description: The same once a small pull request was handed in
     default: "30"
+  limit:
+    description: The seconds an upload may take before it is given up
+    default: "45"
+  again:
+    description: The seconds after one that failed before the next
+    default: "15"
+  later:
+    description: The same after another that failed right after it
+    default: "60"
 
 runs:
   using: node24

@@ -13,7 +13,15 @@ import {
   killFile,
   uploadsDir,
 } from "../../test-support/cloud-github.ts";
-import { going, goOn, isGoing, partThen, become as soon } from "../../test-support/going-world.ts";
+import {
+  failGit,
+  going,
+  goOn,
+  isGoing,
+  partThen,
+  reaches,
+  become as soon,
+} from "../../test-support/going-world.ts";
 import {
   ALL_IN,
   closeWorlds,
@@ -25,6 +33,8 @@ import {
   untilClosed,
   WHOLE,
 } from "../../test-support/piece-world.ts";
+import { TASTE_FILE } from "../../test-support/taste-file.ts";
+import { pickTaste } from "../src/conductor/taste.ts";
 
 const OFTEN = { every: 0.2, soon: 0.1 };
 const LONG = { timeout: 120_000 };
@@ -51,15 +61,15 @@ i=0; until [ -e "$here/${name}" ] || [ $i -ge 800 ]; do i=$((i + 1)); echo '{"ty
 const COMMIT = "git add . && git -c user.name=w -c user.email=w@example.com commit -qm";
 const kill = (w: PieceWorld) => writeFileSync(killFile(hubOf(w), 1001), "");
 /** What the run has on GitHub of what it sent while it works. */
-const uploads = (w: PieceWorld) => {
-  const dir = uploadsDir(hubOf(w), 1001);
+const uploads = (w: PieceWorld, run = 1001) => {
+  const dir = uploadsDir(hubOf(w), run);
   const names = existsSync(dir) ? readdirSync(dir) : [];
   return names.filter((name) => !name.startsWith(".")).map((name) => join(dir, name));
 };
 /** Waits until all the run has done by now was sent, and read by the engine. */
-async function sentAgain(w: PieceWorld): Promise<void> {
-  const before = uploads(w);
-  const isNew = () => uploads(w).filter((name) => !before.includes(name)).length;
+async function sentAgain(w: PieceWorld, run = 1001): Promise<void> {
+  const before = uploads(w, run);
+  const isNew = () => uploads(w, run).filter((name) => !before.includes(name)).length;
   await expect.poll(isNew, { timeout: 20_000 }).toBe(2);
   await sleep(300); // the engine looks every 30 ms
 }
@@ -225,6 +235,76 @@ describe("a job that is killed by force", LONG, () => {
     expect(w.attempts()[0]?.reason).toContain("its work couldn't be fetched from GitHub");
   });
 });
+
+describe("what a job at work has done, saved here", LONG, () => {
+  const more = `echo 'More' > more.md\n${COMMIT} 'More'\n`;
+  const secret = `echo 'token = ghp_${"b".repeat(36)}' > leak.txt\n`;
+  const wait = { timeout: 30_000, interval: 50 };
+  /** Has it saved, as it is every five minutes; answers whether anything of it is. */
+  const saves = async (w: PieceWorld) => !!(await w.engine.runner.saveNow(KEY))?.saved;
+  const log = (w: PieceWorld) => readFileSync(w.attempts()[0]?.log ?? "", "utf8");
+
+  /** Which of its files are in the saved work. */
+  const kept = (w: PieceWorld) => {
+    const list = ["ls-tree", "--name-only", "refs/istack/saved/7-1", "more.md", "leak.txt"];
+    return execFileSync("git", [...mirror(w), ...list], { encoding: "utf8" })
+      .trim()
+      .split("\n");
+  };
+
+  it("is tried again after a save that failed, though the agent did nothing since", async () => {
+    const w = await going([`${more}${talks("never")}`], "never", { cloud: OFTEN });
+    await sentAgain(w);
+    const letGo = failGit(w, "refs/istack/saved/7-1");
+    expect(await saves(w)).toBe(false);
+    expect(log(w)).toContain("couldn't save its work while it goes on");
+    letGo();
+    await expect.poll(() => saves(w), wait).toBe(true);
+    expect(kept(w)).toEqual(["more.md"]);
+  });
+
+  it("is said once in the run's log when none of it may be saved, and why", async () => {
+    const turn = `${secret}${COMMIT} 'Leak'\n${talks("never")}`;
+    const w = await going([turn], "never", { cloud: OFTEN });
+    await sentAgain(w);
+    for (let i = 0; i < 2; i += 1) {
+      expect(await saves(w)).toBe(false);
+      await sentAgain(w);
+    }
+    expect(log(w).match(/couldn't save what it sent while it works: .*leak\.txt/g)).toHaveLength(1);
+  });
+
+  it("is its commits alone when a file it hadn't committed is refused", async () => {
+    const w = await going([`${more}${secret}${talks("never")}`], "never", { cloud: OFTEN });
+    await sentAgain(w);
+    expect(await saves(w)).toBe(true);
+    expect(kept(w)).toEqual(["more.md"]);
+    kill(w);
+    await w.engine.runner.idle();
+    expect(kept(w)).toEqual(["more.md"]);
+  });
+});
+
+it("a run in the cloud that changes a pull request hands in no small one, at work or at its end", async () => {
+  const taste = `printf '%s' '${TASTE_FILE.replaceAll("'", "'\\''")}' > "$box/taste.json"\n`;
+  const fix = `${part(2)}${talks("end")}${ALL_IN}`;
+  const w = await pieceWorld([`${WHOLE}${taste}`, fix], { cloud: OFTEN, partsMs: 20 });
+  await w.go();
+  await w.settle();
+  w.read((store) => pickTaste(store, KEY, { attempt: 1, place: 0, choice: 1 }, w.clock.now));
+  untilClosed(w);
+  w.pass(60 * 60_000);
+  await w.engine.starts.poll();
+  await w.engine.starts.idle();
+  await reaches(w, "end");
+  expect(w.attempts()[1]).toMatchObject({ outcome: "running", fix_pr: expect.any(Number) });
+  await sentAgain(w, 1002);
+  await w.look();
+  expect(w.pieces(2)).toEqual([]);
+  await goOn(w, "end");
+  expect(w.pieces(2)).toEqual([]);
+  expect(w.github.prs).toHaveLength(1);
+}, 120_000);
 
 describe("an engine killed while a job works", LONG, () => {
   it.each([

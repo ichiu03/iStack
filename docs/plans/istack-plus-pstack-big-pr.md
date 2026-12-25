@@ -129,7 +129,7 @@ All wait for 10.12, #146, #150, #153 and #156.
 - **New packages** that can't be installed in the sandbox end small landings for that run: the rest goes into the big PR.
 - **Weak checks by the lead** are caught only at the big PR.
 - **Helpers' copies aren't saved** until their work is on the lead's branch. 10.12 must say how: workers may not merge or cherry-pick.
-- **The upload loop** was tried on GitHub: two names always leave one whole copy, and a cancel, a failed step and a time
+- **The upload loop** was tried on GitHub: two names always leave one whole copy (one that failed is followed by a new name), and a cancel, a failed step and a time
   limit all reach it. A forced cancel and a lost machine don't, and leave the copy.
 - **Unchecked:** that a small PR shows as merged off `main` (else the engine closes it); whether the upload token can write caches.
 

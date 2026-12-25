@@ -10,7 +10,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Attempt } from "../api.ts";
 import type { Gh } from "../gh.ts";
 import { OF_PR, refuseNames } from "../private-names.ts";
-import { resultName, savedNames } from "./cloud-names.ts";
+import { isSavedName, resultName } from "./cloud-names.ts";
 import { checkPack } from "./cloud-pack.ts";
 import {
   type Check,
@@ -20,6 +20,7 @@ import {
   checked,
   checkInputs,
   type OpenedResult,
+  optional,
   orNull,
   RESULT_BYTES,
   readResult,
@@ -321,6 +322,7 @@ interface Artifact {
   name: string;
   expired: boolean;
   size_in_bytes: number;
+  created_at?: string | null;
 }
 
 const ARTIFACT: Record<keyof Artifact, Check> = {
@@ -328,6 +330,7 @@ const ARTIFACT: Record<keyof Artifact, Check> = {
   name: isText,
   expired: (value) => typeof value === "boolean",
   size_in_bytes: (value) => Number.isSafeInteger(value) && (value as number) >= 0,
+  created_at: optional(isText),
 };
 
 /** A run the engine started: its id, what it asked, and the private key only the engine has. */
@@ -337,14 +340,27 @@ export interface StartedRun {
   privateKey: string;
 }
 
-/** What a run has on GitHub by one of these names, the oldest first. */
-async function handed(gh: Gh, repo: string, run: number, names: string[]): Promise<Artifact[]> {
-  const path = `repos/${repo}/actions/runs/${run}/artifacts?per_page=100`;
-  const { artifacts } = await askFor<{ artifacts: unknown[] }>(gh, { artifacts: isList }, path);
-  return artifacts
+/** How many of a run's artifacts GitHub lists at once; a job makes 500 at most. */
+const [PAGE, PAGES] = [100, 6];
+
+/** What a run has on GitHub by such names, the newest first: by when it was made, since a later one's id may be lower. */
+async function handed(
+  gh: Gh,
+  repo: string,
+  run: number,
+  isIts: (name: string) => boolean,
+): Promise<Artifact[]> {
+  const path = `repos/${repo}/actions/runs/${run}/artifacts?per_page=${PAGE}`;
+  const all: unknown[] = [];
+  for (let page = 1; page <= PAGES && all.length === (page - 1) * PAGE; page += 1) {
+    const its = page > 1 ? `${path}&page=${page}` : path;
+    all.push(...(await askFor<{ artifacts: unknown[] }>(gh, { artifacts: isList }, its)).artifacts);
+  }
+  const made = ({ created_at }: Artifact) => Date.parse(created_at ?? "") || 0;
+  return all
     .map((one) => checked<Artifact>("answer from GitHub", one, ARTIFACT))
-    .filter((one) => names.includes(one.name))
-    .toSorted((a, b) => a.id - b.id);
+    .filter((one) => isIts(one.name))
+    .toSorted((a, b) => made(b) - made(a) || b.id - a.id);
 }
 
 /**
@@ -380,12 +396,21 @@ export interface Sent {
   read: Set<number>;
   newest?: OpenedResult & { save: number };
   problem?: Error;
+  /** Why the last look couldn't have one of them, as one a newer has taken the place of. */
+  missed?: GithubError;
+}
+
+/** Notes one that was read, as the newest if it is, or why it is none. */
+function note(sent: Sent, got: OpenedResult | Error): void {
+  if (got instanceof Error) sent.problem = got;
+  else if (!got.save) sent.problem = new WorkRefused("it has no number");
+  else if (got.save > (sent.newest?.save ?? 0)) sent.newest = { ...got, save: got.save };
 }
 
 /**
  * Reads what a run sent while it worked (cloud-send.ts) and wasn't read before, into `sent`: the newest is told
  * by the number inside the seal, never by its name or its place, and one that isn't a save of this run is passed
- * over. Throws when GitHub can't hand one over now, as one a newer has taken the place of.
+ * over. One GitHub can't hand over hides none of the others (`missed`); throws why when no newer one was there.
  */
 export async function readSent(
   gh: Gh,
@@ -394,25 +419,20 @@ export async function readSent(
   attempt: number,
   sent: Sent,
 ): Promise<void> {
-  for (const one of await handed(gh, repo, run.id, savedNames(attempt))) {
+  const before = sent.newest;
+  sent.missed = undefined;
+  const isIts = (name: string) => isSavedName(attempt, name);
+  for (const one of await handed(gh, repo, run.id, isIts)) {
     if (sent.read.has(one.id)) continue;
-    const got = await opened(gh, repo, run, attempt, one).catch((error: Error) => {
-      if (error instanceof GithubError) throw error;
-      return error;
-    });
+    const got = await opened(gh, repo, run, attempt, one).catch((error: Error) => error);
+    if (got instanceof GithubError) {
+      sent.missed ??= got;
+      continue;
+    }
     sent.read.add(one.id);
-    if (got instanceof Error) sent.problem = got;
-    else if (!got.save) sent.problem = new WorkRefused("it has no number");
-    else if (got.save > (sent.newest?.save ?? 0)) sent.newest = { ...got, save: got.save };
+    note(sent, got);
   }
-}
-
-/** The newest of what a run that is over sent while it worked; throws why, when there is some and none is of use. */
-async function standIn(gh: Gh, repo: string, run: StartedRun, attempt: number) {
-  const sent: Sent = { read: new Set() };
-  await readSent(gh, repo, run, attempt, sent);
-  if (!sent.newest && sent.problem) throw sent.problem;
-  return sent.newest;
+  if (sent.missed && sent.newest === before) throw sent.missed;
 }
 
 /** A save the engine has read: its number, and the run's attempt, which counts its own. */
@@ -421,27 +441,49 @@ export interface SeenSave {
   save: number;
 }
 
+/** The newest of what a run that is over sent while it worked; throws why, when there is some and none is of use. */
+async function standIn(gh: Gh, repo: string, run: StartedRun, attempt: number, isPatient: boolean) {
+  const sent: Sent = { read: new Set() };
+  await readSent(gh, repo, run, attempt, sent);
+  if (isPatient && sent.missed && !sent.missed.gone) throw sent.missed;
+  if (!sent.newest && sent.problem) throw sent.problem;
+  return sent.newest;
+}
+
 /**
  * Fetches and opens what a run that is done handed back, or saved before it was stopped. The newest of what it
  * sent while it worked stands in for a last file that never came, as of a machine that was lost, or one older
- * than what was `seen` of it. NoCloud when its job never started an agent (opened).
+ * than what was `seen` of it. NoCloud when its job never started an agent (opened). While `isPatient`, a file
+ * GitHub has and can't hand over now is asked for again (throws), before an older one stands in for it.
  */
 export async function fetchResult(
   gh: Gh,
   repo: string,
   run: StartedRun,
   seen?: SeenSave,
+  isPatient = true,
 ): Promise<OpenedResult> {
   const { state, conclusion, attempt } = await runState(gh, repo, run.id);
   if (state !== "done") throw new Error(`run ${run.id} is still ${state}`);
   const least = seen?.attempt === attempt ? seen.save : 0;
-  const [last] = await handed(gh, repo, run.id, [resultName(attempt)]);
-  const result = last && (await opened(gh, repo, run, attempt, last));
+  const last = await lastFile(gh, repo, run, attempt);
+  if (last instanceof GithubError && isPatient && !last.gone) throw last;
   // One without a number is of a job that sends nothing on the way.
-  if (result && (result.save ?? least) >= least) return result;
-  const newest = await standIn(gh, repo, run, attempt);
+  if (last && !(last instanceof Error) && (last.save ?? least) >= least) return last;
+  const newest = await standIn(gh, repo, run, attempt, isPatient);
   if (newest && newest.save >= least) return newest;
+  if (last instanceof Error) throw last;
   throw new Error(`run ${run.id} (${conclusion}) left no result`);
+}
+
+/** The file a job uploads as it ends, or why GitHub can't hand it over; undefined for none. */
+async function lastFile(gh: Gh, repo: string, run: StartedRun, attempt: number) {
+  const [last] = await handed(gh, repo, run.id, (name) => name === resultName(attempt));
+  if (!last) return undefined;
+  return opened(gh, repo, run, attempt, last).catch((error: Error) => {
+    if (error instanceof GithubError) return error;
+    throw error;
+  });
 }
 
 /**

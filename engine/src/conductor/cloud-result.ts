@@ -182,7 +182,7 @@ const base64 =
   };
 
 /** For a field older engines and jobs don't send: GitHub gives an input nobody named as "" or null. */
-const optional =
+export const optional =
   (check: Check): Check =>
   (value) =>
     value === undefined || value === null || value === "" || check(value);
