@@ -261,7 +261,7 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
 - Proof: a window test with a pretend worker.
 - Risk: medium. Waits for: 5.1. Reviewer: no. Lock: likely.
 
-**5.6 Clean up at merge**
+**5.6 Clean up at merge** (in, #164)
 - Passes when: (a) the agent's copy is deleted from the Mac once its ticket merges; (b) a copy with unsaved work stays until you answer.
 - Proof: tests with clean, uncommitted and unpushed copies.
 - Risk: high, it deletes data. Waits for: 5.1. Reviewer: yes. Lock: yes.
@@ -401,7 +401,7 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
 - Proof: one real repeated mistake.
 - Risk: medium. Waits for: 4.8. Reviewer: no. Lock: likely.
 
-**9.5 Clean up old leftovers when you ask**
+**9.5 Clean up old leftovers when you ask** (in, #164)
 - Passes when: pstack's `worktree-cleanup` lists old copies and simulators first, and deletes nothing with unsaved work without your yes.
 - Proof: a trial on made-up leftovers.
 - Risk: high, it deletes data. Waits for: 3.1. Reviewer: yes. Lock: no.
@@ -463,7 +463,7 @@ change 4.2; those stay as built until their replacement is in.
 - Proof: tests with a pretend one that passes, fails and never answers.
 - Risk: medium. Waits for: 10.4. Reviewer: no. Lock: likely.
 
-**10.11 Big tickets in the benchmark**
+**10.11 Big tickets in the benchmark** (in, #184)
 - Passes when: two or three tickets that end in several PRs run and are graded like the rest.
 - Proof: a run with a pretend Claude, and the graders shown to fail on wrong work.
 - Risk: low. Waits for: 10.4. Reviewer: no. Lock: yes.
@@ -821,3 +821,7 @@ change 4.2; those stay as built until their replacement is in.
   are fixed. The daily limit as the only limit (10.2) is up as #185 with a fresh checker. The outside reviewer's seat (10.10) was held back by its check: a review
   that only left comments counted as a yes, though that is where such services put findings; from now only an approval counts. Found on the way: the secret scan
   refuses any run that edits `docs/architecture.md`, as that file names a kind of key; it gets its own small fix.
+- 2026-12-25, 05:20: 67 of 75. #184 (10.11, big tickets in the benchmark) and #164 (5.6 and 9.5, leftovers are cleaned up, and what may be someone's work is asked
+  about first) are in. The secret scan's false alarm is fixed on its branch and gets the same fix for a pull request's diff before its fresh check. #185 (10.2) has
+  two red tests with its session: one names a budget that is gone, the other is a window that didn't close; it also joins the clean-up, which must leave a paused
+  run's copy alone. The outside reviewer's seat (10.10) is being fixed after its check.
