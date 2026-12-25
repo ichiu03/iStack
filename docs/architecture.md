@@ -979,7 +979,8 @@ on this Mac: this repo is public, so no other repo's name is ever written in it.
 - **No cloud there yet:** the cloud key, workflow and machine are iStack's own, so another repo's runs are always on
   this Mac, and its cloud setting says so (`NO_CLOUD`, `server.ts`).
 
-In the window (`app/src/window/repos.ts`), with one repo all is as it was: its name is a button that opens GitHub.
+In the window (`app/src/window/repos.ts`), with one repo the page is as it was: its name is a button that opens
+GitHub. Behind it the window asks every 15 seconds whether there is another one, and every 2 once there is.
 With another one on:
 - **The name opens a list** (`repo-name.ts`, words in `core-repos.ts`): each repo that is on, what waits there, how many
   agents work there, what Alfred is at and what is wrong. Beside the name it says, in words, what waits elsewhere.
@@ -992,8 +993,12 @@ With another one on:
   handler an address for that repo and nothing else (`which.ts`), and every address the engine is called at is made in
   one place (`addressOf`, `engine-client.ts`). A new channel is a `RepoChannel`, unless it is about no repo at all.
 - **For a second after a switch** A, S, a yes and "File it" do nothing: nobody has read that ticket yet.
-- **The pick is kept** (`calls/shown-repo`), as is what isn't sent and the last ticket of each repo but iStack's own
-  (`calls/<owner>/<name>/`, `kept.ts`): in `calls/`, since they name a repo and no agent may read there. If
+- **A repo that goes off while it is on show** (or settings that can't be read any more) makes way for iStack's own,
+  with the reason (`fallBack`). The user didn't ask for that, so what they were typing or pressing ends there: the
+  keyboard is on nothing, no letter is a shortcut until they have paused, and for a second a click counts
+  only on the repo's name and its list (`holdClicks`). What they typed is there again once the repo is back on.
+- **The pick is kept** (`calls/shown.repo`, a name no GitHub owner can have), as is what isn't sent and the last
+  ticket of each repo but iStack's own (`calls/<owner>/<name>/`, `kept.ts`): in `calls/`, since they name a repo and no agent may read there. If
   the engine doesn't take that repo when the app opens, iStack's own shows with the reason; the pick stays.
 - **What may open** in the browser goes by the boards and reports of the repos (`reach.ts`), each link by its own repo's.
 - Autopilot that is on in a repo out of sight isn't said in the header; its settings and pill are in its own window.

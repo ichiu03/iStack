@@ -52,6 +52,8 @@ export interface Focus {
   restore(): void;
   /** Moves focus to what `selector` finds, scrolled into view, now or once a redraw makes it. */
   to(selector: string): void;
+  /** The keyboard is on nothing from now on, and no redraw puts it back. */
+  drop(): void;
 }
 
 /** Scrolls what `selector` finds into view, leaving focus where it is. */
@@ -187,6 +189,10 @@ export function keepFocus(): Focus {
       near = [];
       focus(selector);
       reveal(selector);
+    },
+    drop() {
+      wanted = null;
+      (document.activeElement as HTMLElement | null)?.blur();
     },
   };
 }

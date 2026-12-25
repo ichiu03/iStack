@@ -168,6 +168,7 @@ it.each([
   "app/src/which.ts",
   "app/src/reach.ts",
   "app/src/window/frame.ts",
+  "app/src/window/second-click.ts",
   "app/src/window/repos.ts",
   "engine/src/wrong-with.ts",
   "engine/src/private-names.ts",

@@ -58,7 +58,9 @@ function rowOf(one: RepoView, { read, shown, alfred }: Repos): RepoRow {
 function elsewhere(rest: RepoView[], { read, alfred }: Repos): RepoSwitch["elsewhere"] {
   const waiting = rest.reduce((sum, one) => sum + one.waiting, 0);
   const wrong = rest.filter((one) => wrongWith(one, read) !== null);
-  const talk = rest.find((one) => alfred.get(one.repo));
+  const talk = (["waits", "busy"] as const)
+    .map((at) => rest.find((one) => alfred.get(one.repo) === at))
+    .find((one) => one);
   const counts = [...(waiting ? [waits(waiting)] : []), ...(wrong.length ? ["trouble"] : [])];
   const [first = "", ...more] = `${counts.join(", ")} elsewhere`;
   if (!talk && !counts.length) return null;

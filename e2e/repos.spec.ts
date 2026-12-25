@@ -229,6 +229,31 @@ for (const look of LOOKS) {
       expect(await world.filed("own")).toEqual([]);
     });
 
+    test("the repo goes off while the user types: none of it goes to iStack's own", async ({
+      open,
+    }) => {
+      const { s, world, pick, state } = await openTwo(open, look);
+      await expect(s.by(IDS.repoElsewhere)).toBeVisible(ENGINE);
+      await pick(SECOND);
+      await s.by(IDS.input).pressSequentially("Add a");
+      await world.turn(`repo.${SECOND}=off`);
+      await expect(s.by(IDS.notice)).toContainText(`${SECOND} isn't on show`, ENGINE);
+      await s.page.keyboard.type(" login");
+      await s.page.keyboard.press("Enter");
+      await expect(s.by(IDS.repo)).toHaveText(DEMO, ENGINE); // the engine was asked again since
+      await expect(s.by(IDS.input)).toHaveValue("");
+      await expect(s.by(IDS.message)).toHaveCount(0);
+      expect(await s.page.evaluate(() => document.activeElement === document.body)).toBe(true);
+      expect(state(DEMO, 21)).toBe("awaiting_approval");
+      expect(await s.opened()).toEqual([]);
+
+      // Back on, it is there again with what was typed.
+      await world.turn(`repo.${SECOND}=on`);
+      await expect(s.by(IDS.repo)).toHaveAccessibleName(/choose a repo/, ENGINE);
+      await pick(SECOND);
+      await expect(s.by(IDS.input)).toHaveValue("Add a");
+    });
+
     test("a finished ticket's proof, pictures and pull request are its own repo's", async ({
       open,
     }) => {

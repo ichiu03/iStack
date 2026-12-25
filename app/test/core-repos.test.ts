@@ -64,6 +64,15 @@ describe("what goes on elsewhere", () => {
   });
 });
 
+it("Alfred waiting in one is said before Alfred at work in another", () => {
+  const all = [repo(DEMO), repo("octo/first"), repo(SECOND)];
+  const alfred = new Map<string, AlfredThere>([
+    ["octo/first", "busy"],
+    [SECOND, "waits"],
+  ]);
+  expect(repoSwitch(repos(all, { alfred }))?.elsewhere?.alfred).toBe("Alfred waits in second");
+});
+
 it("each row says what waits there, how many agents work there, and what is wrong", () => {
   const second = repo(SECOND, { waiting: 2, running: 1, wrong: "GitHub refuses it" });
   const rows = repoSwitch(repos([repo(DEMO), second], { alfred: there("busy") }))?.rows;

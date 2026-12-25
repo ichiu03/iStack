@@ -88,6 +88,7 @@ levels:
       - "app/src/which.ts"                   # the same, for all the window asks
       - "app/src/reach.ts"                   # which repos' pages the window may open
       - "app/src/window/frame.ts"            # what a repo's part of the window may do while another shows
+      - "app/src/window/second-click.ts"     # which clicks do nothing just after a repo or a button changed
       - "app/src/window/repos.ts"            # which one shows, so what a press is about
       - "engine/src/wrong-with.ts"           # whether a failure there costs a try
       - "engine/src/private-names.ts"        # keeps one repo's name out of another

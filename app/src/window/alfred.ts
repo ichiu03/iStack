@@ -104,6 +104,8 @@ export interface AlfredPart {
   restore(unsent: string): void;
   /** The core's poll: called every time it reads the board. */
   poll(): Promise<void>;
+  /** He has come on show again: File it is held, as nobody has read these drafts yet. */
+  came(): void;
 }
 
 /**
@@ -665,6 +667,7 @@ export function alfredPart(window: AlfredHost): AlfredPart {
   }
 
   return {
+    came: holdFile,
     view() {
       if (replaced(seen, now.state)) holdFile();
       seen = now.state;

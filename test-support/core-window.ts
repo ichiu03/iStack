@@ -4,7 +4,8 @@
 import { vi } from "vitest";
 import type { IstackBridge } from "../app/src/bridge.ts";
 import { startCore } from "../app/src/window/core.ts";
-import type { Intent, TicketAction } from "../app/src/window/view.ts";
+import { byTestId } from "../app/src/window/core-focus.ts";
+import { IDS, type Intent, type TicketAction } from "../app/src/window/view.ts";
 import type { BoardTicket, TicketKey, TicketState } from "../engine/src/api.ts";
 import { FakeAlfred } from "./alfred-bridge-fake.ts";
 import { page } from "./drawn.ts";
@@ -131,7 +132,7 @@ export async function pageOf(start: (root: Element) => void) {
   vi.useFakeTimers();
   const heard: Record<string, ((event: object) => void)[]> = {};
   /** What the page itself listens for: a pointer that moves, a wheel, a key. */
-  const onRoot: Record<string, () => void> = {};
+  const onRoot: Record<string, ((event: object) => void)[]> = {};
   const listen = (name: string, listener: (event: object) => void) => {
     heard[name] = [...(heard[name] ?? []), listener];
   };
@@ -144,18 +145,29 @@ export async function pageOf(start: (root: Element) => void) {
     },
     scrollIntoView: () => on.revealed.push(selector),
   });
-  vi.stubGlobal("Element", class {});
-  const body = {};
+  vi.stubGlobal("CSS", { escape: (name: string) => name });
+  class Part {
+    readonly #ids: string[];
+    readonly dataset: { testid?: string | undefined };
+    constructor(...ids: string[]) {
+      this.#ids = ids;
+      this.dataset = { testid: ids[0] };
+    }
+    closest = (selector: string) =>
+      this.#ids.some((id) => selector.includes(`[data-testid="${id}"]`)) ? this : null;
+  }
+  vi.stubGlobal("Element", Part);
+  const body = { blur: () => {} };
   vi.stubGlobal("document", {
     ...{ documentElement: { dataset: {} }, body },
     ...{ querySelector, addEventListener: listen },
     get activeElement() {
-      return on.focused ? {} : body;
+      return on.focused ? { blur: () => Object.assign(on, { focused: "" }) } : body;
     },
   });
   const root = {
-    addEventListener(name: string, on: () => void) {
-      onRoot[name] = on;
+    addEventListener(name: string, on: (event: object) => void) {
+      onRoot[name] = [...(onRoot[name] ?? []), on];
     },
   };
   start(root as unknown as Element);
@@ -167,12 +179,42 @@ export async function pageOf(start: (root: Element) => void) {
   return {
     ...{ on, press },
     view: () => page.view,
-    async key(key: string) {
-      for (const listener of heard.keydown ?? []) listener({ key, target: null });
+    /** A key pressed on nothing, or on something in the parts with these test ids. */
+    async key(key: string, ...inside: string[]) {
+      const target = inside.length ? new Part(...inside) : null;
+      for (const listener of heard.keydown ?? []) listener({ key, target });
       await wait();
     },
+    /** A click on the control `id`, which has the keyboard from then on and does `intent`, unless the page holds that. */
+    async click(id: string, intent?: Intent) {
+      const target = new Part(id);
+      const passes = (name: string) => {
+        let passed = true;
+        const stop = () => {
+          passed = false;
+        };
+        const event = { target, detail: 1, preventDefault: stop, stopPropagation: stop };
+        for (const listener of onRoot[name] ?? []) listener(event);
+        return passed;
+      };
+      if (passes("mousedown")) {
+        on.focused = byTestId(id);
+        for (const listener of heard.focusin ?? []) listener({ target });
+      }
+      if (passes("click") && intent) page.act(intent);
+      await wait();
+    },
+    /** Types `text` and Enter, into Alfred's bar when the keyboard is there, else on nothing in particular. */
+    async types(text: string) {
+      if (on.focused === byTestId(IDS.input)) {
+        return press({ do: "type", text: `${page.view.bar.text}${text}` }, { do: "send" });
+      }
+      for (const key of [...text, "Enter"]) await this.key(key);
+    },
     /** The user moves the pointer over the page, scrolls it or types in it. */
-    uses: (how: "pointermove" | "wheel" | "keydown") => onRoot[how]?.(),
+    uses(how: "pointermove" | "wheel" | "keydown") {
+      for (const listener of onRoot[how] ?? []) listener({});
+    },
     has: (id: string) => on.focused.includes(id),
   };
 }

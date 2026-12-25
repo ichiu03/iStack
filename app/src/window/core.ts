@@ -98,8 +98,11 @@ const quietly = (run: () => Promise<void>): Promise<void> =>
 /** One repo's part of the window, for what shows one or another (repos.ts). */
 export interface Core {
   draw(): void;
-  /** It has come on show: reads anew what stood still meanwhile. */
-  came(): void;
+  /**
+   * It has come on show: reads anew what stood still meanwhile. When the user didn't ask for that
+   * (`byItself`), no key is a shortcut until they have paused, as they may be typing.
+   */
+  came(byItself?: boolean): void;
   /** Asks again for the settings that a save in another repo's window may have changed. */
   readSwitches(): void;
   /** Says something the user should know, until they put it away. */
@@ -1047,6 +1050,8 @@ export function startCore(root: Element, bridge: IstackBridge, frame = alone(roo
   async function loadSettings(): Promise<void> {
     const load = <T>(read: Promise<T>, keep: (saved: T) => void) =>
       read.then(keep, (error) => {
+        // Another repo that the engine won't have: its notice says so, and these are all repos' settings.
+        if (frame.which !== OWN && noSuchRepo(error)) return;
         state.settingsError = `Couldn't load the settings: ${whyNot(error)}`;
       });
     const shared = () =>
@@ -1088,9 +1093,12 @@ export function startCore(root: Element, bridge: IstackBridge, frame = alone(roo
   /** It knows which ticket to open on, so the board may come. */
   let ready = false;
 
-  function came(): void {
+  function came(byItself = false): void {
     swapped = Date.now();
     empty = !state.board;
+    drafts = ""; // the chat is drawn anew, and starts at the first of them again
+    alfred.came();
+    if (byItself) holdKeys();
     draw();
     if (!ready) return; // it reads all that as it starts
     readAll();
@@ -1099,11 +1107,23 @@ export function startCore(root: Element, bridge: IstackBridge, frame = alone(roo
 
   /** With no tickets, all there is to do is tell Alfred something: the caret waits in his bar. */
   function invite(): void {
+    if (Date.now() < keysHeld) return; // they are typing, and not to him
     const idle = shown() && document.activeElement === document.body && !state.panel;
     if (idle && !state.board?.tickets.length) focus.to(byTestId(IDS.input));
   }
 
   async function start(): Promise<void> {
+    listenForKeys(
+      (key) => {
+        state.touched = Date.now();
+        KEYS[key]();
+      },
+      () => {
+        if (!frame.escape() && state.panel) leavePanel(false);
+      },
+      heldKey,
+      shown,
+    );
     draw();
     quietly(async () => alfred.restore(await bridge.unsent()));
     const connection = await bridge.connection();
@@ -1116,17 +1136,6 @@ export function startCore(root: Element, bridge: IstackBridge, frame = alone(roo
       return draw();
     }
     await loadSettings();
-    listenForKeys(
-      (key) => {
-        state.touched = Date.now();
-        KEYS[key]();
-      },
-      () => {
-        if (!frame.escape() && state.panel) leavePanel(false);
-      },
-      heldKey,
-      shown,
-    );
     report.read();
     await quietly(findPlace);
     ready = true;

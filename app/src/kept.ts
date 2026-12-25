@@ -17,9 +17,12 @@ export function keptPath(
   return join(home, "calls", ...which.toLowerCase().split("/"), name);
 }
 
-/** The file with the name of the repo the user picked; none while that is iStack's own. */
+/**
+ * The file with the name of the repo the user picked; none while that is iStack's own. No GitHub owner has a
+ * dot in their name, so it stands in no owner's place.
+ */
 export const shownPath = (env: NodeJS.ProcessEnv): string =>
-  join(dirname(settingsPath(env)), "calls", "shown-repo");
+  join(dirname(settingsPath(env)), "calls", "shown.repo");
 
 /** "" when there is none, or it can't be read; one that is there is then set aside, not written over. */
 export function readKept(file: string): string {

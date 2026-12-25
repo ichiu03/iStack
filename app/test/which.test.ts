@@ -61,7 +61,7 @@ it("keeps what isn't sent, and the last ticket, apart for each repo, and iStack'
   expect(keptPath(env, "unsent-words", "Octo/Second")).toBe(
     "/home/me/.istack/calls/octo/second/unsent-words",
   );
-  expect(shownPath(env)).toBe("/home/me/.istack/calls/shown-repo");
+  expect(shownPath(env)).toBe("/home/me/.istack/calls/shown.repo");
 });
 
 describe("what may open", () => {

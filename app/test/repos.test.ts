@@ -12,7 +12,8 @@ import {
   wait,
 } from "../../test-support/core-window.ts";
 import type { IstackWindow } from "../src/bridge.ts";
-import type { TicketAction } from "../src/window/view.ts";
+import { byTestId } from "../src/window/core-focus.ts";
+import { IDS, type TicketAction } from "../src/window/view.ts";
 
 vi.mock(
   "../src/window/h.ts",
@@ -36,6 +37,8 @@ let kept: string;
 let more: RepoView[];
 /** The repos a bridge was asked for. */
 let bridges: string[];
+/** How often the window asked what there is of repos. */
+let asks: number;
 
 beforeEach(() => {
   [own, second] = [new SmallEngine(), new SmallEngine()];
@@ -45,6 +48,7 @@ beforeEach(() => {
     engine.tickets.set(11, "awaiting_approval");
   }
   Object.assign(second, { stateOf: second.stateOf });
+  asks = 0;
   [there, problem, kept, more, bridges] = [{}, null, "", [], []];
 });
 
@@ -55,7 +59,10 @@ const row = (repo: string, more: Partial<RepoView>): RepoView => ({
 /** The window, opened as the app does. */
 async function open() {
   const bridge = Object.assign(bridgeTo(own), {
-    repos: async () => ({ repos: [row(DEMO, {}), row(SECOND, there), ...more], problem }),
+    repos: async () => {
+      asks++;
+      return { repos: [row(DEMO, {}), row(SECOND, there), ...more], problem };
+    },
     of(repo: string) {
       bridges.push(repo);
       return repo === SECOND ? bridgeTo(second) : bridgeTo(new SmallEngine());
@@ -168,6 +175,26 @@ it("A and S do nothing for the first second after a switch, as the ticket under 
   await w.press({ do: "listRepos" }, { do: "showRepo", repo: DEMO });
   await w.key("a");
   expect(own.writes).toEqual([]); // one that was on show before, too
+});
+
+it("File it does nothing for a second after a switch, and the chat starts at the first draft again", async () => {
+  const w = await open();
+  second.replies = [{ drafts: [draft("Dark mode"), draft("Light mode")] }];
+  await w.pick(SECOND);
+  await w.press({ do: "type", text: "Add both" }, { do: "send" });
+  await second.step();
+  await wait(2_000);
+  await w.pick(DEMO);
+  w.on.revealed = [];
+  await w.press({ do: "listRepos" }, { do: "showRepo", repo: SECOND });
+  expect(w.on.revealed).toContain(`:nth-child(1 of ${byTestId(IDS.draft)})`);
+  expect(w.view().alfred).toMatchObject({ canFile: false, yesFor: 0 });
+  await w.press({ do: "file" });
+  expect(w.view().alfred.yesFor).toBe(0);
+  await wait(1_100);
+  expect(w.view().alfred.canFile).toBe(true);
+  await w.press({ do: "file" });
+  expect(w.view().alfred.yesFor).toBe(1);
 });
 
 it("A is held for a second from its first board on too, when that comes long after the switch", async () => {
@@ -292,14 +319,15 @@ it.each([
   "opens on iStack's own and says why when the engine won't have the other (%i: %s)",
   async (status, why) => {
     kept = SECOND;
-    Object.assign(second, {
-      board: async () => {
-        throw new Refused(status, why);
-      },
-    });
+    const refuse = async () => {
+      throw new Refused(status, why);
+    };
+    Object.assign(second, { board: refuse });
+    second.settings.getAutoMerge = refuse;
     const w = await open();
     expect(w.view().repo).toBe(DEMO);
     expect(w.view().notice?.text).toBe(`${SECOND} isn't on show, because ${why}.`);
+    expect(w.view().settings.error).toBeNull();
     expect(kept).toBe(SECOND); // so it is on show again once it is back on
     await w.press({ do: "notice" });
     expect(w.view().notice).toBeNull();
@@ -309,6 +337,98 @@ it.each([
     expect(w.shown()).toBe(SECOND);
   },
 );
+
+/** The second one is on show and then goes off, so that iStack's own shows by itself. */
+async function goesOff(w: Awaited<ReturnType<typeof open>>) {
+  const why = `iStack is off for ${SECOND}`;
+  there = { on: false };
+  refuseSecond(why);
+  Object.assign(second, {
+    board: async () => {
+      throw new Refused(409, why);
+    },
+  });
+  for (let ms = 0; w.view().repo !== DEMO; ms += 100) {
+    expect(ms).toBeLessThan(3_000);
+    await wait(100);
+  }
+}
+
+it("what is typed as the repo goes off doesn't go on in iStack's own, nor is a key pressed there", async () => {
+  const w = await open();
+  await w.pick(SECOND);
+  await w.click(IDS.input);
+  await w.press({ do: "type", text: "Add a" });
+  await goesOff(w);
+  await w.types(" slack login");
+  await wait(900);
+  await w.types("as"); // they type on: no letter of it is a key until they have paused
+  await wait(900);
+  await w.types("a");
+  expect(w.on.focused).toBe("");
+  expect(w.view()).toMatchObject({ bar: { text: "" }, alfred: { phase: "idle" } });
+  expect([own.writes, own.calls.filter(({ body }) => body)]).toEqual([[], []]);
+  await wait(1_100);
+  await w.key("a");
+  expect(own.writes).toEqual(["approve #10"]);
+});
+
+it("a click as the repo goes off does nothing in iStack's own for a second, but on the name", async () => {
+  const w = await open();
+  own.replies = [{ drafts: [draft("Dark mode")] }];
+  await w.press({ do: "type", text: "Add a dark mode" }, { do: "send" });
+  await own.step();
+  await wait(2_000);
+  expect(w.view()).toMatchObject({ panel: "alfred", alfred: { canFile: true } });
+  await w.pick(SECOND);
+  await goesOff(w);
+  const asked = own.calls.length;
+  await w.click(IDS.file, { do: "file" });
+  await w.click(IDS.input);
+  await w.click(IDS.card, { do: "select", ticket: `${DEMO}#11` });
+  expect(w.on.focused).toBe("");
+  expect(w.view().ticket?.number).toBe("#10");
+  await w.click(IDS.repo);
+  expect(w.has('"repo"')).toBe(true);
+  expect(own.calls.slice(asked).filter(({ body }) => body)).toEqual([]);
+  await wait(1_100);
+  await w.click(IDS.card, { do: "select", ticket: `${DEMO}#11` });
+  expect(w.view().ticket?.number).toBe("#11");
+});
+
+it("a click on a card counts at once after a switch the user asked for", async () => {
+  const w = await open();
+  await w.press({ do: "listRepos" }, { do: "showRepo", repo: SECOND });
+  await w.click(IDS.card, { do: "select", ticket: `${SECOND}#11` });
+  expect(w.view().ticket?.number).toBe("#11");
+});
+
+it("picking the one that shows by itself keeps it", async () => {
+  more = [row("octo/third", {})];
+  const w = await open();
+  await w.pick(SECOND);
+  await goesOff(w);
+  expect(kept).toBe(SECOND);
+  await w.pick(DEMO);
+  expect(kept).toBe("");
+});
+
+it("asks for the repos every 2 seconds with another one on, and every 15 without", async () => {
+  const w = await open();
+  const inAMinute = async () => {
+    const before = asks;
+    await wait(60_000);
+    return asks - before;
+  };
+  expect(await inAMinute()).toBe(30);
+  there = { on: false };
+  await wait(2_500);
+  expect(await inAMinute()).toBe(4);
+  there = {};
+  await wait(15_500);
+  expect(w.view().repos).toBeDefined();
+  expect(await inAMinute()).toBe(30);
+});
 
 it("says what is wrong with the settings when that is why the engine doesn't know the repo", async () => {
   kept = SECOND;
@@ -372,6 +492,48 @@ it("a switch saved for all while the user moves on shows in the other as well", 
   save.go();
   await wait(100);
   expect(w.view().settings.toggles.find(({ id }) => id === "auto_merge")?.on).toBe(true);
+});
+
+it("a save or a Send back that ends after the switch moves no keyboard and scrolls nothing", async () => {
+  const w = await open();
+  const save = hold(async () => {
+    throw new Refused(409, "the settings file can't be written");
+  });
+  const back = hold(async () => {});
+  Object.assign(own, { setAutoMerge: save.ask, sendBack: back.ask });
+  await w.press({ do: "panel", panel: "settings" }, { do: "toggle", id: "auto_merge" });
+  await w.press({ do: "ticket", action: "sendBack" });
+  await w.pick(SECOND);
+  const { focused } = w.on;
+  w.on.revealed = [];
+  save.go();
+  back.go(); // after which Alfred asks what to change in it, with the keyboard in his bar
+  await wait(100);
+  expect(w.on).toMatchObject({ focused, revealed: [] });
+  await w.pick(DEMO);
+  expect(w.view().settings.error).toContain("Couldn't save");
+});
+
+it("A, S and Z in the open list are no shortcuts", async () => {
+  const w = await open();
+  await w.press({ do: "listRepos" });
+  for (const key of ["a", "s", "z"]) await w.key(key, IDS.repoPick, IDS.repoList);
+  expect(own.writes).toEqual([]);
+  await w.key("Escape", IDS.repoPick, IDS.repoList);
+  await w.key("a");
+  expect(own.writes).toEqual(["approve #10"]);
+});
+
+it("Escape closes the list while the settings of the repo on show are still being read", async () => {
+  Object.assign(second, {
+    settings: { ...second.settings, getAutoMerge: () => new Promise(() => {}) },
+  });
+  const w = await open();
+  await w.pick(SECOND);
+  await w.press({ do: "listRepos" });
+  expect(w.view().repos?.open).toBe(true);
+  await w.key("Escape");
+  expect(w.view().repos?.open).toBe(false);
 });
 
 it("Escape closes the list before anything else, and gives the keyboard back to the name", async () => {
