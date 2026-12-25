@@ -326,7 +326,7 @@ describe("what someone else pushed to a small pull request", LONG, () => {
   it("is told to them and to the next run, by its number, while the ticket's branch lacks it", async () => {
     const w = await ranWorld([`${part(1)}${WHOLE}`, WHOLE]);
     await w.look();
-    const theirs = w.github.push(pieceOf(1, 1));
+    w.github.push(pieceOf(1, 1));
     await w.look(2);
     expect(w.route()).toContain("pushed to small pull request #201. What they pushed isn't in");
     await w.sendOn();
