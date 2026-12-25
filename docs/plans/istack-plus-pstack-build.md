@@ -970,3 +970,10 @@ change 4.2; those stay as built until their replacement is in.
   Joined here first: types, lint, duplicates and 160 related tests, and the merged result is that tree. #194 went in with one Mac job that never got a machine and "New tests" unfinished; #130's own run covers both.
   **10.9 is done, so 71 of 75 are in.** What the check found of a second repo is being fixed (groups C and D).
   10.4 step 4 is handed over (3c2c78cb): its last failing test was the test's fault, made to happen on purpose and now waiting for what the engine has read. Joined with all of the above, 127 related tests pass; it is #200. Its session goes on with group G.
+- 2026-12-25, 14:49: group F is handed over and is #201 (d92b3fe9, joined with the newest base as d68cb2f9; 464 related tests pass).
+  All of `engine/src/conductor/` is high risk but for 14 files named one by one, in place of about 60 lines, so a new file there can't be forgotten. The guard and the hunt for dodges share one pattern for what a test is, and test and lint settings are held in any repo. Old rules against new over every file and 435,098 made-up names: nothing came free.
+  I added `server.ts`, which takes the user's yes. For the user, as `risk.yaml` is theirs: 69 more files are high risk, so nearly every change to iStack's own engine waits for them. Naming more files under `except:` loosens that.
+  Sessions may push only to their own branch, so the names `claude/check-*` may not be used; group G waits with its push until #200 is in.
+- 2026-12-25, 14:52: group C (Alfred on a call) is handed over and is #202 (b8211bd5, on `claude/sharp-archimedes-gg6tcf`). Read whole; on a Mac 29 related tests and Alfred's 76 shell checks pass. No clash with #201.
+  A call's tickets now name the repo they go to and who can read it, and nothing is filed without `--to` naming it once another repo is in the settings. Going to bed on a call covers that call's repo.
+  Two existing tests change, both named in the pull request: they pinned that a second repo's call could only turn iStack's own autopilot off. A real call and real GitHub are untried.

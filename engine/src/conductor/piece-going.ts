@@ -6,6 +6,7 @@ import type { Attempt } from "../api.ts";
 import { outbox, saidFiles } from "./claude-worker.ts";
 import { isFolder } from "./delete.ts";
 import {
+  type Bring,
   type Clone,
   handedRef,
   PR_LIMITS,
@@ -39,8 +40,12 @@ export class GoingParts {
   #seen = new Map<number, string>();
   readonly #refused = new Map<number, { key: string; why: string }>();
 
-  constructor(run: Attempt) {
+  readonly #isDone: boolean;
+
+  /** `isDone`: its files are copies, of ones nobody was writing. */
+  constructor(run: Attempt, isDone = false) {
     this.#run = run;
+    this.#isDone = isDone;
   }
 
   /** The files that aren't taken as they are now, lowest first. */
@@ -49,12 +54,16 @@ export class GoingParts {
     return all.sort((a, b) => a.n - b.n);
   }
 
-  /** Takes in what is whole now, after `had`: answers the parts, whose commits the mirror then has. */
+  /**
+   * Takes in what is whole now, after `had`: answers the parts, whose commits the mirror then has. `bring` gets
+   * its work when the clone doesn't have it.
+   */
   async take(
     clone: Clone,
     had: TakenFiles,
     env: NodeJS.ProcessEnv,
     timeoutMs?: number,
+    bring?: Bring,
   ): Promise<NewPiece[]> {
     const next = await this.#whole(clone.dir, had);
     const [first] = next;
@@ -68,13 +77,12 @@ export class GoingParts {
       return taken.at(-1)?.tip ?? null;
     };
     const ref = handedRef(this.#run);
-    await serial(clone.mirror, () => takeApart(clone, this.#run, ref, check, env, timeoutMs)).catch(
-      (error: Error) => {
-        const its = error instanceof Refused || /couldn't find remote ref/.test(error.message);
-        if (!its) throw error; // nothing is wrong with the part: it is looked at again
-        this.#refuse(first, error.message);
-      },
-    );
+    const take = () => takeApart(clone, this.#run, ref, check, env, timeoutMs, bring);
+    await serial(clone.mirror, take).catch((error: Error) => {
+      const its = error instanceof Refused || /couldn't find remote ref/.test(error.message);
+      if (!its) throw error; // nothing is wrong with the part: it is looked at again
+      this.#refuse(first, error.message);
+    });
     return taken;
   }
 
@@ -89,7 +97,8 @@ export class GoingParts {
     // What was read through a folder that has been swapped for a link meanwhile isn't the run's.
     const isIts = (await isFolder(outbox(this.#run.log))) && (await isFolder(folder));
     const now = new Map((isIts ? [...late, ...found] : []).map(({ n, file }) => [n, keyOf(file)]));
-    const isWhole = ({ n }: { n: number }) => now.has(n) && this.#seen.get(n) === now.get(n);
+    const isWhole = ({ n }: { n: number }) =>
+      now.has(n) && (this.#isDone || this.#seen.get(n) === now.get(n));
     for (const [n, { key }] of this.#refused) if (now.get(n) !== key) this.#refused.delete(n);
     for (const one of late.filter(isWhole)) this.#refuse(one, one.why);
     const end = found.findIndex((one) => !isWhole(one) || this.#refused.has(one.n));

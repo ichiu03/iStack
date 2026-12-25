@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { outputMark } from "../../test-support/pretend-cloud-claude.ts";
 import { claudeTemp } from "../src/conductor/claude-worker.ts";
+import { sendNowFile } from "../src/conductor/cloud-names.ts";
 import {
   type CloudRequest,
   RESULT_BYTES,
@@ -178,6 +179,30 @@ it.each(["SIGINT", "SIGKILL"] as const)(
   SLOW,
 );
 
+it(
+  "numbers its saves, and has a small pull request sent soon once it isn't written any more",
+  async () => {
+    const request = requestFor("The brief.\npretend: part\npretend: slow");
+    const { child, ended } = await job({ inputs: request });
+    const now = () => readFile(sendNowFile(join(dir, "out")), "utf8").catch(() => null);
+    const save = () => opened(request).catch(() => null);
+    const long = { timeout: SLOW - 5000 };
+    await expect.poll(async () => (await save())?.pieces?.["1"], long).toBeTruthy();
+    const first = await save();
+    expect(first?.steady).toEqual([]);
+    await expect.poll(async () => (await save())?.save, long).toBe((first?.save ?? 0) + 3);
+    expect(await now()).toBeNull();
+    await writeFile(join(dir, "home", "enough"), "");
+    await expect.poll(now, long).toBeTruthy();
+    const whole = await save();
+    expect(whole?.steady).toEqual([1]);
+    expect(await now()).toBe(`${whole?.save}`);
+    child.kill("SIGINT");
+    await ended;
+  },
+  SLOW,
+);
+
 it("does nothing when a PR's description asks for no run", async () => {
   const { code, printed } = await (await job({ pull_request: { body: "Just words." } })).ended;
   expect({ code, printed }).toEqual({ code: 0, printed: "No run was asked for.\n" });
@@ -247,6 +272,27 @@ describe("what the agent could turn against the job", () => {
       expect(filesIn({ tip: rest, pack })).toEqual([
         ...["fix/node_modules/a.js", "fix/node_modules/b.js", "pretend-work.md"],
       ]);
+    },
+    SLOW,
+  );
+
+  it(
+    "comes back uncommitted beside packages that the repo ignores",
+    async () => {
+      const { rest = "", pack, restProblem } = await done(["ignored-packages", "no-pr"]);
+      expect(restProblem).toBeNull();
+      expect(filesIn({ tip: rest, pack })).toEqual([".gitignore", "half.md", "pretend-work.md"]);
+    },
+    SLOW,
+  );
+
+  it(
+    "comes back uncommitted beside such packages the agent has added by force",
+    async () => {
+      const its = await done(["ignored-packages", "forced-package", "no-pr"]);
+      expect(its.restProblem).toBeNull();
+      const files = [".gitignore", "half.md", "pretend-work.md"];
+      expect(filesIn({ tip: its.rest ?? "", pack: its.pack })).toEqual(files);
     },
     SLOW,
   );
