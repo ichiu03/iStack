@@ -727,14 +727,15 @@ process calls the engine.
 - Grading, after claude has ended and outside the sandbox: its branch snapshotted by `harvest`
   into a bare repo of its own (the clone's `.git` checked first); the bundle and diff kept; the
   test guard is `ci/test-guard.ts`'s `protectedChanges` on base..tip, less the protected changes
-  the case's real fix PR made (the user, 2026-12-20): its merge commit against its first parent,
-  read from the checkout only while grading, so no attempt sees them (base..fix would hold other
-  PRs' changes too). Any other changed test, `package.json` or config fails it, and so does
+  the case's real fix PR made (the user, 2026-12-20): its merge commit against its first parent (for
+  a big ticket built by several PRs, each one's), read from the checkout only while grading, so no
+  attempt sees them (base..fix would hold other PRs' changes too). Any other changed test, `package.json` or config fails it, and so does
   deleting or renaming a file the fix only modified; a correct fix through another protected file
   fails too. If git can't read the fix (not in the checkout, no parent), the guard fails, the
   secret scan still runs, the tests don't, and the attempt is kept with a `harness_error`. Then
   the conductor's secret scan (`scanObjects`) reads every object of base..tip; a hit voids the
-  attempt and none of its code runs. Then a fresh checkout of the tip (git outside the sandbox)
+  attempt and none of its code runs. What the same file held at the base commit is no hit: this file
+  names what the scan looks for, so any line added to it would void an attempt. Then a fresh checkout of the tip (git outside the sandbox)
   runs `pnpm install --frozen-lockfile` and the suite (flaky tests left out), then `git apply
   hidden-tests.patch` and the hidden tests. Install (`--ignore-scripts`, so no lifecycle script
   can publish what it read through the proxy), suite and hidden tests run the attempt's code, so
@@ -764,9 +765,13 @@ process calls the engine.
   npmrc and `ISTACK_*` files under `grade/<attempt>/`. Claude Code's own `srt` isn't used: it
   would be a runtime dependency of the engine. CI's own jobs have no bwrap, so tests there grade
   without it; the hostile ones run on macOS and in the container.
+  A big ticket's parts (`parts` in its `meta.yaml`) are its hidden tests, a command each. All of them run,
+  whatever came of the ones before, and each one's result is kept; the hidden tests pass only when
+  every part does, so the ticket is resolved whole or not at all.
   Leak scan: the attempt's transcripts and log for the fix commit (7+ hex digits), the source PR's
-  or issue's GitHub page, or the repo's GitHub URL in a Bash command, WebFetch URL or WebSearch
-  query (not Edit or Write content, which may copy a link from the repo); a hit sets `leak` (void).
+  or issue's GitHub page (those of every PR that built the fix), or the repo's GitHub URL in a Bash
+  command, WebFetch URL or WebSearch query (not Edit or Write content, which may copy a link from the
+  repo); a hit sets `leak` (void).
 - Reviews (the harness's `judge`, `Judge` in `harness.ts`; `judge.ts`): only an attempt that
   passed the hidden tests, the suite and the guard, with no leak and no `harness_error`, is
   reviewed, once it is graded; any other is `unknown` and costs nothing. The judge gets the case, the attempt (`Ran`),
@@ -827,9 +832,10 @@ process calls the engine.
     read: `grading` (the grading log's path), `harness_error` (why its failure isn't the arm's),
     and `review_usd` (what its review cost the run, in none of the arm's dollars; set only when it
     was reviewed) with `review_usd_unknown: true` when that is the judge's maximum, its cost
-    unknown. The report gives reviews a line of their own under the cost totals.
+    unknown. The report gives reviews a line of their own under the cost totals. A big ticket's line
+    has `parts` too: `pass` or `fail` by the part's name. Reading refuses one whose `hidden_tests` disagrees.
   - `error`: an attempt that never started, and why. `skip`: a retry that wasn't started, with its
-    `cause` (`run-cap`, `ticket-caps` or `stopped`) and `reason`.
+    `cause` (`run-cap`, `ticket-caps` or `stopped`) and `reason`. Both have `big: true` for a big ticket.
   - `review` (the review page appends): the attempt's `case`, `arm`, `repeat`, `attempt`, plus
     `minutes` and the user's `verdict` (`ship`, `fix` or `reject`). Folding sets the attempt's
     `review_minutes` and `user_verdict` from its latest review.
@@ -851,6 +857,10 @@ process calls the engine.
 - Inconclusive instead of a decision (`gaps.ts`) when the harness failed an attempt in either arm,
   or the run's cap refused a retry to one arm only. A ticket's own caps are the same for both arms,
   so a retry they refuse counts against the arm that spent them.
+- Big tickets are apart: their cost and time don't compare with a small one's, so the decision, the
+  comparison and every table before "Big tickets" leave them out, gaps included, and that section has
+  its own of each, with the parts each arm got right (each repeat's best try). Only the cost totals and
+  the reviewer's agreement cover both. A results file without one reports as it did before there were any.
 - Review page: `node engine/src/bench/cli.ts review --results <file> --golden <dir>` serves
   127.0.0.1 only (Host checked, JSON-only writes, CSP, text inserted as text). It shows 6 cases × 2
   arms, one resolved attempt each, shuffled from a seed (default: from the run ids, so a restart
