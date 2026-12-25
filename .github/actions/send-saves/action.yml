@@ -1,0 +1,35 @@
+name: Send saves
+description: >-
+  Sends what a cloud run has saved to GitHub while its agent works (engine/src/conductor/cloud-send.ts). For
+  a step with `background: true` before the agent's, which a `cancel` step after that one ends. The job
+  has to use actions/upload-artifact itself too, at `uploader`'s commit: this runs that copy.
+
+inputs:
+  folder:
+    description: Where the job's script writes its sealed file (CLOUD_JOB_OUT)
+    required: true
+  uploader:
+    description: The actions/upload-artifact the job uses, as owner/name/commit
+    required: true
+  attempt:
+    description: The attempt in the files' names, when that isn't the run's own
+    default: ${{ github.run_attempt }}
+  every:
+    description: The seconds from one upload to the next
+    default: "240"
+  soon:
+    description: The same once a small pull request was handed in
+    default: "30"
+  limit:
+    description: The seconds an upload may take before it is given up
+    default: "45"
+  again:
+    description: The seconds after one that failed before the next
+    default: "15"
+  later:
+    description: The same after another that failed right after it
+    default: "60"
+
+runs:
+  using: node24
+  main: ../../../engine/src/conductor/cloud-send.ts

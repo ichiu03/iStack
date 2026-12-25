@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { BoardTicket } from "../engine/src/api.ts";
 import { sendBack, stopTicket, unapprove } from "../engine/src/conductor/approval.ts";
+import { newKeys } from "../engine/src/conductor/cloud-seal.ts";
 import { launch } from "../engine/src/conductor/launch.ts";
 import type { PieceRow } from "../engine/src/conductor/piece-rows.ts";
 import { Pieces } from "../engine/src/conductor/pieces.ts";
@@ -19,6 +20,8 @@ import { apart } from "../engine/src/private-names.ts";
 import type { Reviewer, ReviewInput } from "../engine/src/review/port.ts";
 import type { ReviewerOutput } from "../engine/src/review/result.ts";
 import { KEY, storeAt } from "./cant-do-world.ts";
+import { type CloudHub, cloudGithub, keyFile, sendsFile } from "./cloud-github.ts";
+import { CLOUD_TIMING } from "./cloud-timing.ts";
 import { FAKE_REPO } from "./github-fake.ts";
 import { sqlOn } from "./one-owner-world.ts";
 import { PieceGithub } from "./piece-github.ts";
@@ -96,8 +99,11 @@ export function enginesOf(
   how: { reviewer: Reviewer; now: () => Date; minuteMs?: number; partsMs?: number | undefined },
 ) {
   const file = (name: string) => join(dir, name);
+  const hub: CloudHub = { dir: file("hub"), origin: github.origin, agent: file("bin/claude") };
+  const inCloud = existsSync(hub.dir);
+  const gh = inCloud ? cloudGithub(hub, github.gh) : github.gh;
   const runner = new Runner({
-    ...{ storeFile: file("conductor.db"), registryFile: file("agents.yaml"), gh: github.gh, env },
+    ...{ storeFile: file("conductor.db"), registryFile: file("agents.yaml"), gh, env },
     ...{ settingsFile: file("settings"), ledgerFile: file("ledger.jsonl"), sandbox: true },
     ...{ claudeProjects: join(dir, "claude", "projects"), prices: async () => ({}) as never },
     isolation: {
@@ -113,6 +119,7 @@ export function enginesOf(
       fetchMs: 10_000,
       scanRetryMs: 1,
       ...(how.partsMs && { partsMs: how.partsMs }),
+      ...(inCloud && { cloud: { ...CLOUD_TIMING, sentMs: 30 } }),
     },
     now: how.now,
   });
@@ -137,6 +144,18 @@ export interface PieceOptions {
   registry?: (text: string) => string;
   /** The ticket's text. */
   body?: string;
+  /** Its runs go to the pretend GitHub's machines (cloud-github.ts), which send what is saved this often. */
+  cloud?: { every: number; soon: number };
+}
+
+/** Where that GitHub keeps its runs, with the cloud switched on in the settings. */
+async function openHub(dir: string, sends: PieceOptions["cloud"]): Promise<void> {
+  const hub = { dir: join(dir, "hub") } as CloudHub;
+  await mkdir(hub.dir);
+  const { publicKey, privateKey } = newKeys();
+  await writeFile(keyFile(hub), privateKey);
+  await writeFile(sendsFile(hub), JSON.stringify(sends));
+  await writeFile(join(dir, "settings"), `cloud=on\ncloud_key=${publicKey}\n`);
 }
 
 /** The world, the ticket approved, each of whose runs does the next of `turns` in its clone. */
@@ -170,6 +189,7 @@ exit $code
   await mkdir(file("dying"));
   await writeFile(file("dying/git"), dying, { mode: 0o755 });
   const github = new PieceGithub(w.dir, w.origin, w.prsFile);
+  if (options.cloud) await openHub(w.dir, options.cloud);
   if (options.body) github.issue = { ...github.issue, body: options.body };
   const clock = { now: new Date(2026, 11, 21, 12) };
   const seen: ReviewInput[] = [];

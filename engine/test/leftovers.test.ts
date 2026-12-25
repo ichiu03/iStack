@@ -114,6 +114,11 @@ describe("looking for leftovers", RUNS, () => {
     expect(found.simulators).toEqual([]);
   });
 
+  it("lists what an engine was stopped in as it took in what a run on GitHub sent", async () => {
+    await old(join(w.temp, "istack-sent-abc123"));
+    expect(names(await find())).toEqual([["A run on GitHub: temp files", "clean", null]]);
+  });
+
   it("lists nothing that isn't iStack's, that is in use, or that is its record", async () => {
     await w.twoRuns();
     await old(x.file(`work/${KEY.repo}/mine`));

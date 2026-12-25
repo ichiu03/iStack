@@ -7,7 +7,7 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readdir, stat, statfs } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import type {
   Attempt,
@@ -40,8 +40,8 @@ export interface LeftoversDeps {
 /** Of what iStack doesn't know to be over, only what is this old is an old leftover. */
 export const OLD_MS = 24 * 60 * 60_000;
 
-/** Temp folders of reviews and checks, as `mkdtemp` names them. Never the pages of a try, which stay. */
-const TEMP = /^istack-(?:review|reviewer|done-check)-\w{6}$/;
+/** Temp folders of reviews, checks and what a cloud run sent, as `mkdtemp` names them. Never the pages of a try, which stay. */
+const TEMP = /^istack-(?:review|reviewer|done-check|sent)-\w{6}$/;
 /** Try-it copies of before they said whose they are (try/owner.ts), as `mkdtemp` named them, */
 const OLD_TRY = /^try-\w{6}$/;
 /** and what one always had, which no other folder of that name has. */
@@ -145,13 +145,14 @@ class Scan {
     ];
   }
 
-  /** Temp folders of reviews and checks that were stopped. */
+  /** Temp folders of reviews and checks that were stopped, and of taking in what a cloud run sent. */
   async #reviewTemps(): Promise<Candidate[]> {
     const place = { in: this.#temp, named: TEMP };
     const found: Candidate[] = [];
     for (const path of await matching(place)) {
       if (!(await this.#isOver(undefined, path))) continue;
-      found.push({ path, what: "A review: temp files", delete: () => remove(path, place) });
+      const whose = basename(path).startsWith("istack-sent-") ? "A run on GitHub" : "A review";
+      found.push({ path, what: `${whose}: temp files`, delete: () => remove(path, place) });
     }
     return found;
   }

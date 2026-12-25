@@ -107,6 +107,26 @@ describe("the workflow", () => {
       expect(real).toContain(needed);
     }
   });
+
+  it.each(["agent", "agent-on-main", "sends-saves"])(
+    "sends the work of the job %s as it goes, with the upload GitHub has fetched for its end",
+    (name) => {
+      const steps = job(switchedOn(), name).split(/^ {6}- /m);
+      const at = (what: string) => steps.findIndex((step) => step.includes(what));
+      const [start, agent] = [at("background: true"), at("run: exec /opt/istack/bin/node")];
+      const [stop, last] = [at("cancel: saves"), at("uses: actions/upload-artifact@")];
+      const works = agent < 0 ? at("exec /opt/istack/bin/node") : agent;
+      expect([start, works, stop, last]).toEqual([start, start + 1, start + 2, start + 3]);
+      expect(start).toBeGreaterThan(0);
+      expect(steps[start]).toContain("id: saves");
+      expect(steps[start]).toContain("uses: ./.github/actions/send-saves");
+      expect(steps[start]).toContain("folder: ${{ runner.temp }}/cloud-run\n");
+      const sha = /upload-artifact@(\w{40})/.exec(steps[last] ?? "")?.[1];
+      expect(steps[start]).toContain(`uploader: actions/upload-artifact/${sha}`);
+      // GitHub refuses the whole workflow for a condition there.
+      expect(steps[stop]).not.toMatch(/^ +if:/m);
+    },
+  );
   // biome-ignore-end lint/suspicious/noTemplateCurlyInString: GitHub's own braces
 });
 
