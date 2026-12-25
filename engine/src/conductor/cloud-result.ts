@@ -91,6 +91,10 @@ export interface CloudResult {
   disputed?: string | null;
   /** The small pull requests it handed in (piecesDir), each file's text by its number. */
   pieces?: Record<string, string> | null;
+  /** Those of them that were the same at the save before, so the agent isn't writing them any more. */
+  steady?: number[] | null;
+  /** Which of the run's saves this is, from 1 on: the higher, the newer. A job from before it had one sends none. */
+  save?: number | null;
   trivial?: string | null;
   /** The edit it drafted of the skill that proves a change (skillEditFile). */
   skill?: string | null;
@@ -257,6 +261,13 @@ const RESULT: Record<keyof CloudResult, Check> = {
   questions: optional(text(PR_LIMITS.body)),
   disputed: optional(text(PR_LIMITS.body)),
   pieces: optional(arePieces),
+  steady: optional(
+    (value) =>
+      Array.isArray(value) &&
+      value.length <= MOST_PIECES &&
+      value.every((n) => Number.isInteger(n) && n > 0 && n < 100),
+  ),
+  save: optional((value) => Number.isSafeInteger(value) && (value as number) > 0),
   trivial: optional(text(PR_LIMITS.body)),
   skill: optional(text(PR_LIMITS.body)),
   looked: optional(text(PR_LIMITS.body)),

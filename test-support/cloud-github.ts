@@ -10,6 +10,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -53,6 +54,17 @@ export const loginFile = ({ dir }: CloudHub) => join(dir, "login");
 export const offFile = ({ dir }: CloudHub) => join(dir, "job-off");
 /** While it is there, GitHub's answers to a start and a stop are lost; it started what it was asked. */
 export const deafFile = ({ dir }: CloudHub) => join(dir, "deaf");
+/**
+ * While it is there, a run's machine sends what is saved as it goes (cloud-send.ts), as often as it says
+ * ({ every, soon } in seconds). Without it a run is one of a job from before that.
+ */
+export const sendsFile = ({ dir }: CloudHub) => join(dir, "sends.json");
+/** What the run has sent so far: `<artifact's id>-<its name>` each. */
+export const uploadsDir = ({ dir }: CloudHub, id: number) => join(dir, `uploads-${id}`);
+/** Once it is there, the run's machine is gone at once, with all on it, and hands nothing back. */
+export const killFile = ({ dir }: CloudHub, id: number) => join(dir, `run-${id}.kill`);
+/** While it is there, the upload of a run's last file fails. */
+export const noLastFile = ({ dir }: CloudHub) => join(dir, "no-last");
 /** While it is there, no run gets a machine. */
 export const busyFile = ({ dir }: CloudHub) => join(dir, "busy");
 
@@ -140,12 +152,33 @@ function keepBlob(hub: CloudHub, args: string[]): string {
   return `${sha}\n`;
 }
 
-const artifacts = (hub: CloudHub, id: number) => {
-  const file = sealedFile(hub, id);
-  if (!existsSync(file)) return { artifacts: [] };
-  const size_in_bytes = readFileSync(file).length;
-  return { artifacts: [{ id, name: "cloud-run-1.sealed", expired: false, size_in_bytes }] };
-};
+/** Each file a run has on GitHub: its artifact's id and name, and where it is here. */
+function filesOf(hub: CloudHub, run: number) {
+  const dir = uploadsDir(hub, run);
+  const sent = (existsSync(dir) ? readdirSync(dir) : []).flatMap((file) => {
+    const [, id, name = ""] = /^(\d+)-(.+)$/.exec(file) ?? [];
+    return id ? [{ id: Number(id), name, path: join(dir, file) }] : [];
+  });
+  const last = { id: run, name: "cloud-run-1.sealed", path: sealedFile(hub, run) };
+  return [...(existsSync(last.path) ? [last] : []), ...sent];
+}
+
+const artifacts = (hub: CloudHub, run: number) => ({
+  artifacts: filesOf(hub, run).flatMap(({ id, name, path }) => {
+    const { size } = statSync(path, { throwIfNoEntry: false }) ?? {};
+    return size === undefined ? [] : [{ id, name, expired: false, size_in_bytes: size }];
+  }),
+});
+
+/** An artifact's own bytes; one that a newer took the place of is gone. */
+function download(hub: CloudHub, id: number): string {
+  const all = hubRuns(hub).flatMap((run) => filesOf(hub, run.id));
+  try {
+    return readFileSync(all.find((one) => one.id === id)?.path ?? "", "utf8");
+  } catch {
+    throw refused("Not Found (HTTP 404)");
+  }
+}
 
 const shown = (run: HubRun) => ({
   ...run,
@@ -181,7 +214,7 @@ function answer(hub: CloudHub, path: string, args: string[]): string {
     return JSON.stringify({ workflow_runs: hubRuns(hub).filter(isListed(hub)).map(shown) });
   }
   const [, kind, id, what = ""] = /^actions\/(runs|artifacts)\/(\d+)(\/\w+)?$/.exec(path) ?? [];
-  if (kind === "artifacts") return readFileSync(sealedFile(hub, Number(id)), "utf8");
+  if (kind === "artifacts") return download(hub, Number(id));
   return aboutRun(hub, Number(id), what);
 }
 

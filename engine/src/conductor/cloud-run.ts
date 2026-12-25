@@ -10,6 +10,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Attempt } from "../api.ts";
 import type { Gh } from "../gh.ts";
 import { OF_PR, refuseNames } from "../private-names.ts";
+import { resultName, savedNames } from "./cloud-names.ts";
 import { checkPack } from "./cloud-pack.ts";
 import {
   type Check,
@@ -45,9 +46,6 @@ const WORKFLOW = "cloud-run.yml";
 /** Waits, or until `signal` aborts. */
 export const pause = (ms: number, signal?: AbortSignal): Promise<void> =>
   sleep(ms, undefined, { signal }).catch(() => {});
-
-/** The sealed file's name, which is also its artifact's: one per attempt of a run. */
-export const resultName = (attempt: number) => `cloud-run-${attempt}.sealed`;
 
 /** A run's title on GitHub (the workflow's `run-name`), which says whose it is. */
 export const runTitle = (requestId: string) => `Cloud run ${requestId}`;
@@ -339,35 +337,111 @@ export interface StartedRun {
   privateKey: string;
 }
 
-/**
- * Fetches and opens what a run that is done handed back, or saved before it was stopped. NoCloud when its
- * job couldn't open what it was sent, or has no login, so it never started an agent.
- */
-export async function fetchResult(gh: Gh, repo: string, run: StartedRun): Promise<OpenedResult> {
-  const { state, conclusion, attempt } = await runState(gh, repo, run.id);
-  if (state !== "done") throw new Error(`run ${run.id} is still ${state}`);
-  const path = `repos/${repo}/actions/runs/${run.id}/artifacts?per_page=100`;
+/** What a run has on GitHub by one of these names, the oldest first. */
+async function handed(gh: Gh, repo: string, run: number, names: string[]): Promise<Artifact[]> {
+  const path = `repos/${repo}/actions/runs/${run}/artifacts?per_page=100`;
   const { artifacts } = await askFor<{ artifacts: unknown[] }>(gh, { artifacts: isList }, path);
-  const found = artifacts
+  return artifacts
     .map((one) => checked<Artifact>("answer from GitHub", one, ARTIFACT))
-    .find((one) => one.name === resultName(attempt));
-  if (!found) throw new Error(`run ${run.id} (${conclusion}) left no result`);
-  if (found.expired) throw new Error(`run ${run.id}'s result has expired on GitHub`);
+    .filter((one) => names.includes(one.name))
+    .toSorted((a, b) => a.id - b.id);
+}
+
+/**
+ * Fetches and opens one sealed file of a run. NoCloud when its job couldn't open what it was sent, or has no
+ * login, so it never started an agent; WorkRefused when the file isn't work of this run.
+ */
+async function opened(
+  gh: Gh,
+  repo: string,
+  { id, request, privateKey }: StartedRun,
+  attempt: number,
+  found: Artifact,
+): Promise<OpenedResult> {
+  if (found.expired) throw new Error(`run ${id}'s result has expired on GitHub`);
   if (found.size_in_bytes > RESULT_BYTES) {
-    throw new Error(`run ${run.id}'s result is ${found.size_in_bytes} bytes, over ${RESULT_BYTES}`);
+    throw new Error(`run ${id}'s result is ${found.size_in_bytes} bytes, over ${RESULT_BYTES}`);
   }
   // Uploaded as it is, not zipped (`archive: false`), so this is the file itself.
   const sealed = await ask(gh, `repos/${repo}/actions/artifacts/${found.id}/zip`);
-  const from = { run: run.id, attempt, request: run.request.request_id };
   try {
-    const text = open(sealed, run.privateKey, from);
+    const text = open(sealed, privateKey, { run: id, attempt, request: request.request_id });
     const why = whyUnopened(text);
     if (why) throw new NoCloud(why);
-    return readResult(text, run.request);
+    return readResult(text, request);
   } catch (error) {
     if (error instanceof NoCloud) throw error;
     throw new WorkRefused((error as Error).message);
   }
+}
+
+/** What was read so far of what a run sent while it worked: which files, the newest save, and why one is none. */
+export interface Sent {
+  read: Set<number>;
+  newest?: OpenedResult & { save: number };
+  problem?: Error;
+}
+
+/**
+ * Reads what a run sent while it worked (cloud-send.ts) and wasn't read before, into `sent`: the newest is told
+ * by the number inside the seal, never by its name or its place, and one that isn't a save of this run is passed
+ * over. Throws when GitHub can't hand one over now, as one a newer has taken the place of.
+ */
+export async function readSent(
+  gh: Gh,
+  repo: string,
+  run: StartedRun,
+  attempt: number,
+  sent: Sent,
+): Promise<void> {
+  for (const one of await handed(gh, repo, run.id, savedNames(attempt))) {
+    if (sent.read.has(one.id)) continue;
+    const got = await opened(gh, repo, run, attempt, one).catch((error: Error) => {
+      if (error instanceof GithubError) throw error;
+      return error;
+    });
+    sent.read.add(one.id);
+    if (got instanceof Error) sent.problem = got;
+    else if (!got.save) sent.problem = new WorkRefused("it has no number");
+    else if (got.save > (sent.newest?.save ?? 0)) sent.newest = { ...got, save: got.save };
+  }
+}
+
+/** The newest of what a run that is over sent while it worked; throws why, when there is some and none is of use. */
+async function standIn(gh: Gh, repo: string, run: StartedRun, attempt: number) {
+  const sent: Sent = { read: new Set() };
+  await readSent(gh, repo, run, attempt, sent);
+  if (!sent.newest && sent.problem) throw sent.problem;
+  return sent.newest;
+}
+
+/** A save the engine has read: its number, and the run's attempt, which counts its own. */
+export interface SeenSave {
+  attempt: number;
+  save: number;
+}
+
+/**
+ * Fetches and opens what a run that is done handed back, or saved before it was stopped. The newest of what it
+ * sent while it worked stands in for a last file that never came, as of a machine that was lost, or one older
+ * than what was `seen` of it. NoCloud when its job never started an agent (opened).
+ */
+export async function fetchResult(
+  gh: Gh,
+  repo: string,
+  run: StartedRun,
+  seen?: SeenSave,
+): Promise<OpenedResult> {
+  const { state, conclusion, attempt } = await runState(gh, repo, run.id);
+  if (state !== "done") throw new Error(`run ${run.id} is still ${state}`);
+  const least = seen?.attempt === attempt ? seen.save : 0;
+  const [last] = await handed(gh, repo, run.id, [resultName(attempt)]);
+  const result = last && (await opened(gh, repo, run, attempt, last));
+  // One without a number is of a job that sends nothing on the way.
+  if (result && (result.save ?? least) >= least) return result;
+  const newest = await standIn(gh, repo, run, attempt);
+  if (newest && newest.save >= least) return newest;
+  throw new Error(`run ${run.id} (${conclusion}) left no result`);
 }
 
 /**

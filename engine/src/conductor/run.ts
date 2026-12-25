@@ -1824,6 +1824,7 @@ export class Runner {
       if (going?.stopping) live.stopped ??= YOU_STOPPED;
       if (!going) live.stopped ??= orphaned;
       ended = going?.ended;
+      live.worked ||= going != null;
     } catch (error) {
       if (error instanceof NoCloud) return this.#toMac(live, error.message);
       return this.#end(live, { unstarted: `couldn't go on with it: ${message(error)}` });

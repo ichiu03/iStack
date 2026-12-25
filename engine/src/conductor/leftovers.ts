@@ -32,8 +32,8 @@ export interface LeftoversDeps {
 /** Of what iStack doesn't know to be over, only what is this old is an old leftover. */
 export const OLD_MS = 24 * 60 * 60_000;
 
-/** Temp folders of reviews and checks, as `mkdtemp` names them. Never the pages of a try, which stay. */
-const TEMP = /^istack-(?:review|reviewer|done-check)-\w{6}$/;
+/** Temp folders of reviews, checks and what a cloud run sent, as `mkdtemp` names them. Never the pages of a try, which stay. */
+const TEMP = /^istack-(?:review|reviewer|done-check|sent)-\w{6}$/;
 /** Try-it copies of before they said whose they are (try/owner.ts), as `mkdtemp` named them, */
 const OLD_TRY = /^try-\w{6}$/;
 /** and what one always had, which no other folder of that name has. */

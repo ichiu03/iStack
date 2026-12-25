@@ -6,7 +6,9 @@
 // of the agent's or an error's message, which could quote any of them. Those go in the sealed file.
 //
 // Work is saved as it goes: the file is sealed again every few seconds when anything changed, so a
-// run stopped midway still leaves the last save, and the workflow uploads it.
+// run stopped midway still leaves the last save, and the workflow uploads it. While the agent works another
+// step sends it on the way (cloud-send.ts), so that a machine that is lost takes only minutes of it along: each
+// save has its number inside the seal, and the step hears here when a small pull request is in one.
 //
 // The agent runs as another user (CLOUD_JOB_USER, made by .github/actions/cloud-machine) with no
 // sudo and an environment of its own. It must stay unable to become this process's user, which has
@@ -47,6 +49,7 @@ import {
   scriptsOf,
   skillEditFile,
 } from "./claude-worker.ts";
+import { resultName, sendNowFile } from "./cloud-names.ts";
 import { OtherKey, PARCEL_BYTES, type Parcel, unpack } from "./cloud-parcel.ts";
 import { type LoginProxy, loginProxy, PLACEHOLDER } from "./cloud-proxy.ts";
 import {
@@ -63,7 +66,7 @@ import {
   TRANSCRIPT_BYTES,
   unopened,
 } from "./cloud-result.ts";
-import { resultName, runTitle } from "./cloud-run.ts";
+import { runTitle } from "./cloud-run.ts";
 import { type RunIdentity, seal } from "./cloud-seal.ts";
 import { MOST_BYTES } from "./conversations.ts";
 import { DECISIONS_LIMIT, decisionsFile } from "./decision-log.ts";
@@ -423,13 +426,15 @@ const identity = (request: string): RunIdentity => ({
   request,
 });
 
-/** Puts the sealed file in place. Renamed there, so it is always a whole one, however this process ends. */
-async function handBack(sealed: string, { attempt }: RunIdentity): Promise<void> {
+/** Puts a file in place. Renamed there, so it is always a whole one, however this process ends. */
+async function place(file: string, text: string): Promise<void> {
   if (ending) return; // the last save stands
-  const file = join(out, resultName(attempt));
-  await writeFile(`${file}.new`, sealed);
+  await writeFile(`${file}.new`, text);
   await rename(`${file}.new`, file);
 }
+
+const handBack = (sealed: string, { attempt }: RunIdentity) =>
+  place(join(out, resultName(attempt)), sealed);
 
 /** The run's sealed file: what it holds so far, and how it is written. */
 class Work {
@@ -446,6 +451,12 @@ class Work {
   #indexed = "";
   /** The conversation's file as last read, and how much was printed then. */
   #transcript: { text: string | null; printed: number } = { text: null, printed: -1 };
+  /** The small pull requests as the last save read them: one that still is that isn't being written any more. */
+  #parts: Record<string, string> = {};
+  /** The whole ones the step that sends the work was told of. */
+  #told = "{}";
+  /** How many saves there are. */
+  #count = 0;
   #saved = "";
   #queue: Promise<void> = Promise.resolve();
 
@@ -496,6 +507,8 @@ class Work {
     const { base, branch } = this.#request;
     const rest = { finished: false, exit: null, ...end, problem, base, branch, title, body };
     const parts = await or("its small pull requests", pieces(), null);
+    const whole = Object.entries(parts ?? {}).filter(([n, text]) => this.#parts[n] === text);
+    this.#parts = parts ?? {};
     const said = {
       ...{
         ticketProblem,
@@ -509,6 +522,7 @@ class Work {
         plan,
         decisions,
         pieces: parts,
+        steady: whole.map(([n]) => Number(n)),
       },
     };
     const more = { restProblem, ...said, resumed: this.resumed };
@@ -518,8 +532,14 @@ class Work {
     const showed = await evidence();
     const agentSaysUsd = costIn(conversation);
     const all = { ...rest, ...more, ...this.#commits, conversation, agentSaysUsd };
-    await this.#write({ ...all, transcript: own, evidence: showed });
+    this.#count += 1;
+    await this.#write({ ...all, save: this.#count, transcript: own, evidence: showed });
     this.#saved = state;
+    const now = JSON.stringify(Object.fromEntries(whole));
+    if (now === this.#told) return;
+    // After the file that has them, so what is sent at this word has them too.
+    await place(sendNowFile(out), `${this.#count}`);
+    this.#told = now;
   }
 
   /**

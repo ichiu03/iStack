@@ -78,9 +78,11 @@ export interface CloudPlaces {
   /**
    * Shorter in tests: between looks for the run as it is started, how many, between looks at it, and
    * how long GitHub must have listed none before it is asked again, or not shown one it had named before
-   * that is given up on.
+   * that is given up on; and between looks for what it sent while it works (`sentMs`).
    */
-  timing?: Record<"findMs" | "finds" | "pollMs" | "againMs" | "goneMs", number>;
+  timing?: Record<"findMs" | "finds" | "pollMs" | "againMs" | "goneMs", number> & {
+    sentMs?: number;
+  };
   /** The job's own public key, which what it is sent is sealed to; undefined until it is set up. */
   jobKey(): Promise<string | undefined>;
 }
@@ -391,7 +393,7 @@ export interface WorkerRun {
   pieces?(well: boolean, note?: string, had?: TakenFiles): Promise<Handed | null>;
   /**
    * The small pull requests it has written on top of `had` while it works on, checked and kept as `pieces` does, and
-   * which of its files weren't taken. Null when nothing can be taken now, as of a run in the cloud.
+   * which of its files weren't taken. Null when nothing can be taken now, or there is nothing new to look at.
    */
   goingPieces?(had: TakenFiles): Promise<GoingHanded | null>;
   /** Tells it what became of them, and answers when, by the clock of its files; null when it can't be told. */

@@ -2,7 +2,7 @@
 // the real job, passes on a cancel as GitHub does, and hands back what the job sealed. Its machine's folder
 // is named by the run (`m-<id>`), so an agent can tell which it is in, and goes once nothing works in it.
 // cloud-github-job.ts <the hub, as JSON> <the run's id>.
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import {
   closeSync,
   copyFileSync,
@@ -17,6 +17,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { descendants, signal } from "../engine/src/conductor/claude-adapter.ts";
 import {
   busyFile,
   type CloudHub,
@@ -26,9 +27,13 @@ import {
   hubRuns,
   isListed,
   keyFile,
+  killFile,
   logFile,
   loginFile,
+  noLastFile,
   sealedFile,
+  sendsFile,
+  uploadsDir,
   writeRun,
 } from "./cloud-github.ts";
 
@@ -85,15 +90,65 @@ async function work(): Promise<void> {
     clearInterval(watch);
     job.kill("SIGINT");
   }, 50);
+  const sender = existsSync(sendsFile(hub)) ? send(dir, out) : undefined;
+  const machine = mayDie([job, sender]);
   const code = await over;
   clearInterval(watch);
+  const lost = machine.isLost();
   api.close();
+  await cancel(sender);
   const sealed = join(out, "cloud-run-1.sealed");
-  if (existsSync(sealed)) copyFileSync(sealed, sealedFile(hub, id));
+  const hands = !lost && !existsSync(noLastFile(hub)) && existsSync(sealed);
+  if (hands) copyFileSync(sealed, sealedFile(hub, id));
   // Said first: whatever becomes of the machine, GitHub has the run's end.
-  end(cancelled() ? "cancelled" : code === 0 ? "success" : "failure");
+  end(cancelled() || lost ? "cancelled" : code === 0 ? "success" : "failure");
   while (isGoing(job.pid as number)) await sleep(20);
   rmSync(dir, { recursive: true, force: true });
+}
+
+/** Kills these with all they started once the machine is to go. */
+function mayDie(own: (ChildProcess | undefined)[]) {
+  let lost = false;
+  const timer = setInterval(async () => {
+    if (lost || !existsSync(killFile(hub, id))) return;
+    lost = true;
+    const pids = own.flatMap((one) => one?.pid ?? []);
+    signal([...pids, ...(await Promise.all(pids.map(descendants))).flat()], "SIGKILL");
+  }, 20);
+  return {
+    isLost() {
+      clearInterval(timer);
+      return lost;
+    },
+  };
+}
+
+/** The workflow's `cancel` step. */
+async function cancel(sender: ChildProcess | undefined): Promise<void> {
+  if (!sender || sender.exitCode !== null || sender.signalCode !== null) return;
+  const ended = new Promise((resolve) => sender.once("close", resolve));
+  sender.kill("SIGINT");
+  await ended;
+}
+
+/** The step that sends the work on the way, as GitHub runs it: with the upload's token, beside the job. */
+function send(dir: string, out: string) {
+  const uploads = uploadsDir(hub, id);
+  mkdirSync(uploads);
+  const program = join(dir, "_actions", "pretend", "dist", "upload");
+  mkdirSync(program, { recursive: true });
+  const upload = JSON.stringify(join(import.meta.dirname, "pretend-upload.ts"));
+  writeFileSync(join(program, "index.js"), `import(${upload});\n`);
+  const { every, soon } = JSON.parse(readFileSync(sendsFile(hub), "utf8"));
+  const script = join(import.meta.dirname, "..", "engine", "src", "conductor", "cloud-send.ts");
+  return spawn(process.execPath, [script], {
+    stdio: "ignore",
+    env: {
+      ...{ PATH: process.env.PATH, GITHUB_RUN_ATTEMPT: "1", RUNNER_WORKSPACE: join(dir, "repo") },
+      ...{ INPUT_FOLDER: out, INPUT_UPLOADER: "pretend", ACTIONS_RUNTIME_TOKEN: "for-uploads" },
+      ...{ INPUT_EVERY: String(every), INPUT_SOON: String(soon), PRETEND_UPLOADS: uploads },
+    },
+  });
 }
 
 /** Whether anything of a process group still runs. */
