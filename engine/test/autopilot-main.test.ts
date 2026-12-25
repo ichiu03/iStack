@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { switchOf } from "../../test-support/autopilot-world.ts";
 import { changed, groupWorld, RISKY } from "../../test-support/group-world.ts";
 import { MINUTE } from "../../test-support/merge-world.ts";
+import { safely } from "../../test-support/proven-change.ts";
 import { answer, TICKET } from "../../test-support/review-world.ts";
 import { type UndoWorld, undoWorld } from "../../test-support/undo-world.ts";
 import { MOST_HANGING_MS } from "../src/conductor/autopilot-watch.ts";
@@ -102,10 +103,7 @@ describe("a night in which main breaks", { timeout: 90_000 }, () => {
 
 describe("the check of a small fix", { timeout: 90_000 }, () => {
   it("keeps the Mac awake while today's money has room for that alone, for hours at most", async () => {
-    const g = await groupWorld(
-      [answer("ship"), answer("fix", ["major"]), answer("ship"), answer("ship")],
-      RISKY,
-    );
+    const g = await groupWorld([safely(), answer("fix", ["major"]), safely(), safely()], RISKY);
     try {
       const pilot = switchOf(g);
       g.since.set(g.w.github.head, changed(5, "a.ts"));

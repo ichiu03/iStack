@@ -109,8 +109,16 @@ describe("one covered pull request", FLOW, () => {
   });
 
   it("of high risk doesn't merge by a group that nobody asked what makes it safe", async () => {
-    await high(...all(ship), ...all(safe));
+    // The group looked at it for a dispute, while nothing yet said that it is high risk.
+    m = await prWorld([...all(ship), ...all(safe)]);
+    const { head } = m.w.github;
+    const by = { reviewedHead: head, adapter: "fake-1", model: "fake", costUsd: 0, minutes: 0 };
+    const review = { ...answer("fix", ["major"]), ...by };
+    const dispute = { attempt: 0, head, at: m.now().toISOString(), review, words: "No." };
+    m.w.inStore((store) => store.keepDispute(m.w.key, dispute));
     await m.w.review();
+    expect(m.seen.map(({ ticket }) => ticket?.risk)).toEqual(all("low"));
+    m.github.files = [{ filename: RISKY, status: "modified" }];
     await m.press();
     expect(await look()).toMatch(AS_THAT);
     waiting();
