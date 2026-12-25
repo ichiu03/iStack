@@ -30,6 +30,7 @@ import { roleTerms } from "./roles.ts";
 import { Rough } from "./rough/rough.ts";
 import { type EngineOptions, startEngine } from "./server.ts";
 import { Tries } from "./try/runner.ts";
+import { within } from "./within.ts";
 
 const port = enginePort(process.env);
 const settingsFile = settingsPath(process.env);
@@ -185,9 +186,9 @@ try {
       )
       .catch((error) => console.error(`istack engine: open runs: ${(error as Error).message}`));
   }
-  const answering = new Set<ServerResponse>();
-  server.prependListener("request", (_req, res) => {
-    answering.add(res);
+  const answering = new Map<ServerResponse, string>();
+  server.prependListener("request", (req, res) => {
+    answering.set(res, `${req.method} ${req.url?.split("?")[0]}`);
     res.once("close", () => answering.delete(res));
   });
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
@@ -199,26 +200,32 @@ try {
       // close() ends idle connections only: one that is busy now ends with its answer, or it would go
       // on being served for as long as it is used.
       server.prependListener("request", (_req, res) => res.setHeader("connection", "close"));
-      for (const res of answering) if (!res.headersSent) res.setHeader("connection", "close");
+      for (const res of answering.keys())
+        if (!res.headersSent) res.setHeader("connection", "close");
       // Starts first: from this call on it claims no run, so shutdown sees every one there is.
-      const ended = Promise.all([
-        starts.stop(),
-        merges.stop(),
-        autopilot.stop(),
-        undos.stop(),
-        minutes.stop(),
-        runs.runner.shutdown(20_000),
-        reviews.stop(),
-        plants.stop(),
-        pstack?.stop(),
-        alfred.stop(),
-        problems.stop(),
-        rough.stop(),
-        tries.close(),
-      ]);
-      const late = new Promise((done) => setTimeout(done, 20_000));
-      await Promise.race([ended, late]).catch(() => false);
-      await closed;
+      // A request that never gets its answer, or has sent only half of itself, holds none of it up for good.
+      const left = await within(20_000, {
+        "starting runs": starts.stop(),
+        merges: merges.stop(),
+        autopilot: autopilot.stop(),
+        "undoing merges": undos.stop(),
+        "the review minutes": minutes.stop(),
+        "the runs": runs.runner.shutdown(20_000),
+        "the checks": reviews.stop(),
+        "the planted check": plants.stop(),
+        ...(pstack && { "the look for a newer pstack": pstack.stop() }),
+        Alfred: alfred.stop(),
+        "the drafts": problems.stop(),
+        "the rough versions": rough.stop(),
+        "the tried pull request": tries.close(),
+        "its answers": closed,
+      });
+      if (left.length) {
+        const owed = [...answering.values()].map((one) => ` (${one})`).join("");
+        console.error(
+          `istack engine: stopped without waiting any longer for ${left.join(", ")}${owed}`,
+        );
+      }
       process.exit(0);
     });
   }
