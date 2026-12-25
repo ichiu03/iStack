@@ -93,7 +93,8 @@ async function jsonlIn(dir: string): Promise<string[]> {
   return names.filter((name) => name.endsWith(".jsonl")).map((name) => join(dir, name));
 }
 
-async function withSubagents(transcript: string): Promise<string[]> {
+/** A session's transcript, and those of its helpers so far. */
+export async function withSubagents(transcript: string): Promise<string[]> {
   const session = join(dirname(transcript), basename(transcript, ".jsonl"));
   return [transcript, ...(await jsonlIn(join(session, "subagents")))];
 }

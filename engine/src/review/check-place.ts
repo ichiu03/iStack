@@ -56,6 +56,7 @@ import {
   ticketText,
   writeReviewFolder,
 } from "./claude.ts";
+import { meter } from "./meter.ts";
 import { codeIn, isProgram } from "./own-checks.ts";
 import type { AdapterAnswer, ReviewInput } from "./port.ts";
 
@@ -63,7 +64,8 @@ import type { AdapterAnswer, ReviewInput } from "./port.ts";
 export interface Step {
   system: string;
   brief: string;
-  usd: number;
+  /** Hears what the step has cost so far. */
+  spent?: ((usd: number) => void) | undefined;
 }
 
 /** What the second step answered, with what it really did, as Claude Code recorded it. */
@@ -427,11 +429,11 @@ class Room implements CheckPlace {
     this.#noPackages = await this.#install();
   }
 
-  async plan({ system, brief, usd }: Step): Promise<AdapterAnswer> {
+  async plan({ system, brief, spent }: Step): Promise<AdapterAnswer> {
     const { model, effort, command, engineFiles } = this.#options;
     return this.#stoppable((run) =>
       askClaude({
-        ...{ clone: this.before, model, effort, usd, system, engineFiles, command, ...run },
+        ...{ clone: this.before, model, effort, spent, system, engineFiles, command, ...run },
         ...{ schema: PLAN_SCHEMA, settings: planSettings(engineFiles) },
         ...{ cwd: join(this.#dir, "plan"), env: this.#env, stdin: brief },
       }),
@@ -527,9 +529,10 @@ class Room implements CheckPlace {
     browser().catch((error: Error) => say(`no browser yet: ${error.message}`));
   }
 
-  async check({ system, brief, usd }: Step): Promise<Checked> {
+  async check({ system, brief, spent }: Step): Promise<Checked> {
     const { model, effort, command, engineFiles, confine } = this.#options;
     const heard = new Heard(this.wrote);
+    const count = spent && meter(spent);
     const run = { model, effort: effort as never, session: this.#session, log: this.#log };
     const { allowWrite = [], denyWrite = [] } = this.#packages ?? {};
     const own = [this.given, this.#own, ...denyWrite];
@@ -537,18 +540,22 @@ class Room implements CheckPlace {
     const worker = sandboxFor(this.#work, this.#tmp, engineFiles, own, answers);
     const sandbox = { ...worker, allowWrite: [...worker.allowWrite, ...allowWrite] };
     const args = [
-      ...claudeArgs(run, usd, await this.#scripts(), confine?.(sandbox, this.#work) ?? sandbox, {
+      ...claudeArgs(run, await this.#scripts(), confine?.(sandbox, this.#work) ?? sandbox, {
         web: false,
         agents: false,
         playbooks: this.given,
       }),
       ...["--json-schema", JSON.stringify(CHECK_SCHEMA), "--append-system-prompt", system],
       ...["--disable-slash-commands", "--no-session-persistence"],
+      "--include-partial-messages",
     ];
     const out = await this.#stoppable((how) =>
       runGroup({
         ...{ command, args, cwd: this.#work, env: this.#env, stdin: brief, ...how },
-        line: heard.line,
+        line: (line) => {
+          count?.(line);
+          return heard.line(line);
+        },
       }),
     );
     const result = out.trim().split("\n").at(-1);

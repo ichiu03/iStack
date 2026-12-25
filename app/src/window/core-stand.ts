@@ -88,16 +88,17 @@ const TIMES = ["Didn't finish", "Failed once", "Failed twice"];
 function triedMark({ outcome, failures, saved }: LastTry): string {
   if (outcome === "stopped") return "You stopped it";
   // None of these counts as a failed run (RUN_OUTCOMES).
-  if (["orphaned", "unstarted", "outside"].includes(outcome)) return "Didn't finish";
+  if (["orphaned", "unstarted", "outside", "paused", "quiet"].includes(outcome))
+    return "Didn't finish";
   if (outcome === "killed" && saved) return "Didn't finish";
   return TIMES[failures] ?? `Failed ${failures} times`;
 }
 
 const dollars = (usd: number) => `$${usd.toFixed(2)}`;
 
-/** What a run in the cloud counts for: its whole budget, since only its own agent says what it used. */
+/** What a run in the cloud counts for: all it may cost, since only its own agent says what it used. */
 const counted = (usd: number, { about_usd: about }: CloudRunView) =>
-  `counts as ${dollars(usd)}, its whole budget${about === null ? "" : ` (by its own word, about ${dollars(about)})`}`;
+  `counts as ${dollars(usd)}, the most it may cost${about === null ? "" : ` (by its own word, about ${dollars(about)})`}`;
 
 /** Why the last run ended, and what it cost. */
 const tried = ({ why, usd, cloud }: LastTry) =>
@@ -243,6 +244,7 @@ const seconds = (n: number) => `${n} second${n === 1 ? "" : "s"}`;
 const HELD: Record<Exclude<StartView["state"], "undo" | "starting">, string> = {
   slot: "Waiting for a free slot",
   daily_limit: "At the daily limit",
+  paused: "Paused: daily limit",
   retrying: "Trying again",
   ticket: "Waiting for a ticket",
 };
@@ -289,7 +291,7 @@ const OPENING =
 const INTERNAL = /^(?:stderr:|snapshot:|stdin:|can't (?:count this message|price this run):)/;
 /** What it logs once the worker is done or stopped (run.ts, claude-adapter.ts): commands and paths. */
 const CLOSING =
-  /^(?:couldn't (?:open its PR|(?:push to|check its|update) PR #\d+|remove its clone)\b|its PR #\d+ holds |PR #\d+ .*so nothing was pushed$|(?:opened its|pushed its fixes to) PR\b|killed \d+ process|stopping: (?:you stopped it|past its|the engine)|ended(?:: \w+(?: \(|$)| elsewhere$)|it says the ticket has a problem$|it handed in its plan$|it committed changes too\b|it listed \d+ other problems?\b|(?:saved|couldn't save all) its work: |kept its conversation for |couldn't keep its conversation: |\(that was all it said\)$|ledger: \$|no ledger row: )/;
+  /^(?:couldn't (?:open its PR|(?:push to|check its|update) PR #\d+|remove its clone)\b|its PR #\d+ holds |PR #\d+ .*so nothing was pushed$|(?:opened its|pushed its fixes to) PR\b|killed \d+ process|stopping: (?:you stopped it|past its|the engine|the daily limit|it said nothing)|ended(?:: \w+(?: \(|$)| elsewhere$)|it says the ticket has a problem$|it handed in its plan$|it committed changes too\b|it listed \d+ other problems?\b|(?:saved|couldn't save all) its work: |kept its conversation for |couldn't keep its conversation: |\(that was all it said\)$|ledger: \$|no ledger row: )/;
 
 /** Where a run in the cloud is. Nothing it says is heard before it ends. */
 const IN_CLOUD: Record<CloudRunView["state"], string> = {
@@ -335,13 +337,15 @@ function spentSoFar(run: BoardRun | null, now: number): string | null {
 }
 
 /** The minutes without a word after which a run may be stuck. */
-const QUIET = 10;
+const QUIET = 20;
 
-/** That nothing was heard from a run for a while; null when it was. Nothing is stopped for it. */
+/** That nothing was heard from a run for a while; null when it was. At QUIET_STOP the engine starts it again (pause.ts). */
 function quiet(run: BoardRun | null, now: number): string | null {
   if (run?.cloud) return null; // it never says a word before it ends
   const minutes = Math.floor((now - Date.parse(run?.last_word ?? "")) / 60_000);
-  return minutes >= QUIET ? `No word from it for ${minutes} minutes` : null;
+  return minutes >= QUIET
+    ? `No word from it for ${minutes} minutes. At 40 iStack saves its work and starts it again from there`
+    : null;
 }
 
 const TO_PICK = "Its work is done. The same agent is changing it to the answer you picked.";

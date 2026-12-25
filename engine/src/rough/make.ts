@@ -20,8 +20,9 @@ import {
 } from "../conductor/claude-worker.ts";
 import { findSecret } from "../conductor/secrets.ts";
 import { ghPath } from "../gh.ts";
-import { readClaudeResult, runGroup } from "../review/claude.ts";
+import { isResult, readClaudeResult, resultIn, runGroup, STREAMED } from "../review/claude.ts";
 import { copyBranch, tipOf } from "../review/clone.ts";
+import { meter } from "../review/meter.ts";
 import { schemaErrors } from "../review/result.ts";
 import { filesIn, type RoughFile, removeTemp } from "./kept.ts";
 import { brief, PAGE, system, WORDS } from "./prompt.ts";
@@ -61,16 +62,16 @@ function settings(desk: string, tmp: string, clone: string, engineFiles: string[
 
 /** `claude`'s arguments: a worker's kind of run, with nothing it could reach the network by. */
 const argsFor = (
-  { clone, session, usd }: { clone: string; session: string; usd: number },
+  { clone, session }: { clone: string; session: string },
   { model, effort }: RoleTerms,
   set: string,
   rules: string,
 ) => [
-  ...["-p", "--output-format", "json", "--restricted", "--tools", TOOLS],
+  ...["-p", ...STREAMED, "--restricted", "--tools", TOOLS],
   ...["--permission-mode", "dontAsk", "--permission-prompts", "none"],
   ...["--strict-mcp-config", "--disable-slash-commands", "--settings", set, "--add-dir", clone],
   ...["--json-schema", JSON.stringify(SCHEMA), "--append-system-prompt", rules],
-  ...["--model", model, "--effort", effort, "--max-budget-usd", usd.toFixed(2)],
+  ...["--model", model, "--effort", effort],
   ...["--session-id", session, "--no-session-persistence"],
   ...["--allowedTools", "Edit(/**)", "Write(/**)", "Bash(node *)"],
   ...["--disallowedTools", ...DENIED, `Edit(/${clone}/**)`, `Write(/${clone}/**)`],
@@ -109,18 +110,24 @@ export async function make(rough: Rough, deps: MakeDeps, run: FilingRun): Promis
     const rules = await system(rough.kind);
     const set = settings(desk, tmp, clone, deps.engineFiles);
     const whole = { signal, started, dirs: [dir, claudeTemp(session)] };
-    const raw = await deps.paid(async (usd) => {
+    const raw = await deps.paid(async (spent) => {
+      const count = meter(spent);
+      const line = (one: string) => {
+        count(one);
+        return isResult(one);
+      };
       const out = await toItsEnd(whole, (how) =>
         runGroup({
           ...{
             command: deps.command ?? "claude",
-            args: argsFor({ clone, session, usd }, deps.terms, set, rules),
+            args: argsFor({ clone, session }, deps.terms, set, rules),
+            line,
           },
           ...{ cwd: desk, env: runEnv(env, tmp, desk, session), stdin: brief(rough, clone) },
           ...how,
         }),
       );
-      return readClaudeResult(out, deps.terms.model);
+      return readClaudeResult(resultIn(out), deps.terms.model);
     });
     const files = await filesIn(desk);
     if (!files) throw new Shown("what he made is too big to keep.");

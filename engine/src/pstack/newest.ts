@@ -25,7 +25,7 @@ import {
 } from "./copy.ts";
 import { changes, commitAt, readCopy, type Source } from "./fetch.ts";
 import { damaged, noteLook, pstackHome, pstackInUse, rowsIn } from "./in-use.ts";
-import { JUDGE_USD, type Judged, type JudgeInput, judge, MOST_READ } from "./judge.ts";
+import { type Judged, type JudgeInput, judge, MOST_READ } from "./judge.ts";
 import { loadWrong } from "./load.ts";
 import type { NewUpdate, Update, UpdateEnd } from "./rows.ts";
 
@@ -226,14 +226,12 @@ export class Newest extends Watch<NewestDeps> {
     return (this.deps.loads ?? loadWrong)(after, dir, { env, signal: this.#abort.signal });
   }
 
-  /** Writes it down as being looked at, the most its check may cost counted; null when the day has no room for that. */
+  /** Writes it down as being looked at, null when the day's money is spent. */
   async #claim(update: NewUpdate): Promise<number | null> {
     const limits = await startLimits(this.deps.runner.deps);
     return this.#withStore((store) =>
       store.transaction(() =>
-        moneyLimit(store, JUDGE_USD, limits, this.#now())
-          ? null
-          : store.startUpdate(update, JUDGE_USD),
+        moneyLimit(store, limits, this.#now()) ? null : store.startUpdate(update, 0),
       ),
     );
   }
@@ -249,7 +247,9 @@ export class Newest extends Watch<NewestDeps> {
     try {
       const { deps } = this.deps.runner;
       const by = { terms: await roleTerms("checker", deps), env: deps.env, engineFiles };
-      const ask = { ...what, ...by, signal: this.#abort.signal, started };
+      const spent = (usd: number) =>
+        this.#withStore((store) => store.setUpdateSpent(id, usd, this.#now()));
+      const ask = { ...what, ...by, signal: this.#abort.signal, started, spent };
       const { changed, odd, usd } = await judges(ask);
       const all = [...found, ...odd];
       if (all.length) this.#say(`something is odd in ${all.map(({ file }) => file).join(", ")}`);
@@ -266,7 +266,7 @@ export class Newest extends Watch<NewestDeps> {
     this.#withStore((store) => store.endUpdate(id, { ...how, ended_at }));
   }
 
-  /** Ends one an engine that is gone left open: nobody knows what it cost, so all it might have. */
+  /** Ends one an engine that is gone left open, at what it was last seen to have cost. */
   async #dropAbandoned(): Promise<void> {
     for (const row of this.#withStore((store) => store.openUpdates())) {
       if (await ownerRuns(row)) continue;

@@ -59,7 +59,7 @@ import {
 import type { Basis, Made, Move, Payer, Whose } from "./catch-up-rows.ts";
 import { changesChecks, checkNotes } from "./check-lines.ts";
 import { CONFLICTS, leftOpenBy, NO_CHECKS, ONLY_GITHUB, settlesItself } from "./clashes.ts";
-import { NEVER_FITS, type StartLimits, startLimits, today } from "./dispatch.ts";
+import { NEVER_FITS, type StartLimits, spentToday, startLimits } from "./dispatch.ts";
 import { ghProblem } from "./gh-problem.ts";
 import {
   blockedWords,
@@ -1326,7 +1326,7 @@ export async function makeCatchUp(
     ...parts,
     spent: {
       ...spent,
-      today_usd: today(store, 1, new Date(until)).spent,
+      today_usd: spentToday(store, new Date(until)),
       daily_limit_usd: limits?.daily_cap_usd ?? null,
     },
     ...{
@@ -1361,7 +1361,7 @@ export interface CatchUpSource {
 
 /** What a report names agents and models by: none of the registry's when it can't be read. */
 const NO_ROUTING: RoutingInput = {
-  table: { models: {}, efforts: {}, strengths: {}, fallbackOnly: [], budgets: {}, rules: [] },
+  table: { models: {}, efforts: {}, strengths: {}, fallbackOnly: [], rules: [] },
   unavailable: new Map(),
 };
 

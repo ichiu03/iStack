@@ -21,7 +21,7 @@ import { type Made, make } from "./make.ts";
 import type { RoughAsk, Rough as Row } from "./rows.ts";
 
 /** What one may take, each time he is set to it. */
-export const ROUGH_LIMITS = { ms: 15 * 60_000, usd: 3 };
+export const ROUGH_LIMITS = { ms: 15 * 60_000 };
 /** How long the next call still gets one the user has heard of: its ticket may not be filed yet. */
 const HEARD_MS = 14 * 24 * 60 * 60_000;
 /** No look at the store for this long means that this Mac slept. */
@@ -252,15 +252,9 @@ export class Rough extends ByItself {
       this.#put(store, { ...next, ...this.#failed(NO_SANDBOX) });
       return false;
     }
-    const over = moneyLimit(store, this.#limits.usd, day, this.now());
+    const over = moneyLimit(store, day, this.now());
     if (!over) return true;
-    const { why, room } = moneyWords(over);
-    if (room === "never") {
-      this.#put(store, { ...next, ...this.#failed(`It can't be made: ${why}.`) });
-      return false;
-    }
-    const when = room === "tomorrow" ? "tomorrow" : "when there is room, or tomorrow";
-    const note = `Alfred makes it ${when}: ${why}.`;
+    const note = `Alfred makes it tomorrow: ${moneyWords(over).why}.`;
     if (next.note !== note) this.#put(store, { ...next, note });
     return false;
   }
@@ -283,9 +277,7 @@ export class Rough extends ByItself {
 
   async #make(row: Row, signal: AbortSignal): Promise<End> {
     const { repo, command, engineFiles, url = `https://github.com/${repo}.git` } = this.#deps;
-    const over = "it cost more than one rough version may.";
-    const purse = { key: spendOf(row), usd: this.#limits.usd, over };
-    const paid = payFrom(this.#deps, purse, signal, this.now);
+    const paid = payFrom(this.#deps, spendOf(row), signal, this.now);
     const note = (change: (now: Row) => Partial<Row>) =>
       this.transact((store) => {
         const now = store.rough(row.id);
@@ -317,7 +309,7 @@ export class Rough extends ByItself {
       ? `it took longer than the ${Math.round(ms / 60_000)} minutes it may.`
       : wordsOf(error).replace(/ (?:Try again|Say it another way)\.$/, "");
     const note = `Alfred couldn't finish it: ${why}`;
-    const free = store.alfredSpend(spendOf(now)).charged === 0;
+    const free = store.alfredSpend(spendOf(now)).usd === 0;
     if (!free || now.misses + 1 >= MOST.misses) return this.#failed(note);
     const later = new Date(this.now().getTime() + RETRY_MS).toISOString();
     const again = `${note} iStack tries again by itself.`;

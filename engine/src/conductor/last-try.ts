@@ -32,7 +32,7 @@ const SECRET = "What it wrote holds something that looks like a password or a ke
 /**
  * What ended a run, as far as what helps next goes: the user; something that cut it short and says
  * nothing of the work; the Claude plan's limit, or no login, here or on GitHub's machines; its own time
- * or dollar budget; the agent itself, with nothing to show (`silent`) or for what is wrong with the
+ * or dollar limit in the cloud; the agent itself, with nothing to show (`silent`) or for what is wrong with the
  * ticket (`problem`); what looks like a secret in a PR that is on GitHub already; or else its own failure.
  */
 export type Cause =
@@ -46,6 +46,17 @@ export type Cause =
 const MEANS: [RegExp, string, Cause][] = [
   [/^you stopped it$/, "You stopped it", "user"],
   [/^the engine stopped/, "iStack closed while it was working", "cut"],
+  [/^the daily limit is reached: /, "It was paused at the daily limit", "cut"],
+  [
+    /^it said nothing for \d+ minutes$/,
+    "Nothing was heard of it for long, so iStack stopped it",
+    "cut",
+  ],
+  [
+    /^it went quiet twice in a row/,
+    "It went quiet twice in a row, and did nothing new in between",
+    "silent",
+  ],
   [/^couldn't start: /, "iStack couldn't get it started", "cut"],
   [/^past its time budget/, "It took longer than it may", "budget"],
   [/^past its dollar budget/, "It cost more than it may", "budget"],
@@ -148,6 +159,7 @@ export function secretPr(store: TicketStore, { repo, number }: TicketKey): numbe
 
 const WITHOUT_PR: readonly RunOutcome[] = [
   ...(["failed", "killed", "orphaned", "unstarted", "stopped", "outside"] as const),
+  ...(["paused", "quiet"] as const),
   ...(["ticket_problem", "unplanned"] as const),
 ];
 

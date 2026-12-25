@@ -30,8 +30,6 @@ import { theirRuns } from "./their-runs.ts";
 
 /** The most skipped tests a review names, so what else is wrong has room. */
 const MOST_SKIPPED = 20;
-/** The most of a review's dollars its first step may take. */
-const PLAN_SHARE = 0.25;
 
 const flat = (text: string) => text.replace(/\s+/g, " ").trim();
 const times = (text: string, words: string) => (words ? flat(text).split(words).length - 1 : 0);
@@ -202,14 +200,13 @@ const knownOf = async (input: ReviewInput, { checks }: CheckPlan) =>
   ].join("\n");
 
 async function bothSteps(input: ReviewInput, place: CheckPlace): Promise<AdapterAnswer> {
-  const { usd } = input.budget;
   let secret: Secret = { code: [], files: [], known: "" };
   let spent: number | null = 0;
   const hide = (text: string) => outgoing(place, secret)(text);
   try {
     const planned = await place
       .plan({
-        ...{ system: planSystem(input), brief: planBrief(place.before), usd: usd * PLAN_SHARE },
+        ...{ system: planSystem(input), brief: planBrief(place.before), spent: input.spent },
       })
       .catch((error: unknown) => {
         throw cutShort(error);
@@ -229,7 +226,7 @@ async function bothSteps(input: ReviewInput, place: CheckPlace): Promise<Adapter
         system: checkSystem(input),
         brief: checkBrief(input, plan, { ...place, packages, shown }),
       },
-      usd: usd - (spent ?? usd * PLAN_SHARE),
+      spent: (usd) => input.spent?.((spent ?? 0) + usd),
     });
     const command: Witness["command"] = (check, version) => commandOf(check, version, place);
     const clean = outgoing(place, secret);

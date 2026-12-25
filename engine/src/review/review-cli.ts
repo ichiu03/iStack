@@ -12,7 +12,7 @@ import { conversationsBeside } from "../conductor/conversations.ts";
 import { evidenceBeside } from "../conductor/evidence-kept.ts";
 import { storePath } from "../conductor/store.ts";
 import { type Gh, runGh } from "../gh.ts";
-import { readRepo, readReviewSettings, registryPath, reviewBudget } from "../registry.ts";
+import { readRepo, registryPath } from "../registry.ts";
 import { linkablePaths, markStale, postReview, renderReview } from "./comment.ts";
 import { fakeReviewer } from "./fake.ts";
 import { gatherInput, viewPr } from "./gather.ts";
@@ -73,8 +73,7 @@ export async function main(argv: string[], gh: Gh = runGh()): Promise<string> {
   if (!Number.isSafeInteger(pr) || pr < 1) throw new Error(USAGE);
   const reviewer = adapter(values.adapter, values.model, values.effort);
   const registry = registryPath(import.meta.dirname);
-  const [repo, settings] = await Promise.all([readRepo(registry), readReviewSettings(registry)]);
-  const budgetFor = (size: string | null) => reviewBudget(settings, size);
+  const repo = await readRepo(registry);
   const transcript = values.transcript ? await readFile(values.transcript, "utf8") : null;
   const dir = await mkdtemp(join(tmpdir(), "istack-review-"));
   const stopping = new AbortController();
@@ -84,7 +83,7 @@ export async function main(argv: string[], gh: Gh = runGh()): Promise<string> {
   for (const name of STOPS) process.on(name, stop);
   try {
     const url = process.env.ISTACK_REMOTE_URL; // tests: a local repository standing in for GitHub
-    const request = { gh, repo, pr, dir, url, env: process.env, transcript, budgetFor, signal };
+    const request = { gh, repo, pr, dir, url, env: process.env, transcript, signal };
     const input = await gatherInput(request);
     if (values.post) await markStale(gh, repo, pr, input.pr.head);
     const result = await runReview(reviewer, input);

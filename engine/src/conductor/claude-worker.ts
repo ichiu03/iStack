@@ -35,6 +35,8 @@ export interface WorkerOptions {
   plugin?: boolean;
   resume?: string;
   look?: boolean;
+  /** Claude Code's own stop, in dollars; none for a run on the Mac. */
+  usd?: number;
 }
 
 /**
@@ -331,18 +333,17 @@ type Run = Pick<Attempt, "model" | "effort" | "session" | "log">;
 /**
  * `claude`'s arguments for a run. The brief goes on stdin. Never a skip-permissions or bypass
  * mode: `dontAsk` denies whatever the allowed list doesn't cover, and with `--permission-prompts
- * none` nothing waits for an answer. `--max-budget-usd` is Claude Code's own stop at the hard
- * dollar budget, behind the conductor's.
+ * none` nothing waits for an answer. `usd` is Claude Code's own stop, for a run in the cloud or of the
+ * benchmark alone: one on the Mac has the daily limit (pause.ts).
  */
 export function claudeArgs(
   run: Run,
-  hardUsd: number,
   scripts: string[],
   sandbox: Sandbox,
   options: WorkerOptions = {},
 ): string[] {
   const { web = true, effort = true, agents = true, look = false } = options;
-  const { playbooks, plugin = false, resume } = options;
+  const { playbooks, plugin = false, resume, usd } = options;
   const tools = look
     ? LOOK_TOOLS
     : TOOLS.filter((tool) => (web || !WEB.includes(tool)) && (agents || tool !== "Agent"));
@@ -375,8 +376,7 @@ export function claudeArgs(
     ...(resume ? ["--resume", resume, "--fork-session"] : []),
     "--session-id",
     run.session,
-    "--max-budget-usd",
-    hardUsd.toFixed(2),
+    ...(usd === undefined ? [] : ["--max-budget-usd", usd.toFixed(2)]),
     "--allowedTools",
     ...allowed,
     "--disallowedTools",

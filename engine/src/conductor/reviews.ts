@@ -8,30 +8,26 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Attempt, EvidencePage, RoutedTicket, TicketKey } from "../api.ts";
 import { forRepo, type Gh } from "../gh.ts";
-import {
-  type ReviewSettings,
-  readReviewSettings,
-  readRunLimits,
-  reviewBudget,
-} from "../registry.ts";
+import { type ReviewSettings, readReviewSettings, readRunLimits } from "../registry.ts";
 import { markStale, postOnce, postReview, renderReview } from "../review/comment.ts";
 import { doneCheck, leftToUser } from "../review/done-check.ts";
 import { readFacts } from "../review/facts.ts";
 import { type PrView, readCi, viewPr } from "../review/gather.ts";
-import { ASKS, type Asked, GROUP } from "../review/group.ts";
+import type { Asked } from "../review/group.ts";
 import { plain } from "../review/plain.ts";
 import type { Reviewer } from "../review/port.ts";
 import { CLASH, type ReviewResult } from "../review/result.ts";
 import { reviewerNamed } from "../review/reviewers.ts";
 import { readNames } from "../settings.ts";
 import { keepPictures } from "../try/kept-pictures.ts";
+import { untilLimit } from "./check-limit.ts";
 import { readChecksChanged } from "./check-lines.ts";
 import { clashResult, KEPT, prClash } from "./clash-run.ts";
 import { settledFirst } from "./clash-turns.ts";
 import { clashWaits, NO_CHECKS, ONLY_GITHUB } from "./clashes.ts";
 import { descendants, signal as signalAll } from "./claude-adapter.ts";
 import { toolEnv } from "./claude-worker.ts";
-import { NEVER_FITS, startLimits } from "./dispatch.ts";
+import { startLimits } from "./dispatch.ts";
 import { disputeComment, disputeMarker } from "./dispute.ts";
 import { evidenceOf, keptFiles } from "./evidence-kept.ts";
 import { groupFor, type Now, stillEnough } from "./group.ts";
@@ -75,7 +71,7 @@ const MOST_FAILURES = 2;
 /** How often one commit's review may be cut short by its engine stopping. */
 const MOST_STOPS = 3;
 /** A review that runs no reviewer, for CI red: it costs nothing, so no cap holds it. */
-const FREE: ClaimTerms = { usd: 0, cap: null, hard: 1 };
+const FREE: ClaimTerms = { cap: null };
 
 /** A ticket the watch looks at: in review, waiting on a fix of its PR, or sent to the user. */
 interface Watched {
@@ -192,16 +188,6 @@ export function unproven(
 const asNow = (number: number, { headRefOid, baseRefName }: PrView): Now => ({
   ...{ pr: number, head: headRefOid, base: baseRefName },
 });
-
-/** All a review may cost: of a group, each asked twice, so that it never stops halfway for money. */
-const mayCost = ({ usd }: { usd: number }, group: Pick<Asked, "angles"> | null) =>
-  usd * (group ? group.angles.length * ASKS : 1);
-/**
- * The most that is set aside for any review, of a ticket of any size: a whole group's. A planted check, which
- * is always one agent, leaves room for it.
- */
-export const mostCost = ({ budgets }: ReviewSettings) =>
-  Math.max(...Object.values(budgets).map((budget) => mayCost(budget, { angles: GROUP })));
 
 /** Stands in where none is asked: CI red is a `fix` before any reviewer is. */
 const NONE: Reviewer = {
@@ -790,7 +776,7 @@ export class Reviews {
    * will need can't be read: nothing is spent on a review the engine couldn't act on.
    */
   async #begin(watched: Watched, pr: PrView): Promise<void> {
-    const { repo, size } = watched.ticket;
+    const { repo } = watched.ticket;
     const { registryFile } = this.#deps.runner.deps;
     const settings = await readReviewSettings(registryFile);
     if (!settings.enabled) return this.#noChecks(repo, pr);
@@ -813,12 +799,10 @@ export class Reviews {
     const { sha: tip } = JSON.parse(await this.#gh(["api", path])) as { sha: string };
     if (!(await this.#enabled())) return; // again, last: the user may have switched them off since
     if (this.#gaveUp(review, context)) return;
-    const budget = reviewBudget(settings, size);
-    const [usd, first] = [mayCost(budget, group), budget.usd];
     const seen = { head: pr.headRefOid, tip };
     this.#withStore((store) => store.seeTip(repo, watched.pr, pr.baseRefName, seen));
-    const { daily_cap_usd: cap, hard_multiplier: hard } = await startLimits(this.#deps.runner.deps);
-    const terms = { usd, first, cap, hard, unpaused: !asked.trial, names };
+    const { daily_cap_usd: cap } = await startLimits(this.#deps.runner.deps);
+    const terms = { cap, unpaused: !asked.trial, names };
     this.#claim(
       { ...watched, ...asked, ci, review, settings, context, group },
       green ? terms : FREE,
@@ -831,17 +815,14 @@ export class Reviews {
     if (this.#stop.signal.aborted) return;
     const claim = this.#withStore((s) => claimReview(s, review, terms, this.#now()));
     if (claim === "capped") {
-      const { usd, cap } = terms;
-      const never = cap !== null && usd > cap;
-      const when = never ? NEVER_FITS : "starts when there is room, or tomorrow";
-      throw new Error(
-        `its $${usd} budget would pass today's money limit: the daily cap is $${cap}; it ${when}`,
-      );
+      const when = "it starts when there is room, or tomorrow";
+      throw new Error(`the daily limit of $${terms.cap} is reached; ${when}`);
     }
     if (claim !== "claimed") return;
     if (claimed.ci === "green") this.#trial = false;
     const abort = new AbortController();
-    const end = this.#run(claimed, abort.signal)
+    const stop = () => abort.abort();
+    const end = untilLimit(this.#deps.runner.deps, stop, this.#run(claimed, abort.signal))
       .catch((error) => this.#say(id(review), message(error))) // the next poll discards it
       .finally(() => this.#running.delete(id(review)));
     this.#running.set(id(review), { head: review.head, base: review.base, abort, end });
@@ -969,10 +950,11 @@ export class Reviews {
         .then((at) => at && save(pid, at))
         .catch((error) => this.#say(id(review), message(error)));
     };
-    const running = (usd: number) => this.#withStore((store) => store.setReviewCost(review, usd));
+    const spent = (usd: number) =>
+      this.#withStore((store) => store.setReviewSpent(review, usd, this.#now()));
     return judgeReview(
       this.#deps.runner.deps,
-      { ...claimed, approved, dir, signal, started, running },
+      { ...claimed, approved, dir, signal, started, spent },
       bill,
     );
   }

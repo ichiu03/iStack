@@ -111,7 +111,6 @@ export interface LaunchInput {
   effort: Effort | null;
   /** This attempt's caps: the ticket's, less what earlier attempts used. */
   caps: { minutes: number; usd: number };
-  hardMultiplier: number;
   previous: string | null;
   env: NodeJS.ProcessEnv;
   claude: string;
@@ -178,7 +177,7 @@ export async function benchClone(
 }
 
 function attemptOf(input: LaunchInput, paths: AttemptPaths): Attempt {
-  const { key, caps, hardMultiplier: hard } = input;
+  const { key, caps } = input;
   return {
     repo: `golden/${key.case}`,
     number: 1,
@@ -186,8 +185,8 @@ function attemptOf(input: LaunchInput, paths: AttemptPaths): Attempt {
     agent: "claude-code",
     model: input.model,
     effort: input.effort ?? "medium",
-    minutes: caps.minutes / hard,
-    usd_budget: caps.usd / hard,
+    minutes: caps.minutes,
+    usd_budget: caps.usd,
     branch: BRANCH,
     worktree: paths.clone,
     log: paths.log,
@@ -289,14 +288,13 @@ export async function runAttempt(input: LaunchInput, arm: PromptInput["arm"]): P
     ticket,
     agents,
     scripts,
-    hardMultiplier: input.hardMultiplier,
     previous: input.previous,
   });
   await writeFile(paths.log.replace(/\.log$/, ".prompt.md"), prompt, { mode: 0o600 });
   const denied = sandboxFor(paths.clone, tmp, input.engineFiles);
   const sandbox = LINUX ? linuxSandbox(denied, paths.clone) : denied;
-  const options = { web: false, effort: input.effort !== null };
-  const args = claudeArgs(attempt, input.caps.usd, scripts, sandbox, options);
+  const options = { web: false, effort: input.effort !== null, usd: input.caps.usd };
+  const args = claudeArgs(attempt, scripts, sandbox, options);
   if (input.signal?.aborted) throw new Error("the run was stopped before it started");
   const watch = new Watch(input, attempt);
   await watch.run(spawn(input.claude, args, { cwd: paths.clone, env, detached: true }), prompt);

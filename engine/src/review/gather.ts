@@ -184,8 +184,6 @@ export interface GatherRequest {
   ticket?: TicketText;
   /** The files kept of what the ticket's runs showed (keptFiles); left out when that isn't known. */
   kept?: string[];
-  /** The review's budget for a ticket of this size (null: no ticket, or no `size:` label). */
-  budgetFor: (size: string | null) => ReviewInput["budget"];
   signal: AbortSignal;
 }
 
@@ -235,7 +233,6 @@ export async function gatherInput(request: GatherRequest): Promise<ReviewInput> 
     },
     transcript: request.transcript,
     rules: copy.rules,
-    budget: request.budgetFor(ticket?.size ?? null),
     signal: request.signal,
   };
 }

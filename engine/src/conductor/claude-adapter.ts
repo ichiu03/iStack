@@ -18,7 +18,7 @@ import {
   messageIds,
   Totals,
 } from "../ledger/claude-code.ts";
-import { costUsd } from "../ledger/prices.ts";
+import { costSoFar, costUsd } from "../ledger/prices.ts";
 import { CLASH } from "../review/result.ts";
 import { type LockPlaces, locked } from "../try/lock.ts";
 import { type BriefInput, buildBrief, clashOf } from "./brief.ts";
@@ -80,6 +80,7 @@ import {
   unsafePackages,
   unsafeToInstall,
 } from "./isolation.ts";
+import { LiveSpend } from "./live-spend.ts";
 import { isOutside } from "./outside.ts";
 import { mistakesSection, readMistakes } from "./past-mistakes.ts";
 import {
@@ -482,6 +483,8 @@ export class ClaudeRun implements WorkerRun {
   /** The process tree a stop signalled, for the SIGKILL that follows. */
   #tree?: number[];
   protected totals = new Totals();
+  /** What its transcripts say it used so far, once claude has started. */
+  #saved?: LiveSpend;
   /** The dollars of `totals`; undefined once they can't be priced. */
   #usd: number | undefined = 0;
   /** The messages of the conversation it goes on with, while it does: none of them is this run's. */
@@ -509,7 +512,7 @@ export class ClaudeRun implements WorkerRun {
    * Claude Code refuses it, claude starts afresh with the whole brief.
    */
   async start(): Promise<{ ended: Promise<void> }> {
-    const { attempt, deps, hard } = this.context;
+    const { attempt, deps } = this.context;
     const tools = toolEnv(deps.env);
     const point = await this.#pointToGoOnFrom(tools);
     const clone = await this.ownClone(tools, point);
@@ -542,7 +545,7 @@ export class ClaudeRun implements WorkerRun {
     const start = async (told?: News) => {
       const text = await brief(told);
       const options = { playbooks, plugin: true, look, resume: told && resume?.file };
-      const args = claudeArgs(attempt, attempt.usd_budget * hard, scripts, sandbox, options);
+      const args = claudeArgs(attempt, scripts, sandbox, options);
       return this.#spawn(clone, args, env, text);
     };
     const { ended } = await start(news);
@@ -697,7 +700,7 @@ export class ClaudeRun implements WorkerRun {
       rough?: string | undefined;
     },
   ): Promise<{ news?: News; brief: (told?: News) => Promise<string> }> {
-    const { attempt, deps, hard, title, body, undone, okayed, left } = this.context;
+    const { attempt, deps, title, body, undone, okayed, left } = this.context;
     const playbooks = playbooksDir(seen.log);
     const tools = toolEnv(deps.env);
     const { fix } = found;
@@ -713,7 +716,7 @@ export class ClaudeRun implements WorkerRun {
     await this.#noteStart({ bug: proof.bug && !this.onlyLooks });
     const skill = await skillOf(clone, tools);
     const input: BriefInput = {
-      ...{ attempt: { ...attempt, log: seen.log }, title, body, hardMultiplier: hard, ...found },
+      ...{ attempt: { ...attempt, log: seen.log }, title, body, ...found },
       ...{ okayed, left, undone },
       agents: await defaultRules(clone, tools),
       mistakes: mistakesSection(
@@ -833,6 +836,7 @@ export class ClaudeRun implements WorkerRun {
   #without(old: ReadonlySet<string> | undefined): void {
     this.old = old;
     this.totals = new Totals(old);
+    this.#saved = undefined;
     this.#usd = 0;
   }
 
@@ -1016,20 +1020,32 @@ export class ClaudeRun implements WorkerRun {
     } catch (error) {
       this.context.log(`can't count this message: ${message(error)}`);
     }
-    this.price();
+    void this.price();
   }
 
-  /** Prices the run so far. */
-  protected price(): void {
-    this.context
+  /** Counts what its transcripts and its helpers' have gained; answers whether they gained anything. */
+  async look(): Promise<boolean> {
+    const { attempt, deps } = this.context;
+    this.#saved ??= new LiveSpend(deps.claudeProjects, attempt.session, this.old);
+    const grew = await this.#saved.look();
+    if (grew) await this.price();
+    return grew;
+  }
+
+  /** Prices the run so far: by its transcripts, or by what it printed while that is more. */
+  protected price(): Promise<void> {
+    return this.context
       .prices()
       .then((prices) => {
-        this.#usd = costUsd(prices, this.totals.byModel);
+        const [said, saved] = [this.totals, this.#saved?.totals].map((one) =>
+          one ? costSoFar(prices, one.byModel) : 0,
+        ) as [number, number];
+        this.#usd = Math.max(said, saved);
         this.context.spent(this.#usd);
       })
       .catch((error) => {
         this.#usd = undefined;
-        // The time budget and --max-budget-usd still hold; say so once.
+        // It counts at what was seen before; say so once.
         if (this.#priceError) return;
         this.#priceError = true;
         this.context.log(`can't price this run: ${message(error)}`);

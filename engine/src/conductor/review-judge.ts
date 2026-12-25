@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import type { Attempt, RoutedTicket } from "../api.ts";
 import { forRepo } from "../gh.ts";
 import { tail } from "../lines.ts";
-import { type ReviewSettings, reviewBudget } from "../registry.ts";
+import type { ReviewSettings } from "../registry.ts";
 import type { LinePicture } from "../review/check-pictures.ts";
 import { linkablePaths, renderReview } from "../review/comment.ts";
 import { gatherInput, type TicketText, viewPr } from "../review/gather.ts";
@@ -40,8 +40,8 @@ export interface Job {
   dir: string;
   signal: AbortSignal;
   started: (pid: number) => void;
-  /** As each of a group starts: what the review will have cost once that one ends, at most. */
-  running: (usd: number) => void;
+  /** Hears what the review has cost so far. */
+  spent: (usd: number) => void;
 }
 
 /** What the reviewer has cost so far: null from when it starts until it says. */
@@ -102,9 +102,9 @@ async function settledIn(
 const toldOf = ({ lines }: Settled) => (lines.length ? { settled: lines } : {});
 
 /** The answer of the one reviewer, or of the group, and what it cost. */
-async function ask({ reviewer, group, approved, started, running }: Job, input: ReviewInput) {
+async function ask({ reviewer, group, approved, started }: Job, input: ReviewInput) {
   const ticket = approved && { ticket: approved.hash };
-  if (group) return askGroup(reviewer, input, { ...group, ...ticket }, { started, running });
+  if (group) return askGroup(reviewer, input, { ...group, ...ticket }, { started });
   const tried = await tryReview(reviewer, input, { started });
   return { ...tried, usd: tried.result.costUsd };
 }
@@ -114,7 +114,7 @@ async function ask({ reviewer, group, approved, started, running }: Job, input: 
  * `bill`. With CI red no reviewer runs. Throws when the input can't be gathered.
  */
 export async function judgeReview(deps: RunnerDeps, job: Job, bill: Bill): Promise<Judged> {
-  const { review, settings, signal } = job;
+  const { review, signal } = job;
   const approved = await approvedTicket(deps, job);
   if (typeof approved === "string") return failedReview(review, approved);
   const transcript = (await tail(job.attempt.log, TRANSCRIPT_LINES)).join("\n") || null;
@@ -122,10 +122,10 @@ export async function judgeReview(deps: RunnerDeps, job: Job, bill: Bill): Promi
     ...{ gh: deps.gh, repo: review.repo, pr: review.pr, dir: job.dir, env: deps.env, signal },
     ...{ url: deps.isolation.remote?.(review.repo), ticket: approved, transcript },
     kept: await keptFiles(evidenceOf(deps), review),
-    budgetFor: (size) => reviewBudget(settings, size),
   });
   const settled = await settledIn(deps, review, input.pr.body);
   Object.assign(input.pr, toldOf(settled));
+  input.spent = job.spent;
   const { ci } = input.proof;
   const { head, baseRef } = input.pr;
   const same = head === review.head && baseRef === review.base && ci.state === job.ci;

@@ -92,14 +92,14 @@ export async function oneOwnerWorld(...plan: Act[]) {
   const clock = { now: new Date(2026, 11, 21, 12) };
   const store = storeAt(file("conductor.db"));
   const { read, attempts } = store;
-  /** An engine on the store: a runner, and its watch of starts. */
-  const newEngine = () => {
+  /** An engine on the store: a runner, and its watch of starts; `minuteMs`: how long a minute of quiet takes. */
+  const newEngine = (minuteMs = 60_000) => {
     const runner = new Runner({
       ...{ storeFile: file("conductor.db"), registryFile: REGISTRY, gh, env: w.env },
       ...{ settingsFile: file("settings"), ledgerFile: file("ledger.jsonl"), sandbox: true },
       ...{ claudeProjects: w.claudeProjects, prices: () => loadPrices(PRICES) },
       isolation: { mirrorsDir: file("mirrors"), workDir: file("work"), remote: () => w.origin },
-      timing: { minuteMs: 60_000, tickMs: 20, graceMs: 300, fetchMs: 10_000, scanRetryMs: 1 },
+      timing: { minuteMs, tickMs: 20, graceMs: 300, fetchMs: 10_000, scanRetryMs: 1 },
       now: () => clock.now,
     });
     const places = { workDir: file("work"), runsDir: file("runs") };

@@ -32,7 +32,6 @@ import {
   callFile,
   forgetRun,
   forgetWork,
-  fullUsd,
   type KeptRun,
   keepRun,
   keptRun,
@@ -195,7 +194,7 @@ class CloudRun extends ClaudeRun {
   }
 
   async #prepare(): Promise<KeptRun> {
-    const { attempt, deps, hard } = this.context;
+    const { attempt, deps } = this.context;
     const tools = toolEnv(deps.env);
     const clone = await this.ownClone(tools);
     const found = {
@@ -211,9 +210,9 @@ class CloudRun extends ClaudeRun {
       public_key: publicKey,
       ...{ base: clone.base, branch: attempt.branch },
       ...{ model: attempt.model, effort: attempt.effort },
-      usd: fullUsd(attempt.usd_budget, hard),
+      usd: attempt.usd_budget.toFixed(2),
       brief: "",
-      minutes: String(Number((attempt.minutes * hard).toFixed(3))),
+      minutes: String(attempt.minutes),
       ...(this.onlyLooks && { look: "yes" }),
       ...(clone.merged && { merge: clone.merged }),
     };
@@ -564,7 +563,7 @@ class CloudRun extends ClaudeRun {
   }
 
   /** Only once, when all of it is added up (#estimate). */
-  protected override price(): void {}
+  protected override async price(): Promise<void> {}
 
   #trouble(error: unknown): void {
     const why = message(error);
@@ -653,8 +652,7 @@ class CloudRun extends ClaudeRun {
       return { failure, cause: "outside", denied };
     }
     if (got.outOfTime) {
-      const { attempt, hard } = this.context;
-      const failure = `past its time budget, ${attempt.minutes} min × ${hard}`;
+      const failure = `past its time budget, ${this.context.attempt.minutes} min`;
       return { failure, cause: "budget", denied };
     }
     if (!got.finished) {

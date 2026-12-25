@@ -258,24 +258,30 @@ export function together(
 
 /**
  * Asks each of the group in turn, one that gave no answer once more, and answers what they come to.
- * `usd` is what it cost, with the whole budget for each that never said. `broken` is that claude can't
+ * `usd` is what it cost, with what each that never said had cost when it was last heard. `broken` is that claude can't
  * review at all for now, asked twice: then nobody else is asked, and only a problem already proven counts.
- * `running` hears, as each starts, what it will have cost by then at most.
+ * `input.spent` hears what they have all cost so far.
  */
 export async function askGroup(
   reviewer: Reviewer,
   input: ReviewInput,
   asked: Asked,
-  { started, running }: { started?: (pid: number) => void; running?: (usd: number) => void } = {},
+  { started }: { started?: (pid: number) => void } = {},
 ): Promise<Tried & { usd: number }> {
   const answers: Answer[] = [];
-  const costs: (number | null)[] = [];
-  const spent = () => total(costs.map((cost) => cost ?? input.budget.usd));
+  const costs: { said: number | null; seen: number }[] = [];
+  const spent = () => total(costs.map(({ said, seen }) => said ?? seen));
   const ask = async (angle: AngleId) => {
-    running?.(spent() + input.budget.usd);
-    const told = { ...input, angle: angleOf(angle, asked) };
+    const cost = { said: null as number | null, seen: 0 };
+    costs.push(cost);
+    const count = (usd: number) => {
+      cost.seen = usd;
+      input.spent?.(spent());
+    };
+    const told = { ...input, angle: angleOf(angle, asked), spent: count };
     const tried = await tryReview(reviewer, told, { started });
-    costs.push(tried.result.costUsd);
+    cost.said = tried.result.costUsd;
+    input.spent?.(spent());
     return tried;
   };
   const answerOf = async (angle: AngleId) => {
@@ -292,7 +298,7 @@ export async function askGroup(
     if (broken && !proven) return { result, broken, usd: spent() };
     if (broken || input.signal.aborted) break;
   }
-  const costUsd = costs.includes(null) ? null : spent();
+  const costUsd = costs.some(({ said }) => said === null) ? null : spent();
   const result = { ...together(answers, asked), costUsd };
   return { result, broken: false, usd: spent(), pictures: picturesOf(answers, result) };
 }

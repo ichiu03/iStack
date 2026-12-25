@@ -7,6 +7,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { CiFinished, TicketKey } from "../api.ts";
 import { CLASH, type ReviewResult, type Verdict } from "../review/result.ts";
+import type { BeginDay } from "./day-spend.ts";
 import { SINCE_PICK } from "./taste-rows.ts";
 
 /**
@@ -101,8 +102,7 @@ export const SENT_BACK = `(SELECT repo, number, head, attempt, result, counted, 
 
 /**
  * Made when missing as a store is opened: what builders dispute of what a check found, a run each (dispute.ts); which
- * of those GitHub has taken as a comment on the PR; what a
- * running review will have cost at most once the agent that runs now ends; and what the earlier reviews of
+ * of those GitHub has taken as a comment on the PR; and what the earlier reviews of
  * a commit that is reviewed again came to, by when each started: its row's dollars hold those too; and the
  * commits a fresh agent failed whose review is no longer in `reviews`, as one after it took its row.
  */
@@ -122,13 +122,6 @@ export const GROUP_TABLES = `CREATE TABLE IF NOT EXISTS disputes (
     number INTEGER NOT NULL,
     attempt INTEGER NOT NULL,
     PRIMARY KEY (repo, number, attempt)
-  ) STRICT;
-  CREATE TABLE IF NOT EXISTS review_costs (
-    repo TEXT NOT NULL,
-    number INTEGER NOT NULL,
-    head TEXT NOT NULL,
-    usd REAL NOT NULL,
-    PRIMARY KEY (repo, number, head)
   ) STRICT;
   CREATE TABLE IF NOT EXISTS earlier_reviews (
     repo TEXT NOT NULL,
@@ -180,7 +173,7 @@ export interface Review extends NewReview {
   result: ReviewResult | null;
   /**
    * Dollars counted for this head's reviews (API list-price equivalent): what each cost, discarded
-   * ones included, or its whole budget while it runs and when its cost was never learned.
+   * ones included, and what the one that runs has cost so far.
    */
   usd: number;
   /** Its reviews that ran and couldn't be recorded, since the user last asked for another. */
@@ -248,17 +241,16 @@ export interface ReviewStore {
   /** Every review that hasn't ended, in any repo. */
   openReviews(): Review[];
   /**
-   * Records a review as started, over a discarded or stale one of the same head, with its budget
-   * `charge` already counted in its dollars. Call it inside a transaction.
+   * Records a review as started, over a discarded or stale one of the same head, with what it has cost
+   * so far already counted in its dollars. Call it inside a transaction.
    */
-  startReview(review: NewReview, charge: number): void;
-  /** Keeps what a review this engine runs will have cost at most when its agent of now ends. */
-  setReviewCost(review: NewReview, usd: number): void;
+  startReview(review: NewReview, usd: number): void;
+  /** Keeps what a review this engine runs has cost so far, at `at`. */
+  setReviewSpent(review: NewReview, usd: number, at: Date): void;
   setReviewPid(key: ReviewKey, pid: number, started: string): void;
   /**
    * Ends a review still open and owned by this engine, with its verdict; false when it isn't.
-   * What it cost takes the place of its charge; for a null cost, what setReviewCost last kept does, or
-   * the charge stays.
+   * What it cost takes the place of what it had cost so far, which stays for a null cost.
    */
   endReview(review: NewReview, end: ReviewEnd): boolean;
   /** Ends an open review of this owner with no verdict, as endReview does; false when it isn't. */
@@ -329,6 +321,7 @@ type Row = Omit<Review, "result" | "done" | "notes" | "stale" | "marked" | "coun
   /** 2 for one whose PR comment isn't marked yet. */
   stale: number;
   counted: number;
+  /** Of its dollars, those of the review that runs now. */
   charge: number;
 };
 
@@ -347,7 +340,7 @@ function asReview(row: unknown): Review | undefined {
 }
 
 /** The store's review methods, on its connection. */
-export function reviewStore(db: DatabaseSync): ReviewStore {
+export function reviewStore(db: DatabaseSync, beginDay: BeginDay): ReviewStore {
   const ticket = "repo = :repo AND number = :number";
   const at = `WHERE ${ticket} AND head = :head`;
   const mine = `${at} AND ended_at IS NULL AND owner_pid = :owner_pid
@@ -382,13 +375,8 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
       owner_started = excluded.owner_started, started_at = excluded.started_at, ended_at = NULL,
       pid = NULL, pid_started = NULL, usd = usd + excluded.charge, charge = excluded.charge`,
   );
-  const most =
-    "(SELECT usd FROM review_costs WHERE repo = :repo AND number = :number AND head = :head)";
-  const cost = `usd = usd - charge + coalesce(:usd, ${most}, charge), charge = 0`;
-  const putCost = db.prepare(
-    `INSERT OR REPLACE INTO review_costs SELECT repo, number, head, :usd FROM reviews ${mine}`,
-  );
-  const dropCost = db.prepare(`DELETE FROM review_costs ${at}`);
+  const cost = "usd = usd - charge + coalesce(:usd, charge), charge = 0";
+  const spent = db.prepare(`UPDATE reviews SET usd = usd - charge + :usd, charge = :usd ${mine}`);
   const keepEarlier = db.prepare(
     `INSERT INTO earlier_reviews SELECT repo, number, head, usd - ${EARLIER}, started_at
       FROM reviews ${at}`,
@@ -484,22 +472,26 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
       (failed.all({ repo, number, base }) as { head: string }[]).map(({ head }) => head),
     review: (of) => asReview(one.get(key(of))),
     openReviews: () => open.all().flatMap((row) => asReview(row) ?? []),
-    startReview(review, charge) {
+    startReview(review, usd) {
       keepEarlier.run(key(review));
       keepFailed.run(key(review));
-      dropCost.run(key(review));
-      start.run({ ...review, base: review.base ?? null, charge });
+      start.run({ ...review, base: review.base ?? null, charge: usd });
     },
-    setReviewCost: (review, usd) => putCost.run({ ...owned(review), usd }),
+    setReviewSpent(review, usd, at) {
+      beginDay(at);
+      spent.run({ ...owned(review), usd });
+    },
     setReviewPid: (of, pid, started) => ran.run({ ...key(of), pid, started }),
     endReview(review, { result, comment, usd, ended_at }) {
       const { verdict, adapter } = result;
       const said = { verdict, adapter, result: JSON.stringify(result), comment };
       const row = { ...owned(review), ...said, usd, ended_at };
+      beginDay(new Date(ended_at));
       return Number(end.run(row).changes) === 1;
     },
     discardReview(review, { usd, failed, stopped, ended_at }) {
       const how = { usd, failed: Number(failed), stopped: Number(stopped), ended_at };
+      beginDay(new Date(ended_at));
       return Number(discard.run({ ...owned(review), ...how }).changes) === 1;
     },
     setReviewComment: (of, id) => posted.run({ ...key(of), id }),

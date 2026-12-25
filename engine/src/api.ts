@@ -142,15 +142,16 @@ export interface AutoMergeSetting {
  */
 export type CostKind = "plan" | "charge" | "mixed" | "unknown";
 
-/** The daily money limit, which new runs, reviews and Alfred wait at. On unless a valid `off` is saved. */
+/**
+ * The daily money limit, the only limit there is: at it, runs that are going are saved and paused, and
+ * nothing new starts. On unless a valid `off` is saved.
+ */
 export interface DailyLimitSetting {
   daily_limit: Voice;
   /** `daily_cap_usd` in `.istack/agents.yaml`, whether the limit is on or off. */
   limit_usd: number;
   /** Dollars spent since local midnight. */
   today_usd: number;
-  /** Dollars set aside for work going on, which count toward the limit until it ends. */
-  held_usd: number;
   /** What the engine's agents' dollars are. */
   cost: CostKind;
 }
@@ -316,10 +317,10 @@ export interface Route {
   /** The model id from the agent's `models:` in `.istack/agents.yaml`. */
   model: string | null;
   effort: Effort | null;
-  /** The soft budget, from `budgets` by the ticket's size. */
+  /** Null. A route from before the daily limit was the only one still names the budget it had. */
   minutes: number | null;
   usd: number | null;
-  /** The matched rule, the facts behind it, the fallback, the budget and what the user changed, in words. */
+  /** The matched rule, the facts behind it, the fallback and what the user changed, in words. */
   reason: string;
   routed_at: string;
 }
@@ -651,8 +652,10 @@ export interface TryState {
 
 /**
  * How a run ended: still `running`; `pr` (it asked for a PR, which the engine opened); `failed`
- * (it ended without one, or with an error); `killed` (past its hard time or dollar budget, or its
- * agent crashed);
+ * (it ended without one, or with an error); `killed` (its agent crashed, or a run in the cloud used all it
+ * may); `paused` (the daily limit was reached: its work is saved, and it goes on from there); `quiet` (nothing
+ * was heard of it for long, so it was saved and goes on; the second time in a row with nothing new done, it
+ * is `failed`);
  * `orphaned` (the engine stopped or restarted mid-run); `unstarted` (claude never ran: no
  * clone, no `claude`); `superseded` (a fix run whose PR was merged, closed or pushed to while it
  * ran, so nothing of it was pushed); `stopped` (by the user); `ticket_problem` (it handed in why the
@@ -673,6 +676,8 @@ export const RUN_OUTCOMES = [
   "stopped",
   "ticket_problem",
   "outside",
+  "paused",
+  "quiet",
   "looked",
   "planned",
   "unplanned",
@@ -853,7 +858,7 @@ export interface Attempt {
   agent: string;
   model: string;
   effort: Effort;
-  /** The soft budget the brief states; the run is stopped at these × `hard_multiplier`. */
+  /** The most a run in the cloud may use (cloud-limits.ts); 0 for one on the Mac, which has no such limit. */
   minutes: number;
   usd_budget: number;
   branch: string;
@@ -940,11 +945,11 @@ export const UNDO_MS = 6_000;
  * An approval that starts the work (conductorApprove's `start`), until its run starts. `undo`: it
  * starts after `at` unless un-approved; `starting`: any moment now. The rest wait and start by
  * themselves: `slot` for a run to end, `daily_limit` for room in the daily money limit, tomorrow at
- * the latest, `retrying` after something failed, such as reaching GitHub, `ticket` for the tickets its
+ * the latest, `paused` for the same with a run of it saved to go on from, `retrying` after something failed, such as reaching GitHub, `ticket` for the tickets its
  * issue says it waits for to merge.
  */
 export interface StartView {
-  state: "undo" | "starting" | "slot" | "daily_limit" | "retrying" | "ticket";
+  state: "undo" | "starting" | "slot" | "daily_limit" | "paused" | "retrying" | "ticket";
   /** When its undo time ends (ISO). */
   at: string;
   /** What it waits for, in plain words; null in `undo` and `starting`. */

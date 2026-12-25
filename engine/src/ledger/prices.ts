@@ -93,6 +93,19 @@ export function costUsd(table: PriceTable, byModel: Record<string, Tokens>): num
   return Math.round(total * 1_000_000) / 1_000_000;
 }
 
+/**
+ * What work that is going has cost so far, for the daily limit: a model missing from the table counts as the
+ * dearest there is, so that it can't pass the limit unseen. The ledger keeps to `costUsd`.
+ */
+export function costSoFar(table: PriceTable, byModel: Record<string, Tokens>): number {
+  const all = Object.values(table.models).toSorted((a, b) => b.output - a.output);
+  const dearest = all[0];
+  if (!dearest) return costUsd(table, byModel);
+  const unknown = Object.keys(byModel).filter((model) => !Object.hasOwn(table.models, model));
+  const models = { ...table.models, ...Object.fromEntries(unknown.map((one) => [one, dearest])) };
+  return costUsd({ ...table, models }, byModel);
+}
+
 /** What an attempt used, priced: the figures both a ledger row and a benchmark result carry. */
 export interface PricedUsage {
   models: string[];

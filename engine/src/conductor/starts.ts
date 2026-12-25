@@ -15,6 +15,7 @@ import {
   waitsItsTurn,
 } from "./dispatch.ts";
 import { launch, type Workers } from "./launch.ts";
+import { pausedWait } from "./pause.ts";
 import { routingInput } from "./route.ts";
 import type { QueuedStart, StartWait } from "./start-rows.ts";
 import { openStore, Refusal, type TicketStore } from "./store.ts";
@@ -37,17 +38,17 @@ const MOST_ASIDE = 4;
 const STARTS = {
   never: `it ${NEVER_FITS}`,
   tomorrow: "it starts tomorrow",
-  sooner: "it starts when there is room, or tomorrow",
 };
 
-/** A limit as what a start waits for, in plain words. */
-function waitFor(limit: Limit): StartWait {
+/** A limit as what a start waits for, in plain words; `paused` for one whose run the daily limit stopped. */
+function waitFor(limit: Limit, paused: boolean): StartWait {
   if ("slots" in limit) {
     const where = limit.cloud ? " in the cloud" : "";
     const going =
       limit.slots === 1 ? `1 run is going${where}` : `${limit.slots} runs are going${where}`;
     return { wait: "slot", why: `${going}, the most at once; it starts when one ends` };
   }
+  if (paused) return pausedWait(limit);
   const { why, room } = moneyWords(limit);
   return { wait: "daily_limit", why: `${why}; ${STARTS[room]}` };
 }
@@ -238,7 +239,8 @@ export class Starts {
       return true;
     }
     const limit = limitReached(store, ticket, { limits, cloud }, runner.now());
-    if (limit) this.#waits(store, start, waitFor(limit));
+    const paused = store.lastAttempt(start.repo, start.number)?.outcome === "paused";
+    if (limit) this.#waits(store, start, waitFor(limit, paused));
     return limit !== null;
   }
 

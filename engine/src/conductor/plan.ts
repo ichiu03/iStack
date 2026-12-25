@@ -9,9 +9,6 @@ import type { Plan } from "./plan-rows.ts";
 import type { TicketStore } from "./store.ts";
 import { queuedTastes } from "./taste.ts";
 
-/** The most a run that plans may use, whatever the ticket's own budget: it is stopped there. */
-const PLAN = { minutes: 15, usd: 3 };
-
 /** How a run that planned ended by itself: no try at the ticket's work. */
 export const PLANNED: readonly RunOutcome[] = ["planned", "unplanned"];
 
@@ -46,16 +43,6 @@ export function planStep(store: TicketStore, ticket: Rated): PlanStep {
   const plan = store.plan(repo, number);
   if (!plan?.same || plan.asked !== null) return "plan";
   return plan.okayed ? "build" : "okay";
-}
-
-/**
- * What the ticket's next run may use: its route's budget, or for one that only plans at most what comes to a
- * plan's once `hard` (`hard_multiplier`), past which any run is stopped, is added to it.
- */
-export function nextBudget(store: TicketStore, ticket: RoutedTicket, hard: number) {
-  const [minutes, usd] = [ticket.route?.minutes as number, ticket.route?.usd as number];
-  if (planStep(store, ticket) !== "plan") return { minutes, usd };
-  return { minutes: Math.min(minutes, PLAN.minutes / hard), usd: Math.min(usd, PLAN.usd / hard) };
 }
 
 /** What of the plan step the user approves with the ticket, for its version; none for no plan. */

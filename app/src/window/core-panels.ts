@@ -135,16 +135,15 @@ const COSTS: Record<CostKind, string> = {
 
 const dollars = (usd: number) => `$${usd.toFixed(2)}`;
 
-/** The limit's amount, what today has spent and set aside, and what those dollars are. */
-function limitHint({ daily_limit, limit_usd, today_usd, held_usd, cost }: DailyLimitSetting) {
+/** The limit's amount, what today has spent, and what those dollars are. */
+function limitHint({ daily_limit, limit_usd, today_usd, cost }: DailyLimitSetting) {
   const limit = dollars(limit_usd);
   const spent = dollars(today_usd);
   const today =
     daily_limit === "on"
       ? `${spent} of ${limit} spent today`
       : `Off: nothing waits at ${limit}. ${spent} spent today`;
-  const held = held_usd > 0 ? `, ${dollars(held_usd)} set aside for work going on` : "";
-  return `${today}${held}. ${COSTS[cost]}`;
+  return `${today}. ${COSTS[cost]}`;
 }
 
 function toggles(state: State): SettingsView["toggles"] {
