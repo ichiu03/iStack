@@ -6,6 +6,7 @@ import { Starts } from "../engine/src/conductor/starts.ts";
 import { loadPrices } from "../engine/src/ledger/prices.ts";
 import { type CloudHub, cloudGithub } from "./cloud-github.ts";
 import { FAKE_REPO, world } from "./github-fake.ts";
+import { ReviewGithub, withPr } from "./review-world.ts";
 import { fakeRunGh, type RunIssue } from "./worker-fake.ts";
 
 export interface EngineIn {
@@ -21,6 +22,8 @@ export interface EngineIn {
   pricesFile: string;
   issue: RunIssue;
   now: string;
+  /** The ticket's PR clashes with what has merged since, and is to be settled. */
+  clashes?: boolean;
   /** Ends before or after GitHub does the first call whose words hold this. */
   ends: { when: "before" | "after"; call: string; how: "killed" | "shut down" };
 }
@@ -39,6 +42,9 @@ if (import.meta.main) {
     if (ends.how === "killed") process.kill(process.pid, "SIGKILL");
     void runner.shutdown(10_000).then(() => process.exit(0));
   };
+  const pull = new ReviewGithub(hub.origin, given.prsFile);
+  pull.pr.mergeable = "CONFLICTING";
+  const answers = given.clashes ? withPr(github, pull) : github;
   const runner: Runner = new Runner({
     ...deps,
     prices: () => loadPrices(given.pricesFile),
@@ -48,7 +54,7 @@ if (import.meta.main) {
     },
     gh: async (args, signal) => {
       await end("before", args);
-      const said = await github(args, signal);
+      const said = await answers(args, signal);
       await end("after", args);
       return said;
     },

@@ -6,7 +6,7 @@
 // docs/architecture.md, "Reviewer".
 import type { DatabaseSync } from "node:sqlite";
 import type { CiFinished, TicketKey } from "../api.ts";
-import type { ReviewResult, Verdict } from "../review/result.ts";
+import { CLASH, type ReviewResult, type Verdict } from "../review/result.ts";
 import { SINCE_PICK } from "./taste-rows.ts";
 
 /**
@@ -95,8 +95,8 @@ export const EARLIER_ROUNDS_TABLE = `CREATE TABLE IF NOT EXISTS earlier_rounds (
 
 /** Every `fix` verdict, also one whose commit was reviewed again since. */
 export const SENT_BACK = `(SELECT repo, number, head, attempt, result, counted, started_at, ended_at,
-    rowid AS place FROM reviews WHERE verdict = 'fix'
-  UNION ALL SELECT repo, number, head, attempt, result, counted, started_at, ended_at, place
+    adapter, rowid AS place FROM reviews WHERE verdict = 'fix'
+  UNION ALL SELECT repo, number, head, attempt, result, counted, started_at, ended_at, NULL, place
     FROM earlier_rounds) AS reviews`;
 
 /**
@@ -149,6 +149,9 @@ export const GROUP_TABLES = `CREATE TABLE IF NOT EXISTS disputes (
 export const EARLIER = `coalesce((SELECT sum(earlier.usd) FROM earlier_reviews AS earlier
     WHERE earlier.repo = reviews.repo AND earlier.number = reviews.number
     AND earlier.head = reviews.head), 0)`;
+
+/** Whether a fresh agent failed a `reviews` row's commit: neither CI's failure nor a clash is any agent's word. */
+const BY_AGENT = `verdict = 'fix' AND adapter NOT IN ('ci', '${CLASH}')`;
 
 /** Whether what a `reviews` row asked for was proof alone, handed in since with no new commit. */
 const HANDED_IN = `EXISTS (SELECT 1 FROM earlier_rounds AS had WHERE had.repo = reviews.repo
@@ -237,7 +240,7 @@ export interface ReviewStore {
   saidDispute(key: TicketKey, attempt: number): void;
   /**
    * The commits a fresh agent failed, counted or not, as a change to `base`, or to a branch the store didn't
-   * keep yet. CI's failures aren't among them, nor is one whose proof was handed in since (reviewAnew).
+   * keep yet. Neither CI's failures nor clashes are among them, nor is one whose proof was handed in since (reviewAnew).
    */
   failedHeads(repo: string, number: number, base: string): string[];
   /** This head's review, whatever became of it. */
@@ -269,7 +272,7 @@ export interface ReviewStore {
   staleReviews(key: ReviewKey, marked: boolean): void;
   /**
    * The ticket's runs whose PR got a `fix` verdict since it was last requeued or sent back for another
-   * review, or changed to the user's pick (SINCE_PICK); but for its clashes, and verdicts on a commit that isn't iStack's (isOwnCommit).
+   * review, or changed to the user's pick (SINCE_PICK); but for its clashes (`clashes`), and verdicts on a commit that isn't iStack's (isOwnCommit).
    */
   fixRounds(repo: string, number: number): number;
   /** Those runs, oldest first, each with the last such verdict on it. */
@@ -277,9 +280,9 @@ export interface ReviewStore {
   /** Every review that sent the ticket's PR back, also one that no longer counts. */
   allSentBack(repo: string, number: number): ReviewResult[];
   /**
-   * The runs whose PR passed its review, and was then sent back all the same: what it clashes with came
-   * in as iStack brought its branch up to date since. One entry for each such verdict, since it was last
-   * requeued or sent back.
+   * The runs whose PR was sent back for what others merged, not for their work: it clashes with that
+   * (CLASH), or it passed its review and what it clashes with came in as iStack brought its branch up to
+   * date since. One entry for each such verdict, since it was last requeued or sent back.
    */
   clashes(repo: string, number: number): number[];
   /**
@@ -390,13 +393,13 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
     `INSERT INTO earlier_reviews SELECT repo, number, head, usd - ${EARLIER}, started_at
       FROM reviews ${at}`,
   );
-  const failedOne = `FROM reviews ${at} AND verdict = 'fix' AND adapter <> 'ci' AND NOT ${HANDED_IN}`;
+  const failedOne = `FROM reviews ${at} AND ${BY_AGENT} AND NOT ${HANDED_IN}`;
   const keepFailed = db.prepare(
     `INSERT OR REPLACE INTO failed_heads SELECT repo, number, head, base ${failedOne}`,
   );
   const failed = db.prepare(
     `SELECT head FROM (SELECT head, base FROM reviews
-        WHERE ${ticket} AND verdict = 'fix' AND adapter <> 'ci' AND NOT ${HANDED_IN}
+        WHERE ${ticket} AND ${BY_AGENT} AND NOT ${HANDED_IN}
       UNION SELECT head, base FROM failed_heads WHERE ${ticket})
       WHERE base IS NULL OR base = :base`,
   );
@@ -444,13 +447,13 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
   const stale = db.prepare(
     `UPDATE reviews SET stale = :stale WHERE ${ticket} AND head <> :head AND stale <> 1`,
   );
-  const passed = `EXISTS (SELECT 1 FROM reviews AS before WHERE before.repo = reviews.repo
+  const clashed = `(adapter IS '${CLASH}' OR EXISTS (SELECT 1 FROM reviews AS before WHERE before.repo = reviews.repo
     AND before.number = reviews.number AND before.attempt = reviews.attempt AND before.counted = 1
-    AND before.verdict = 'ship' AND before.started_at < reviews.started_at)`;
+    AND before.verdict = 'ship' AND before.started_at < reviews.started_at))`;
   const asked = `FROM ${SENT_BACK} WHERE ${ticket} AND counted = 1
     AND EXISTS (SELECT 1 FROM own_commits AS own WHERE own.repo = reviews.repo
       AND own.number = reviews.number AND own.sha = reviews.head)`;
-  const sentBack = `${asked} AND NOT ${passed} AND ${SINCE_PICK}`;
+  const sentBack = `${asked} AND NOT ${clashed} AND ${SINCE_PICK}`;
   const fixes = db.prepare(`SELECT count(DISTINCT attempt) AS n ${sentBack}`);
   const askedOf = db.prepare(
     `SELECT attempt, result, max(place) AS last ${sentBack} GROUP BY attempt
@@ -459,7 +462,7 @@ export function reviewStore(db: DatabaseSync): ReviewStore {
   const everSentBack = db.prepare(
     `SELECT result FROM ${SENT_BACK} WHERE ${ticket} ORDER BY place, started_at`,
   );
-  const clashes = db.prepare(`SELECT attempt ${asked} AND ${passed} ORDER BY place, started_at`);
+  const clashes = db.prepare(`SELECT attempt ${asked} AND ${clashed} ORDER BY place, started_at`);
   const key = ({ repo, number, head }: ReviewKey) => ({ repo, number, head });
   const owned = (review: NewReview) => ({
     ...key(review),

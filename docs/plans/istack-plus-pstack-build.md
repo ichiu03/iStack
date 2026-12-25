@@ -475,6 +475,7 @@ change 4.2; those stay as built until their replacement is in.
 
 **10.13 The journaling app** (replaces 3.7)
 - Passes when: its first ticket goes from your call to one approved PR in its own private repo.
+- Before its first feature, the repo has strict types, lint, tests and the check for repeated code, and CI requires them (row 18 of 2026-12-24).
 - Proof: the ticket, the run, the PR and the ledger row.
 - Risk: medium, first live use. Waits for: 10.1 to 10.6, 10.8, 10.9, 10.12, and you. Reviewer: no. Lock: no.
 
@@ -750,3 +751,14 @@ change 4.2; those stay as built until their replacement is in.
   work tree, aren't asked about. 8.1 (#168): its check found that a change checked as low and raised later could merge unproven; it is checked
   again as what it is now. "Try it" for web apps is up as #169: its check found that a version could pick the looser lock by calling itself
   iStack; what a repo is, is now asked of its default branch. 10.4 has started with its first step, going on from the save.
+- 2026-12-24: The trivial path (10.5) has started, and its first version is read: the agent says why a change is trivial, iStack answers from
+  the files really changed before anything is pushed, and refuses once per ticket. It is proven with real engine runs once #168 is in, then
+  gets one fresh check. Going on from the save (10.4, first step) is read too, with nothing to redo: a killed run's successor starts where the
+  work began, with the packages of that commit. #168 now checks a change again as the risk it has now, once for each commit and risk. #146 has
+  joined the group: a settled clash is never a small fix, and a run that settles one has nothing to dispute. Both are with a fresh checker for
+  just that. "Try it" for web apps (#169) has its four points fixed and waits for GitHub's tests. Found on the way, in code that is in: another
+  repo's run could add a proof tool of its own and get the looser lock, as the clone was asked and not the default branch. Being fixed.
+- 2026-12-24: Row 18, from the other chat: what must stay true belongs in the code itself. Its first part is up as #170: a mistake made twice is stopped by
+  the first that works of the code's own shape, types, a lint rule or a hook, and a test, with words last, and every worker is told the same
+  order. It is read, and right. The second part, a mistake that the final check finds on two tickets, is being built there. A new repo that
+  starts strict goes with 10.13. The fix for the proof tool's lock is read too, and opens once #169 is in.

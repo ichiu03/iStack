@@ -7,6 +7,7 @@ import {
   askForPush,
   askTaste,
   type BriefInput,
+  clashOf,
   findings,
   fixSection,
   part,
@@ -126,7 +127,7 @@ ${news.steps}
 ${packages ? `- Packages: ${packages}\n` : ""}${fix ? askForPush(fix, pr.body) : askForPr(pr, number)}
 - A problem with the ticket goes in \`${said.problem}\`, and other problems you spot in \`${said.drafts}\`.
 ${askTaste(said.taste, input.left)}
-${part(skill)}${saved ? useSaved(saved) : ""}
+${part(skill)}${saved ? useSaved(saved, clashOf(fix)) : ""}
 ${undone ? undoneSection(undone) : ""}${fix ? fixSection(fix, said.disputed) : ""}${news.rewritten ? `## The ticket, which has changed\n${proofRule(input.body)}\n${theTicket(input)}\n` : ""}`;
 }
 

@@ -5,10 +5,11 @@ import type { ReviewsState, ReviewView, RoutedTicket, TicketKey } from "../api.t
 import { readReviewSettings } from "../registry.ts";
 import { dodgesIn } from "../review/dodges.ts";
 import { plain } from "../review/plain.ts";
-import type { ReviewResult } from "../review/result.ts";
+import { CLASH, type ReviewResult } from "../review/result.ts";
 import { lastClashed, nextTry, onOthers } from "./again.ts";
+import { settledFirst } from "./clash-turns.ts";
 import { moneyLimit } from "./dispatch.ts";
-import type { NewReview, Review } from "./review-rows.ts";
+import type { NewReview, Review, ReviewEnd } from "./review-rows.ts";
 import { type RoutingInput, toUser } from "./route.ts";
 import { onTicket, Refusal, type TicketStore } from "./store.ts";
 
@@ -17,6 +18,9 @@ const many = (n: number, one: string, more = `${one}s`) =>
 
 /** What a `fix` verdict asks for, in counts: "review asked for fixes: 2 blockers, 1 major". */
 export function fixesAsked({ adapter, findings, criteria }: ReviewResult): string {
+  if (adapter === CLASH) {
+    return `it clashes with what has merged since: ${many(findings.length, "file").join("")}`;
+  }
   if (adapter === "ci") {
     return `CI failed: ${many(findings.length, "failing job").join("") || "no job named"}`;
   }
@@ -85,7 +89,8 @@ export function applyVerdict(
     return;
   }
   if (lastClashed(store, ticket)) {
-    const what = `${asked}, once other changes had come into its branch (PR #${pr})`;
+    const since = result.adapter === CLASH ? "" : ", once other changes had come into its branch";
+    const what = `${asked}${since} (PR #${pr})`;
     nextTry(store, ticket, { what, most: tries, input, held, now });
     return;
   }
@@ -136,6 +141,31 @@ export function claimReview(
     store.setReviewCost(review, first);
     store.nameAgent(review, names);
     return "claimed";
+  });
+}
+
+/**
+ * Keeps that the PR of a ticket in review clashes, in the place of any verdict on that commit, and moves
+ * the ticket on it: in one write transaction, so that no two clashes are settled at once. Answers whether
+ * it was kept: not when the ticket is no longer there to be moved, nor when another's goes first, as `first`.
+ */
+export function keepClash(
+  store: TicketStore,
+  review: NewReview,
+  end: ReviewEnd,
+  context: VerdictContext,
+): { kept: boolean; first: string | null } {
+  const { repo, number } = review;
+  return store.transaction(() => {
+    const ticket = store.routedTicket(repo, number);
+    const open = store.openReviews().some((one) => one.repo === repo && one.number === number);
+    if (ticket?.state !== "in_review" || open) return { kept: false, first: null };
+    const first = settledFirst(store, review);
+    if (first) return { kept: false, first };
+    store.startReview(review, 0);
+    store.endReview(review, end);
+    applyVerdict(store, ticket, { ...review, result: end.result }, context);
+    return { kept: true, first: null };
   });
 }
 
