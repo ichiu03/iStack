@@ -14,6 +14,7 @@ import {
 } from "../../test-support/piece-world.ts";
 import { answer, reviewWorld, scripted } from "../../test-support/review-world.ts";
 import { NEEDS_USER_LABEL } from "../src/conductor/run.ts";
+import { claimReview } from "../src/conductor/verdict.ts";
 
 afterEach(closeWorlds);
 const LONG = { timeout: 60_000 };
@@ -130,18 +131,45 @@ describe("a ticket whose small pull requests aren't answered", LONG, () => {
     const w = await ranWorld([`${part(1)}${WHOLE}`]);
     w.another(8);
     const db = w.file("conductor.db");
-    const elsewhere = (state: string) =>
+    const elsewhere = (state: string, { pid, started }: { pid: number; started: string }) =>
       sqlOn(
         db,
         `PRAGMA foreign_keys = OFF;
-          UPDATE pieces SET repo = 'octo/second', number = 7, state = '${state}' WHERE number = 8 OR repo <> '${FAKE_REPO}'`,
+          UPDATE pieces SET repo = 'octo/second', number = 7, state = '${state}', owner_pid = ${pid},
+            owner_started = '${started}' WHERE number = 8 OR repo <> '${FAKE_REPO}'`,
       );
-    elsewhere("checking");
+    // Another repo's watch in this engine sees to that one.
+    elsewhere("checking", await w.engine.runner.owner());
     await w.look(3);
     expect(w.pieces()).toEqual(["1 open"]);
-    elsewhere("landed");
-    await w.look();
+    // Nobody does once its engine is gone, so it doesn't hold the slot for good.
+    elsewhere("checking", { pid: 2 ** 30, started: "x" });
+    await w.look(2);
     expect(w.pieces()).toEqual(["1 landed"]);
+  });
+
+  it("holds up the claim of a review too, also when its check began meanwhile", async () => {
+    const w = await ranWorld([`${part(1)}${WHOLE}`]);
+    await w.settle();
+    expect(w.state()).toBe("in_review");
+    w.another(8);
+    sqlOn(w.file("conductor.db"), "UPDATE pieces SET state = 'checking' WHERE number = 8");
+    const { pid, started } = await w.engine.runner.owner();
+    const claim = (most: number) =>
+      w.read((store) =>
+        claimReview(
+          store,
+          {
+            ...{ repo: FAKE_REPO, number: 7, attempt: 1, pr: 202, head: "h", base: "main" },
+            ...{ adapter: "claude", owner_pid: pid, owner_started: started },
+            started_at: w.clock.now.toISOString(),
+          },
+          { usd: 1, cap: null, hard: 1, most },
+          w.clock.now,
+        ),
+      );
+    expect(claim(1)).toBe("busy");
+    expect(claim(2)).toBe("claimed");
   });
 
   it("goes on by one yes for ten runs that handed in parts, and then asks for another", async () => {

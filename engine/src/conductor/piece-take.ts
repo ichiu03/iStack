@@ -109,13 +109,14 @@ export async function readPieces(log: string, dir: string): Promise<Asked[]> {
 /**
  * The pieces with the commit each is pushed as, given the run's branch as it was snapshotted (`made`): each
  * after the one below it on that one line, and all since the run's start checked as a push is. After the
- * first that can't be taken, none is looked at. Throws when that can't be told now, as on a full disk.
+ * first that can't be taken, which `refused` hears of, none is looked at. Throws when that can't be told now, as on a full disk.
  */
 export async function checkPieces(
   clone: Clone,
   made: string,
   asked: readonly Asked[],
   env: NodeJS.ProcessEnv,
+  refused: (error: Refused) => Promise<void> = async () => {},
 ): Promise<NewPiece[]> {
   const g = (...args: string[]) => git(["-C", clone.mirror, ...SAFE, ...args], hardened(env));
   const line = await g("rev-list", `${clone.base}..${made}`);
@@ -150,6 +151,7 @@ export async function checkPieces(
       below = commit;
     } catch (error) {
       if (!(error instanceof Refused)) throw error; // nothing is wrong with the piece
+      await refused(error);
       taken.push({ ...piece, tip: null, problem: error.message });
       stopped = true;
     }

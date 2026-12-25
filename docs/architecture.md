@@ -2172,8 +2172,9 @@ skips nothing else: CI, the fresh agent, the newest code and the high-risk list 
   as after a failed try (`again.ts`), so the engine may stop at any moment in between: the same agent, in the same
   conversation, is told why in one sentence and does all of it with pstack.
 - A change taken as trivial has no small pull requests: what its run handed in as such isn't taken, and it goes straight into
-  the big one (`#straight`, `claude-adapter.ts`). iStack answers it before it takes any ("Small pull requests"). Small ones that
-  went in before never count as trivial: the ticket's page then says that part of the work went without pstack.
+  the big one (`#straight`, `claude-adapter.ts`), which its run has to ask for. iStack answers it before it takes any ("Small
+  pull requests"). Small ones that went in before never count as trivial: the ticket's page then says that part of the work went
+  without pstack, whichever run opened the big one.
 - That happens once a ticket. After it no brief offers the way round pstack, and a second `trivial.md`
   isn't heard: that change goes in as any other.
 - Being taken as trivial settles nothing about the merge: the PR's real files and the ticket's label are read

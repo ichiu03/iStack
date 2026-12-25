@@ -36,7 +36,7 @@ import {
 } from "./piece-github.ts";
 import { afterNoPr, afterPieces, askAgain, piecesHeld } from "./piece-next.ts";
 import type { PieceRow, TicketBranch } from "./piece-rows.ts";
-import { isPending, piecesWaiting, type Waiting } from "./piece-words.ts";
+import { isPending, piecesInCheck, piecesWaiting, type Waiting } from "./piece-words.ts";
 import { stopLeft } from "./reviews.ts";
 import { routingInput, toUser } from "./route.ts";
 import { NEEDS_USER_LABEL, noteUnshown, ownerRuns, processStart, type Runner } from "./run.ts";
@@ -420,8 +420,7 @@ export class Pieces extends Watch<PiecesDeps> {
     const usd = ci === "red" ? 0 : reviewBudget(settings, this.#size(piece)).usd;
     const claimed = this.#tx((store) => {
       if (this.stopped || !this.#waiting(store, piece, waiting)) return false;
-      const checks = store.openPieces().filter(({ state }) => state === "checking");
-      const busy = store.openReviews().length + checks.length >= settings.concurrency;
+      const busy = store.openReviews().length + piecesInCheck(store) >= settings.concurrency;
       if (usd && (busy || moneyLimit(store, usd, limits, this.#now()))) return false;
       store.changePiece(piece, {
         ...{ state: "checking", owner_pid: owner.pid, owner_started: owner.started },
@@ -575,20 +574,22 @@ export class Pieces extends Watch<PiecesDeps> {
     }
   }
 
+  /** Whether an engine sees to a piece's check: this one, for this repo or in another's watch, or another. */
+  async #hasEngine(piece: PieceRow): Promise<boolean> {
+    const { repo, owner_pid, owner_started } = piece;
+    const { pid, started } = await this.deps.runner.owner();
+    if (owner_pid === pid && owner_started === started) {
+      return repo !== this.deps.repo || this.#checks.has(idOf(piece));
+    }
+    return !!owner_pid && ownerRuns({ owner_pid, owner_started: owner_started ?? "" });
+  }
+
   /** Has the checks that an engine that is gone left done again, at their whole budget: nobody knows the cost. */
   async #dropAbandoned(): Promise<void> {
-    const open = this.#withStore((store) => store.openPieces(this.deps.repo));
+    // Of any repo, as they all hold the one slot.
+    const open = this.#withStore((store) => store.openPieces());
     for (const piece of open.filter(({ state }) => state === "checking")) {
-      if (this.#checks.has(idOf(piece))) continue;
-      const { owner_pid, owner_started } = piece;
-      const { pid, started } = await this.deps.runner.owner();
-      const mine = owner_pid === pid && owner_started === started;
-      if (
-        !mine &&
-        owner_pid &&
-        (await ownerRuns({ owner_pid, owner_started: owner_started ?? "" }))
-      )
-        continue;
+      if (await this.#hasEngine(piece)) continue;
       await stopLeft(piece);
       this.#paid(piece, null);
       this.#again(piece, piece.tries);

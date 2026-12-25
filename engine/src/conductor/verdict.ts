@@ -9,6 +9,7 @@ import { CLASH, type ReviewResult } from "../review/result.ts";
 import { lastClashed, nextTry, onOthers } from "./again.ts";
 import { settledFirst } from "./clash-turns.ts";
 import { moneyLimit } from "./dispatch.ts";
+import { piecesInCheck } from "./piece-words.ts";
 import type { NewReview, Review, ReviewEnd } from "./review-rows.ts";
 import { type RoutingInput, toUser } from "./route.ts";
 import { onTicket, Refusal, type TicketStore } from "./store.ts";
@@ -127,7 +128,8 @@ function isTaken(store: TicketStore, review: NewReview, most = Number.POSITIVE_I
   if (had?.verdict && !had.stale && had.counted) return true;
   const going = store.openReviews();
   const { repo, number } = review;
-  return going.length >= most || going.some((one) => one.repo === repo && one.number === number);
+  const all = going.length + piecesInCheck(store);
+  return all >= most || going.some((one) => one.repo === repo && one.number === number);
 }
 
 /**

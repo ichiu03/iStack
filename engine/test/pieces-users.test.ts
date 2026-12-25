@@ -207,8 +207,8 @@ describe("a big pull request that can't be opened", LONG, () => {
 
 describe("a pull request that iStack opened but didn't go on with", LONG, () => {
   /** Held right after the big one, #202, was opened. */
-  const heldAfterBig = async () => {
-    const w = await ranWorld([`${part(1)}${WHOLE}`, ALL_IN]);
+  const heldAfterBig = async (next = ALL_IN) => {
+    const w = await ranWorld([`${part(1)}${WHOLE}`, next]);
     w.github.after = (args) => {
       if (args[1] === "create" && !args.includes("--base")) w.hold();
     };
@@ -228,6 +228,15 @@ describe("a pull request that iStack opened but didn't go on with", LONG, () => 
     expect(w.state()).toBe("in_review");
     expect(w.attempts()[1]).toMatchObject({ outcome: "pr", pr: 203, branch: OWN });
     expect(w.subjects(OWN)).toEqual(["Part 1", "The rest"]);
+  });
+
+  it("has the words of the run that goes on with it", async () => {
+    const w = await heldAfterBig(ALL_IN.replace("The whole", "Said better"));
+    await w.sendOn();
+    await w.go();
+    await w.settle();
+    expect(w.attempts()[1]).toMatchObject({ outcome: "pr", pr: 202 });
+    expect(toMain(w).map(({ title }) => title)).toEqual(["Said better"]);
   });
 
   it("is the user's to say when they closed it, and only said yes again", async () => {

@@ -67,15 +67,15 @@ async function findPr(gh: Gh, login: string, { head, base, after = 0 }: From) {
   return ours.find(({ state }) => state === "OPEN") ?? ours[0];
 }
 
-/** Finds the pull request, or opens it; answers its number and whether it is still open. */
+/** Finds the pull request, or opens it; answers its number, whether it is still open, and whether it was there. */
 async function openPr(
   { gh, still }: Pick<GithubDeps, "gh" | "still">,
   login: string,
   { title, file, ...from }: From & { title: string; file: string },
-): Promise<{ number: number; open: boolean }> {
+): Promise<{ number: number; open: boolean; there: boolean }> {
   const { head, base } = from;
   const there = await findPr(gh, login, from);
-  if (there) return { number: there.number, open: there.state === "OPEN" };
+  if (there) return { number: there.number, open: there.state === "OPEN", there: true };
   const into = base ? ["--base", base] : [];
   still();
   const create = ["pr", "create", ...into, "--head", head, "--title", title, "--body-file", file];
@@ -83,7 +83,7 @@ async function openPr(
   const number = Number(/\/pull\/(\d+)\s*$/.exec(await gh(create))?.[1]);
   const made = number || (await findPr(gh, login, from))?.number;
   if (!made) throw new Error(`GitHub doesn't show the pull request it opened from ${head}`);
-  return { number: made, open: true };
+  return { number: made, open: true, there: false };
 }
 
 /**
@@ -280,7 +280,11 @@ export async function openWhole(
   const title = own.title ?? `Ticket ${own.number}`;
   const on = { gh: forRepo(deps.gh, own.repo), still: deps.still };
   const from = { head: own.branch, after: own.closed };
-  const { number, open } = await openPr(on, login, { ...from, title, file });
+  const { number, open, there } = await openPr(on, login, { ...from, title, file });
   if (!open) throw new Theirs(`closed or merged pull request #${number}`);
+  if (there) {
+    deps.still(); // it may have the words of an earlier run
+    await on.gh(["pr", "edit", String(number), "--title", title, "--body-file", file]);
+  }
   return number;
 }

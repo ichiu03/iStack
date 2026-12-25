@@ -496,6 +496,10 @@ export const saving = (work: Promise<Saved | null> | undefined): Promise<Saved |
     (error): Saved => ({ saved: null, lost: message(error), further: false, kept: true }),
   );
 
+/** Why a change its agent calls trivial can't come as small pull requests alone. */
+const NO_PARTS =
+  "it called its change trivial, which has no small parts: such a change is one pull request, asked for by its title and body";
+
 /** One run of headless Claude Code in its private clone. */
 export class ClaudeRun implements WorkerRun {
   protected readonly context: WorkerContext;
@@ -1330,12 +1334,13 @@ export class ClaudeRun implements WorkerRun {
     const { attempt, deps } = this.context;
     const env = toolEnv(deps.env);
     const made = await harvest(clone, attempt, env, deps.fetchMs);
-    const pieces = await checkPieces(clone, made, asked, env);
+    const pieces = await checkPieces(clone, made, asked, env, (error) => this.#noGithub(error));
     const bad = pieces.find((one) => one.problem !== undefined)?.problem;
     const { whole, problem = bad } =
       well && !bad ? await this.#wholeOf(clone, made, pieces.length > 0, note) : { whole: null };
     const tip = whole?.tip ?? pieces.findLast((one) => one.tip !== null)?.tip;
-    if (tip && (await this.#isTrivial(clone, tip))) return this.#straight(clone, whole, problem);
+    if (tip && (await this.#isTrivial(clone, tip)))
+      return this.#straight(clone, whole, well, problem);
     if (tip) await keepHanded(clone, attempt, tip, env);
     const handed = { base: clone.base, pieces, whole, ...(!bad && problem && { problem }) };
     return pieces.length || whole ? handed : null;
@@ -1345,8 +1350,9 @@ export class ClaudeRun implements WorkerRun {
    * A change taken as trivial goes straight through, with no small pull request: as the whole of its ticket's
    * branch, or, before there is one, as any other run's (`pr`).
    */
-  async #straight(clone: Clone, whole: Whole | null, problem?: string): Promise<Handed | null> {
+  async #straight(clone: Clone, whole: Whole | null, well: boolean, problem?: string) {
     const { attempt, deps, own } = this.context;
+    if (well && !whole && !problem) throw new Refused(NO_PARTS);
     if (!own) return null;
     if (problem) throw new Refused(problem);
     if (!whole) return null;
@@ -1361,11 +1367,17 @@ export class ClaudeRun implements WorkerRun {
     return weigh(() => branchChange(clone, tip, toolEnv(deps.env)));
   }
 
+  /** Has a change that is called trivial and holds something in `.github/` answered: it isn't (`weigh`). */
+  async #noGithub(error: unknown): Promise<void> {
+    if (error instanceof GithubFiles) await this.context.weigh?.(() => Promise.reject(error));
+  }
+
   /** The whole, or why it can't be taken: that loses none of the pieces below it. Without any, it throws. */
   async #wholeOf(clone: Clone, made: string, hasPieces: boolean, note?: string) {
     try {
       return { whole: await this.#whole(clone, made, note) };
     } catch (error) {
+      await this.#noGithub(error);
       if (!hasPieces || !(error instanceof Refused)) throw error;
       return { whole: null, problem: error.message };
     }
@@ -1442,7 +1454,7 @@ export class ClaudeRun implements WorkerRun {
       const { weigh } = this.context;
       const skill = await this.#toPush(clone, made, { body: words.body, before }).catch(
         async (error) => {
-          if (error instanceof GithubFiles) await weigh?.(() => Promise.reject(error));
+          await this.#noGithub(error);
           throw error;
         },
       );

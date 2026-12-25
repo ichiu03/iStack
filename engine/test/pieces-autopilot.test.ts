@@ -2,6 +2,7 @@
 // stays on while they get further, and no longer than for any other work that hangs.
 import { afterEach, describe, expect, it } from "vitest";
 import { KEY } from "../../test-support/cant-do-world.ts";
+import { sqlOn } from "../../test-support/one-owner-world.ts";
 import {
   closeWorlds,
   type PieceWorld,
@@ -96,6 +97,23 @@ describe("autopilot on a ticket whose small pull requests are out", { timeout: 6
     expect(stands(w, 25)).toBe("outside");
     expect(stands(w, 20)).toBe("tomorrow");
     expect(stands(w, 4)).toBe("theirs");
+  });
+
+  it("doesn't count the time one waits for the checks' slot", async () => {
+    const { w } = await covered();
+    await w.look();
+    const isQueued = () =>
+      w.read((store) => {
+        const seven = store.routedTicket(repo, number);
+        return seven && progress(store, seven, 1).queued;
+      });
+    expect(isQueued()).toBe(false);
+    w.another(8);
+    sqlOn(
+      w.file("conductor.db"),
+      "UPDATE pieces SET state = 'checking' WHERE number = 8 AND n = 1",
+    );
+    expect(isQueued()).toBe(true);
   });
 
   it("works while one is checked, and counts how long that takes", async () => {

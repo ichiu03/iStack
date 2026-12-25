@@ -166,6 +166,11 @@ export class PieceGithub {
       const { base, sha } = this.#pr(args[2] as string);
       return this.git("diff", `${base}...${sha}`);
     },
+    "pr edit": (args) => {
+      const body = readFileSync(after(args, "--body-file"), "utf8");
+      this.change(this.#pr(args[2] as string).number, { title: after(args, "--title"), body });
+      return "";
+    },
     "pr close": (args) => {
       this.change(this.#pr(args[2] as string).number, { state: "CLOSED" });
       this.writes.push(`closes #${args[2]}`);

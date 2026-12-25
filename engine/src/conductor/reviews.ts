@@ -44,6 +44,7 @@ import { evidenceOf, keptFiles } from "./evidence-kept.ts";
 import { type Asking, groupFor, mayCost, type Now, stillEnough } from "./group.ts";
 import { defaultTip, mirrorNow } from "./isolation.ts";
 import { testsNote } from "./okayed-tests.ts";
+import { piecesInCheck } from "./piece-words.ts";
 import { type Head, noteHead, prWaits } from "./pr-waits.ts";
 import { type Bill, failedReview, type Judged, judgeReview } from "./review-judge.ts";
 import type { Discard, NewReview, Review } from "./review-rows.ts";
@@ -809,8 +810,7 @@ export class Reviews {
     const ci = green ? "green" : "red";
     const none = { reviewer: { ...NONE, name: settings.adapter }, trial: false };
     const asked = green ? this.#toAsk(settings.adapter) : none;
-    const pieces = this.#withStore((store) => store.openPieces()); // they share its slot
-    const checks = pieces.filter((one) => one.state === "checking").length;
+    const checks = this.#withStore(piecesInCheck);
     if (!asked || this.#running.size + checks >= settings.concurrency) return;
     const [review, context, { names }] = await Promise.all([
       this.#newReview(watched, pr, asked.reviewer.name),

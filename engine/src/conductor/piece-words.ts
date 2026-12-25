@@ -63,6 +63,10 @@ export function piecesWait(store: TicketStore, key: TicketKey): string | null {
   return `${so}${named(piece)} ${DOING[piece.state]}`;
 }
 
+/** How many small pull requests are in their check now, of whatever repo: they share the reviews' slot. */
+export const piecesInCheck = (store: TicketStore): number =>
+  store.openPieces().filter(({ state }) => state === "checking").length;
+
 /** What became of what a run handed in, for the user, in a sentence or two. */
 export function piecesWords(store: TicketStore, run: Attempt): string {
   const pieces = store.piecesOf(run);
