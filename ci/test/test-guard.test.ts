@@ -100,6 +100,9 @@ describe("protectedChanges", () => {
   it.each([
     ".github/workflows/ci-2.yml",
     ".github/actions/setup/action.yml",
+    ".github/CODEOWNERS",
+    ".github/dependabot.yml",
+    ".github/pull_request_template.md",
     ".gitignore",
     "app/.gitignore",
     "biome.json",

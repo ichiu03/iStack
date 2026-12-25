@@ -12,7 +12,7 @@ import { commitsLeft, filesLeft, type LeftOut } from "./left-out.ts";
 import { testsRule } from "./named-tests.ts";
 import type { Undone } from "./undo-words.ts";
 import { asksOnlyProof, proofRule } from "./wanted-proof.ts";
-import type { Fix, Left, Picked, ReviewFix, SavedWork } from "./worker.ts";
+import type { BuiltPlan, Fix, Left, Picked, ReviewFix, SavedWork } from "./worker.ts";
 
 export interface BriefInput {
   attempt: Attempt;
@@ -42,8 +42,8 @@ export interface BriefInput {
   undone?: Undone;
   /** The questions of taste already left on the ticket's work, with the answers it has now. */
   left?: Left[];
-  /** The plan the user okayed, for the run to build. */
-  okayed?: PlanWords;
+  /** The plan for the run to build. */
+  okayed?: BuiltPlan;
   /** Where the run is now, for one that goes on with the conversation that made the plan. */
   planned?: string;
 }
@@ -60,8 +60,11 @@ export const quotedPlan = (words: PlanWords) => {
   return quoted(words.whole ?? parts.join("\n\n"), 64_000);
 };
 
-const buildThis = (words: PlanWords) => `## The plan you build
-This ticket is high risk, so the user read a plan for it and okayed it. Build that plan, and prove it the
+const OKAYED = "so the user read a plan for it and okayed it";
+const UNREAD = "and goes on by a plan the user hasn't okayed";
+
+const buildThis = (words: BuiltPlan) => `## The plan you build
+This ticket is high risk, ${words.unread ? UNREAD : OKAYED}. Build that plan, and prove it the
 way it says. If it turns out wrong in a way that changes what could break, don't go beyond it: treat that
 as a problem with the ticket (above). The plan, quoted:
 

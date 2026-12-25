@@ -37,7 +37,7 @@ import { dropSavedRef, type IsolationPlaces, mirrorOf, savedRef, savedRuns } fro
 import { plainWhy, triesOf } from "./last-try.ts";
 import { commitsLeft, filesLeft } from "./left-out.ts";
 import { isOutside } from "./outside.ts";
-import { afterPlan, PLANNED } from "./plan.ts";
+import { afterPlan, builtPlan, PLANNED } from "./plan.ts";
 import { routingInput, toUser } from "./route.ts";
 import { secretInPr } from "./secrets.ts";
 import { keyOf, openStore, type TicketStore } from "./store.ts";
@@ -45,6 +45,7 @@ import { afterTaste, keepLeft, leftOf, picksOf, queuedTastes, readTastes } from 
 import type { Asked } from "./taste-rows.ts";
 import { undoneFor } from "./undo-words.ts";
 import {
+  type BuiltPlan,
   type CloudPlaces,
   type Fix,
   type Left,
@@ -181,8 +182,8 @@ interface Live {
   plan?: { before?: PlanAgain };
   /** The plan it handed in, or why there is none to show the user, and that it committed changes too. */
   planned?: { words: PlanWords | null; why?: string; committed: boolean };
-  /** The plan the user okayed, which it builds. */
-  okayed?: PlanWords;
+  /** The plan it builds. */
+  okayed?: BuiltPlan;
   /** What that look found, in its agent's words. */
   found?: string;
   /** It disputes what the check that it answers found; `only` once it handed in nothing else. */
@@ -1455,12 +1456,13 @@ function lookFor(store: TicketStore, attempt: Attempt): Live["look"] {
 function asked(store: TicketStore, attempt: Attempt): Pick<Live, "look" | "plan" | "okayed"> {
   const look = lookFor(store, attempt);
   if (look) return { look };
-  const { words, asked: change, okayed, same } = store.plan(attempt.repo, attempt.number) ?? {};
+  const plan = store.plan(attempt.repo, attempt.number);
   if (store.isPlanRun(attempt)) {
-    return { plan: words ? { before: { words, asked: change ?? null } } : {} };
+    return { plan: plan ? { before: { words: plan.words, asked: plan.asked } } : {} };
   }
   if (store.isTasteRun(attempt)) return {};
-  return okayed && same ? { okayed: words } : {};
+  const okayed = builtPlan(plan);
+  return okayed ? { okayed } : {};
 }
 
 /** What a fix run that starts changes its PR for. */

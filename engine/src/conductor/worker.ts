@@ -94,6 +94,9 @@ export interface Resume {
   planned: boolean;
 }
 
+/** A plan as its build gets it: the user okayed it, or autopilot went on without that. */
+export type BuiltPlan = PlanWords & { unread?: true };
+
 /** What a run that only plans is to change in the ticket's last plan, as the user said it. */
 export interface PlanAgain {
   words: PlanWords;
@@ -159,8 +162,8 @@ export interface WorkerContext {
    * is `planned`. `before` is the plan it is to change, if there is one.
    */
   plan?: { before?: PlanAgain };
-  /** The plan the user okayed, which the run builds. */
-  okayed?: PlanWords;
+  /** The plan the run builds. */
+  okayed?: BuiltPlan;
   /** The agent's process is another one now, with this id. */
   moved?(pid: number): void;
   /** Appends lines to the run's log. */
