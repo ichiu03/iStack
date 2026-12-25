@@ -364,6 +364,10 @@ button {
 .see .see-steps span {
   display: block;
 }
+/* What an app that didn't open printed last keeps its lines. */
+.see .see-trying {
+  white-space: pre-wrap;
+}
 /* The risky parts of finished work: a line each, then the tests it changes. */
 .risky {
   display: grid;

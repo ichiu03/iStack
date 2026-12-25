@@ -11,6 +11,7 @@ import { copyFile, mkdtemp, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, join } from "node:path";
 import type { RoleTerms } from "../api.ts";
+import { atWork } from "../conductor/at-work.ts";
 import { HOME_SECRETS } from "../conductor/claude-worker.ts";
 import { removeTemp } from "../conductor/delete.ts";
 import { ghPath } from "../gh.ts";
@@ -316,12 +317,9 @@ function gather(line: GroupRun["line"]): (chunk: string) => string {
  */
 export function runGroup({ command, args, cwd, env, stdin, signal, started, line }: GroupRun) {
   return new Promise<string>((resolve, reject) => {
-    const child = spawn(command, args, {
-      cwd,
-      env,
-      detached: true,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
+    const child = atWork(
+      spawn(command, args, { cwd, env, detached: true, stdio: ["pipe", "pipe", "pipe"] }),
+    );
     let out = "";
     let err = "";
     const gathered = gather(line);

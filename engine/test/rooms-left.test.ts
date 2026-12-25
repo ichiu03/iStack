@@ -50,6 +50,7 @@ it("isn't touched while an app that was opened for it can't be ended, and goes o
   const [name, id] = ["999999999-0000000f", "0000000f"];
   await room(checksDir, name);
   await mkdir(join(checksDir, name, "run.desk", "in", "room"), { recursive: true });
+  await writeFile(join(checksDir, name, "run.desk", "in", "mark"), ""); // by which a Mac tells its programs
   await mkdir(claudeTemp(id), { recursive: true });
   const all = async () => (await readdir(join(checksDir, name), { recursive: true })).sort();
   const before = await all();

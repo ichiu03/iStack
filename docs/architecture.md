@@ -226,8 +226,8 @@ process calls the engine.
   (`real-claude.ts`); `bench-probe.ts` is what runs inside the sandboxes to test them, and
   `bench-host-check.ts` is `run.sh check`.
 - `engine/src/prove/`: what proves a change in one command, for any repo: `proof.ts` (the steps or script, the
-  proof, the ask of the Desk) and `video.ts`, which iStack's own `prove.ts` uses too, `web.ts` (starts and opens a
-  web app) and `README.md` (its guide for agents). Copied whole into a run, so it imports nothing outside it but types.
+  proof, the ask of the Desk) and `video.ts`, which iStack's own `prove.ts` uses too, `web.ts` (opens a web
+  app), `web-script.ts` (starts one and waits for its port, for "Try it" too), `web-setting.ts` (what its package.json says) and `README.md` (its guide for agents). Copied whole into a run, so it imports nothing outside it but types.
 - `.claude/skills/verify-istack/`: runs the real app on the tests' fakes and drives it by command, for
   agents and QA passes. `features/` maps what a user can do; each run's evidence is in `.verify/`
   (not committed). `prove.ts` does all of it in one command, for a run's own proof. Unlike the e2e tests, Alfred's requests go through the real engine, with a fake `claude`.
@@ -389,8 +389,8 @@ process calls the engine.
   `trivial.ts`, `trivial-rows.ts`, `branch-files.ts`, `verdict.ts`, `group.ts`, `awake.ts`, `skill-edit.ts`, `proof-brief.ts`, `wanted-proof.ts`, `proof-desk.ts`, `prove-tool.ts`, `browser.ts`, `claude-worker.ts`, `secrets.ts`,
   `isolation.ts` (it runs the secret scan), `left-out.ts` and `put-back.ts` (what is saved of a killed run, and
   how it comes back) and every `planted*.ts`, `evidence*.ts`, `cloud-*.ts` and `autopilot*.ts`; `engine/src/prove/`, what
-  proves a change in a web app; and `engine/src/try/lock.ts`, the sandbox a pull request is
-  tried in on the user's Mac), listed as `PROTECTED` in the script. `judged-lists.test.ts` ties these,
+  proves a change in a web app; `engine/src/try/lock.ts`, the sandbox a pull request is
+  tried in on the user's Mac, and `engine/src/try/web-app.ts`, which picks how tight that is), listed as `PROTECTED` in the script. `judged-lists.test.ts` ties these,
   `AGENTS.md` and `.istack/risk.yaml`, where each is high risk, to one another. Added files pass, except those in `ALWAYS`, which could fake or switch
   off a check or steer an agent (all of `.github/`, `.node-version`; `.gitignore` and
   `.ignore`, `.gitattributes` (it can hide what changed), Biome config, `tsconfig*.json` and `jsconfig*.json`, in any folder, since the nearest one counts;
@@ -725,7 +725,10 @@ process calls the engine.
   (SIGTERM to its tree, SIGKILL after 10 s). When claude ends, before anything is read or graded,
   the conductor's sweep (`sweep` in `claude-adapter.ts`) kills its tree and any process with a file open in
   its clone, outbox or temp folders (`holders.ts`), so a daemon it left
-  can't change what is graded.
+  can't change what is graded. It spares the claudes still at work and what runs below them
+  (`at-work.ts`, by pid): Claude Code looks up, and as it starts reads through, every folder it is told
+  to deny, the other arm's temp folder among them, and a sweep at that moment killed the other arm's
+  claude, whose attempt then counted as a real failure.
   Known gap: a daemon that leaves those folders and closes every file in them survives on macOS; on
   Linux each command's processes end with its sandbox. An
   attempt that can't start (say, the fix is reachable) gets a `kind: "error"` line in
@@ -1073,7 +1076,7 @@ is here keeps the others apart from it once it works on them too.
   since an app launched from Finder gets only the system PATH.
 - Sync (`syncTickets`) lists the repo's open issues
   labelled `status:triage` through `gh issue list`, then `gh issue view`s each of its tickets the
-  store still has as `open` that the list left out, and sets its `github` to `closed`,
+  store still has as `open` that the list left out, six at a time, and sets its `github` to `closed`,
   `unlabelled`, or `gone` when gh can't resolve the issue (deleted), keeping the last facts. It
   writes only GitHub facts (never `state`), all in one transaction after every gh call succeeded,
   and moves `updated_at` only on a real change, so a second sync changes nothing. A list of 1000
@@ -2128,7 +2131,8 @@ in Playwright's headless Chromium, does the steps, films them and ends the app's
   its hash, so `showsFix` never pairs two different scripts.
 - `proof.json` is the agent's word: its app and its script run as the user the tool does and could write one. What counts
   is the fresh agent's own run, which has the same tool (`$PROVE_TOOL`) for both versions, and on a Mac a Desk of its own.
-- `package.json` says how the app starts: `dev`, else `start`, or `"istack": { "script", "port" }`. Without a port there it
+- `package.json` says how the app starts: `dev`, else `start`, or `"istack": { "script", "port", "seed" }`; `seed` is a script
+  run first, which makes sample data. Without a port there it
   gets a free one as `PORT`; the tool never looks for the app on another.
 - It never came up: exit code 125, and the proof says so with the last it printed (`output.txt`), which `takeShown`
   keeps only without a secret. For a fresh agent that shows nothing on the old version, and on the new one it counts only
@@ -2705,7 +2709,7 @@ skips nothing else: CI, the fresh agent, the newest code and the high-risk list 
   are too strict on a sound change.
 
 ## Trying a pull request
-- `node engine/src/try/cli.ts --pr <n> [--head <commit>] [--page-only] [--notes <file.json>] [--debug-port <port>]`
+- `node engine/src/try/cli.ts --pr <n> [--head <commit>] [--page-only] [--notes <file.json>] [--debug-port <port>] [--repo-is web|istack]`
   opens that pull request's version of the app on sample data, and one page about it. It only reads
   GitHub. `.claude/skills/try-it/SKILL.md` is how an agent hands work over with it.
 - Refused before anything is fetched: a fork's PR, or one the user's own gh login didn't open.
@@ -2727,7 +2731,7 @@ skips nothing else: CI, the fresh agent, the newest code and the high-risk list 
   limited to local folders), and the pretend gh and claude first on PATH.
 - On a Mac every step runs under `sandbox-exec` (`lock.ts`). It writes only in its own two folders. It
   reads nothing in the home folders, `/Users`, `/Volumes`, the temp folders or iStack's files, except
-  those two, iStack's files beside them, and the folders of node and npm. It reaches no unix socket
+  those two, iStack's files beside them, and the folders of node and npm (never looked for in the code's own folders, where a link could stand in for them). It reaches no unix socket
   but its own and the address lookup's (so not the ssh agent), nor the running engine's port by any
   address, nor the keychain, the clipboard, the microphone or the camera; and it can't open apps,
   send Apple events, change settings, or signal or look into other programs. Nor does it get another
@@ -2785,6 +2789,37 @@ skips nothing else: CI, the fresh agent, the newest code and the high-risk list 
   the ticket store each time it is read (`finished.ts`), since GitHub deletes a run's pictures after a while. Once the
   ticket has shipped, the kept page is shown when GitHub can't be read or proves less of the same
   commit. One that ships before the window ever showed it is read from GitHub, while GitHub has it.
+- What a repo is decides the lock, so it is asked of package.json on its default branch (`isIstack`), never of the
+  version or the branch it goes to: iStack's own way only when that says `istack`; none there means a web app. When GitHub can't
+  say, nothing is opened. The one answer goes to the words, the page and the copy; the engine hands
+  the command what the ticket's page said (`tell`, `--repo-is`).
+- A web app in another repo (`web-app.ts`):
+  - The same copy, install and lock, but no build and no Electron. `Script` (`prove/web-script.ts`) runs its `seed`, then its
+    script, each as `node --run`, on its fixed port or a free one. Once that answers twice, a quarter of a second apart (`isUp`: Vite first
+    opens its port for a moment to see whether it is free; the tool for proofs waits the same way), the page opens, then the app
+    in front of it, both by `open`, in the user's own browser. The port is looked at again right before the script
+    starts, and on a Mac lsof says who listens there once it answers: only this try's programs (their process group, or the
+    mark) are opened, so never the user's own app on a fixed port (`isOurs`; elsewhere nobody asks).
+  - The lock is tighter (`local`, `only`): of this Mac's ports it reaches only its own, and no network. So it can't find the data
+    of the real app the user may run on the same Mac. Also: one server only, and no database that listens on a port.
+  - Its page is in the user's browser, where no lock is: it can use the network as any page can. Browsers send `localhost`'s cookies to every
+    port, so it opens at `try-<random>.localhost` where this machine finds such names (`addressOf`), and gets none
+    of theirs. Known gaps: where it doesn't, the address is `localhost`, and it does get them; and a cookie another local app
+    set for all of localhost (`Domain=localhost`) may reach it in a browser that allows that.
+  - Known gaps of the port: the version names a fixed one itself. A program that listens there on another address of this Mac
+    only isn't seen before the app starts, and one that comes up while `seed` runs can be reached until that ends.
+    pnpm, but none of the version's code, runs behind the wider lock while it installs.
+  - It gets no login. The page and the window say what it has to show: what `seed` made (the page has the last it printed, such as a
+    made-up account), or nothing. iStack can't tell whether an app wants a real account, so both say
+    that one that asks for it without a `seed` can't be tried.
+  - It didn't come up: the reason, the last 20 lines it printed, and what to add: `istack` in package.json, or Vite's
+    line when Vite printed them. No package's install script runs, so one that needs it (a database driver built
+    there, say) fails, and says so in those lines.
+  - It has no window to close, so the user ends it from the ticket. The command also ends when the engine that started it is
+    gone, however it went (`disconnect` of its channel, iStack's own samples too).
+  - `saysWeb` asks GitHub for the version's package.json: with `dev`, `start` or `istack` there, a change to anything but tests, docs
+    and `.github/` gives the button (`web` in `ToSee`). `engine/test/try-web.test.ts` runs the real command with a pretend `open`; on GitHub's Macs it
+    also opens a real Vite app (`test-support/vite-app/`) behind the lock.
 - The packaged app can't open a window for another program or run pnpm on its own Node, so there the
   command uses the user's Node, found on PATH, and says how to install one when it is missing or too
   old (`findNode`). `practice.ts` is copied out of `app.asar` first.
