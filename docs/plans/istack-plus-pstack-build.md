@@ -923,3 +923,7 @@ change 4.2; those stay as built until their replacement is in.
 - 2026-12-25, 12:18: 10.4 step 3's hand-over is in (56708660): the test at the real pace now waits the minute it claims and was seen failing with the news held back; the shared wait is as it was. Its session's own
   run: 271 related files, 4586 tests, pass. Decided: a run with a part taken and a refused last hand-in ends as waiting, no failed try, with the reason in the next brief. One merge commit in it (3cebc7be) has
   Claude as its author, so #194 and step 4, which holds it too, go in as one commit each under Ivan's name.
+- 2026-12-25, 12:31: #194's second check: eight of the nine fixes hold, no blocker, five findings, all sent to its session. The main one: a no is forgotten once its run ends, so in the next run refused work could land with
+  nobody asked. New rule: whoever is checked, part or whole, is told of every no still open on the ticket's branch, from any run, and has to answer for each; naming a no only matters within one run. Also: a part that
+  names a no and is folded no longer holds up the whole, Stop is looked at once more right before a check is paid for, and a part's title no longer stands inside the quoted no. The check of 10.4 step 4 has started.
+  To do: on a Mac some tests fetch iStack's browser (about 70 MB) when the folder of ISTACK_DB has none; that check's runs fetched it again and again, 4.5 GB in all, into its scratch folder, since deleted.
