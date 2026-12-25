@@ -83,6 +83,10 @@ levels:
       - "engine/src/try/web-app.ts" # which of its two it gets
       - "engine/src/work-skills.ts"          # the checking agents' rules
       - "engine/src/repos.ts"                # says which other repos there are
+      - "engine/src/other-repos.ts"          # turns the work on one on and off
+      - "engine/src/repo-work.ts"            # what starts, checks and merges in each
+      - "engine/src/which-repo.ts"           # which of them a request is about
+      - "engine/src/wrong-with.ts"           # whether a failure there costs a try
       - "engine/src/private-names.ts"        # keeps one repo's name out of another
       - "engine/src/kept-places.ts"          # which of another repo's folders no agent may read
       - ".claude/skills/alfred/whose.sh"     # the same for a call

@@ -11,7 +11,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { kindsFound } from "../alfred/found-twice.ts";
 import type { PlantedSetting } from "../api.ts";
-import { readReviewSettings } from "../registry.ts";
+import { readRepo, readReviewSettings } from "../registry.ts";
+import { reposOf, reposOn, sameRepo } from "../repos.ts";
 import { plain } from "../review/plain.ts";
 import { gatherPlant, type PlantedChange } from "../review/plant.ts";
 import { PLANTED_CHANGES } from "../review/planted-changes.ts";
@@ -48,20 +49,25 @@ const message = (error: unknown) => (error as Error).message;
 const ours = (store: TicketStore, repo: string) =>
   store.tickets().filter((one) => one.repo === repo);
 
+/** Whether iStack is on for a repo: what waits for its check in one that is off may do so for good. */
+type AtWork = (repo: string) => boolean;
+
 /** Whether a finished change waits for its check, or has it now: one in review that hasn't passed. */
-function waitsForCheck(store: TicketStore, repo: string): boolean {
-  return ours(store, repo).some(({ number, state }) => {
-    if (state !== "in_review") return false;
+function waitsForCheck(store: TicketStore, isOn: AtWork): boolean {
+  return store.tickets().some(({ repo, number, state }) => {
+    if (state !== "in_review" || !isOn(repo) || store.reviewPause(repo)) return false;
     const last = store.latestReview(repo, number);
     return last?.verdict !== "ship" || last.stale;
   });
 }
 
-/** Whether there is work that will want a check before long. */
-const isBusy = (store: TicketStore, repo: string): boolean =>
-  waitsForCheck(store, repo) ||
+/** Whether there is work in any repo that will want a check before long. */
+const isBusy = (store: TicketStore, isOn: AtWork): boolean =>
+  waitsForCheck(store, isOn) ||
   store.openReviews().length > 0 ||
-  ours(store, repo).some(({ state }) => state === "approved" || state === "running");
+  store
+    .tickets()
+    .some(({ repo, state }) => state === "running" || (state === "approved" && isOn(repo)));
 
 /** The next two numbers GitHub would give in the repo, as far as the store knows. */
 function nextNumbers(store: TicketStore, repo: string): { issue: number; pr: number } {
@@ -98,6 +104,7 @@ interface Due {
   reviewer: Reviewer;
   every: number;
   limits: StartLimits;
+  isOn: AtWork;
 }
 
 export class Plants {
@@ -140,10 +147,11 @@ export class Plants {
       await this.#dropAbandoned();
       const due = await this.#allowed();
       if (this.#running) {
-        const wanted = this.#withStore((store) => waitsForCheck(store, this.#deps.repo));
-        if (!due || wanted) this.#running.abort.abort();
+        if (!due || this.#withStore((store) => waitsForCheck(store, due.isOn)))
+          this.#running.abort.abort();
         return;
       }
+      if (await this.#deps.holds?.()) return;
       if (due && this.#isDue(due) && this.#now().getTime() >= this.#after) this.#begin(due);
     } catch (error) {
       this.#say(message(error));
@@ -165,15 +173,25 @@ export class Plants {
   /** What one would run with; null while the user has them off, or reviews off or paused. */
   async #allowed(): Promise<Due | null> {
     const { registryFile, settingsFile } = this.#deps.runner.deps;
-    const [{ planted, every }, settings, limits] = await Promise.all([
+    const [{ planted, every }, settings, limits, isOn] = await Promise.all([
       readPlanted(settingsFile),
       readReviewSettings(registryFile),
       startLimits(this.#deps.runner.deps),
+      this.#atWork(),
     ]);
     const reviewer = reviewerNamed(this.#deps.reviewers, settings.adapter);
     const paused = this.#withStore((store) => store.reviewPause(this.#deps.repo)) !== undefined;
     if (planted === "off" || !settings.enabled || paused || !reviewer) return null;
-    return { reviewer, every, limits };
+    return { reviewer, every, limits, isOn };
+  }
+
+  /** While the settings can't be read nothing starts beside iStack's own work. */
+  async #atWork(): Promise<AtWork> {
+    const { registryFile, settingsFile } = this.#deps.runner.deps;
+    const on = await reposOf(settingsFile, registryFile).then(reposOn, async () => [
+      await readRepo(registryFile),
+    ]);
+    return (repo) => [this.#deps.repo, ...on].some((one) => sameRepo(one, repo));
   }
 
   /** Whether enough was checked since the last one, nothing real is on its way, and the day has room. */
@@ -181,10 +199,10 @@ export class Plants {
     return this.#withStore((store) => this.#dueIn(store, due));
   }
 
-  #dueIn(store: TicketStore, { reviewer, every, limits }: Due): boolean {
+  #dueIn(store: TicketStore, { reviewer, every, limits, isOn }: Due): boolean {
     const { repo } = this.#deps;
     // One at a time over all repos: its check installs the packages, on the one Mac.
-    if (store.openPlants().length > 0 || isBusy(store, repo)) return false;
+    if (store.openPlants().length > 0 || isBusy(store, isOn)) return false;
     if (store.checksSincePlant(repo, reviewer.name) < every) return false;
     // Its copy is main's newest commit: on a broken one, a check may fail it for what isn't its own.
     if (mainHolds(store, repo, this.#now()) !== null) return false;
@@ -218,7 +236,8 @@ export class Plants {
         ...{ owner_pid: owner.pid, owner_started: owner.started },
         started_at: this.#now().toISOString(),
       };
-      const id = signal.aborted ? null : this.#claim(due, plant);
+      const held = await this.#deps.holds?.();
+      const id = signal.aborted || held ? null : this.#claim(due, plant);
       if (id !== null) await this.#check(id, due.reviewer, input);
     } finally {
       await removeTemp(dir);

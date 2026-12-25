@@ -120,6 +120,7 @@ export class Problems extends ByItself {
     };
     if (!inStore(this.#deps.storeFile, (store) => due(store.problems(repo)))) return;
     const day = await startLimits(this.#deps);
+    if (await this.#deps.holds?.()) return;
     await this.#begin("writing", (store) => {
       const all = store.problems(repo);
       const next = due(all);

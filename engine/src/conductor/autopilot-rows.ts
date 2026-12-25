@@ -140,9 +140,10 @@ export function autopilotStore(db: DatabaseSync): AutopilotStore {
     `SELECT id FROM autopilots WHERE repo = :repo AND off_at IS NOT NULL AND told = 0
       ORDER BY off_at DESC LIMIT 1`,
   );
-  // The report tells everything since the last one, so of any before it too.
+  // The report tells everything in its repo since the last one, so of any before it there too.
   const tell = db.prepare(
     `UPDATE autopilots SET told = 1 WHERE off_at IS NOT NULL AND told = 0
+      AND repo = (SELECT repo FROM autopilots WHERE id = :id)
       AND off_at <= (SELECT off_at FROM autopilots WHERE id = :id)`,
   );
   const off = (repo: string, why: AutopilotEnd, now: string) =>

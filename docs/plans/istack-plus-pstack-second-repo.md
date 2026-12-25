@@ -13,6 +13,9 @@ the code again before building. Delete this file when 10.9 ships. Paths start at
 ## 1. Places that assume one repo or this repo
 
 ### A. One repo
+Done but for the window's rows (`app/`), which are piece 4, and the cloud's (`cloud_key`, `inCloud`), which are piece 5: the cloud
+stays off for another repo. `docs/architecture.md`, "More than one repo", says how.
+
 | Where | What must change |
 |---|---|
 | `.istack/agents.yaml:11`, `src/registry.ts:60-72` | Stays as iStack's own entry. Other repos come from settings. |
@@ -109,7 +112,9 @@ All wait for 10.4 and the open PRs that touch the same files (#143, #146, #150, 
 - Pass: a worker, a reviewer and Alfred on the public repo each fail to read every private folder.
 - Pass: a PR to the public repo that names the private one is refused, with the reason shown.
 
-**3. Both at once.** Loops per repo, traps 1 to 4, routes that name the repo, `--repo`.
+**3. Both at once.** Loops per repo, traps 1 to 4, routes that name the repo, `--repo`. Built, on pretend repos (`engine/test/both-repos-*.test.ts`);
+each goes by its own risk rules (piece 1). For piece 4: `GET /repos` gives the switch its list and what waits in each, and every
+route takes the repo. Autopilot by voice (`autopilot.sh`) is still iStack's own only.
 - Pass: tickets with the **same number** in two repos run at once, each by its own rules, and end with their own PR, review, ledger row and merge.
 - Pass: a running review in one repo survives every look by the other, and a restart.
 - Pass: with the limit of one review, only one runs across both repos.

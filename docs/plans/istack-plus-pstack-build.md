@@ -910,3 +910,6 @@ change 4.2; those stay as built until their replacement is in.
 - 2026-12-25, 11:23: `units (2)` on #192 went red in "pauses nothing while it is switched off", which #192 didn't touch. Not a slow machine: a look reads the limit first and the day's cost after it, so a limit
   switched off in between still paused the run (and stopped a check). Reproduced here with the gap made wide, the same numbers. Fixed in #192 rather than asked for again: a limit that looks reached is read once more
   before anything stops, with a test for runs and one for checks, each seen failing without it.
+- 2026-12-25, 11:40: #192 (035184b0) and #193 (aa04c41c) are in, `check` green on both. `mac-lock (macos-15)` passed on #192; it was red on #193 for the fault #192 fixes, and `macos-26` there got no machine. "New tests
+  prove something" was still running on #193. #193 was joined with #192 here first: types, lint, duplicates and 64 related tests pass, and what landed is that very tree. 10.9 has one piece left, the window's switch
+  between repos (piece 4), briefed to the session that built piece 3. Still 70 of 75.

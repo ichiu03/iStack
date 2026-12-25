@@ -8,8 +8,11 @@
 #        typed-answers.sh --taken <id>...   marks them as used, once each is saved on its draft
 #        typed-answers.sh --folders         prints every drafts folder, finished or not
 # Each run also notes which copy of the repo the call is in, one line in ~/.istack/call-checkout (beside
-# ISTACK_SETTINGS), because the app can't know that by itself: it is how it finds these drafts.
+# ISTACK_SETTINGS), or for another of the user's repos in calls/<owner>/<name>/call-checkout (whose.sh),
+# because the app can't know that by itself: it is how it finds these drafts.
 set -euo pipefail
+# shellcheck source=whose.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/whose.sh"
 
 top="$(git rev-parse --show-toplevel)"
 shopt -s nullglob
@@ -17,8 +20,10 @@ shopt -s nullglob
 # The main copy, not this worktree of it, which may be gone tomorrow; the app finds worktrees from it.
 main="$(dirname "$(cd "$top" && cd "$(git rev-parse --git-common-dir)" && pwd -P)")"
 [ -d "$main/.git" ] || main="$top"
-note="$(dirname "${ISTACK_SETTINGS:-$HOME/.istack/settings}")/call-checkout"
-if [ "$(cat "$note" 2>/dev/null || true)" != "$main" ]; then
+note="$(call_file call-checkout)" || note=""
+if [ -z "$note" ]; then
+  echo "iStack can't show this call, as it can't tell which repo it is about" >&2
+elif [ "$(cat "$note" 2>/dev/null || true)" != "$main" ]; then
   # A call goes on without it: the app then shows nothing of it, and says so here.
   { [ ! -d "$note" ] && mkdir -p "$(dirname "$note")" && tmp="$(mktemp "$note.XXXXXX")" && printf '%s\n' "$main" > "$tmp" &&
     mv "$tmp" "$note"; } 2>/dev/null || echo "couldn't write $note: iStack can't show this call" >&2

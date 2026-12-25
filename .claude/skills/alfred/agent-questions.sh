@@ -13,12 +13,18 @@ usage() { sed -nE 's/^# (Usage: |       )//p' "$0" >&2; exit 2; }
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/whose.sh"
 . "$(dirname "$0")/engine.sh"
 
+# Whether iStack has anything to do with the repo $1, on or off.
+works_on() {
+  local all; all="$(about=""; ask /repos < /dev/null)" || exit 1
+  ONE="$1" perl -MJSON::PP -0777 -e '
+    exit !grep { lc $_->{repo} eq $ENV{ONE} } @{ decode_json(<STDIN>)->{repos} }' <<< "$all"
+}
 # All that wait, of the repo this call is about, as iStack says it.
 waiting() {
-  local of all
-  of="$(whose)" || return 1
+  local all
+  if [ -n "$about" ] && ! works_on "$about"; then echo '{"questions":[]}'; return; fi
   all="$(ask /conductor/questions < /dev/null)" || return 1
-  OF="$of" perl -MJSON::PP -0777 -e '
+  OF="$about" perl -MJSON::PP -0777 -e '
     my @all = @{ decode_json(<STDIN>)->{questions} };
     print encode_json({ questions => [grep { !$ENV{OF} || lc $_->{repo} eq $ENV{OF} } @all] })' <<< "$all"
 }
@@ -41,6 +47,7 @@ send() {
   ask /conductor/answer <<< "$body" > /dev/null
 }
 
+about="$(whose)"
 [ $# -eq 0 ] || [[ "${2:-}" =~ ^[0-9]+-[0-9]+-[0-9]+$ ]] || usage
 case "${1:-}" in
   "") all="$(waiting)"; perl -MJSON::PP -0777 -e '
