@@ -41,6 +41,9 @@ describe("a ticket whose pull request is merged", () => {
           .by(IDS.because)
           .map(words),
       ).toEqual([WHY]);
+      const unasked = "Merged on autopilot: you didn't okay this merge.";
+      const night = viewOf({ why_merged: WHY, unasked });
+      expect(night.ticket?.because).toBe(`${WHY} ${unasked}`);
       expect(viewOf({}).ticket?.because).toBeNull(); // the user merged that one
     },
   );
