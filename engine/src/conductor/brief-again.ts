@@ -54,6 +54,8 @@ const WENT: Partial<Record<Attempt["outcome"], string>> = {
   looked: "was a last look at what the tries before it took for granted",
   planned: "handed in its plan and built nothing",
   unplanned: "ended without a plan",
+  not_trivial:
+    "called its change trivial, which iStack didn't take, so nothing of it was handed in",
 };
 
 /** How the runs since the conversation began went, each with what ended it, quoted. */
