@@ -27,7 +27,7 @@ const PROGRESS = /^(?:Copying|Installing|Building|Starting) /;
 /** The most of it that is shown: why it failed, with the last the app printed. */
 const MOST_SAID = 3000;
 
-const OVER: TryState["phase"][] = ["closed", "left", "failed"];
+const OVER: TryState["phase"][] = ["closed", "left", "died", "failed"];
 
 /** One run of the command: the state it is in, and its end. */
 class Try {
@@ -80,6 +80,7 @@ class Try {
     const stopped = this.#stopped && (code === null || why.includes(DELETED));
     if (code === 0 || stopped) this.#set("closed", "It is closed, and its copy is deleted.");
     else if (why.startsWith(LEFT)) this.#set("left", why);
+    else if (why && this.state.phase === "open") this.#set("died", why);
     else this.#fail(why);
   }
 

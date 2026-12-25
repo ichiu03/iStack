@@ -660,12 +660,13 @@ export interface ToSee {
 
 /**
  * The PR's version being tried, or the last one that was: at most one at a time. `says` is what is
- * going on in plain words; for `failed`, why it didn't open, with the last the app printed on lines of its own; for `left`, that it is closed, and what
+ * going on in plain words; for `failed`, why it didn't open, with the last the app printed on lines of its own;
+ * for `died`, the same of one that was open and stopped by itself; for `left`, that it is closed, and what
  * it started that couldn't be ended.
  */
 export interface TryState {
   pr: number;
-  phase: "preparing" | "open" | "stopping" | "closed" | "left" | "failed";
+  phase: "preparing" | "open" | "stopping" | "closed" | "left" | "died" | "failed";
   says: string;
 }
 

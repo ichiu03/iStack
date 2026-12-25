@@ -346,6 +346,17 @@ describe("opening the app", { timeout: 60_000 }, () => {
     expect(existsSync(steps[0]?.cwd ?? "/")).toBe(false);
   });
 
+  it("says that an open app stopped by itself, with the last it printed, and deletes the copy", async () => {
+    const { end, said, steps } = await open(
+      undefined,
+      `process.send("open"); console.error("GPU process isn't usable. Goodbye."); process.exitCode = 1;`,
+    );
+    expect(said.join("\n")).toContain("The sample app is open.");
+    expect(String(end)).toContain("The sample app stopped by itself.");
+    expect(String(end)).toContain("GPU process isn't usable. Goodbye.");
+    expect(existsSync(steps[0]?.cwd ?? "/")).toBe(false);
+  });
+
   describe("when it is stopped", () => {
     /** Code that notes its process's id in a file and never ends, whatever it is asked. */
     const stubborn = (file: string) =>

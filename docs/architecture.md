@@ -3063,6 +3063,9 @@ skips nothing else: CI, the fresh agent, the newest code and the high-risk list 
 - Its packages come from the conductor's `preinstall`, behind the lock: lockfile only, no scripts, by
   the pnpm this iStack pins, not the one the PR's package.json names. Then Electron's own download
   script runs, the one `pnpm-workspace.yaml` allows, on a copy of the user's Electron downloads.
+- It is open once its window asks for its data (`practice.ts`), not as its program starts. One that dies
+  before or after that is a failure, told with the last lines it printed (`died` in `TryState` when it
+  had opened): only a window that closed ends as "closed".
 - Closing the window, Ctrl-C (or SIGTERM, SIGHUP), a failure, or not opening in 2 minutes ends every
   step's process group (SIGTERM, then SIGKILL after 10 s). Then `endLeft` (`left.ts`) ends what left
   its group, and the folder is deleted ("Cleaning up" has how, and what becomes
