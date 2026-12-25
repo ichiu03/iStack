@@ -14,6 +14,7 @@ import { plain } from "../review/plain.ts";
 import { CLASH, type ReviewResult } from "../review/result.ts";
 import { isAgain, lastClashed } from "./again.ts";
 import { isUnproven } from "./catch-up-picks.ts";
+import { commitsLeft, filesLeft } from "./left-out.ts";
 import { PLANNED } from "./plan.ts";
 import { reviewWords } from "./review-words.ts";
 import type { PendingFix, TicketStore } from "./store.ts";
@@ -200,20 +201,19 @@ const LOST: [RegExp, string][] = [
   [/, over \d+$/, "there is too much of it"],
 ];
 
-/** Some of its files are in a folder that is never saved (commitRest). */
-const LEFT = /^left out /;
-
 /** `workWords`, by what is kept of its work. */
 function savedWords(work: Saved | undefined): string {
   if (!work) return "";
   const why = LOST.find(([pattern]) => pattern.test(work.lost ?? ""))?.[1];
   const lost = `couldn't be saved: ${why ?? "iStack couldn't read it safely"}`;
-  if (!work.saved) return `What it had done ${lost}.`;
-  if (LEFT.test(work.lost ?? ""))
-    return "What it had done is saved for the next try, but for a folder iStack never saves.";
+  if (!work.saved && work.lost) return `What it had done ${lost}.`;
   if (work.lost) return `What it had committed is saved for the next try. The rest ${lost}.`;
-  if (!work.further) return "It left nothing new to save.";
-  return "What it had done is saved for the next try.";
+  const [files, commits] = [filesLeft(work.left ?? [], true), commitsLeft(work.left ?? [])];
+  const but = files && `, but for ${files}`;
+  const said = work.further
+    ? `What it had done is saved for the next try${but}.`
+    : `It left nothing new to save.${files && ` Left out: ${files}.`}`;
+  return [said, commits].filter(Boolean).join(" ");
 }
 
 /** What became of the work of a run that handed in no PR, in a sentence; empty when it had none. */

@@ -12,8 +12,9 @@ import type { Attempt, TicketKey } from "../api.ts";
 import { claudeTemp, outbox, RUN_TEMP_DIRS, runTemp } from "./claude-worker.ts";
 import { checkPaths } from "./commit-paths.ts";
 import { dropTree, isFolder, moveAway } from "./drop-tree.ts";
+import { type LeftOut, sortOut, whyRefused } from "./left-out.ts";
 import { findNewSecret, findSecret, isSecretFile } from "./secrets.ts";
-import type { Saved } from "./worker.ts";
+import type { Saved, SavePoint } from "./worker.ts";
 
 /** Where the engine keeps its mirrors and its runs' clones, and where a repo's origin is. */
 export interface IsolationPlaces {
@@ -208,6 +209,8 @@ export interface Clone {
   merged?: string;
   /** The tree of its files as that merge was started: a run that leaves no more did nothing. */
   begun?: string;
+  /** It started from the work an earlier run left, put back as it was (put-back.ts). */
+  wentOn?: boolean;
 }
 
 /**
@@ -217,13 +220,14 @@ export interface Clone {
  * fix run's clone is of its PR's branch, as it is.
  * A clone that shares a file with anything (`find -links +1`) is refused. Then the run's temp
  * folder (runTemp), with a `pnpm` that runs the repo's pinned pnpm through npm. `at` is an earlier commit
- * of that branch to start from: where a run on another machine did.
+ * of that branch to start from: where a run on another machine did; or saved work, whose own start it
+ * takes when the branch still has it (stillThere).
  */
 export async function isolatedClone(
   places: IsolationPlaces,
   attempt: Attempt,
   env: NodeJS.ProcessEnv,
-  at?: string,
+  at?: string | SavePoint,
 ): Promise<Clone> {
   const mirror = mirrorOf(places, attempt.repo);
   const url = (places.remote ?? github)(attempt.repo);
@@ -241,7 +245,8 @@ export async function isolatedClone(
   const g = (...args: string[]) => git(["-C", dir, ...SAFE, ...args], safe);
   if (baseBranch !== attempt.branch) await g("switch", "--quiet", "-c", attempt.branch);
   await g("remote", "remove", "origin");
-  if (at) await g("reset", "--quiet", "--hard", `${at}^{commit}`);
+  const from = typeof at === "object" ? await stillThere(g, at, attempt.fix_pr != null) : at;
+  if (from) await g("reset", "--quiet", "--hard", `${from}^{commit}`);
   const base = (await g("rev-parse", "HEAD")).trim();
   const shared = await linkedFile(dir);
   if (shared) throw new Error(`its clone shares a file with another (${shared})`);
@@ -251,6 +256,17 @@ export async function isolatedClone(
   const tmp = await makeTemp(attempt, dir, await gitIdentity(env));
   const made = { mirror, dir, gitDir, defaultBranch, baseBranch, base };
   return { ...made, identity: { dev, ino }, config, tmp };
+}
+
+/**
+ * The commit a run that goes on from saved work starts at: where that work began, however far the default
+ * branch has come since. A pull request's branch must still be there, or at the work's own last commit, which
+ * was pushed then. Undefined when it isn't: the run starts at the branch as it is.
+ */
+async function stillThere(g: InMirror, { base, tip }: SavePoint, fixes: boolean) {
+  const head = (await g("rev-parse", "HEAD")).trim();
+  if (fixes) return [base, tip].includes(head) ? head : undefined;
+  return (await isIn(g, base, head)) ? base : undefined;
 }
 
 /** The default branch's AGENTS.md: the worker's rules, never a PR's own copy. */
@@ -308,27 +324,51 @@ export async function changedSince(
 const PACKAGE_FILE = /^(package\.(json5?|yaml)|pnpm-[^/]*|\.npmrc|\.pnpmfile\.[^/]*)$/i;
 
 /**
- * Why the engine mustn't run pnpm, outside any sandbox, in a fix run's clone; null when it may.
- * An earlier worker wrote the PR's tree: a file pnpm reads, a link it would write through or a
- * `node_modules` of its own, changed since the default branch, could make the engine run or
- * overwrite anything.
+ * Why the engine mustn't run pnpm, outside any sandbox, in a run's clone; null when it may.
+ * An earlier worker wrote what its branch holds beyond the default one, and the work put back in it
+ * (`point`): a file pnpm reads, a link it would write through or a `node_modules` of its own could make
+ * the engine run or overwrite anything.
  */
-export async function unsafeToInstall(clone: Clone, env: NodeJS.ProcessEnv) {
+export async function unsafeToInstall(clone: Clone, env: NodeJS.ProcessEnv, point?: SavePoint) {
   const range = `refs/heads/${clone.defaultBranch}...${clone.base}`;
   const diff = ["diff", "--raw", "-z", "--no-renames", "--no-ext-diff", range];
-  return unsafePackages(await git(["-C", clone.mirror, ...SAFE, ...diff], hardened(env)));
+  const own = unsafePackages(await git(["-C", clone.mirror, ...SAFE, ...diff], hardened(env)));
+  if (own || !point) return own;
+  return unsafePackages(await changedBy(clone.mirror, point, env), "the work it goes on from");
 }
 
-/** The same of a `git diff --raw -z` since the default branch. */
-export function unsafePackages(raw: string): string | null {
+/**
+ * What saved work changed since it began, as `git diff --raw -z` has it, but for what it took as it is from
+ * the default branch, which it merges in.
+ */
+export async function changedBy(
+  mirror: string,
+  { base, merged, commit }: SavePoint,
+  env: NodeJS.ProcessEnv,
+): Promise<string> {
+  const since = async (from: string) => {
+    const diff = ["diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--no-ext-diff"];
+    const raw = await git(["-C", mirror, ...SAFE, ...diff, from, commit], hardened(env));
+    const fields = raw.split("\0");
+    return new Map(
+      fields.flatMap((what, i) => (i % 2 ? [] : [[fields[i + 1] ?? "", what] as const])),
+    );
+  };
+  const theirs = merged ? await since(merged) : null;
+  const its = [...(await since(base))].filter(([path]) => path && (theirs?.has(path) ?? true));
+  return its.map(([path, what]) => `${what}\0${path}\0`).join("");
+}
+
+/** The same of a `git diff --raw -z` since the default branch, made by `whose` work. */
+export function unsafePackages(raw: string, whose = "its PR"): string | null {
   const fields = raw.split("\0");
   for (let i = 0; i + 1 < fields.length; i += 2) {
     const [, mode] = (fields[i] as string).split(" ");
     const path = fields[i + 1] as string;
     const parts = path.split("/");
-    if (mode === "120000") return `its PR adds a link, ${path}`;
+    if (mode === "120000") return `${whose} adds a link, ${path}`;
     if (PACKAGE_FILE.test(parts.at(-1) ?? "") || /(^|\/)node_modules(\/|$)/i.test(path)) {
-      return `its PR changes ${path}`;
+      return `${whose} changes ${path}`;
     }
   }
   return null;
@@ -508,6 +548,34 @@ export async function harvest(
 export const savedRef = ({ number, attempt }: TicketKey & { attempt: number }) =>
   `refs/istack/saved/${number}-${attempt}`;
 
+/** The runs whose saved work the repo's mirror has. */
+export async function savedRuns(
+  places: IsolationPlaces,
+  repo: string,
+  env: NodeJS.ProcessEnv,
+): Promise<(TicketKey & { attempt: number })[]> {
+  const mirror = mirrorOf(places, repo);
+  if (!(await lstat(join(mirror, "HEAD")).catch(() => null))) return [];
+  const list = ["for-each-ref", "--format=%(refname)", "refs/istack/saved/"];
+  const refs = await git(["-C", mirror, ...SAFE, ...list], hardened(env));
+  const runs = refs.matchAll(/^refs\/istack\/saved\/(\d+)-(\d+)$/gm);
+  return [...runs].map(([, number, attempt]) => ({
+    ...{ repo, number: Number(number), attempt: Number(attempt) },
+  }));
+}
+
+/** Deletes the ref of a run's saved work. */
+export async function dropSavedRef(
+  places: IsolationPlaces,
+  run: TicketKey & { attempt: number },
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
+  const mirror = mirrorOf(places, run.repo);
+  if (!(await lstat(join(mirror, "HEAD")).catch(() => null))) return;
+  const drop = ["-C", mirror, ...SAFE, "update-ref", "-d", savedRef(run)];
+  await serial(mirror, () => git(drop, hardened(env)));
+}
+
 /** The tag an earlier try's saved work has in a run's clone. */
 export const SAVED_TAG = "saved-work";
 
@@ -537,14 +605,18 @@ async function quarantine(clone: Clone, attempt: Attempt, env: NodeJS.ProcessEnv
   return { ...clone, mirror };
 }
 
+/** Rules git reads for a folder's files as it lists them: a pipe there would keep it waiting. */
+const RULES = /(^|\/)\.git(ignore|attributes)$/;
+
 /**
  * A commit on `tip` of the clone's files as they are, or `tip` when nothing is uncommitted. Made in
  * the quarantine, with an index there, so nothing in the clone's git folder is read and nothing in its
- * files runs. Left out: what the repo ignores, `node_modules` whatever it says, and any repository
- * inside the clone; `left` says so when that leaves out files of the branch. Of a clash not settled yet, it
- * is a commit of the merge, but for one nobody went on with. Refused: a tip with a
- * submodule (git would run in it), a file with another link to it, which could be one the worker may
- * not read, and more than PUSH_LIMITS allows.
+ * files runs; each file as it is, byte for byte, whatever .gitattributes says. Left out, each with why:
+ * what a push would be refused for, any link, file with another link to it (it could be one the worker may
+ * not read) or special file, and what there is no room for (sortOut); and what the repo ignores,
+ * `node_modules` whatever it says, and any repository inside the clone. Of a clash not settled yet, it
+ * is a commit of the merge, but for one nobody went on with. Refused as a whole: a tip with a
+ * submodule, which git would run in.
  */
 async function commitRest(
   { mirror, dir, base, merged, begun }: Clone,
@@ -552,19 +624,19 @@ async function commitRest(
   tip: string,
   env: NodeJS.ProcessEnv,
   timeoutMs: number,
-): Promise<{ commit: string; left: string | null }> {
+): Promise<{ commit: string; left: LeftOut[] }> {
   const own = { ...hardened(env), ...SAVER, GIT_INDEX_FILE: join(mirror, "saving.index") };
-  const paths = [`--git-dir=${mirror}`, `--work-tree=${dir}`];
-  const g = async (...args: string[]) =>
-    (await git([...paths, "-c", "core.bare=false", ...SAFE, ...args], own, timeoutMs)).trim();
+  const paths = [`--git-dir=${mirror}`, `--work-tree=${dir}`, "-c", "core.bare=false", ...SAFE];
+  const g = async (...args: string[]) => (await git([...paths, ...args], own, timeoutMs)).trim();
   const files = async (...args: string[]) =>
-    (await g("ls-files", "-z", ...args)).split("\0").filter(Boolean);
+    (await git([...paths, "ls-files", "-z", ...args], own, timeoutMs)).split("\0").filter(Boolean);
   if (!(await lstat(dir)).isDirectory()) throw new Error("its clone was replaced");
   if (/^160000 /m.test(await g("ls-tree", "-r", tip)))
     throw new Error("its branch has a submodule");
   const packages = ["-name", "node_modules", "-prune", "-o"];
-  const linked = await findFirst(dir, [...packages, "-type", "f", "-links", "+1"]);
-  if (linked) throw new Error(`its clone shares a file with another (${linked})`);
+  const kinds = ["!", "-type", "f", "!", "-type", "d", "!", "-type", "l"];
+  const special = await findAll(dir, [...packages, ...kinds]);
+  if (special.some((path) => RULES.test(path))) throw new Error("its ignore rules aren't a file");
   const found = await findAll(dir, ["-mindepth", "2", ...packages, "-iname", ".git"]);
   const inner = found.map(dirname);
   const but = inner.map((path) => `:(exclude,literal)${path}`);
@@ -572,27 +644,34 @@ async function commitRest(
 
   await g("read-tree", tip);
   const changed = await files("--others", "--modified", "--exclude-standard", ...work);
-  let bytes = 0;
-  for (const path of new Set(changed)) {
-    bytes += (await lstat(join(dir, path)).catch(() => null))?.size ?? 0;
-  }
-  if (bytes > PUSH_LIMITS.bytes)
-    throw new Error(`what it hadn't committed holds ${bytes} bytes, over ${PUSH_LIMITS.bytes}`);
-  const within = inner.map((path) => `:(literal)${path}`);
-  const skipped = [
-    ...(within.length ? await files("--", ...within) : []),
-    ...(await files("--modified", "--deleted", "--", ":(glob)**/node_modules/**")),
-  ];
-  const left = skipped[0]
-    ? `left out files of its branch in a folder never saved: ${skipped[0]}`
-    : null;
-  await g("add", "-A", ...work);
+  const kept = await files("--modified", "--deleted", "--", ":(glob)**/node_modules/**");
+  const never = [...inner, ...(kept[0] ? [kept[0]] : [])];
+  const said = (
+    await g("rev-list", "--disk-usage", "--objects", ...ownCommits({ base, merged }, tip))
+  ).trim();
+  const room = Math.max(0, PUSH_LIMITS.bytes - Number(said));
+  const known = async (path: string) => {
+    if (!merged) return null;
+    const show = ["-C", mirror, ...SAFE, "cat-file", "blob", `${merged}:${path}`];
+    const had = await gitBytes(show, hardened(env)).catch(() => null);
+    return had?.toString("latin1") ?? null;
+  };
+  const read = (path: string) => readUntrusted(join(dir, path), room);
+  const { take, gone, left } = await sortOut(dir, [...changed, ...special], { room, read, known });
+  const index = async (input: string[], ...how: string[]) => {
+    const raw = { ...own, GIT_ATTR_SOURCE: await g("hash-object", "-t", "tree", "/dev/null") };
+    const args = [...paths, "update-index", "-z", ...how, "--stdin"];
+    await gitBytes(args, raw, timeoutMs, input.map((path) => `${path}\0`).join(""));
+  };
+  await index(gone, "--force-remove");
+  await index(take, "--add", "--replace");
+  const all = [...left, ...never.map((path): LeftOut => ({ path, why: "folder" }))];
   const tree = await g("write-tree");
   const none = [await g("rev-parse", `${tip}^{tree}`), ...(tip === base ? [begun] : [])];
-  if (none.includes(tree)) return { commit: tip, left };
+  if (none.includes(tree)) return { commit: tip, left: all };
   const what = `Unfinished work of attempt ${attempt.attempt} on #${attempt.number}`;
   const onto = await parentsOf(g, tip, merged);
-  return { commit: await g("commit-tree", tree, ...onto, "-m", what), left };
+  return { commit: await g("commit-tree", tree, ...onto, "-m", what), left: all };
 }
 
 type InMirror = (...args: string[]) => Promise<string>;
@@ -627,10 +706,91 @@ async function isFurther(
 }
 
 /**
+ * The run's last commit that passes all a push must, in the quarantine, and how many after it don't: what
+ * those changed is then as good as uncommitted. Where it began, when none does.
+ */
+async function lastGood(apart: Clone, tip: string, env: NodeJS.ProcessEnv) {
+  const { base, mirror } = apart;
+  const refused = async (one: string) =>
+    checkIncoming(apart, one, env).then(
+      () => null,
+      (error: Error) => error.message,
+    );
+  const why = tip === base ? null : await refused(tip);
+  if (why === null) return { tip, left: [] };
+  const list = ["rev-list", "--first-parent", "--reverse", tip, `^${base}`];
+  const all = (await git(["-C", mirror, ...SAFE, ...list], hardened(env))).split("\n");
+  const line = all.filter(Boolean);
+  let [good, bad] = [0, line.length];
+  while (bad - good > 1) {
+    const middle = Math.floor((good + bad) / 2);
+    if ((await refused(line[middle - 1] as string)) === null) good = middle;
+    else bad = middle;
+  }
+  const commits = line.length - good;
+  const left: LeftOut[] = commits ? [{ path: null, commits, why: whyRefused(why) }] : [];
+  return { tip: line[good - 1] ?? base, left };
+}
+
+/** What is saved of a run: `commit` holds it all, `lost` says what went wrong. */
+interface Kept {
+  commit: string;
+  /** Its own last commit; null when that isn't known, and then no run can go on from it. */
+  tip: string | null;
+  lost: string | null;
+  left: LeftOut[];
+}
+
+/**
+ * Names what is saved in the mirror, once it has passed. For a run that did nothing, null, unless it went on
+ * from an earlier save: then that it is back where that began.
+ */
+async function keepSave(
+  clone: Clone,
+  apart: Clone,
+  attempt: Attempt,
+  { commit, tip, lost, left }: Kept,
+  env: NodeJS.ProcessEnv,
+  timeoutMs: number,
+): Promise<Saved | null> {
+  const { base, wentOn } = clone;
+  const none = commit === base;
+  const more = { ...(left.length && { left }), ...(wentOn && { wentOn }) };
+  if (none && !wentOn)
+    return lost === null && !left.length ? null : { saved: null, lost, further: false, ...more };
+  if (!none) await checkIncoming(apart, commit, env);
+  await nameSave(clone, apart, attempt, commit, env, timeoutMs);
+  const further = await isFurther(clone, attempt, env);
+  return { saved: none ? null : commit, lost, further, ...pointOf(clone, commit, tip), ...more };
+}
+
+const pointOf = ({ base, merged }: Clone, commit: string, tip: string | null) =>
+  tip === null ? {} : { point: { commit, tip, base, ...(merged && { merged }) } };
+
+/** Brings a commit from the quarantine into the mirror, as the run's saved work. */
+async function nameSave(
+  clone: Clone,
+  apart: Clone,
+  attempt: Attempt,
+  commit: string,
+  env: NodeJS.ProcessEnv,
+  timeoutMs: number,
+): Promise<void> {
+  const ref = savedRef(attempt);
+  await git(["-C", apart.mirror, ...SAFE, "update-ref", ref, commit], hardened(env));
+  // On the disk before it is said to be saved: the machine may stop at any time.
+  const safely = ["-c", "core.fsync=committed"];
+  const move = ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", apart.mirror];
+  const args = ["-C", clone.mirror, ...SAFE, ...safely, ...move, `+${ref}:${ref}`];
+  await git(args, hardened(env), timeoutMs);
+}
+
+/**
  * Saves the work of a run that handed in no PR in the mirror (savedRef): its commits and, on top, what
  * it left uncommitted (commitRest), if they pass all a push must (checkIncoming), the secret scan
- * included. When what is uncommitted doesn't, or can't be read safely, its commits alone. Null when
- * it did nothing. All of it is read and checked in a quarantine, so the mirror never holds what is
+ * included. What doesn't is left out and named, and the rest is saved: a file, or its last commits, whose
+ * changes are then uncommitted ones. When what is uncommitted can't be read safely, its commits alone. Null
+ * when it did nothing. All of it is read and checked in a quarantine, so the mirror never holds what is
  * refused, and nothing leaves this machine. With `whole`, all of it is committed already, but for what
  * that says of the rest.
  */
@@ -642,26 +802,53 @@ export async function saveWork(
   whole?: { left: string | null },
 ): Promise<Saved | null> {
   const apart = await quarantine(clone, attempt, env);
-  const ref = savedRef(attempt);
-  const keep = async (commit: string, lost: string | null): Promise<Saved | null> => {
-    if (commit === clone.base) return lost === null ? null : { saved: null, lost, further: false };
-    await checkIncoming(apart, commit, env);
-    await git(["-C", apart.mirror, ...SAFE, "update-ref", ref, commit], hardened(env));
-    const move = ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", apart.mirror];
-    await git(["-C", clone.mirror, ...SAFE, ...move, `+${ref}:${ref}`], hardened(env), timeoutMs);
-    return { saved: commit, lost, further: await isFurther(clone, attempt, env) };
-  };
+  const keep = (kept: Kept) => keepSave(clone, apart, attempt, kept, env, timeoutMs);
   try {
-    const tip = await harvest(apart, attempt, env, timeoutMs);
-    try {
-      const { commit, left } = whole
-        ? { commit: tip, ...whole }
-        : await commitRest(apart, attempt, tip, env, timeoutMs);
-      return await keep(commit, left);
-    } catch (error) {
-      const lost = (error as Error).message;
-      return await keep(tip, lost).catch(() => ({ saved: null, lost, further: false }));
+    const made = await harvest(apart, attempt, env, timeoutMs);
+    if (whole) {
+      return await keep({ commit: made, tip: null, lost: whole.left, left: [] }).catch(notSaved);
     }
+    const { tip, left } = await lastGood(apart, made, env);
+    try {
+      const rest = await commitRest(apart, attempt, tip, env, timeoutMs);
+      return await keep({ ...rest, tip, lost: null, left: [...left, ...rest.left] });
+    } catch (error) {
+      const { lost } = notSaved(error as Error);
+      return await keep({ commit: tip, tip, lost, left }).catch(notSaved);
+    }
+  } finally {
+    await rm(apart.mirror, { recursive: true, force: true });
+  }
+}
+
+const notSaved = ({ message }: Error): Saved => ({ saved: null, lost: message, further: false });
+
+/**
+ * The same of the commits alone of a run that still works, which it may add to meanwhile: null when there are
+ * none since `last`. Its git folder is checked again after they are read.
+ */
+export async function saveCommits(
+  clone: Clone,
+  attempt: Attempt,
+  env: NodeJS.ProcessEnv,
+  timeoutMs = 120_000,
+  last = clone.base,
+): Promise<Saved | null> {
+  const apart = await quarantine(clone, attempt, env);
+  try {
+    const made = await harvest(apart, attempt, env, timeoutMs);
+    if (made === last) return null;
+    await checkCloneGit(clone);
+    const { tip, left } = await lastGood(apart, made, env);
+    if (tip === last || tip === clone.base) return null;
+    return await keepSave(
+      clone,
+      apart,
+      attempt,
+      { commit: tip, tip, lost: null, left },
+      env,
+      timeoutMs,
+    );
   } finally {
     await rm(apart.mirror, { recursive: true, force: true });
   }
@@ -713,10 +900,10 @@ export async function checkIncoming(clone: Clone, tip: string, env: NodeJS.Proce
 }
 
 /** For git, the commits up to `tip` that are the run's: none that its base has, or the one it merges in. */
-export const ownCommits = ({ base, merged }: Clone, tip: string): string[] => [
-  ...[tip, `^${base}`],
-  ...(merged ? [`^${merged}`] : []),
-];
+export const ownCommits = (
+  { base, merged }: Pick<Clone, "base" | "merged">,
+  tip: string,
+): string[] => [...[tip, `^${base}`], ...(merged ? [`^${merged}`] : [])];
 
 /** Refuses any merge in the range but one of the newest base, on top of the run's own commits. */
 async function checkMerges({ mirror, merged }: Clone, range: string[], env: NodeJS.ProcessEnv) {

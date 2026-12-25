@@ -21,7 +21,7 @@ import { proofsFolder } from "../try/kept-pictures.ts";
 import { afterLastLook, nextTry } from "./again.ts";
 import { agentLine, readPlan } from "./agent-words.ts";
 import { isOver } from "./clashes.ts";
-import { claudeCode, command, startedAt } from "./claude-adapter.ts";
+import { CLONE_GONE, claudeCode, command, startedAt } from "./claude-adapter.ts";
 import { cloudBeside, forgetOthers } from "./cloud-kept.ts";
 import { endStray } from "./cloud-strays.ts";
 import { type Conversations, conversationsBeside, conversationsIn } from "./conversations.ts";
@@ -32,8 +32,9 @@ import { dropTree } from "./drop-tree.ts";
 import { NOT_SHOWN, showsFix, takenDir, takeShown } from "./evidence.ts";
 import { type Evidence, evidenceOf } from "./evidence-kept.ts";
 import { type Draft, handedText, MOST_DRAFTS, problemText, readDrafts } from "./handed-in.ts";
-import { type IsolationPlaces, mirrorOf, savedRef } from "./isolation.ts";
+import { dropSavedRef, type IsolationPlaces, mirrorOf, savedRef, savedRuns } from "./isolation.ts";
 import { plainWhy, triesOf } from "./last-try.ts";
+import { commitsLeft, filesLeft } from "./left-out.ts";
 import { isOutside } from "./outside.ts";
 import { afterPlan, PLANNED } from "./plan.ts";
 import { routingInput, toUser } from "./route.ts";
@@ -107,12 +108,15 @@ export interface RunnerDeps {
     graceMs: number;
     fetchMs?: number;
     scanRetryMs?: number;
+    /** How often what a run has committed is saved while it works. */
+    saveMs?: number;
     cloud?: CloudPlaces["timing"];
   };
 }
 
 const TIMING = {
   ...{ minuteMs: 60_000, tickMs: 5_000, graceMs: 10_000, fetchMs: 120_000, scanRetryMs: 1_000 },
+  saveMs: 5 * 60_000,
 };
 /** How often gh is asked for a run's PR to scan before the run fails for want of it. */
 const SCAN_TRIES = 3;
@@ -139,6 +143,10 @@ interface Live {
   left?: boolean;
   /** Its work is being handed in: too late for the user to stop it. */
   handingIn?: boolean;
+  /** Its latest save while it works, whose outcome the next one waits for. */
+  saving?: Promise<unknown>;
+  /** It is being recorded: its last save is part of that. */
+  ending?: boolean;
   /** Settles once its end is recorded. */
   over: PromiseWithResolvers<void>;
   /** What looks like a secret in its PR, on GitHub already: told however the run ended. */
@@ -586,6 +594,9 @@ export class Runner {
         this.#withStore((store) => store.setAttemptUsd(keyOf(live.attempt), saved));
       }
     }, this.#timing.tickMs);
+    const saver = setInterval(() => {
+      if (!live.saving) void this.#saveGoing(live);
+    }, this.#timing.saveMs ?? TIMING.saveMs);
     const noCloud = await ended
       .then(
         () => null,
@@ -594,7 +605,10 @@ export class Runner {
           throw error;
         },
       )
-      .finally(() => clearInterval(ticker));
+      .finally(() => {
+        clearInterval(ticker);
+        clearInterval(saver);
+      });
     if (noCloud) await this.#toMac(live, noCloud.message);
     else await this.#end(live, {});
   }
@@ -746,6 +760,8 @@ export class Runner {
 
   async #record(live: Live, exit: Exit): Promise<void> {
     const { attempt, work } = live;
+    live.ending = true;
+    await live.saving;
     await work?.settle();
     const outcome = exit.unstarted || !work ? { denied: [] } : work.outcome();
     await this.#said(live);
@@ -754,7 +770,7 @@ export class Runner {
     const pr = await this.#pr(live, exit, outcome);
     const verdict = withSecret(live, judge(live, exit, outcome, pr));
     const picked = await this.#picksMade(live, pr);
-    const saved = verdict.outcome === "pr" ? null : await this.#save(live);
+    await this.#keepWork(live, verdict.outcome, pr);
     await this.#keepConversation(live);
     const left = (await work?.discard()) ?? null;
     if (left) this.#write(live, `couldn't remove its clone: ${left}`);
@@ -764,7 +780,7 @@ export class Runner {
     const claimed = this.#withStore((store) =>
       store.transaction(() => {
         if (!store.endAttempt(keyOf(attempt), end)) return false;
-        keepSaid(store, live, { outcome: end.outcome, picked, decisions, saved });
+        keepSaid(store, live, { outcome: end.outcome, picked, decisions });
         const { provedAt: head } = live;
         if (head && end.outcome === "pr") store.reviewAnew({ ...keyOf(attempt), head });
         return true;
@@ -877,21 +893,118 @@ export class Runner {
     });
   }
 
-  /** Has its adapter save the work of a run that handed in no PR, before its clone goes. */
-  async #save(live: Live): Promise<Saved | null> {
+  /**
+   * Has its adapter save the work of a run that handed in no PR, before its clone goes. Noted at once, so an
+   * engine that stops right after loses nothing: one that finds the clone gone has what is noted, and one
+   * that finds it there saves it again.
+   */
+  async #keepWork(live: Live, outcome: RunOutcome, pr: number | null): Promise<Saved | null> {
     const { attempt, work } = live;
-    // Half of a change of taste is of no use to a later run.
-    if (live.look || live.plan || (live.fix && "picks" in live.fix)) return null;
-    const saved = await Promise.resolve(work?.save?.()).then(
+    // It is on its PR then, however the run ended.
+    const handedIn = outcome === "pr" || (pr !== null && !live.superseded);
+    if (handedIn) return this.#dropSaved(attempt);
+    if (!this.#saves(live)) return null;
+    const got = await Promise.resolve(work?.save?.()).then(
       (one) => one ?? null,
       (error): Saved => ({ saved: null, lost: message(error), further: false }),
     );
-    if (saved?.saved) {
+    const before = this.#withStore((store) => store.savedBy(attempt));
+    if (got?.lost === CLONE_GONE) return before ?? null;
+    if (!got) return this.#dropSaved(attempt);
+    // What was saved while it worked still stands when the last save came to nothing.
+    const stands = !got.saved && !got.point && got.lost !== null && before?.saved;
+    return this.#noteSaved(live, stands ? { ...before, lost: got.lost } : got);
+  }
+
+  /** Whether a run's work is any use to a later one: half of a change of taste isn't. */
+  #saves({ attempt, look, plan }: Live): boolean {
+    return !look && !plan && !this.#withStore((store) => store.isTasteRun(attempt));
+  }
+
+  #noteSaved(live: Live, saved: Saved): Saved {
+    const { attempt } = live;
+    this.#withStore((store) => store.transaction(() => store.keepSaved(attempt, saved)));
+    if (saved.saved) {
       const mirror = mirrorOf(this.deps.isolation, attempt.repo);
       this.#write(live, `saved its work: git fetch ${mirror} ${savedRef(attempt)}`);
     }
-    if (saved?.lost) this.#write(live, `couldn't save all its work: ${saved.lost}`);
+    const left = [filesLeft(saved.left ?? []), commitsLeft(saved.left ?? [])].filter(Boolean);
+    if (left.length) this.#write(live, `not saved as it was: ${left.join("; ")}`);
+    if (saved.lost) this.#write(live, `couldn't save all its work: ${saved.lost}`);
     return saved;
+  }
+
+  /**
+   * Forgets what was saved of a run while it worked: it handed that in, or took it back. The row goes last,
+   * and stays when the ref can't go: dropSaves then has both.
+   */
+  async #dropSaved(attempt: Attempt): Promise<null> {
+    if (!this.#withStore((store) => store.savedBy(attempt))) return null;
+    await dropSavedRef(this.deps.isolation, attempt, this.deps.env).then(
+      () => this.#withStore((store) => store.dropSaved(attempt)),
+      () => {},
+    );
+    return null;
+  }
+
+  /** Saves what a run has committed while it works, after any save of it still going. Never throws. */
+  #saveGoing(live: Live): Promise<void> {
+    const before = live.saving ?? Promise.resolve();
+    const now = before.then(async () => {
+      if (live.ending || !live.worked || !live.work?.saveNow || !this.#saves(live)) return;
+      try {
+        const saved = await live.work.saveNow();
+        if (saved) this.#noteSaved(live, saved);
+      } catch (error) {
+        this.#write(live, `couldn't save its work while it goes on: ${message(error)}`);
+      }
+    });
+    live.saving = now;
+    void now.then(() => {
+      if (live.saving === now) live.saving = undefined;
+    });
+    return now;
+  }
+
+  /**
+   * Saves what the ticket's run has committed so far, now, and answers once that is on the disk and noted:
+   * what is saved of it then, or null when it has nothing, no run goes on, or it can't be saved while it
+   * works, as one in the cloud. What it hasn't committed is saved once it has stopped (`stop`): the agent
+   * may be writing it. For a run that is ending already, it answers with its last save.
+   */
+  async saveNow({ repo, number }: TicketKey): Promise<Saved | null> {
+    const its = ({ attempt }: Live) => attempt.repo === repo && attempt.number === number;
+    const live = [...this.live.values()].find(its);
+    if (!live) return null;
+    await (live.ending ? live.over.promise : this.#saveGoing(live));
+    if (live.ending) await live.over.promise;
+    return this.#withStore((store) => store.savedBy(live.attempt)) ?? null;
+  }
+
+  /**
+   * Deletes the saved work of tickets whose work has merged, also what an engine that died never noted. A
+   * ticket closed without that keeps it: it may be all there is of it.
+   */
+  async dropSaves(): Promise<void> {
+    const over = this.#withStore((store) =>
+      store.tickets().filter((one) => one.state === "merged" && isOver(store, one)),
+    );
+    for (const repo of new Set(over.map((ticket) => ticket.repo))) {
+      const its = new Set(over.flatMap((ticket) => (ticket.repo === repo ? [ticket.number] : [])));
+      await this.#dropSavesOf(repo, its).catch((error) =>
+        console.error(`istack engine: couldn't delete saved work of ${repo}: ${message(error)}`),
+      );
+    }
+  }
+
+  async #dropSavesOf(repo: string, numbers: Set<number>): Promise<void> {
+    const { isolation, env } = this.deps;
+    for (const run of await savedRuns(isolation, repo, env)) {
+      if (numbers.has(run.number)) await dropSavedRef(isolation, run, env);
+    }
+    this.#withStore((store) => {
+      for (const number of numbers) store.dropSaved({ repo, number });
+    });
   }
 
   /**
@@ -1247,12 +1360,14 @@ function changeFor(store: TicketStore, attempt: Attempt): Fix | undefined {
 
 /** The saved work the ticket's next run gets, and how the run that left it ended. */
 function savedFor(store: TicketStore, { repo, number }: TicketKey): SavedWork | undefined {
-  const attempt = store.lastSaved(repo, number);
+  const attempt = store.goesOnFrom(repo, number);
   if (attempt === undefined) return undefined;
+  const { point, left, saved } = store.savedBy({ repo, number, attempt }) ?? {};
+  if (!saved) return undefined; // it is back where it began
   const run = store.attempts(repo, number).find((one) => one.attempt === attempt);
   const said = run?.outcome === "ticket_problem" ? "It said the ticket had a problem." : null;
   const why = said ?? plainWhy(run?.reason ?? null) ?? "It ended without a pull request.";
-  return { attempt, why };
+  return { attempt, why, ...(point && { point }), ...(left && { left }) };
 }
 
 /** The outcome of a run that didn't end well, by what caused that (WorkerOutcome). */
@@ -1285,16 +1400,14 @@ interface Leaves {
   outcome: RunOutcome;
   picked: boolean;
   decisions: KeptLog | null;
-  saved: Saved | null;
 }
 
 /** Keeps what a run handed in besides its work, by how it ended. */
 function keepSaid(store: TicketStore, live: Live, how: Leaves): void {
   const { attempt, drafts, tastes, planned } = live;
-  const { outcome, picked, decisions, saved } = how;
+  const { outcome, picked, decisions } = how;
   if (picked) store.madeTastes(attempt);
   if (decisions) store.keepDecisions(keyOf(attempt), decisions);
-  if (saved) store.keepSaved(attempt, saved);
   store.keepSpotted(attempt, drafts);
   if (outcome === "pr") keepLeft(store, attempt, tastes);
   if (outcome === "planned" && planned?.words) {

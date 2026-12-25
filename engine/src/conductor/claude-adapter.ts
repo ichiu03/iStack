@@ -49,6 +49,7 @@ import {
   toolEnv,
 } from "./claude-worker.ts";
 import { withoutMentions } from "./commit-words.ts";
+import { isFolder } from "./drop-tree.ts";
 import { ELECTRON, electronVars } from "./electron.ts";
 import { evidenceDir, PROVE } from "./evidence.ts";
 import { type Holders, holders } from "./holders.ts";
@@ -63,6 +64,7 @@ import {
   git,
   hardened,
   harvest,
+  isIn,
   isolatedClone,
   mirrorOf,
   PR_LIMITS,
@@ -70,6 +72,7 @@ import {
   pushIncoming,
   readHanded,
   SAFE,
+  saveCommits,
   saveWork,
   serial,
   unsafeToInstall,
@@ -89,6 +92,7 @@ import { answersDir, Desk, dropDesk } from "./proof-desk.ts";
 import { opensApp, placeTool } from "./prove-tool.ts";
 import { pstackSteps, stepsAgain } from "./pstack-steps.ts";
 import { publicText } from "./public-text.ts";
+import { cantGoOn, putBack } from "./put-back.ts";
 import { findSecret } from "./secrets.ts";
 import { checkSettled } from "./settled.ts";
 import { type SkillEdit, skillOf, skillRule, withSkillEdit, withSkillNote } from "./skill-edit.ts";
@@ -100,6 +104,7 @@ import {
   type Said,
   type Saved,
   type SavedWork,
+  type SavePoint,
   Superseded,
   type WorkerAdapter,
   type WorkerContext,
@@ -109,6 +114,9 @@ import {
 } from "./worker.ts";
 
 const message = (error: unknown) => (error as Error).message;
+
+/** What became of the work of a run whose clone is no longer there: only what was saved before is left. */
+export const CLONE_GONE = "its clone is gone";
 
 /** The engine's own call to GitHub, its failure an Outside one when it says so (isOutside). */
 const github = <T>(call: Promise<T>): Promise<T> =>
@@ -431,6 +439,8 @@ interface StartNote {
   bug?: boolean;
   /** The commit of the pstack it works by. */
   pstack?: string;
+  /** Its clone as claude was started in it, for an engine that takes the run over to save its work from. */
+  clone?: Clone;
 }
 
 const readNote = (log: string): Promise<StartNote> =>
@@ -451,6 +461,10 @@ export class ClaudeRun implements WorkerRun {
   /** Stops its pre-install and the question of its ticket's type; aborted by stop(), after which claude never starts. */
   protected readonly install = new AbortController();
   protected clone?: Clone;
+  /** Claude was started in it, by this engine or the one before, so its files are the run's. */
+  #worked = false;
+  /** Its last commit that is saved. */
+  #savedTip?: string;
   /** The process tree a stop signalled, for the SIGKILL that follows. */
   #tree?: number[];
   protected totals = new Totals();
@@ -483,17 +497,17 @@ export class ClaudeRun implements WorkerRun {
   async start(): Promise<{ ended: Promise<void> }> {
     const { attempt, deps, hard } = this.context;
     const tools = toolEnv(deps.env);
-    const clone = await this.ownClone(tools);
-    const fix = await this.fixToMake(clone);
-    const saved = await this.savedWork(clone);
+    const point = await this.#pointToGoOnFrom(tools);
+    const clone = await this.ownClone(tools, point);
+    const goesOn = point && (await this.#startsThere(clone, point)) ? point : undefined;
+    const fix = await this.fixToMake(clone, goesOn);
     const scripts = scriptsOf(await packageJson(clone.dir)); // before a merge: that file may clash
-    const clash = clashOf(fix);
-    if (clash) await this.#startMerge(clone, clash);
+    const saved = await this.#workBefore(clone, clashOf(fix), goesOn);
     const env: NodeJS.ProcessEnv = {
       ...runEnv(deps.env, clone.tmp, clone.dir, attempt.session),
       EVIDENCE: evidenceDir(attempt.log),
     };
-    const unsafe = fix ? await unsafeToInstall(clone, tools) : null;
+    const unsafe = await unsafeToInstall(clone, tools, saved?.back ? goesOn : undefined);
     const packages = unsafe
       ? `the engine installed no packages: ${unsafe}.`
       : await preinstall(clone, env, this.install.signal).catch(
@@ -562,10 +576,65 @@ export class ClaudeRun implements WorkerRun {
     return this.#pstack;
   }
 
-  /** Makes its private clone. */
-  protected async ownClone(tools: NodeJS.ProcessEnv): Promise<Clone> {
-    this.clone = await isolatedClone(this.context.deps.isolation, this.context.attempt, tools);
+  /** Makes its private clone, where the work it goes on from began, if there is any. */
+  protected async ownClone(tools: NodeJS.ProcessEnv, from?: SavePoint): Promise<Clone> {
+    const { deps, attempt } = this.context;
+    this.clone = await isolatedClone(deps.isolation, attempt, tools, from);
     return this.clone;
+  }
+
+  /** The saved work it goes on from; undefined when there is none, or it can only be given as a tag. */
+  async #pointToGoOnFrom(tools: NodeJS.ProcessEnv): Promise<SavePoint | undefined> {
+    const { attempt, deps, saved, log, fix } = this.context;
+    const point = saved?.point;
+    if (!point || this.onlyLooks) return undefined;
+    const settles = fix !== undefined && "review" in fix && fix.review.adapter === CLASH;
+    if (settles !== (point.merged !== undefined)) return undefined; // another kind of run's
+    const from = { repo: attempt.repo, number: attempt.number, attempt: saved.attempt };
+    const why = await cantGoOn(deps.isolation, from, point, tools).catch(message);
+    if (why) log(`attempt ${saved.attempt}'s work isn't put back, only given as a tag: ${why}`);
+    return why ? undefined : point;
+  }
+
+  /** Whether the default branch, which a ticket's first branch comes from, has gone on since the clone's start. */
+  async #isBehind({ mirror, base, baseBranch, defaultBranch }: Clone): Promise<boolean> {
+    if (baseBranch !== defaultBranch) return false;
+    const g = (...args: string[]) =>
+      git(["-C", mirror, ...SAFE, ...args], hardened(toolEnv(this.context.deps.env)));
+    return !(await isIn(g, `refs/heads/${defaultBranch}`, base));
+  }
+
+  /** Whether the clone starts where that work did, and the default branch still has what it merges in. */
+  async #startsThere({ mirror, base, defaultBranch }: Clone, point: SavePoint): Promise<boolean> {
+    if (![point.base, point.tip].includes(base)) return false;
+    const g = (...args: string[]) =>
+      git(["-C", mirror, ...SAFE, ...args], hardened(toolEnv(this.context.deps.env)));
+    return !point.merged || isIn(g, point.merged, `refs/heads/${defaultBranch}`);
+  }
+
+  /**
+   * Gets the clone ready for the agent: the work of the run before, put back as it was when this run goes on
+   * from it, and otherwise given as a tag; and the merge that a run that settles a clash finishes.
+   */
+  async #workBefore(
+    clone: Clone,
+    clash: PrClash | undefined,
+    from?: SavePoint,
+  ): Promise<SavedWork | undefined> {
+    const { deps, log } = this.context;
+    const begin = async () => (clash ? this.#startMerge(clone, clash) : "HEAD");
+    const saved = await this.savedWork(clone);
+    if (saved && from) {
+      try {
+        await putBack(clone, from, toolEnv(deps.env), begin);
+        log(`goes on from the work of attempt ${saved.attempt}, put back as it was`);
+        return { ...saved, back: true, moved: await this.#isBehind(clone) };
+      } catch (error) {
+        log(`couldn't put back attempt ${saved.attempt}'s work: ${message(error)}`);
+      }
+    }
+    if (clash) clone.begun = await begin();
+    return saved;
   }
 
   /** Whether it changes nothing: a last look, or a run that only plans. */
@@ -634,7 +703,10 @@ export class ClaudeRun implements WorkerRun {
     if (look) return lookBrief(input, look.tries, told);
     if (plan) return planBrief(input, plan.before, told);
     if (told && !told.resume.planned) return resumedBrief(input, told);
-    return buildBrief({ ...input, planned: told && newPlace(told, input.attempt.branch) });
+    return buildBrief({
+      ...input,
+      planned: told && newPlace(told, input.attempt.branch, input.saved),
+    });
   }
 
   /** Starts claude and gives it its brief; resolves once it runs, with a promise of its end. */
@@ -642,6 +714,8 @@ export class ClaudeRun implements WorkerRun {
     if (this.install.signal.aborted) throw new Error("stopped before claude started");
     const { attempt, log } = this.context;
     const id = `${attempt.repo}#${attempt.number}/${attempt.attempt}`;
+    await this.#noteStart({ clone });
+    this.#worked = true;
     log(`run ${id}: claude in ${clone.dir} on ${attempt.branch} from ${clone.base}`);
     const child = spawn("claude", args, { cwd: clone.dir, env, detached: true });
     this.#child = child; // at once, so a stop while it starts finds it
@@ -767,22 +841,27 @@ export class ClaudeRun implements WorkerRun {
     this.context.log(...lines);
   }
 
-  /** Starts the merge of the newest base in its clone, for claude to settle what clashes. */
-  async #startMerge(clone: Clone, { commit, branch, files }: PrClash): Promise<void> {
+  /** Starts the merge of the newest base in its clone, for claude to settle what clashes: startMerge's answer. */
+  async #startMerge(clone: Clone, { commit, branch, files }: PrClash): Promise<string> {
     const { deps, log } = this.context;
     const g = async (args: string[], vars: NodeJS.ProcessEnv) => {
       const env = { ...hardened(toolEnv(deps.env)), ...vars };
       return (await git(["-C", clone.dir, ...SAFE, ...args], env)).trim();
     };
-    clone.begun = await startMerge(g, commit, join(clone.tmp, "begun.index"));
+    const begun = await startMerge(g, commit, join(clone.tmp, "begun.index"));
     log(`merging ${branch} at ${commit} into it; files that clash: ${files.length}`);
+    return begun;
   }
 
   /**
    * For a fix run: what it changes its PR for, its clone checked to start at the commit reviewed, if one
-   * was. For one that settles a clash, also what clashes now, with the newest base in the clone (bringBase).
+   * was. For one that settles a clash, also what clashes now, with the newest base in the clone (bringBase),
+   * or the one that the work it goes on `from` merges in.
    */
-  protected async fixToMake(clone: Clone): Promise<(Fix & { body: string }) | undefined> {
+  protected async fixToMake(
+    clone: Clone,
+    from?: SavePoint,
+  ): Promise<(Fix & { body: string }) | undefined> {
     const { attempt, deps, fix } = this.context;
     if (!fix) return undefined;
     if ("review" in fix && clone.base !== fix.head) {
@@ -794,7 +873,10 @@ export class ClaudeRun implements WorkerRun {
     const settles = "review" in fix && fix.review.adapter === CLASH && !this.onlyLooks;
     if (!settles) return { ...fix, body };
     const env = toolEnv(deps.env);
-    const to = { branch: clone.defaultBranch, commit: await defaultTip(clone, env) };
+    const to = {
+      branch: clone.defaultBranch,
+      commit: from?.merged ?? (await defaultTip(clone, env)),
+    };
     const clash = await prClash(clone.mirror, clone.base, to, env);
     if (!clash.files.length) throw new Error(`PR #${fix.pr} no longer clashes with ${to.branch}`);
     await bringBase(clone, to.commit, env);
@@ -907,7 +989,8 @@ export class ClaudeRun implements WorkerRun {
    */
   async recover(): Promise<void> {
     const { pid, session, log, usd } = this.context.attempt;
-    const { earlier } = await readNote(log);
+    const { earlier, clone } = await readNote(log);
+    if (clone) await this.#takeClone(clone);
     if (earlier) {
       this.#without(new Set(earlier));
       this.#usd = usd > 0 ? usd : undefined; // as last seen live; $0 may be a cost nobody could tell
@@ -918,6 +1001,19 @@ export class ClaudeRun implements WorkerRun {
     const deadline = Date.now() + this.context.deps.graceMs;
     while (tree.some(alive) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
     signal(tree, "SIGKILL", tree);
+  }
+
+  /**
+   * The clone claude was started in, by an engine that is gone. A disk's own number can change when the machine
+   * starts again, so it is the one the clones' folder has now.
+   */
+  async #takeClone(clone: Clone): Promise<void> {
+    const { attempt, deps } = this.context;
+    const disk = await lstat(deps.isolation.workDir).catch(() => null);
+    const identity = { ino: clone.identity.ino, dev: disk?.dev ?? clone.identity.dev };
+    const [mirror, dir] = [mirrorOf(deps.isolation, attempt.repo), attempt.worktree];
+    this.clone = { ...clone, identity, mirror, dir, gitDir: join(dir, ".git") };
+    this.#worked = true;
   }
 
   /**
@@ -1044,8 +1140,21 @@ export class ClaudeRun implements WorkerRun {
   async save(): Promise<Saved | null> {
     const clone = this.clone;
     const { attempt, deps } = this.context;
-    if (!clone || !this.#child || this.onlyLooks) return null;
+    if (!clone || !this.#worked || this.onlyLooks) return null;
+    if (!(await isFolder(clone.dir))) return { saved: null, lost: CLONE_GONE, further: false };
     return serial(clone.mirror, () => saveWork(clone, attempt, toolEnv(deps.env), deps.fetchMs));
+  }
+
+  /** Its commits so far (saveCommits), while claude works on. */
+  async saveNow(): Promise<Saved | null> {
+    const clone = this.clone;
+    const { attempt, deps } = this.context;
+    if (!clone || !this.#worked || this.onlyLooks) return null;
+    const saved = await serial(clone.mirror, () =>
+      saveCommits(clone, attempt, toolEnv(deps.env), deps.fetchMs, this.#savedTip),
+    );
+    this.#savedTip = saved?.point?.tip ?? this.#savedTip;
+    return saved;
   }
 
   async pr(opened: boolean, note?: string): Promise<number | null> {

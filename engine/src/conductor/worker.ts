@@ -11,6 +11,7 @@ import type { Row } from "../mistakes.ts";
 import type { ReviewResult } from "../review/result.ts";
 import type { PrClash } from "./clash-run.ts";
 import type { IsolationPlaces } from "./isolation.ts";
+import type { LeftOut } from "./left-out.ts";
 import type { Undone } from "./undo-words.ts";
 
 /**
@@ -201,6 +202,23 @@ export interface SavedWork {
   why: string;
   /** The branch this run starts from has moved on since that work began (its adapter says so). */
   moved?: boolean;
+  /** Where a run can go on from it; without it, or `back`, the work is only given as a tag. */
+  point?: SavePoint;
+  /** What of it couldn't be saved. */
+  left?: LeftOut[];
+  /** It is back in the run's clone as it was left: commits as commits, the rest uncommitted (its adapter says so). */
+  back?: boolean;
+}
+
+/** A run's work as it is saved: enough to put it back as it was. */
+export interface SavePoint {
+  /** All of it, in one commit (savedRef): `tip` itself when nothing was uncommitted. */
+  commit: string;
+  /** The run's own last commit, and the one it began from. */
+  tip: string;
+  base: string;
+  /** The default branch's commit it merges in, for a run that settles a clash. */
+  merged?: string;
 }
 
 /** What became of the work of a run that handed in no PR: the commit it is saved as, and why any of it isn't. */
@@ -209,6 +227,12 @@ export interface Saved {
   lost: string | null;
   /** What is saved is neither what the run started from nor what a run of the ticket saved before. */
   further: boolean;
+  /** The files and commits it leaves out, each with why. */
+  left?: LeftOut[];
+  /** Where the next run can go on from. */
+  point?: SavePoint;
+  /** The run itself went on from an earlier save, so the next one goes on from this, further or not. */
+  wentOn?: boolean;
 }
 
 /** What a run said besides its PR, in its own words; null for what it didn't say. */
@@ -308,6 +332,11 @@ export interface WorkerRun {
    * when the adapter can't.
    */
   save?(): Promise<Saved | null>;
+  /**
+   * Saves what it has committed so far while it goes on, or answers null when that is nothing new. What is
+   * uncommitted isn't read: the agent may be writing it. Absent when the adapter can't.
+   */
+  saveNow?(): Promise<Saved | null>;
   /** Whether it had to show its ticket's bug on the old version first (proof-brief.ts). */
   showsBug?(): Promise<boolean>;
   /** What a last look found, in the agent's words; null when it said nothing. */
