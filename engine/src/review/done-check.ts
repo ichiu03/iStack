@@ -298,7 +298,7 @@ function ticketProblem(facts: PrFacts, criteria: Criterion[]): string | null {
   if (facts.closes.length === 0)
     return "the PR closes no ticket, so it has no done criteria to check";
   if (facts.closes.length > 1) {
-    return `the PR closes ${facts.closes.length} tickets (${facts.closes.map((n) => `#${n}`).join(", ")}); the done check reads one`;
+    return `the PR closes ${facts.closes.length} tickets (${facts.closes.map((n) => `#${n}`).join(", ")}); iStack checks one`;
   }
   if (facts.routed !== undefined && facts.closes[0] !== facts.routed) {
     return `the PR closes ticket #${facts.closes[0]}, not #${facts.routed}, the one it was run for`;

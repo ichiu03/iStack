@@ -140,7 +140,8 @@ const message = (error: unknown) => (error as Error).message;
 /** Why the daily limit holds a review up, and when it starts. */
 function cappedWords({ cap, unknown }: ClaimTerms): string {
   if (unknown !== undefined) return `${unknown}; it starts once that is put right`;
-  if (cap === 0) return "the daily limit is $0, so nothing may run; it starts once you raise it";
+  if (cap === 0)
+    return "the daily limit is $0, so nothing may run; it starts once you switch the limit off in the settings";
   return `the daily limit of $${cap} is reached; it starts when there is room, or tomorrow`;
 }
 

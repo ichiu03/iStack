@@ -204,22 +204,11 @@ const RETRY = /^retry after attempt /;
 /** ... or someone else had a hand in one of its small pull requests (piece-words.ts, `theirsWords`). */
 const THEIRS = /^attempt \d+ waiting: someone else /;
 
-/** Why nothing can take a ticket, by how its reason ends (route.ts, `decideRoute`). */
-const NOT_TAKEN: [RegExp, string][] = [
-  [
-    /(?:^|; )size [^;]+: too big: split it$/,
-    "Its size label stops it: take that off on GitHub and try again, unless it holds more than one result.",
-  ],
-  [
-    /(?:^|; )no size: too big: split it$/,
-    "It had no size, which tickets no longer need: try again.",
-  ],
-  [/(?:^|; )no routing rule matches$/, "No routing rule says who takes it now."],
-];
-
-/** Why no agent can take a ticket now, by the reason routing gave it to the user for. */
+/** Why no agent can take a ticket now, by the reason routing gave it to the user for (route.ts, `decideRoute`). */
 export const cantStart = (reason: string): string =>
-  NOT_TAKEN.find(([pattern]) => pattern.test(reason))?.[1] ?? "No agent can take it now.";
+  /(?:^|; )no routing rule matches$/.test(reason)
+    ? "No routing rule says who takes it now."
+    : "No agent can take it now.";
 
 /** What `decideRoute` wrote at the end of a retry's reason, after the run's own words. */
 const ROUTED = /^.*; ((?:any ticket|(?:type|risk|size|complexity) [^;→]*) → .*)$/s;

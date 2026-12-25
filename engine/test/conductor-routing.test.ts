@@ -1,10 +1,11 @@
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { fakeGh, issue, FAKE_REPO as R, world } from "../../test-support/github-fake.ts";
 import { manyRules } from "../../test-support/many-rules.ts";
+import { withNobodysRule } from "../../test-support/nobodys-rule.ts";
 import type { RunIssue } from "../../test-support/worker-fake.ts";
 import { EFFORTS, type Ticket } from "../src/api.ts";
 import {
@@ -59,6 +60,11 @@ async function input(unavailable: Record<string, string> = {}): Promise<RoutingI
   const table = await readRoutingTable(REGISTRY);
   return { table, unavailable: new Map(Object.entries(unavailable)) };
 }
+/** The same with one kind of ticket that no agent can take. */
+const oneNobodys = async (): Promise<RoutingInput> => ({
+  table: parseRoutingTable(withNobodysRule(await readFile(REGISTRY, "utf8"))),
+  unavailable: new Map(["codex", "devin"].map((agent) => [agent, `${agent} is off`])),
+});
 
 /** A table with several rules, every agent available. */
 const several = (): RoutingInput => ({ table: manyRules(), unavailable: new Map() });
@@ -277,17 +283,16 @@ describe("effort", () => {
   });
 });
 
-describe("too big", () => {
-  it.each([
-    ["L", "size L: too big: split it"],
-    ["XL", "size XL: too big: split it"],
-    ["constructor", "size constructor: too big: split it"],
-    ["toString", "size toString: too big: split it"],
-  ])("sends size %s to the user", async (size, reason) => {
-    const { state, route } = decideRoute(labels("feature", "low", size), await input());
-    expect(state).toBe("needs_user");
-    expect(route).toMatchObject({ agent: null, reason });
-  });
+describe("size", () => {
+  it.each(["L", "XL", "constructor", "toString"])(
+    "stops nothing: one labelled %s goes where any other does",
+    async (size) => {
+      const now = await input();
+      const any = decideRoute(labels("feature", "low", null), now);
+      expect(any).toMatchObject({ state: "awaiting_approval", route: { agent: "claude-code" } });
+      expect(decideRoute(labels("feature", "low", size), now)).toEqual(any);
+    },
+  );
 });
 
 describe("repo", () => {
@@ -366,10 +371,10 @@ describe("routing the store", () => {
 
   it("routes new open tickets of the repo, stores the route and moves the state", async () => {
     store.upsert(facts(1), T0);
-    store.upsert(facts(2, { size: "L" }), T0);
+    store.upsert(facts(2, { type: "research" }), T0);
     store.upsert(facts(3, { github: "closed" }), T0);
     store.upsert(facts(4, { repo: "other/repo" }), T0);
-    const result = routeTickets(store, R, await input(), T1);
+    const result = routeTickets(store, R, await oneNobodys(), T1);
     expect(result).toMatchObject({ repo: R, routed: [1], needs_user: [2], withdrawn: [] });
     const byNumber = (n: number, repo = R) =>
       result.tickets.find((t) => t.number === n && t.repo === repo);
@@ -418,9 +423,9 @@ describe("routing the store", () => {
   });
 
   it("requeues a needs_user ticket as new, dropping its route, and refuses any other", async () => {
-    store.upsert(facts(1, { size: "L" }), T0);
+    store.upsert(facts(1, { type: "research" }), T0);
     store.upsert(facts(2), T0);
-    routeTickets(store, R, await input(), T0);
+    routeTickets(store, R, await oneNobodys(), T0);
     expect(requeue(store, R, 1, T1)).toMatchObject({ state: "new", route: null });
     expect(store.routedTickets()[0]).toMatchObject({ state: "new", route: null });
     expect(() => requeue(store, R, 2, T1)).toThrow(

@@ -377,11 +377,11 @@ describe("a CI run that succeeded without its required job", FLOW, () => {
     await lowPasses();
     lists(jobs, total);
     const said = `run 900 concluded success, but ${but}`;
-    expect(await look(m)).toBe(`the done check didn't pass: CI hasn't passed on the head: ${said}`);
+    expect(await look(m)).toBe(`it isn't ready: CI hasn't passed on the head: ${said}`);
     expect(m.asked()).toEqual([]);
     const { recommended, why } = (await m.catchUp()).waiting[0] ?? {};
     expect(recommended).toEqual({ pick: "Don't merge it yet.", why: `CI ${said}.` });
-    expect(why).toBe(`CI ${said}. Its review passed, but the done check didn't.`);
+    expect(why).toBe(`CI ${said}. The final check passed it, but it isn't ready yet.`);
 
     // A job that nothing requires may be skipped.
     lists([job("check", "success"), units, job("app", "skipped", 34)]);

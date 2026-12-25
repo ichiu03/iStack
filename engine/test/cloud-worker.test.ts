@@ -110,17 +110,17 @@ describe("a ticket's run in the cloud", () => {
         CLAUDE_CODE_SUBAGENT_MODEL_FORCE: "1",
         CLAUDE_CODE_EFFORT_LEVEL: given("--effort"),
       });
-      expect(call?.brief).toContain("The run is stopped at 68 min or $15.00");
+      expect(call?.brief).toContain("The run is stopped at 180 min or $37.50");
       expect(Object.keys(run?.inputs ?? {})).toEqual([
         ...["request_id", "public_key", "parcel", "parcel_key"],
       ]);
-      expect(world.asked(run as HubRun).request).toMatchObject({ usd: "15.00", minutes: "68" });
+      expect(world.asked(run as HubRun).request).toMatchObject({ usd: "37.50", minutes: "180" });
       for (const hidden of [
         "TICKET-WORDS",
         "istack/7",
         "Its page",
         "claude-opus",
-        "15.00",
+        "37.50",
         MARKER,
       ]) {
         expect(world.public()).not.toContain(hidden);
@@ -316,7 +316,7 @@ cp "$box/../run.playbooks/skills/figure-it-out/SKILL.md" playbook.md; commit 'Wh
       await world.approve();
       await world.go();
       expect(world.attempts()).toMatchObject([
-        { outcome: "killed", reason: "past its time budget, 68 min", usd: 15 },
+        { outcome: "killed", reason: "past its time budget, 180 min", usd: 37.5 },
       ]);
     },
     SLOW,

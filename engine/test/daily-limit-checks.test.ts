@@ -75,7 +75,8 @@ describe("at the daily limit", FLOW, () => {
     expect(await day(0)).toBe("in_review");
     expect(await day(2)).toBe("in_review"); // not the day after, so it was only a dear day
     expect(await day(1)).toBe("needs_user");
-    const why = /^the check of PR #\d+ doesn't fit in a day: .* raise the limit or switch it off/;
+    const why =
+      /^the check of PR #\d+ doesn't fit in a day: .* switch the limit off in the settings/;
     expect(w.ticket().route?.reason).toMatch(why);
     await day(1);
     expect(signals).toHaveLength(3);

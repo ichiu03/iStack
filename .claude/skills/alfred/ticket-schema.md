@@ -4,7 +4,7 @@ A ticket has these sections and no others, under the headings of `.github/ISSUE_
 The agent gets it plus `AGENTS.md`, nothing else, and "done" locks at the user's yes.
 
 One file per ticket, `NN-<slug>.md`. `#T01` stands for draft 01 of the same folder until it is filed.
-`file-drafts.sh` makes the labels from the draft's `type:`, which picks the agent's playbook and stays out
+`file-drafts.sh` makes the labels from the draft's `type:`, which says what kind of work it is and stays out
 of the text, and from these two lines:
 
 Label sections: Risk=risk

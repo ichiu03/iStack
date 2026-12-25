@@ -362,10 +362,10 @@ export class Runner {
    */
   async cloudRoom(repo: string): Promise<CloudRoom | undefined> {
     if (!(await isOwnRepo(repo))) return undefined;
-    const { cloud, at_once } = await readCloud(this.deps.settingsFile);
+    const { cloud } = await readCloud(this.deps.settingsFile);
     if (cloud === "off") return undefined;
     const agents = (this.deps.adapters ?? WORKERS).filter((one) => one.cloud);
-    return { agents: agents.map((one) => one.agent), at_once };
+    return { agents: agents.map((one) => one.agent) };
   }
 
   /** The agents this engine can run: those with an adapter. */
@@ -860,7 +860,7 @@ export class Runner {
 
   /**
    * Counts what the run has spent since the last look, its helpers' too, and stops it for a while once the
-   * daily limit is reached or nothing has been heard of it for long. One in the cloud goes by its own limits,
+   * daily limit is reached or nothing has been heard of it for long. One in the cloud goes by its own limit,
    * this Mac asleep or not.
    */
   async #look(live: Live): Promise<void> {
@@ -904,7 +904,7 @@ export class Runner {
 
   /**
    * How the daily limit holds up all runs now; null while there is room. Asked twice before it holds up any, as the
-   * user may have raised it or switched it off after it was read and before the day's cost was.
+   * user may have switched it off after it was read and before the day's cost was.
    */
   async #overLimit(live: Live) {
     return (await this.#limitNow(live)) && this.#limitNow(live);

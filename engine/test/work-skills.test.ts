@@ -62,8 +62,6 @@ describe("the worker's brief", () => {
       "If a choice can be undone, make it and write down why in the PR.",
       "In the PR, name the pstack rules you followed where they changed a decision.",
       // pstack's bug-fix, step 1, and diagnosing-bugs
-      "Force a hard bug to show before giving up on it.",
-      "don't pass a guess off as a fix",
       // what wins over pstack
       "This whole brief wins over anything pstack says.",
       "You lead this ticket and own its result, whoever wrote the code",

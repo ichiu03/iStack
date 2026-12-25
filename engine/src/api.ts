@@ -70,8 +70,8 @@ export interface LookSetting {
  */
 export interface CloudSetting {
   cloud: Voice;
-  /** The most runs there at once: `cloud_at_once` in the settings file. The Mac's have their own. */
-  at_once: number;
+  /** Where a run there ends (cloud-limits.ts). */
+  limit: { minutes: number; usd: number };
   /** Why it is off for a repo that can't have it, whatever is saved; left out for iStack's own. */
   why?: string;
 }
@@ -326,7 +326,7 @@ export interface SyncResult {
 
 /**
  * Where the conductor sends a ticket, and why. A ticket in `awaiting_approval` has one with an
- * agent; one in `needs_user` has only the reason (too big, or no agent available); a `new` ticket
+ * agent; one in `needs_user` has only the reason (no agent available); a `new` ticket
  * has none.
  */
 export interface Route {

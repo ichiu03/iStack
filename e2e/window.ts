@@ -1,6 +1,7 @@
 // The window for the e2e tests: the built app on a temp world (a fake gh and claude, its own store,
 // ledger, settings and port; never ~/.istack), opened in one look, and found only by view.ts's IDS,
 // so the same tests run in every look.
+
 import { execFile } from "node:child_process";
 import { copyFile, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -19,6 +20,7 @@ import { readRepo } from "../engine/src/registry.ts";
 import { issue, writeWorld } from "../test-support/github-fake.ts";
 import { engineHealth, freePort } from "../test-support/helpers.ts";
 import { writeLedger } from "../test-support/ledger-fixtures.ts";
+import { NOBODYS, withNobodysRule } from "../test-support/nobodys-rule.ts";
 import { greenWorld, type PrWorld } from "../test-support/pr-fake.ts";
 import { switchReviews } from "../test-support/review-world.ts";
 import { windowGhBin } from "../test-support/window-gh-cli.ts";
@@ -47,11 +49,11 @@ export const docsIssue = (n: number, title: string): fakes.RunIssue => ({
   body: BODY,
 });
 const FEATURE = ["status:triage", "type:feature", "risk:medium"];
-/** A docs ticket with all its sections, a feature with none, and one too big to route. */
+/** A docs ticket with all its sections, a feature with none, and one that no agent can take. */
 export const TICKETS: fakes.RunIssue[] = [
   { ...issue(21, fakes.DOCS_TICKET, { title: "Say what the app does" }), body: BODY },
   issue(22, [...FEATURE, "complexity:medium", "size:M"], { title: "Show the total in the title" }),
-  issue(23, [...FEATURE, "size:L"], { title: "Rewrite the engine in another language" }),
+  issue(23, NOBODYS, { title: "Rewrite the engine in another language" }),
 ];
 
 export interface Setup {
@@ -227,7 +229,7 @@ async function open(setup: Setup): Promise<Shown> {
   const port = await freePort();
   const registry = join(w.dir, "agents.yaml");
   const text = await readFile(fakes.REGISTRY, "utf8");
-  await writeFile(registry, switchReviews(text, setup.reviews ?? true));
+  await writeFile(registry, withNobodysRule(switchReviews(text, setup.reviews ?? true)));
   await copyFile(join(dirname(fakes.REGISTRY), "prices.yaml"), join(w.dir, "prices.yaml"));
   const env = { ...fakes.engineEnv(w, port), ISTACK_NO_FOCUS: "1", ISTACK_REGISTRY: registry };
   const shown = new Shown(setup.look, w, port, env);

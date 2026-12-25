@@ -51,7 +51,7 @@ function trivialAgain(file: string, answer?: TrivialAnswer): string {
 export const stepsAgain = ({ log, base, trivial }: StepsInput): string =>
   `- Keep a decision log as before, in a new file: \`${decisionsFile(log)}\`. Start it with the same first
   line, and log only this run's decisions.
-- The comment step is due again before you hand in. Its scope is \`git diff ${base}\` now.
+- The comment step is due again before you hand in the big pull request. Its scope is \`git diff ${base}\` now.
 ${trivialAgain(saidFiles(log).trivial, trivial)}`;
 
 /** The brief's part on them. */
@@ -69,13 +69,13 @@ Follow \`${dir}/skills/show-me-your-work/SKILL.md\`. What differs here:
 - You can't open your transcript or another vendor's model: check the rows against what you did, and
   leave the cross-model review out.
 
-## Before you hand in: the comment step
+## Before you hand in the big pull request: the comment step
 Once your checks pass and your work is committed, follow \`${dir}/skills/no-comments/SKILL.md\` on the code you changed. What differs
 here:
 - The scope is this run's diff: \`git diff ${base}\`.
 - Spawn Comment Sicko with the Agent tool, as \`pstack:comment-sicko\` (\`${dir}/agents/comment-sicko.md\`),
-  and give it that scope. This one spawn is required, on a ticket of any size${refusedOf(trivial) ? "" : " but a trivial one"}: here
-  this brief wins over what \`AGENTS.md\` says of subagents. Change nothing until it is done.
+  and give it that scope. This one spawn is required, on a ticket of any size${refusedOf(trivial) ? "" : " but a trivial one"}.
+  Change nothing until it is done.
 - Its rules say what stays. Nobody is here to approve and nothing is pre-approved, so take the skill's
   unattended way and never wait for an answer.
 - In the PR, under \`## What and why\`, list each comment it may not delete, and each constraint it left

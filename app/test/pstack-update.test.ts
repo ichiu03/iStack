@@ -55,10 +55,10 @@ async function windowWith(waiting: PstackWaiting | null) {
 }
 
 describe("a newer pstack with something odd in it", () => {
-  it("is a card above the tickets, and opens on what is odd with both choices", async () => {
+  it("is a card under the tickets, and opens on what is odd with both choices", async () => {
     const { cards, open, view } = await windowWith(ODD);
-    expect(cards()).toEqual(["pstack-update", idOf(10)]);
-    expect(view().groups[0]?.cards[0]).toMatchObject({
+    expect(cards()).toEqual([idOf(10), "pstack-update"]);
+    expect(view().groups[0]?.cards[1]).toMatchObject({
       line: "New: It adds a step",
       number: "pstack",
     });
@@ -140,7 +140,7 @@ it("says when no look for a newer one has worked for a week, which the user only
   const why = ["iStack couldn't look for a newer pstack since December 17"];
   const none = { id: 0, version: "", usable: false, changed: "", why };
   const { given, open, press, view } = await windowWith(none);
-  expect(view().groups[0]?.cards[0]?.title).toBe("iStack can't look for a newer pstack");
+  expect(view().groups[0]?.cards[1]?.title).toBe("iStack can't look for a newer pstack");
   await open();
   expect(view().notice).toMatchObject({
     ...{ action: "Got it", other: null },

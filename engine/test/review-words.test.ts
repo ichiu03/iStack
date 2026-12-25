@@ -112,7 +112,7 @@ it.each([
   "claude ended: Please run /login",
   `the review of PR #${PR} was blocked: its script says so when claude exited 1`,
   "the PR has conflicts, so CI won't run on it until its branch is updated",
-  "size L: too big: split it",
+  "no routing rule matches",
 ])("leaves the engine's and a review's own words: %s", (text) => {
   expect(reviewWords(text)).toBe(text);
 });

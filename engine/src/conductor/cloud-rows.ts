@@ -38,8 +38,8 @@ export interface CloudStore {
   setCloudStopping(run: AttemptOf): void;
   /** All found of a run that may still have worked on GitHub counts at `usd`; `over`: nothing of it does now. */
   endStray(run: AttemptOf & { usd: number; over: boolean }): void;
-  /** Runs of `agent` that haven't ended, in the cloud or on the Mac. */
-  runningIn(place: "cloud" | "mac", agent: string): number;
+  /** Runs of `agent` on the Mac that haven't ended. */
+  runningOnMac(agent: string): number;
   /**
    * Makes `owner` the engine of an open run, if it is still that of the one that is gone: of two engines
    * only one goes on with it.
@@ -69,9 +69,8 @@ export function cloudStore(db: DatabaseSync): CloudStore {
   const stopping = db.prepare(`UPDATE cloud_runs SET stopping = 1 WHERE ${run}`);
   const counts = db.prepare(`UPDATE attempts SET usd = max(usd, :usd) WHERE ${run}`);
   const going = db.prepare(
-    `SELECT count(cloud_runs.attempt) AS cloud, count(*) AS runs
-      FROM attempts LEFT JOIN cloud_runs USING (repo, number, attempt)
-      WHERE ended_at IS NULL AND agent = :agent`,
+    `SELECT count(*) AS runs FROM attempts LEFT JOIN cloud_runs USING (repo, number, attempt)
+      WHERE ended_at IS NULL AND agent = :agent AND cloud_runs.attempt IS NULL`,
   );
   const take = db.prepare(
     `UPDATE attempts SET owner_pid = :pid, owner_started = :started
@@ -104,10 +103,7 @@ export function cloudStore(db: DatabaseSync): CloudStore {
       if (over) state.run({ ...key(of), state: "finished" });
       counts.run({ ...key(of), usd });
     },
-    runningIn(place, agent) {
-      const { cloud, runs } = going.get({ agent }) as { cloud: number; runs: number };
-      return place === "cloud" ? cloud : runs - cloud;
-    },
+    runningOnMac: (agent) => (going.get({ agent }) as { runs: number }).runs,
     takeOver(of, { pid, started }) {
       const was = { was_pid: of.owner_pid, was_started: of.owner_started };
       return take.run({ ...key(of), ...was, pid, started }).changes === 1;

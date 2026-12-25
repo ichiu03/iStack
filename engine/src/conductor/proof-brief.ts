@@ -75,7 +75,7 @@ const onScreen = ({ log, tool: { command, guide, web } }: ProofInput) =>
 /** How a run shows what it did, before it hands in. */
 export const proofSection = (
   input: ProofInput,
-): string => `## Before you hand in: show that it works
+): string => `## Before you hand in the big pull request: show that it works
 Once your checks pass and your work is committed, use your change the way the user will, on sample data:
 ${onScreen(input)}
 - Nothing on screen changed: run the changed thing itself, on made-up data: \`${input.tool.command} <name> --run "<program>" ["<word>" …]\`.
@@ -92,5 +92,5 @@ ${input.bug ? showBug(input) : ""}`;
 
 /** What a run that goes on with an earlier one's conversation is told of it. */
 export const proofAgain = ({ log, bug }: ProofInput): string =>
-  `- Show that it works again before you hand in, on your finished code. What you showed before is kept, but
+  `- Show that it works again before you hand in the big pull request, on your finished code. What you showed before is kept, but
   $EVIDENCE is a new, empty folder, and steps files go in \`"${outbox(log)}"\`; quote the path in a command.${bug ? "\n  For the bug: exactly the steps that showed it before, as `bug-after`." : ""}`;

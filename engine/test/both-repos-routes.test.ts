@@ -1,11 +1,13 @@
 // Which repo a request to the engine is about, with iStack on two (engine/src/which-repo.ts): the one it
 // names, iStack's own when it names none, and none that isn't on.
+
 import { writeFile } from "node:fs/promises";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { type BothRepos, bothRepos } from "../../test-support/both-repos-world.ts";
 import { ON, OWN, SECOND } from "../../test-support/repo-pair.ts";
 import { TICKET } from "../../test-support/review-world.ts";
 import { type AutopilotView, type Board, type CloudSetting, ROUTES } from "../src/api.ts";
+import { CLOUD_LIMIT } from "../src/conductor/cloud-limits.ts";
 
 const FLOW = { timeout: 60_000 };
 const SOON = { timeout: 20_000 };
@@ -135,9 +137,9 @@ it(
   FLOW,
   async () => {
     await b.settings(`${ON}cloud=on\n`);
-    expect(await b.get<CloudSetting>(ROUTES.cloud)).toEqual({ cloud: "on", at_once: 5 });
+    expect(await b.get<CloudSetting>(ROUTES.cloud)).toEqual({ cloud: "on", limit: CLOUD_LIMIT });
     const theirs = await b.get<CloudSetting>(ROUTES.cloud, SECOND);
-    expect(theirs).toEqual({ cloud: "off", at_once: 5, why: NO_CLOUD });
+    expect(theirs).toEqual({ cloud: "off", limit: CLOUD_LIMIT, why: NO_CLOUD });
     expect(await b.ask("PUT", ROUTES.cloud, { repo: SECOND, cloud: "on" })).toEqual({
       status: 409,
       body: { error: NO_CLOUD },

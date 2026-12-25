@@ -415,7 +415,7 @@ export async function readiness(
     // Before the label: the user moves its head, which the label is for.
     stuck,
     [label, label_why],
-    [!page.done, `the done check didn't pass: ${page.reasons.join("; ")}`],
+    [!page.done, `it isn't ready: ${page.reasons.join("; ")}`],
     // Being behind is what the check on the newest code settles.
     again && view.mergeStateStatus === "BEHIND" ? null : blocked(view),
     asks.final,

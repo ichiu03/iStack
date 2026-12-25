@@ -58,6 +58,7 @@ it("hides nothing from who checks a small one, or from its agent", async () => {
     expect(text).not.toMatch(/<!--|-->/);
   }
   expect(read({ ticket: reviewTicket(small) })).toContain("It works.");
+  expect(small.body).toContain("are the builder's own words, not the user's");
   const refused = [{ question: "<!-- no", why: "it names code" }];
   const news = w.inStore((store) => questionsNews(store.questions(w.key), refused));
   expect(news).not.toMatch(/<!--|-->/);

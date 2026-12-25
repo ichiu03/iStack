@@ -1,6 +1,6 @@
 // The user's settings file, shared with Alfred's voice-mode.sh: `key=value` lines outside the repo.
 // Keys: `voice=on|off`, `look=arcade|kitchen|midnight`, `auto_merge=on|off`, `daily_limit=on|off`,
-// `outside_reviewer=<a login on GitHub>`, `planted=on|off`, `planted_every=<1 to 999>`, `cloud=on|off`, `cloud_at_once=<1 to 99>`, `cloud_key=<a public key>` (`pnpm cloud-key`),
+// `outside_reviewer=<a login on GitHub>`, `planted=on|off`, `planted_every=<1 to 999>`, `cloud=on|off`, `cloud_key=<a public key>` (`pnpm cloud-key`),
 // `names=Bob,Ricky,…`, `agent.<name>=on|off`, `role.<role>.model=<a model id>`, `role.<role>.effort=low|medium|high`,
 // `repo.<owner>/<name>=on|off` (another repo to work on: read in repos.ts, written by hand). Unknown lines are kept, like the `effort=`
 // an older version saved.
@@ -23,6 +23,7 @@ import {
   type Voice,
   type VoiceSetting,
 } from "./api.ts";
+import { CLOUD_LIMIT } from "./conductor/cloud-limits.ts";
 import { readPublicKey } from "./conductor/cloud-seal.ts";
 import { readLines } from "./lines.ts";
 import { cleanNames, faultOf } from "./names.ts";
@@ -174,14 +175,9 @@ export const readOutsideReviewer = async (file: string): Promise<string> =>
 export const writeOutsideReviewer = (file: string, login: string) =>
   writeSetting(file, "outside_reviewer", login);
 
-/** How many runs may be in the cloud at once unless the user says; GitHub's free plan runs 20 jobs. */
-const CLOUD_AT_ONCE = 5;
-
-/** Whether tickets run in the cloud, which only a valid `on` says, and how many at once. */
+/** Whether tickets run in the cloud, which only a valid `on` says, and the limit of a run there. */
 export async function readCloud(file: string): Promise<CloudSetting> {
-  const cloud = await readOneOf<Voice>(file, "cloud", ["on", "off"], "off");
-  const saved = (await readSetting(file, "cloud_at_once")) ?? "";
-  return { cloud, at_once: /^[1-9]\d?$/.test(saved) ? Number(saved) : CLOUD_AT_ONCE };
+  return { cloud: await readOneOf<Voice>(file, "cloud", ["on", "off"], "off"), limit: CLOUD_LIMIT };
 }
 
 /**

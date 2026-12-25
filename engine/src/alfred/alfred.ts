@@ -556,7 +556,7 @@ export class Alfred {
     if (!over) return;
     if (over.unknown !== undefined || over.cap === 0) throw new Refusal(409, moneyWords(over).why);
     const today = `${dollars(over.spent)} of today's ${dollars(over.cap)} limit is spent`;
-    throw new Refusal(409, `${today}: try again tomorrow, or raise the limit`);
+    throw new Refusal(409, `${today}: try again tomorrow, or switch the limit off in the settings`);
   }
 
   #usedUp(): string {

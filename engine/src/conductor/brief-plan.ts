@@ -79,7 +79,7 @@ ${part(input.pstack)}${part(input.questions)}
 ## This run
 ${placeOf(news, branch)}
 - This clone is read-only and nothing in it is kept. Don't change, commit or build anything.
-- ${limitsLine(attempt)}
+- ${limitsLine(attempt, "looks")}
 ${packages ? `- Packages: ${packages}\n` : ""}${alreadyLeft(input.left)}${saved ? `- What attempt ${saved.attempt} left without handing it in is the tag \`${SAVED_TAG}\`.\n` : ""}
 ${news && !news.rewritten ? "" : `## The ticket\n${theTicket(input)}\n`}${news ? "" : `\n## AGENTS.md\n${agents?.trim() || "(this repo has no AGENTS.md)"}\n`}`;
 }

@@ -116,7 +116,8 @@ const stopped: TicketView = {
   ...waiting,
   ...{ id: "octo/demo#5", number: "#5", title: LONG, model: null, why: null, done: [] },
   ...{ goal: null, reasoning: null, text: "The summary is too long. Please make it shorter." },
-  because: "It is a large ticket, so it needs you to split it or say how to go on.",
+  because:
+    "Its agent can't go on: the sample file isn't there, so it needs you to say how to go on.",
   actions: [
     { action: "tryAgain", label: "Try again", main: true, key: null },
     { action: "reviewAgain", label: "Review again", main: false, key: null },

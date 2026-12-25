@@ -43,7 +43,7 @@ for (const look of LOOKS) {
       await expect(s.by(IDS.goal)).toHaveCount(0);
       await s.select(23);
       await expect(s.cardIn("needs_yes", 23)).toContainText("Stopped");
-      await expect(s.by(IDS.because)).toContainText("too big");
+      await expect(s.by(IDS.because)).toContainText("no agent available");
       expect(await onScreen(s)).not.toMatch(RAW);
       await s.by(IDS.openIssue).click();
       await expect.poll(s.opened).toEqual([`https://github.com/${REPO}/issues/23`]);

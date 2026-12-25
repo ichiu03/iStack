@@ -1,6 +1,7 @@
 // What agents report, made into drafts (engine/src/problems): a ticket its agent says can't be done comes
 // back as it would read, and other problems as new tickets' drafts. The store, git, the filing script and
 // the checks are real; `claude` and `gh` are fakes that note each call.
+import { writeFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { issue, REPO, ticketBody } from "../../test-support/alfred-world.ts";
@@ -96,13 +97,14 @@ describe("a ticket its agent says can't be done", () => {
     expect(await x.count("issue edit")).toBe(0);
   });
 
-  it("says why it can't start, when its new text means that it can't", async () => {
-    x = await problemsWorld([{ answer: written({}, { Size: "L" }) }]);
-    await x.setGithub({ labels: [...(await x.github()).labels, "size:L"] });
+  it("says why it can't start, when nothing can take it", async () => {
+    x = await problemsWorld([{ answer: written() }]);
     x.wrong();
-    expect(await x.yes(await x.first())).toMatchObject({
+    const draft = await x.first();
+    await writeFile(x.file("settings"), "agent.claude-code=off\n");
+    expect(await x.yes(draft)).toMatchObject({
       ...{ state: "filed" },
-      note: "#7 reads this way now, but can't start. Its size label stops it: take that off on GitHub and try again, unless it holds more than one result.",
+      note: "#7 reads this way now, but can't start. No agent can take it now.",
     });
     expect(state()).toBe("needs_user");
   });

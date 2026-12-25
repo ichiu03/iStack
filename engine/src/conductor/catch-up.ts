@@ -489,7 +489,7 @@ function whyCheck(
   const head = live?.page.pr.head ?? run?.ci?.head;
   const ci = ciWord(ticket, live);
   if (review?.head === head && !review?.stale)
-    return `${ci}. Its review passed, but the done check didn't.`;
+    return `${ci}. The final check passed it, but it isn't ready yet.`;
   return board.reviews.state === "off"
     ? `${ci}. Nobody reviewed it: automatic reviews are off.`
     : `${ci}. New commits came in after its review.`;
@@ -845,7 +845,7 @@ function toProve(reading: Reading, ticket: BoardTicket, left: string[]): CatchUp
       todo: "Look at its pull request on GitHub, and merge it there if that is enough.",
     },
     ...{ recommended: unproven({ one_way }), notes: warnings(live, one_way) },
-    why: `Its review passed, but it isn't ready: ${left.join("; ")}.`,
+    why: `The final check passed it, but it isn't ready: ${left.join("; ")}.`,
   };
 }
 
@@ -913,7 +913,7 @@ function starting({ start, again }: BoardTicket, input: RoutingInput): string {
       ? `${next} starts by itself. Waiting: ${told(start.why, input)}.`
       : `${next} is about to start by itself.`;
   }
-  if (!start) return "Approved. It starts when you press Run.";
+  if (!start) return "Approved. It starts when you press Start work.";
   if (!start.why) return "Approved. It is about to start.";
   const why = told(start.why, input);
   return start.state === "ticket" ? `Approved, and ${why}.` : `Approved. Waiting: ${why}.`;
@@ -927,7 +927,7 @@ function reviewing({ run }: BoardTicket, live: Readiness | undefined, input: Rou
   const { review = null, review_wait = null } = run ?? {};
   if (review?.verdict === "ship") {
     const reasons = (live?.page.reasons ?? review.notes).join("; ");
-    return `Its review passed, but it isn't ready: ${reasons || "the done check hasn't run yet"}.`;
+    return `The final check passed it, but it isn't ready: ${reasons || "iStack hasn't looked at its proof yet"}.`;
   }
   if (review) return "Its PR is being reviewed.";
   return review_wait
@@ -1175,19 +1175,27 @@ interface Period {
   main: string | null;
 }
 
+/** What each thing that waits is counted as, in the order they are said. */
+const WAITS_AS: Record<CatchUpWaiting["for"], string> = {
+  main: "about main",
+  resume: "held up",
+  clash: "held up",
+  limit: "held up",
+  unproven: "held up",
+  check: "finished",
+  label: "finished",
+  question: "to answer",
+  stopped: "stopped",
+  yes: "for your yes",
+  sent_back: "you sent back",
+  copy: "with work only on this Mac",
+};
+
 /** What waits, in counts: "3 wait for you (1 finished, 1 stopped, 1 for your yes)". */
 function waitsWords(all: CatchUpWaiting[]): string[] {
-  const of = (...kinds: CatchUpWaiting["for"][]) =>
-    all.filter((one) => kinds.includes(one.for)).length;
-  const kinds = [
-    ...count(of("main"), "about main", "about main"),
-    ...count(of("resume", "clash", "limit", "unproven"), "held up", "held up"),
-    ...count(of("check", "label"), "finished", "finished"),
-    ...count(of("stopped"), "stopped", "stopped"),
-    ...count(of("yes"), "for your yes", "for your yes"),
-    ...count(of("sent_back"), "you sent back", "you sent back"),
-    ...count(of("copy"), "with work only on this Mac", "with work only on this Mac"),
-  ];
+  const kinds = [...new Set(Object.values(WAITS_AS))].flatMap((as) =>
+    count(all.filter((one) => WAITS_AS[one.for] === as).length, as, as),
+  );
   return count(all.length, "waits for you", "wait for you").map(
     (one) => `${one} (${kinds.join(", ")})`,
   );

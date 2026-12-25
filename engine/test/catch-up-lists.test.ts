@@ -216,12 +216,13 @@ describe("while automatic reviews are paused or off", FLOW, () => {
     await writeFile(registry, switchReviews(await readFile(registry, "utf8"), false));
     await m.w.review();
     const said = {
-      why: "CI passed. Its review passed, but the done check didn't.",
+      why: "CI passed. The final check passed it, but it isn't ready yet.",
       notes: ["CI's proof comment is missing from the PR"],
     };
     expect((await m.catchUp()).waiting).toMatchObject([said]);
     m.offline();
-    const why = "CI passed when iStack last looked. Its review passed, but the done check didn't.";
+    const why =
+      "CI passed when iStack last looked. The final check passed it, but it isn't ready yet.";
     expect((await m.catchUp()).waiting).toMatchObject([{ ...said, why }]);
   });
 
@@ -308,7 +309,7 @@ describe("what belongs in each list", FLOW, () => {
     const { working } = await m.catchUp();
     expect(working.map(({ number, doing }) => [number, doing])).toEqual([
       [TICKET, "Its PR waits for CI and a review."],
-      [20, "Approved. It starts when you press Run."],
+      [20, "Approved. It starts when you press Start work."],
       [21, "Approved. It is about to start."],
       [22, "Approved. Waiting: Claude Code is at its limit."],
       [23, "Its PR's review waits: see a local file."],

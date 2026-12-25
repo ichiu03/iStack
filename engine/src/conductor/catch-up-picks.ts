@@ -205,7 +205,7 @@ const HELD_UP: Record<"clash" | "clash_late" | "limit", CatchUpPick> = {
     "It has conflicts with the branch it goes into, and until they are settled it can't be merged.",
   ),
   limit: pick(
-    "Raise or switch off the daily limit in the settings.",
+    "Switch off the daily limit in the settings.",
     "In the cloud it may cost more than a whole day's limit, so waiting won't help.",
   ),
 };
@@ -249,17 +249,6 @@ const STOPPED: [RegExp, CatchUpPick][] = [
     pick(CHANGE, "It keeps failing as it is, and one more try of the same rarely helps."),
   ],
   [
-    /size [^;]+: too big: split it$/,
-    pick(
-      "Take its size label off on GitHub, then try again.",
-      "Only that label stops it, whatever its size. Split it only if it holds more than one result.",
-    ),
-  ],
-  [
-    /no size: too big: split it$/,
-    pick("Try again.", "It had no size, which tickets no longer need."),
-  ],
-  [
     /→ no agent available$/,
     pick(
       "Switch an agent on in the settings, then try again.",
@@ -277,7 +266,7 @@ const STOPPED: [RegExp, CatchUpPick][] = [
   [
     /^the check of PR #\d+ doesn't fit in a day: /,
     pick(
-      "Raise or switch off the daily limit in the settings, then ask for another review.",
+      "Switch off the daily limit in the settings, then ask for another review.",
       "Its check costs more than a day has left for it, so waiting won't help.",
     ),
   ],
@@ -496,7 +485,7 @@ const PRESS: [RegExp, Press][] = [
     "open_pr",
   ],
   [/^Close or merge #/, "open_first"],
-  [/^Raise or switch off the daily limit/, "settings"],
+  [/^Switch off the daily limit/, "settings"],
   [/^Try it, /, "try"],
   [/^Read Alfred's corrected ticket/, "draft"],
 ];
@@ -540,9 +529,9 @@ const TODO: Record<CatchUpWaiting["for"] | Closer, string> = {
   clash_late: "Open its pull request on GitHub, and settle its conflicts there.",
   clash_left: "Close or merge the other pull request on GitHub.",
   clash_stuck: "Settle its conflicts on GitHub, then ask for another review.",
-  limit: "Raise or switch off the daily limit in the settings.",
-  limit_undo: "Raise or switch off the daily limit in the settings, or undo your yes.",
-  limit_again: "Raise or switch off the daily limit in the settings, or stop it.",
+  limit: "Switch off the daily limit in the settings.",
+  limit_undo: "Switch off the daily limit in the settings, or undo your yes.",
+  limit_again: "Switch off the daily limit in the settings, or stop it.",
   sent_back: "Say what to change, or put it back in line.",
   question: "Answer it on its page, or let its agent decide.",
   copy: "Keep that work, or delete it for good.",

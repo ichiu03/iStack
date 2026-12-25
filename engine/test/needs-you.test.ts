@@ -69,7 +69,7 @@ describe("a finished pull request whose CI fails later", FLOW, () => {
       {
         ...{ number: TICKET, for: "check", press: "none" },
         recommended: { pick: "Don't merge it yet.", why: "CI failed." },
-        why: "CI failed. Its review passed, but the done check didn't.",
+        why: "CI failed. The final check passed it, but it isn't ready yet.",
       },
     ]);
     expect([ready, report.working]).toEqual([[], []]);
@@ -321,7 +321,7 @@ describe("a pull request whose review passed but whose done check didn't", FLOW,
         {
           ...{ number: TICKET, for: "unproven", press: "open_pr", pr: PR },
           recommended: { pick: "Look at what isn't proven first." },
-          why: "Its review passed, but it isn't ready: test-guard hasn't passed on the head (failure): HTTP 500; C1 is unproven: engine/test/nowhere.test.ts: not in the head commit.",
+          why: "The final check passed it, but it isn't ready: test-guard hasn't passed on the head (failure): HTTP 500; C1 is unproven: engine/test/nowhere.test.ts: not in the head commit.",
         },
       ]);
       expect(report.working).toEqual([]);
@@ -388,11 +388,11 @@ describe("the daily limit", FLOW, () => {
     const [first] = (await w.board()).waiting;
     expect(first).toMatchObject({
       ...{ number: 7, for: "limit", press: "settings" },
-      recommended: { pick: "Raise or switch off the daily limit in the settings." },
+      recommended: { pick: "Switch off the daily limit in the settings." },
       why: expect.stringMatching(
         /^It may cost up to \$37\.50 in the cloud and the daily limit is \$20; /,
       ),
-      todo: "Raise or switch off the daily limit in the settings, or undo your yes.",
+      todo: "Switch off the daily limit in the settings, or undo your yes.",
     });
     expect((await reportOf(w)).waiting[0]).toMatchObject({ number: 7, for: "limit" });
     await w.send("PUT", ROUTES.dailyLimit, { daily_limit: "off" });

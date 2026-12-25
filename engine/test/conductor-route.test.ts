@@ -7,13 +7,13 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FAKE_REPO, fakeGh, issue, world } from "../../test-support/github-fake.ts";
+import { NOBODYS, nobodysRegistry } from "../../test-support/nobodys-rule.ts";
 import { ROUTES, type RoutedTicket, type RouteResult, type SyncResult } from "../src/api.ts";
 import { openStore } from "../src/conductor/store.ts";
 import type { Gh } from "../src/gh.ts";
 import { readRepo } from "../src/registry.ts";
 import { startEngine } from "../src/server.ts";
 
-const TOO_BIG = ["status:triage", "size:L"];
 const TRIAGE = ["status:triage", "type:docs", "risk:low", "size:S"];
 const REPO = join(import.meta.dirname, "..", "..");
 
@@ -35,7 +35,7 @@ async function engine(gh: Gh = fakeGh(() => world(issue(7, TRIAGE)))) {
     port: 0,
     settingsFile: join(dir, "settings"),
     ledgerFile: join(dir, "ledger.jsonl"),
-    registryFile: join(REPO, ".istack", "agents.yaml"),
+    registryFile: await nobodysRegistry(join(REPO, ".istack", "agents.yaml"), dir),
     ticketsFile,
     gh,
     repo: FAKE_REPO,
@@ -156,7 +156,7 @@ describe("pnpm conductor sync", () => {
 
 describe(`POST ${ROUTES.conductorRoute}`, () => {
   it("routes synced tickets and answers them with their routes", async () => {
-    const base = await engine(fakeGh(() => world(issue(7, TRIAGE), issue(8, TOO_BIG))));
+    const base = await engine(fakeGh(() => world(issue(7, TRIAGE), issue(8, NOBODYS))));
     await sync(base);
     const body = await route(base);
     expect(body).toMatchObject({ repo: FAKE_REPO, routed: [7], needs_user: [8], withdrawn: [] });
@@ -206,7 +206,7 @@ describe(`POST ${ROUTES.conductorRoute}`, () => {
 
 describe(`POST ${ROUTES.conductorRequeue}`, () => {
   it("sends a needs_user ticket back to new, and refuses any other", async () => {
-    const base = await engine(fakeGh(() => world(issue(7, TRIAGE), issue(8, TOO_BIG))));
+    const base = await engine(fakeGh(() => world(issue(7, TRIAGE), issue(8, NOBODYS))));
     await sync(base);
     await route(base);
     const requeue = (number: unknown) =>

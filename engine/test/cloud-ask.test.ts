@@ -98,7 +98,7 @@ describe("a start GitHub may have taken", () => {
       list();
       await engine.runner.idle();
       expect(asks()).toBe(1);
-      expect(world.attempts()).toMatchObject([{ outcome: "pr", usd: 15 }]);
+      expect(world.attempts()).toMatchObject([{ outcome: "pr", usd: 37.5 }]);
     },
     SLOW,
   );
@@ -121,7 +121,7 @@ describe("a start GitHub may have taken", () => {
       expect(logOf(1002)).toContain(itself);
       expect(world.runs()).toHaveLength(2);
       expect(await world.calls()).toHaveLength(1);
-      expect(world.attempts()).toMatchObject([{ outcome: "pr", usd: 30 }]);
+      expect(world.attempts()).toMatchObject([{ outcome: "pr", usd: 75 }]);
       expect(await world.log(1)).toContain("GitHub started 2 runs for it");
       expect(world.kept()).toEqual([]);
     },
@@ -137,7 +137,7 @@ describe("a start GitHub may have taken", () => {
       expect(world.attempts()).toMatchObject([{ ended_at: null }]);
       letGo();
       await world.runner.idle();
-      expect(world.attempts()).toMatchObject([{ outcome: "pr", usd: 30 }]);
+      expect(world.attempts()).toMatchObject([{ outcome: "pr", usd: 75 }]);
     },
     SLOW,
   );
@@ -154,7 +154,7 @@ describe("a start GitHub may have taken", () => {
       list();
       letGo();
       await world.runner.idle();
-      expect(world.attempts()).toMatchObject([{ outcome: "pr", usd: 30 }]);
+      expect(world.attempts()).toMatchObject([{ outcome: "pr", usd: 75 }]);
       expect(newer()?.status).toBe("in_progress");
       expect(world.kept()).toHaveLength(1);
       shown = true;
@@ -175,7 +175,7 @@ describe("a start GitHub may have taken", () => {
       await world.approve();
       await world.begin();
       await world.runner.idle();
-      expect(world.attempts()).toMatchObject([{ outcome: "pr", usd: 15 }]);
+      expect(world.attempts()).toMatchObject([{ outcome: "pr", usd: 37.5 }]);
       const [kept = ""] = world.kept();
       expect(JSON.parse(readFileSync(kept, "utf8")).privateKey).toBe("");
       await world.recover();
@@ -185,7 +185,7 @@ describe("a start GitHub may have taken", () => {
       const older = () => world.runs().find(({ id }) => id === 1001);
       await expect.poll(() => older()?.conclusion, { timeout: SLOW }).toBe("cancelled");
       expect(world.kept()).toEqual([]);
-      expect(world.attempts()).toMatchObject([{ outcome: "pr", usd: 30 }]);
+      expect(world.attempts()).toMatchObject([{ outcome: "pr", usd: 75 }]);
     },
     SLOW,
   );
@@ -240,7 +240,7 @@ describe("the user's stop of a run GitHub hasn't listed", () => {
     "says that it may still run there, and stops it once GitHub lists it",
     async () => {
       await stoppedUnlisted();
-      expect(world.attempts()).toMatchObject([{ outcome: "stopped", usd: 15 }]);
+      expect(world.attempts()).toMatchObject([{ outcome: "stopped", usd: 37.5 }]);
       expect(words()).toMatchObject({ cloud: { state: "unlisted" } });
       expect(words()?.why).toContain("You stopped it. GitHub may still be running it");
       await world.recover(); // GitHub still lists none
@@ -252,7 +252,7 @@ describe("the user's stop of a run GitHub hasn't listed", () => {
       await expect.poll(() => world.runs()[0]?.conclusion, { timeout: SLOW }).toBe("cancelled");
       expect(world.kept()).toEqual([]);
       expect(words()?.why).not.toContain("may still");
-      expect(words()).toMatchObject({ cloud: { state: "finished" }, usd: 15 });
+      expect(words()).toMatchObject({ cloud: { state: "finished" }, usd: 37.5 });
     },
     SLOW,
   );
@@ -277,8 +277,8 @@ describe("the user's stop of a run GitHub hasn't listed", () => {
       rmSync(deaf);
       const ended = (id: number) => () => world.runs().find((run) => run.id === id)?.conclusion;
       for (const [id, still, usd] of [
-        [1002, "1001", 15],
-        [1001, "", 30],
+        [1002, "1001", 37.5],
+        [1001, "", 75],
       ] as const) {
         writeFileSync(unlisted, still);
         await world.recover();
@@ -323,7 +323,7 @@ describe("a run GitHub named and doesn't show", () => {
       await world.approve();
       await world.go(2);
       expect(looked).toBeGreaterThan(12);
-      expect(world.attempts()).toMatchObject([{ outcome: "pr", usd: 15 }]);
+      expect(world.attempts()).toMatchObject([{ outcome: "pr", usd: 37.5 }]);
       expect(world.runs()).toHaveLength(1);
       expect(await world.calls()).toHaveLength(1);
     },
@@ -341,7 +341,7 @@ describe("a run GitHub named and doesn't show", () => {
       expect(await world.runner.stopRun(KEY)).toBe(true);
       await expect.poll(() => newest()?.conclusion, { timeout: SLOW }).toBe("cancelled");
       await world.runner.idle();
-      expect(world.attempts()).toMatchObject([{ outcome: "stopped", usd: 15 }]);
+      expect(world.attempts()).toMatchObject([{ outcome: "stopped", usd: 37.5 }]);
     },
     SLOW,
   );
@@ -357,7 +357,7 @@ describe("a run GitHub named and doesn't show", () => {
       await world.begin(engine);
       await expect.poll(() => newest()?.status, { timeout: SLOW }).toBe("in_progress");
       await engine.runner.idle();
-      expect(world.attempts()).toMatchObject([{ outcome: "outside", usd: 15 }]);
+      expect(world.attempts()).toMatchObject([{ outcome: "outside", usd: 37.5 }]);
       expect(world.place()).toMatchObject({ state: "unlisted" });
       await world.recover(); // GitHub still doesn't show it
       expect(world.kept()).toHaveLength(1);

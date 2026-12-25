@@ -56,9 +56,6 @@ The ticket and \`AGENTS.md\` win where they differ.
 **Prove it works.** Check the real thing directly: run the feature, read the actual value, inspect the
 diff. Proxies ("it compiles", a file's date, cached output, your own say-so) don't count.
 
-**Force a hard bug to show before giving up on it.** If it won't, don't pass a guess off as a fix: say
-what you tried and mark the criterion inconclusive.
-
 In the PR, name the pstack rules you followed where they changed a decision.
 
 ## In iStack
@@ -69,7 +66,7 @@ This whole brief wins over anything pstack says. Where they clash most:
 - The engine pushes, opens the PR and merges. A finished ticket always gets a PR, a research report's
   included, even where a playbook says none.
 - Where pstack uses \`control-ui\`, a browser or Playwright to use an app, use the one command under
-  "Before you hand in": it takes a Playwright script too.
+  "show that it works" below: it takes a Playwright script too.
 - Skip a step that needs a tool you don't have (Cursor's \`/loop\` or \`/deslop\`, a profile of a running app, a
   command this run denies) and name it in the PR.
 - The PR headings below win over a playbook's.

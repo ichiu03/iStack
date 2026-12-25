@@ -116,7 +116,7 @@ describe("Alfred", FLOW, () => {
       expect(await a.claudeCalls()).toHaveLength(calls);
       if (settings === "") {
         expect(now.error).toBe(
-          "$200.00 of today's $200.00 limit is spent: try again tomorrow, or raise the limit",
+          "$200.00 of today's $200.00 limit is spent: try again tomorrow, or switch the limit off in the settings",
         );
       }
     },

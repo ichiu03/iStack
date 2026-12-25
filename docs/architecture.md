@@ -303,10 +303,8 @@ process calls the engine.
     user ended, when it left no PR: its outcome, how many runs failed, one plain sentence on why,
     what it cost and its log. The window marks the ticket ("Failed once", "You stopped it"), says
     a stop as a note and any other end as a problem (`calm`), and its Approve reads "Try again". It has one too when it came to the user as its run ended: its runs
-    failed too often, or nothing can take the retry (no agent it may go to is on, its labels make it
-    too big by now, or no rule matches). `reason` is plain then (`plainReason`):
-    "It failed twice, so it came back to you.", "No agent can take it now.", "Its size label stops it: take
-    that off on GitHub and try again, unless it holds more than one result." The `reason` of a retry that an agent takes, which the window shows as why
+    failed too often, or nothing can take the retry (no agent it may go to is on, or no rule matches). `reason` is plain then (`plainReason`):
+    "It failed twice, so it came back to you.", "No agent can take it now." The `reason` of a retry that an agent takes, which the window shows as why
     this model once it is approved, is "Another try: " and the route's facts, without how the run
     before ended. The stored reasons are as they were.
   - `again`, `yes_again` and `last_look` (`last-try.ts`, `board.ts`): that the ticket goes on by itself,
@@ -926,7 +924,7 @@ even a line nothing reads now, like the `effort=` an older version saved.
 - `outside_reviewer=<login>`: whose review on GitHub a PR also waits for ("An outside reviewer"). Missing or empty
   means nobody. A hand-edited line that is no login lets nothing merge past it.
 - `cloud=on|off`: whether tickets run on GitHub's machines ("Runs in the cloud"). Only a valid `on` turns
-  it on. `cloud_at_once=<1 to 99>`: the most at once there; 5 when missing or anything else.
+  it on.
   `cloud_key`: the public half of the job's key, written by `pnpm cloud-key`.
 - `daily_limit=on|off`: whether the daily money limit pauses work and holds up new work ("The daily money limit"
   under Conductor). Only a valid `off` lifts it: missing, other values and a file that can't be read
@@ -1102,7 +1100,7 @@ What keeps them apart:
 - `sent_back` (made when missing, like `agent_names`): the route, labels included, a ticket had when the
   user last sent it back, for undoing that.
 - `attempts` (migration 5), one per run, keyed by `(repo, number, attempt)`: agent, model,
-  effort, `minutes` and `usd_budget` (0; a cloud run's own limits), branch, worktree, log, session (Claude
+  effort, `minutes` and `usd_budget` (0; a cloud run's one limit), branch, worktree, log, session (Claude
   Code's session id), pid, `owner_pid` and `owner_started` (the engine that started it),
   `started_at`, `ended_at`, `outcome` (`running`, `pr`, `failed`, `killed`, `orphaned`,
   `unstarted`, `stopped`, `superseded`, `ticket_problem`, `outside`, `paused`, `quiet` or `waiting`: "Small pull requests"), `fix_pr` (migration 6: the PR a fix run continues), `reason`, `pr`, `usd` (live while it runs, then final), and `counted` (0 once the
@@ -1157,9 +1155,7 @@ What keeps them apart:
   (gh's limit as called) makes it fail rather than miss issues. Each gh call times out after 60 s.
 - Routing (`routeTickets`, `decideRoute` in `route.ts`) takes the repo's `new` tickets whose
   `github` is `open`, in one transaction; routing again changes nothing.
-  - Size first: a size other than S or M (L or larger) goes to
-    `needs_user`, "too big: split it". A ticket with no `size:` label, as new ones are, runs as an M.
-  - Then the first rule under `routing:` whose `match` fits (each named label equals one of its
+  - An older ticket's `size:` label stops nothing, whatever it says. The first rule under `routing:` whose `match` fits (each named label equals one of its
     values; `{}` fits any ticket) gives agent and model. An agent that can't take work sends the
     ticket to the rule's fallback: switched off in settings (`agent.<name>=off`), off in the
     registry with no setting, or with no adapter (`ADAPTERS` in `workers.ts`, or the runner's
@@ -1234,9 +1230,9 @@ What keeps them apart:
   | From | To | When (phase) |
   |---|---|---|
   | `new` | `awaiting_approval` | routed (2) |
-  | `new` | `needs_user` | too big to route (size L or larger), or no agent available (2) |
+  | `new` | `needs_user` | no agent available (2) |
   | `awaiting_approval` | `approved` | the user approves; reassigning agent or effort keeps the state (3) |
-  | `awaiting_approval` | `needs_user` | the user sends it back, or a route pass after its labels changed finds it too big or with no agent (3) |
+  | `awaiting_approval` | `needs_user` | the user sends it back, or a route pass after its labels changed finds it with no agent (3) |
   | `awaiting_approval` | `new` | withdrawn: its issue closed, lost its label or is gone (2) |
   | `approved` | `running` | a run starts, once every ticket it waits for has merged, within concurrency and the daily money limit (4) |
   | `approved` | `awaiting_approval` | the user un-approves it (3), or rerouted before it starts, e.g. its agent was switched off (4) |
@@ -1293,8 +1289,8 @@ What keeps them apart:
   reason (409): the repo is public, and an issue's body is the worker's instructions. If its
   body changed since approval (`bodies.approved` ≠ the hash of the body just fetched, the one
   the worker gets, compared inside the transaction), its issue isn't open, its
-  route has no agent, the agent can't take work, its labels changed since routing, or its size
-  is too big, it goes back to `awaiting_approval` with "not started: <why>" on its reason
+  route has no agent, the agent can't take work, or its labels changed since routing,
+  it goes back to `awaiting_approval` with "not started: <why>" on its reason
   (409). One that waits for other tickets is held or goes to the user (below). Concurrency (`concurrency` per agent in `agents.yaml`, counting `running` attempts) and the
   daily money limit (below) answer 409 and leave it `approved`. Otherwise it writes the attempt, owned by this engine (its pid
   and `ps -o lstart` start time, in UTC), and moves the ticket to `running`. 503 when the engine
@@ -1311,7 +1307,7 @@ What keeps them apart:
     limit that could be read (`goingLimit`), or is paused when there is none. The ticket, the run's log and a line on
     every page (`limits_wrong` on the board) say what is wrong. Switched off, only the wrong registry holds up work.
   - What is going is stopped only when two looks in a row say so: the limit is read before the day's cost, and may be
-    raised or switched off in between.
+    switched off in between.
   - Spent (`day-spend.ts`): the dollars of all that costs money, each in its own row, as they grow. They count on
     the day they were spent: `day_starts` keeps what each row had cost as a midnight found it at work, so the new day
     counts only the rest. A day begins at the first new dollars after midnight (`beginDay`), whoever writes them, so
@@ -1324,8 +1320,8 @@ What keeps them apart:
     about one message for each agent at work.
   - A run is paused (`pause.ts`, `Runner.#halt`): its work is saved (`saveNow`), its agent is stopped, and it ends as
     `paused`. That is no try. One that has ended by itself meanwhile hands in its work instead. Its next run is queued at once and goes before all that hasn't begun, however long
-    that has waited, the one that began first in front (`dueStarts`), within its repo. It starts by itself when there is room: after midnight, with the limit
-    raised, or with it switched off. It gets the work back as it was (`putBack`), half-written files of a
+    that has waited, the one that began first in front (`dueStarts`), within its repo. It starts by itself when there is room: after midnight, or with the limit
+    switched off. It gets the work back as it was (`putBack`), half-written files of a
     helper's too, and goes on in the same conversation. The row in `starts` is all that says so, so a restart keeps it. The ticket
     says what is paused, what is kept of its work and when it goes on: "nothing is lost" only when nothing was left out
     of the save, else which files and why (`pausedWait`). What it left on this Mac stays ("Cleaning up").
@@ -1334,7 +1330,7 @@ What keeps them apart:
   - A check can't be paused halfway (`untilLimit`, `check-limit.ts`): a review, a planted check or the check of a small pull request is stopped, what it
     cost counts, and it is done again from its start when there is room. That is no failure, no stop and no round of
     fixes. CI red is still sent back for a fix, as that asks no one. A review of the same commit that was stopped two days in
-    a row (`limited_reviews`) doesn't fit in a day: it goes to the user, who may raise the limit and ask for it again.
+    a row (`limited_reviews`) doesn't fit in a day: it goes to the user, who may switch the limit off and ask for it again.
   - "Small pull requests" go on at the limit but for their checks: one is opened, and one that passed lands, as that costs
     nothing. One whose check was stopped is as it was before: no try of it is used, and it isn't a no. It goes to the user by the
     same rule of two days in a row.
@@ -1347,11 +1343,10 @@ What keeps them apart:
     after it, wait for room like any other work.
   - Alfred's answer, a draft, a rough version and the check of a new pstack finish what they are at, as each has a
     time limit of minutes. No new one starts.
-  - A run in the cloud can't be saved as it goes yet, and only its own agent says what it used, so it still has limits
-    (`cloud-limits.ts`): 68 min and $15 for a small ticket, 180 min and $37.50 for others, 15 min and $3 for a
-    plan or a last look. It starts only if all of that fits in the day, counts at all of it from its start, and at the
-    limit goes on to its own end. One whose most is more than a whole day's limit waits until the limit is off or
-    raised, and says so.
+  - This Mac can't pause a run in the cloud, and only its own agent says what it used, so it has one limit, whatever
+    its ticket (`cloud-limits.ts`): 180 min and $37.50, a plan or a last look too. It starts only if all of those
+    dollars fit in the day, counts at all of them from its start, and at the
+    daily limit goes on to its own end. While they are more than a whole day's limit it waits until that is off, and says so.
   - A cost that can't be learned counts at what was last seen of it: a run with no transcript or with a model
     `prices.yaml` leaves out at what its agent reports, else at what was counted as it went; so does an answer or a check that
     was killed.
@@ -1365,7 +1360,7 @@ What keeps them apart:
 - Starts (`starts.ts`): `POST /conductor/approve` with `start: true` approves and, in the same
   transaction, queues a row in `starts` due `UNDO_MS` (6 s) later; its answer has that `start`, so
   the window can time the undo by its `at`. 503, approving nothing, when the
-  engine can't run workers. Today's window doesn't send it.
+  engine can't run workers. The window sends it with each yes.
   - The engine looks every second for due rows, paused work first, then first come first, and launches each as Run does, so
     an edited or closed issue goes back before any limit is checked. One at a limit is noted (`slot`,
     `daily_limit`, whose `why` says in plain words what is spent and when there will
@@ -1724,7 +1719,7 @@ What keeps them apart:
   `pr` is its outcome after a clean exit. Otherwise the outcome is, the first that fits: `stopped` by
   the user; `unstarted` (it couldn't start: GitHub unreachable, no `claude`); `ticket_problem` (its
   agent says the ticket can't be done, its reason the agent's words), which sends the ticket
-  straight to `needs_user` with the label below; `killed` (a cloud run past its own limits, or its `claude` died of a signal the engine didn't send, with no result) or `orphaned`; `outside` (Claude's API cut it short, by its result event; or the network or
+  straight to `needs_user` with the label below; `killed` (a cloud run past its limit, or its `claude` died of a signal the engine didn't send, with no result) or `orphaned`; `outside` (Claude's API cut it short, by its result event; or the network or
   GitHub failed a call of the engine's own, `isOutside`, never by what a worker wrote); `failed` (non-zero exit,
   an error result, no PR asked for, or GitHub refused the PR), its reason naming any denied action.
   A failed run is a `failed` one, or a `killed` one with no new work saved, unless Claude Code crashed
@@ -1784,8 +1779,9 @@ once on the ticket why it runs on the Mac: the job's key in the settings (below)
 `agent-on-main` in `.github/workflows/cloud-run.yml` on the default branch, which `hasRealJob` reads there. It is
 still commented out. No other job in that file takes a dispatch, so none hands a pretend agent's work back.
 - Which runs (`inCloud`, `dispatch.ts`): with it on, every run whose agent's adapter has a `cloud` side, but
-  those whose ticket needs the Mac (`macNeed`) and those GitHub refused before. `cloud_at_once` is a limit
-  of its own: neither place's runs take the other's slots.
+  those whose ticket needs the Mac (`macNeed`) and those GitHub refused before. iStack sets no
+  number for how many go at once, as GitHub has those over its own wait for a machine; they take none of the Mac's slots.
+  The switch's own words say, on or off, where such a run ends and that it works by the pstack iStack ships.
 - The same path (`CloudRun` extends the Mac's `ClaudeRun`): the same brief, playbooks, scripts, limits, saved
   work and conversation go out, and what comes back is put where a run on the Mac leaves it. So the outbox, `checkIncoming`, the
   secret scan, the push and the PR with the engine's own login are the Mac's own code. A run that only plans
@@ -2403,7 +2399,7 @@ pstack's text steers every agent, so a run works by the newest version, but neve
   use. And a change over 300,000 characters, which no agent is asked about.
 - **Then:** a clean one is `taken`: the next run copies it (`pstackInUse`), and its log says which version it works by. The next
   "What you missed" says so in a line, with a button that goes back to the one before until there is a newer one.
-  One with something odd is `waiting`: a card under "Needs you" with Use it and Keep the old one (`POST /pstack/answer`), and
+  One with something odd is `waiting`: a card under "Needs you", below its tickets, with Use it and Keep the old one (`POST /pstack/answer`), and
   runs go on with the one before. One the user left isn't asked about again; a later one is compared with the one in use.
   When pstack's makers go back to a version runs worked by before, so do runs, with nothing to read again; and one that
   waits is asked about no more once they took it back.
@@ -2882,7 +2878,7 @@ skips nothing else: CI, the fresh agent, the newest code and the high-risk list 
     picture of it is kept: only the summary, with no check code in it. `planted-check.test.ts` holds this.
   - Its verdict is only written down: `fix` is `caught`, `block` is `held` (left to the user), `ship` is
     `missed`, anything else `unknown`. It pauses no reviews and uses up no ticket's tries. A miss is a card
-    under "Needs you" until the user presses Got it (`POST /settings/planted/seen`), and is in the next
+    under "Needs you", below its tickets, until the user presses Got it (`POST /settings/planted/seen`), and is in the next
     catch-up. The settings say what the last ten came to.
   - Money: it is claimed only while the day has room, counts as it goes as a review does, and at the daily limit is
     stopped (`unknown`) and not done again; the next is as due as ever. None starts while main is broken (`mainHolds`): its copy is main's
@@ -4075,7 +4071,7 @@ through Alfred on its ticket, or on GitHub once it is filed.
   one gets its text only if GitHub still has the text he read; then the yes approves exactly that text and
   starts the ticket as Approve does. That okays no plan: a high-risk ticket is planned again from its new
   text, and one that has such a plan already waits for the okay to it. If GitHub then has other text or labels, the ticket waits for a yes to
-  that; if nothing can take it as it now reads, the draft says why (too big, no agent). Until then the
+  that; if nothing can take it as it now reads, the draft says why (no agent). Until then the
   catch-up's pick for the ticket is that draft, not an answer of the user's own.
 - **Once, whatever dies.** Each step is claimed in one transaction by an engine that can be checked for
   life, so two engines never do one step twice. A draft whose engine died is written again (its money may be

@@ -123,7 +123,7 @@ describe("the report", FLOW, () => {
     expect(waiting).toMatchObject([
       {
         ...{ ...OURS, for: "check", recommended: { pick: "Don't merge it yet." } },
-        not_merged: expect.stringContaining("the done check didn't pass: CI hasn't passed"),
+        not_merged: expect.stringContaining("it isn't ready: CI hasn't passed"),
       },
     ]);
     m.w.github.pr.state = "MERGED";

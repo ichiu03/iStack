@@ -2,8 +2,8 @@
 // dollars are spent, each run on this Mac is saved, stopped, and goes on by itself from there, in the same
 // conversation, when there is room again. One nothing has been heard of for long is saved and started again
 // too. Neither is a failed try, but for a run that goes quiet twice in a row and did nothing new in between.
-// A run in the cloud can't be saved as it goes yet, so it keeps limits of its own (cloud-limits.ts). See
-// docs/architecture.md, "The daily money limit".
+// This Mac can't pause a run in the cloud, and only that run's agent says what it used, so it has one limit of
+// its own (cloud-limits.ts). See docs/architecture.md, "The daily money limit".
 import type { RunOutcome, TicketKey } from "../api.ts";
 import { type MoneyLimit, moneyWords } from "./dispatch.ts";
 import { filesLeft } from "./left-out.ts";
@@ -64,7 +64,7 @@ function keptWords(saved: Saved | undefined): string {
 
 function goesOnWords(limit: MoneyLimit | undefined): string {
   if (limit?.unknown !== undefined) return "once that is put right";
-  const lifted = "as soon as you raise the limit or switch it off";
+  const lifted = "as soon as you switch the limit off in the settings";
   return limit?.cap === 0 ? lifted : `after midnight, or ${lifted}`;
 }
 

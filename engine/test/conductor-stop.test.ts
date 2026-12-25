@@ -28,12 +28,6 @@ const relabel = async (labels: string[]) => {
   await w.sync();
 };
 const UNSIZED = DOCS_TICKET.filter((label) => !label.startsWith("size:"));
-const TOO_BIG: [string, string[], string] = [
-  "it is too big by now",
-  [...UNSIZED, "size:L"],
-  "Its size label stops it: take that off on GitHub and try again, unless it holds more than one result.",
-];
-
 const agentOff = async () => {
   const off = await w.send("PUT", `${ROUTES.agents}/claude-code`, { enabled: false });
   expect(off.status).toBe(200);
@@ -108,23 +102,12 @@ describe("the user's Stop", () => {
     expect(body.report.stuck).toEqual([]);
   });
 
-  it.each([TOO_BIG])(
-    "says what is to be done when the ticket can't run again as %s",
-    async (_, labels, reason) => {
-      await start(7);
-      await relabel(labels);
-      expect(await stop(7)).toMatchObject({ status: 200, body: { state: "needs_user" } });
-      expect(await w.shown(7)).toMatchObject({ reason, last_try: { why: "You stopped it." } });
-      const { body } = await w.post(ROUTES.catchUp);
-      expect(sevens(body)).toMatchObject([
-        { number: 7, for: "stopped", why: `${reason} You stopped it.` },
-      ]);
-    },
-  );
-
-  it("gives back a ticket that lost its size, to run as a medium one", async () => {
+  it.each([
+    ["lost its size", UNSIZED],
+    ["is labelled size:L by now", [...UNSIZED, "size:L"]],
+  ])("gives back a ticket that %s, to run as any other", async (_, labels) => {
     await start(7);
-    await relabel(UNSIZED);
+    await relabel(labels);
     expect(await stop(7)).toMatchObject({ status: 200, body: { state: "awaiting_approval" } });
     expect((await w.shown(7)).route).toMatchObject({ minutes: null, usd: null });
   });
@@ -245,15 +228,6 @@ describe("a ticket whose last run failed", () => {
     const { body } = await w.post(ROUTES.catchUp);
     expect(sevens(body)).toMatchObject([{ number: 7, for: "stopped", why: `${NO_AGENT} ${why}` }]);
     expect(JSON.stringify(body)).not.toMatch(/Command failed|pr-body|\/Users/);
-  });
-
-  it("says that it is too big by now, and none of the run's own words", async () => {
-    const [, labels, reason] = TOO_BIG;
-    await start(7);
-    await relabel(labels);
-    await w.end(7, RAW);
-    const why = "Its work couldn't be handed in on GitHub.";
-    expect(await w.shown(7)).toMatchObject({ state: "needs_user", reason, last_try: { why } });
   });
 
   it("says so when no rule matches it by now", () => {

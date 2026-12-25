@@ -7,7 +7,7 @@ import { type RunLimits, readCostKind, readRunLimits } from "../registry.ts";
 import { readDailyLimit } from "../settings.ts";
 import { changedSinceYes, isAgain } from "./again.ts";
 import { settledFirst, settles } from "./clash-turns.ts";
-import { cloudLimits } from "./cloud-limits.ts";
+import { CLOUD_LIMIT } from "./cloud-limits.ts";
 import { dayStart } from "./day-spend.ts";
 
 export { dayStart } from "./day-spend.ts";
@@ -35,7 +35,6 @@ export interface Owner {
 /** Where runs may go besides the Mac. */
 export interface CloudRoom {
   agents: readonly string[];
-  at_once: number;
 }
 
 /** The daily limit as the user has it. */
@@ -126,7 +125,7 @@ export interface ClaimInput {
    * very one, so never for an approval undone or replaced since. Absent for the user's own Run.
    */
   start?: string;
-  /** The agents that can run in the cloud, and how many runs at once; left out while it is off. */
+  /** The agents that can run in the cloud; left out while it is off. */
   cloud?: CloudRoom;
   /** The PR the ticket's next run would fix (pendingFix), as GitHub has it now; null for none. */
   pr?: FixedPr | null;
@@ -230,11 +229,12 @@ function inCloud(
   return able && !macNeed(store, ticket) && !store.cloudRefusal(ticket.repo, ticket.number);
 }
 
-/** A limit that holds a run up: how many may be where it goes at once, or the day's dollars. */
-export type Limit = { slots: number; cloud: boolean } | MoneyLimit;
+/** A limit that holds a run up: how many may be on this Mac at once, or the day's dollars. */
+export type Limit = { slots: number } | MoneyLimit;
 
 /**
- * The limit that holds the ticket's next run up now, where it would go, or null.
+ * The limit that holds the ticket's next run up now, where it would go, or null. iStack sets no number for the
+ * cloud: GitHub has those over its own wait for a machine.
  */
 export function limitReached(
   store: TicketStore,
@@ -243,12 +243,10 @@ export function limitReached(
   now: Date,
 ): Limit | null {
   const { agent } = ticket.route as Route;
-  const there = inCloud(store, ticket, cloud);
-  const slots = there ? cloud.at_once : (limits.concurrency[agent as string] ?? 1);
-  if (store.runningIn(there ? "cloud" : "mac", agent as string) >= slots) {
-    return { slots, cloud: there };
-  }
-  return moneyLimit(store, limits, now, there ? cloudLimits(store, ticket).usd : 0);
+  if (inCloud(store, ticket, cloud)) return moneyLimit(store, limits, now, CLOUD_LIMIT.usd);
+  const slots = limits.concurrency[agent as string] ?? 1;
+  if (store.runningOnMac(agent as string) >= slots) return { slots };
+  return moneyLimit(store, limits, now);
 }
 
 /** What is said of a run in the cloud whose most dollars are more than the daily limit. */
@@ -265,8 +263,7 @@ function checkLimits(store: TicketStore, ticket: RoutedTicket, run: ClaimInput, 
   const limit = limitReached(store, ticket, run, now);
   if (!limit) return;
   if ("slots" in limit) {
-    const where = limit.cloud ? " in the cloud" : "";
-    const going = `${ticket.route?.agent} is already running ${limit.slots}${where}`;
+    const going = `${ticket.route?.agent} is already running ${limit.slots}`;
     throw new Refusal(409, `${going}, its concurrency; try once one ends`);
   }
   const { spent, cap, unknown } = limit;
@@ -309,7 +306,7 @@ function nextAttempt(
   const attempt = (store.attempts(repo, number).at(-1)?.attempt ?? 0) + 1;
   const fix = changeOf(store, ticket);
   const slug = `issue-${number}-${attempt}`;
-  const most = inCloud(store, ticket, cloud) ? cloudLimits(store, ticket) : { minutes: 0, usd: 0 };
+  const most = inCloud(store, ticket, cloud) ? CLOUD_LIMIT : { minutes: 0, usd: 0 };
   const made: NewAttempt = {
     repo,
     number,

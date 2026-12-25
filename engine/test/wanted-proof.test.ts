@@ -20,7 +20,6 @@ import { readRules, rulesPath } from "../src/alfred/rules.ts";
 import type { Attempt } from "../src/api.ts";
 import { type BriefInput, buildBrief } from "../src/conductor/brief.ts";
 import { resumedBrief } from "../src/conductor/brief-again.ts";
-import { cantStart } from "../src/conductor/last-try.ts";
 import { facts } from "../src/problems/draft.ts";
 import { system } from "../src/problems/prompt.ts";
 import type { CheckAnswer } from "../src/review/check-answer.ts";
@@ -155,12 +154,6 @@ it("neither Alfred nor his help with an agent's problem may split a result into 
   const beside = flat(system(rules, false));
   expect(beside).toContain("Draft one new ticket for it, whole, never a step of it.");
   for (const told of [changed, beside]) expect(told).not.toMatch(/split (?:it )?into steps/i);
-});
-
-it("an old ticket stopped only for having no size is said to need none", () => {
-  const stopped = (reason: string) => cantStart(`attempt 1 failed; ${reason}: too big: split it`);
-  expect(stopped("no size")).toBe("It had no size, which tickets no longer need: try again.");
-  expect(stopped("size L")).toMatch(/^Its size label stops it: take that off on GitHub/);
 });
 
 describe("the fresh agent's check", { timeout: 60_000 }, () => {

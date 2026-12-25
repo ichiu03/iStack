@@ -87,7 +87,9 @@ describe("a question and the outside reviewer, whom the user is asked about too"
       const { o, waits } = await both();
       expect((await o.settle(how)).status).toBe(200);
       expect((await waits())[8]).toEqual(OPEN);
-      expect((await o.catchUp()).waiting).toMatchObject([{ number: 8, for: "question" }]);
+      const report = await o.catchUp();
+      expect(report.waiting).toMatchObject([{ number: 8, for: "question" }]);
+      expect(report.summary).toContain("1 waits for you (1 to answer)");
     },
   );
 

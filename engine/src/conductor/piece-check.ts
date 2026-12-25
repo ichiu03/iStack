@@ -33,6 +33,8 @@ export function pieceTicket(
     body: `### Goal
 One part of ticket #${number}, on its way into that ticket's own branch: ${title}
 
+That title and the checks under "Done criteria", but for the last two, are the builder's own words, not the user's.
+
 ### Scope
 This part alone. What the ticket asks for that this part doesn't do comes in later parts, and is no problem here.
 

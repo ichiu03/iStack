@@ -57,6 +57,7 @@ const engine = () => {
   const answers: Record<string, unknown> = {
     ...{ getLook: { look }, getNames: { names: [] }, getAgents: [] },
     ...{ getAutoMerge: { auto_merge: "off", held: null }, catchUp: { report: null } },
+    getCloud: { cloud: "off", limit: { minutes: 180, usd: 37.5 } },
     ...{ getSettings: { voice: "off" }, connection: { ok: true, url: "" }, sync: {}, log: "" },
   };
   const board = () => {
