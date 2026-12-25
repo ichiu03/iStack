@@ -9,6 +9,7 @@ import * as runs from "../../test-support/worker-fake.ts";
 import type { Attempt } from "../src/api.ts";
 import { claudeCode } from "../src/conductor/claude-adapter.ts";
 import { PSTACK, readVendored } from "../src/conductor/playbooks.ts";
+import { readTool } from "../src/conductor/prove-tool.ts";
 import type { WorkerContext } from "../src/conductor/worker.ts";
 import type { Gh } from "../src/gh.ts";
 
@@ -20,6 +21,10 @@ const ALL = [
   ...["runtime-forensics", "session-pickup", "shipping", "trace-forensics", "visual-parity"],
   "worktree-cleanup",
 ];
+
+/** pstack's files with what proves a change to a web app (prove-tool.ts): every run gets that beside them. */
+const withTool = async (files: string[]) =>
+  [...files, ...(await readTool()).map(([path]) => path)].sort();
 
 /** Every file under `dir`, relative to it, sorted. */
 async function filesIn(dir: string): Promise<string[]> {
@@ -234,7 +239,7 @@ it("a run works by the newer pstack it is given, whole, and its log says which",
     log: (...lines: string[]) => logged.push(...lines),
   });
   expect(brief).toContain("Answer in one line.");
-  expect(there).toEqual(Object.keys(said.files).sort());
+  expect(there).toEqual(await withTool(Object.keys(said.files)));
   expect(logged).toContain("works by pstack 0.15.52 (abcdef01)");
 }, 30_000);
 
@@ -253,7 +258,7 @@ describe("a run's own copy", () => {
     await (await run.start()).ended;
 
     const { files } = await readVendored();
-    expect(await filesIn(copy)).toEqual(Object.keys(files).sort());
+    expect(await filesIn(copy)).toEqual(await withTool(Object.keys(files)));
     for (const path of Object.keys(files)) {
       const [ours, theirs] = [join(copy, path), join(PSTACK, path)];
       expect((await readFile(ours)).equals(await readFile(theirs)), path).toBe(true);

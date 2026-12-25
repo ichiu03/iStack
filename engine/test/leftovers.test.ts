@@ -161,11 +161,11 @@ describe("looking for leftovers", RUNS, () => {
     expect([existsSync(tried), existsSync(mine)]).toEqual([false, true]);
   });
 
-  it("lists nothing of Alfred's rough versions or the pstacks iStack took, and cleaning up leaves them", async () => {
+  it("lists nothing of Alfred's rough versions, the pstacks or the browser, and cleaning up leaves them", async () => {
     await w.twoRuns();
-    const [roughs, pstacks] = [await w.roughs(), await w.pstacks()];
+    const [roughs, fetched] = [await w.roughs(), await w.fetched()];
     await cleansReview();
-    expect(pstacks()).toEqual([true, true, true, true]);
+    expect(fetched()).toEqual(Array(6).fill(true));
     expect([await find(), roughs()]).toEqual([[], [true, true, true, true, true]]);
   });
 

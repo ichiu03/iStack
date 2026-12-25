@@ -20,6 +20,7 @@
 // - A run that lacked a package the version asks for shows nothing: the engine didn't install it.
 // What is left is a ReviewerOutput, which the port judges as it does any reviewer's (port.ts).
 import { dirname, join } from "node:path";
+import { NOT_UP } from "../prove/web-setting.ts";
 import { ALONE } from "./check-alone.ts";
 import type {
   CheckAnswer,
@@ -122,10 +123,14 @@ function runOf(shown: Shown | undefined, ran: Ran[]): Ran | undefined {
 const NEVER_ENDED = "it never ended by itself, so that shows nothing";
 /** What a run lacks that ended badly on a version with none of the packages it lists. */
 export const ALL_PACKAGES = "its packages";
+/** What a run lacks whose app couldn't be opened on the old version, whatever it did on the new one. */
+const OLD_APP = "the old version's app";
 const lacking = (what: string) =>
-  what === ALL_PACKAGES
-    ? "it failed on a version with none of its packages here, as the engine couldn't bring them, so that shows nothing"
-    : `it needs the package ${what}, which isn't installed here: the engine couldn't bring the change's packages`;
+  what === OLD_APP
+    ? "the old version's app wasn't seen to open here, so that shows nothing"
+    : what === ALL_PACKAGES
+      ? "it failed on a version with none of its packages here, as the engine couldn't bring them, so that shows nothing"
+      : `it needs the package ${what}, which isn't installed here: the engine couldn't bring the change's packages`;
 
 /** Whether a run can show anything: it ended by itself, and lacked nothing the engine didn't bring. */
 const shows = ({ code, lacks }: Ran) => code !== null && !lacks;
@@ -204,6 +209,47 @@ const isSecret = ({ command, code }: Ran, { isItsOwn }: Witness) => code !== 0 &
 /** What a run printed, as it may be shown: of a check of its own that failed, only up to how it did. */
 const outputOf = (run: Ran, witness: Witness): string =>
   witness.clean(isSecret(run, witness) ? withoutFailure(withoutColour(run.output)) : run.output);
+
+/** Whether a run's app never came up (prove/web.ts). */
+const isDown = ({ code }: Ran) => code === NOT_UP;
+/** Whether it said itself that it showed nothing, as with no browser yet: then it is asked again. */
+const isAskedAgain = ({ code, output }: Ran) => code === null && /^Exit code 126\b/.test(output);
+
+/** What the runs of a check count for: those of `skip` for nothing, those of `lost` lack the old version's app. */
+function opened(witness: Witness, check: PlannedCheck) {
+  const old = runsOf(witness, check, "before");
+  const now = runsOf(witness, check, "after");
+  const again = [old, now].flatMap((runs) =>
+    runs.some(({ code }) => code !== null) ? runs.filter(isAskedAgain) : [],
+  );
+  const down = old.filter(isDown);
+  // It came up another time, so it only was slow to.
+  const came = old.some((one) => one.code !== null && !isDown(one));
+  if (came || !down.length)
+    return { skip: [...again, ...down], lost: [], broke: came && now.some(isDown) };
+  const alike = now.filter((one) => isDown(one) || (check.before === "holds" && failed(one)));
+  return { skip: again, lost: [...down, ...alike], broke: false };
+}
+
+/**
+ * As `witness`, where a check whose app never came up on the old version shows nothing by that, nor by its never
+ * coming up on the new one: such an app can't be opened here at all. A command of the agent's own counts for that
+ * only when a check shows that the change broke it.
+ */
+function withOpened(witness: Witness): Witness {
+  const { checks } = witness.plan;
+  const all = checks.map((check) => opened(witness, check));
+  const skip = all.flatMap((one) => one.skip);
+  const planned = checks.flatMap((check) => runsOf(witness, check, "after"));
+  const own = all.some(({ broke }) => broke)
+    ? []
+    : witness.ran.filter((one) => isDown(one) && !planned.includes(one));
+  const lost = [...all.flatMap((one) => one.lost), ...own];
+  const ran = witness.ran
+    .filter((one) => !skip.includes(one))
+    .map((one) => (lost.includes(one) ? { ...one, lacks: OLD_APP } : one));
+  return { ...witness, ran };
+}
 
 /** As `witness`, whose `clean` also takes out what the agent's words copy of how its checks failed. */
 function withQuietWords(witness: Witness): Witness {
@@ -412,7 +458,7 @@ export async function provenAnswer(
   answer: CheckAnswer,
   seen: Witness,
 ): Promise<{ output: ReviewerOutput; ran: RanChange; cant?: string }> {
-  const witness = withQuietWords(seen);
+  const witness = withQuietWords(withOpened(seen));
   const criteria = witness.lines.map((id) => criterion(id, answer, witness));
   const { sure, asks } = witness.skipped;
   const placed = await Promise.all(answer.findings.map((one) => withPlace(one, witness)));
@@ -442,5 +488,5 @@ export async function provenAnswer(
     summary: why ? `${why}\n${cut(first, 300)}` : summary,
   };
   const cant = cantBeMade(answer, witness);
-  return { output, ran: { commands: witness.ran.length, dropped }, ...(cant && { cant }) };
+  return { output, ran: { commands: seen.ran.length, dropped }, ...(cant && { cant }) };
 }

@@ -68,10 +68,16 @@ export async function cleanupWorld() {
         join(claudeTemp(randomUUID()), "file.txt"),
       ]);
     },
-    /** The pstacks iStack took (pstack/newest.ts), one of them half made and one half replaced; answers what is there. */
-    pstacks() {
+    /**
+     * What iStack got for its runs: the pstacks it took (pstack/newest.ts), one of them half made and one half
+     * replaced, and the browser for proofs (browser.ts), one half made. Answers what is there of them.
+     */
+    fetched() {
       const names = ["", ".making", ".old"].map((end) => `${"a".repeat(40)}${end}/skills/SKILL.md`);
-      return oldFiles([...names, "no-look.json"].map((name) => x.file(`pstack/${name}`)));
+      return oldFiles([
+        ...[...names, "no-look.json"].map((name) => x.file(`pstack/${name}`)),
+        ...["1.66.0-160", "1.66.0-160.part-1"].map((name) => x.file(`browser/${name}/browser/app`)),
+      ]);
     },
     /**
      * What a run showed (evidence.ts): in its outbox, as the engine took that, half deleted there, and in

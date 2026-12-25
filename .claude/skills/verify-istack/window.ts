@@ -1,6 +1,6 @@
 // The practice window and what can be done to it: the verbs of drive.ts. Each uses the window as a
 // person would (real clicks and keys, through Playwright), and answers one line about what it saw.
-import { access, readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type ElectronApplication,
@@ -11,6 +11,7 @@ import {
 import { IDS } from "../../../app/src/window/view.ts";
 import { misfits } from "../../../e2e/checks.ts";
 import { ROUTES } from "../../../engine/src/api.ts";
+import { picture, type Verb } from "../../../engine/src/prove/proof.ts";
 import { engineOf, ROOT, type Run, readActions } from "./run-files.ts";
 import { electronFlags } from "./video.ts";
 
@@ -35,8 +36,6 @@ function one(part: string): string {
   const which = value === undefined ? "" : `:is(${having.join()}, ${ticket})`;
   return `[data-testid="${id}"]${which}${nth ? ` >> nth=${Number(nth) - 1}` : ""}`;
 }
-
-type Verb = (...words: string[]) => Promise<string>;
 
 export class PracticeWindow {
   readonly run: Run;
@@ -142,22 +141,6 @@ export class PracticeWindow {
     return String(await read());
   }
 
-  async #shot(name = ""): Promise<string> {
-    if (!/^[\w-]+$/.test(name)) throw new Error("a picture's name is letters, numbers and dashes");
-    const file = join(this.run.evidence, `${name}.png`);
-    if (
-      await access(file).then(
-        () => true,
-        () => false,
-      )
-    )
-      throw new Error(`${name} is taken`);
-    await this.page.screenshot({ path: file, scale: "css" });
-    const tree = await this.page.locator("body").ariaSnapshot();
-    await writeFile(join(this.run.evidence, `${name}.aria.txt`), `${tree}\n`);
-    return file;
-  }
-
   async #size(width = "", height = ""): Promise<string> {
     await this.#app?.evaluate(
       ({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0]?.setContentSize(w, h),
@@ -235,7 +218,7 @@ export class PracticeWindow {
     attr: (target, name, value) => this.#attr(target, name, value),
     disabled: async (target = "") => String(await this.#at(target).isDisabled({ timeout: ACT_MS })),
     focus: () => this.#focus(),
-    shot: (name) => this.#shot(name),
+    shot: (name) => picture(this.page, this.run.evidence, name),
     size: (width, height) => this.#size(width, height),
     fits: () => this.#fits(),
     board: () => this.#board(),

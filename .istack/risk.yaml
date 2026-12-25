@@ -49,6 +49,9 @@ levels:
       - "engine/src/conductor/proof-brief.ts" # what an agent has to show
       - "engine/src/conductor/wanted-proof.ts" # and what proof the user asked for
       - "engine/src/conductor/proof-desk.ts" # runs an agent's app outside its own sandbox
+      - "engine/src/conductor/prove-tool.ts" # hands a run the tool that shows a change
+      - "engine/src/conductor/browser.ts"    # downloads a program that the engine runs
+      - "engine/src/prove/**"    # the tool itself: says whether a change was shown to work
       - "engine/src/review/**"   # the checking agents
       - "engine/src/pstack/**"   # which text from outside steers every agent
       - "engine/src/try/lock.ts" # the sandbox a pull request is tried in

@@ -10,16 +10,17 @@ import { execFileSync, spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import * as W from "../../engine/src/conductor/claude-worker.ts";
-import { evidenceDir, takenDir, takeShown } from "../../engine/src/conductor/evidence.ts";
-import { answersDir, Desk, dropDesk } from "../../engine/src/conductor/proof-desk.ts";
+import { takenDir } from "../../engine/src/conductor/evidence.ts";
+import { dropDesk } from "../../engine/src/conductor/proof-desk.ts";
 import type { ToolCall } from "../fake-anthropic.ts";
+import { deskRun } from "./desk-run.ts";
 import { madeUpRun } from "./made-up-run.ts";
 
 if (process.platform !== "darwin") throw new Error("This proof is for a Mac.");
 const keep = process.argv[2];
 const checkout = resolve(import.meta.dirname, "../..");
 const run = madeUpRun("istack-mac-proof");
-const { root, repo, log, tmp, session, login, check } = run;
+const { root, repo, log, login, check } = run;
 
 writeFileSync(join(root, "login.txt"), login);
 execFileSync("git", ["clone", "--quiet", checkout, repo]);
@@ -77,26 +78,9 @@ for (const which of ${JSON.stringify(ways)}) {
 writeFileSync(join(W.outbox(log), "asks.mjs"), askAll);
 writeFileSync(join(repo, "old-steps.txt"), "see card:901\n");
 
-const desk = new Desk({
-  ...{ log, clone: repo, session, env: { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: login } },
-  say: (said) => console.log(`desk: ${said}`),
+const { said, shown, own } = await deskRun(run, {
+  ...{ calls, print: [0, 1, 5, 6, 7], proof: "approve", picture: "opened.png" },
 });
-await desk.open();
-const args = W.claudeArgs(run.work, 5, [], W.sandboxFor(repo, tmp, [], [], [answersDir(log)]));
-const more = { EVIDENCE: evidenceDir(log), PROVE_DESK: answersDir(log) };
-const said = await run.claude(args, calls, more);
-await desk.close();
-
-for (const i of [0, 1, 5, 6, 7])
-  console.log(`\n--- ${calls[i]?.input.command}\n${said(i).slice(0, 5000)}`);
-const { taken, notes } = await takeShown({ log, worktree: repo });
-const shown = new Map(taken.map((one) => [one.shown.name, one]));
-console.log("\nnotes:", notes);
-check("the app of the old version was opened for the worker", shown.get("old-app")?.shown.ok);
-const own = shown.get("approve");
-check("the app with its change was opened, used and closed", own?.shown.ok);
-for (const file of ["video.webm", "opened.png"])
-  check(`it kept ${file}`, own?.bytes.has(file), `${own?.bytes.get(file)?.length ?? 0} bytes`);
 check("the changed thing was run in its own sandbox", shown.get("command")?.shown.ok);
 console.log(
   `the app opened by the worker's own command: ${shown.get("by-itself")?.shown.ok ?? "it can't"}`,

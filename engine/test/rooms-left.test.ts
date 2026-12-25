@@ -4,16 +4,23 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { freePort } from "../../test-support/helpers.ts";
 import { switchReviews } from "../../test-support/review-world.ts";
 import { engineEnv, REGISTRY, runWorld } from "../../test-support/worker-fake.ts";
 import { claudeTemp, claudeTemps } from "../src/conductor/claude-worker.ts";
 import { processStart } from "../src/conductor/run.ts";
 import { dropLeft } from "../src/review/check-place.ts";
+import { endLeft } from "../src/try/left.ts";
+
+vi.mock("../src/try/left.ts", { spy: true });
 
 let engine: ChildProcess | undefined;
 afterEach(() => void engine?.kill("SIGKILL"));
+
+/** What there is of a review's temp folder, by the start of its session's id. */
+const tempsOf = async (id: string) =>
+  (await readdir(claudeTemps())).filter((name) => name.startsWith(`ist-${id}`));
 
 /** A room with something in it, and when the engine that made it started, if it says. */
 async function room(checksDir: string, name: string, owner?: string) {
@@ -35,8 +42,25 @@ it("goes by when an engine started, not by its pid alone, and knows a room half 
   expect((await readdir(checksDir)).sort()).toEqual([
     ...[`${process.pid}-0000000a`, `${process.pid}-0000000c`, "notes"],
   ]);
-  const left = (await readdir(claudeTemps())).filter((name) => name.startsWith("ist-0000000d"));
-  expect(left).toEqual([]);
+  expect(await tempsOf("0000000d")).toEqual([]);
+});
+
+it("isn't touched while an app that was opened for it can't be ended, and goes once it is", async () => {
+  const checksDir = await mkdtemp(join(tmpdir(), "istack-rooms-"));
+  const [name, id] = ["999999999-0000000f", "0000000f"];
+  await room(checksDir, name);
+  await mkdir(join(checksDir, name, "run.desk", "in", "room"), { recursive: true });
+  await mkdir(claudeTemp(id), { recursive: true });
+  const all = async () => (await readdir(join(checksDir, name), { recursive: true })).sort();
+  const before = await all();
+  vi.mocked(endLeft).mockResolvedValueOnce("Something of it still runs.");
+  const said = vi.spyOn(console, "error").mockImplementation(() => {});
+  await dropLeft(checksDir);
+  expect([await all(), await tempsOf(id)]).toEqual([before, [`ist-${id}`]]);
+  expect(said.mock.calls.join()).toContain("as it is: Something of it still runs.");
+  said.mockRestore();
+  await dropLeft(checksDir);
+  expect([await readdir(checksDir), await tempsOf(id)]).toEqual([[], []]);
 });
 
 it("an engine that starts removes them, with reviews off", async () => {
