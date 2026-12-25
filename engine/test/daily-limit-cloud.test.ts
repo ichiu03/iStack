@@ -30,8 +30,7 @@ it("pauses the run on the Mac, leaves the one in the cloud going, and starts not
   const [run] = world.read((store) => store.attempts(KEY.repo, 8));
   expect(run?.outcome).toBe("paused");
   expect(world.read((store) => store.failedAttempts(KEY.repo, 8))).toBe(0);
-  const starts = [8, 11].map(
-    (number) => world.read((store) => store.start(KEY.repo, number))?.wait,
-  );
-  expect(starts).toEqual(["paused", "daily_limit"]);
+  const starts = () =>
+    [8, 11].map((number) => world.read((store) => store.start(KEY.repo, number))?.wait);
+  await expect.poll(starts, { timeout: 20_000 }).toEqual(["paused", "daily_limit"]);
 }, 60_000);

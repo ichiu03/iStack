@@ -210,6 +210,7 @@ describe("at the daily limit", { timeout: 60_000 }, () => {
     await working("hangs", "pr");
     others(200);
     await ended("paused");
+    await w.runner.idle();
     await look();
     expect(w.attempts()).toHaveLength(1);
     await change();
