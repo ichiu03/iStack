@@ -21,7 +21,7 @@ import { roughHome } from "../rough/kept.ts";
 import { forRun, namedIn } from "../rough/on-ticket.ts";
 import { readCloud, readCloudKey } from "../settings.ts";
 import { proofsFolder } from "../try/kept-pictures.ts";
-import { isOutsideOn } from "../wrong-with.ts";
+import { isOutsideOn, isWrongNow } from "../wrong-with.ts";
 import { afterLastLook, nextTry } from "./again.ts";
 import { agentLine, readPlan } from "./agent-words.ts";
 import { type BranchChange, NotTrivial } from "./branch-files.ts";
@@ -1518,7 +1518,7 @@ export class Runner {
     if (moved) live.superseded = why;
     else if (error instanceof NotTrivial) live.refused = notTrivial(error.message);
     else live.prError = why;
-    live.outside = error instanceof Outside || (await isOutsideOn(this.deps.gh, repo, error));
+    live.outside = error instanceof Outside || (await isWrongNow(this.deps.gh, repo));
     this.#write(live, live.refused ?? why);
     return moved ? (fix_pr ?? null) : null;
   }

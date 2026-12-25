@@ -18,7 +18,7 @@ import { onPlant, plantedWorld } from "../../test-support/planted-world.ts";
 import { ON, OWN, SECOND } from "../../test-support/repo-pair.ts";
 import { answer, PR, TICKET } from "../../test-support/review-world.ts";
 import { roughWorld } from "../../test-support/rough-world.ts";
-import { startsWorld } from "../../test-support/starts-world.ts";
+import { runsWith, startsWorld } from "../../test-support/starts-world.ts";
 import { DOCS_TICKET } from "../../test-support/worker-fake.ts";
 import { type AutopilotView, EFFORTS, ROUTES } from "../src/api.ts";
 import { launch } from "../src/conductor/launch.ts";
@@ -85,6 +85,19 @@ it(
     expect([b.state(SECOND), b.attempts(SECOND).length]).toEqual(["approved", 1]);
   },
 );
+
+it("a run whose own work is refused has failed, whatever its files are called", async () => {
+  const w = await startsWorld(issue(7, DOCS_TICKET));
+  onTestFinished(() => w.close());
+  runsWith(w.runner, {
+    pr: () => Promise.reject(new Error("it changes .github/workflows/timeout.yml")),
+  });
+  await w.start(7);
+  await w.end(7);
+  expect(w.attempts(7)).toMatchObject([
+    { outcome: "failed", reason: "couldn't open its PR: it changes .github/workflows/timeout.yml" },
+  ]);
+});
 
 it("a small pull request loses no try while GitHub refuses its repo", FLOW, async () => {
   const w = await ranWorld([`${part(1)}${WHOLE}`]);

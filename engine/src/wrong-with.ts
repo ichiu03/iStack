@@ -49,11 +49,14 @@ export async function wrongWith(gh: Gh, repo: string): Promise<string | null> {
 }
 
 /**
- * Whether a step on a repo failed for a reason outside its ticket's work: what isOutside knows, or something wrong
- * with the repo now. iStack's own isn't asked about.
+ * Whether something is wrong with the repo of a step that failed. iStack's own isn't asked about. Goes by GitHub's
+ * answer alone, so it may follow an error that holds an agent's words, which isOutside must never read.
  */
-export async function isOutsideOn(gh: Gh, repo: string, error: unknown): Promise<boolean> {
-  if (isOutside(error)) return true;
+export async function isWrongNow(gh: Gh, repo: string): Promise<boolean> {
   if (await isOwnRepo(repo)) return false;
   return wrongWith(gh, repo).then((wrong) => wrong !== null, isOutside);
 }
+
+/** Whether a call of the engine's on a repo failed for a reason outside its ticket's work: what isOutside knows, or that. */
+export const isOutsideOn = async (gh: Gh, repo: string, error: unknown): Promise<boolean> =>
+  isOutside(error) || (await isWrongNow(gh, repo));
