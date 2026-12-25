@@ -1,6 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { QuestionAnswer } from "../../engine/src/api.ts";
 import {
   endQuestions,
   mayAsk,
@@ -56,6 +57,14 @@ const reached = (w: PieceWorld, name: string) =>
     expect(w.exists(`at-${name}`)).toBe(true);
     expect(await questionsOf(w)).toHaveLength(1);
   }, FAST);
+/** Its run, which the user answers while it works. */
+async function answeredMidway(w: PieceWorld, said: QuestionAnswer) {
+  const run = w.go();
+  await reached(w, "on");
+  answer(w, said);
+  touch(w, "on");
+  await run;
+}
 
 describe("a question about the product", LONG, () => {
   it("pauses only what waits for it: two other parts go on and in, and nothing more starts", async () => {
@@ -121,11 +130,7 @@ describe("a question about the product", LONG, () => {
 
   it("tells an agent that still works what the user said", async () => {
     const w = await askingWorld(`${asks(C2)}${until("on")}${hears("Yes, everyone")}${WHOLE}`);
-    const run = w.go();
-    await reached(w, "on");
-    answer(w, { choice: 1 });
-    touch(w, "on");
-    await run;
+    await answeredMidway(w, { choice: 1 });
     expect(await readFile(w.file("heard"), "utf8")).toContain("> Yes, everyone");
     await w.settle();
     expect([w.state(), outcomes(w)]).toEqual(["in_review", ["pr"]]);
@@ -134,11 +139,7 @@ describe("a question about the product", LONG, () => {
 
   it("goes on once with an answer that came too late for the run to hear", async () => {
     const w = await askingWorld(`${asks(C2)}${until("on")}${part(1)}`, WHOLE);
-    const run = w.go();
-    await reached(w, "on");
-    answer(w, { choice: 0 });
-    touch(w, "on");
-    await run;
+    await answeredMidway(w, { choice: 0 });
     await w.settle();
     await w.go();
     expect(w.brief(2)).toContain("> No, only members");
@@ -147,11 +148,7 @@ describe("a question about the product", LONG, () => {
 
   it("goes on with an answer given while it worked also when its run then had nothing to hand in", async () => {
     const w = await askingWorld(`${asks(C2)}${until("on")}`, WHOLE);
-    const run = w.go();
-    await reached(w, "on");
-    answer(w, { choice: 0 });
-    touch(w, "on");
-    await run;
+    await answeredMidway(w, { choice: 0 });
     expect(outcomes(w)).toEqual(["waiting"]);
     await w.go();
     expect(outcomes(w)).toEqual(["waiting", "pr"]);
@@ -184,11 +181,7 @@ describe("a question about the product", LONG, () => {
 
   it("leaves finished work as it is when its run heard the answer", async () => {
     const w = await askingWorld(`${asks(C2)}${until("on")}${hears("Yes, everyone")}${WHOLE}`);
-    const run = w.go();
-    await reached(w, "on");
-    answer(w, { choice: 1 });
-    touch(w, "on");
-    await run;
+    await answeredMidway(w, { choice: 1 });
     w.read((s) => pickLate(s, KEY.repo, w.clock.now));
     expect(w.state()).toBe("in_review");
     expect((await w.shown()).taste).toBeUndefined();
@@ -329,8 +322,9 @@ describe("a question about the product", LONG, () => {
     await w.close();
     asLeftByADeadEngine(w.file("conductor.db"), 1);
     const next = w.newEngine();
-    expect(await next.runner.recover()).toBe(1);
+    const taken = await next.runner.recover();
     await next.runner.idle();
+    expect(taken).toBe(1);
     await w.look(12, next);
     await w.go(next);
     expect(outcomes(w)).toEqual(["waiting"]);
