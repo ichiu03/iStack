@@ -77,6 +77,19 @@ describe("a small pull request that may not be public", LONG, () => {
     expect([w.github.at(pieceOf(1, 1)), w.subjects("--all")]).toEqual(["", []]);
   });
 
+  it("may change a file that names such a repo on GitHub already, as the big one may", async () => {
+    const more = `${part(2, { file: "notes.md", text: "One more line." })}${WHOLE}`;
+    const w = await opened(part(1, { file: "notes.md", text: "See octo/second." }), more);
+    await w.settle();
+    expect(w.pieces()).toEqual(["1 landed"]);
+    w.github.others.push("octo/second");
+    await w.go();
+    await w.settle();
+    expect(w.pieces(2)).toEqual(["2 landed"]);
+    expect(w.github.prs.map(({ head }) => head)).toEqual([pieceOf(1, 1), pieceOf(2, 2), OWN]);
+    expect(w.subjects(OWN)).toEqual(["Part 1", "Part 2", "The rest"]);
+  });
+
   it("comes after the one below it", async () => {
     const bad = `${part(2)}cp "$box/pieces/1.json" "$box/pieces/2.json"\n`;
     await refused(bad, /doesn't come after the piece below it/);

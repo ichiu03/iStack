@@ -1128,8 +1128,8 @@ async function namedIn(clone: Clone, range: string[], env: NodeJS.ProcessEnv) {
 }
 
 /**
- * Looks once more, just before a push for a ticket's own branch, whether what it adds to `landed` names another
- * repo that may be private: there may be one more than when the run handed it in. Throws, saying so.
+ * Looks once more, just before a push for a ticket's own branch, whether what it adds to `landed`, which GitHub has,
+ * names another repo that may be private: there may be one more than when the run handed it in. Throws, saying so.
  */
 export async function refuseNamed(
   places: IsolationPlaces,
@@ -1140,7 +1140,7 @@ export async function refuseNamed(
   const check = await places.apart?.(repo);
   if (!check) return;
   const range = [tip, `^${landed}`];
-  const named = await scanObjects(mirrorOf(places, repo), range, env, undefined, check);
+  const named = await scanObjects(mirrorOf(places, repo), range, env, landed, check);
   if (named) throw new Error(`its commits name ${named}, so nothing was pushed`);
 }
 
