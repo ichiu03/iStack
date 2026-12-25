@@ -21,6 +21,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { browserDir } from "../engine/src/conductor/browser.ts";
 
 /** Short: a Mac's temp folder is 48 characters, and a socket's whole path may have 103. */
 const PREFIX = "it-";
@@ -204,6 +205,10 @@ export default function setup(): () => void {
   // And where Claude Code's temp folders are, which the engine looks for beside those of the user's own runs.
   process.env.ISTACK_CLAUDE_TEMP = join(dir, "claude");
   mkdirSync(process.env.ISTACK_CLAUDE_TEMP);
+  // And an engine's store, never the user's own. On a Mac the engine fetches a browser to beside it, for the
+  // proof of a web app, which the tests' repo looks like: with that folder there, it takes it that it has one.
+  process.env.ISTACK_DB = join(dir, "own", "conductor.db");
+  mkdirSync(browserDir(process.env), { recursive: true });
   return () => {
     ended = true;
   };
