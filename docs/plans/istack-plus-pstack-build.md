@@ -865,3 +865,6 @@ change 4.2; those stay as built until their replacement is in.
   the page, so what was typed in the outside reviewer's field was lost. Each part has a key now (57e1925b), shown on the window's own drawing code in all three looks.
 - 2026-12-25, 08:09: #185's run (331e9567) was cut off at 15 minutes in `units (1)` with nothing failed. Three machines for the unit tests came to 11 to 13 minutes each
   before it; there are five now (a1df8ff0, on #187's branch). `clash.test.ts` alone takes 6 to 8 minutes there: worth splitting if it grows.
+- 2026-12-25, 08:10: 10.4 step 5 (a part's new packages, installed only inside the sandbox) is built in its session, on top of #187; not pushed or checked by a fresh agent yet,
+  and not tried on a Mac. The benchmark's registry lock is shared for it, since "Try it" leaves the network open. The big pull request gets the same: one that changed packages
+  always waited for the user before. Known: a hostile package can use 10 minutes and 12 GB, send the code to the registry's host, and lie to a small part's tests.
