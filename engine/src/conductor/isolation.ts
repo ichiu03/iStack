@@ -24,6 +24,8 @@ export interface IsolationPlaces {
   mirrorsDir: string;
   /** `<workDir>/<owner>/<name>/issue-<n>-<a>`: one clone per run (the attempt's `worktree`). */
   workDir: string;
+  /** The runs' logs and what is beside each; `runs/` beside `workDir` when left out. */
+  runsDir?: string;
   /** The repo's URL on GitHub; tests point it at a local repository. */
   remote?: (repo: string) => string;
   /** What of a push to a repo names another that may be private (private-names.ts). */
@@ -1411,9 +1413,9 @@ export async function discard(
   }
 }
 
-/** The folder of runs' logs, briefs, outboxes and temp folders: beside their clones'. */
-export const runsDirOf = ({ workDir }: Pick<IsolationPlaces, "workDir">) =>
-  join(dirname(workDir), "runs");
+/** The folder of runs' logs, briefs, outboxes and temp folders. */
+export const runsDirOf = ({ workDir, runsDir }: Pick<IsolationPlaces, "workDir" | "runsDir">) =>
+  runsDir ?? join(dirname(workDir), "runs");
 
 /** Where Claude Code's temp folder of a run or a try is (claudeTemp). */
 export const CLAUDE_TEMP: Place = {
@@ -1425,7 +1427,7 @@ export const CLAUDE_TEMP: Place = {
 
 /** Removes a run's temp folders: its own and Claude Code's. */
 export async function removeRunTemp(
-  places: Pick<IsolationPlaces, "workDir">,
+  places: Pick<IsolationPlaces, "workDir" | "runsDir">,
   attempt: Pick<Attempt, "log" | "session">,
 ): Promise<void> {
   await remove(runTemp(attempt.log), { in: runsDirOf(places) });
