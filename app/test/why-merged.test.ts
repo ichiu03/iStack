@@ -1,7 +1,7 @@
 // What the window says of a pull request that iStack merged by itself: on its ticket, in every look, and
 // in the report. One the user merged says nothing of the kind.
 import { describe, expect, it } from "vitest";
-import { type BoardTicket, type CatchUp, LOOKS } from "../../engine/src/api.ts";
+import { type Board, type BoardTicket, type CatchUp, LOOKS } from "../../engine/src/api.ts";
 import { lookViews } from "../../test-support/look-views.ts";
 import { drawView, words } from "../../test-support/markup.ts";
 import { boardOf } from "../../test-support/page-lists.ts";
@@ -13,14 +13,18 @@ import { IDS } from "../src/window/view.ts";
 const WHY = "iStack merged it by itself. It was medium risk, which needs no yes from you.";
 const NOW = Date.parse("2026-12-24T12:00:00Z");
 
-const viewOf = (more: object) => {
+const viewOf = (more: object, reviews = "on") => {
   const ticket = {
     ...{ repo: "octo/demo", number: 9, title: "Ticket 9", state: "merged", github: "open" },
     ...{ category: "shipped", model: "Opus 5.6", start: null, run: null, waiting: null, pr: 109 },
     ...{ route: { agent: "a", model: "m", effort: "low" }, reason: "docs", updated_at: "" },
     ...{ brief: { goal: "G", reasoning: "R", done: [], text: null }, ...more },
   } as unknown as BoardTicket;
-  const state = { ...firstState(), status: null, board: boardOf([ticket]) };
+  const board = {
+    ...boardOf([ticket]),
+    reviews: { state: reviews, why: null },
+  } as unknown as Board;
+  const state = { ...firstState(), status: null, board };
   return buildView(state, { bar: {}, alfred: {} } as never, NOW);
 };
 
@@ -49,8 +53,13 @@ it.each([
   const merge_wait = "it is medium risk now, so iStack checks it again as that";
   const attempt = { attempt: 1, agent: "a", model: "m", outcome: "pr", started_at: "" };
   const run = { attempt, log_tail: [], review, review_wait: null, merge_wait, ci: null };
-  const { ticket } = viewOf({ state: "in_review", category: "working", run });
-  expect(ticket?.because).toBe(`Not merged: ${merge_wait}.`);
+  const because = (reviews: string) =>
+    viewOf({ state: "in_review", category: "working", run }, reviews).ticket?.because;
+  expect(because("on")).toBe(`Not merged: ${merge_wait}.`);
+  // Nothing is checked again without them.
+  if (review) return;
+  expect(because("off")).toMatch(/Automatic reviews are off\.$/);
+  expect(because("paused")).toMatch(/Automatic reviews are paused\.$/);
 });
 
 it("the report says it too, by the risk the change really had", () => {

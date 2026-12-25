@@ -182,6 +182,11 @@ export interface Readiness extends Pick<AlwaysAsks, "label" | "label_why" | "one
   recheck: boolean;
   /** What `why` says is that it has to be checked again as the risk it has now (`riskStep`), and iStack does. */
   rejudge: boolean;
+  /**
+   * That it is medium risk now, and that nothing its check said shows what makes it safe, whatever else holds it;
+   * null when that isn't so. For the user, who may merge it themselves.
+   */
+  unsafe: string | null;
   /** It waits for the user, or for another PR to be out of its way, so it holds up no other (turns.ts). */
   held: boolean;
   /** Nothing but its base's newest code, or its turn, is still to come. */
@@ -341,11 +346,12 @@ export async function readiness(
     asks.final,
     risky(risk),
   ]);
-  const todo = leftToDo(judged && riskStep(store, judged, risk), { held, after, again, old });
+  const more = judged && riskStep(store, judged, risk);
+  const todo = leftToDo(more, { held, after, again, old });
   return {
     conflicts: view.mergeable === "CONFLICTING",
     ...{ page, base, state: view.state, label, label_why, risk, one_way, always: asks.why },
-    ...{ latest, ...todo },
+    ...{ latest, ...todo, unsafe: (risk.level === "medium" && more?.what) || null },
     held: todo.held || first([gone, stuck, asks.why, risky(risk)]) !== null,
   };
 }

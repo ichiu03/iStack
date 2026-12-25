@@ -2508,13 +2508,18 @@ pstack's text steers every agent, so a run works by the newest version, but neve
   is merging it on GitHub: the window has no button for it, and `tests-approved` isn't it. The review watch
   then moves the ticket, and the report has it as theirs. Of several `risk:` labels the highest counts
   in any spelling, `Risk: High` too (`ticketLabels`, `gh.ts`), and a word it doesn't know counts above medium.
+- A review takes a ticket labelled low as medium when its files are, by what GitHub lists as it starts
+  (`groupFor`, `asRated`), so it is asked what makes the change safe and nothing has to be checked twice. That
+  alone brings no group: only high risk, a dispute or a failed check does. The label itself stays.
 - A change whose risk rose after its check, by its label or its files: a review is asked what makes the change safe
   only for the risk it knew. So one that is above low now, and whose pass has no proven safety fact, doesn't
   merge. It is checked again as what it is now (`riskStep` and `asRated`, `turns.ts`), and its ticket says so
   meanwhile. That is done once per head and risk (`risk_checks`), and only once nothing else holds the
   merge: the newest code comes first, and nothing is checked again while the switch or a check is off. When the
   new check can't prove the safety either, the change goes to the user, as any such review does. Review again,
-  by the user, starts afresh.
+  by the user, starts afresh. While iStack merges nothing by itself, the report doesn't recommend merging such a
+  change, and says under "Look closely" what its check hasn't shown (`Readiness.unsafe`). With reviews off or
+  paused its ticket says that, not that it is checked again.
 - A change whose issue was closed or lost `status:triage`, by the store or by GitHub now, waits too.
 - Its risk (`changeRisk`, `conductor/risk.ts`) is the higher of the ticket's label and what
   `.istack/risk.yaml`'s `paths:` make of the files GitHub lists for the PR, a rename by both its names.

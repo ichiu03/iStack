@@ -137,7 +137,7 @@ function mergeWait(store: TicketStore, ticket: TicketKey): string | null {
   const row = pr === null ? undefined : store.merge(ticket.repo, pr);
   if (row?.state !== "waiting") return null;
   const now = store.latestReview(ticket.repo, ticket.number)?.head;
-  const again = now === undefined && row.why?.endsWith(AS_RISKY);
+  const again = row.why?.endsWith(AS_RISKY);
   return again || row.head === now ? row.why : null;
 }
 

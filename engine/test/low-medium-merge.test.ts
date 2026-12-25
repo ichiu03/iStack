@@ -3,7 +3,7 @@
 // test-support/proven-change.ts's.
 import { afterEach, describe, expect, it } from "vitest";
 import { FAKE_REPO } from "../../test-support/github-fake.ts";
-import type { MergeWorld } from "../../test-support/merge-world.ts";
+import { type MergeWorld, mergeWorld } from "../../test-support/merge-world.ts";
 import {
   freshly,
   HELD,
@@ -172,20 +172,111 @@ describe("a change that is riskier now than when it was checked", FLOW, () => {
     expect((await onBoard())?.why_merged).toContain("It was medium risk");
   });
 
-  it("is brought up to date first when main moved too, so that no check is for nothing", async () => {
-    m = await scriptedly([answer("ship"), answer("ship"), safely()]);
+  /** Both watches have the pull request's files from the same GitHub, and those are medium risk. */
+  const mediumFiles = () => {
+    Object.assign(m.w.runner.deps, { gh: m.gh });
     m.github.files = [{ filename: "AGENTS.md", status: "modified" }];
     m.userApproves();
+  };
+
+  it("is checked once when its files say so from the start: as what they are, not as its label", async () => {
+    m = await mergeWorld([safely()]);
+    mediumFiles();
+    await m.w.review();
+    await m.set("on");
+    expect(await look(m)).toBeNull();
+    expect({ asked: asked(), state: m.state() }).toEqual({ asked: ["medium"], state: "merged" });
+  });
+
+  it("is brought up to date first when main moved too, so that no check is for nothing", async () => {
+    m = await scriptedly([answer("ship"), safely()]);
+    mediumFiles();
     m.w.github.gain({ "other.md": "Something else.\n" });
     const { head } = m.w.github;
     expect(await look(m)).toMatch(/so iStack updates its branch and checks it again$/);
     expect(m.w.github.head).not.toBe(head);
     await m.w.review();
-    expect(await look(m)).toBe(RAISED);
-    await m.w.review();
-    expect(asked()).toEqual(["low", "low", "medium"]);
-    await m.merges.poll();
+    expect(asked()).toEqual(["low", "medium"]);
+    expect(await look(m)).toBeNull();
     expect(m.state()).toBe("merged");
+  });
+
+  it("says why on its ticket also when an earlier commit has a review that counts", async () => {
+    m = await scriptedly([answer("ship"), answer("ship"), safely()]);
+    const head = await m.w.push({ "more.md": "More.\n" });
+    m.w.inStore((store) => store.keepOwnCommit(m.w.key, head, null));
+    await m.w.review();
+    m.rate("medium");
+    expect(await look(m)).toBe(MEDIUM);
+    expect(last()?.head).not.toBe(head);
+    expect((await onBoard())?.run?.merge_wait).toBe(MEDIUM);
+  });
+
+  it("isn't recommended to merge while iStack merges nothing: the user is told what is missing", async () => {
+    await lowPasses();
+    m.rate("medium");
+    await m.set("off");
+    const [waits] = (await m.catchUp()).waiting;
+    const unsafe = "t is medium risk, and its check hasn't shown what makes it safe.";
+    expect(waits).toMatchObject({
+      recommended: { pick: null, why: `I${unsafe}` },
+      not_merged: expect.stringContaining(`Look closely: i${unsafe}`),
+      risky: [`I${unsafe}`],
+    });
+  });
+
+  /** Runs `then` once, after iStack read all of the PR and before it acts on that. */
+  const midLook = (then: () => Promise<unknown>) => {
+    let read = false;
+    m.github.before = async (args) => {
+      read ||= args.some((arg) => arg.includes("mergeStateStatus"));
+      if (!read || !args.some((arg) => arg.includes("actions/workflows"))) return;
+      await m.online();
+      await then();
+    };
+  };
+
+  it("is checked again once when two engines look at it together", async () => {
+    m = await scriptedly([answer("ship"), safely(), answer("block")]);
+    m.rate("medium");
+    const other = m.newMerges();
+    midLook(async () => {
+      await other.poll();
+      await m.w.review(); // it passes as medium while the first one still means to have it checked
+    });
+    await look(m);
+    expect(last()?.result?.safety?.status).toBe("proven");
+    await m.w.review();
+    expect(asked()).toEqual(["low", "medium"]);
+    await look(m);
+    expect(m.state()).toBe("merged");
+    await other.stop();
+  });
+
+  it("isn't checked again once the switch was turned off in the middle of a look, until it is on", async () => {
+    m = await scriptedly([answer("ship"), safely()]);
+    m.rate("medium");
+    midLook(() => m.set("off"));
+    await look(m);
+    expect((await m.setting()).auto_merge).toBe("off");
+    expect(last()?.verdict).toBe("ship");
+    await m.w.review();
+    expect(asked()).toEqual(["low"]);
+
+    await m.set("on");
+    await look(m);
+    await m.w.review();
+    expect(asked()).toEqual(["low", "medium"]);
+  });
+
+  it("is checked as high once its label says so, whatever an earlier check took it for", async () => {
+    m = await scriptedly([answer("ship"), ...Array(4).fill(safely())]);
+    m.rate("medium");
+    await look(m);
+    await m.w.review();
+    await rated(m, "high");
+    await m.w.review();
+    expect(asked()).toEqual(["low", "medium", "high", "high", "high"]);
   });
 
   it("goes to the user when that check can't show what makes it safe, and is checked no more", async () => {

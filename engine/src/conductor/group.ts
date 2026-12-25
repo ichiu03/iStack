@@ -111,15 +111,15 @@ async function isSmall(gh: Gh, repo: string, whole: Review, to: string): Promise
   return (await changeRisk(null, files)).level !== "high"; // what GitHub leaves out counts as high too
 }
 
-/** Why the ticket gets the group, or null, and what its PR changes. Throws when GitHub can't say what that is. */
+/** Why the ticket gets the group, or null, what its PR changes and its risk by that. Throws when GitHub can't say. */
 async function whyGroup(store: TicketStore, gh: Gh, { repo, number }: TicketKey, now: Now) {
   const { level, raised, files } = await realRisk(store, gh, { repo, number }, now.pr);
-  const risk = store.raisedRisk(repo, number) ?? raised;
+  const risk = store.raisedRisk(repo, number) ?? (level === "high" ? raised : null);
   const doubt = store.disputes(repo, number).length
     ? "its builder says that a problem a check found isn't one"
     : null;
   const high = risk === null ? "its ticket says it is high risk" : `it is high risk: ${risk}`;
-  return { why: risk === null && level !== "high" ? doubt : high, files };
+  return { why: risk === null && level !== "high" ? doubt : high, files, level };
 }
 
 /**
@@ -136,31 +136,37 @@ function toFollow(store: TicketStore, { repo, number }: TicketKey, base: string)
   return text !== undefined && last.result?.group?.ticket === text ? last : undefined;
 }
 
-/**
- * What to ask of the group for the ticket's pull request as it is now; null for a ticket that gets one
- * fresh agent. Throws when GitHub can't be read: nobody knows then.
- */
+/** What a check starts with. */
+export interface Asking {
+  /** What to ask of the group; null for a ticket that gets one fresh agent. */
+  group: Asked | null;
+  /** How risky the change is by its label and its files; null when nobody rated it. */
+  level: string | null;
+}
+
+/** What to ask for the ticket's pull request as it is now. Throws when GitHub can't be read: nobody knows then. */
 export async function groupFor(
   store: TicketStore,
   gh: Gh,
   { repo, number }: TicketKey,
   now: Now,
-): Promise<Asked | null> {
+): Promise<Asking> {
   const key = { repo, number };
   const failed = await failedWhy(store, gh, key, now);
-  const { why: always, files } = await whyGroup(store, gh, key, now);
+  const { why: always, files, level } = await whyGroup(store, gh, key, now);
   const why = always ?? failed;
-  if (why === null) return null;
+  if (why === null) return { group: null, level };
   const whole = failed === null ? toFollow(store, key, now.base) : undefined;
   if (!whole || !(await isSmall(gh, repo, whole, now.head).catch(() => false))) {
     const disputed = store.disputes(repo, number).at(-1);
     const earlier = disputed && { earlier: bothSides(disputed) };
-    return { angles: GROUP, why, files: files.flatMap(pathsOf), ...earlier };
+    return { group: { angles: GROUP, why, files: files.flatMap(pathsOf), ...earlier }, level };
   }
   const all = store.judgedReviews(repo, number);
   const review = all.find((one) => one.verdict === "fix" && one.result?.group)?.result;
   const earlier = review && quoted(findings({ review }), 20_000);
-  return { angles: ["fix"], why, after: whole.head, ...(earlier && { earlier }) };
+  const group = { angles: ["fix" as const], why, after: whole.head, ...(earlier && { earlier }) };
+  return { group, level };
 }
 
 /**

@@ -361,7 +361,7 @@ function warnings(live: Readiness | undefined, one_way = live?.one_way): string[
   const { moved } = live?.latest ?? {};
   const all = [
     one_way && `it can't be undone (${one_way})`,
-    live?.risk.raised,
+    live?.unsafe ?? live?.risk.raised,
     moved && `since it was checked, ${moved}`,
   ].filter(Boolean);
   return all.length ? [`Look closely: ${all.join("; ")}.`] : [];

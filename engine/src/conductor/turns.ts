@@ -119,20 +119,28 @@ export function riskStep(
   store: TicketStore,
   { repo, number, head, result }: Review,
   { level, raised }: ChangeRisk,
-): Recheck | null {
+): (Recheck & { what: string }) | null {
   if (level === "low" || result?.safety?.status === "proven") return null;
   const what = `${raised ?? `it is ${level} risk`}, and its check hasn't shown what makes it safe`;
   const had = store
     .riskChecks({ repo, number })
     .some((one) => one.head === head && one.risk === level);
   return had
-    ? { why: `${what}, nor has another one, so it waits for you`, again: false }
-    : { why: `${what}, ${AS_RISKY}`, again: true };
+    ? { what, why: `${what}, nor has another one, so it waits for you`, again: false }
+    : { what, why: `${what}, ${AS_RISKY}`, again: true };
 }
 
-/** The ticket as a check is to take it: no longer as low risk once one of its commits turned out to be more. */
-export function asRated(store: TicketStore, ticket: RoutedTicket): RoutedTicket {
-  const more = ticket.risk === "low" ? store.riskChecks(ticket).at(-1)?.risk : undefined;
+/**
+ * The ticket as a check is to take it: one its label calls low is medium when its files are (`level`), and what
+ * one of its commits turned out to be when that was checked again.
+ */
+export function asRated(
+  store: TicketStore,
+  ticket: RoutedTicket,
+  level: string | null,
+): RoutedTicket {
+  if (ticket.risk !== "low") return ticket;
+  const more = level === "medium" ? level : store.riskChecks(ticket).at(-1)?.risk;
   return more ? { ...ticket, risk: more } : ticket;
 }
 

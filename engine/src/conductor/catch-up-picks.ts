@@ -366,8 +366,10 @@ export interface Finished {
 const UNREAD = "GitHub couldn't be read, so iStack can't say whether it still passes.";
 const ASKING = "iStack is checking on GitHub whether it still passes.";
 
-/** A finished PR nothing holds back, and that can be undone: by its risk. */
-function weighed({ risk: { level, raised } }: Readiness, passed: string): CatchUpPick {
+/** A finished PR nothing holds back, and that can be undone: by its risk. One not shown to be safe at that risk
+ * is the user's to weigh while iStack merges nothing: else it is checked again first. */
+function weighed({ risk: { level, raised }, unsafe }: Readiness, passed: string): CatchUpPick {
+  if (unsafe) return none(sentence(unsafe));
   const risky = raised ?? (level === "high" ? HIGH : null);
   const all = risky ? `${passed} ${sentence(risky)}` : passed;
   if (level === "low" || level === "medium") return pick(MERGE, all);
