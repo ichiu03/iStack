@@ -868,3 +868,6 @@ change 4.2; those stay as built until their replacement is in.
 - 2026-12-25, 08:10: 10.4 step 5 (a part's new packages, installed only inside the sandbox) is built in its session, on top of #187; not pushed or checked by a fresh agent yet,
   and not tried on a Mac. The benchmark's registry lock is shared for it, since "Try it" leaves the network open. The big pull request gets the same: one that changed packages
   always waited for the user before. Known: a hostile package can use 10 minutes and 12 GB, send the code to the registry's host, and lie to a small part's tests.
+- 2026-12-25, 08:14: 10.6 (product questions) is joined with #187 (7e68a21b) and open as the draft #189. Added in the join: a whole handed in while its question is still open is checked
+  but doesn't merge by itself; the user merges it to keep the agent's answer, or picks another ("Let it decide" and autopilot hold nothing). That is decided in `taste.ts` and
+  `question-rows.ts`, which aren't in the guard's list or `risk.yaml`: the user's call. #185 joins it next, as it is ready second.
