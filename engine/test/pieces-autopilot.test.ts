@@ -36,7 +36,8 @@ describe("autopilot on a ticket whose small pull requests are out", { timeout: 6
       }
       w.github.before = () => {};
     };
-    return { w, hangs, isOn: () => w.read((store) => store.autopilot(repo)) !== undefined };
+    const look = () => night.poll();
+    return { w, hangs, look, isOn: () => w.read((store) => store.autopilot(repo)) !== undefined };
   }
 
   it("is over once one has hung for hours, so that nothing keeps the Mac awake for it", async () => {
@@ -56,6 +57,17 @@ describe("autopilot on a ticket whose small pull requests are out", { timeout: 6
     expect(isOn()).toBe(true);
     await w.settle();
     expect(w.state()).toBe("in_review");
+  });
+
+  it("is over once someone else's hand in it makes it the user's", async () => {
+    const { w, look, isOn } = await covered();
+    await w.look();
+    await look();
+    expect(isOn()).toBe(true);
+    w.github.change(201, { state: "CLOSED" });
+    await w.look();
+    await look();
+    expect([w.state(), isOn()]).toEqual(["needs_user", false]);
   });
 
   /** Where the ticket stands with so many dollars a day, when a check costs $5. */

@@ -150,8 +150,7 @@ export const withdrawn = (github: GithubStatus) => (github === "open" ? null : W
 /** Why no review stands for merging into `base`, or null. */
 function unreviewed(review: Review | null, head: string, base: string): string | null {
   if (review?.head !== head) return "no finished review has passed its latest commit";
-  if (review.base === null)
-    return "its review is from before iStack kept which branch a review was for, so it waits for you";
+  if (review.base === null) return BEFORE_BASES;
   return review.base === base ? null : `no finished review has passed it as a change to ${base}`;
 }
 
@@ -162,7 +161,14 @@ export const EDITED =
 /** Why a PR isn't merged with an answer that the user turned down. */
 export const MISSED = "the answer you picked couldn't be made, so pick again or keep it as it is";
 
-const elsewhere = (into: string) => `it goes into ${plain(into, 80)}, not `;
+/** Why a PR isn't merged that only the user can get any further. */
+export const DRAFT = "it is a draft";
+export const OTHER_BRANCH = "its branch isn't the one iStack's run opened it from";
+export const TOO_MANY = "it changes more files than GitHub lists, so it waits for you";
+export const BEFORE_BASES =
+  "its review is from before iStack kept which branch a review was for, so it waits for you";
+
+export const elsewhere = (into: string) => `it goes into ${plain(into, 80)}, not `;
 /** Whether a reason a PR wasn't merged is that it goes into another branch than the default one. */
 export const goesElsewhere = (why: string) => why.startsWith("it goes into ");
 
@@ -353,18 +359,15 @@ export async function readiness(
   const { label, label_why, one_way } = asks;
   const gone = first([
     [view.state !== "OPEN", `it is ${view.state.toLowerCase()} on GitHub`],
-    [view.isDraft, "it is a draft"],
-    [
-      view.isCrossRepository || view.headRefName !== branch,
-      "its branch isn't the one iStack's run opened it from",
-    ],
+    [view.isDraft, DRAFT],
+    [view.isCrossRepository || view.headRefName !== branch, OTHER_BRANCH],
     [view.baseRefName !== base, `${elsewhere(view.baseRefName)}${base}`],
     [view.headRefOid !== head, "new commits arrived while it was checked"],
     withdrawn(stored) ?? withdrawn(facts.github),
     unreviewed(shipped, view.headRefOid, base),
     inDispute(store, ticket, shipped),
     [missed, MISSED],
-    [files.length >= MOST_FILES, "it changes more files than GitHub lists, so it waits for you"],
+    [files.length >= MOST_FILES, TOO_MANY],
     waits,
     left,
     conflicts(view),

@@ -186,6 +186,50 @@ describe("a night of approved tickets", { timeout: 60_000 }, () => {
     await over();
   });
 
+  /** #8, which waits for #7, on autopilot with "Merge by itself" on; the user okays #7 only after that. */
+  const eightBehind7 = async () => {
+    await w.close();
+    w = await approvalsWorld({ body: "### Goal\nDo it.\n\n### Waits for\n#7" });
+    w.clock.now = new Date(2100, 0, 1, 12);
+    await writeFile(w.file("settings"), "auto_merge=on\n");
+    await w.due(8);
+    await turnOn();
+    const { pid } = await w.caffeinate.running();
+    await w.start(7);
+    expect(w.inStore((store) => store.isCovered({ repo: FAKE_REPO, number: 7 }))).toBe(false);
+    await w.night.poll();
+    expect(await w.isOn()).toBe(true);
+    return pid;
+  };
+
+  it("goes on while iStack works on one it doesn't cover that a ticket waits for", async () => {
+    const pid = await eightBehind7();
+    await w.end(7);
+    w.inStore((store) => store.setState(FAKE_REPO, 7, "merged", w.clock.now));
+    await w.night.poll();
+    await w.poll();
+    expect([w.started(), await w.isOn()]).toEqual([[7, 8], true]);
+    await w.end(8);
+    w.inStore((store) => store.setState(FAKE_REPO, 8, "merged", w.clock.now));
+    await over();
+    await w.caffeinate.gone(pid);
+  });
+
+  it("ends once that one is the user's, or takes longer than three hours", async () => {
+    let pid = await eightBehind7();
+    await failAll(7);
+    await over();
+    await w.caffeinate.gone(pid);
+
+    pid = await eightBehind7();
+    for (let looked = 0; looked <= MOST_HANGING_MS; looked += MINUTE) {
+      w.pass(MINUTE);
+      await w.night.poll();
+    }
+    expect([w.state(7), await w.isOn()]).toEqual(["running", false]);
+    await w.caffeinate.gone(pid);
+  });
+
   it("is over for a ticket whose start is gone, as nothing would start it", async () => {
     await w.approve(7);
     await turnOn();
@@ -447,6 +491,22 @@ describe("a night of pull requests", { timeout: 60_000 }, () => {
     openedFirst(); // which autopilot doesn't cover
     await nightOver();
     expect(m.state()).toBe("in_review");
+  });
+
+  it("goes on while iStack is to merge the one that goes first, which it doesn't cover", async () => {
+    await reviewed();
+    const first = openedFirst();
+    await m.set("on");
+    await goToBed();
+    const { pid } = await m.caffeinate.running();
+    await look();
+    expect(m.row()?.why).toMatch(/^PR #105 \(ticket #5\) was opened first/);
+    expect(await m.isOn()).toBe(true);
+    first.state = "MERGED";
+    m.w.inStore((store) => store.setState(FAKE_REPO, 5, "merged", m.now()));
+    await look();
+    expect([m.state(), await m.isOn()]).toEqual(["merged", false]);
+    await m.caffeinate.gone(pid);
   });
 
   it("waits for the next day's money for a review too, however long that is", async () => {
