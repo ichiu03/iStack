@@ -734,11 +734,13 @@ describe("how a run ends", RUNS, () => {
   });
 
   it.each([
-    ["off, keeps running", { outcome: "pr", pr: 107 }, "can't price this run: "],
-    ["on, is paused", { outcome: "paused", pr: null }, "ended: paused .*"],
+    ["off, keeps running", "pr", { outcome: "pr", pr: 107 }, "can't price this run: "],
+    // It is at work until it is stopped: one that is done first hands in its work instead.
+    ["on, is paused", "slow", { outcome: "paused", pr: null }, "ended: paused .*"],
   ])(
     "with the daily limit %s when its prices can't be loaded, and says so in the log",
-    async (how, end, said) => {
+    async (how, does, end, said) => {
+      await w.plan({ 7: [does] });
       await writeFile(file("settings"), `daily_limit=${how.split(",")[0]}\n`);
       prices = () => Promise.reject(new Error("prices.yaml is missing"));
       await approve(7);

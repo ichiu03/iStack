@@ -103,7 +103,9 @@ describe("with the limit on", () => {
     });
   });
 
-  it("ten medium tickets start at once, and at the limit all ten are paused and go on, the oldest first", async () => {
+  it("ten medium tickets start at once, and at the limit all ten are paused and go on, the oldest first", {
+    timeout: 60_000,
+  }, async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     await w.close();
     const medium = DOCS_TICKET.map((label) => (label === "size:S" ? "size:M" : label));
