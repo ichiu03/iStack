@@ -46,6 +46,13 @@ async function updated() {
   m.w.inStore((store) => store.keepOwnCommit(m.w.key, head, null));
   return head;
 }
+/** The same, which iStack's own check then passed too. */
+async function passedAgain() {
+  const head = await updated();
+  await m.look();
+  await m.look();
+  expect(m.last()).toMatchObject({ verdict: "ship", head });
+}
 /** All that iStack wrote on the PR. */
 const publicWords = () => m.w.github.comments.map(({ body }) => body).join("\n");
 const board = async () => (await m.shown())?.run ?? null;
@@ -129,10 +136,7 @@ describe("a PR whose outside reviewer hasn't answered", FLOW, () => {
   it("waits anew for a newer commit, whatever was said of the older one", async () => {
     await passed([ship, ship]);
     m.outsider.review("APPROVED");
-    const head = await updated();
-    await m.look();
-    await m.look();
-    expect(m.last()).toMatchObject({ verdict: "ship", head });
+    await passedAgain();
     waiting();
     expect(m.notes()).toMatch(WAITS);
   });
@@ -194,10 +198,7 @@ describe("a PR whose outside reviewer hasn't answered", FLOW, () => {
     await silence();
     await m.settle("without");
     await m.set("off");
-    const head = await updated();
-    await m.look();
-    await m.look();
-    expect(m.last()).toMatchObject({ verdict: "ship", head });
+    await passedAgain();
     expect(m.notes()).toContain("you have it go on without coderabbitai[bot]'s own review");
     m.w.inStore((store) =>
       store.putOutsideSkip({
@@ -281,16 +282,17 @@ describe("a PR whose outside reviewer hasn't answered", FLOW, () => {
   it("is left as it is while the user has paused the reviews", async () => {
     await passed();
     m.w.inStore((store) => store.pauseReviews(m.w.key.repo, "it broke", "2026-12-22"));
+    await silence();
+    await m.look(121);
     m.outsider.review("CHANGES_REQUESTED", { body: "No." });
-    await m.look(121);
-    await m.look(121);
+    await m.look();
     waiting();
     expect([m.asks(), m.last()?.verdict]).toEqual([[], "ship"]);
   });
 
-  it("isn't taken at its word on a commit that came in as it was asked", async () => {
+  it("isn't taken at its word on another commit than the one it is asked for", async () => {
     await passed();
-    m.outsider.review("APPROVED", { head: "b".repeat(40) });
+    m.outsider.review("APPROVED"); // of what came in since
     const { gh } = m.w.runner.deps;
     const of = { ...m.w.key, pr: PR, head: "b".repeat(40) };
     const seat = await m.w.inStore((store) => seatOf(store, gh, of, OUTSIDER));
