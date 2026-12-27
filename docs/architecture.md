@@ -2112,12 +2112,14 @@ the change that brings it and for the ticket's runs that begin from it. `install
   store are the user's own too: opened to it, its programs could write there. So it runs `node <run>.playbooks/packages/add.ts <name>[@<version>] [--dev] [--in <folder>]`,
   which leaves an ask in `<run>.out/packages` and waits for the answer, in a folder the agent only reads. Claude Code stops a command after two minutes, so after 100 s it says how to go on waiting (`--wait`).
   - The ask is data (`wanted`): names of the registry with a version, a range or a tag, whether it is for development, and a folder of the clone.
-    Anything else, such as an option, an address, a path or an alias, is refused before pnpm hears of it. 20 names an ask, 40 asks a run.
+    Anything else, such as an option, an address, a path or an alias, is refused before pnpm hears of it. 20 names an ask, 40 asks a run. Of a folder with over 200 files in it, or that can't be looked at, no more is read (`asks.ts`).
   - It is made in a copy (`<run>.adds/tree`: the clone without `.git` and packages), with the clone behind the lock only to read as it is copied, and
-    `pnpm add` with the options of an install, so no script runs. The lockfile that comes of it passes `lockfileRefusal`.
+    `pnpm add` with the options of an install, so no script runs. The lockfile that comes of it passes `lockfileRefusal`. A version younger than
+    pnpm's minimum release age isn't had (`minimum-release-age-strict`): by default pnpm takes one that is asked for and writes itself an exception.
   - Only then is the clone changed, by a program behind a lock that may write there alone: the `node_modules` folders are swapped, then `package.json`, the lockfile and
-    `pnpm-workspace.yaml` are written, if they are still as they were copied. What fails on the way is undone. So a run that is paused or stopped, or whose engine dies, leaves the clone as it was
-    for all but that last moment, which a stop waits for. An engine that dies then doesn't stop it; a machine that does can leave new packages beside the old files, or `package.json` without its lockfile, which
+    `pnpm-workspace.yaml` are written, if they are still as they were copied. What fails on the way is undone. Only what is a file as it is opened is read, here and in the copy, so a pipe put there holds up neither.
+    So a run that is paused or stopped, or whose engine dies, leaves the clone as it was
+    for all but that last moment, which a stop waits for, 5 s at most: ended then, the clone may be half changed, and the answer and the log say so. An engine that dies then doesn't stop it; a machine that does can leave new packages beside the old files, or `package.json` without its lockfile, which
     the next install refuses (`--frozen-lockfile`). The files are uncommitted then, and each run installs its own packages.
   - What can't be had is answered in plain words and costs no try. The agent commits the files with its work.
   - A run that only plans or looks can't ask, nor can a cloud run or the benchmark's.

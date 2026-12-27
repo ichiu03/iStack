@@ -92,7 +92,7 @@ const PROTECTED = [
   /^engine\/src\/conductor\/(asks|autopilot[^/]*|awake|branch-files|browser|clashes|claude-worker|cloud-[^/]*|check-limit|check-lines|day-spend|dispatch|dispute|evidence[^/]*|group|isolation|latest|left-out|live-spend|main-checks|merge-rows|merges|named-tests|no-checks|okayed-tests|outside-review(?:-rows)?|package-desk|pause|piece[^/]*|planted[^/]*|pr-waits|preinstall|proof-(?:brief|desk)|prove-tool|put-back|questions|retest-rows|review-judge|review-rows|reviews|risk|secrets|settled|skill-edit|switched-off(?:-rows)?|trivial(?:-rows)?|turns|undo|undo-git|undo-words|verdict|wanted-proof)\.ts$/,
   /^engine\/src\/review\//,
   /^engine\/src\/pstack\//,
-  /^engine\/src\/try\/(lock|packages|registry-lock|web-app)\.ts$/,
+  /^engine\/src\/try\/(add-package|lock|packages|registry-lock|web-app)\.ts$/,
   /^engine\/src\/prove\//,
   ...ALWAYS,
 ];
