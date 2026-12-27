@@ -321,25 +321,25 @@ describe("Review again", FLOW, () => {
     },
   );
 
-  it("does so for both put back after the check, and for the check of what is pushed then", async () => {
+  /** Both were edited, the user had it go on by them, and both were put back once that was checked. */
+  const bothPutBack = async () => {
     await users();
     const [title, body] = [await edited("title"), await edited("body")];
     await again();
     await waits(1);
     await body();
     await title();
+  };
+
+  it("does so for both put back after the check, and for the check of what is pushed then", async () => {
+    await bothPutBack();
     await m.w.push({ "mine.md": "Theirs.\n" });
     await checksAndMerges();
     expect(m.seen).toHaveLength(2);
   });
 
   it("does so for both put back after the check, with nothing to check again", async () => {
-    await users();
-    const [title, body] = [await edited("title"), await edited("body")];
-    await again();
-    await waits(1);
-    await body();
-    await title();
+    await bothPutBack();
     expect(await look(m)).toBeNull();
     expect([m.state(), m.seen.length]).toEqual(["merged", 1]);
   });
