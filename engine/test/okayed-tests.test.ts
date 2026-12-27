@@ -44,7 +44,8 @@ describe("the ticket's line", () => {
     writeFileSync(join(dir, "gh"), gh, { mode: 0o755 });
     writeFileSync(join(dir, "01-a.md"), `---\ntitle: A\ntype: docs\n---\n${body}`);
     const script = join(import.meta.dirname, "../../.claude/skills/alfred/file-drafts.sh");
-    const env = { ...process.env, PATH: `${dir}:${process.env.PATH}` };
+    const ISTACK_SETTINGS = join(dir, "settings"); // never the user's own
+    const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, ISTACK_SETTINGS };
     try {
       const args = [script, dir, "--create-labels"];
       return execFileSync("bash", args, { env, stdio: "pipe" }).includes("would file");

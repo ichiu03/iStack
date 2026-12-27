@@ -127,3 +127,35 @@ it("goes to bed for another repo with that one's own copy of the skill too", SCR
   const on = [OWN, SECOND].map((repo) => b.inStore((s) => !!s.autopilot(repo)));
   expect(on).toEqual([false, true]);
 });
+
+it(
+  "hears another repo's agents alone with that one's own copy of the skill too",
+  SCRIPTS,
+  async () => {
+    const { b, say } = await callIn(SECOND, {}, SECOND);
+    await b.sync();
+    await approveBoth(b);
+    await expect.poll(b.working, SOON).toHaveLength(2);
+    b.inStore((s) => {
+      const asks = (repo: string, question: string) =>
+        s
+          .attempts(repo, 7)
+          .map((run) => takeQuestions(s, run, JSON.stringify([{ ...ASKED, question }]), b.now()));
+      asks(OWN, "Ours?");
+      asks(SECOND, "Theirs?");
+    });
+    const { said } = await say("agent-questions.sh", []);
+    expect([said.includes("Ours?"), said.includes("Theirs?")]).toEqual([false, true]);
+  },
+);
+
+it("drops another repo's draft with that one's own copy of the skill too", SCRIPTS, async () => {
+  const { b, say } = await callIn(SECOND, { trouble: "no lockfile" }, SECOND);
+  const ticket = { repo: SECOND, number: 7, title: "It", body: "It." };
+  b.inStore((s) => seedProblem(s, ticket, b.file(""), "It can't."));
+  const ids = async () =>
+    (await b.get<AgentDrafts>(ROUTES.drafts, SECOND)).drafts.map(({ id }) => id);
+  await expect.poll(ids, SOON).toHaveLength(1);
+  const { said } = await say("agent-drafts.sh", ["--drop", ...(await ids())]);
+  expect([said, await ids()]).toEqual(["Dropped.", []]);
+});

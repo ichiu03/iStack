@@ -47,7 +47,7 @@ send() {
   ask /conductor/answer <<< "$body" > /dev/null
 }
 
-about="$(whose)"
+about="$(whose)"; about="${about:-$(own_repo)}"  # always by name, as in autopilot.sh
 [ $# -eq 0 ] || [[ "${2:-}" =~ ^[0-9]+-[0-9]+-[0-9]+$ ]] || usage
 case "${1:-}" in
   "") all="$(waiting)"; perl -MJSON::PP -0777 -e '
