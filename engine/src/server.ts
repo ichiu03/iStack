@@ -1,5 +1,6 @@
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { setTimeout as sleep } from "node:timers/promises";
 import { type Alfred, IDLE } from "./alfred/alfred.ts";
 import { wordsOf } from "./alfred/words.ts";
 import {
@@ -15,6 +16,7 @@ import {
   type Effort,
   ENGINE_NAME,
   type Health,
+  type HeardAnswer,
   LOOKS,
   type LookSetting,
   type NamesSetting,
@@ -51,6 +53,7 @@ import { autopilotView, stillGoes, turnOff, turnOn } from "./conductor/autopilot
 import type { AutopilotWatch } from "./conductor/autopilot-watch.ts";
 import { readWords } from "./conductor/autopilot-words.ts";
 import { runView } from "./conductor/board.ts";
+import { readHeard, startHeard } from "./conductor/call-yes.ts";
 import { type CatchUpSource, catchUp, lastCatchUp } from "./conductor/catch-up.ts";
 import { runDecisions } from "./conductor/decision-log.ts";
 import { dailyLimitSetting, limitTrouble } from "./conductor/dispatch.ts";
@@ -469,6 +472,15 @@ function decision(decide: Decide): Handler {
 /** How long GitHub may take to say how a ticket reads, before the user's press goes on without that. */
 const READS_MS = 10_000;
 
+/** Reads a ticket from GitHub into the store. */
+const readNow = (store: TicketStore, key: TicketKey, options: EngineOptions, late: AbortSignal) =>
+  syncTicket(
+    store,
+    (args) => options.gh(args, late),
+    key,
+    () => clock(options),
+  );
+
 /**
  * A press that has the pull request of a ticket that is the user's go on. That is their word on the ticket as it
  * reads now, so GitHub is asked first, which may know of an edit no sync has seen; the press counts all the same
@@ -477,9 +489,7 @@ const READS_MS = 10_000;
 const goingOn = (decide: Decide) =>
   decision(async (store, key, body, options) => {
     if (store.ticket(key.repo, key.number)?.state === "needs_user") {
-      const late = AbortSignal.timeout(READS_MS);
-      const gh: Gh = (args) => options.gh(args, late);
-      await syncTicket(store, gh, key, () => clock(options)).catch(() => {});
+      await readNow(store, key, options, AbortSignal.timeout(READS_MS)).catch(() => {});
     }
     return decide(store, key, body, options);
   });
@@ -502,6 +512,33 @@ const postApprove = decision(async (store, key, { version, start = false }, opti
   if (start) canRun(options.dispatch);
   const input = await routing(options);
   return approve(store, key, version, input, clock(options), start);
+});
+
+/** How often a ticket just filed is asked for: GitHub may not show it for a moment. */
+const ASK_AGAIN_MS = 1_000;
+
+async function readSoon(store: TicketStore, key: TicketKey, options: EngineOptions) {
+  const late = AbortSignal.timeout(READS_MS);
+  for (;;) {
+    const read = await readNow(store, key, options, late).catch(() => null);
+    if (read) return;
+    await sleep(ASK_AGAIN_MS, null, { signal: late }).catch(() => {
+      throw new Refusal(503, "iStack couldn't read it from GitHub");
+    });
+  }
+}
+
+/**
+ * The user's yes on a call to the ticket just filed: Alfred's file-drafts.sh sends it. Who can reach this is as for
+ * autopilot, below.
+ */
+const postHeard = decision(async (store, key, body, options) => {
+  const heard = readHeard(body);
+  const { runner } = canRun(options.dispatch);
+  await readSoon(store, key, options);
+  const input = await routing(options);
+  routeTickets(store, key.repo, input, clock(options));
+  return { says: await startHeard(store, key, heard, input, runner) } satisfies HeardAnswer;
 });
 
 /** What the user wants changed in a waiting plan: its agent plans again, once the undo time is up. */
@@ -1085,6 +1122,7 @@ const HANDLERS: Record<string, Handler> = {
   [`GET ${ROUTES.conductorBoard}`]: getBoard,
   [`GET ${ROUTES.conductorDecisions}`]: getDecisions,
   [`POST ${ROUTES.conductorApprove}`]: postApprove,
+  [`POST ${ROUTES.conductorHeard}`]: postHeard,
   [`POST ${ROUTES.conductorPlanChange}`]: postPlanChange,
   [`POST ${ROUTES.conductorTaste}`]: postTaste,
   [`GET ${ROUTES.conductorQuestions}`]: async (_req, res, { ticketsFile, repo }) =>

@@ -50,7 +50,7 @@ const STARTS = {
 };
 
 /** A limit as what a start waits for, in plain words, beside `paused` when the daily limit stopped its last run. */
-function waitFor(limit: Limit, paused?: { saved: Saved | undefined }): StartWait {
+export function waitFor(limit: Limit, paused?: { saved: Saved | undefined }): StartWait {
   if ("slots" in limit) {
     const going = limit.slots === 1 ? "1 run is going" : `${limit.slots} runs are going`;
     return { wait: "slot", why: `${going}, the most at once; it starts when one ends` };

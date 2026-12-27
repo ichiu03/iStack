@@ -19,7 +19,14 @@ import { plain } from "../review/plain.ts";
 import { isAgain } from "./again.ts";
 import { piecesWaiting } from "./piece-words.ts";
 import { okayPlan, planPart, planStep, planView } from "./plan.ts";
-import { explainRoute, pickedEffort, pickedModel, type RoutingInput, toUser } from "./route.ts";
+import {
+  explainRoute,
+  heardYes,
+  pickedEffort,
+  pickedModel,
+  type RoutingInput,
+  toUser,
+} from "./route.ts";
 import { onTicket, Refusal, type TicketStore } from "./store.ts";
 import { missedPick, picksOf, queuedTastes } from "./taste.ts";
 import { fixesAsked } from "./verdict.ts";
@@ -175,6 +182,32 @@ export const approve = (
   start = false,
 ): ApprovedTicket =>
   sayYes(store, key, { version, input, now, start, notes: (ticket) => okayPlan(store, ticket) });
+
+/** The user's yes on a call to the ticket they heard: their words, and why it may not start by them. */
+interface Heard {
+  version: string;
+  words: string;
+  /** Looked at in the transaction that approves, so that no other text gets the yes. */
+  holdsBack(ticket: RoutedTicket): string | undefined;
+}
+
+/** Approves and starts a waiting ticket as `approve` does, on a call (call-yes.ts); its route's reason keeps the words. */
+export const approveHeard = (
+  store: TicketStore,
+  key: TicketKey,
+  { version, words, holdsBack }: Heard,
+  input: RoutingInput,
+  now: Date,
+): ApprovedTicket => {
+  const notes = (ticket: RoutedTicket) => {
+    const why = holdsBack(ticket);
+    if (why) throw new Refusal(409, why);
+    const { agent, model, effort, reason } = ticket.route as Route;
+    const said = `${reason}${heardYes(words)}`;
+    store.updateRoute(key.repo, key.number, { agent, model, effort, reason: said });
+  };
+  return sayYes(store, key, { version, input, now, start: true, notes });
+};
 
 /**
  * Has the plan that waits for the user changed as they say: approved and queued as `approve` does, but

@@ -67,10 +67,17 @@ async function fileNew(problem: Problem, run: FilingRun): Promise<number> {
   return before ?? create(problem, asRequest(problem), run);
 }
 
-const plainly = (text: string) => text.replace(/\r\n?/g, "\n").trimEnd();
+const plainly = (text: string) =>
+  text
+    .replace(/\r\n?/g, "\n")
+    .replace(/^\s*\n/, "")
+    .trimEnd();
 
 /** Whether the ticket, as just read back from GitHub, is the draft: word for word, and by its labels. */
-function isDraft(store: TicketStore, { repo, number, draft, base }: Problem): boolean {
+export function isDraft(
+  store: TicketStore,
+  { repo, number, draft, base }: Pick<Problem, "repo" | "number" | "draft" | "base">,
+): boolean {
   const ticket = store.ticket(repo, number);
   if (!draft || !base || ticket?.title !== draft.title) return false;
   const labels = Object.entries(labelsAfter(draft, base)) as [keyof Labels, string | null][];

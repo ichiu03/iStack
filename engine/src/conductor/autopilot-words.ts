@@ -5,7 +5,7 @@ import { plain } from "../review/plain.ts";
 import { Refusal } from "./store.ts";
 
 /** A pattern for the whole of a part, its spaces written as they are read. */
-const whole = (pattern: string) => new RegExp(`^(?:${pattern})$`);
+export const whole = (pattern: string) => new RegExp(`^(?:${pattern})$`);
 
 const PILOT = "(?:the )?auto[- ]?pilot(?: mode)?";
 const FOR =
@@ -22,7 +22,7 @@ const BED = whole(
   `(?:(?:${WHO} )?${JUST}(?:(?:going|heading|headed|off)(?: (?:off|up|back|straight|over))?(?: now)? ${TO_BED}|(?:going to|gonna|about to) (?:go|head|get)(?: off)?(?: now)? ${TO_BED}|turning in|calling it a night|hitting the (?:hay|sack))|(?:i'?ll|i will|i (?:${JUST})?(?:have to|need to|gotta)|i'?ve got to) ${JUST}(?:go|head)(?: off)? ${TO_BED}|(?:it'?s |it is )?${JUST}(?:bed ?time|time (?:for bed|to (?:go|head) ${TO_BED}))(?: for me)?)(?: now| for the night| tonight)?`,
 );
 /** What may stand beside either and changes nothing of it. */
-const BESIDE = whole(
+export const BESIDE = whole(
   "|ok|okay|alright|all right|right|well|so|now|then|yes|yeah|yep|sure|please|yes please|go ahead|do it|alfred|hey alfred|thanks|thank you|thanks alfred|i think|bye|night|good ?night|i'?m (?:off|tired|done|done for (?:today|tonight|the day))|(?:see you|talk to you)(?: tomorrow| later| in the morning)?",
 );
 /** Words that may open a part before what it says. */
@@ -31,24 +31,28 @@ const OPENS =
 /** A request put as a question is still one; any other question isn't. */
 const ASKS = /^(?:(?:ok|okay|alfred|please)\W+)*(?:can|could|would|will) you\b/;
 const NAMED = /\b(?:auto[- ]?pilot|bed|bed ?time|sleep|good ?night)\b/;
-const MOST_WORDS = 300;
+export const MOST_WORDS = 300;
+
+/** What they said, as the phrases here are written. */
+export const spoken = (words: string) => words.toLowerCase().replace(/[\u2018\u2019]/g, "'");
 
 /**
  * What they said, in parts: at each mark and each "and", "so" and "then". Quote marks stay in, so what is in
  * them, someone else's words, is none of the phrases above.
  */
-const partsOf = (words: string) =>
+export const partsOf = (words: string) =>
   words
     .split(/[.,;:!?\n\u2013\u2014]+|\b(?<!go ahead )(?:and|so|then)\b/)
     .map((part) => part.replace(/\s+/g, " ").trim());
 
 /** A part as it is, or without the words that open it. */
-const says = (part: string, what: RegExp) => what.test(part) || what.test(part.replace(OPENS, ""));
+export const says = (part: string, what: RegExp) =>
+  what.test(part) || what.test(part.replace(OPENS, ""));
 
 /** What the user said on a call, if that plainly asks for autopilot; else why it can't count as their yes. */
 export function readWords(said: string): { words: string; bed: boolean } {
   const words = plain(said, said.length).trim();
-  const read = words.toLowerCase().replace(/[\u2018\u2019]/g, "'");
+  const read = spoken(words);
   const parts = partsOf(read);
   const bed = parts.some((part) => says(part, BED));
   const asked = bed || parts.some((part) => says(part, ASKED));

@@ -18,3 +18,5 @@ ask() {
 }
 # The names and values given, as JSON: read as UTF-8, or an apostrophe as phones write it arrives as others.
 json() { perl -MJSON::PP -MEncode -e 'print encode_json({ map { decode("UTF-8", $_) } @ARGV })' "$@"; }
+# What is asked about ticket number $1 of the repo this is about, with the names and values after it, as JSON.
+ticket() { local number="$1"; shift; json repo "$about" "$@" | sed "s/}\$/,\"number\":$number}/"; }
