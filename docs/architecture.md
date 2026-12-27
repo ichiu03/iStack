@@ -3593,8 +3593,10 @@ merging by itself is set to. The engine does all of a night's work, within the l
 - Known limits: a check whose job was emptied but still reports passes here (that change needs the label),
   and one that stopped reporting shows only after new pull requests.
 
-- **On GitHub's free plan** a private repo has no required checks to read: GitHub is taken to answer "Upgrade to GitHub Pro" (not seen live). That is said as it is
-  (`FREE_PLAN`), not as a login that may not ask: nothing merges by itself there, and the user merges on GitHub.
+- **On GitHub's free plan** a private repo can't require a check: asked for its rules, GitHub answers "Upgrade to GitHub Pro" (seen on 2026-12-27).
+  By the user's word of that day iStack's own check is enough there: only the question whether GitHub requires both falls away (`rulesOn`). `doneCheck` still
+  asks for a green `check` and the guard's word on the very commit that is merged, and a workflow that is disabled or no longer reports still holds
+  everything. Any other refusal is unread, as above. What is lost: GitHub doesn't stop the user from merging red work by hand.
 
 ## When checks never come
 A pull request may wait for something GitHub will never bring, as in a repo that isn't all set up. Each such wait has an end, where the

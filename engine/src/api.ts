@@ -1246,9 +1246,6 @@ export interface CopyQuestion {
   going: boolean;
 }
 
-/** Why the checks can't be read (`ChecksOff.unread`) where only GitHub's paid plans have any to require. */
-export const FREE_PLAN = "GitHub's free plan has no required checks for a private repo";
-
 /**
  * The checks every change must pass that are switched off on GitHub: no longer required on the default
  * branch, in a disabled workflow, or no longer reporting. Nothing merges by itself meanwhile. iStack
