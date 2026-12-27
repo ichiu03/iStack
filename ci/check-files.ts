@@ -32,10 +32,11 @@ export const nameStatus = (files: PrFile[]): string =>
     .join("");
 
 /** What a test is, for the guard and for the reviewer's hunt for dodges (dodges.ts): by its name, or by a
- * folder that only tests and what they use are in. */
+ * folder that only tests and what they use are in. Prose in `spec/` is what a feature is to do, and no test. */
 export const TESTS = [
-  /\.(?:test|spec)\.[cm]?[jt]sx?$/,
-  /(?:^|\/)(?:__tests__|tests?|specs?|e2e)\//,
+  /(?:\.(?:test|spec)|\.e2e-spec)\.[cm]?[jt]sx?$/,
+  /(?:^|\/)(?:__tests__|tests?|e2e)\//i,
+  /(?:^|\/)specs?\/(?!.*\.mdx?$)/i,
 ];
 
 /** What makes Biome, TypeScript or jscpd pass over code. TypeScript takes `nocheck` in any case. */

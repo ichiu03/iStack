@@ -23,20 +23,29 @@ describe("what decides", () => {
     expect(await changing(`${CONDUCTOR}${name}.ts`)).toMatchObject({ level: "high" });
   });
 
-  it.each(["ledger/prices", "ledger/claude-code", "hearing", "within", "server"])(
-    "is high risk beside it: %s.ts",
-    async (name) => {
-      expect(await changing(`engine/src/${name}.ts`)).toMatchObject({ level: "high" });
-    },
-  );
+  it.each([
+    ...["ledger/prices", "ledger/claude-code", "hearing", "within", "server", "main", "roles"],
+    ...["problems/file", "alfred/alfred", "alfred/by-itself", "try/owner"],
+  ])("is high risk beside it: %s.ts", async (name) => {
+    expect(await changing(`engine/src/${name}.ts`)).toMatchObject({ level: "high" });
+  });
 
   it("is high risk as soon as it is in the conductor's folder, by whatever name", async () => {
     for (const name of ["nobody-thought-of-it.ts", "in/deeper.ts", "board.tsx", "Board.ts"])
       expect(await levelOf(`${CONDUCTOR}${name}`), name).toBe("high");
+    // On a Mac's disk that is the same folder.
+    expect(await levelOf("engine/src/Conductor/store.ts")).toBe("high");
     // And as one that only tells the user something turns into it.
     expect(await levelOf(`${CONDUCTOR}board.ts`)).toBe("low");
     expect(await levelOf(`${CONDUCTOR}x.ts`, RISK_FILE, `${CONDUCTOR}board.ts`)).toBe("high");
   });
+
+  it.each(["catch-up", "catch-up-rows", "past-mistakes"])(
+    "is high risk where a yes, a brief or a check goes by it: %s.ts",
+    async (name) => {
+      expect(await levelOf(`${CONDUCTOR}${name}.ts`)).toBe("high");
+    },
+  );
 
   it("leaves out only files that are there, and none that needs the label", async () => {
     const { except } = parseRiskRules(await readFile(RISK_FILE, "utf8"));

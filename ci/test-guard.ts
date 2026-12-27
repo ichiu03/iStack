@@ -50,7 +50,8 @@ const ALWAYS = [
   /(^|\/)\.(git)?ignore$/,
   /(^|\/)\.gitattributes$/,
   /(^|\/)\.?biome\.jsonc?$/,
-  /(^|\/)(vitest|jest|playwright|biome|eslint)[.-][^/]*([cC]onfig|[sS]etup|workspace|preset)[^/]*$/,
+  /(^|\/)(vitest|jest|playwright|cypress|biome|eslint)[.-][^/]*([cC]onfig|[sS]etup|workspace|preset|shared)[^/]*(?<!\.mdx?)$/,
+  /(^|\/)(setup-?tests?|global-?(setup|teardown))\.[cm]?[jt]sx?$/i,
   /(^|\/)\.(eslint|jest|vitest)(rc|ignore)[^/]*$/,
   /(^|\/)(ts|js)config[^/]*\.json$/,
   /^\.claude\//,
@@ -66,7 +67,7 @@ const ALWAYS = [
 ];
 
 /**
- * Protected: tests (`TESTS`, `test-*.sh`, `test-support/`) and what judges them: `package.json`, the review rules, the fast-test hook,
+ * Protected: tests (`TESTS`, `test-*.sh`, `test-support/`) and what judges them: every `package.json`, the review rules, the fast-test hook,
  * the CI scripts in `ci/` (this guard, the new-tests check and the proof comment), and everything
  * in ALWAYS. Also what sets the limits on agents and judges their work: `AGENTS.md`, the registry,
  * the prices the daily limit is counted in, the risk rules, the checking agents' own, the code that reads those or asks GitHub for another
@@ -81,7 +82,8 @@ const PROTECTED = [
   /(^|\/)__snapshots__\//,
   /(^|\/)test-[^/]*\.sh$/,
   /^test-support\//,
-  /^(\.jscpd\.json|package\.json)$/,
+  /^\.jscpd\.json$/,
+  /(^|\/)package\.json$/,
   /^ci\//,
   /^\.istack\/(agents|prices|risk)\.yaml$/,
   /^AGENTS\.md$/,

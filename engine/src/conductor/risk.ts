@@ -64,7 +64,8 @@ const UNSUPPORTED = /^\.?\/|\/$|[[\]{}!\\]/;
 
 /**
  * A path rule as a pattern. `*` also matches `/`, as it does where a draft's paths are checked
- * (`file-drafts.sh`), and a leading `**` + `/` also matches at the root.
+ * (`file-drafts.sh`), and a leading `**` + `/` also matches at the root. Case doesn't count: on a Mac's disk a
+ * new `Conductor/` is the `conductor/` that is there.
  */
 function globPattern(glob: string): RegExp {
   const pattern = glob
@@ -73,7 +74,7 @@ function globPattern(glob: string): RegExp {
     .replace(/^\*\*\//, "(?:<any>/)?")
     .replace(/\*+/g, "<any>")
     .replaceAll("<any>", ".*");
-  return new RegExp(`^${pattern}$`, "s");
+  return new RegExp(`^${pattern}$`, "is");
 }
 
 /** `except` are the files that no high rule rates, each by its whole path. */

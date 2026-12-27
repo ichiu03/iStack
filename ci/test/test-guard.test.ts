@@ -63,7 +63,7 @@ describe("protectedChanges", () => {
         ["M", "contest/x.ts"],
         ["M", "scripts/mytest-x.sh"],
         ["M", "scripts/test-x.sh.bak"],
-        ["M", "app/package.json"],
+        ["M", "app/package.json.md"],
         ["M", "docs/tsconfig-notes.md"],
         ["M", "docs/ci/notes.md"],
         ["A", ".gitignore.bak"],

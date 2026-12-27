@@ -409,8 +409,8 @@ process calls the engine.
   tried in on the user's Mac, and `engine/src/try/web-app.ts`, which picks how tight that is), listed as `PROTECTED` in the script. `judged-lists.test.ts` ties these,
   `AGENTS.md` and `.istack/risk.yaml`, where each is high risk, to one another. Added files pass, except those in `ALWAYS`, which could fake or switch
   off a check or steer an agent (all of `.github/`, `.node-version`; `.gitignore` and
-  `.ignore`, `.gitattributes` (it can hide what changed), the settings of Vitest, Jest, Playwright, ESLint and Biome by any
-  ending (`vitest.config.mts`, `jest.setup.js`, `.eslintrc`), `tsconfig*.json` and `jsconfig*.json`, in any folder and any repo, since the nearest one counts;
+  `.ignore`, `.gitattributes` (it can hide what changed), the settings of Vitest, Jest, Playwright, Cypress, ESLint and Biome by any
+  ending but prose's (`vitest.config.mts`, `jest.setup.js`, `setupTests.ts`, `.eslintrc`), `tsconfig*.json` and `jsconfig*.json`, in any folder and any repo, since the nearest one counts;
   `REVIEW.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.mcp.json` and `.claude/`; pnpm's `pnpm-workspace.yaml`, `.npmrc` and `.pnpmfile.cjs`, any script in `ci/` outside
   `ci/test/`, and anything under a `node_modules/`, which a script beside it would load first), and
   a path that would take a protected one's place on a Mac's
@@ -3273,7 +3273,7 @@ skips nothing else: CI, the fresh agent, the newest code and the high-risk list 
   one its registry names (`isOwnRepo`, `repos.ts`). A change in any other goes by that repo's own
   `.istack/risk.yaml` (`rulesOf`), which gh reads from its default branch at each look; one that is missing or
   can't be read makes every change high. `*` in a path
-  also matches `/`, as in `file-drafts.sh`. The rules' `areas:` are words, so no code judges them.
+  also matches `/`, as in `file-drafts.sh`, and case doesn't count, as it doesn't on a Mac's disk. The rules' `areas:` are words, so no code judges them.
   - iStack's rate all of `engine/src/conductor/` high, so a new file there is, whoever forgets to list it, but for those
     under `high:`'s `except:`, which only tell the user something or measure it. That names each file whole: a
     glob there makes the rules unreadable. A file that decides whether something is checked, tried, merged, paid,

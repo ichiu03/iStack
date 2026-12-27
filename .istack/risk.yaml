@@ -33,6 +33,12 @@ levels:
       - "engine/src/ledger/prices.ts"        # reads the prices the daily limit counts in
       - "engine/src/ledger/claude-code.ts"   # counts what an agent used, for that limit
       - "engine/src/server.ts"               # takes the user's yes, no and settings
+      - "engine/src/problems/file.ts"        # files a problem on the user's yes, and starts it
+      - "engine/src/main.ts"                 # puts it all together, the final checker too
+      - "engine/src/roles.ts"                # which model checks, and how hard it thinks
+      - "engine/src/alfred/alfred.ts"        # stops Alfred at the daily limit
+      - "engine/src/alfred/by-itself.ts"     # the same for what he does by himself
+      - "engine/src/try/owner.ts"            # deletes the copies pull requests were tried in
       - "engine/src/work-skills.ts"          # the checking agents' rules
       - "engine/src/repos.ts"                # says which other repos there are
       - "engine/src/other-repos.ts"          # turns the work on one on and off
@@ -53,8 +59,6 @@ levels:
     except:
       - engine/src/conductor/approvals.ts       # what became of what the user approved
       - engine/src/conductor/board.ts           # what the window shows of each ticket
-      - engine/src/conductor/catch-up.ts        # the catch-up report
-      - engine/src/conductor/catch-up-rows.ts   # keeps the reports, and when each ticket moved
       - engine/src/conductor/clock-time.ts      # a time in words
       - engine/src/conductor/history.ts         # who changed which lines later, for approvals.ts
       - engine/src/conductor/last-words.ts      # an agent's last words, for the report
@@ -63,7 +67,6 @@ levels:
       - engine/src/conductor/merged-words.ts    # says why a merge needed no yes, once it is in
       - engine/src/conductor/name-rows.ts       # the agents' names
       - engine/src/conductor/page.ts            # the list the window asks for
-      - engine/src/conductor/past-mistakes.ts   # which past mistakes a brief tells of
       - engine/src/conductor/review-minutes.ts  # the user's review time
   medium:
     areas: [other behaviour changes, new dependencies, changes across several areas, any test change]
