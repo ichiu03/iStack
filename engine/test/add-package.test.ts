@@ -149,6 +149,19 @@ describe.runIf(HAS_LOCK)("a package an agent asks for", LONG, () => {
     ]);
   });
 
+  // Else pnpm would install again before each script the agent runs, which can't be done there.
+  it("leaves pnpm's note of its settings as the clone has them, not as strict as the add was", async () => {
+    const strict = async (files = {}) => {
+      const w = await world(files);
+      await w.add(["brought"]);
+      const { settings } = JSON.parse(await w.text("node_modules/.pnpm-workspace-state-v1.json"));
+      return settings;
+    };
+    expect(await strict()).toEqual({ nodeLinker: "isolated" });
+    const own = { "pnpm-workspace.yaml": "minimumReleaseAgeStrict: true\n" };
+    expect(await strict(own)).toEqual({ nodeLinker: "isolated", minimumReleaseAgeStrict: true });
+  });
+
   it("gets pnpm its name and version, and no more; none of its scripts run", async () => {
     const w = await world();
     await w.add(["scripted@1"]);

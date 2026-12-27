@@ -128,7 +128,8 @@ try {
 /**
  * Puts what was made in the clone: the folders of packages, then the files, each of which must still be as it was
  * when it was copied. Undoes what it did when it can't go on, and says "Half" when it can't do that. pnpm keeps where its packages are in a file
- * among them, and would install again before each script if that said another place.
+ * among them, and by which settings, and would install again before each script if that said another place, or the strictness
+ * that only `add` below asks for.
  */
 const PUT = `${OPENED}const { dirname, join } = require("node:path");
 const { dir, tree, ready, was, folders, files } = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
@@ -163,12 +164,15 @@ function move(from, to) {
 }
 const swap = (from, to) => { move(from, to); undo.unshift(() => move(to, from)); };
 const said = (path) => JSON.stringify(path).slice(1, -1);
+const isStrict = ["pnpm-workspace.yaml", ".npmrc"].some((name) => /minimum-?release-?age-?strict/i.test(text(join(dir, name)) ?? ""));
 try {
   const packages = join(ready, "node_modules");
   for (const name of fs.readdirSync(packages)) {
     const state = join(packages, name);
     if (!name.startsWith(".pnpm-workspace-state") || !kind(state).isFile()) continue;
-    fs.writeFileSync(state, fs.readFileSync(state, "utf8").replaceAll(said(tree), () => said(dir)));
+    const kept = JSON.parse(fs.readFileSync(state, "utf8"));
+    if (!isStrict) delete kept.settings?.minimumReleaseAgeStrict;
+    fs.writeFileSync(state, JSON.stringify(kept, null, 2).replaceAll(said(tree), () => said(dir)));
   }
   inPlace(dir);
   same();
