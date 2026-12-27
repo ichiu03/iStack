@@ -29,7 +29,7 @@ const PROBLEMS: [RegExp, string][] = [
     "GitHub's rules for the branch don't allow it yet",
   ],
   [/merge commits are not allowed/i, "this repository doesn't allow merge commits"],
-  [/Upgrade to GitHub/, FREE_PLAN],
+  [/Upgrade to GitHub Pro or make this repository public.*HTTP 403/s, FREE_PLAN],
   [/HTTP 403|resource not accessible|must have \w+ (?:rights|access)/i, "this login may not do it"],
 ];
 

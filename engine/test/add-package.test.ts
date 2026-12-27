@@ -25,7 +25,7 @@ import { describe, expect, it, vi } from "vitest";
 import { fakePackages, HAS_LOCK, LOCKFILE, meanwhile } from "../../test-support/packages-fake.ts";
 import * as worker from "../src/conductor/claude-worker.ts";
 import { makeTemp } from "../src/conductor/isolation.ts";
-import { addPackages, NotAdded, wanted } from "../src/try/add-package.ts";
+import { addPackages, agesOf, HalfAdded, NotAdded, wanted } from "../src/try/add-package.ts";
 
 const LONG = { timeout: 90_000 };
 
@@ -72,10 +72,11 @@ async function world(files: Record<string, string | null> = {}) {
     more: { dev?: boolean; in?: string } = {},
     signal?: AbortSignal,
     limits?: { ms: number },
+    ages = [""],
   ) => {
     await rm(at("run.adds"), { recursive: true, force: true }); // as the desk does after each
     return addPackages(
-      { dir, tmp, at: at("run.adds") },
+      { dir, tmp, at: at("run.adds"), ages },
       wanted({ add, dev: false, in: "", ...more }),
       env,
       signal ?? new AbortController().signal,
@@ -151,15 +152,40 @@ describe.runIf(HAS_LOCK)("a package an agent asks for", LONG, () => {
 
   // Else pnpm would install again before each script the agent runs, which can't be done there.
   it("leaves pnpm's note of its settings as the clone has them, not as strict as the add was", async () => {
-    const strict = async (files = {}) => {
+    const strict = async (files = {}, ages = [""]) => {
       const w = await world(files);
-      await w.add(["brought"]);
+      await w.add(["brought"], {}, undefined, undefined, ages);
       const { settings } = JSON.parse(await w.text("node_modules/.pnpm-workspace-state-v1.json"));
       return settings;
     };
     expect(await strict()).toEqual({ nodeLinker: "isolated" });
-    const own = { "pnpm-workspace.yaml": "minimumReleaseAgeStrict: true\n" };
-    expect(await strict(own)).toEqual({ nodeLinker: "isolated", minimumReleaseAgeStrict: true });
+    const said = async (own: string) =>
+      (await strict({ "pnpm-workspace.yaml": own }, [agesOf(own)])).minimumReleaseAgeStrict;
+    expect(await said("minimumReleaseAgeStrict: true\n")).toBe(true);
+    expect(await said("minimumReleaseAgeStrict: false\n")).toBe(false);
+    expect(await said("# minimumReleaseAgeStrict: true\n")).toBeUndefined();
+  });
+
+  it("isn't had by settings the run changed to let in a version that is too new", async () => {
+    const settings = "packages:\n  - sub\nminimumReleaseAge: 0\n";
+    const w = await world({ "pnpm-workspace.yaml": settings });
+    await expect(w.add(["brought"])).rejects.toThrow(
+      /^pnpm-workspace\.yaml was changed in what it says of how old a version must be, and only the user may/,
+    );
+    await w.isAsItWas();
+    // The user's own, with a folder of the run's beside it.
+    const theirs = ["", "minimumReleaseAge: 0"];
+    expect(await w.add(["brought"], {}, undefined, undefined, theirs)).toContain("Added brought");
+  });
+
+  it("leaves a clone that nothing touched yet as it was when what puts it there dies", async () => {
+    const w = await world();
+    const dies = `if (process.argv.at(-1).endsWith("plan.json")) process.kill(process.pid, "SIGKILL");`;
+    await meanwhile(w.at("bin"), w.dir, dies);
+    const none = await w.add(["brought"]).catch((error) => error);
+    expect(none).toBeInstanceOf(Error);
+    expect(none).not.toBeInstanceOf(HalfAdded);
+    await w.isAsItWas();
   });
 
   it("gets pnpm its name and version, and no more; none of its scripts run", async () => {
@@ -375,7 +401,7 @@ fs.renameSync = (from, to) => {
     const w = await world();
     const ask = { add: ["hangs"], dev: false, in: "" };
     const done = addPackages(
-      { dir: w.dir, tmp: w.tmp, at: w.at("run.adds") },
+      { dir: w.dir, tmp: w.tmp, at: w.at("run.adds"), ages: [""] },
       ask,
       w.env,
       new AbortController().signal,
@@ -383,6 +409,23 @@ fs.renameSync = (from, to) => {
     );
     await expect(done).rejects.toThrow("it took over 0.05 min");
     await w.isAsItWas();
+  });
+});
+
+describe("what the settings say of how old a version must be", () => {
+  it.each<[string, string | null, string]>([
+    ["nothing", "packages:\n  - a\n", ""],
+    ["no settings at all", null, ""],
+    ["a number", "a: 1\nminimumReleaseAge: 0 \nb: 2\n", "minimumReleaseAge: 0"],
+    [
+      "a list, wherever its items stand",
+      "minimumReleaseAgeExclude:\n- x\n\n  - y\npackages:\n  - z",
+      "minimumReleaseAgeExclude:\n- x\n  - y",
+    ],
+    ["all of it in one", "{\n  a: 1,\n  minimumReleaseAge: 0\n}", "  minimumReleaseAge: 0"],
+    ["a name spelt another way", '"minimum\\u0052eleaseAge": 0', '"minimum\\u0052eleaseAge": 0'],
+  ])("is found: %s", (_, settings, ages) => {
+    expect(agesOf(settings)).toBe(ages);
   });
 });
 

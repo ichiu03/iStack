@@ -2119,6 +2119,7 @@ the change that brings it and for the ticket's runs that begin from it. `install
   - It is made in a copy (`<run>.adds/tree`: the clone without `.git` and packages), with the clone behind the lock only to read as it is copied, and
     `pnpm add` with the options of an install, so no script runs. The lockfile that comes of it passes `lockfileRefusal`. A version younger than
     pnpm's minimum release age isn't had (`minimum-release-age-strict`): by default pnpm takes one that is asked for and writes itself an exception.
+    Nor is anything had while the clone's `pnpm-workspace.yaml` says something else of that age than the default branch's (`agesOf`, `agesAt`): only the user may change it.
   - Only then is the clone changed, by a program behind a lock that may write there alone: the `node_modules` folders are swapped, then `package.json`, the lockfile and
     `pnpm-workspace.yaml` are written, if they are still as they were copied. What fails on the way is undone. Only what is a file as it is opened is read, here and in the copy, so a pipe put there holds up neither.
     So a run that is paused or stopped, or whose engine dies, leaves the clone as it was

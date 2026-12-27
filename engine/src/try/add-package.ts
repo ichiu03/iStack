@@ -6,6 +6,7 @@
 //
 // The agent's programs run meanwhile, and may put a link anywhere in the clone. So what copies from it and what
 // puts something in it are programs behind the lock too, which such a link leads nowhere.
+import { existsSync } from "node:fs";
 import { lstat, mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { readUntrusted } from "../conductor/isolation.ts";
@@ -79,6 +80,27 @@ export interface AddPlaces {
   tmp: string;
   /** A folder of the engine's, where nothing is yet, that the agent can't change. */
   at: string;
+  /** What settings no agent wrote say of how old a version must be (`agesOf`): the clone's have to say one of these. */
+  ages: string[];
+}
+
+/** Where pnpm takes its settings from: seen with pnpm 12.29.0, which heeds neither .npmrc nor package.json for these. */
+export const SETTINGS = "pnpm-workspace.yaml";
+
+/**
+ * What pnpm's settings say of how old a version must be: each line on it, with all that stands under it. One with a
+ * backslash counts as well, as YAML can spell a name with it that reads as another.
+ */
+export function agesOf(settings: string | null): string {
+  const about = /release-?age|\\/i;
+  let on = false;
+  const lines = (settings ?? "").split("\n").map((line) => line.trimEnd());
+  return lines
+    .filter((line) => {
+      if (/^[^\s#-]/.test(line) || about.test(line)) on = about.test(line);
+      return on && line !== "";
+    })
+    .join("\n");
 }
 
 /** For both programs below: opens what is a file and nothing else, as a pipe put in its place would hold them for ever. */
@@ -164,18 +186,19 @@ function move(from, to) {
 }
 const swap = (from, to) => { move(from, to); undo.unshift(() => move(to, from)); };
 const said = (path) => JSON.stringify(path).slice(1, -1);
-const isStrict = ["pnpm-workspace.yaml", ".npmrc"].some((name) => /minimum-?release-?age-?strict/i.test(text(join(dir, name)) ?? ""));
+const [, strict] = /^["']?minimumReleaseAgeStrict["']?:\\s*(true|false)\\b/m.exec(text(join(dir, "pnpm-workspace.yaml")) ?? "") ?? [];
 try {
   const packages = join(ready, "node_modules");
   for (const name of fs.readdirSync(packages)) {
     const state = join(packages, name);
     if (!name.startsWith(".pnpm-workspace-state") || !kind(state).isFile()) continue;
     const kept = JSON.parse(fs.readFileSync(state, "utf8"));
-    if (!isStrict) delete kept.settings?.minimumReleaseAgeStrict;
+    if (kept.settings) kept.settings.minimumReleaseAgeStrict = strict && strict === "true"; // left out when it says nothing
     fs.writeFileSync(state, JSON.stringify(kept, null, 2).replaceAll(said(tree), () => said(dir)));
   }
   inPlace(dir);
   same();
+  fs.writeFileSync(join(was, ".begun"), "");
   for (const folder of folders) {
     const [from, at, old] = [ready, dir, was].map((one) => join(one, folder, "node_modules"));
     inPlace(dirname(at));
@@ -238,7 +261,7 @@ const OTHERS = ["package-lock.json", "yarn.lock", "bun.lock", "bun.lockb"];
 /** The files pnpm changes, as they are in the copy. */
 async function filesOf(tree: string, folder: string) {
   const names = [[folder, "package.json"] as const, ["", LOCKFILE] as const];
-  const all = [...names, ["", "pnpm-workspace.yaml"] as const];
+  const all = [...names, ["", SETTINGS] as const];
   return Promise.all(
     all.map(async ([at, name]) => ({ path: join(at, name), text: await fileOf(tree, at, name) })),
   );
@@ -336,6 +359,7 @@ async function put(go: Go, folders: string[], files: Changed[]): Promise<void> {
     runIn(at, wrap(["node", "-e", PUT, plan]), { PATH: env.PATH, ...way }, late.signal).catch(
       ({ message }: Error) => {
         if (message.startsWith("Error: ")) throw new NotAdded(`${message.slice(7)}.`);
+        if (!existsSync(join(was, ".begun"))) throw new Error(message);
         throw new HalfAdded(
           "iStack was ended while it put the packages in the clone, which may be half changed: node_modules, package.json and the lockfile may not fit together. See what `git status` says, and ask again.",
         );
@@ -356,7 +380,7 @@ export async function addPackages(
   signal: AbortSignal,
   { ms, most = MOST }: Limits = {},
 ): Promise<string> {
-  const { dir, at } = places;
+  const { dir, at, ages } = places;
   const [tree, own] = [join(at, "tree"), join(at, "own")];
   const go = { ...places, ask, env, signal, limits: { ms, most }, tree, own };
   await mkdir(tree, { recursive: true, mode: 0o700 });
@@ -367,6 +391,10 @@ export async function addPackages(
   const folders = await foldersOf(tree);
   const were = await filesOf(tree, ask.in);
   await checkCopy(tree, ask.in, were);
+  if (!ages.includes(agesOf(were[2]?.text ?? null)))
+    throw new NotAdded(
+      `${SETTINGS} was changed in what it says of how old a version must be, and only the user may change that. Put it back as it was, then ask again`,
+    );
   const more = await add(go, electron);
   const made = await filesOf(tree, ask.in);
   const refused = lockfileRefusal(made[1]?.text ?? "");

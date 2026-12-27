@@ -163,6 +163,17 @@ describe("a private repo on GitHub's free plan, which can require no check", FLO
     expect(m.state()).not.toBe("merged");
   });
 
+  it.each([
+    "gh: Upgrade to GitHub Enterprise to enable this feature. (HTTP 422)",
+    "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 500)",
+  ])("is known by GitHub's own words for it alone: %s", async (said) => {
+    m.github.before = async (args) => {
+      if (/rules\/branches/.test(args.join(" "))) throw new Error(said);
+    };
+    expect(await look()).toMatch(/^iStack couldn't read from GitHub whether its checks/);
+    expect(m.asked()).toEqual([]);
+  });
+
   it("is held by a check that is off all the same", async () => {
     disable("Test-change guard");
     expect(await look()).toBe(holds("the workflow “Test-change guard” is disabled"));

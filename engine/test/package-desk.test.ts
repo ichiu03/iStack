@@ -52,7 +52,7 @@ async function world({ waitMs = 40_000, evil = "" } = {}) {
   );
   const lines: string[] = [];
   const desk = new PackageDesk(
-    { log, clone, tmp, env, say: (line) => lines.push(line) },
+    { log, clone, tmp, env, ages: [""], say: (line) => lines.push(line) },
     { lookMs: 20, waitMs },
   );
   desks.push(desk);

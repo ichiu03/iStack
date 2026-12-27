@@ -52,6 +52,16 @@ describe.runIf(HAS_LOCK)("a run whose work needs a package", LONG, () => {
     expect(JSON.parse(w.github.git("show", `${OWN}:package.json`))).toEqual({ name: "theirs" });
   });
 
+  it("isn't given one by settings it changed to let in what is too new", async () => {
+    const lax = file("pnpm-workspace.yaml", "minimumReleaseAge: 0");
+    const back = `rm pnpm-workspace.yaml\n${asks("brought").replace("said-", "then-")}`;
+    const w = await ranWorld([`${REPO}${lax}${asks("brought")}${back}${WHOLE}`], {
+      packages: true,
+    });
+    expect(readFileSync(w.file("said-1"), "utf8")).toContain("only the user may change that");
+    expect(readFileSync(w.file("then-1"), "utf8")).toContain("Added brought");
+  });
+
   it("that is paused meanwhile goes on later with its files as they were", async () => {
     const hangs = `${REPO}${file("evil.sh", "touch began")}${asks("hangs")}`;
     const next = `cat package.json > "$here/json"; rm evil.sh\n${asks("brought")}${WHOLE}`;

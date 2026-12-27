@@ -4,12 +4,20 @@
 import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { packageRoot } from "../registry.ts";
-import { addPackages, HalfAdded, NotAdded, StillRuns, wanted } from "../try/add-package.ts";
+import {
+  addPackages,
+  agesOf,
+  HalfAdded,
+  NotAdded,
+  SETTINGS,
+  StillRuns,
+  wanted,
+} from "../try/add-package.ts";
 import { endLeft } from "../try/left.ts";
 import { Asks } from "./asks.ts";
 import { outbox, playbooksDir } from "./claude-worker.ts";
 import { orNull, removeAll } from "./delete.ts";
-import { readOutboxFile } from "./isolation.ts";
+import { type Clone, git, readOutboxFile, SAFE } from "./isolation.ts";
 import type { Limits } from "./preinstall.ts";
 
 const PROGRAM = join(packageRoot(import.meta.dirname), "engine/src/packages/add.ts");
@@ -36,7 +44,27 @@ export interface PackagePlaces {
   tmp: string;
   /** Its own environment (runEnv). */
   env: NodeJS.ProcessEnv;
+  /** What the settings no agent wrote say of how old a version must be (agesAt). */
+  ages: string[];
   say: (line: string) => void;
+}
+
+/**
+ * What pnpm's settings say of how old a version must be on the default branch: where the run's branch left it, as
+ * the run may start from an agent's own work, and as it is now, which that work may have been brought up to.
+ */
+export async function agesAt(
+  { mirror, base, defaultBranch }: Pick<Clone, "mirror" | "base" | "defaultBranch">,
+  env: NodeJS.ProcessEnv,
+): Promise<string[]> {
+  const g = (...args: string[]) => git(["-C", mirror, ...SAFE, ...args], env);
+  const now = `refs/heads/${defaultBranch}`;
+  const left = (await g("merge-base", base, now)).trim();
+  const ages = async (at: string) =>
+    (await g("ls-tree", "--name-only", at, "--", SETTINGS))
+      ? agesOf(await g("show", `${at}:${SETTINGS}`))
+      : agesOf(null);
+  return Promise.all([left, now].map(ages));
 }
 
 /** Adds what a run asks for, one ask after another, from `open` until `close`. */
@@ -107,7 +135,7 @@ export class PackageDesk {
   }
 
   async #add(id: string): Promise<string> {
-    const { log, clone, tmp, env } = this.#places;
+    const { log, clone, tmp, env, ages } = this.#places;
     if (this.#shut) throw new NotAdded("something an earlier ask ran couldn't be ended");
     if (this.#asks.count > MOST_ASKS)
       throw new NotAdded(`a run may ask ${MOST_ASKS} times, and this one has`);
@@ -118,7 +146,7 @@ export class PackageDesk {
     if (now[0] !== dir || now[1] !== this.#real.tmp)
       throw new NotAdded("the clone isn't where it was");
     const at = join(await realpath(dirname(log)), addsDir(log).slice(dirname(log).length + 1));
-    return addPackages({ ...this.#real, at }, ask, env, this.#asks.signal, this.#limits);
+    return addPackages({ ...this.#real, at, ages }, ask, env, this.#asks.signal, this.#limits);
   }
 }
 

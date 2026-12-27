@@ -93,7 +93,7 @@ import {
 import { Refused } from "./left-out.ts";
 import { LiveSpend } from "./live-spend.ts";
 import { isOutside } from "./outside.ts";
-import { dropAdds, howToAdd, PackageDesk } from "./package-desk.ts";
+import { agesAt, dropAdds, howToAdd, PackageDesk } from "./package-desk.ts";
 import { mistakesSection, readMistakes } from "./past-mistakes.ts";
 import { newsFile, piecesRule } from "./piece-brief.ts";
 import { GoingParts } from "./piece-going.ts";
@@ -527,10 +527,12 @@ export class ClaudeRun implements WorkerRun {
   }
 
   /** Has packages added for its agent while it works, whose own sandbox shuts out pnpm (package-desk.ts). */
-  #openAdds({ dir, tmp }: Clone, env: NodeJS.ProcessEnv): Promise<void> {
-    const { attempt, log } = this.context;
-    this.#adds = new PackageDesk({ log: attempt.log, clone: dir, tmp, env, say: log });
-    return this.#adds.open();
+  async #openAdds(clone: Clone, env: NodeJS.ProcessEnv): Promise<void> {
+    const { attempt, deps, log } = this.context;
+    const { dir, tmp } = clone;
+    const ages = await agesAt(clone, hardened(toolEnv(deps.env)));
+    this.#adds = new PackageDesk({ log: attempt.log, clone: dir, tmp, env, ages, say: log });
+    await this.#adds.open();
   }
 
   /** Has the app opened for its agent, whose own sandbox can't on a Mac (proof-desk.ts); where it reads the answers. */
