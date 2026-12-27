@@ -174,7 +174,8 @@ export class Shown {
   async close(): Promise<void> {
     let pid: number | undefined;
     let at = "the engine to answer";
-    const late = setTimeout(() => void this.#sayLate(at, pid), LATE_MS);
+    const app = this.app?.process().pid; // before it closes: Playwright can't say it after
+    const late = setTimeout(() => void this.#sayLate(at, { engine: pid, app }), LATE_MS);
     try {
       pid = (await engineHealth(this.port))?.pid;
       at = "the engine to stop listening";
@@ -186,14 +187,14 @@ export class Shown {
     }
   }
 
-  async #sayLate(at: string, engine: number | undefined): Promise<void> {
+  async #sayLate(at: string, { engine, app }: { engine?: number; app?: number }): Promise<void> {
     const log = await readFile(this.file("engine.log"), "utf8").catch(String);
     const { stdout } = await promisify(execFile)("ps", [
       "-A",
       "-o",
       "pid,ppid,pgid,stat,etime,args",
     ]);
-    const pids = `the engine was ${engine ?? "not answering"}, the app is ${this.app?.process().pid}`;
+    const pids = `the engine was ${engine ?? "not answering"}, the app is ${app}`;
     const all = stdout.split("\n").map((line) => line.slice(0, 200));
     console.error(`closing waits for ${at}; ${pids}\n${log}\n${all.join("\n")}`);
   }

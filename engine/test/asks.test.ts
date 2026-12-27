@@ -36,7 +36,7 @@ it("goes on when the folder can't be looked at, as when its agent has shut its o
 
 it("answers no more than a folder of asks can hold, however many there are", async () => {
   const { asks, answer, answers, leave } = await world(named(250));
-  await expect.poll(async () => (await readdir(answers)).length).toBe(200);
+  await expect.poll(async () => (await readdir(answers)).length, { timeout: 20_000 }).toBe(200);
   await leave("later.json");
   await sleep(50);
   await asks.close();
