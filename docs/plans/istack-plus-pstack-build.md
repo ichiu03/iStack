@@ -162,7 +162,7 @@ Results go in the plan's log. If 0.1, 0.2 or 0.3 fails, stop and bring you the c
 - Risk: medium, it changes every run. Waits for: 3.1. Reviewer: no. Lock: yes.
 
 **3.3 The working rules**
-- Passes when: (a) every brief holds your six rules, "test what a user would notice", and "decide and write down why" for choices that can be undone; (b) the PR names the rules it followed.
+- Passes when: (a) every brief holds your six rules (since 2026-12-27 only as pstack says them, by your word), "test what a user would notice", and "decide and write down why" for choices that can be undone; (b) the PR names the rules it followed.
 - Proof: brief tests, plus the PR from 3.7.
 - Risk: low. Waits for: 3.2. Reviewer: no. Lock: yes.
 

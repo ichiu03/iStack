@@ -154,6 +154,7 @@ my Claude plan's usage and the daily money limit hold it back. The Mac keeps a s
   does the job; no fixes that only might help; small steps, each one working; delete what the change
   replaces; when it touches data, running it twice does no harm.
 - On these: "if they're all from pstack, just yes."
+  *(2026-12-27: "Remove." The brief no longer repeats them, as every run has pstack whole, which says them itself.)*
 - A high-risk plan tells me two things: what could break, and how it will be proven.
 - When an agent hits a choice (pstack's way): if it can be undone, it decides and writes down why. If
   it's about taste or can't be undone, it asks me and keeps working on the rest.

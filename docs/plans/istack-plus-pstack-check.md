@@ -53,6 +53,7 @@ P is the problem, S how it shows, F the first proposal, V what the second reader
 - **F:** Delete 'How to work' but for the line on rules that reach past the ticket. Six of its lines are the user's own from 23 December, chosen when a run got one playbook and not all of pstack, so ask him once. Then cut the bug section to its commands and its ending.
 - **V:** The counts hold. In a first brief I printed, iStack's own part is 3,189 words and pstack's router 1,726; 'How to work' is 253. But the decision isn't broken. The one page that wins on a clash is 'In iStack' (163 words). Most of the rest is facts of the run, such as paths, how to hand in and what waits for the user. The six rules in 'How to work' are the user's own list (layer 4), to which he said 'if they're all from pstack, just yes'. They repeat pstack and don't contradict it, so the cost is words. It is closer to a suggestion.
 - **Simpler:** Ask the user once whether his six lines can go, now that every run has pstack whole. Delete the 'hard bug' paragraph anyway (finding 7).
+- **Answered 2026-12-27:** the user said "Remove." His six lines are out of the brief.
 
 ## 6. [pstack, and not too many rules] important -> confirmed/important AGENTS.md:33 (reproduced: True) · group H
 

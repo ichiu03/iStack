@@ -51,13 +51,6 @@ describe("the worker's brief", () => {
       // prove-it-works
       "Check the real thing directly: run the feature, read the actual value, inspect the diff",
       "Proxies (",
-      // the six rules every agent works by (docs/plans/istack-plus-pstack.md, layer 4)
-      "Fix the cause, not the symptom.",
-      "Make the smallest change that does the job.",
-      "Ship no fix that only might help.",
-      "Take small steps, each one working.",
-      "Delete what the change replaces.",
-      "When it touches data, running it twice does no harm.",
       // the rest of the build plan's 3.3
       "Test what a user would notice, not how the code is built.",
       "If a choice can be undone, make it and write down why in the PR.",
