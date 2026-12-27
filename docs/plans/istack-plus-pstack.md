@@ -15,7 +15,7 @@ say otherwise.
 
 - **pstack does the work (1, 2, 13).** Every worker starts with the whole of pstack loaded and picks its own
   playbook. The lead hands code to helpers the way pstack does; helpers that write at the same time each get
-  their own copy (as built, one writes at a time, so none needs one yet). One page of iStack rules wins where they clash. Always the newest pstack; an update that fails
+  their own copy (built 2026-12-27: "Helpers side by side" in `docs/architecture.md`). One page of iStack rules wins where they clash. Always the newest pstack; an update that fails
   a smoke test isn't taken.
 - **Money (3).** The daily limit is the only one. No time or money limit per ticket or per check. At the limit,
   running work is saved and paused, and goes on when there is room. An agent that goes quiet is still noticed.
@@ -357,3 +357,6 @@ merges by itself until January is gone. Agents run on GitHub's machines, on my C
 - 2026-12-23: Three reviews in. Suggestions sorted into taken and waiting for me.
 - 2026-12-23: Answered the seven open suggestions, and approved the vision edits and risk rules, on a call.
 - 2026-12-24: Seventeen decisions from another chat with me taken in, at the top.
+- 2026-12-27: Helpers wrote one at a time until now, which was chosen without me. My words: "Honestly I'd prefer parallel work
+  when possible. But i don't want it to cause bugs". Built so: parts that touch no file in common go side by side, two or three at
+  once, each in its own copy, and are joined one at a time; anything else goes one after another.

@@ -45,6 +45,7 @@ P is the problem, S how it shows, F the first proposal, V what the second reader
 - **F:** Either allow a copy per helper (git worktree and cherry-pick in the allowed git commands) and delete the sentence, or keep one writer and ask the user, then correct the decision's text and the log.
 - **V:** The text is there (playbooks.ts), and architecture.md also says 'one at a time, as they share the run's clone'. The other session's note (2026-12-24-answer-3.md) left side-by-side copies to 10.4. 10.4 doesn't have them, and the build log doesn't say so. In its favour: the decision reads 'helpers that write at the same time each get their own copy', and none write at the same time, so nothing is unsafe. What is lost is speed on big tickets. The 23 December line (layer 3) does promise each writing helper its own copy.
 - **Simpler:** Change no code now. Add one line to the log and to the decision's text that it is one writer at a time for now, and ask the user whether speed on big tickets is worth building the copies.
+- **Answered (2026-12-27):** the user prefers side by side where it causes no bugs, so it is built: each helper that writes beside another has a copy of its own, and the lead joins them one at a time ("Helpers side by side" in `docs/architecture.md`).
 
 ## 5. [pstack, and not too many rules] important -> confirmed/nit engine/src/work-skills.ts:42 (reproduced: True) · group user
 
@@ -288,6 +289,7 @@ P is the problem, S how it shows, F the first proposal, V what the second reader
 - **F:** Keep it, as it is simple and safe, but write it in the plan as decided without him and tell him. Build copies only if big tickets turn out slow.
 - **V:** playbooks.ts tells every worker that only one agent writes at a time and that no helper may have a copy. architecture.md:1558 and AGENTS.md say the same. The plan's top says helpers that write at the same time each get their own copy, and line 127 says each helper that writes code gets its own, 'never a shared one'. Strictly, row 2 isn't broken, since no two write at once. But line 127 is, and pstack's own way is side by side. The only note on it is in the other chat's file (2026-12-24-answer-3.md), which says copies would come with 10.4. Piece 10.12's criteria don't ask for copies. The cost is speed only. Nothing is lost.
 - **Simpler:** Keep it as built. One line in the plan's log saying it was chosen without him and why, and tell him in the hand-over.
+- **Answered (2026-12-27):** the user prefers side by side where it causes no bugs, so it is built: each helper that writes beside another has a copy of its own, and the lead joins them one at a time ("Helpers side by side" in `docs/architecture.md`).
 
 ## Small ones
 

@@ -54,6 +54,7 @@ import {
   toolEnv,
 } from "./claude-worker.ts";
 import { withoutMentions } from "./commit-words.ts";
+import { dropCopies, readCopiesTool } from "./copies-tool.ts";
 import { isFolder, orNull, remove } from "./delete.ts";
 import { evidenceDir } from "./evidence.ts";
 import { type Holders, holders } from "./holders.ts";
@@ -108,6 +109,7 @@ import {
 } from "./piece-take.ts";
 import {
   PSTACK,
+  placeFiles,
   placePlaybooks,
   potetoMode,
   pstackReading,
@@ -454,6 +456,10 @@ export class ClaudeRun implements WorkerRun {
     const playbooks = playbooksDir(attempt.log);
     await placePlaybooks(playbooks, (await this.#pickPstack()).from);
     await placeTool(playbooks);
+    await placeFiles(
+      playbooks,
+      await readCopiesTool({ dir: clone.dir, log: attempt.log }, scripts),
+    );
     // Beside them, in the one folder it may read and never write, which goes with the run.
     const rough = await this.context.rough?.(join(playbooks, "rough"));
     const seen = { dir: clone.dir, log: attempt.log };
@@ -1082,7 +1088,7 @@ export class ClaudeRun implements WorkerRun {
   /**
    * Kills what the run left running before anything of it is read: anything in claude's group,
    * its tree's SIGKILL now, and (sweep) any process with a file or folder open in its clone,
-   * outbox or temp folder.
+   * outbox or temp folder. Then its helpers' copies go: what wasn't joined is no work of the run's yet.
    */
   async settle(): Promise<void> {
     await Promise.all([this.#desk?.close(), this.#adds?.close()]);
@@ -1094,6 +1100,8 @@ export class ClaudeRun implements WorkerRun {
     const dirs = [...own, claudeTemp(attempt.session)];
     const found = await sweep(dirs);
     if (found) this.context.log(`killed ${found} process(es) it left running`);
+    // Before its work is saved, which may need the room.
+    await dropCopies(attempt.log).catch((error) => this.context.log(message(error)));
   }
 
   /** An error it reported, else a non-zero exit; what it was denied; and what it says it cost. */

@@ -48,6 +48,7 @@
       "app/static/**/*",
       "engine/src/prove/**/*",
       "engine/src/packages/add.ts",
+      "engine/src/copies/copies.ts",
       ".istack/agents.yaml",
       ".istack/prices.yaml",
       ".istack/risk.yaml",

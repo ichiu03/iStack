@@ -74,7 +74,8 @@ const ALWAYS = [
  * repo's, counts what is spent, pauses work at the limit, runs a worker (here or in the cloud), scans for secrets, asks for and keeps the evidence of
  * its work, decides on a review, a verdict, a merge, its undo, autopilot or a yes on a call, and shows the user what a change does
  * to the checks, the reviewer, the sandbox a pull request is tried in on the user's Mac and what picks it, and what
- * proves a change in the real app: iStack's skill, and the tool every other repo gets.
+ * proves a change in the real app: iStack's skill, and the tool every other repo gets. And what joins the parts of a
+ * ticket that were built side by side.
  * `pnpm-lock.yaml` is left out, since ordinary updates touch it: a known gap (docs/architecture.md).
  */
 const PROTECTED = [
@@ -89,11 +90,12 @@ const PROTECTED = [
   /^AGENTS\.md$/,
   /^engine\/src\/(gh|kept-places|lines|other-repos|private-names|registry|repo-work|repos|which-repo|work-skills|wrong-with)\.ts$/,
   /^app\/src\/(reach|which|window\/(frame|repos|second-click))\.ts$/,
-  /^engine\/src\/conductor\/(asks|autopilot[^/]*|awake|branch-files|browser|call-yes|clashes|claude-worker|cloud-[^/]*|check-limit|check-lines|day-spend|dispatch|dispute|evidence[^/]*|group|isolation|latest|left-out|live-spend|main-checks|merge-rows|merges|named-tests|no-checks|okayed-tests|outside-review(?:-rows)?|package-desk|pause|piece[^/]*|planted[^/]*|pr-waits|preinstall|proof-(?:brief|desk)|prove-tool|put-back|questions|retest-rows|review-judge|review-rows|reviews|risk|secrets|settled|skill-edit|switched-off(?:-rows)?|trivial(?:-rows)?|turns|undo|undo-git|undo-words|verdict|wanted-proof)\.ts$/,
+  /^engine\/src\/conductor\/(asks|autopilot[^/]*|awake|branch-files|browser|call-yes|clashes|claude-worker|cloud-[^/]*|copies-tool|check-limit|check-lines|day-spend|dispatch|dispute|evidence[^/]*|group|isolation|latest|left-out|live-spend|main-checks|merge-rows|merges|named-tests|no-checks|okayed-tests|outside-review(?:-rows)?|package-desk|pause|piece[^/]*|planted[^/]*|pr-waits|preinstall|proof-(?:brief|desk)|prove-tool|put-back|questions|retest-rows|review-judge|review-rows|reviews|risk|secrets|settled|skill-edit|switched-off(?:-rows)?|trivial(?:-rows)?|turns|undo|undo-git|undo-words|verdict|wanted-proof)\.ts$/,
   /^engine\/src\/review\//,
   /^engine\/src\/pstack\//,
   /^engine\/src\/try\/(add-package|lock|packages|registry-lock|web-app)\.ts$/,
   /^engine\/src\/prove\//,
+  /^engine\/src\/copies\//,
   ...ALWAYS,
 ];
 

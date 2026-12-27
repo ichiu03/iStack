@@ -103,7 +103,7 @@ export const newPlace = (
   saved?: SavedWork,
 ) =>
   `- You are in a new clone, \`${dir}\`, on branch \`${branch}\`. The clone, outbox and temp folders you
-  remember are gone, and so is anything in them you didn't hand in${saved?.back ? ", but for the work put back in the new clone (below)" : ""}: use only the paths given here.
+  remember are gone, helpers' copies too (a part is joined only if \`git log\` shows it), and so is anything in them you didn't hand in${saved?.back ? ", but for the work put back in the new clone (below)" : ""}: use only the paths given here.
 - pstack is in \`${playbooks}\` now.${
     otherPstack
       ? " It has changed since: go by the skill above, not the one you remember, and read what you use of it again."

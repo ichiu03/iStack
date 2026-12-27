@@ -37,7 +37,7 @@ process calls the engine.
   `electron.ts` (Electron's download for a copy of a repo), `evidence.ts` (what a run showed, taken and checked),
   `evidence-kept.ts` (where it is kept, and for how long), `proof-brief.ts` (the brief's part that asks for it),
   `proof-desk.ts` (opens the app for a worker on a Mac), `package-desk.ts` (adds the packages a worker asks for; its
-  program is `engine/src/packages/add.ts`), `asks.ts` (the look at what either is asked), `prove-tool.ts` (a run's copy of the tool that opens a web app),
+  program is `engine/src/packages/add.ts`), `asks.ts` (the look at what either is asked), `prove-tool.ts` (a run's copy of the tool that opens a web app), `copies-tool.ts` (the same of `engine/src/copies/copies.ts`, by which helpers build side by side),
   `browser.ts` (Playwright and its browser, downloaded once), `skill-edit.ts` (a worker's edit of the skill that proves its change),
   `claude-worker.ts` (Claude Code's flags, allowed list, sandbox, environment and stream-json),
   `brief.ts` (the worker's brief), `past-mistakes.ts` (its part on logged mistakes), `playbooks.ts` (pstack: a run's copy, and the brief's
@@ -404,10 +404,10 @@ process calls the engine.
   `undo-words.ts`, `main-checks.ts`, `pr-waits.ts`, `named-tests.ts`, `okayed-tests.ts`, `check-lines.ts`,
   `switched-off.ts`, `switched-off-rows.ts`, `risk.ts`, `reviews.ts`, `review-judge.ts`, `review-rows.ts`,
   `questions.ts` (what checkers read of the user's answers),
-  `trivial.ts`, `trivial-rows.ts`, `outside-review.ts`, `outside-review-rows.ts`, `branch-files.ts`, `verdict.ts`, `group.ts`, `awake.ts`, `skill-edit.ts`, `proof-brief.ts`, `wanted-proof.ts`, `proof-desk.ts`, `package-desk.ts`, `asks.ts`, `prove-tool.ts`, `browser.ts`, `call-yes.ts` (which words on a call start a ticket), `claude-worker.ts`, `secrets.ts`,
+  `trivial.ts`, `trivial-rows.ts`, `outside-review.ts`, `outside-review-rows.ts`, `branch-files.ts`, `verdict.ts`, `group.ts`, `awake.ts`, `skill-edit.ts`, `proof-brief.ts`, `wanted-proof.ts`, `proof-desk.ts`, `package-desk.ts`, `asks.ts`, `prove-tool.ts`, `copies-tool.ts`, `browser.ts`, `call-yes.ts` (which words on a call start a ticket), `claude-worker.ts`, `secrets.ts`,
   `isolation.ts` (it runs the secret scan), `left-out.ts` and `put-back.ts` (what is saved of a killed run, and
   how it comes back) and every `piece*.ts`, `planted*.ts`, `evidence*.ts`, `cloud-*.ts` and `autopilot*.ts`; `engine/src/prove/`, what
-  proves a change in a web app; `engine/src/try/lock.ts`, the sandbox a pull request is
+  proves a change in a web app; `engine/src/copies/copies.ts`, what joins parts built side by side; `engine/src/try/lock.ts`, the sandbox a pull request is
   tried in on the user's Mac, and `engine/src/try/web-app.ts`, which picks how tight that is), listed as `PROTECTED` in the script. `judged-lists.test.ts` ties these,
   `AGENTS.md` and `.istack/risk.yaml`, where each is high risk, to one another. Added files pass, except those in `ALWAYS`, which could fake or switch
   off a check or steer an agent (all of `.github/`, `.node-version`; `.gitignore` and
@@ -1581,7 +1581,8 @@ What keeps them apart:
   sends the brief twice. The other skills are read as files, since the `Skill` tool refuses nearly all of
   them and a worker doesn't have it. The whole brief wins over pstack: `BUILDER_RULES` and
   `pstackSection` (`pstackReading` for a run that changes nothing) say where they clash.
-  - Helpers write code, one at a time, as they share the run's clone; they never commit. They run on the run's
+  - Helpers write code: one at a time in the run's clone, or side by side in copies of their own ("Helpers side by
+    side"). They never commit. They run on the run's
     own model and effort, by three variables in `workerSettings`, over what the lead asks for and what
     `poteto-agent.md` names, a model only Cursor has.
   - No hook runs (`disableAllHooks`): one in a plugin would run outside the sandbox. pstack has none, which
@@ -2149,6 +2150,45 @@ the change that brings it and for the ticket's runs that begin from it. `install
   - What can't be had is answered in plain words and costs no try. The agent commits the files with its work.
   - A run that only plans or looks can't ask, nor can a cloud run or the benchmark's.
 - Proof: `try-packages.test.ts`, `check-new-packages.test.ts`, `pieces-packages.test.ts`, `add-package.test.ts`, `package-desk.test.ts`, `add-package-run.test.ts`; `mac-lock.yml` runs all but the third on a Mac, two with a real package.
+
+## Helpers side by side
+Parts of a ticket that touch no file in common can be built at the same time, each by a helper in a copy of its own, and
+joined one at a time by the lead. The lead decides, by its brief (`pstackSection`): only parts that need nothing of each other and are
+each worth a helper; anything else is built as before, one agent at a time in the clone. `engine/src/copies/copies.ts` does it: a command of
+Node's own modules alone, which each run gets beside its playbooks (`copies-tool.ts`) and runs in its own sandbox. The engine
+has no part in it but to put it there and to delete the copies, so it is the same on the Mac and on GitHub's machines. No flag, rule or sandbox
+setting of a run is any wider for it.
+- `make <name>=<files or folders> ...` takes all the parts before any starts, 2 or 3 of them: up to two runs may be at work on
+  the Mac, and each helper runs tests. It refuses two that overlap (as a Mac's disk sees names, in any case), and files that many want
+  and so are the lead's alone (`SHARED`: `package.json`, lockfiles, migrations, generated files, by their names), and a clone with work not committed.
+- A copy is in the run's outbox, `copies/<name>`: the files of the lead's last commit, and a real copy of each `node_modules` the clone
+  has (338 MB of iStack's own took 0.7 s on Linux; a Mac's disk should share the blocks, which wasn't tried), so tests run in it with no network and no two runs of
+  them write in one folder. It has **no git folder**. Two reasons: nothing in it can then be run or followed by git, whatever an agent
+  plants there, as all git goes by the clone's own folder, whose settings and hooks the sandbox keeps; and Claude Code's sandbox (2.1.358) makes
+  `.git/worktrees` read-only, so `git worktree add` fails there. So a check that asks git about the repo fails in a copy: that part is built in the clone.
+- `run <name> <script>` starts one of the scripts the run may start, in the copy (a helper can't `cd`). `diff <name>` shows the lead what was made.
+- `join <name> --message … --check "<script> …"`:
+  1. What changed must be all its own files, none that is the lead's alone, no link or repository, and no file that changed on the lead's branch since.
+     Else it is refused for good, with why, and is done again in the clone, on top of the rest; its copy stays, to read.
+  2. The copy is brought up to the lead's last commit, so it *is* the joined code, and the checks run there. When one fails, the clone hasn't
+     been touched, and the part can be put right in its copy.
+  3. One commit is made on the lead's last one, and `git merge --ff-only` moves the branch on to it. So the branch has all of a part or nothing, and never a merge commit.
+  One command at a time: a lock of SQLite's, which the system lets go of however its holder ends. After the last it says to run the checks for the whole.
+  Everything later (the secret scan, small pull requests, CI, the fresh agent, the guard) sees the run's branch, as ever.
+- **What isn't joined is no work of the run's yet.** No save has it ("Runs", Saved work), and the engine deletes the copies as the run ends, however that is
+  (`dropCopies`, in `settle`, before its work is saved, which may need the room); it is done again:
+  - A helper that dies leaves its copy: another one goes on in it, or the lead drops it (`drop`).
+  - A pause at the daily limit, Stop, a quiet run, an engine that dies or a cloud run that ends early: the next run goes on from what was joined, and is told that
+    a part is joined only if `git log` shows it. The save every 5 minutes takes the branch's commits, each a whole part.
+  - A join that is stopped in its checks has changed nothing. While git moves the clone's files, which takes milliseconds, the command waits out a stop;
+    one that is killed there is noted, and the next `join` or `drop` finishes it or takes it out.
+  - Known gap: a machine that dies in those milliseconds, or a stop on Linux, whose sandbox ends all in it at once, can leave some of a part's files in the clone, not
+    committed. They are saved as such, the branch is without that part, and nothing more is made or joined until the lead has put them back.
+- What only words hold: that a helper keeps to its own copy (all of a run's agents share one sandbox), and that no part needs another's result. One that wrote
+  in another's copy, outside that one's files, or in the clone, holds up the join.
+- Claude Code's own `isolation: "worktree"` isn't used: under a run's flags it answers "No worktree made: --restricted needs a trusted folder", it checks no part against
+  its files, and its worktrees have no packages of their own.
+- Proof: `copies.test.ts`, `copies-run.test.ts`, and `node test-support/shown/copies-proof.ts`, which has the real Claude Code do it in its own sandbox with a pretend API.
 
 ## Cleaning up
 The rule: when iStack can't tell whether something would be missed, it keeps it and asks.

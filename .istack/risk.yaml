@@ -22,6 +22,7 @@ levels:
       - ".claude/skills/alfred/autopilot.sh" # turns autopilot on from a call
       - "engine/src/prove/**"    # the tool itself: says whether a change was shown to work
       - "engine/src/review/**"   # the checking agents
+      - "engine/src/copies/**"   # joins what helpers built side by side onto a run's branch
       - "engine/src/pstack/**"   # which text from outside steers every agent
       - "engine/src/try/lock.ts" # the sandbox a pull request is tried in
       - "engine/src/try/registry-lock.ts" # the one that packages nobody vouches for are installed in

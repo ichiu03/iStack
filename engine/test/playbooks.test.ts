@@ -24,9 +24,11 @@ const ALL = [
 
 /** What asks for a package from inside a run (package-desk.ts). */
 const PACKAGES = ["add.ts", "package.json", "places.json"].map((name) => `packages/${name}`);
-/** pstack's files with what every run gets beside them: that, and what proves a change to a web app (prove-tool.ts). */
+/** What has parts of a ticket built side by side (copies-tool.ts). */
+const COPIES = ["copies.ts", "package.json", "places.json"].map((name) => `copies/${name}`);
+/** pstack's files with what every run gets beside them: those, and what proves a change to a web app (prove-tool.ts). */
 const withTool = async (files: string[]) =>
-  [...files, ...PACKAGES, ...(await readTool()).map(([path]) => path)].sort();
+  [...files, ...PACKAGES, ...COPIES, ...(await readTool()).map(([path]) => path)].sort();
 
 /** Every file under `dir`, relative to it, sorted. */
 async function filesIn(dir: string): Promise<string[]> {
@@ -190,7 +192,10 @@ it("a run is told how its helpers work, when to skip pstack, and where each skil
   const { flat, copy, there } = await told();
   for (const rule of [
     "so that alone is no reason for `figure-it-out`",
-    "Hand code to a helper as pstack says, but only one agent writes at a time",
+    "Hand code to a helper as pstack says. You share this one clone, so only one agent writes in it at a time",
+    "Give none an `isolation`.",
+    'Commit first what they share, such as packages, migrations and generated files. Then `node "',
+    ".playbooks/copies/copies.ts\" make <name>=<file or folder>,... <name>=...` gives each a copy of its own, which is pstack's worktree here",
     "Give no helper a `model` or an `effort`",
     "You commit, not your helpers, once you have read the diff",
     "A helper has the same limits as you.",

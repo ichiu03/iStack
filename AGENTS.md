@@ -65,9 +65,9 @@ Run all four before you push; CI runs the same ones. In a conductor run, run wha
   `undo-words.ts`, `main-checks.ts`, `pr-waits.ts`, `named-tests.ts`, `okayed-tests.ts`, `check-lines.ts`,
   `switched-off.ts`, `switched-off-rows.ts`, `risk.ts`, `reviews.ts`, `review-judge.ts`,
   `review-rows.ts`, `verdict.ts`, `skill-edit.ts`, `proof-brief.ts`, `wanted-proof.ts`, `proof-desk.ts`, `package-desk.ts`, `asks.ts`,
-  `prove-tool.ts`, `browser.ts`, `call-yes.ts`, `claude-worker.ts`, `secrets.ts`, `isolation.ts`, `group.ts` and `awake.ts`, and every
+  `prove-tool.ts`, `copies-tool.ts`, `browser.ts`, `call-yes.ts`, `claude-worker.ts`, `secrets.ts`, `isolation.ts`, `group.ts` and `awake.ts`, and every
   `autopilot*.ts`, `piece*.ts`, `planted*.ts`, `evidence*.ts` and `cloud-*.ts`), the reviewer (`engine/src/review/`), what proves a
-  change in a web app (`engine/src/prove/`), what takes a newer pstack (`engine/src/pstack/`) and the sandbox a pull request is tried in
+  change in a web app (`engine/src/prove/`), what joins parts built side by side (`engine/src/copies/copies.ts`), what takes a newer pstack (`engine/src/pstack/`) and the sandbox a pull request is tried in
   (`engine/src/try/lock.ts`) with what picks how tight it is (`engine/src/try/web-app.ts`). Adding any of these needs it as well: `CLAUDE.md`, `.mcp.json`, anything
   in `.claude/`; ignore files, `.gitattributes` and Biome or TypeScript settings, in any folder; pnpm's
   settings (`pnpm-workspace.yaml`, `.npmrc`, `.pnpmfile.cjs`); a script in `ci/` outside `ci/test/`;
