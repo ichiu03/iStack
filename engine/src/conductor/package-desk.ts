@@ -4,7 +4,7 @@
 import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { packageRoot } from "../registry.ts";
-import { addPackages, NotAdded, StillRuns, wanted } from "../try/add-package.ts";
+import { addPackages, HalfAdded, NotAdded, StillRuns, wanted } from "../try/add-package.ts";
 import { endLeft } from "../try/left.ts";
 import { Asks } from "./asks.ts";
 import { outbox, playbooksDir } from "./claude-worker.ts";
@@ -80,7 +80,7 @@ export class PackageDesk {
     this.#asks.start();
   }
 
-  /** Ends what is being done, but for what is being put in the clone, and takes no more. */
+  /** Ends what is being done, after a moment when that is being put in the clone, and takes no more. */
   close(): Promise<void> {
     return this.#asks.close();
   }
@@ -95,6 +95,7 @@ export class PackageDesk {
       if (error instanceof StillRuns) this.#shut = true;
       const why = (error as Error).message.split("\n")[0]?.replace(/\.?$/, ".");
       say(`packages: added none: ${why}`);
+      if (error instanceof HalfAdded) return { ok: false, said: String(why) };
       const its = error instanceof NotAdded ? "" : ", for a reason of its own";
       return { ok: false, said: `iStack added nothing${its}: ${why} The clone is as it was.` };
     } finally {

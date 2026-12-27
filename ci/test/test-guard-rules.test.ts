@@ -41,6 +41,7 @@ describe("the test-change guard on the rules agents work under", () => {
     "engine/src/conductor/undo-git.ts",
     "engine/src/conductor/verdict.ts",
     "engine/src/review/verdict.ts",
+    "engine/src/try/add-package.ts",
     "engine/src/try/lock.ts",
     "engine/src/try/packages.ts",
     "engine/src/try/registry-lock.ts",

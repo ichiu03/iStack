@@ -18,4 +18,4 @@ jobs:
           node-version-file: .node-version
       - run: pnpm install --frozen-lockfile
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; which bwrap || sudo apt-get install -y bubblewrap
-      - run: pnpm vitest run engine/test/add-package.test.ts
+      - run: pnpm vitest run engine/test/add-package.test.ts engine/test/asks.test.ts engine/test/package-desk.test.ts engine/test/add-package-run.test.ts engine/test/pieces-packages.test.ts engine/test/problems.test.ts

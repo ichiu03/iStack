@@ -6,11 +6,11 @@
 import { CI_WORKFLOW } from "../../../ci/proof-comment.ts";
 import { isPieceBranch } from "../../../ci/small-pr.ts";
 import { CONTEXT, TRIGGER_WORKFLOW } from "../../../ci/test-guard.ts";
-import { type ChecksOff, FREE_PLAN } from "../api.ts";
+import type { ChecksOff } from "../api.ts";
 import { type Gh, listed } from "../gh.ts";
 import { sameRepo } from "../repos.ts";
 import { plain, quoted } from "../review/plain.ts";
-import { ghProblem } from "./gh-problem.ts";
+import { FREE_PLAN, ghProblem } from "./gh-problem.ts";
 import type { TicketStore } from "./store.ts";
 import type { ChecksLook, ChecksPart } from "./switched-off-rows.ts";
 
@@ -47,14 +47,26 @@ interface Protected {
   };
 }
 
-/** The checks no longer required of GitHub Actions, by neither of GitHub's two ways of requiring one. */
+/** What GitHub requires of a branch; null where the repo's plan has no such rules. */
+const rulesOn = (gh: Gh, repo: string, branch: string) =>
+  listed<Rule>(gh, `repos/${repo}/rules/branches/${branch}`).catch((error: unknown) => {
+    if (ghProblem(error).why === FREE_PLAN) return null;
+    throw error;
+  });
+
+/**
+ * The checks no longer required of GitHub Actions, by neither of GitHub's two ways of requiring one. None are
+ * where the plan lets nobody require one: the user's word is that iStack's own check is enough there, which asks for
+ * both of them on the very commit it merges (`doneCheck`).
+ */
 async function notRequired(gh: Gh, repo: string, read: Read): Promise<string[]> {
   const base = (await gh(["api", `repos/${repo}`, "--jq", ".default_branch"])).trim();
   const branch = encodeURIComponent(base);
   const [rules, { protection }] = await Promise.all([
-    listed<Rule>(gh, `repos/${repo}/rules/branches/${branch}`),
+    rulesOn(gh, repo, branch),
     read<Protected>(`branches/${branch}`),
   ]);
+  if (!rules) return [];
   const byRule = rules
     .filter(({ type }) => type === "required_status_checks")
     .flatMap(({ parameters }) => parameters?.required_status_checks ?? [])
@@ -224,8 +236,6 @@ export const isHeldByChecks = (why: string) => why.includes("so nothing merges b
 export function heldByChecks(checks: ChecksOff | null): string | null {
   if (!checks || isOn(checks)) return null;
   const { off, unread } = checks;
-  if (!off.length && unread?.why === FREE_PLAN)
-    return `${FREE_PLAN}, so nothing merges by itself until it has them, and you merge there on GitHub`;
   if (!off.length)
     return `iStack couldn't read from GitHub whether its checks are still on (${unread?.why}), so nothing merges by itself until it can`;
   const [are, back] =

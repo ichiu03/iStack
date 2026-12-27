@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fakePackages, HAS_LOCK, LOCKFILE } from "../../test-support/packages-fake.ts";
+import { fakePackages, HAS_LOCK, LOCKFILE, meanwhile } from "../../test-support/packages-fake.ts";
 import { outbox, playbooksDir, runEnv } from "../src/conductor/claude-worker.ts";
 import { makeTemp } from "../src/conductor/isolation.ts";
 import { dropAdds, howToAdd, PackageDesk } from "../src/conductor/package-desk.ts";
@@ -207,6 +207,26 @@ describe.runIf(HAS_LOCK)("a run that ends while a package is being added", LONG,
     ]);
     expect(await readdir(w.dir)).not.toContain("issue-7-1.adds");
     expect((await asked).out).toMatch(/^iStack added nothing/);
+  });
+
+  it("is held up only a moment by what is being put in the clone, and then says that may be half done", async () => {
+    const w = await world();
+    await meanwhile(
+      join(w.dir, "bin"),
+      w.clone,
+      `after("lstatSync", ([path]) => {
+  while (path === clone + "/pnpm-lock.yaml" && fs.existsSync(clone + "/node_modules/.istack-0")) wait();
+});`,
+    );
+    const asked = w.run("brought");
+    const half = join(w.clone, "node_modules/.istack-0");
+    await vi.waitFor(() => expect(existsSync(half)).toBe(true), LONG);
+    const stopped = Date.now();
+    await w.desk.close();
+    expect(Date.now() - stopped).toBeLessThan(20_000);
+    const { out, code } = await asked;
+    expect([out, code]).toEqual([expect.stringContaining("which may be half changed"), 1]);
+    expect(out).not.toContain("as it was");
   });
 
   it("takes no more after", async () => {

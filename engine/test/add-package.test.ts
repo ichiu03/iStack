@@ -22,7 +22,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { fakePackages, HAS_LOCK, LOCKFILE } from "../../test-support/packages-fake.ts";
+import { fakePackages, HAS_LOCK, LOCKFILE, meanwhile } from "../../test-support/packages-fake.ts";
 import * as worker from "../src/conductor/claude-worker.ts";
 import { makeTemp } from "../src/conductor/isolation.ts";
 import { addPackages, NotAdded, wanted } from "../src/try/add-package.ts";
@@ -71,6 +71,7 @@ async function world(files: Record<string, string | null> = {}) {
     add: string[],
     more: { dev?: boolean; in?: string } = {},
     signal?: AbortSignal,
+    limits?: { ms: number },
   ) => {
     await rm(at("run.adds"), { recursive: true, force: true }); // as the desk does after each
     return addPackages(
@@ -78,6 +79,7 @@ async function world(files: Record<string, string | null> = {}) {
       wanted({ add, dev: false, in: "", ...more }),
       env,
       signal ?? new AbortController().signal,
+      limits,
     );
   };
   return {
@@ -150,7 +152,10 @@ describe.runIf(HAS_LOCK)("a package an agent asks for", LONG, () => {
   it("gets pnpm its name and version, and no more; none of its scripts run", async () => {
     const w = await world();
     await w.add(["scripted@1"]);
-    const flags = ["--ignore-scripts", "--ignore-pnpmfile", "--ignore-workspace-root-check"];
+    const flags = [
+      ...["--ignore-scripts", "--ignore-pnpmfile", "--ignore-workspace-root-check"],
+      "--config.minimum-release-age-strict=true",
+    ];
     expect(JSON.parse(await w.text("node_modules/words.json"))).toEqual([...flags, "scripted@1"]);
     expect(existsSync(join(w.dir, "node_modules-script-ran"))).toBe(false);
   });
@@ -163,6 +168,7 @@ describe.runIf(HAS_LOCK)("a package an agent asks for", LONG, () => {
       /^the npm registry has no such version of it\. .*brought@9/,
     ],
     ["one among others that can be had", ["brought", "brought@9"], /no such version/],
+    ["a version too new", ["fresh@1.1.0"], /^that version is too new to be let in yet\./],
     [
       "no answer from the registry",
       ["offline"],
@@ -275,6 +281,80 @@ describe.runIf(HAS_LOCK)("a package an agent asks for", LONG, () => {
     await w.began();
     stop.abort();
     await refused;
+    await w.isAsItWas();
+  });
+
+  // A pipe holds whoever opens it until another program writes in it, which nobody does.
+  it("is made without a file of the clone that turns into a pipe as it is copied", async () => {
+    const w = await world();
+    await meanwhile(
+      w.at("bin"),
+      w.dir,
+      `after("readdirSync", ([dir]) => {
+  if (dir !== clone + "/sub") return;
+  fs.writeFileSync(${JSON.stringify(w.at("run.adds/own/looked"))}, "");
+  while (!fs.lstatSync(dir + "/code.js", { throwIfNoEntry: false })?.isFIFO()) wait();
+});`,
+    );
+    const done = w.add(["brought"], {}, undefined, { ms: 8000 });
+    await vi.waitFor(() => access(w.at("run.adds/own/looked")), LONG);
+    const code = join(w.dir, "sub/code.js");
+    execFileSync("mkfifo", [`${code}.pipe`]);
+    await rename(`${code}.pipe`, code);
+    expect(await done).toContain("Added brought");
+  });
+
+  it("isn't put over a file that turns into a pipe as it is read", async () => {
+    const w = await world();
+    await meanwhile(
+      w.at("bin"),
+      w.dir,
+      `after("lstatSync", ([path]) => {
+  if (path === clone + "/pnpm-lock.yaml" && fs.existsSync(clone + "/node_modules/.istack-0")) fifo(path);
+});`,
+    );
+    await expect(w.add(["brought"])).rejects.toThrow("pnpm-lock.yaml was changed while");
+    expect([await w.text("package.json"), await readdir(join(w.dir, "node_modules"))]).toEqual([
+      ...[JSON_TEXT, ["is-number"]],
+    ]);
+  });
+
+  it("is taken back with what the clone's packages had, a link that leads nowhere too", async () => {
+    const w = await world();
+    const gone = join(w.dir, "node_modules/gone");
+    await symlink("/nowhere", gone);
+    await meanwhile(
+      w.at("bin"),
+      w.dir,
+      `const real = fs.renameSync;
+fs.renameSync = (from, to) => {
+  if (to === clone + "/pnpm-lock.yaml") throw new Error("no more");
+  real(from, to);
+};`,
+    );
+    await expect(w.add(["brought"])).rejects.toThrow("no more.");
+    expect(await readlink(gone)).toBe("/nowhere");
+    expect(await w.text("node_modules/is-number/index.js")).toBe("old");
+  });
+
+  it("is taken back also when the file to write again is a pipe by then", async () => {
+    const w = await world();
+    await meanwhile(
+      w.at("bin"),
+      w.dir,
+      `const real = fs.renameSync;
+let swapped = false;
+fs.renameSync = (from, to) => {
+  if (to === clone + "/pnpm-lock.yaml") throw new Error("no more");
+  real(from, to);
+  if (to !== clone + "/package.json" || swapped) return;
+  swapped = true;
+  fifo(to);
+};`,
+    );
+    const none = await w.add(["brought"]).catch((error) => error);
+    expect(none).toBeInstanceOf(NotAdded);
+    expect(none.message).toBe("no more.");
     await w.isAsItWas();
   });
 

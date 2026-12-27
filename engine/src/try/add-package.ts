@@ -33,6 +33,9 @@ export interface Wanted {
 /** Why packages weren't added, in plain words for the agent; the clone is as it was. */
 export class NotAdded extends Error {}
 
+/** It was ended while all was being put in the clone, and couldn't take that back: the clone isn't as it was. */
+export class HalfAdded extends Error {}
+
 /** What pnpm had run is still there, so what it wrote can't be trusted, nor another ask begun. */
 export class StillRuns extends Error {}
 
@@ -78,14 +81,31 @@ export interface AddPlaces {
   at: string;
 }
 
+/** For both programs below: opens what is a file and nothing else, as a pipe put in its place would hold them for ever. */
+const OPENED = `const fs = require("node:fs");
+function opened(path) {
+  const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
+  const file = fs.openSync(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+  if (fs.fstatSync(file).isFile()) return file;
+  fs.closeSync(file);
+}
+`;
+
 /**
  * Copies each of these folders that is there: the first without its git folder and its packages. Links are made
  * again as they are, and anything that is no file, folder or link is left out.
  */
-const COPY = `const fs = require("node:fs");
-const { join } = require("node:path");
+const COPY = `${OPENED}const { join } = require("node:path");
 const [tree, ...more] = JSON.parse(process.argv[1]);
 const isOwn = (from, name) => name.toLowerCase() !== "node_modules" && !(from === tree[0] && name === ".git");
+const room = Buffer.alloc(1024 * 1024);
+function copyFile(from, to) {
+  const file = opened(from);
+  if (file === undefined) return;
+  const own = fs.openSync(to, "wx", fs.fstatSync(file).mode);
+  for (let size; (size = fs.readSync(file, room)); ) fs.writeFileSync(own, room.subarray(0, size));
+  for (const one of [file, own]) fs.closeSync(one);
+}
 function copy(from, to, takes) {
   fs.mkdirSync(to, { recursive: true, mode: 0o700 });
   for (const one of fs.readdirSync(from, { withFileTypes: true })) {
@@ -93,7 +113,7 @@ function copy(from, to, takes) {
     const [its, own] = [join(from, one.name), join(to, one.name)];
     if (one.isDirectory()) copy(its, own, takes);
     else if (one.isSymbolicLink()) fs.symlinkSync(fs.readlinkSync(its), own);
-    else if (one.isFile()) fs.copyFileSync(its, own, fs.constants.COPYFILE_FICLONE);
+    else if (one.isFile()) copyFile(its, own);
   }
 }
 try {
@@ -107,17 +127,21 @@ try {
 
 /**
  * Puts what was made in the clone: the folders of packages, then the files, each of which must still be as it was
- * when it was copied. Undoes what it did when it can't go on. pnpm keeps where its packages are in a file
+ * when it was copied. Undoes what it did when it can't go on, and says "Half" when it can't do that. pnpm keeps where its packages are in a file
  * among them, and would install again before each script if that said another place.
  */
-const PUT = `const fs = require("node:fs");
-const { dirname, join } = require("node:path");
+const PUT = `${OPENED}const { dirname, join } = require("node:path");
 const { dir, tree, ready, was, folders, files } = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
 const kind = (path) => fs.lstatSync(path, { throwIfNoEntry: false });
 const undo = [];
 const real = (path) => { try { return fs.realpathSync(path); } catch { return null; } };
 const inPlace = (path) => { if (real(path) !== path) throw new Error("the clone's folders were changed meanwhile"); };
-const text = (path) => (kind(path)?.isFile() ? fs.readFileSync(path, "utf8") : kind(path) ? undefined : null);
+function text(path) {
+  const is = kind(path);
+  const file = is?.isFile() ? opened(path) : undefined;
+  if (file === undefined) return is ? undefined : null;
+  try { return fs.readFileSync(file, "utf8"); } finally { fs.closeSync(file); }
+}
 function same() {
   for (const { path, was } of files) {
     inPlace(dirname(join(dir, path)));
@@ -128,6 +152,11 @@ function move(from, to) {
   fs.mkdirSync(dirname(to), { recursive: true });
   try { fs.renameSync(from, to); } catch (error) {
     if (error.code !== "EXDEV") throw error;
+    // Some versions of node can't copy a link itself when where it leads isn't there to see.
+    if (kind(from).isSymbolicLink()) {
+      fs.symlinkSync(fs.readlinkSync(from), to);
+      return fs.unlinkSync(from);
+    }
     fs.cpSync(from, to, { recursive: true, verbatimSymlinks: true });
     fs.rmSync(from, { recursive: true });
   }
@@ -157,11 +186,16 @@ try {
   same();
   for (const { to, partial, was } of all) {
     fs.renameSync(partial, to);
-    undo.unshift(() => (was === null ? fs.rmSync(to) : fs.writeFileSync(to, was)));
+    undo.unshift(() => {
+      if (was === null) return fs.rmSync(to);
+      fs.writeFileSync(partial, was, { flag: "wx" });
+      fs.renameSync(partial, to);
+    });
   }
 } catch (error) {
-  for (const back of undo) try { back(); } catch {}
-  console.error("Error: " + error.message + " STACK " + String(error.stack).replaceAll("\\n", " | ") + " LS " + JSON.stringify([dir, ready, was].map((one) => { try { return fs.readdirSync(one); } catch (e) { return e.message; } })) + JSON.stringify(folders));
+  let said = "Error: ";
+  for (const back of undo) try { back(); } catch { said = "Half: "; }
+  console.error(said + error.message);
   process.exitCode = 1;
 }`;
 
@@ -263,6 +297,8 @@ function copy(go: Go): Promise<void> {
 async function add(go: Go, electron: Awaited<ReturnType<typeof makeOwn>>): Promise<string> {
   const { tmp, at, tree, own, ask, env, signal, limits } = go;
   const how = ["--ignore-scripts", "--ignore-pnpmfile", "--ignore-workspace-root-check"];
+  // Else it takes a version that is too new, and writes itself an exception to its own rule.
+  how.push("--config.minimum-release-age-strict=true");
   const words = ["add", ...how, ...(ask.dev ? ["--save-dev"] : []), ...ask.add];
   // Some versions of pnpm say what went wrong on stdout.
   const command = (pnpm: string) => ["/bin/sh", "-c", 'exec "$@" >&2', "sh", pnpm, ...words];
@@ -276,6 +312,9 @@ async function add(go: Go, electron: Awaited<ReturnType<typeof makeOwn>>): Promi
   return done.value;
 }
 
+/** How long a stop waits for all to be put in the clone, or taken back: moving a few folders takes far less. */
+const PUT_MS = 5000;
+
 /** Puts the packages made in the copy in the clone, with the files pnpm changed there. */
 async function put(go: Go, folders: string[], files: Changed[]): Promise<void> {
   const { dir, at, tree, env, signal } = go;
@@ -285,18 +324,26 @@ async function put(go: Go, folders: string[], files: Changed[]): Promise<void> {
   await writeFile(plan, JSON.stringify(all), { flag: "wx", mode: 0o600 });
   const lock = { ...lockOf(go), own: [ready, was], read: [plan], change: [dir] };
   signal.throwIfAborted();
-  // From here it ends by itself: a stop now would leave the clone half changed.
+  // From here a stop lets it end by itself for a while, as the clone would be left half changed.
+  const late = new AbortController();
+  const stop = () => void setTimeout(() => late.abort(), PUT_MS).unref();
+  signal.addEventListener("abort", stop, { once: true });
   await behindRegistryLock(lock, ({ wrap, env: way }) =>
-    runIn(at, wrap(["node", "-e", PUT, plan]), { PATH: env.PATH, ...way }),
-  ).catch((error: Error) => {
-    throw new NotAdded(`${error.message.replace(/^Error: /, "")}.`);
-  });
+    runIn(at, wrap(["node", "-e", PUT, plan]), { PATH: env.PATH, ...way }, late.signal).catch(
+      ({ message }: Error) => {
+        if (message.startsWith("Error: ")) throw new NotAdded(`${message.slice(7)}.`);
+        throw new HalfAdded(
+          "iStack was ended while it put the packages in the clone, which may be half changed: node_modules, package.json and the lockfile may not fit together. See what `git status` says, and ask again.",
+        );
+      },
+    ),
+  ).finally(() => signal.removeEventListener("abort", stop));
 }
 
 /**
  * Adds what is asked for to the clone, its package.json and lockfile changed as `pnpm add` does. Answers what was
- * added, in words. Throws NotAdded, with the clone as it was, when that can't be; any other error is iStack's own,
- * and leaves the clone so too. `signal` stops it until all is there to be put in the clone, which takes a moment.
+ * added, in words. Throws NotAdded, with the clone as it was, when that can't be; any other error but HalfAdded is
+ * iStack's own, and leaves the clone so too. `signal` stops it; while all is put in the clone, after a moment (PUT_MS).
  */
 export async function addPackages(
   places: AddPlaces,

@@ -154,6 +154,8 @@ describe("one that stopped", () => {
   it.each([
     ["2 failed attempts, the last at high effort", /^Change what its ticket asks for/],
     ["type docs → no agent available", /^Switch an agent on/],
+    ["type docs, size L: too big: split it", /^Try again\.$/], // as an older iStack stored it
+    ["no size: too big: split it", /^Try again\.$/],
     [
       "the review of PR #7 was blocked: It waits for you, as not all of it is proven. C1 is",
       /^Look at what isn't proven first\.$/, // never to merge it: it may be one that can't be undone

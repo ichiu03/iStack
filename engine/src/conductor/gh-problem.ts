@@ -1,7 +1,6 @@
 // What went wrong with a `gh` call, in plain words: gh's own message holds the whole command, and may
 // hold paths of this Mac or a token.
 
-import { FREE_PLAN } from "../api.ts";
 import { OddSettings } from "../repos.ts";
 
 export interface GhProblem {
@@ -12,6 +11,9 @@ export interface GhProblem {
 
 const LATE = "GitHub didn't answer in time";
 const UNKNOWN = "GitHub couldn't be reached, or didn't say why it refused";
+
+/** What GitHub says of a private repo on its free plan, whose branches can't have rules. */
+export const FREE_PLAN = "GitHub's free plan has no rules for a private repo's branches";
 
 /** By what gh says, first match wins. */
 const PROBLEMS: [RegExp, string][] = [

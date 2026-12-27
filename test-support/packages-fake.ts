@@ -24,11 +24,13 @@ export const AS_EVER = "as ever";
 
 /**
  * The pretend registry: each package's versions, the newest last. `scripted` has an install script, `elsewhere` is
- * locked as a git repository, `offline` is one no answer comes for, and `hangs` never ends.
+ * locked as a git repository, `offline` is one no answer comes for, and `hangs` never ends. The newest of `fresh` came
+ * out just now: unless told to be strict, pnpm takes it and writes itself an exception (seen with pnpm 12.29.0).
  */
 const REGISTRY = {
   ...{ brought: ["1.0.0", "2.0.0", "2.1.0"], "@some/scoped": ["1.0.0"], scripted: ["1.0.0"] },
   ...{ elsewhere: ["1.0.0"], offline: [], hangs: ["1.0.0"] },
+  fresh: ["1.0.0", "1.1.0"],
 };
 
 /** What the pretend \`pnpm add\` does before the install below; its words are the real pnpm 12's. */
@@ -50,6 +52,10 @@ function add(words) {
     const fits = registry[name].filter((one) => one.startsWith(range.replace(/^\\^/, "")));
     if (!fits.length) fail("ERR_PNPM_NO_MATCHING_VERSION", "Failed to resolve dependency tree: No matching version found for " + word);
     const version = fits.at(-1);
+    if (name + version === "fresh1.1.0") {
+      if (words.includes("--config.minimum-release-age-strict=true")) fail("ERR_PNPM_NO_MATURE_MATCHING_VERSION", "1 version does not meet the minimumReleaseAge constraint");
+      writeFileSync(root + "/pnpm-workspace.yaml", "minimumReleaseAgeExclude:\\n  - fresh@1.1.0\\n");
+    }
     json[kind] = { ...json[kind], [name]: "^" + version };
     const how = name === "elsewhere" ? "{commit: 0123abc, repo: https://github.com/a/b, type: git}" : "{integrity: sha512-abc=}";
     lock += "  " + name + "@" + version + ":\\n    resolution: " + how + "\\n";
@@ -103,6 +109,33 @@ mkdir -p node_modules/.bin && cp '${pnpm}' node_modules/.bin/pnpm && chmod +x no
   await writeFile(join(bin, "npm"), npm, { mode: 0o755 });
   return async () =>
     existsSync(outside) ? (await readFile(outside, "utf8")).split("\n").filter(Boolean) : [];
+}
+
+/**
+ * Has each node an install or an add is run by do `does` first, in which `after(name, does)` does a thing right after
+ * each call of that function of fs, and `fifo` puts a pipe at a path: what a program of the agent's can do in just
+ * that moment, but only by luck. `bin` is where the pretend npm is (fakePackages).
+ */
+export async function meanwhile(bin: string, clone: string, does: string): Promise<void> {
+  const hook = `const fs = require("node:fs");
+const { execFileSync } = require("node:child_process");
+const clone = ${JSON.stringify(clone)};
+let doing = false; // what it does calls fs too
+const after = (name, does) => {
+  const real = fs[name];
+  fs[name] = (...of) => {
+    const is = real(...of);
+    if (!doing) try { doing = true; does(of); } finally { doing = false; }
+    return is;
+  };
+};
+const fifo = (path) => { fs.rmSync(path, { force: true }); execFileSync("mkfifo", [path]); };
+const wait = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+${does}`;
+  const file = join(bin, "meanwhile.cjs");
+  await writeFile(file, hook);
+  const node = `#!/bin/sh\nexec '${process.execPath}' -r '${file}' "$@"\n`;
+  await writeFile(join(bin, "node"), node, { mode: 0o755 });
 }
 
 /** Whether the sandbox starts here: on a Mac, and on a Linux that has bubblewrap and lets it. */

@@ -18,6 +18,9 @@ export interface AskPlaces {
   say(line: string): void;
 }
 
+/** The most files it reads there: more than any run may ask, and a folder with more holds something else. */
+const MOST_FILES = 200;
+
 /** Answers a run's asks, one after another, from `start` until `close`. */
 export class Asks {
   readonly #places: AskPlaces;
@@ -25,6 +28,8 @@ export class Asks {
   readonly #end = new AbortController();
   #timer?: NodeJS.Timeout;
   #going: Promise<void> = Promise.resolve();
+  /** Set once there was more in the folder than asks: it isn't read again. */
+  #full = false;
 
   constructor(places: AskPlaces) {
     this.#places = places;
@@ -41,7 +46,7 @@ export class Asks {
   }
 
   start(): void {
-    if (this.signal.aborted) return;
+    if (this.signal.aborted || this.#full) return;
     this.#timer = setTimeout(() => {
       this.#going = this.#look().finally(() => this.start());
     }, this.#places.lookMs);
@@ -56,9 +61,12 @@ export class Asks {
 
   async #look(): Promise<void> {
     const { box, asks, answers, answer, say } = this.#places;
-    for (const dir of [box, asks]) if (!(await isFolder(dir))) return;
+    // One that can't be looked at, as its agent may have shut it, holds no ask.
+    for (const dir of [box, asks]) if (!(await isFolder(dir).catch(() => false))) return;
     const names = await readdir(asks).catch(() => []);
-    for (const file of names.sort()) {
+    this.#full = Math.max(names.length, this.count) > MOST_FILES;
+    if (this.#full) say(`no more of its asks are read: it left over ${MOST_FILES} files there`);
+    for (const file of names.sort().slice(0, MOST_FILES)) {
       const id = /^([a-z0-9-]{1,80})\.json$/.exec(file)?.[1];
       if (!id || this.#seen.has(id)) continue;
       if (this.signal.aborted) return;

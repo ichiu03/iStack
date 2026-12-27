@@ -238,6 +238,19 @@ describe("a ticket whose last run failed", () => {
   });
 
   it.each([
+    "size L: too big: split it",
+    "type docs, size XL: too big: split it",
+    "no size: too big: split it",
+    `retry after attempt 1 failed: ${RAW}; size L: too big: split it`,
+  ])(
+    "says that a size stops none any more, of one that an older iStack stopped for it: %s",
+    (reason) => {
+      const said = "Its size stopped it, which no size does now: try again.";
+      expect(plainReason({ agent: null, reason })).toBe(said);
+    },
+  );
+
+  it.each([
     "type docs, size S → codex/cheap (rule small-mechanical-to-cheap); effort high (retry)",
     "complexity high → claude-code/default (rule hard); effort high (retry, already high)",
     "type docs, complexity low → claude-code/default (rule easy); effort medium (retry, one step up from low)",

@@ -204,11 +204,16 @@ const RETRY = /^retry after attempt /;
 /** ... or someone else had a hand in one of its small pull requests (piece-words.ts, `theirsWords`). */
 const THEIRS = /^attempt \d+ waiting: someone else /;
 
+/** What an older iStack gave a ticket to the user for: its size, which stops none now. */
+const TOO_BIG = /(?:^|[;,] )(?:size [^;]+|no size): too big: split it$/;
+
 /** Why no agent can take a ticket now, by the reason routing gave it to the user for (route.ts, `decideRoute`). */
-export const cantStart = (reason: string): string =>
-  /(?:^|; )no routing rule matches$/.test(reason)
+export function cantStart(reason: string): string {
+  if (TOO_BIG.test(reason)) return "Its size stopped it, which no size does now: try again.";
+  return /(?:^|; )no routing rule matches$/.test(reason)
     ? "No routing rule says who takes it now."
     : "No agent can take it now.";
+}
 
 /** What `decideRoute` wrote at the end of a retry's reason, after the run's own words. */
 const ROUTED = /^.*; ((?:any ticket|(?:type|risk|size|complexity) [^;→]*) → .*)$/s;
@@ -469,6 +474,7 @@ export function plainReason(route: Pick<Route, "agent" | "reason">): string {
   if (/^sent back by the user\b/.test(reason)) return "It was sent back by the user.";
   if (RETRY.test(reason)) return retryReason(route);
   if (PROBLEM.test(reason)) return CANT_DO;
+  if (TOO_BIG.test(reason)) return cantStart(reason);
   const parts = afterPiecesWords(reason);
   if (parts) return parts;
   if (!FAILURES.test(reason)) return reviewWords(reason);
