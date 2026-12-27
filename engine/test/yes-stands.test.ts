@@ -2,6 +2,7 @@
 // review, nor work handed in as they pressed Stop. And finished work that mustn't merge yet says one thing.
 import { afterEach, describe, expect, it } from "vitest";
 import { type MergeWorld, mergeWorld } from "../../test-support/merge-world.ts";
+import { sqlOn } from "../../test-support/one-owner-world.ts";
 import { look } from "../../test-support/proven-change.ts";
 import { answer, PR } from "../../test-support/review-world.ts";
 import { TASTE } from "../../test-support/taste-file.ts";
@@ -72,6 +73,113 @@ describe("a ticket that changed while it was in review", FLOW, () => {
     expect(looked).toBe(true);
     expect(m.w.inStore((store) => store.body(m.w.key.repo, m.w.key.number)?.text)).toBe("No.");
     expect(m.state()).toBe("in_review");
+    kept();
+  });
+});
+
+/** The ticket reads otherwise from now on, and iStack knows; answers what puts it back. */
+async function edited(part: "title" | "body") {
+  const { issue } = m.w.github;
+  const was = issue[part] ?? "";
+  issue[part] = `${was} And what nobody has built.`;
+  await m.w.sync();
+  return async () => {
+    issue[part] = was;
+    await m.w.sync();
+  };
+}
+const checksAndMerges = async () => {
+  await m.w.review();
+  expect(await look(m)).toBeNull();
+  expect(m.state()).toBe("merged");
+};
+
+describe("a ticket that changed before its check began", FLOW, () => {
+  it.each(["title", "body"] as const)(
+    "is the user's, and no check is paid for: its %s",
+    async (part) => {
+      m = await mergeWorld([ship]);
+      await m.set("on");
+      const putBack = await edited(part);
+      await m.w.review();
+      expect(m.seen).toEqual([]);
+      expect((await m.w.board()).tickets[0]?.run?.review_wait).toBe(CHANGED);
+      expect((await m.catchUp()).waiting).toMatchObject([
+        {
+          ...{ for: "unproven", what: "It isn't ready to merge." },
+          todo: "Put its ticket's old text back, or merge its pull request on GitHub.",
+          recommended: {
+            pick: "Don't merge it yet.",
+            why: expect.stringMatching(/^Its ticket changed/),
+          },
+          why: "Its newest commit hasn't been checked: that waits too.",
+        },
+      ]);
+      await putBack();
+      await checksAndMerges();
+      expect(m.seen).toHaveLength(1);
+    },
+  );
+
+  it("is the user's too by a yes from before iStack kept the title", async () => {
+    m = await mergeWorld([ship]);
+    await m.set("on");
+    sqlOn(m.w.file("conductor.db"), "DELETE FROM agreed_titles");
+    await edited("title");
+    await m.w.review();
+    expect(await look(m)).toBeNull();
+    expect(m.seen).toEqual([]);
+    kept();
+  });
+
+  it("keeps the answer the user picked after its title changed, but merges it only by the old one", async () => {
+    m = await mergeWorld([ship, ship]);
+    await m.set("on");
+    await m.w.review();
+    m.w.inStore((store) => store.keepTastes({ ...m.w.key, attempt: 1 }, [TASTE]));
+    const putBack = await edited("title");
+    await m.ask("POST", ROUTES.conductorTaste, { ...m.w.key, attempt: 1, place: 0, choice: 1 });
+    await m.w.run();
+    const [picked] = m.w.inStore((store) => store.tastes(m.w.key.repo, m.w.key.number));
+    expect(picked).toMatchObject({ current: 1 });
+    await m.w.review();
+    await look(m);
+    expect(m.seen).toHaveLength(1);
+    kept();
+    await putBack();
+    await checksAndMerges();
+  });
+});
+
+describe("Review again", FLOW, () => {
+  const again = async () => expect((await m.w.reviewAgain()).status).toBe(200);
+  const users = async () => {
+    m = await mergeWorld([ship]);
+    await m.set("on");
+    const { repo, number } = m.w.key;
+    m.w.inStore((store) => store.setState(repo, number, "needs_user", m.now()));
+  };
+
+  it("is a yes to the title the ticket has then, and to no later one", async () => {
+    await users();
+    await edited("title");
+    await again();
+    await m.w.review();
+    const putBack = await edited("title");
+    expect(await look(m)).toBe(CHANGED);
+    kept();
+    await putBack();
+    expect(await look(m)).toBeNull();
+    expect(m.state()).toBe("merged");
+  });
+
+  it("gets its check though the text changed before it, but no merge", async () => {
+    await users();
+    await edited("body");
+    await again();
+    await m.w.review();
+    expect(m.seen).toHaveLength(1);
+    expect(await look(m)).toBe(CHANGED);
     kept();
   });
 });

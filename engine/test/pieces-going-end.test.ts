@@ -210,7 +210,7 @@ describe("a part whose checks GitHub didn't start while its run worked on", LONG
     await w.settle();
     expect([w.state(), w.attempts().length]).toEqual(["needs_user", 1]);
     expect(w.route()).toMatch(
-      /^PR #\d+ can't be checked: GitHub didn't start its checks: https:\/\/github\.com\/\S+\/actions\/runs\/\d+$/,
+      /^small pull request #\d+ can't be checked: GitHub didn't start its checks: https:\/\/github\.com\/\S+\/actions\/runs\/\d+$/,
     );
   });
 

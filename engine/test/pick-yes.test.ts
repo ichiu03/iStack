@@ -58,8 +58,9 @@ describe("a pick the user undoes", () => {
     expect(m.state()).toBe("in_review");
     m.w.github.issue.body = body;
     await m.w.sync();
+    expect(m.w.inStore((s) => s.yes(m.w.key.repo, m.w.key.number)?.same)).toBe(false);
     await m.w.review();
-    expect(m.state()).toBe("awaiting_approval");
+    expect([m.state(), m.seen]).toEqual(["in_review", []]); // so no check of it begins
   });
 
   it("takes back a yes to a changed ticket with it: a fix of that waits for the user", async () => {

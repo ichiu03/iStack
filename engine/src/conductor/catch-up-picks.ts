@@ -204,7 +204,8 @@ export const closeFirst = ({ pr, number, what }: NonNullable<ReturnType<typeof l
 
 const UPDATE = "Update its branch on GitHub.";
 /** The picks for work that is held up until the user does something. */
-const HELD_UP: Record<"clash" | "clash_late" | "limit", CatchUpPick> = {
+const HELD_UP: Record<"changed" | "clash" | "clash_late" | "limit", CatchUpPick> = {
+  changed: pick(NOT_YET, sentence(CHANGED)),
   clash: pick(
     UPDATE,
     "It has conflicts with the branch it goes into, and until they are settled its checks and its review can't start.",
@@ -290,11 +291,18 @@ const STOPPED: [RegExp, CatchUpPick][] = [
   ],
   [STOPPED_LATE, YOU_STOPPED],
   [
-    // review/ci-end.ts, as no-checks.ts and pieces.ts write it, or the done check after a review
+    // review/ci-end.ts, as no-checks.ts writes it, or the done check after a review
     /^PR #\d+ (?:can't be checked|passed its review, but isn't all proven): (?:GitHub (?:didn't start|started no)|its CI was cancelled)/,
     pick(
       "Run its checks again on GitHub, then ask for another review.",
       "GitHub never said whether they pass, and iStack can't go on without that.",
+    ),
+  ],
+  [
+    /^small pull request #\d+ can't be checked: /, // piece-words.ts, `unstartedWords`: iStack has closed it
+    pick(
+      "Try again once GitHub starts checks.",
+      "It didn't start any for a small part of the work, as when the account has no minutes left.",
     ),
   ],
   [

@@ -1,7 +1,7 @@
 // What the store keeps so that one yes covers a ticket's next tries (again.ts): the user's yes, with
-// what they said it to; the one last look after the last failed try; which runs went on with an earlier
-// one's conversation (conversations.ts), and which conversations couldn't be deleted; and the commits
-// iStack itself put on a ticket's PR. See docs/architecture.md, "One agent per ticket".
+// what they said it to, and the title they agreed to last; the one last look after the last failed try; which
+// runs went on with an earlier one's conversation (conversations.ts), and which conversations couldn't be
+// deleted; and the commits iStack itself put on a ticket's PR. See docs/architecture.md, "One agent per ticket".
 import type { DatabaseSync } from "node:sqlite";
 import type { TicketKey } from "../api.ts";
 
@@ -25,6 +25,13 @@ export const AGAIN_TABLES = `CREATE TABLE IF NOT EXISTS yeses (
     after INTEGER NOT NULL,
     waits TEXT,
     waited TEXT,
+    PRIMARY KEY (repo, number),
+    FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS agreed_titles (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    title TEXT NOT NULL,
     PRIMARY KEY (repo, number),
     FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
   ) STRICT;
@@ -92,6 +99,13 @@ export interface AgainStore {
   /** Takes a pick's yes back: the one before it stands again, unless the user has said yes since. */
   undoPickYes(key: TicketKey): void;
   yes(repo: string, number: number): Yes | undefined;
+  /**
+   * Notes the ticket's title as the one the user agrees to: with each yes but a pick's, which is to that answer
+   * alone, and as they have its pull request go on. It outlives the yes.
+   */
+  agreeTitle(key: TicketKey): void;
+  /** That title; undefined for a ticket whose last yes is from before it was kept. */
+  agreedTitle(repo: string, number: number): string | undefined;
   dropYes(key: TicketKey): void;
   /** Takes back a yes no run has used: what the ticket waited for before it, if anything, stands again. */
   undoYes(key: TicketKey): void;
@@ -145,6 +159,10 @@ export function againStore(db: DatabaseSync): AgainStore {
     `SELECT yeses.title = tickets.title AND yeses.labels = ${LABELS} AS same,
       yeses.title, after, waits FROM yeses JOIN tickets USING (repo, number) ${key}`,
   );
+  const agree = db.prepare(
+    `INSERT OR REPLACE INTO agreed_titles SELECT repo, number, title FROM tickets ${key}`,
+  );
+  const agreed = db.prepare(`SELECT title FROM agreed_titles ${key}`);
   const dropYes = db.prepare(`DELETE FROM yeses ${key}`);
   const undo = db.prepare(
     `UPDATE yeses SET waits = waited, waited = NULL ${key} AND waited IS NOT NULL`,
@@ -178,6 +196,7 @@ export function againStore(db: DatabaseSync): AgainStore {
     keepYes(of) {
       dropAside.run(only(of));
       keep.run(only(of));
+      agree.run(only(of));
     },
     keepPickYes(of) {
       dropAside.run(only(of));
@@ -193,6 +212,9 @@ export function againStore(db: DatabaseSync): AgainStore {
       const row = yes.get({ repo, number }) as (Yes & { same: unknown }) | undefined;
       return row && { ...row, same: Boolean(row.same) };
     },
+    agreeTitle: (of) => agree.run(only(of)),
+    agreedTitle: (repo, number) =>
+      (agreed.get({ repo, number }) as { title: string } | undefined)?.title,
     dropYes: (of) => dropYes.run(only(of)),
     undoYes(of) {
       if (undo.run(only(of)).changes === 0) dropYes.run(only(of));

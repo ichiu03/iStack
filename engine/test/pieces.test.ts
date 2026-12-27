@@ -12,6 +12,7 @@ import {
   ranWorld,
   WHOLE,
 } from "../../test-support/piece-world.ts";
+import { type Known, ticketPick } from "../src/conductor/catch-up-picks.ts";
 
 afterEach(closeWorlds);
 /** As it is on GitHub: a character of no width keeps the mention from calling anyone. */
@@ -259,13 +260,24 @@ describe("no answer to a small pull request", LONG, () => {
   });
 
   it("is the user's then when nothing else is to come of its run, and no other run is paid", async () => {
-    const w = await ranWorld([part(1)]);
+    const w = await ranWorld([part(1), part(1)]);
     w.github.ci("Part 1", "unstarted");
     await w.settle();
     expect([w.state(), w.attempts().length, w.seen.length]).toEqual(["needs_user", 1, 0]);
-    expect(w.read((s) => s.routedTicket(FAKE_REPO, 7))?.route?.reason).toMatch(
-      /^PR #\d+ can't be checked: GitHub didn't start its checks: https:\/\/github\.com\/owner\/repo\/actions\/runs\/\d+$/,
+    const reason = w.read((s) => s.routedTicket(FAKE_REPO, 7))?.route?.reason ?? "";
+    expect(reason).toMatch(
+      /^small pull request #\d+ can't be checked: GitHub didn't start its checks: https:\/\/github\.com\/owner\/repo\/actions\/runs\/\d+$/,
     );
+    // Its small pull request is closed, and there is no other: only another try leads on.
+    const known = { reason, cause: null, clashes: false } as unknown as Known;
+    expect(ticketPick("stopped", await w.shown(), known, null).pick).toBe(
+      "Try again once GitHub starts checks.",
+    );
+    w.github.ci("Part 1", "green");
+    await w.sendOn();
+    await w.go();
+    await w.settle();
+    expect(w.pieces(2)).toEqual(["1 landed"]);
   });
 
   it("does so too when its CI was cancelled, or has no end after an hour and a half", async () => {

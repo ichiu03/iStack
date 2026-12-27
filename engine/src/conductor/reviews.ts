@@ -29,6 +29,7 @@ import { CLASH, OUTSIDE, type ReviewResult } from "../review/result.ts";
 import { reviewerNamed } from "../review/reviewers.ts";
 import { readNames } from "../settings.ts";
 import { keepPictures } from "../try/kept-pictures.ts";
+import { checkWaits } from "./again.ts";
 import { NO_DAY, noDayFor, untilLimit } from "./check-limit.ts";
 import { readChecksChanged } from "./check-lines.ts";
 import { clashResult, KEPT, prClash } from "./clash-run.ts";
@@ -57,7 +58,7 @@ import {
 } from "./outside-review.ts";
 import { foundIn, foundLast } from "./piece-check.ts";
 import { piecesInCheck } from "./piece-words.ts";
-import { type Head, noteHead, prWaits } from "./pr-waits.ts";
+import { CHANGED, type Head, noteHead, prWaits } from "./pr-waits.ts";
 import { withAnswers } from "./questions.ts";
 import { type Bill, failedReview, type Judged, judgeReview } from "./review-judge.ts";
 import type { Discard, NewReview, Review } from "./review-rows.ts";
@@ -943,6 +944,9 @@ export class Reviews {
   #claim(claimed: Claimed, terms: ClaimTerms): void {
     const { review } = claimed;
     if (this.#stop.signal.aborted) return;
+    // One of red CI costs nothing, and its fix asks for a new yes.
+    if (terms !== FREE && this.#withStore((store) => checkWaits(store, review)))
+      throw new Error(CHANGED);
     const claim = this.#withStore((s) => claimReview(s, review, terms, this.#now()));
     if (claim === "capped") throw new Error(cappedWords(terms));
     if (claim !== "claimed") return;

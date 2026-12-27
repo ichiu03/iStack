@@ -139,7 +139,8 @@ describe("a small fix", FLOW, () => {
 describe("a ticket that turns high risk after one agent passed it", FLOW, () => {
   const labelled = (risk: string) => {
     const { repo, number } = g.w.key;
-    const issue = { repo, number, title: "Docs", type: "docs", size: "S", complexity: "low" };
+    const { title = "" } = g.w.ticket();
+    const issue = { repo, number, title, type: "docs", size: "S", complexity: "low" };
     const filed = { github: "open" as const, filed_at: "2026-12-18T00:00:00Z" };
     change((store) => store.upsert({ ...issue, ...filed, risk }, g.now()));
   };

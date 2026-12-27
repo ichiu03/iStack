@@ -76,9 +76,9 @@ export function yesStands(store: TicketStore, { repo, number }: TicketKey): bool
 }
 
 /**
- * Whether the ticket's words, as they are `now` (the store's when left out), aren't the ones the user said yes
+ * Whether the ticket's words, as they are `now` (the store's when left out), aren't the ones the user agreed
  * to. Its labels don't count, nor does it need a yes: one that came back to the user has none, and Review again
- * goes on with the same words.
+ * goes on with the text they said yes to, and the title it has then.
  */
 export function wordsChanged(
   store: TicketStore,
@@ -88,9 +88,16 @@ export function wordsChanged(
   const hash = now ? bodyFacts(now.body).hash : store.body(repo, number)?.hash;
   const title = now?.title ?? store.ticket(repo, number)?.title;
   const said = store.approvedBody(repo, number);
-  const yes = store.yes(repo, number);
-  return (said !== undefined && said.hash !== hash) || (yes !== undefined && yes.title !== title);
+  const agreed = store.agreedTitle(repo, number) ?? store.yes(repo, number)?.title;
+  return (said !== undefined && said.hash !== hash) || (agreed !== undefined && agreed !== title);
 }
+
+/**
+ * Whether a check of the ticket's PR waits for its old words, as nothing it passes could be merged. Not one the
+ * user asked for themselves, with Review again or as they had it go on: such a ticket is in review without a yes.
+ */
+export const checkWaits = (store: TicketStore, key: TicketKey): boolean =>
+  store.yes(key.repo, key.number) !== undefined && wordsChanged(store, key);
 
 /**
  * Why a run the yes covers can't go on as the user said yes to it, in plain words; null when it can.

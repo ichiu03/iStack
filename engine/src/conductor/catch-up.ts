@@ -96,7 +96,7 @@ import {
   withdrawn,
 } from "./merges.ts";
 import { outsiderOf } from "./outside-review.ts";
-import { LABEL_WHY } from "./pr-waits.ts";
+import { CHANGED, LABEL_WHY } from "./pr-waits.ts";
 import { noHome, noPaths } from "./review-words.ts";
 import { riskyWords } from "./risky.ts";
 import { type RoutingInput, routingInput } from "./route.ts";
@@ -828,6 +828,13 @@ function toUnclash(reading: Reading, ticket: BoardTicket, clash: InItsWay): Catc
   return { ...entry, first, recommended: closeFirst(clash) };
 }
 
+/** A PR whose check waits for its ticket's old words, which only the user can put back. */
+const toPutBack = (reading: Reading, ticket: BoardTicket): CatchUpWaiting => ({
+  ...{ ...entryOf(reading, ticket), for: "unproven", what: WHAT.changed },
+  ...{ todo: todoFor("changed", "open"), recommended: pickOf("changed") },
+  why: "Its newest commit hasn't been checked: that waits too.",
+});
+
 /** Why a PR whose review passed will never be done by itself: what isn't proven; empty when it may be. */
 function unprovenOf({ state, run }: BoardTicket, live?: Readiness): string[] {
   const { review } = run ?? {};
@@ -867,6 +874,7 @@ function heldUp(reading: Reading, ticket: BoardTicket): CatchUpWaiting | CatchUp
   if (isUnsettled(ticket)) return toSettle(reading, ticket);
   const clash = clashFor(reading, ticket);
   if (clash) return toUnclash(reading, ticket, clash);
+  if (!ticket.run?.review && ticket.run?.review_wait === CHANGED) return toPutBack(reading, ticket);
   if (finished(ticket, live)) return toCheck(reading, ticket);
   if (neverFits(ticket)) return toFit(reading, ticket);
   const left = unprovenOf(ticket, live);

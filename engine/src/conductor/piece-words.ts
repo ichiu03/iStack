@@ -144,7 +144,7 @@ export function unstartedWords(store: TicketStore, run: Attempt): string | null 
     .piecesOf(run)
     .findLast((one) => one.state === "landed" || one.state === "no" || isUnstarted(one));
   if (!answered || !isUnstarted(answered)) return null;
-  return `PR #${answered.pr} can't be checked: ${answered.reason}`;
+  return `${named(answered)} can't be checked: ${answered.reason}`;
 }
 
 /** What `piecesReason` says of a run that handed in no part, as it asked the user something (questions.ts). */

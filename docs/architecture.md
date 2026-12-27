@@ -53,7 +53,7 @@ process calls the engine.
   `decision_logs` table),
   `reviews.ts` (`Reviews`: the watch that has each in-review PR
   reviewed), `again.ts` (a ticket's next try, last look, and when neither starts by itself),
-  `again-rows.ts` (its `yeses`, `last_looks`, `resumed_runs`, `own_commits` and `left_conversations` tables), `conversations.ts` (where a
+  `again-rows.ts` (its `yeses`, `yeses_before_picks`, `agreed_titles`, `last_looks`, `resumed_runs`, `own_commits` and `left_conversations` tables), `conversations.ts` (where a
   ticket's conversation is kept), `cloud-adapter.ts` (the Claude Code adapter's run on GitHub's machines),
   `cloud-kept.ts` (what an engine keeps of one on disk), `private-file.ts` (files for the user alone), `cloud-parcel.ts` (all a run is
   asked, encrypted), `cloud-send.ts` (the step that sends a run's work while it works), `cloud-names.ts` (under which names),
@@ -1924,7 +1924,9 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   merge, since it may come back ("When main breaks"). An approval that is undone before its run brings
   back what `yes_again` said (`waited`). A pick of another answer is a yes to that alone: the one before it
   is kept aside (`yeses_before_picks`), and stands again if the pick is undone or let go, unless the user
-  has said yes in between. A next try needs a new one, which `yes_again` explains, when:
+  has said yes in between. The title the user agreed to last (`agreed_titles`) outlives the yes: each yes but a
+  pick's sets it, and so does their word that sends the ticket back to review. A next try needs a new yes, which
+  `yes_again` explains, when:
   - the ticket's title, text or labels changed since, its issue isn't open for work, or its agent or
     model is no longer there. Looked at as it is queued and again, on GitHub's newest facts, at the claim;
   - its PR waits for the user (`prWaits`, by merging by itself's own rules: their label, high or unknown
@@ -2062,7 +2064,8 @@ Mac and in the cloud.
   once something landed. After 10 runs of one yes that handed in parts, however they ended but for a pause, the user is asked again; one that only asked them something isn't counted.
 - **No answer** (no CI after 20 minutes, CI cancelled or without an end after 90, the agent couldn't tell twice, with a check whose engine died as one such time, or a step failed twice for a reason other than GitHub or the network being away) is no no:
   that piece and those above go into the big one, whose checks are harder. So it is when GitHub didn't start its CI ("When checks never come"); where no big one
-  is to come, also at the end of a run that was still at work then, the ticket is the user's (`unstartedWords`).
+  is to come, also at the end of a run that was still at work then, the ticket is the user's (`unstartedWords`), to try
+  again: its small pull request is closed, so there is nothing to review again.
 - **Someone else's hand in it** (a push to a small PR, closing it, another base, or a push to the ticket's branch) gives the ticket to the user,
   and nothing of theirs is overwritten. What they pushed to a small one isn't in the big one unless they merge it into the ticket's branch:
   the ticket says so, and so does the next run's brief (`added`). That one stays open until the ticket is over. A run doesn't start on a ticket's branch someone moved; sent back
@@ -3261,9 +3264,11 @@ skips nothing else: CI, the fresh agent, the newest code and the high-risk list 
   waits for them (`wordsChanged`, `again.ts`). `readiness` holds GitHub's words now against the yes, so it
   makes no difference whether iStack has synced the edit, and the claim holds the store's against it once
   more. The ticket and the report say so (`CHANGED`, `pr-waits.ts`): its old text put back lets it merge,
-  or the user merges it. Its check goes on, but no other is paid for meanwhile. Labels don't count here: the risk is
-  read by itself. After Review again there is no yes on the store, so only the text is compared. What is left is an
-  edit between that last read of GitHub and the merge, a few seconds, unless a sync has seen it.
+  or the user merges it. A check that runs goes on, but none begins once iStack has synced the edit (`checkWaits`): the
+  ticket is under "Needs you" for that too, and its turn is over. One the user asks for with Review again, or as they
+  have it go on without the outside reviewer, is paid for all the same: that is their yes to the title the ticket
+  has then, and the text stays the one they approved. Labels don't count here: the risk is read by itself. What is
+  left is an edit between that last read of GitHub and the merge, a few seconds, unless a sync has seen it.
 - Its risk (`changeRisk`, `conductor/risk.ts`) is the higher of the ticket's label and what
   `.istack/risk.yaml`'s `paths:` make of the files GitHub lists for the PR, a rename by both its names.
   The files only raise it, and `why` names the one that did. It is high when the rules can't be read
