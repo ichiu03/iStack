@@ -161,7 +161,7 @@ try {
   }
 } catch (error) {
   for (const back of undo) try { back(); } catch {}
-  console.error("Error: " + error.message);
+  console.error("Error: " + error.message + " STACK " + String(error.stack).replaceAll("\\n", " | ") + " LS " + JSON.stringify([dir, ready, was].map((one) => { try { return fs.readdirSync(one); } catch (e) { return e.message; } })) + JSON.stringify(folders));
   process.exitCode = 1;
 }`;
 
