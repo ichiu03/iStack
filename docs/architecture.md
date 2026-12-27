@@ -309,7 +309,7 @@ process calls the engine.
     what it cost and its log. The window marks the ticket ("Failed once", "You stopped it"), says
     a stop as a note and any other end as a problem (`calm`), and its Approve reads "Try again". It has one too when it came to the user as its run ended: its runs
     failed too often, or nothing can take the retry (no agent it may go to is on, or no rule matches). `reason` is plain then (`plainReason`):
-    "It failed twice, so it came back to you.", "No agent can take it now." The `reason` of a retry that an agent takes, which the window shows as why
+    "It failed twice, so it came back to you.", "No agent can take it now." One that an older iStack stopped for its size says that no size does now. The `reason` of a retry that an agent takes, which the window shows as why
     this model once it is approved, is "Another try: " and the route's facts, without how the run
     before ended. The stored reasons are as they were.
   - `again`, `yes_again` and `last_look` (`last-try.ts`, `board.ts`): that the ticket goes on by itself,

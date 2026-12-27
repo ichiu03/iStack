@@ -258,6 +258,10 @@ const STOPPED: [RegExp, CatchUpPick][] = [
     pick(CHANGE, "It keeps failing as it is, and one more try of the same rarely helps."),
   ],
   [
+    /size[^;]*: too big: split it$/, // as an older iStack stored it (last-try.ts)
+    pick("Try again.", "Its size stopped it, which no size does now."),
+  ],
+  [
     /→ no agent available$/,
     pick(
       "Switch an agent on in the settings, then try again.",
