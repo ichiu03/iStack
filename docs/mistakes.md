@@ -1,8 +1,8 @@
 # Mistakes
 
 One line per mistake, newest last, so a repeat shows and earns a check (global `CLAUDE.md`,
-"Mistakes become checks"). Check: what stops it now, the first that works of code that leaves no way to make it,
-types, a lint rule or a hook, and a test; the one proposed and waiting; or why none fits.
+"Mistakes become checks"). Check: what stops it now, as high as fits on the ladder of the code itself (its design
+and types), a lint rule or a hook, and a test; the one proposed and waiting; or why none fits.
 
 | Date | What went wrong | Caught by | Check |
 |---|---|---|---|

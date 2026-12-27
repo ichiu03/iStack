@@ -43,14 +43,17 @@ class Other {
   readonly work: RepoWork;
   on = true;
   wrong: string | null = null;
+  /** Its name as the settings have it, which its tickets may have otherwise. */
+  written: string;
   readonly #shared: Shared;
   /** The look at GitHub that is on, or was last; none before the first. */
   #look?: Promise<void>;
   #due = 0;
   #said = "";
 
-  constructor(shared: Shared, repo: string, repos: () => Promise<Repos>) {
+  constructor(shared: Shared, repo: string, written: string, repos: () => Promise<Repos>) {
     this.#shared = shared;
+    this.written = written;
     const off: Holds = () => whyOff(repos, repo);
     // Its first look comes before its first run: whatever is wrong is then said, and no try is lost on it.
     const noRun: Holds = async () => (await off()) ?? (await this.#looked());
@@ -63,7 +66,9 @@ class Other {
   }
 
   /** Has GitHub asked about the repo when that is due, without waiting for it. */
-  keepUp(on: boolean): void {
+  keepUp(on: boolean, written = this.written): void {
+    if (written !== this.written) this.#due = 0;
+    this.written = written;
     if (this.on && !on) void this.work.tries?.end(); // nobody could close it from the window any more
     this.on = on;
     if (!on) {
@@ -110,7 +115,7 @@ class Other {
     const { runner } = this.#shared.runs;
     const { gh, storeFile, registryFile, settingsFile } = runner.deps;
     const { repo } = this.work;
-    this.wrong = await wrongWith(gh, repo);
+    this.wrong = await wrongWith(gh, repo, this.written);
     if (this.wrong) return;
     const input = await routingInput(registryFile, settingsFile, runner.agents);
     const store = openStore(storeFile);
@@ -160,7 +165,7 @@ export class OtherRepos extends Watch<OtherReposDeps> {
 
   async poll(): Promise<void> {
     try {
-      this.#keep(await this.deps.repos());
+      await this.#keep(await this.deps.repos());
       this.said = "";
     } catch (error) {
       // As with a line that can't be read: each set asks for itself, and starts nothing meanwhile.
@@ -170,24 +175,33 @@ export class OtherRepos extends Watch<OtherReposDeps> {
     }
   }
 
-  #keep({ others }: Repos): void {
+  async #keep({ others }: Repos): Promise<void> {
     if (!this.#reviewers) return; // before it holds the port
-    for (const { repo } of others) {
-      if (this.stopped) return;
-      if (!this.#others.has(repo.toLowerCase())) this.#add(repo);
-    }
+    for (const { repo } of others) await this.#has(repo);
     for (const one of this.#others.values()) {
       if (this.stopped) return;
-      one.keepUp(others.some(({ repo, on }) => on && sameRepo(repo, one.work.repo)));
+      const line = others.find(({ repo }) => sameRepo(repo, one.work.repo));
+      one.keepUp(line?.on ?? false, line?.repo);
     }
+  }
+
+  /** Has a set for the repo, made anew when the user has put right the name that it was made by. */
+  async #has(named: string): Promise<void> {
+    const had = this.#others.get(named.toLowerCase());
+    if (had?.written === named || had?.work.repo === this.#known(named)) return;
+    await had?.work.stop();
+    if (!this.stopped) this.#add(named);
+  }
+
+  /** The name its tickets have, if there are any: the user may have written it otherwise since. */
+  #known(named: string): string {
+    const known = inStore(this.deps.shared.runs.runner.deps.storeFile, (store) => store.tickets());
+    return known.find((one) => sameRepo(one.repo, named))?.repo ?? named;
   }
 
   #add(named: string): void {
     const { shared, repos } = this.deps;
-    // By the name its tickets have, if there are any: the user may have written it otherwise since.
-    const known = inStore(shared.runs.runner.deps.storeFile, (store) => store.tickets());
-    const repo = known.find((one) => sameRepo(one.repo, named))?.repo ?? named;
-    const one = new Other(shared, repo, repos);
+    const one = new Other(shared, this.#known(named), named, repos);
     this.#others.set(named.toLowerCase(), one);
     one.work.start({ reviewers: this.#reviewers ?? [] });
   }

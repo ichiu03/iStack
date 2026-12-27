@@ -267,7 +267,7 @@ describe("once it was refused", FLOW, () => {
     expect((await w.calls())[1]?.args).not.toContain("--resume");
     const brief = await told(2);
     expect(brief).toContain(refusal(HIGH));
-    expect(brief).toContain("This one spawn is required, on a ticket of any size: here");
+    expect(brief).toContain("This one spawn is required, on a ticket of any size.");
     expect(brief).not.toContain("If the whole change is trivial");
   });
 

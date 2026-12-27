@@ -51,10 +51,10 @@ async function highRisk(...plan: Act[]) {
 }
 
 describe("in the cloud", { timeout: 60_000 }, () => {
-  it("a high-risk ticket is planned at its own hard limit, and built only after the okay", async () => {
+  it("a high-risk ticket is planned within the one limit there, and built only after the okay", async () => {
     await highRisk("plans", "pr");
     await world.go();
-    expect(world.attempts()).toMatchObject([{ outcome: "planned", pr: null, usd: 3 }]);
+    expect(world.attempts()).toMatchObject([{ outcome: "planned", pr: null, usd: 37.5 }]);
     expect(world.place()).toMatchObject({ state: "finished" });
     expect(await shown()).toMatchObject({
       state: "awaiting_approval",
@@ -63,12 +63,12 @@ describe("in the cloud", { timeout: 60_000 }, () => {
     expect(branches()).toBe("main");
     const [run] = world.runs();
     const { request } = world.asked(run as NonNullable<typeof run>);
-    expect(request).toMatchObject({ look: "yes", usd: "3.00", minutes: "15" });
+    expect(request).toMatchObject({ look: "yes", usd: "37.50", minutes: "180" });
     await world.approve();
     await world.go();
     const [, built] = await world.calls();
     expect(built?.brief).toContain("saved settings");
-    expect(world.attempts()[1]).toMatchObject({ outcome: "pr", pr: 107, usd: 15 });
+    expect(world.attempts()[1]).toMatchObject({ outcome: "pr", pr: 107, usd: 37.5 });
     expect(world.state()).toBe("in_review");
   });
 

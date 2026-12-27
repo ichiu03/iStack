@@ -146,9 +146,9 @@ describe("a change that can't be undone", FLOW, () => {
     m.w.inStore((store) => {
       store.setBody(FAKE_REPO, TICKET, `${body}\n**Door:** one-way: it drops the old rows\n`);
       store.approveBody(FAKE_REPO, TICKET);
-      store.setBody(FAKE_REPO, TICKET, body);
     });
     await ready();
+    m.w.inStore((store) => store.setBody(FAKE_REPO, TICKET, body));
     expect(m.w.github.issue.body).not.toContain("Door");
     expect(await look()).toBe(says("its ticket says so"));
     leftAlone();

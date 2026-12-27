@@ -114,7 +114,8 @@ describe("whether the group passed", { timeout: 60_000 }, () => {
     g = await groupWorld([ship, ship, ship], PLAIN);
     const { repo, number } = g.w.key;
     const labels = { type: "docs", risk: "high", size: "S", complexity: "low" };
-    const issue = { repo, number, title: "Docs", ...labels, github: "open" as const };
+    const { title = "" } = g.w.ticket();
+    const issue = { repo, number, title, ...labels, github: "open" as const };
     change((store) => store.upsert({ ...issue, filed_at: "2026-12-18T00:00:00Z" }, g.now()));
     await g.review();
     expect(g.seen).toHaveLength(3);

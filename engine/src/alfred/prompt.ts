@@ -27,7 +27,7 @@ for a terminal session; follow them, except where this section differs.
   from what was settled, with no second reframe. Read the conversation for what is already reframed and
   settled. Pushback is a question too: why, then what you would do. When a message names several jobs,
   list them in the reframe.
-- All your answers to one request share a limit on time and dollars, and a request that reaches it while
+- All your answers to one request share a limit on time, and a request that reaches it while
   you are still asking ends with no drafts. The brief says when it is near: draft then.
 - A draft's "title" and "type" are what the schema's front matter has, and its "body" everything
   after that:
@@ -142,7 +142,7 @@ const ONLY_LOG = `This request is only the log's ticket, which the engine writes
 const ONLY_CHECK = `Ticket 1 is for a check on a mistake made twice. The engine writes in it the rows of the
 "mistakes" that have to go in the log, and the done criteria for the log, whatever your draft has there: to
 reword or drop a row, change "mistakes", and the two cases under Why as well. Keep it ticket 1, and keep
-its "Depends on". Keep the order in its first done criterion too, as the code itself is the best place to
+its "Depends on". Keep the ladder in its first done criterion too, as the code itself is the best place to
 stop a mistake, unless the user says which it is to be.`;
 
 /** The mistakes a correction is compared with, and this request's own so far, each numbered. */

@@ -24,14 +24,15 @@ afterEach(async () => {
   b = undefined;
 });
 
-/** Both repos on, and what a call in a copy of the second gets from a script. */
-async function theirCall(options: BothOptions = {}) {
+const theirCall = (options?: BothOptions) => callIn(SECOND, options);
+/** Both repos on, and what a call in a copy of `repo` gets from a script, in `own`'s copy of the skill. */
+async function callIn(repo: string, options: BothOptions = {}, own = OWN) {
   const world = await bothRepos({ held: true, ...options });
   b = world;
-  const copy = await callCopy(world.file("theirs"), "Octo/Second");
+  const copy = await callCopy(world.file("call"), repo === SECOND ? "Octo/Second" : repo);
   const env = { GIT_DIR: `${copy}/.git`, ISTACK_SETTINGS: world.file("settings") };
   const say = (name: string, args: string[], input?: string) =>
-    runSkillScript(name, args, world.engine().port, env, input);
+    runSkillScript(name, args, world.engine().port, env, input, own);
   return { b: world, say };
 }
 
@@ -88,16 +89,73 @@ it("is told that a rough version is made now, unless iStack is off there", SCRIP
   expect((await ask()).said).toContain(`iStack is on ${OWN} and this is about another repo`);
 });
 
-it("still turns iStack's own autopilot off, and not its own repo's", SCRIPTS, async () => {
-  const { b, say } = await theirCall();
+it.each([
+  ["another repo's copy", SECOND, OWN],
+  ["iStack's own copy", OWN, SECOND],
+])(
+  "going to bed on a call in %s is about that repo, and says so",
+  SCRIPTS,
+  async (_in, repo, other) => {
+    const { b, say } = await callIn(repo);
+    await b.sync();
+    await approveBoth(b);
+    const on = (of: string) => b.inStore((s) => s.autopilot(of));
+    const alone = `This is about ${repo} alone, none of your other repos.`;
+    const { offer } = await b.get<AutopilotView>(ROUTES.autopilot, repo);
+    const { said } = await say("autopilot.sh", []);
+    expect(said).toContain(`${alone}\nAutopilot is off.\n`);
+    expect(said).toContain(`Say this back, and wait for their yes: ${offer?.says}`);
+    const words = "I'm going to bed";
+    const turned = await say("autopilot.sh", ["--on", offer?.version ?? "", words]);
+    expect(turned).toMatchObject({ code: 0, said: expect.stringContaining(alone) });
+    expect(on(repo)).toMatchObject({ bed: true, words });
+    expect(on(other)).toBeFalsy();
+
+    const theirs = await b.get<AutopilotView>(ROUTES.autopilot, other);
+    await b.post(ROUTES.autopilotOn, { repo: other, version: theirs.offer?.version, bed: false });
+    expect((await say("autopilot.sh", ["--off"])).said).toContain(`${alone}\nAutopilot is off.`);
+    expect([!!on(repo), !!on(other)]).toEqual([false, true]);
+  },
+);
+
+it("goes to bed for another repo with that one's own copy of the skill too", SCRIPTS, async () => {
+  const { b, say } = await callIn(SECOND, {}, SECOND);
   await b.sync();
   await approveBoth(b);
-  for (const repo of [OWN, SECOND]) {
-    const { offer } = await b.get<AutopilotView>(ROUTES.autopilot, repo);
-    await b.post(ROUTES.autopilotOn, { repo, version: offer?.version, bed: false });
-  }
-  const on = () => [OWN, SECOND].map((repo) => !!b.inStore((s) => s.autopilot(repo)));
-  expect(on()).toEqual([true, true]);
-  expect(await say("autopilot.sh", ["--off"])).toMatchObject({ code: 0 });
-  expect(on()).toEqual([false, true]);
+  const { offer } = await b.get<AutopilotView>(ROUTES.autopilot, SECOND);
+  await say("autopilot.sh", ["--on", offer?.version ?? "", "I'm going to bed"]);
+  const on = [OWN, SECOND].map((repo) => b.inStore((s) => !!s.autopilot(repo)));
+  expect(on).toEqual([false, true]);
+});
+
+it(
+  "hears another repo's agents alone with that one's own copy of the skill too",
+  SCRIPTS,
+  async () => {
+    const { b, say } = await callIn(SECOND, {}, SECOND);
+    await b.sync();
+    await approveBoth(b);
+    await expect.poll(b.working, SOON).toHaveLength(2);
+    b.inStore((s) => {
+      const asks = (repo: string, question: string) =>
+        s
+          .attempts(repo, 7)
+          .map((run) => takeQuestions(s, run, JSON.stringify([{ ...ASKED, question }]), b.now()));
+      asks(OWN, "Ours?");
+      asks(SECOND, "Theirs?");
+    });
+    const { said } = await say("agent-questions.sh", []);
+    expect([said.includes("Ours?"), said.includes("Theirs?")]).toEqual([false, true]);
+  },
+);
+
+it("drops another repo's draft with that one's own copy of the skill too", SCRIPTS, async () => {
+  const { b, say } = await callIn(SECOND, { trouble: "no lockfile" }, SECOND);
+  const ticket = { repo: SECOND, number: 7, title: "It", body: "It." };
+  b.inStore((s) => seedProblem(s, ticket, b.file(""), "It can't."));
+  const ids = async () =>
+    (await b.get<AgentDrafts>(ROUTES.drafts, SECOND)).drafts.map(({ id }) => id);
+  await expect.poll(ids, SOON).toHaveLength(1);
+  const { said } = await say("agent-drafts.sh", ["--drop", ...(await ids())]);
+  expect([said, await ids()]).toEqual(["Dropped.", []]);
 });

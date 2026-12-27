@@ -8,8 +8,9 @@ import { isPieceBranch } from "../../../ci/small-pr.ts";
 import { CONTEXT, TRIGGER_WORKFLOW } from "../../../ci/test-guard.ts";
 import type { ChecksOff } from "../api.ts";
 import { type Gh, listed } from "../gh.ts";
+import { sameRepo } from "../repos.ts";
 import { plain, quoted } from "../review/plain.ts";
-import { ghProblem } from "./gh-problem.ts";
+import { FREE_PLAN, ghProblem } from "./gh-problem.ts";
 import type { TicketStore } from "./store.ts";
 import type { ChecksLook, ChecksPart } from "./switched-off-rows.ts";
 
@@ -46,14 +47,26 @@ interface Protected {
   };
 }
 
-/** The checks no longer required of GitHub Actions, by neither of GitHub's two ways of requiring one. */
+/** What GitHub requires of a branch; null where the repo's plan has no such rules. */
+const rulesOn = (gh: Gh, repo: string, branch: string) =>
+  listed<Rule>(gh, `repos/${repo}/rules/branches/${branch}`).catch((error: unknown) => {
+    if (ghProblem(error).why === FREE_PLAN) return null;
+    throw error;
+  });
+
+/**
+ * The checks no longer required of GitHub Actions, by neither of GitHub's two ways of requiring one. None are
+ * where the plan lets nobody require one: the user's word is that iStack's own check is enough there, which asks for
+ * both of them on the very commit it merges (`doneCheck`).
+ */
 async function notRequired(gh: Gh, repo: string, read: Read): Promise<string[]> {
   const base = (await gh(["api", `repos/${repo}`, "--jq", ".default_branch"])).trim();
   const branch = encodeURIComponent(base);
   const [rules, { protection }] = await Promise.all([
-    listed<Rule>(gh, `repos/${repo}/rules/branches/${branch}`),
+    rulesOn(gh, repo, branch),
     read<Protected>(`branches/${branch}`),
   ]);
+  if (!rules) return [];
   const byRule = rules
     .filter(({ type }) => type === "required_status_checks")
     .flatMap(({ parameters }) => parameters?.required_status_checks ?? [])
@@ -99,7 +112,8 @@ interface PullRun {
  * runs have ended. Not of a ticket's small pull requests, which the guard leaves to the big one. */
 function headsOf(runs: PullRun[], repo: string): { sha: string; ended: boolean }[] {
   const ours = runs.filter(
-    (run) => run.head_repository?.full_name === repo && !isPieceBranch(run.head_branch ?? ""),
+    ({ head_repository: from, head_branch }) =>
+      from && sameRepo(from.full_name, repo) && !isPieceBranch(head_branch ?? ""),
   );
   return [...Map.groupBy(ours, (run) => run.head_branch).values()].map((ofBranch) => {
     const sha = ofBranch[0]?.head_sha ?? "";

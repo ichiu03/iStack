@@ -70,8 +70,8 @@ export interface LookSetting {
  */
 export interface CloudSetting {
   cloud: Voice;
-  /** The most runs there at once: `cloud_at_once` in the settings file. The Mac's have their own. */
-  at_once: number;
+  /** Where a run there ends (cloud-limits.ts). */
+  limit: { minutes: number; usd: number };
   /** Why it is off for a repo that can't have it, whatever is saved; left out for iStack's own. */
   why?: string;
 }
@@ -326,7 +326,7 @@ export interface SyncResult {
 
 /**
  * Where the conductor sends a ticket, and why. A ticket in `awaiting_approval` has one with an
- * agent; one in `needs_user` has only the reason (too big, or no agent available); a `new` ticket
+ * agent; one in `needs_user` has only the reason (no agent available); a `new` ticket
  * has none.
  */
 export interface Route {
@@ -604,6 +604,8 @@ export interface EvidencePage {
   guard: Gate;
   /** CI's proof comment on the PR: for the head commit, for an older one, or none. */
   proofComment: { state: "current" | "stale" | "missing"; link: string | null };
+  /** Set once CI brings nothing more by itself; `why` when it gave no result at all. */
+  ended?: { why: string | null };
   criteria: CriterionEvidence[];
   /** The PR's "Test changes" section, as the worker wrote it. */
   testChanges: string;
@@ -660,12 +662,13 @@ export interface ToSee {
 
 /**
  * The PR's version being tried, or the last one that was: at most one at a time. `says` is what is
- * going on in plain words; for `failed`, why it didn't open, with the last the app printed on lines of its own; for `left`, that it is closed, and what
+ * going on in plain words; for `failed`, why it didn't open, with the last the app printed on lines of its own;
+ * for `died`, the same of one that was open and stopped by itself; for `left`, that it is closed, and what
  * it started that couldn't be ended.
  */
 export interface TryState {
   pr: number;
-  phase: "preparing" | "open" | "stopping" | "closed" | "left" | "failed";
+  phase: "preparing" | "open" | "stopping" | "closed" | "left" | "died" | "failed";
   says: string;
 }
 
@@ -2020,7 +2023,8 @@ export interface RoughView {
  *     back `in_review`; so is an `in_review` ticket's pick that couldn't be made
  *   On others:
  *   - POST conductorUnapprove {repo, number}: an `approved` ticket back to `awaiting_approval`, its
- *     start cancelled; one that waits to be changed as conductorTaste says, back to `in_review` instead
+ *     start cancelled, and what was approved with it as it was before; one that waits to be changed as
+ *     conductorTaste says, back to `in_review` instead
  *   - POST conductorTaste {repo, number, attempt, place, choice}: another answer, by its place in the
  *     `options`, to a question of taste (TasteView): TasteAnswer. On an `in_review` ticket whose PR is
  *     open: to `approved`, its start queued as with `start: true`, for the same agent to change that PR;

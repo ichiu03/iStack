@@ -1101,6 +1101,7 @@ export const IDS = {
   startingNames: "settings-names-reset",
   /** role="alert", beside the name field. */
   namesError: "settings-names-error",
+  moreRepos: "settings-more-repos",
   outsider: "settings-outsider",
   outsiderHint: "settings-outsider-hint",
   /** A one-line <input> in a <form> whose submit saves it. */

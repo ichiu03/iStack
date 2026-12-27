@@ -22,9 +22,11 @@ const ALL = [
   "worktree-cleanup",
 ];
 
-/** pstack's files with what proves a change to a web app (prove-tool.ts): every run gets that beside them. */
+/** What asks for a package from inside a run (package-desk.ts). */
+const PACKAGES = ["add.ts", "package.json", "places.json"].map((name) => `packages/${name}`);
+/** pstack's files with what every run gets beside them: that, and what proves a change to a web app (prove-tool.ts). */
 const withTool = async (files: string[]) =>
-  [...files, ...(await readTool()).map(([path]) => path)].sort();
+  [...files, ...PACKAGES, ...(await readTool()).map(([path]) => path)].sort();
 
 /** Every file under `dir`, relative to it, sorted. */
 async function filesIn(dir: string): Promise<string[]> {

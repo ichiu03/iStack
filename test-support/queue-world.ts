@@ -89,7 +89,8 @@ export async function queueWorld(numbers: number[]) {
       const { ticket } = github;
       github.git("update-ref", `refs/heads/istack/${ticket}/claude-code/1`, main);
       github.commit({ [`page-of-${ticket}.md`]: "The page.\n" });
-      seedInReview(store, FAKE_REPO, w.dir, ticket, `Ticket ${ticket}`);
+      github.issue.title = `Ticket ${ticket}`;
+      seedInReview(store, FAKE_REPO, w.dir, ticket, github.issue.title);
       store.setBody(FAKE_REPO, ticket, TICKET_BODY);
       store.approveBody(FAKE_REPO, ticket);
     }

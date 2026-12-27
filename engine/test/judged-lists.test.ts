@@ -35,11 +35,15 @@ const NAMED = [
     "switched-off.ts",
     "switched-off-rows.ts",
   ],
+  ...["asks.ts", "package-desk.ts"],
   ...["undo.ts", "undo-git.ts", "undo-words.ts", "verdict.ts", "wanted-proof.ts"],
 ];
 /** Told of as every one whose name begins so. */
 const FAMILIES = ["cloud-", "evidence", "planted"];
-const ELSEWHERE = ["engine/src/registry.ts", "engine/src/try/lock.ts", "engine/src/try/web-app.ts"];
+const ELSEWHERE = [
+  ...["engine/src/registry.ts", "engine/src/lines.ts", "engine/src/gh.ts"],
+  ...["engine/src/work-skills.ts", "engine/src/try/lock.ts", "engine/src/try/web-app.ts"],
+];
 /** Which text from outside steers every agent: all of the folder. */
 const PSTACK = "engine/src/pstack/";
 

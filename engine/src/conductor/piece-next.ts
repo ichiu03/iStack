@@ -3,10 +3,10 @@
 // ticket has, or the user has it. Always inside the caller's write transaction, as every other next step.
 import { randomUUID } from "node:crypto";
 import type { Attempt, RoutedTicket } from "../api.ts";
-import { changedSinceYes, nextTry } from "./again.ts";
+import { nextTry, noYes } from "./again.ts";
 import type { Taken } from "./piece-github.ts";
 import type { PieceRow, TicketBranch } from "./piece-rows.ts";
-import { piecesReason, piecesWait, theirsWords } from "./piece-words.ts";
+import { piecesReason, piecesWait, theirsWords, unstartedWords } from "./piece-words.ts";
 import { questionWait } from "./questions.ts";
 import { type RoutingInput, toUser } from "./route.ts";
 import type { TicketStore } from "./store.ts";
@@ -20,12 +20,6 @@ export interface AfterPieces {
   input: RoutingInput;
   now: Date;
 }
-
-/** Why nothing more of the ticket may go in by itself; null while its yes covers that. */
-export const piecesHeld = (store: TicketStore, ticket: RoutedTicket, input: RoutingInput) =>
-  store.yes(ticket.repo, ticket.number)
-    ? changedSinceYes(store, ticket, input)
-    : "it has no yes to go on";
 
 /** Has a ticket whose small pull requests may not go in now wait for a new yes, and say why. */
 export function askAgain(store: TicketStore, ticket: RoutedTicket, why: string, now: Date): void {
@@ -54,7 +48,7 @@ export function afterPieces(store: TicketStore, ticket: RoutedTicket, after: Aft
   const { repo, number } = ticket;
   const { most, input, now } = after;
   const waits = piecesWait(store, ticket);
-  const held = piecesHeld(store, ticket, input);
+  const held = noYes(store, ticket, input);
   if (waits && held) {
     askAgain(store, ticket, held, now);
     return false;
@@ -68,7 +62,7 @@ export function afterPieces(store: TicketStore, ticket: RoutedTicket, after: Aft
   }
   if (ticket.state !== "running") store.setState(repo, number, "running", now); // where a next try starts from
   const run = store.attempts(repo, number).at(-1) as Attempt;
-  const theirs = theirsWords(store, run);
+  const theirs = theirsWords(store, run) ?? unstartedWords(store, run);
   if (theirs) {
     toUser(store, ticket, theirs, now);
     return true;
@@ -107,10 +101,12 @@ export function noteRetaken(
   own: TicketBranch,
   found: Taken & { pieces: readonly PieceRow[] },
 ): void {
-  const { now, pieces, has, added, has_work, closed } = found;
+  const { now, pieces, has, merged, added, has_work, closed } = found;
   for (const piece of pieces) {
     store.changePiece(piece, { added: added.has(piece) });
-    if (has.has(piece)) store.changePiece(piece, { state: "landed" });
+    // One that got a no may be in it below later work, and that answers nothing: only the user's own merge does.
+    const isIn = piece.state === "no" ? merged.has(piece) : has.has(piece);
+    if (isIn) store.changePiece(piece, { state: "landed" });
     else if (piece.state === "landed") {
       const reason = "it was taken out of the ticket's branch on GitHub";
       store.changePiece(piece, { state: "stopped", reason });

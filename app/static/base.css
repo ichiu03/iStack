@@ -226,7 +226,8 @@ button {
 .left-note {
   grid-column: 1 / -1;
 }
-.left-size {
+.left-size,
+.unbroken {
   white-space: nowrap;
 }
 .left-all summary {

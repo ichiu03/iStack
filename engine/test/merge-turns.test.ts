@@ -106,6 +106,24 @@ describe("one that can't go in holds up no other", () => {
     expect(merged()).toEqual([107, 109]);
   });
 
+  it("when its ticket changed in its turn, so that no check of it begins", async () => {
+    await started([8, 9]);
+    q.w.inStore((store) => {
+      const {
+        state: _,
+        created_at: __,
+        updated_at: ___,
+        ...kept
+      } = store.ticket(FAKE_REPO, 8) as Ticket;
+      store.keepYes({ repo: FAKE_REPO, number: 8 });
+      store.upsert({ ...kept, title: "Something else" }, q.m.now());
+    });
+    await goesOn();
+    await goesOn();
+    expect(merged()).toEqual([107, 109]);
+    expect(q.checks().slice(3)).toEqual([109]);
+  });
+
   it("when its check never ends: after two hours", async () => {
     await started([8, 9]);
     q.of(8).ciOf.set(q.of(8).head, "pending");

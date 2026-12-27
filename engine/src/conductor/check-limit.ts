@@ -9,7 +9,7 @@ import { inStore, type TicketStore } from "./store.ts";
 
 /** Why a check isn't started again and again, each day anew. */
 export const NO_DAY =
-  "doesn't fit in a day: it was stopped at the daily limit two days in a row, so raise the limit or switch it off";
+  "doesn't fit in a day: it was stopped at the daily limit two days in a row, so switch the limit off in the settings";
 
 /**
  * Notes that the check of a commit was stopped at the daily limit; answers whether it was the day before too. It
@@ -59,6 +59,6 @@ export async function isReached(deps: LimitWatch): Promise<boolean> {
     const now = deps.now?.() ?? new Date();
     return inStore(deps.storeFile, (store) => moneyLimit(store, limits, now) !== null);
   };
-  // Twice, as the user may have raised it or switched it off between the two reads of the first.
+  // Twice, as the user may have switched it off between the two reads of the first.
   return (await over()) && over();
 }

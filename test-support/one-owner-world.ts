@@ -2,7 +2,7 @@
 // on PATH that goes on with conversations (fake-resuming-claude.ts), and the watch that starts what is
 // due, over a clock the test moves. Nothing polls by itself, and nothing here touches ~/.istack or ~/.claude.
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -167,8 +167,9 @@ export async function oneOwnerWorld(...plan: (Act | Change)[]) {
       git("commit", "-qm", title);
       git("push", "-q", "origin", "main");
     },
-    /** The ticket's kept conversations. */
-    conversations: () => filesUnder(file("conversations"), []),
+    /** The ticket's kept conversations; none before its first run has got that far. */
+    conversations: () =>
+      existsSync(file("conversations")) ? filesUnder(file("conversations"), []) : [],
     async close() {
       await engine.runner.stopAll();
       await engine.runner.idle();

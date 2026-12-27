@@ -279,6 +279,18 @@ describe("a ticket whose PR has merged", RUNS, () => {
     expect([existsSync(desk), failure()]).toEqual([false, undefined]);
   });
 
+  it("ends what still runs of a package being added before it deletes where that was", async () => {
+    await w.twoRuns();
+    const adds = w.logOf().replace(/log$/, "adds");
+    await mkdir(join(adds, "tree"), { recursive: true });
+    vi.mocked(endLeft).mockResolvedValueOnce("Something of it still runs");
+    await look();
+    expect([existsSync(adds), failure()]).toEqual([true, "Something of it still runs"]);
+    expect(vi.mocked(endLeft)).toHaveBeenCalledWith(join(adds, "mark"));
+    await newCleanups().look();
+    expect([existsSync(adds), failure()]).toEqual([false, undefined]);
+  });
+
   it("leaves the Claude Code temp folders of other iStacks' runs, in this test run's own place for them", async () => {
     const { in: temp } = CLAUDE_TEMP;
     expect(relative(tmpdir(), temp)).toBe("claude"); // never this machine's

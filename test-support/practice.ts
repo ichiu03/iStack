@@ -2,7 +2,8 @@
 // on a pretend GitHub, a pretend claude and a pretend Alfred, all in temp folders.
 //   practice.ts <root of the built version> <look> [arguments for the app]
 // The fakes are that version's own, so they fit its engine and its store. Sends its parent a message
-// once the window is on its way, and ends, with everything it started, when the window closes.
+// once the window is up, and ends, with everything it started, when the window closes: with 0 only when
+// it closed, and wasn't killed or gave up.
 import { spawn } from "node:child_process";
 import { copyFile, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -162,14 +163,22 @@ function answering<T>(hear: (said: T) => Promise<AlfredState>) {
 alfred.alfredSend = answering(alfred.alfredSend.bind(alfred));
 alfred.alfredRevise = answering(alfred.alfredRevise.bind(alfred));
 
+// Only the window asks for him, once it runs: an app that was just started may still die, or show nothing.
+const asked = alfred.alfred.bind(alfred);
+alfred.alfred = () => {
+  alfred.alfred = asked;
+  process.send?.("open");
+  return asked();
+};
+
 const electron = createRequire(join(root, "package.json"))("electron") as string;
 // A mock keychain: with a home folder of its own, the Mac would ask the user for one.
 const args = [root, `--user-data-dir=${file("window")}`, "--use-mock-keychain", ...appArgs];
 const window = spawn(electron, args, { env, stdio: "inherit" });
 process.on("SIGTERM", () => window.kill());
-window.once("spawn", () => process.send?.("open"));
-window.once("exit", async (code) => {
+window.once("exit", async (code, signal) => {
+  console.log(`closed (${code ?? signal})`); // at once: a test that fails reads it (e2e/try-it.spec.ts)
   await world.close();
   process.disconnect?.();
-  console.log(`closed (${code})`);
+  process.exitCode = code ?? 1;
 });

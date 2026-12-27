@@ -25,7 +25,7 @@ import { earlier } from "./same.ts";
 import { draftsView } from "./view.ts";
 import { type Draftable, writeDraft } from "./write.ts";
 
-/** What one draft may take: its time and dollars, with a second answer when the first fails the checks. */
+/** What one draft may take: its time, with a second answer when the first fails the checks. */
 export const DRAFT_LIMITS = { ms: 5 * 60_000 };
 const FILING_MS = 5 * 60_000;
 /** How long after a failure that cost nothing, such as GitHub being out of reach, he tries again. */
@@ -56,7 +56,7 @@ type End = (now: Problem, store: TicketStore) => Partial<Problem>;
 const spendOf = ({ id, writes }: Problem) => `${id}/${writes}`;
 
 const ROOM = {
-  never: "Alfred writes it up once the limit is raised or off",
+  never: "Alfred writes it up once you switch the limit off in the settings",
   tomorrow: "Alfred writes it up tomorrow",
   righted: "Alfred writes it up once that is put right",
   sooner: "Alfred writes it up when there is room, or tomorrow",

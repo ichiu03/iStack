@@ -111,6 +111,76 @@ const CASES: [string, () => void, string][] = [
   ],
 ];
 
+describe("a private repo on GitHub's free plan, which can require no check", FLOW, () => {
+  /** As GitHub answered for such a repo on 2026-12-27; of its branch it says that nothing protects it. */
+  beforeEach(() => {
+    switches().required = [];
+    m.github.before = async (args) => {
+      if (/rules\/branches/.test(args.join(" ")))
+        throw new Error(
+          "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)",
+        );
+    };
+  });
+
+  it("has its finished work merged by itself, as iStack's own check asks for both", async () => {
+    await look();
+    await look(1);
+    expect(m.state()).toBe("merged");
+    expect(await checksOff()).toBeUndefined();
+  });
+
+  it.each<[string, () => void]>([
+    [
+      "CI is red",
+      () => {
+        m.w.github.ci = "red";
+      },
+    ],
+    [
+      "CI still runs",
+      () => {
+        m.w.github.ci = "pending";
+      },
+    ],
+    [
+      "the guard asks for the label",
+      () => {
+        m.github.guard = NEEDS_LABEL;
+      },
+    ],
+    [
+      "the guard hasn't said yet",
+      () => {
+        m.github.guard = { state: "pending", description: "" };
+      },
+    ],
+  ])("has nothing merged while %s, though GitHub would let it in", async (_when, off) => {
+    off();
+    await look();
+    await look(1);
+    expect(m.asked()).toEqual([]);
+    expect(m.state()).not.toBe("merged");
+  });
+
+  it.each([
+    "gh: Upgrade to GitHub Enterprise to enable this feature. (HTTP 422)",
+    "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 500)",
+  ])("is known by GitHub's own words for it alone: %s", async (said) => {
+    m.github.before = async (args) => {
+      if (/rules\/branches/.test(args.join(" "))) throw new Error(said);
+    };
+    expect(await look()).toMatch(/^iStack couldn't read from GitHub whether its checks/);
+    expect(m.asked()).toEqual([]);
+  });
+
+  it("is held by a check that is off all the same", async () => {
+    disable("Test-change guard");
+    expect(await look()).toBe(holds("the workflow “Test-change guard” is disabled"));
+    expect(m.asked()).toEqual([]);
+  });
+});
+
 describe("a check that is switched off on GitHub", FLOW, () => {
   it.each(CASES)("holds a PR that is ready: %s", async (_when, off, what) => {
     off();
@@ -426,6 +496,12 @@ describe("checks GitHub can't tell about", FLOW, () => {
       expect(m.state()).toBe("merged");
     },
   );
+
+  it("look at a pull request's checks under GitHub's own name for the repo", async () => {
+    const head_repository = { full_name: FAKE_REPO.toUpperCase() };
+    for (const sha of ["1", "2", "3"]) switches().ran(sha, ["check"], 2, { head_repository });
+    expect(await look()).toBe(holds("the check “test-guard” stopped reporting on pull requests"));
+  });
 
   it("hold a PR when GitHub lists only part of the workflows, calling none gone", async () => {
     switches().workflows.pop();

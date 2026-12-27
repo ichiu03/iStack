@@ -29,7 +29,9 @@ for (const look of LOOKS) {
     await expect(s.panel("settings")).toContainText("Every ticket runs on this Mac");
     await cloud.click();
     await expect(cloud).toHaveAttribute("aria-checked", "true");
-    await expect(s.panel("settings")).toContainText("Up to 5 tickets at once on GitHub's machines");
+    await expect(s.panel("settings")).toContainText(
+      "A run in the cloud ends at 180 minutes or $37.50",
+    );
     await s.shoot("cloud-setting");
     await s.page.keyboard.press("Escape");
 
@@ -39,7 +41,7 @@ for (const look of LOOKS) {
     await expect(place(s, "working", 21)).toHaveText("Cloud", SOON);
     await expect(s.cardIn("working", 21)).toContainText("Waiting for GitHub");
     await expect(s.by(IDS.place)).toHaveText("In the cloud, on GitHub's machines");
-    await expect(s.by(IDS.spent)).toContainText("counts as $15.00, its whole budget");
+    await expect(s.by(IDS.spent)).toContainText("counts as $37.50, its whole budget");
     expect(await misfits(s.page)).toEqual(FITS);
     await legible(s.page, "cloud-waiting");
     await s.shoot("cloud-waiting");

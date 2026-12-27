@@ -2,15 +2,14 @@
 // them even while iStack is closed, and files or drops one only through iStack.
 import { execFile } from "node:child_process";
 import type { AddressInfo } from "node:net";
-import { resolve } from "node:path";
+import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { issue, REPO } from "../../test-support/alfred-world.ts";
 import { type ProblemsWorld, problemsWorld, written } from "../../test-support/problems-world.ts";
+import { skillIn } from "../../test-support/skill-script.ts";
 import { REGISTRY } from "../../test-support/worker-fake.ts";
 import { ROUTES } from "../src/api.ts";
 import { startEngine } from "../src/server.ts";
-
-const SCRIPT = resolve(import.meta.dirname, "../../.claude/skills/alfred/agent-drafts.sh");
 
 let x: ProblemsWorld;
 let server: Awaited<ReturnType<typeof startEngine>> | undefined;
@@ -27,14 +26,15 @@ afterEach(async () => {
 const port = () => (server ? (server.address() as AddressInfo).port : 1);
 
 /** Runs the script as a call does, against the engine that is up, if any: its code and all it said. */
-function script(...args: string[]) {
+async function script(...args: string[]) {
+  const skill = await skillIn(REPO);
   const env = {
     ...process.env,
     ISTACK_SETTINGS: x.file("settings"),
     ISTACK_ENGINE_PORT: `${port()}`,
   };
   return new Promise<{ code: number; said: string }>((done) =>
-    execFile(SCRIPT, args, { env }, (error, out, err) =>
+    execFile(join(skill, "agent-drafts.sh"), args, { env }, (error, out, err) =>
       done({ code: error ? Number(error.code) : 0, said: `${out}${err}`.trim() }),
     ),
   );

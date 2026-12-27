@@ -47,7 +47,7 @@ function groups(state: State, now: number): Group[] {
       return { ...names, selected: one === on, line, tag: mark, tone, ...at };
     });
     const cards =
-      category === "needs_yes" ? [...missCards(state), ...pstackCards(state), ...tickets] : tickets;
+      category === "needs_yes" ? [...tickets, ...missCards(state), ...pstackCards(state)] : tickets;
     const count = category === "shipped" ? (state.board?.shipped ?? 0) : cards.length;
     const elsewhere = category === "ready" ? finishedWaits(state) : 0;
     return { category, label: LABELS[category], count, cards, ...(elsewhere && { elsewhere }) };
@@ -237,19 +237,19 @@ function troubles(state: State): Notice | null {
   const error = (text: string, action: string | null) => ({
     ...{ text: plainText(state, text), tone: "error" as const, action },
   });
-  const unread = unreadNotice(state);
-  if (unread) return { kind: unread.kind, notice: error(unread.text, "Try again") };
   if (reviews === "paused") {
     // Beside a broken main, never instead of it: only the pause has a button.
     const main = mainNotice(state, true)?.notice?.text;
     const paused = `Automatic reviews are paused${because ? `: ${because}` : "."}`;
     return { kind: "paused", notice: error([main, paused].filter(Boolean).join(" "), "Resume") };
   }
+  const unread = unreadNotice(state);
   const off = checksOffWords(state);
   // A broken main first: its words say so too once only a check that is off holds its undo.
   return (
     mainNotice(state, true) ??
     limitsNotice(state) ??
+    (unread ? { kind: unread.kind, notice: error(unread.text, "Try again") } : null) ??
     (off ? { kind: "checks", notice: error(off, null) } : null) ??
     leftNotice(state) ??
     lesserNotice(state, because)

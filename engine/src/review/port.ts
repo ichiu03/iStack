@@ -41,11 +41,12 @@ export interface CiJob {
 
 /**
  * CI's results for the head commit, read from the Actions API by workflow path: `green` only when
- * its run concluded `success`; `pending` while it runs; `missing` when no run is found. A `green`
+ * its run concluded `success`; `pending` while it runs; `missing` when no run is found; `unstarted` when GitHub ended
+ * its jobs before their first step. A `green`
  * with no `runId` is the benchmark's, which has no CI (engine/src/bench/judge.ts).
  */
 export interface CiResult {
-  state: "green" | "red" | "pending" | "missing";
+  state: "green" | "red" | "pending" | "missing" | "unstarted";
   runId: number | null;
   conclusion: string | null;
   jobs: CiJob[];
@@ -73,7 +74,7 @@ export interface ReviewTicket {
   answered?: string;
   /** The proof the user wants to see; left out for a ticket that doesn't say. */
   wanted?: string;
-  /** What earlier checks found in parts of this work, which it says it puts right. */
+  /** What earlier checks found in this work, or in parts of it that it says it puts right. */
   found?: string;
   /** Its `type:` label, where whoever asks knows it. */
   type?: string | null;

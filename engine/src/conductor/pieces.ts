@@ -9,10 +9,12 @@ import type { RoutedTicket, TicketKey } from "../api.ts";
 import { forRepo } from "../gh.ts";
 import { type ReviewSettings, readReviewSettings, readRunLimits } from "../registry.ts";
 import type { Holds } from "../repos.ts";
+import { NOT_STARTED, runLink } from "../review/ci-end.ts";
 import { type PrView, readCi, viewPr } from "../review/gather.ts";
 import type { CiResult, Reviewer } from "../review/port.ts";
 import { reviewerNamed } from "../review/reviewers.ts";
 import { isOutsideOn } from "../wrong-with.ts";
+import { noYes } from "./again.ts";
 import { NO_DAY, noDayFor, untilLimit } from "./check-limit.ts";
 import { toolEnv } from "./claude-worker.ts";
 import { moneyLimit, startLimits } from "./dispatch.ts";
@@ -34,7 +36,7 @@ import {
   pushWhole,
   Theirs,
 } from "./piece-github.ts";
-import { afterNoPr, afterPieces, askAgain, piecesHeld } from "./piece-next.ts";
+import { afterNoPr, afterPieces, askAgain } from "./piece-next.ts";
 import type { PieceRow, TicketBranch } from "./piece-rows.ts";
 import { isPending, piecesInCheck, piecesWaiting, type Waiting } from "./piece-words.ts";
 import { withAnswers } from "./questions.ts";
@@ -59,6 +61,9 @@ const MERGED_MS = 2 * 60_000;
 const MOST_OPEN = 2;
 /** How often one step may come to nothing for a reason that isn't GitHub or the network being away. */
 const MOST_TRIES = 2;
+
+/** Why a piece whose check an engine left has no answer, once its tries are used up (#dropAbandoned). */
+const CUT_OFF = "iStack was cut off as it was checked, and it had been tried before";
 
 const isSame = (one: TicketKey, other: TicketKey) =>
   one.repo === other.repo && one.number === other.number;
@@ -204,7 +209,7 @@ export class Pieces extends Watch<PiecesDeps> {
   #may(store: TicketStore, waiting: Waiting, input: RoutingInput): boolean {
     const ticket = store.routedTicket(waiting.run.repo, waiting.run.number);
     if (!ticket || !this.#waiting(store, ticket, waiting)) return false;
-    return piecesHeld(store, ticket, input) === null;
+    return noYes(store, ticket, input) === null;
   }
 
   /** One ticket, one at a time, so that no step is taken twice: a check that ends looks at its own too. */
@@ -222,7 +227,7 @@ export class Pieces extends Watch<PiecesDeps> {
     const waiting = this.#tx((store) => {
       const ticket = store.routedTicket(key.repo, key.number);
       const now = ticket && this.#waiting(store, ticket);
-      const held = now && piecesHeld(store, ticket, input);
+      const held = now && noYes(store, ticket, input);
       // One whose run works is asked for its yes once that has ended.
       if (held && ticket.state === "approved") askAgain(store, ticket, held, this.#now());
       if (held) this.#stopCheckOf(key);
@@ -240,6 +245,9 @@ export class Pieces extends Watch<PiecesDeps> {
   }
 
   #step(piece: PieceRow, waiting: Waiting): Promise<void> {
+    if (piece.state === "open" && piece.tries >= MOST_TRIES) {
+      return this.#over(waiting, { state: "folded", reason: CUT_OFF });
+    }
     if (piece.state === "open") return this.#follow(piece, waiting);
     if (piece.state === "checking") return Promise.resolve();
     return piece.state === "landing" ? this.#land(piece, waiting) : this.#open(piece, waiting);
@@ -407,6 +415,11 @@ export class Pieces extends Watch<PiecesDeps> {
       if (reason) await this.#over(waiting, { state: "folded", reason });
       return;
     }
+    if (ci.state === "unstarted") {
+      const reason = `${NOT_STARTED}: ${runLink(repo, ci.runId as number)}`;
+      await this.#over(waiting, { state: "folded", reason });
+      return;
+    }
     const secret = await secretInPr(forRepo(gh, repo), pr as number);
     if (secret) {
       const what = `its PR #${pr} holds what looks like a secret: ${secret}`;
@@ -439,6 +452,7 @@ export class Pieces extends Watch<PiecesDeps> {
       await this.#over(waiting, { state: "folded", reason: reviewer });
       return;
     }
+    const own = this.#branchOf(piece);
     const started_at = this.#now().toISOString();
     const noes = this.#tx((store) => {
       if (this.stopped || !this.#may(store, waiting, input)) return null;
@@ -450,7 +464,7 @@ export class Pieces extends Watch<PiecesDeps> {
         ...{ state: "checking", owner_pid: owner.pid, owner_started: owner.started },
         ...{ pid: null, pid_started: null, started_at, usd: 0 },
       });
-      return store.tellCheck(piece);
+      return store.openNoes(own);
     });
     if (!noes) return;
     const abort = new AbortController();
@@ -552,7 +566,9 @@ export class Pieces extends Watch<PiecesDeps> {
     }
     this.#tx((store) => {
       const now = store.piecesOf(piece).find((one) => one.n === piece.n);
-      if (now?.state === "checking") store.changePiece(piece, { state: "landing", tries: 0 });
+      if (now?.state !== "checking") return;
+      store.tellCheck(piece);
+      store.changePiece(piece, { state: "landing", tries: 0 });
     });
     await this.#look(piece);
   }
@@ -641,14 +657,17 @@ export class Pieces extends Watch<PiecesDeps> {
     return !!owner_pid && ownerRuns({ owner_pid, owner_started: owner_started ?? "" });
   }
 
-  /** Has the checks that an engine that is gone left done again; each counts at what was last seen of its cost. */
+  /**
+   * Has the checks that an engine that is gone left done again; each counts at what was last seen of its cost, and
+   * is a try without an answer: it may be what ended that engine. After the last, `#step` sees to the piece.
+   */
   async #dropAbandoned(): Promise<void> {
     // Of any repo, as they all hold the one slot.
     const open = this.#withStore((store) => store.openPieces());
     for (const piece of open.filter(({ state }) => state === "checking")) {
       if (await this.#hasEngine(piece)) continue;
       await stopLeft(piece);
-      this.#again(piece, piece.tries);
+      this.#again(piece, piece.tries + 1);
     }
   }
 

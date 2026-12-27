@@ -165,7 +165,7 @@ describe("the done check", () => {
       (w) => {
         w.pr.closes.push(`${PR_REPO}#8`);
       },
-      /closes 2 tickets \(#7, #8\); the done check reads one/,
+      /closes 2 tickets \(#7, #8\); iStack checks one/,
     ],
     [
       "the ticket has no done criteria",

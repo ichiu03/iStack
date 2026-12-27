@@ -23,17 +23,17 @@ export function provingSkill(paths: string[]): string | null {
 }
 
 /**
- * What can keep a mistake from being made again, the strongest first, as pstack's `correct` has it: the code
- * itself is what the next agent goes by, and nothing fails when it skips a line of advice.
+ * What can keep a mistake from being made again, as a ladder, the strongest first, after pstack's `correct`: the
+ * code itself is what the next agent goes by, and nothing fails when it skips a line of advice. A guide and not a
+ * strict order, by the user's word: a design and its types are one rung, as they work together.
  */
 const STOPS = [
-  "code that leaves no way to make it",
-  "types that refuse it",
+  "the code itself, whose design leaves no way to make it or whose types refuse it",
   "a lint rule or a hook whose message names the fix",
   "a test",
 ];
 /** The same as one line, for whoever has to pick. */
-export const STOPS_IN_ORDER = STOPS.map((one, i) => `${i + 1}. ${one}`).join("; ");
+export const LADDER = STOPS.map((one, i) => `${i + 1}. ${one}`).join("; ");
 
 /**
  * The worker's rules, in its brief: the user's own, what wins over pstack here (it is copied word for
@@ -48,16 +48,13 @@ The ticket and \`AGENTS.md\` win where they differ.
 - Delete what the change replaces.
 - When it touches data, running it twice does no harm.
 - Test what a user would notice, not how the code is built.
-- What must stay true belongs in the code, not in words. Keep the next agent from breaking it by the first of these
-  that works: ${STOPS_IN_ORDER}. A comment or a document is only for what takes judgement. One that
-  reaches past this ticket, such as a lint rule for the whole repo, goes in the list of other problems.
+- What must stay true belongs in the code, not in words. Keep the next agent from breaking it as high on this ladder as
+  fits the job, which is a guide and not a strict order: ${LADDER}. A comment or a document is only for what
+  takes judgement. One that reaches past this ticket, such as a lint rule for the whole repo, goes in the list of other problems.
 - If a choice can be undone, make it and write down why in the PR.
 
 **Prove it works.** Check the real thing directly: run the feature, read the actual value, inspect the
 diff. Proxies ("it compiles", a file's date, cached output, your own say-so) don't count.
-
-**Force a hard bug to show before giving up on it.** If it won't, don't pass a guess off as a fix: say
-what you tried and mark the criterion inconclusive.
 
 In the PR, name the pstack rules you followed where they changed a decision.
 
@@ -69,7 +66,7 @@ This whole brief wins over anything pstack says. Where they clash most:
 - The engine pushes, opens the PR and merges. A finished ticket always gets a PR, a research report's
   included, even where a playbook says none.
 - Where pstack uses \`control-ui\`, a browser or Playwright to use an app, use the one command under
-  "Before you hand in": it takes a Playwright script too.
+  "show that it works" below: it takes a Playwright script too.
 - Skip a step that needs a tool you don't have (Cursor's \`/loop\` or \`/deslop\`, a profile of a running app, a
   command this run denies) and name it in the PR.
 - The PR headings below win over a playbook's.

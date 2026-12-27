@@ -12,6 +12,9 @@ export interface GhProblem {
 const LATE = "GitHub didn't answer in time";
 const UNKNOWN = "GitHub couldn't be reached, or didn't say why it refused";
 
+/** What GitHub says of a private repo on its free plan, whose branches can't have rules. */
+export const FREE_PLAN = "GitHub's free plan has no rules for a private repo's branches";
+
 /** By what gh says, first match wins. */
 const PROBLEMS: [RegExp, string][] = [
   [/not logged in|gh auth login|HTTP 401|bad credentials/i, "gh isn't signed in to GitHub"],
@@ -26,6 +29,7 @@ const PROBLEMS: [RegExp, string][] = [
     "GitHub's rules for the branch don't allow it yet",
   ],
   [/merge commits are not allowed/i, "this repository doesn't allow merge commits"],
+  [/Upgrade to GitHub Pro or make this repository public.*HTTP 403/s, FREE_PLAN],
   [/HTTP 403|resource not accessible|must have \w+ (?:rights|access)/i, "this login may not do it"],
 ];
 

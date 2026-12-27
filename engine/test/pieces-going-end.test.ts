@@ -192,3 +192,33 @@ describe("the advice on a file that wasn't taken", () => {
     expect(news(20, 21)).toContain(DELETE);
   });
 });
+
+describe("a part whose checks GitHub didn't start while its run worked on", LONG, () => {
+  const unstarted = async (last: string) => {
+    const w = await going([`${partThen(1, "last")}${last}`, ALL_IN], "last", {
+      partsMs: undefined,
+    });
+    w.github.ci("Part 1", "unstarted");
+    return w;
+  };
+
+  it("leaves the ticket to the user once the run ends with nothing else, and pays for no other", async () => {
+    const w = await unstarted("true\n");
+    await become(w, ["1 folded"]);
+    expect(w.state()).toBe("running");
+    await goOn(w, "last");
+    await w.settle();
+    expect([w.state(), w.attempts().length]).toEqual(["needs_user", 1]);
+    expect(w.route()).toMatch(
+      /^small pull request #\d+ can't be checked: GitHub didn't start its checks: https:\/\/github\.com\/\S+\/actions\/runs\/\d+$/,
+    );
+  });
+
+  it("goes into the big one when the run hands that in", async () => {
+    const w = await unstarted(WHOLE);
+    await become(w, ["1 folded"]);
+    await goOn(w, "last");
+    await w.settle();
+    expect([w.state(), opens(w).at(-1)]).toEqual(["in_review", `opens ${OWN} into main`]);
+  });
+});

@@ -193,7 +193,7 @@ describe("a limit of 0", RUNS, () => {
     }
     expect(w.attempts()).toHaveLength(1);
     expect((await waits(w))?.why).toMatch(
-      /^it is paused: the daily limit is \$0, so nothing may run; .*; it goes on from there as soon as you raise the limit or switch it off$/,
+      /^it is paused: the daily limit is \$0, so nothing may run; .*; it goes on from there as soon as you switch the limit off in the settings$/,
     );
     await w.limitIs("200");
     await w.look();

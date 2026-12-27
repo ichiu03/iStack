@@ -29,12 +29,12 @@ describe("an engine that goes while its run is in the cloud", () => {
       world = await cloudWorld({ plan: ["pr", "pr"] });
       await world.approve();
       expect(world.engineThat("killed", when, call)).toBe("SIGKILL");
-      expect(world.attempts()).toMatchObject([{ ended_at: null, usd: 15 }]);
+      expect(world.attempts()).toMatchObject([{ ended_at: null, usd: 37.5 }]);
       const [kept] = world.kept();
       expect(statSync(kept ?? "").mode & 0o777).toBe(0o600);
       expect(statSync(dirname(kept ?? "")).mode & 0o777).toBe(0o700);
       expect(await world.recover()).toBe(1);
-      expect(world.attempts()).toMatchObject([{ outcome: "pr", pr: 107, usd: 15 }]);
+      expect(world.attempts()).toMatchObject([{ outcome: "pr", pr: 107, usd: 37.5 }]);
       expect(world.runs()).toHaveLength(1);
       expect(await world.calls()).toHaveLength(1);
       expect(world.state()).toBe("in_review");
@@ -182,7 +182,7 @@ describe("the user's stop", () => {
       expect(await world.runner.stopRun(KEY)).toBe(true);
       await world.runner.idle();
       expect(world.runs()).toMatchObject([{ status: "completed", conclusion: "cancelled" }]);
-      expect(world.attempts()).toMatchObject([{ outcome: "stopped", usd: 15 }]);
+      expect(world.attempts()).toMatchObject([{ outcome: "stopped", usd: 37.5 }]);
       expect(world.read((s) => s.lastSaved(KEY.repo, KEY.number))).toBe(1);
       expect(world.kept()).toEqual([]);
       await world.go();
@@ -232,7 +232,7 @@ describe("the user's stop", () => {
       down = false;
       await world.runner.idle();
       expect(world.runs()).toMatchObject([{ conclusion: "cancelled" }]);
-      expect(world.attempts()).toMatchObject([{ outcome: "stopped", usd: 15 }]);
+      expect(world.attempts()).toMatchObject([{ outcome: "stopped", usd: 37.5 }]);
     },
     SLOW,
   );

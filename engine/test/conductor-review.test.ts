@@ -328,8 +328,8 @@ describe("a PR whose head moves", FLOW, () => {
 describe("the ticket a review judges by", FLOW, () => {
   it("is the one the user approved, whatever the issue says since", async () => {
     const seen = await inReview([answer("ship")]);
+    // Not synced yet: once it is, no check begins (yes-stands.test.ts).
     w.github.issue.body = TICKET_BODY.replace("The page explains it.", "Anything goes.");
-    await w.sync();
     await w.review();
     expect(seen[0]?.ticket).toMatchObject({
       number: TICKET,

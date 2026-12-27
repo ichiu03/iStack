@@ -44,7 +44,8 @@ describe("the ticket's line", () => {
     writeFileSync(join(dir, "gh"), gh, { mode: 0o755 });
     writeFileSync(join(dir, "01-a.md"), `---\ntitle: A\ntype: docs\n---\n${body}`);
     const script = join(import.meta.dirname, "../../.claude/skills/alfred/file-drafts.sh");
-    const env = { ...process.env, PATH: `${dir}:${process.env.PATH}` };
+    const ISTACK_SETTINGS = join(dir, "settings"); // never the user's own
+    const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, ISTACK_SETTINGS };
     try {
       const args = [script, dir, "--create-labels"];
       return execFileSync("bash", args, { env, stdio: "pipe" }).includes("would file");
@@ -201,8 +202,8 @@ describe("a finished PR", { timeout: 60_000 }, () => {
     m.w.inStore((store) => {
       store.setBody(FAKE_REPO, TICKET, body(reason));
       store.approveBody(FAKE_REPO, TICKET);
-      store.setBody(FAKE_REPO, TICKET, body(now));
     });
+    // An edit that no sync has seen: once one has, no check begins (yes-stands.test.ts).
     m.w.github.issue.body = body(now);
   }
   /** The branch the PR goes into holds these files; GitHub gives them all unless `truncated`. */

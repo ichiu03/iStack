@@ -18,7 +18,7 @@ import { AGAIN as CHECK_AGAIN, type leftOpenBy, settlesItself } from "./clashes.
 import { NO_GROUP } from "./group.ts";
 import type { Cause } from "./last-try.ts";
 import type { Readiness } from "./merges.ts";
-import { PUSHED } from "./pr-waits.ts";
+import { CHANGED, PUSHED } from "./pr-waits.ts";
 import { heldByChecks } from "./switched-off.ts";
 import { TRIAGE_LABEL } from "./sync.ts";
 
@@ -136,9 +136,11 @@ const SECRET = pick(
   "If it is a real one, change it: anyone may have read it.",
 );
 
+const YOU_STOPPED = none("You stopped it yourself, so only you know whether it should go on.");
+
 /** Another yes, after a run that opened no pull request: by what ended it (last-try.ts). */
 const AGAIN: Record<Cause, (last: LastTry, known: Known) => CatchUpPick> = {
-  user: () => none("You stopped it yourself, so only you know whether it should go on."),
+  user: () => YOU_STOPPED,
   problem: answered,
   limit: (last) =>
     pick(
@@ -182,6 +184,13 @@ const UNPROVEN =
 /** Whether that is why the ticket came to the user, and not what a reviewer said against it. */
 export const isUnproven = (reason: string | null): boolean => UNPROVEN.test(reason ?? "");
 
+/** What it writes when the user stopped the run as it handed in its PR (run.ts, `stoppedLate`). */
+const STOPPED_LATE = /^you stopped it as it handed in PR #\d+/;
+
+/** Whether its open PR is what the user has to look at, by why the ticket came to them. */
+export const isToLookAt = (reason: string): boolean =>
+  isUnproven(reason) || STOPPED_LATE.test(reason);
+
 /** What iStack writes on a ticket whose issue somebody else filed (dispatch.ts, `untrusted`): no try can work. */
 const FOREIGN = /^its issue was filed by /;
 export const isForeign = (reason: string | null): boolean => FOREIGN.test(reason ?? "");
@@ -195,7 +204,8 @@ export const closeFirst = ({ pr, number, what }: NonNullable<ReturnType<typeof l
 
 const UPDATE = "Update its branch on GitHub.";
 /** The picks for work that is held up until the user does something. */
-const HELD_UP: Record<"clash" | "clash_late" | "limit", CatchUpPick> = {
+const HELD_UP: Record<"changed" | "clash" | "clash_late" | "limit", CatchUpPick> = {
+  changed: pick(NOT_YET, sentence(CHANGED)),
   clash: pick(
     UPDATE,
     "It has conflicts with the branch it goes into, and until they are settled its checks and its review can't start.",
@@ -205,7 +215,7 @@ const HELD_UP: Record<"clash" | "clash_late" | "limit", CatchUpPick> = {
     "It has conflicts with the branch it goes into, and until they are settled it can't be merged.",
   ),
   limit: pick(
-    "Raise or switch off the daily limit in the settings.",
+    "Switch off the daily limit in the settings.",
     "In the cloud it may cost more than a whole day's limit, so waiting won't help.",
   ),
 };
@@ -249,15 +259,8 @@ const STOPPED: [RegExp, CatchUpPick][] = [
     pick(CHANGE, "It keeps failing as it is, and one more try of the same rarely helps."),
   ],
   [
-    /size [^;]+: too big: split it$/,
-    pick(
-      "Take its size label off on GitHub, then try again.",
-      "Only that label stops it, whatever its size. Split it only if it holds more than one result.",
-    ),
-  ],
-  [
-    /no size: too big: split it$/,
-    pick("Try again.", "It had no size, which tickets no longer need."),
+    /size[^;]*: too big: split it$/, // as an older iStack stored it (last-try.ts)
+    pick("Try again.", "Its size stopped it, which no size does now."),
   ],
   [
     /→ no agent available$/,
@@ -277,7 +280,7 @@ const STOPPED: [RegExp, CatchUpPick][] = [
   [
     /^the check of PR #\d+ doesn't fit in a day: /,
     pick(
-      "Raise or switch off the daily limit in the settings, then ask for another review.",
+      "Switch off the daily limit in the settings, then ask for another review.",
       "Its check costs more than a day has left for it, so waiting won't help.",
     ),
   ],
@@ -285,6 +288,29 @@ const STOPPED: [RegExp, CatchUpPick][] = [
   [
     /^PR #\d+ was closed without merging$/,
     none("Its pull request was closed by hand, so only you know whether it should go on."),
+  ],
+  [STOPPED_LATE, YOU_STOPPED],
+  [
+    // review/ci-end.ts, as no-checks.ts writes it, or the done check after a review
+    /^PR #\d+ (?:can't be checked|passed its review, but isn't all proven): (?:GitHub (?:didn't start|started no)|its CI was cancelled)/,
+    pick(
+      "Run its checks again on GitHub, then ask for another review.",
+      "GitHub never said whether they pass, and iStack can't go on without that.",
+    ),
+  ],
+  [
+    /^small pull request #\d+ can't be checked: /, // piece-words.ts, `unstartedWords`: iStack has closed it
+    pick(
+      "Try again once GitHub starts checks.",
+      "It didn't start any for a small part of the work, as when the account has no minutes left.",
+    ),
+  ],
+  [
+    /, an hour after its CI ended$/,
+    pick(
+      "Check the pull request for what is missing on GitHub.",
+      "Its review found nothing that must be fixed, but nothing more comes by itself.",
+    ),
   ],
   [/^PR #\d+ holds what looks like a secret: /, SECRET],
   [
@@ -492,11 +518,11 @@ const PRESS: [RegExp, Press][] = [
   [/^Ask for another review\./, "review_again"],
   [/^Let it go on without that review\./, "without_outside"],
   [
-    /^(?:Look at what isn't proven|Read that review on|Check the pull request for|Update its branch on)/,
+    /^(?:Look at what isn't proven|Run its checks again on|Read that review on|Check the pull request for|Update its branch on)/,
     "open_pr",
   ],
   [/^Close or merge #/, "open_first"],
-  [/^Raise or switch off the daily limit/, "settings"],
+  [/^Switch off the daily limit/, "settings"],
   [/^Try it, /, "try"],
   [/^Read Alfred's corrected ticket/, "draft"],
 ];
@@ -519,8 +545,12 @@ type Closer =
   | ("again" | "problem" | "corrected" | "foreign" | "limit_undo" | "limit_again")
   | ("clash_late" | "clash_left" | "plan" | "pick" | "missed" | "unanswered" | "words_only");
 
+/** A finished PR that isn't to be merged yet: whatever holds it, or its ticket having changed since the yes. */
+type NotReady = "not_ready" | "changed";
+const NOT_READY = "It isn't ready to merge.";
+
 /** What the user can do about each thing that waits. */
-const TODO: Record<CatchUpWaiting["for"] | Closer, string> = {
+const TODO: Record<CatchUpWaiting["for"] | Closer | NotReady, string> = {
   yes: "Say yes to it, or send it back.",
   plan: "Read its plan, then okay it or say what to change.",
   pick: "Say yes to the change, or keep it as it is.",
@@ -533,6 +563,8 @@ const TODO: Record<CatchUpWaiting["for"] | Closer, string> = {
   unanswered: "Let it go on without that review, or ask for it again.",
   words_only: "Read that review. Then let it go on without an approval, or ask for another review.",
   check: "Try it, then merge its pull request on GitHub.",
+  not_ready: "See why on its pull request.",
+  changed: "Put its ticket's old text back, or merge its pull request on GitHub.",
   label: "Look at the test changes, then add the tests-approved label on GitHub.",
   foreign: "File it again yourself, if you want it done.",
   resume: "Resume the automatic reviews.",
@@ -540,9 +572,9 @@ const TODO: Record<CatchUpWaiting["for"] | Closer, string> = {
   clash_late: "Open its pull request on GitHub, and settle its conflicts there.",
   clash_left: "Close or merge the other pull request on GitHub.",
   clash_stuck: "Settle its conflicts on GitHub, then ask for another review.",
-  limit: "Raise or switch off the daily limit in the settings.",
-  limit_undo: "Raise or switch off the daily limit in the settings, or undo your yes.",
-  limit_again: "Raise or switch off the daily limit in the settings, or stop it.",
+  limit: "Switch off the daily limit in the settings.",
+  limit_undo: "Switch off the daily limit in the settings, or undo your yes.",
+  limit_again: "Switch off the daily limit in the settings, or stop it.",
   sent_back: "Say what to change, or put it back in line.",
   question: "Answer it on its page, or let its agent decide.",
   copy: "Keep that work, or delete it for good.",
@@ -560,7 +592,8 @@ export function todoFor(what: keyof typeof TODO, github: GithubStatus): string {
 export const WHAT: Record<
   | CatchUpWaiting["for"]
   | ("again" | "saved" | "fix" | "problem" | "corrected")
-  | ("clash_late" | "clash_left" | "plan" | "pick" | "missed" | "unanswered" | "words_only"),
+  | ("clash_late" | "clash_left" | "plan" | "pick" | "missed" | "unanswered" | "words_only")
+  | NotReady,
   string
 > = {
   yes: "It is ready to start and needs your yes.",
@@ -577,6 +610,8 @@ export const WHAT: Record<
   words_only:
     "iStack's own check passed it, but the outside reviewer neither approved it nor asked for a change.",
   check: "It is finished, and waits for you to try and merge it.",
+  not_ready: NOT_READY,
+  changed: NOT_READY,
   label: "It is finished, but the test-change guard asks for your yes to what it changes.",
   resume: "It is built, but its review waits until you resume automatic reviews.",
   clash: "It is built, but it clashes with other work, so nothing checks it.",
@@ -590,6 +625,13 @@ export const WHAT: Record<
   copy: "Some of its work is only on this Mac, and waits for you to keep or delete it.",
   main: "Main waits for you since it was merged.",
 };
+
+/** What a finished PR is and what to do about it when it isn't to be merged yet, by why (`Readiness`); else nothing. */
+export function notReady({ pick: said }: CatchUpPick, why: string | null | undefined) {
+  if (said !== NOT_YET) return {};
+  const held = why === CHANGED ? "changed" : "not_ready";
+  return { what: WHAT[held], todo: TODO[held] };
+}
 
 /**
  * How urgent each is, most urgent first: what holds up everything else; finished work, which goes out

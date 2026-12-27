@@ -204,22 +204,16 @@ const RETRY = /^retry after attempt /;
 /** ... or someone else had a hand in one of its small pull requests (piece-words.ts, `theirsWords`). */
 const THEIRS = /^attempt \d+ waiting: someone else /;
 
-/** Why nothing can take a ticket, by how its reason ends (route.ts, `decideRoute`). */
-const NOT_TAKEN: [RegExp, string][] = [
-  [
-    /(?:^|; )size [^;]+: too big: split it$/,
-    "Its size label stops it: take that off on GitHub and try again, unless it holds more than one result.",
-  ],
-  [
-    /(?:^|; )no size: too big: split it$/,
-    "It had no size, which tickets no longer need: try again.",
-  ],
-  [/(?:^|; )no routing rule matches$/, "No routing rule says who takes it now."],
-];
+/** What an older iStack gave a ticket to the user for: its size, which stops none now. */
+const TOO_BIG = /(?:^|[;,] )(?:size [^;]+|no size): too big: split it$/;
 
-/** Why no agent can take a ticket now, by the reason routing gave it to the user for. */
-export const cantStart = (reason: string): string =>
-  NOT_TAKEN.find(([pattern]) => pattern.test(reason))?.[1] ?? "No agent can take it now.";
+/** Why no agent can take a ticket now, by the reason routing gave it to the user for (route.ts, `decideRoute`). */
+export function cantStart(reason: string): string {
+  if (TOO_BIG.test(reason)) return "Its size stopped it, which no size does now: try again.";
+  return /(?:^|; )no routing rule matches$/.test(reason)
+    ? "No routing rule says who takes it now."
+    : "No agent can take it now.";
+}
 
 /** What `decideRoute` wrote at the end of a retry's reason, after the run's own words. */
 const ROUTED = /^.*; ((?:any ticket|(?:type|risk|size|complexity) [^;→]*) → .*)$/s;
@@ -480,6 +474,7 @@ export function plainReason(route: Pick<Route, "agent" | "reason">): string {
   if (/^sent back by the user\b/.test(reason)) return "It was sent back by the user.";
   if (RETRY.test(reason)) return retryReason(route);
   if (PROBLEM.test(reason)) return CANT_DO;
+  if (TOO_BIG.test(reason)) return cantStart(reason);
   const parts = afterPiecesWords(reason);
   if (parts) return parts;
   if (!FAILURES.test(reason)) return reviewWords(reason);

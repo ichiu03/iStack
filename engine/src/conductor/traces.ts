@@ -21,6 +21,7 @@ import {
   UNNAMED,
   unname,
 } from "./isolation.ts";
+import { dropAdds } from "./package-desk.ts";
 import { dropDesk } from "./proof-desk.ts";
 
 type RunKey = TicketKey & { attempt: number };
@@ -74,9 +75,12 @@ export async function copiesIn({ workDir }: IsolationPlaces): Promise<CopyFound[
 }
 
 /** Temp files beside a run's log; the rest there is its record. */
-const RUN_TEMP = /\.(?:tmp|playbooks|desk)$/;
-/** What the app was opened in for a run on a Mac: something may still run there, and is ended first. */
-const DESK = /\.desk$/;
+const RUN_TEMP = /\.(?:tmp|playbooks|desk|adds)$/;
+/** What the app was opened in for a run on a Mac, and its packages added in: something may still run there, and is ended first. */
+const RAN: [RegExp, (log: string) => Promise<void>][] = [
+  [/\.desk$/, dropDesk],
+  [/\.adds$/, dropAdds],
+];
 
 /**
  * Something else a run left, and how it goes: `temp` is of no use once the run has ended, `record` (its log,
@@ -98,9 +102,8 @@ async function besideLogs(places: IsolationPlaces): Promise<Trace[]> {
     if (!run) return [];
     const path = join(dir, name);
     const kind = RUN_TEMP.test(nameOf(name)) ? "temp" : "record";
-    const drop = DESK.test(name)
-      ? () => dropDesk(path.replace(DESK, ".log"))
-      : () => remove(path, place);
+    const ran = RAN.find(([end]) => end.test(name));
+    const drop = ran ? () => ran[1](path.replace(ran[0], ".log")) : () => remove(path, place);
     return [{ run, kind, path, remove: drop }];
   });
 }

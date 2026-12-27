@@ -45,13 +45,12 @@ describe("the brief's steps", () => {
   });
 
   it("have the comments dealt with before hand-in, on the run's diff, waiting for nobody", () => {
-    const step = part("Before you hand in");
+    const step = part("Before you hand in the big pull request");
     for (const rule of [
       "follow `/pb/skills/no-comments/SKILL.md`",
       "The scope is this run's diff: `git diff abc123`. - Spawn", // and nothing narrower
       "with the Agent tool, as `pstack:comment-sicko`",
       "This one spawn is required, on a ticket of any size but a trivial one",
-      "this brief wins over what `AGENTS.md` says of subagents",
       "Its rules say what stays",
       "never wait for an answer",
       "list each comment it may not delete",

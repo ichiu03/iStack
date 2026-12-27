@@ -179,7 +179,6 @@ describe("a covered pull request among others", FLOW, () => {
     await goesOn(); // #107 goes in; #108's turn begins, #109 is ready and opened before #110
     expect([merged(), q.updated]).toEqual([[107], [108]]);
     await q.m.set("off");
-    q.of(10).issue.title = "Ticket 10"; // as the store has it
     q.w.inStore((store) => cover(store, [10], q.m.now()));
     await goesOn();
     expect(q.updated).toEqual([108, 110]);
@@ -233,7 +232,6 @@ describe("the turn of a covered pull request that becomes the user's", FLOW, () 
     await q.review();
     await q.look(); // #107 goes in, and #108's turn begins
     await q.m.set("off");
-    for (const number of [8, 9]) q.of(number).issue.title = `Ticket ${number}`; // as the store has it
     q.w.inStore((store) => cover(store, [8, 9], q.m.now()));
     then();
     await q.review();

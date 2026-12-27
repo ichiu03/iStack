@@ -7,7 +7,7 @@ body:
       value: |
         State outcomes, not methods. The agent gets this ticket plus `AGENTS.md`, nothing else.
         Alfred files bodies with the same `###` sections, and the `risk:` label is derived from Risk.
-        By hand, set that label yourself, and a `type:` label, which picks the agent's playbook.
+        By hand, set that label yourself, and a `type:` label, which says what kind of work it is.
   - type: textarea
     id: goal
     attributes:

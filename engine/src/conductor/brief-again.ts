@@ -175,7 +175,7 @@ change a pull request.
 ${part(input.pstack)}
 ## This run
 ${placeOf(news, branch)}
-- ${limitsLine(attempt)}
+- ${limitsLine(attempt, "looks")}
 ${input.packages ? `- Packages: ${input.packages}\n` : ""}${saved ? `- What attempt ${saved.attempt} left without handing it in is the tag \`${SAVED_TAG}\`.\n` : ""}
 ${news && !news.rewritten ? "" : `## The ticket\n${theTicket(input)}\n`}`;
 }

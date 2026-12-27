@@ -90,6 +90,17 @@ describe("trying one from the window", () => {
     await vi.waitFor(async () => expect(await e.trying()).toEqual(failed), 10_000);
   });
 
+  it("tells one that opened and then stopped by itself from one that didn't open", async () => {
+    const e = await engine(`
+      console.log("The sample app is open.");
+      setTimeout(() => { console.error("The sample app stopped by itself."); process.exitCode = 1; }, 1000);`);
+    await e.post(ROUTES.tryStart, { pr: 7, head: HEAD });
+    await vi.waitFor(async () => expect((await e.trying())?.phase).toBe("open"), 10_000);
+    const died = { pr: 7, phase: "died", says: "The sample app stopped by itself." };
+    await vi.waitFor(async () => expect(await e.trying()).toEqual(died), 10_000);
+    expect((await e.post(ROUTES.tryStart, { pr: 7, head: HEAD })).status).toBe(200); // it is over
+  });
+
   it("doesn't say the copy is gone when deleting it failed", async () => {
     const e = await engine(`
       process.on("SIGTERM", () => { console.error("The copy is still there."); process.exit(1); });

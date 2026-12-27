@@ -83,7 +83,10 @@ export interface OpenOptions {
 
 /** An app opened by `openApp`. */
 export interface Opened {
-  /** Settles once its window has closed, or it was stopped; `clean` ends what it left running. */
+  /**
+   * Settles once its window has closed, or it was stopped; `clean` ends what it left running. Fails, with
+   * the last it printed, when it ended in another way.
+   */
   closed: Promise<unknown>;
 }
 
@@ -273,7 +276,7 @@ async function practiceIn({ log }: Copy, practice = PRACTICE): Promise<string> {
 }
 
 /**
- * Opens the copy with sample data; resolves once its window is on its way up. `signal` ends it, open
+ * Opens the copy with sample data; resolves once its window is up. `signal` ends it, open
  * or not, and so does taking over `openMs` to open.
  */
 export async function openApp(
@@ -294,5 +297,10 @@ export async function openApp(
   });
   early.catch(() => {}); // after it opened, its end is no error
   await Promise.race([once(child, "message"), early]).finally(limit.clear);
-  return { closed: ended };
+  const closed = ended.then(async (code) => {
+    if (code === 0 || signal.aborted) return;
+    throw new Error(`The sample app stopped by itself.\n${await lastLines(copy)}`);
+  });
+  closed.catch(() => {}); // told to whoever waits for it
+  return { closed };
 }

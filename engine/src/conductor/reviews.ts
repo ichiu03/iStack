@@ -29,6 +29,7 @@ import { CLASH, OUTSIDE, type ReviewResult } from "../review/result.ts";
 import { reviewerNamed } from "../review/reviewers.ts";
 import { readNames } from "../settings.ts";
 import { keepPictures } from "../try/kept-pictures.ts";
+import { checkWaits } from "./again.ts";
 import { NO_DAY, noDayFor, untilLimit } from "./check-limit.ts";
 import { readChecksChanged } from "./check-lines.ts";
 import { clashResult, KEPT, prClash } from "./clash-run.ts";
@@ -55,9 +56,9 @@ import {
   waitFor,
   withSeat,
 } from "./outside-review.ts";
-import { foundIn } from "./piece-check.ts";
+import { foundIn, foundLast } from "./piece-check.ts";
 import { piecesInCheck } from "./piece-words.ts";
-import { type Head, noteHead, prWaits } from "./pr-waits.ts";
+import { CHANGED, type Head, noteHead, prWaits } from "./pr-waits.ts";
 import { withAnswers } from "./questions.ts";
 import { type Bill, failedReview, type Judged, judgeReview } from "./review-judge.ts";
 import type { Discard, NewReview, Review } from "./review-rows.ts";
@@ -141,7 +142,8 @@ const message = (error: unknown) => (error as Error).message;
 /** Why the daily limit holds a review up, and when it starts. */
 function cappedWords({ cap, unknown }: ClaimTerms): string {
   if (unknown !== undefined) return `${unknown}; it starts once that is put right`;
-  if (cap === 0) return "the daily limit is $0, so nothing may run; it starts once you raise it";
+  if (cap === 0)
+    return "the daily limit is $0, so nothing may run; it starts once you switch the limit off in the settings";
   return `the daily limit of $${cap} is reached; it starts when there is room, or tomorrow`;
 }
 
@@ -942,6 +944,9 @@ export class Reviews {
   #claim(claimed: Claimed, terms: ClaimTerms): void {
     const { review } = claimed;
     if (this.#stop.signal.aborted) return;
+    // One of red CI costs nothing, and its fix asks for a new yes.
+    if (terms !== FREE && this.#withStore((store) => checkWaits(store, review)))
+      throw new Error(CHANGED);
     const claim = this.#withStore((s) => claimReview(s, review, terms, this.#now()));
     if (claim === "capped") throw new Error(cappedWords(terms));
     if (claim !== "claimed") return;
@@ -1102,7 +1107,10 @@ export class Reviews {
       return body && { ...body, text: withAnswers(store, review, body.text) };
     });
     const ticket = this.#withStore((store) => asRated(store, claimed.ticket, claimed.level));
-    const found = this.#withStore((store) => foundIn(store.openNoes(review)));
+    const found = this.#withStore((store) => [
+      ...foundIn(store.openNoes(review)),
+      ...foundLast(store, review, claimed.group?.earlier),
+    ]);
     const save = (pid: number, started: string) =>
       this.#withStore((store) => store.setReviewPid(review, pid, started));
     const started = (pid: number) => {

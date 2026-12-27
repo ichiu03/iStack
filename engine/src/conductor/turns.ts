@@ -2,6 +2,7 @@
 // old, so they take turns: one PR at a time is brought up to date, checked and merged, and the others wait for
 // it, so that each is checked again about once. See docs/architecture.md, "One at a time".
 import type { RoutedTicket, TicketKey } from "../api.ts";
+import { wordsChanged } from "./again.ts";
 import { AGAIN, AS_RISKY, FIRST } from "./clashes.ts";
 import type { Standing } from "./latest.ts";
 import type { Review } from "./review-rows.ts";
@@ -31,10 +32,11 @@ export function shipReview(
   return ships ? last : null;
 }
 
-/** Whether a ticket's work is still in review. */
+/** Whether a ticket's work is still in review, and may go in with the words the ticket has now. */
 function goesOn(store: TicketStore, { repo, number }: TicketKey): boolean {
   const ticket = store.ticket(repo, number);
-  return ticket?.state === "in_review" && ticket.github === "open";
+  const isOpen = ticket?.state === "in_review" && ticket.github === "open";
+  return isOpen && !wordsChanged(store, { repo, number });
 }
 
 /** Whether iStack merges a ticket's PR by itself as things are set: one it leaves to the user holds up no other. */

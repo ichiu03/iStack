@@ -1,6 +1,8 @@
 // What a ticket's small pull requests (pieces.ts) have it wait for, and what became of them: for the user, and
 // for the agent that goes on. Only the store is read here.
+
 import type { Attempt, RunOutcome, TicketKey } from "../api.ts";
+import { NOT_STARTED } from "../review/ci-end.ts";
 import { quoted } from "./brief.ts";
 import { type MoneyLimit, moneyWords } from "./dispatch.ts";
 import type { PieceRow, PieceState, TicketBranch } from "./piece-rows.ts";
@@ -133,6 +135,16 @@ export function theirsWords(store: TicketStore, run: Attempt): string | null {
   const { state, reason } = its;
   if (state === "no") return reason;
   return `attempt ${run.attempt} waiting: someone else ${reason ?? `changed ${named(its)}`}`;
+}
+
+/** That GitHub didn't start the checks of a run's last part, with no word on it since: another run would only meet the same. */
+export function unstartedWords(store: TicketStore, run: Attempt): string | null {
+  const isUnstarted = ({ reason }: PieceRow) => reason?.startsWith(NOT_STARTED) === true;
+  const answered = store
+    .piecesOf(run)
+    .findLast((one) => one.state === "landed" || one.state === "no" || isUnstarted(one));
+  if (!answered || !isUnstarted(answered)) return null;
+  return `${named(answered)} can't be checked: ${answered.reason}`;
 }
 
 /** What `piecesReason` says of a run that handed in no part, as it asked the user something (questions.ts). */

@@ -370,10 +370,10 @@ export class Runner {
    */
   async cloudRoom(repo: string): Promise<CloudRoom | undefined> {
     if (!(await isOwnRepo(repo))) return undefined;
-    const { cloud, at_once } = await readCloud(this.deps.settingsFile);
+    const { cloud } = await readCloud(this.deps.settingsFile);
     if (cloud === "off") return undefined;
     const agents = (this.deps.adapters ?? WORKERS).filter((one) => one.cloud);
-    return { agents: agents.map((one) => one.agent), at_once };
+    return { agents: agents.map((one) => one.agent) };
   }
 
   /** The agents this engine can run: those with an adapter. */
@@ -938,7 +938,7 @@ export class Runner {
 
   /**
    * Counts what the run has spent since the last look, its helpers' too, and stops it for a while once the
-   * daily limit is reached or nothing has been heard of it for long. One in the cloud goes by its own limits,
+   * daily limit is reached or nothing has been heard of it for long. One in the cloud goes by its own limit,
    * this Mac asleep or not.
    */
   async #look(live: Live): Promise<void> {
@@ -982,7 +982,7 @@ export class Runner {
 
   /**
    * How the daily limit holds up all runs now; null while there is room. Asked twice before it holds up any, as the
-   * user may have raised it or switched it off after it was read and before the day's cost was.
+   * user may have switched it off after it was read and before the day's cost was.
    */
   async #overLimit(live: Live) {
     return (await this.#limitNow(live)) && this.#limitNow(live);
@@ -1416,10 +1416,10 @@ export class Runner {
     return halted === true || !this.#withStore((store) => store.isTasteRun(attempt));
   }
 
-  /** How a run ended, but that one gone quiet as the one before it did, with nothing new to show, failed. */
+  /** How a run ended, but that one gone quiet as the one before it did, with nothing new to show or handed in, failed. */
   #quietAgain(live: Live, end: Verdict, kept: Saved | null): Verdict {
     const { repo, number, attempt } = live.attempt;
-    if (end.outcome !== "quiet" || kept?.further) return end;
+    if (end.outcome !== "quiet" || kept?.further || live.handed) return end;
     const before = this.#withStore((store) => store.attempts(repo, number));
     if (before.findLast((one) => one.attempt < attempt)?.outcome !== "quiet") return end;
     if (live.look) return { outcome: "looked", reason: live.found ?? null };
@@ -2176,6 +2176,21 @@ function endsWithUser(store: TicketStore, attempt: Attempt, end: Verdict & { pr:
   return cameToAnEnd(store, attempt, end) ? usersToSettle(store, attempt) : null;
 }
 
+/**
+ * Gives the user a ticket in review whose run handed its work in after they took their yes back (stopRun),
+ * before a check of it is paid for; answers whether it did.
+ */
+function stoppedLate(
+  store: TicketStore,
+  { repo, number }: TicketKey,
+  pr: number | null,
+  now: Date,
+): boolean {
+  if (pr === null || store.yes(repo, number)) return false;
+  toUser(store, { repo, number }, `you stopped it as it handed in PR #${pr}`, now);
+  return true;
+}
+
 /** Moves a ticket whose run just ended; answers whether the issue needs the needs-user label. */
 function nextState(
   store: TicketStore,
@@ -2185,7 +2200,9 @@ function nextState(
   { limits, input, now }: Context,
 ): boolean {
   const { repo, number } = ticket;
-  if (tasteSettles(store, ticket, attempt, end, { input, now })) return false;
+  if (tasteSettles(store, ticket, attempt, end, { input, now })) {
+    return stoppedLate(store, ticket, end.pr, now);
+  }
   const users = endsWithUser(store, attempt, end);
   if (users !== null) {
     toUser(store, ticket, users, now);
@@ -2196,9 +2213,11 @@ function nextState(
   }
   if (end.outcome === "pr" || end.pr !== null) {
     // A PR is there to review, however the run ended.
-    noteUnshown(store, ticket, end.reason?.includes(NOT_SHOWN) === true);
     store.setState(repo, number, "in_review", now);
-    return false;
+    const isUsers = stoppedLate(store, ticket, end.pr, now);
+    const unshown = end.reason?.includes(NOT_SHOWN) === true;
+    noteUnshown(store, store.routedTicket(repo, number) ?? ticket, unshown);
+    return isUsers;
   }
   if (PLANNED.includes(end.outcome)) {
     afterPlan(store, ticket, now);

@@ -112,10 +112,13 @@ describe("what a ticket is for", () => {
 describe(`GET ${ROUTES.conductorBoard}`, () => {
   it("shows each routed ticket once, in one category, and no new one", async () => {
     const numbers = [1, 2, 3, 4, 5];
-    const w = await withIssues(
-      ...numbers.map((number) => ticket(number, BODY)),
-      ticket(6, BODY, ["status:triage", "size:L"]),
-    );
+    const w = await withIssues(...numbers.map((number) => ticket(number, BODY)));
+    const agentIs = (enabled: boolean) =>
+      w.send("PUT", `${ROUTES.agents}/claude-code`, { enabled });
+    await agentIs(false);
+    w.github.issues.push(ticket(6, BODY));
+    await w.sync();
+    await agentIs(true);
     await w.approve(2, {});
     await w.approve(3);
     w.pass(UNDO_MS);
@@ -131,7 +134,7 @@ describe(`GET ${ROUTES.conductorBoard}`, () => {
       [5, "awaiting_approval", "needs_yes"],
       [6, "needs_user", "needs_yes"],
     ]);
-    expect(tickets[5]?.reason).toBe("size L: too big: split it");
+    expect(tickets[5]?.reason).toMatch(/no agent available$/);
     expect(tickets[2]?.run).toMatchObject({ model: "Opus 5.6", attempt: { number: 3 }, ci: null });
   });
 

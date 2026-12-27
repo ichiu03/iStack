@@ -126,7 +126,6 @@ describe("what to press for a pick", () => {
     ["Send it back, and ask for a smaller piece.", "change"],
     ["Answer it on the ticket, then try again.", "change"],
     ["Change what its ticket asks for, then try again.", "change"],
-    ["Take its size label off on GitHub, then try again.", null],
     ["Correct what its issue says it waits for, then try again.", "change"],
     ["Don't merge it yet.", "none"],
     ["Ask for another review.", "review_again"],

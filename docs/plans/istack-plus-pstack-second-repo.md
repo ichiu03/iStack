@@ -44,10 +44,10 @@ All five are done; `docs/architecture.md`, "More than one repo", says how.
 | Where | What must change |
 |---|---|
 | **Risk rules:** `src/conductor/risk.ts` (`rulesOf`), used in `merges.ts`, `pr-waits.ts` and `group.ts` | Built. iStack's own repo, the one its registry names (`isOwnRepo`), goes by the engine's file; any other by `.istack/risk.yaml` on its default branch, read with gh at each look. Missing or unreadable counts as high. |
-| **Test guard:** `ci/test-guard.ts`, `ci/check-files.ts`, shared by `src/conductor/okayed-tests.ts` | Built. One list, which holds `.test` and `.spec` files in TypeScript and JavaScript, `.tsx` too, and `__snapshots__/` folders. iStack's paths match nothing elsewhere, but its rule for "code no check reads" did: every new file in `src/` needed the label. In another repo that rule now holds only what every such tool passes over. **Not held:** test settings kept in `vite.config.ts`, and helpers in a `tests/` folder; keep settings in `vitest.config.ts` and helpers in `test/` or `test-support/`. |
+| **Test guard:** `ci/test-guard.ts`, `ci/check-files.ts`, shared by `src/conductor/okayed-tests.ts` | Built. One list, which holds `.test` and `.spec` files in TypeScript and JavaScript, `.tsx` too, all in a folder of tests by any of its usual names, `__snapshots__/` folders, and the settings of Vitest, Jest, Playwright, ESLint and Biome by any ending. iStack's paths match nothing elsewhere, but its rule for "code no check reads" did: every new file in `src/` needed the label. In another repo that rule now holds only what every such tool passes over. **Not held:** test settings kept in `vite.config.ts`; keep them in `vitest.config.ts`. |
 | **Guard's fetch:** `ci/github.ts` (`gitIn`), `ci/run-test-guard.ts` | Built. The script gives the job's token to that one fetch itself, so checkout needn't keep it; if it does, the script's own replaces it. The job runs none of the PR's code. |
 | **CI's shape:** `src/review/gather.ts`, `done-check.ts`, `facts.ts`, `markdown.ts`, `dodges.ts`, `ci/new-tests/`, `ci/proof-comment.ts` | Built: each reads `.tsx` tests, and a file it can't read is said to be the user's to judge. A `.spec` file counts as proof only in an `e2e/` folder. The new repo follows the rest: `ci.yml`, steps `pnpm test` and `pnpm e2e`, the artifact `e2e-results`, the `test-guard` status and CI's proof comment. |
-| **Broken main:** `ci/broke-main.ts` (`checksOn`), `src/conductor/undo.ts` | Built. With no required checks, or no rules on the plan, `check` is judged by itself, so a merge of iStack's that broke it is noticed and its undo made. **Still open:** only iStack's own merges are watched, and `src/conductor/switched-off.ts` lets nothing merge by itself in a repo that doesn't require `check` and `test-guard`, or has no `new-tests.yml`. So on Free every merge is by hand, and a broken one is not noticed until that switch, or the watch, goes by the plan too. |
+| **Broken main:** `ci/broke-main.ts` (`checksOn`), `src/conductor/undo.ts` | Built. With no required checks, or no rules on the plan, `check` is judged by itself, so a merge of iStack's that broke it is noticed and its undo made. **Still open:** only iStack's own merges are watched, so one the user makes by hand that breaks it isn't noticed. `src/conductor/switched-off.ts` lets nothing merge by itself in a repo that could require `check` and `test-guard` and doesn't, or has no `new-tests.yml`. On Free, where nobody can require one, iStack's own check is enough (the user, 2026-12-27). |
 | **pnpm only:** `src/conductor/claude-adapter.ts:~359`; `isolation.ts` `refreshMirror` | No root lockfile means no install, and an empty repo is refused. The new repo needs both a lockfile and a first commit. |
 | **Cloud job:** `src/conductor/cloud-job.ts:604-605` | Clones with no login. Clone with the job's token, kept from the agent. |
 | **Cloud workflow:** `src/conductor/cloud-run.ts:42, 126-166`, `.github/workflows/cloud-run.yml:80-87, 113-149` | Expects the workflow, engine code and `cloud-machine` action in the ticket's repo. iStack's own real job is still commented out. |
@@ -86,10 +86,11 @@ All five are done; `docs/architecture.md`, "More than one repo", says how.
 
 - Each job is rounded to whole minutes, at $0.006 a minute on 2-core Linux ([docs](https://docs.github.com/en/billing/reference/actions-runner-pricing)). With no payment method, Actions stop when the allowance is used.
 - An hour-long cloud agent uses 60 of those minutes. Public iStack pays nothing.
-- **Unchecked:** which plan the account has (GitHub wouldn't tell this login), Pro's price, and what the rules API answers on a private Free repo.
+- The rules API answers a private Free repo with "Upgrade to GitHub Pro" (seen on 2026-12-27). iStack takes it that a job without minutes fails with no step: `docs/architecture.md`, "Switched-off checks", says what iStack makes of it, and "When checks never come" what it does when minutes run out.
+- **The account is on Free and stays there** (the user, 2026-12-27). **Unchecked:** what a job without minutes answers, live.
 - **Ruled out:** the Claude login as a plain repo secret (the plan forbids it), and running private jobs in the public repo (breaks criterion b).
 
-**On Free**, pieces 1 to 4 still work on the Mac, and the engine's own done check still demands green CI and the guard. But nothing stops a hand merge with red checks, and nothing merges by itself, so no merge is watched either (section 1C, "Broken main").
+**On Free**, pieces 1 to 4 still work on the Mac, and the engine's own done check still demands green CI and the guard. iStack merges by itself there on that check alone. Nothing stops a hand merge with red checks, and nobody watches what one does to `main` (section 1C, "Broken main").
 
 ## 3. Keeping private things private
 - **Already apart:** GitHub calls, pushes, PRs, issues, mirrors, clones, logs, conversations and the mistakes log all go by the run's own repo. A private repo's Actions logs and artifacts stay in that repo.
@@ -114,7 +115,7 @@ All wait for 10.4 and the open PRs that touch the same files (#143, #146, #150, 
 
 **3. Both at once.** Loops per repo, traps 1 to 4, routes that name the repo, `--repo`. Built, on pretend repos (`engine/test/both-repos-*.test.ts`);
 each goes by its own risk rules (piece 1). For piece 4: `GET /repos` gives the switch its list and what waits in each, and every
-route takes the repo. Autopilot by voice (`autopilot.sh`) is still iStack's own only.
+route takes the repo. Autopilot by voice (`autopilot.sh`) is about the repo of the call's folder.
 - Pass: tickets with the **same number** in two repos run at once, each by its own rules, and end with their own PR, review, ledger row and merge.
 - Pass: a running review in one repo survives every look by the other, and a restart.
 - Pass: with the limit of one review, only one runs across both repos.

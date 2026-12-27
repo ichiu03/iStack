@@ -218,10 +218,14 @@ export function keepOutside(
   });
 }
 
-/** Puts a ticket back in review, from waiting on a fix or from the user; one there stays. */
+/**
+ * Puts a ticket back in review, from waiting on a fix or from the user; one there stays. From the user, it goes on
+ * by their word on it as it reads now.
+ */
 export function toReview(store: TicketStore, { repo, number }: TicketKey, now: Date): void {
   const state = store.ticket(repo, number)?.state;
   if (state === "approved") store.setState(repo, number, "awaiting_approval", now);
+  if (state === "needs_user") store.agree({ repo, number });
   if (state !== "in_review") store.setState(repo, number, "in_review", now);
 }
 
