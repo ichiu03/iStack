@@ -2,7 +2,7 @@
 // (docs/architecture.md, "Trying a pull request"). The press runs the real command, which builds a
 // pull request's own version from a local repository and opens it on its sample data.
 import { existsSync } from "node:fs";
-import { link, mkdir, readdir, readFile } from "node:fs/promises";
+import { type FileHandle, mkdir, open as openFile, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { chromium } from "@playwright/test";
 import { issue } from "../test-support/github-fake.ts";
@@ -170,18 +170,22 @@ test("one press opens the pull request's own version on sample data, and closing
   await s.action("tryIt").click();
   const trying = s.by(IDS.trying);
   const copies = async () => (await readdir(s.file("tmp"))).filter((one) => /^try-/.test(one));
+  // Held open, as it goes with the copy once the app dies. A second name for it, outside the copy, is no way:
+  // behind the lock the newest macOS then keeps the app from its own log, and it crashes as it ends.
+  const held: { log?: FileHandle | null } = {};
   const log = async () => {
-    const files = [
-      s.file("app.log"),
-      ...(await copies()).map((one) => join(s.file("tmp"), one, "app.log")),
-    ];
-    return readFile(files.find(existsSync) ?? "", "utf8").catch(() => "");
+    const [copy = ""] = held.log ? [] : await copies();
+    held.log ??= await openFile(join(s.file("tmp"), copy, "app.log")).catch(() => null);
+    if (!held.log) return "";
+    const { size } = await held.log.stat();
+    return (await held.log.read(Buffer.alloc(size), 0, size, 0)).buffer.toString();
   };
   sampleApp = async () => {
     const says = await trying.textContent({ timeout: 5000 }).catch(String);
     const printed = await log();
     const ended = /^closed \(.*\)$/m.exec(printed); // practice.ts, as the app ends
     const state = ended ? `ended: ${ended[0]}` : printed ? "still runs" : "printed nothing yet";
+    await held.log?.close();
     return `The sample app ${state}. iStack says: ${says}\nThe last it printed:\n${printed.slice(-8000)}`;
   };
   await expect(trying).toContainText("takes a few minutes");
@@ -192,8 +196,6 @@ test("one press opens the pull request's own version on sample data, and closing
   await s.shoot("try-it-open");
 
   const [copy = ""] = await copies();
-  // A name of its own for the log, which stays when the copy is deleted, as it is once the app dies.
-  await link(join(s.file("tmp"), copy, "app.log"), s.file("app.log")).catch(() => {});
   await expect.poll(log, { timeout: 60_000 }).toMatch(DEVTOOLS);
   const [, address] = DEVTOOLS.exec(await log()) ?? [];
   const sample = await chromium.connectOverCDP(`http://${address}`);
@@ -221,4 +223,5 @@ test("one press opens the pull request's own version on sample data, and closing
   await expect(s.action("tryIt")).toBeEnabled();
   expect(await mine()).toEqual(before);
   await sample.close();
+  await held.log?.close();
 });
