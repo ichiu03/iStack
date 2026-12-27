@@ -3,7 +3,6 @@
 import { execFile } from "node:child_process";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import { FAKE_REPO, issue } from "./github-fake.ts";
 import { callCopy } from "./rough-claude.ts";
 import { runSkillScript, skillIn } from "./skill-script.ts";
@@ -64,9 +63,11 @@ export async function callFiling(dir: string, repo: string, env: Record<string, 
       const own = await skillIn(FAKE_REPO);
       const env = { ISTACK_SETTINGS: join(own, "no-settings"), ISTACK_ENGINE_PORT: `${port}` };
       const args = [drafts, "--file", "--only", nn, "--start", words];
-      await promisify(execFile)(join(own, "file-drafts.sh"), args, {
+      const running = execFile(join(own, "file-drafts.sh"), args, {
         ...{ env: { ...process.env, ...env, ...all }, signal: cut, killSignal: "SIGKILL" },
-      }).catch(() => {});
+      });
+      running.on("error", () => {}); // the cut, said before the script is really gone
+      await new Promise((gone) => running.once("exit", gone));
     },
     run: (script: string, args: string[], port: number) => runSkillScript(script, args, port, all),
     /** What GitHub has of them. */

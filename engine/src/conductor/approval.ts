@@ -247,17 +247,22 @@ export const unapprove = (store: TicketStore, key: TicketKey, now: Date) =>
   );
 
 /**
- * Takes the user's yes back while what the work made is checked, on a call: nothing fixes or merges it then, and
- * the user has it. Refuses (409) once GitHub was asked to merge it.
+ * Gives the user a ticket whose open PR they said "stop" to on a call, and drops their yes, so that nothing fixes it,
+ * checks it or merges it by itself; answers whether it did. Refuses (409) once GitHub was asked to merge it.
  */
-export const stopInReview = (store: TicketStore, key: TicketKey, now: Date) =>
-  onTicket(store, key, "in_review", "only a ticket in review stops here", (ticket) => {
-    const pr = prOf(store, ticket);
-    if (pr !== null && store.merge(key.repo, pr)?.state === "merging") {
+export const keepFromMerging = (store: TicketStore, key: TicketKey, now: Date): boolean =>
+  store.transaction(() => {
+    const ticket = store.routedTicket(key.repo, key.number);
+    const pr = prOf(store, key);
+    if (!ticket || pr === null || !["awaiting_approval", "in_review"].includes(ticket.state))
+      return false;
+    if (store.undoneMerges(key).some((one) => one.pr === pr)) return false; // no longer open
+    if (store.merge(key.repo, pr)?.state === "merging") {
       throw new Refusal(409, `PR #${pr} is being merged right now, so it is too late to stop it`);
     }
     store.dropYes(ticket);
-    toUser(store, ticket, `you said stop while PR #${pr} was checked`, now);
+    toUser(store, ticket, `you stopped it on a call, with PR #${pr} open`, now);
+    return true;
   });
 
 /** Has a route's reason say no longer that the user approved it on a call. */

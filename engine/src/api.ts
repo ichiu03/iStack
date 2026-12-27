@@ -2022,7 +2022,7 @@ export interface RoughView {
  *     medium risk, the words are a plain yes, and the process that asks (`asker`, its pid) is still there. Answers
  *     HeardAnswer, also when it started nothing
  *   - POST conductorHeardStop {repo, number}: "stop" on a call: conductorUnapprove or conductorStop, whichever the
- *     ticket needs, or to `needs_user` from `in_review`, and any yes to it still being looked at starts nothing. 409 while
+ *     ticket needs, then to `needs_user` if its PR is open, and any yes to it still being looked at starts nothing. 409 while
  *     its PR is being merged. Answers HeardAnswer
  *   - POST conductorPlanChange {repo, number, version, text}: has a waiting plan changed as `text`
  *     says, at most MOST_PLAN_CHANGE characters: to `approved`, its start queued as with `start: true`,

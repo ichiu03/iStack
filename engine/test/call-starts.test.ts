@@ -441,14 +441,15 @@ it.each([
     "Go ahead, bye",
     "hey Alfred, yes",
   ],
-  ...["yes, start the work", "Yes, file and start it", "please do", "Cool, go ahead", "um, yeah"],
-  ...["Just file it and start the work now", "File it, go"],
+  ...["yes, start the work", "Yes, file and start it", "please do", "Cool, go ahead"],
+  ...["Just file it and start the work now", "File it, go", "File it and start its work"],
 ])("takes “%s” for a yes", (words) => {
   expect(readYes(words)).toBe(words);
 });
 
 it.each([
   ...["no", "Yes, but make it blue", "not yet", "yes, later", "ok, tomorrow", "file it for now"],
+  ...["Oh, okay", "um, okay"],
   ...["don't start it", "yes?", "should it start?", "thanks", "good night", "I think", "wait"],
   ...["The agent said yes", "“yes”", "yes to the first one", "file both", "you can go"],
   ...[

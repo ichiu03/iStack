@@ -5,7 +5,9 @@ import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { type MergeWorld, MINUTE, mergeWorld } from "../../test-support/merge-world.ts";
 import { safely } from "../../test-support/proven-change.ts";
 import { answer, answersAll, PR, TICKET } from "../../test-support/review-world.ts";
+import { TASTE } from "../../test-support/taste-file.ts";
 import { ROUTES } from "../src/api.ts";
+import { isToLookAt } from "../src/conductor/catch-up-picks.ts";
 import type { ReviewInput } from "../src/review/port.ts";
 
 let m: MergeWorld;
@@ -16,18 +18,46 @@ const says = (text: string) => ({ status: 200, body: { says: text } });
 const STOPPED = says(`#${TICKET} is stopped. It waits for you in the window.`);
 const hasYes = () => m.w.inStore((store) => store.yes(FAKE_REPO, TICKET));
 
-it("merges nothing after it, though all of it passed", { timeout: 60_000 }, async () => {
+/** What their "stop" may come to, by what the ticket's pull request waits for then, and what comes of that later. */
+const WAITING: [string, () => Promise<unknown>, () => void][] = [
+  ["as all of it passed", () => m.w.review(), () => {}],
+  [
+    "before the work on another answer they picked begins",
+    async () => {
+      await m.w.review();
+      m.w.inStore((store) => store.keepTastes({ ...m.w.key, attempt: 1 }, [TASTE]));
+      await m.ask("POST", ROUTES.conductorTaste, { ...m.w.key, attempt: 1, place: 0, choice: 1 });
+      expect(m.state()).toBe("approved");
+    },
+    () => {},
+  ],
+  [
+    "before a fix of its red run begins, which is green later",
+    async () => {
+      m.w.github.ci = "red";
+      await m.w.review();
+      expect(m.state()).toBe("approved");
+    },
+    () => {
+      m.w.github.ci = "green";
+    },
+  ],
+];
+it.each(WAITING)("merges nothing after it %s", { timeout: 60_000 }, async (_, get, later) => {
   m = await mergeWorld([answer("ship"), safely()]);
-  await m.w.review();
   await m.set("on");
+  await get();
   expect(hasYes()).toBeDefined();
   expect(await stop()).toEqual(STOPPED);
+  later();
   for (let look = 0; look < 3; look++) {
+    await m.w.review();
     await m.merges.poll();
     m.pass(MINUTE);
   }
   expect(m.asked()).toEqual([]);
   expect([m.state(), hasYes()]).toEqual(["needs_user", undefined]);
+  expect(isToLookAt(m.w.ticket()?.route?.reason ?? "")).toBe(true);
 });
 
 it("starts no fix after it, also when it came as the reviewer was reading", async () => {
@@ -53,5 +83,7 @@ it("says when it comes too late: as GitHub merges it, and after", { timeout: 60_
   };
   await m.merges.poll();
   expect(m.state()).toBe("merged");
+  expect(hasYes()).toBeDefined(); // for another try, should its merge be undone
   expect(await stop()).toEqual(says(`#${TICKET} is merged already, so there is nothing to stop.`));
+  expect(hasYes()).toBeUndefined();
 });

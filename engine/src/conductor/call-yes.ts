@@ -7,7 +7,7 @@ import { isDraft } from "../problems/file.ts";
 import type { Holds } from "../repos.ts";
 import { plain } from "../review/plain.ts";
 import { wordsChanged } from "./again.ts";
-import { approveHeard, stopInReview, unapprove, waitingOn } from "./approval.ts";
+import { approveHeard, keepFromMerging, unapprove, waitingOn } from "./approval.ts";
 import { MOST_WORDS, partsOf, spoken, whole } from "./autopilot-words.ts";
 import { limitReached, startLimits } from "./dispatch.ts";
 import type { RoutingInput } from "./route.ts";
@@ -19,7 +19,7 @@ import { judgeWaits } from "./waits.ts";
 const FIRST = "(?:(?:just|let's|go ahead and|you can|i want you to) )*";
 /** What each part of a yes may be. Anything else, such as "but", "later" or "that one", makes it none. */
 const YES = whole("yes|yeah|yep|yup|absolutely|definitely|of course|approved");
-const BEGIN = whole(`${FIRST}(?:start|build) (?:it|(?:the )?work)(?: (?:now|right away))?`);
+const BEGIN = whole(`${FIRST}(?:start|build) (?:it|(?:(?:the|its) )?work)(?: (?:now|right away))?`);
 const GO = whole(
   `(?:just |let's )?go(?: ahead)?(?: now)?|go for it|${FIRST}do it(?: (?:now|right away))?|do`,
 );
@@ -32,10 +32,10 @@ const FILES_ONLY = /\b(?:just|only) (?:.* )?file\b/;
 const LEAVES = whole(
   "thanks|thank you|(?:good)?bye|(?:good ?)?night|(?:see you|talk to you)(?: tomorrow| later| in the morning)?",
 );
-const BESIDE = whole("|please|hey|alfred|now|right|well|um|uh|oh");
+const BESIDE = whole("|please|hey|alfred|now|right|well");
 
 const OPENS =
-  /^(yes|yeah|yep|yup|ok|okay|cool|alright|all right|sure|great|perfect|please|hey|alfred|right|well|um|uh|oh) (.+)$/;
+  /^(yes|yeah|yep|yup|ok|okay|cool|alright|all right|sure|great|perfect|please|hey|alfred|right|well) (.+)$/;
 const ENDS = /^(.+) (please|alfred|thanks|thank you)$/;
 
 /** A part as those it is made of: "yes please start it" is three. */
@@ -195,7 +195,8 @@ export function notStarted(
 
 /**
  * "Stop" on a call: takes back the yes that started the ticket, also one still being looked at. Before its work
- * begins as Undo does, else by `stopRun`; its finished work then goes no further. Answers what the user is told.
+ * begins as Undo does, else by `stopRun`; what it has made by then goes no further by itself. Answers what the user
+ * is told.
  */
 export async function stopHeard(
   store: TicketStore,
@@ -205,11 +206,15 @@ export async function stopHeard(
 ): Promise<string> {
   stops.set(nameOf(store, key), (stops.get(nameOf(store, key)) ?? 0) + 1);
   const state = store.ticket(key.repo, key.number)?.state;
-  if (state === "approved") unapprove(store, key, now);
-  else if (state === "running") await stopRun();
-  else if (state === "in_review") stopInReview(store, key, now);
-  else if (state === "merged")
+  if (state === "merged") {
+    store.dropYes(key); // or an undo of it would have iStack try again
     return `#${key.number} is merged already, so there is nothing to stop.`;
-  else return `No work is going on #${key.number}, so there is nothing to stop.`;
+  }
+  if (state === "approved") unapprove(store, key, now);
+  if (state === "running") await stopRun();
+  const kept = keepFromMerging(store, key, now);
+  if (!kept && state !== "approved" && state !== "running") {
+    return `No work is going on #${key.number}, so there is nothing to stop.`;
+  }
   return `#${key.number} is stopped. It waits for you in the window.`;
 }
