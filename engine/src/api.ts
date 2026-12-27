@@ -1038,7 +1038,7 @@ export interface ApprovedTicket extends RoutedTicket {
   start?: StartView;
 }
 
-/** What a yes on a call came to, in plain words for Alfred to say. */
+/** What a yes or a "stop" on a call came to, in plain words for Alfred to say. */
 export interface HeardAnswer {
   says: string;
 }
@@ -2016,11 +2016,13 @@ export interface RoughView {
  *     slot, the daily limit and the tickets it waits for allow (StartView), unless un-approved first;
  *     503 as conductorDispatch. On a ticket whose plan waits (PlanView) it is the okay to that plan.
  *     Answers ApprovedTicket
- *   - POST conductorHeard {repo, number, title, type, body, words}: the user's yes on a call, in their own
+ *   - POST conductorHeard {repo, number, title, type, body, words, asker}: the user's yes on a call, in their own
  *     `words`, to the draft just filed as this ticket. Reads the ticket from GitHub and routes it, then
- *     approves it as conductorApprove with `start: true`, if it reads as that draft, is low or medium risk and
- *     the words are a plain yes. Answers HeardAnswer; what waits for the user's Approve instead is refused, 400,
- *     409 or 503, with why in a few plain words
+ *     approves it as conductorApprove with `start: true`, if it reads as that draft, was never worked on, is low or
+ *     medium risk, the words are a plain yes, and the process that asks (`asker`, its pid) is still there. Answers
+ *     HeardAnswer, also when it started nothing
+ *   - POST conductorHeardStop {repo, number}: "stop" on a call: conductorUnapprove or conductorStop, whichever the
+ *     ticket needs, and any yes to it still being looked at starts nothing. Answers HeardAnswer
  *   - POST conductorPlanChange {repo, number, version, text}: has a waiting plan changed as `text`
  *     says, at most MOST_PLAN_CHANGE characters: to `approved`, its start queued as with `start: true`,
  *     for the same agent to plan again and show it. 409 as conductorApprove, or when no plan waits.
@@ -2154,6 +2156,7 @@ export const ROUTES = {
   conductorDecisions: "/conductor/decisions",
   conductorApprove: "/conductor/approve",
   conductorHeard: "/conductor/heard",
+  conductorHeardStop: "/conductor/heard/stop",
   conductorPlanChange: "/conductor/plan-change",
   conductorTaste: "/conductor/taste",
   conductorQuestions: "/conductor/questions",

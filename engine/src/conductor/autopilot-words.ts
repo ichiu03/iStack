@@ -22,7 +22,7 @@ const BED = whole(
   `(?:(?:${WHO} )?${JUST}(?:(?:going|heading|headed|off)(?: (?:off|up|back|straight|over))?(?: now)? ${TO_BED}|(?:going to|gonna|about to) (?:go|head|get)(?: off)?(?: now)? ${TO_BED}|turning in|calling it a night|hitting the (?:hay|sack))|(?:i'?ll|i will|i (?:${JUST})?(?:have to|need to|gotta)|i'?ve got to) ${JUST}(?:go|head)(?: off)? ${TO_BED}|(?:it'?s |it is )?${JUST}(?:bed ?time|time (?:for bed|to (?:go|head) ${TO_BED}))(?: for me)?)(?: now| for the night| tonight)?`,
 );
 /** What may stand beside either and changes nothing of it. */
-export const BESIDE = whole(
+const BESIDE = whole(
   "|ok|okay|alright|all right|right|well|so|now|then|yes|yeah|yep|sure|please|yes please|go ahead|do it|alfred|hey alfred|thanks|thank you|thanks alfred|i think|bye|night|good ?night|i'?m (?:off|tired|done|done for (?:today|tonight|the day))|(?:see you|talk to you)(?: tomorrow| later| in the morning)?",
 );
 /** Words that may open a part before what it says. */
@@ -46,8 +46,7 @@ export const partsOf = (words: string) =>
     .map((part) => part.replace(/\s+/g, " ").trim());
 
 /** A part as it is, or without the words that open it. */
-export const says = (part: string, what: RegExp) =>
-  what.test(part) || what.test(part.replace(OPENS, ""));
+const says = (part: string, what: RegExp) => what.test(part) || what.test(part.replace(OPENS, ""));
 
 /** What the user said on a call, if that plainly asks for autopilot; else why it can't count as their yes. */
 export function readWords(said: string): { words: string; bed: boolean } {

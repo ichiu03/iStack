@@ -184,5 +184,15 @@ it(
     expect(states()).toEqual(["awaiting_approval", "approved"]);
     expect(await call.run("stop.sh", ["7"], port)).toMatchObject({ code: 0 });
     expect(states()).toEqual(["awaiting_approval", "awaiting_approval"]);
+
+    // While something is wrong with their repo nothing starts there, so it says that instead.
+    world.second.trouble = "no lockfile";
+    world.pass(3 * 60_000);
+    await expect.poll(async () => (await world.repos()).repos[1]?.wrong, SOON).toBeTruthy();
+    const later = await call.file(port, "01", "yes", "--to", SECOND);
+    expect(later.said).toContain(
+      `#7 is filed, and has your yes, but can't start yet: ${SECOND} has no pnpm-lock.yaml at its top`,
+    );
+    expect(later.said).not.toContain("starts now");
   },
 );

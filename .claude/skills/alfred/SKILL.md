@@ -92,8 +92,8 @@ frontier is the open ones whose prerequisites are settled.
 - **Ask what proof they want to see,** with your suggestion: a video of the flow, the real output, a number
   before and after, or a page to click through. It is one question.
 - "Go", "just file it", "your call" or the like ends the questions, even in the first message: settle the
-  rest yourself, as marked guesses. It isn't a yes to a ticket they haven't heard; once they have, it is,
-  for that one ticket.
+  rest yourself, as marked guesses. It isn't a yes to a ticket they haven't heard; once they have, it is one to
+  filing that one ticket.
 
 **When words can't settle it, make something.** For how a thing looks, reads or feels, offer a rough version;
 for a number or whether something works, measure it. Never do either in the call yourself, as it would end
@@ -169,8 +169,9 @@ After the yes, `<folder> --file --only 01`, with `--start "<their words>"`, `--t
 `--create-labels` only if they agreed to new labels. File what a ticket waits for before it. Give the link, and say
 what it prints of the start, in its words: that the work starts now, or why it waits for Approve in the window.
 - **"File it, but don't start it":** leave `--start` out, and say that it waits for Approve in the window.
-- **If it finds no plain yes in their words** and they meant one, ask, and run it again with what they then say. It
-  files nothing twice.
+- **Words only about filing,** such as "file it" or "just file it": leave `--start` out too, and ask "Shall it start
+  now too?" On a yes, run it again with that. It files nothing twice.
+- **If it finds no plain yes in their words** and they meant one, ask the same, and run it again with what they say.
 - **"Stop"** to one that starts: `.claude/skills/alfred/stop.sh <number>` at once, and say what it prints.
 
 Before you change a filed ticket, read it and say its title, and its repo, which

@@ -53,7 +53,7 @@ import { autopilotView, stillGoes, turnOff, turnOn } from "./conductor/autopilot
 import type { AutopilotWatch } from "./conductor/autopilot-watch.ts";
 import { readWords } from "./conductor/autopilot-words.ts";
 import { runView } from "./conductor/board.ts";
-import { readHeard, startHeard } from "./conductor/call-yes.ts";
+import { notStarted, readHeard, startHeard, stopHeard, untilStop } from "./conductor/call-yes.ts";
 import { type CatchUpSource, catchUp, lastCatchUp } from "./conductor/catch-up.ts";
 import { runDecisions } from "./conductor/decision-log.ts";
 import { dailyLimitSetting, limitTrouble } from "./conductor/dispatch.ts";
@@ -178,6 +178,7 @@ const bodies = new WeakMap<IncomingMessage, Promise<string>>();
 
 function textOf(req: IncomingMessage): Promise<string> {
   const reading = async () => {
+    req.setEncoding("utf8"); // a chunk may end in the middle of a character
     let body = "";
     for await (const chunk of req) body += chunk;
     return body;
@@ -534,11 +535,24 @@ async function readSoon(store: TicketStore, key: TicketKey, options: EngineOptio
  */
 const postHeard = decision(async (store, key, body, options) => {
   const heard = readHeard(body);
-  const { runner } = canRun(options.dispatch);
-  await readSoon(store, key, options);
-  const input = await routing(options);
-  routeTickets(store, key.repo, input, clock(options));
-  return { says: await startHeard(store, key, heard, input, runner) } satisfies HeardAnswer;
+  const stopped = untilStop(store, key);
+  try {
+    const { runner } = canRun(options.dispatch);
+    await readSoon(store, key, options);
+    const input = await routing(options);
+    routeTickets(store, key.repo, input, clock(options));
+    const start = { input, runner, holds: options.holds, stopped };
+    return { says: await startHeard(store, key, heard, start) } satisfies HeardAnswer;
+  } catch (error) {
+    if (!(error instanceof Refusal)) throw error;
+    return { says: notStarted(store, key, heard.draft, error.message) } satisfies HeardAnswer;
+  }
+});
+
+/** "Stop" on the call: Alfred's stop.sh sends it. */
+const postHeardStop = decision(async (store, key, _body, options) => {
+  const says = await stopHeard(store, key, clock(options), () => stopNow(store, key, options));
+  return { says } satisfies HeardAnswer;
 });
 
 /** What the user wants changed in a waiting plan: its agent plans again, once the undo time is up. */
@@ -653,14 +667,16 @@ const postDispatch = decision(async (store, key, _body, options) => {
 });
 
 /** The user's Stop: answers once the run's end is recorded, with the ticket as that left it. */
-const postStop = decision(async (store, key, _body, { dispatch }) => {
+const postStop = decision((store, key, _body, options) => stopNow(store, key, options));
+
+async function stopNow(store: TicketStore, key: TicketKey, { dispatch }: EngineOptions) {
   const ticket = stopTicket(store, key, new Date());
   if (ticket.state !== "running") return ticket; // between two tries: the next one was all there was
   if (!(await dispatch?.runner.stopRun(key))) {
     throw new Refusal(409, "another copy of iStack is working on it, or it is just ending");
   }
   return store.routedTicket(key.repo, key.number);
-});
+}
 
 /** The user's word on a copy that holds something nowhere else, as they were shown it. */
 const postCopy = decision(async (store, key, { attempt, print, choice }) => {
@@ -1123,6 +1139,7 @@ const HANDLERS: Record<string, Handler> = {
   [`GET ${ROUTES.conductorDecisions}`]: getDecisions,
   [`POST ${ROUTES.conductorApprove}`]: postApprove,
   [`POST ${ROUTES.conductorHeard}`]: postHeard,
+  [`POST ${ROUTES.conductorHeardStop}`]: postHeardStop,
   [`POST ${ROUTES.conductorPlanChange}`]: postPlanChange,
   [`POST ${ROUTES.conductorTaste}`]: postTaste,
   [`GET ${ROUTES.conductorQuestions}`]: async (_req, res, { ticketsFile, repo }) =>

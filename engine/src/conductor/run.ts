@@ -298,7 +298,7 @@ export async function processStart(pid: number): Promise<string | null> {
 const STARTED = /^[A-Z][a-z]{2} [A-Z][a-z]{2} +\d{1,2} [\d:]{8} \d{4}$/;
 
 /** Whether a process has this pid, someone else's too. */
-function isAlive(pid: number): boolean {
+export function isAlive(pid: number): boolean {
   try {
     return process.kill(pid, 0);
   } catch (error) {

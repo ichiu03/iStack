@@ -1,10 +1,12 @@
 // A call that files its tickets by the skill's own file-drafts.sh, against a pretend `gh` that keeps what it was
 // given, for tests of what a yes on a call starts.
+import { execFile } from "node:child_process";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { issue } from "./github-fake.ts";
+import { promisify } from "node:util";
+import { FAKE_REPO, issue } from "./github-fake.ts";
 import { callCopy } from "./rough-claude.ts";
-import { runSkillScript } from "./skill-script.ts";
+import { runSkillScript, skillIn } from "./skill-script.ts";
 import type { RunIssue } from "./worker-fake.ts";
 
 /** Makes issues #41 and on, or from $FIRST on, in the repo of the folder it runs in; each is a folder in `made`. */
@@ -28,11 +30,13 @@ esac
 
 export interface Draft {
   title?: string;
+  goal?: string;
   risk?: string;
   waits?: string;
 }
-export const bodyOf = ({ risk = "low", waits = "none" }: Draft = {}) =>
-  `### Goal\nThe list is sorted, as “A to Z”.\n\n### Risk\n${risk}\n\n### Depends on\n${waits}\n`;
+const GOAL = "The list is sorted, as “A to Z”.";
+export const bodyOf = ({ goal = GOAL, risk = "low", waits = "none" }: Draft = {}) =>
+  `### Goal\n${goal}\n\n### Risk\n${risk}\n\n### Depends on\n${waits}\n`;
 
 /** A call in a copy of `repo`, in the folder `dir`; `env` is what its scripts get besides. */
 export async function callFiling(dir: string, repo: string, env: Record<string, string> = {}) {
@@ -54,6 +58,15 @@ export async function callFiling(dir: string, repo: string, env: Record<string, 
       const start = words === undefined ? [] : ["--start", words];
       const args = [drafts, "--file", "--only", nn, ...more, ...start];
       return runSkillScript("file-drafts.sh", args, port, all);
+    },
+    /** The same, cut off when `cut` says so, as when the call's shell is ended: only the script, not what it runs. */
+    async fileUntil(port: number, nn: string, words: string, cut: AbortSignal) {
+      const own = await skillIn(FAKE_REPO);
+      const env = { ISTACK_SETTINGS: join(own, "no-settings"), ISTACK_ENGINE_PORT: `${port}` };
+      const args = [drafts, "--file", "--only", nn, "--start", words];
+      await promisify(execFile)(join(own, "file-drafts.sh"), args, {
+        ...{ env: { ...process.env, ...env, ...all }, signal: cut, killSignal: "SIGKILL" },
+      }).catch(() => {});
     },
     run: (script: string, args: string[], port: number) => runSkillScript(script, args, port, all),
     /** What GitHub has of them. */

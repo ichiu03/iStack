@@ -26,6 +26,7 @@ import {
   pickedModel,
   type RoutingInput,
   toUser,
+  withoutHeard,
 } from "./route.ts";
 import { onTicket, Refusal, type TicketStore } from "./store.ts";
 import { missedPick, picksOf, queuedTastes } from "./taste.ts";
@@ -245,6 +246,13 @@ export const unapprove = (store: TicketStore, key: TicketKey, now: Date) =>
     takeBack(store, ticket, now),
   );
 
+/** Has a route's reason say no longer that the user approved it on a call. */
+function dropHeard(store: TicketStore, { repo, number, route }: RoutedTicket): void {
+  if (!route) return;
+  const { agent, model, effort, reason } = route;
+  store.updateRoute(repo, number, { agent, model, effort, reason: withoutHeard(reason) });
+}
+
 function takeBack(store: TicketStore, ticket: RoutedTicket, now: Date): void {
   const { repo, number } = ticket;
   const look = store.lastLook(repo, number);
@@ -259,6 +267,7 @@ function takeBack(store: TicketStore, ticket: RoutedTicket, now: Date): void {
   }
   if (used) store.dropYes(ticket);
   else store.undoYes(ticket);
+  dropHeard(store, ticket);
   store.takePlanBack(ticket);
   if (look) toUser(store, ticket, look.why, now);
 }
@@ -272,8 +281,10 @@ export const stopTicket = (store: TicketStore, { repo, number }: TicketKey, now:
   store.transaction(() => {
     const ticket = store.routedTicket(repo, number);
     if (!ticket) throw new Refusal(404, `no ticket ${repo}#${number}`);
-    if (ticket.state === "running") store.dropYes(ticket);
-    else if (ticket.state === "approved" && goesOnAlone(store, ticket))
+    if (ticket.state === "running") {
+      store.dropYes(ticket);
+      dropHeard(store, ticket);
+    } else if (ticket.state === "approved" && goesOnAlone(store, ticket))
       takeBack(store, ticket, now);
     else throw new Refusal(409, "no work is going on it now");
     return store.routedTicket(repo, number) as RoutedTicket;

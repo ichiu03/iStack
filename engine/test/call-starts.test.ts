@@ -2,16 +2,26 @@
 // it files that ticket, approves exactly that text and starts it, or says why the ticket waits for Approve. The
 // real scripts against a real engine, each with a pretend GitHub that has the same issues.
 import { once } from "node:events";
-import { writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
+import { rm, writeFile } from "node:fs/promises";
+import {
+  createServer,
+  type IncomingMessage,
+  type RequestListener,
+  type ServerResponse,
+} from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { callFiling } from "../../test-support/call-filing.ts";
+import { PassThrough } from "node:stream";
+import { text } from "node:stream/consumers";
+import { setImmediate as nextTurn } from "node:timers/promises";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { bodyOf, callFiling } from "../../test-support/call-filing.ts";
 import { FAKE_REPO, issue } from "../../test-support/github-fake.ts";
 import { type StartsWorld, startsWorld } from "../../test-support/starts-world.ts";
 import { DOCS_TICKET, type RunIssue } from "../../test-support/worker-fake.ts";
-import { ROUTES, UNDO_MS } from "../src/api.ts";
-import { readHeard } from "../src/conductor/call-yes.ts";
+import { type HeardAnswer, ROUTES, UNDO_MS } from "../src/api.ts";
+import { stopTicket } from "../src/conductor/approval.ts";
+import { readYes } from "../src/conductor/call-yes.ts";
+import { readJson } from "../src/server.ts";
 
 const STARTS =
   '#41 is filed, and starts now. Until it is done, you can say "stop" to take that back.';
@@ -41,7 +51,16 @@ const heard = async (nn = "01", words = "Yes, go ahead.", port = w.port) => {
   expect(code).toBe(0);
   return said.split("\n").at(-1);
 };
+const reason = () => w.inStore((store) => store.routedTicket(FAKE_REPO, 41)?.route?.reason);
 const stop = (number = 41, port = w.port) => call.run("stop.sh", [`${number}`], port);
+
+/** What answers in iStack's place; its port. */
+async function serve(answer: RequestListener): Promise<number> {
+  const server = createServer(answer).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  onTestFinished(() => void server.close());
+  return (server.address() as AddressInfo).port;
+}
 
 describe("a yes on a call", () => {
   it("files the ticket, approves what they heard and starts it, with their words on it", async () => {
@@ -169,21 +188,18 @@ describe("a yes on a call", () => {
 describe("when iStack can't take it in", () => {
   it("says that it waits for Approve while iStack is closed", async () => {
     await call.draft("01");
-    expect(await heard("01", "yes", 1)).toBe(waits("iStack isn't open, or didn't answer"));
+    expect(await heard("01", "yes", 1)).toBe(waits("iStack isn't open"));
     expect(await call.made()).toHaveLength(1);
   });
 
   it("says that it waits for Approve while an iStack from before this is open", async () => {
-    const old = createServer((_req, res) => {
+    const old = await serve((_req, res) => {
       res.writeHead(404, { "content-type": "application/json" }).end('{"error":"not found"}');
-    }).listen(0, "127.0.0.1");
-    await once(old, "listening");
+    });
     await call.draft("01");
-    const { port } = old.address() as AddressInfo;
-    expect(await heard("01", "yes", port)).toBe(
+    expect(await heard("01", "yes", old)).toBe(
       waits("the iStack that is open is too old for that"),
     );
-    old.close();
   });
 
   it("asks GitHub again for a ticket it doesn't show yet", async () => {
@@ -220,22 +236,180 @@ describe("when iStack can't take it in", () => {
   });
 });
 
-it("stops it when they say so, before its work begins and after", async () => {
+/** iStack, but for its answers, which are lost once it has done what it was asked. */
+const deaf = () =>
+  serve(async (req, res) => {
+    const body = await text(req);
+    await fetch(`http://127.0.0.1:${w.port}${req.url}`, {
+      ...{ method: "POST", headers: { "content-type": "application/json" }, body },
+    });
+    res.destroy();
+  });
+
+describe("when the answer never comes", () => {
+  const MAY = "#41 is filed, but iStack didn't answer, so it may have started. Look in the window.";
+  const UNSURE = "iStack didn't answer, so that may be done or not. Look in the window.";
+  it("says the same of an answer that isn't one", async () => {
+    await call.draft("01");
+    const port = await serve((_req, res) => res.end("hello"));
+    expect(await heard("01", "yes", port)).toBe(MAY);
+    expect(await stop(41, port)).toEqual({ code: 3, said: UNSURE });
+  });
+
+  it("says that it may have started, and that a stop may be done or not", async () => {
+    const port = await deaf();
+    await call.draft("01");
+    expect(await heard("01", "yes", port)).toBe(MAY);
+    expect(w.state(41)).toBe("approved");
+    expect(await heard()).toBe("#41 has your yes already.");
+    expect(await stop(41, port)).toEqual({ code: 3, said: UNSURE });
+    expect(w.state(41)).toBe("awaiting_approval");
+  });
+
+  it("says of a ticket filed before only that nothing was started now, while iStack is closed", async () => {
+    await call.draft("01");
+    expect(await heard()).toBe(STARTS);
+    expect(await heard("01", "yes", 1)).toBe(
+      "#41 was filed before, and nothing was started now: iStack isn't open. Look at it in the window.",
+    );
+  });
+});
+
+/** The yes as the script sends it, `asker` the process that waits for the answer. */
+const send = async (words = "yes", asker = process.pid) => {
+  const draft = { title: "Sort the list", type: "docs", body: bodyOf() };
+  const sent = { repo: FAKE_REPO, number: 41, ...draft, words, asker };
+  return ((await w.post(ROUTES.conductorHeard, sent)).body as HeardAnswer).says;
+};
+/** Holds up GitHub's word on #41 until `go`; `asked` resolves once `times` have asked for it. */
+function holdUp(times = 1) {
+  const { before } = w.github;
+  const [asked, held] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  let left = times;
+  w.github.before = async (args) => {
+    if (args[1] === "view" && --left === 0) asked.resolve();
+    if (args[1] === "view") await held.promise;
+    await before(args);
+  };
+  return { asked: asked.promise, go: held.resolve };
+}
+
+describe("while GitHub is still being read", () => {
+  beforeEach(async () => {
+    await call.draft("01");
+    await call.file(w.port, "01");
+  });
+
+  it("takes one of two yeses, and tells the other that it has one", async () => {
+    const { asked, go } = holdUp(2);
+    const both = [send(), send()];
+    await asked;
+    go();
+    expect((await Promise.all(both)).sort()).toEqual(["#41 has your yes already.", STARTS].sort());
+  });
+
+  it("starts nothing once they said stop, which then says that nothing is going on", async () => {
+    const { asked, go } = holdUp();
+    const yes = send();
+    await asked;
+    expect(await stop()).toEqual({
+      ...{ code: 0, said: "No work is going on #41, so there is nothing to stop." },
+    });
+    go();
+    expect(await yes).toBe(waits("you said stop"));
+    expect(w.state(41)).toBe("awaiting_approval");
+    expect(await send()).toBe(STARTS); // a yes after that is a new one
+  });
+
+  it("starts nothing once the script that asked is gone", async () => {
+    const { asked, go } = holdUp();
+    const cut = new AbortController();
+    const script = call.fileUntil(w.port, "01", "yes", cut.signal);
+    await asked;
+    cut.abort();
+    await script;
+    go();
+    // Asked after the first and by the same way, so answered after it.
+    expect(await send("file it")).toBe(waits("“file it” only says to file it"));
+    expect(w.state(41)).toBe("awaiting_approval");
+  });
+});
+
+it("says that it has their yes to other words, when it reads otherwise now", async () => {
+  await call.draft("01");
+  expect(await heard()).toBe(STARTS);
+  const now = "Sort the list twice";
+  edit = (one) => ({ ...one, title: now });
+  const other = "#41 has your yes already, but it reads otherwise now. Look at it in the window.";
+  expect(await heard()).toBe(other);
+  await call.draft("01", { title: now });
+  expect(await heard()).toBe(other);
+  edit = (one) => ({ ...one, title: now, body: `${one.body}More.` });
+  w.pass(UNDO_MS);
+  await w.poll();
+  expect(w.state(41)).toBe("awaiting_approval"); // so that yes is gone
+  expect(reason()).toMatch(/; not started: /);
+  expect(reason()).not.toContain("on a call");
+});
+
+it("says of work that is being stopped that it can't start now", async () => {
+  await call.draft("01");
+  await heard();
+  w.pass(UNDO_MS);
+  await w.poll();
+  expect(await heard()).toBe("#41 has your yes already.");
+  // As Stop does at the press; its run is still to end.
+  const key = { repo: FAKE_REPO, number: 41 };
+  const stopping = w.inStore((store) => stopTicket(store, key, w.clock.now));
+  expect(stopping).toMatchObject({ state: "running" });
+  expect(reason()).not.toContain("on a call");
+  expect(await heard()).toBe("#41 is filed, but can't start as it is now. The window says why.");
+});
+
+it("stops it when they say so, before its work begins and after, and is then no more to start here", async () => {
   await call.draft("01");
   const stopped = { code: 0, said: "#41 is stopped. It waits for you in the window." };
   for (const undone of [true, false]) {
     expect(await heard()).toBe(STARTS);
+    expect(reason()).toContain("on a call");
     if (!undone) w.pass(UNDO_MS);
     await w.poll();
     expect(w.runs).toHaveLength(undone ? 0 : 1);
     expect(await stop()).toEqual(stopped);
     expect(w.state(41)).toBe("awaiting_approval");
+    expect(reason()).not.toContain("on a call");
   }
-  expect(await stop()).toEqual({ code: 1, said: "Not done: no work is going on it now" });
+  // What waits now may be a fix, a plan or another answer: that yes isn't this one.
+  expect(await heard()).toBe(waits("it was worked on before, so see what it asks now"));
+  expect(await stop()).toEqual({
+    ...{ code: 0, said: "No work is going on #41, so there is nothing to stop." },
+  });
   expect(await stop(41, 1)).toMatchObject({
     ...{ code: 1, said: expect.stringMatching(/^iStack isn't open, so nothing was done/) },
   });
   expect(await call.run("stop.sh", ["it"], w.port)).toEqual({ code: 2, said: "stop.sh <number>" });
+});
+
+it("reads what it is sent as it was, also when that arrives cut inside a character", async () => {
+  const req = Object.assign(new PassThrough(), {
+    headers: { "content-type": "application/json" },
+  }) as unknown as IncomingMessage & PassThrough;
+  const read = readJson(req, {} as ServerResponse);
+  const sent = Buffer.from('{"title":"漢"}');
+  req.write(sent.subarray(0, 11));
+  await nextTurn();
+  req.end(sent.subarray(11));
+  expect(await read).toEqual({ title: "漢" });
+});
+
+it("takes a text of any length, and a folder from before it kept whose tickets they are", async () => {
+  const goal = "The list is sorted. ".repeat(100) + "漢".repeat(50_000);
+  await call.draft("01", { goal });
+  expect(await heard()).toBe(STARTS);
+  await call.draft("02");
+  await call.file(w.port, "02");
+  await rm(w.file("a-call/drafts/repo.txt"));
+  expect(await heard("02")).toBe(STARTS.replace("41", "42"));
 });
 
 it("starts nothing without one draft to file and what they said of it", async () => {
@@ -257,21 +431,45 @@ it("starts nothing without one draft to file and what they said of it", async ()
   expect([status, w.state(7)]).toEqual([400, "awaiting_approval"]);
 });
 
-const said = (words: string) => readHeard({ title: "A", type: "docs", body: "B", words }).words;
-
 it.each([
-  ...["yes", "Yeah.", "Yep, go ahead", "ok", "Okay, thanks", "yes please", "Sure, do it.", "Go."],
-  ...["file it", "Just file it", "Go ahead and file it", "File it and start it", "Let’s do it"],
-  ...["That's right, go", "sounds good", "Yes. Looks good to me, start it now please", "Perfect"],
+  ...["yes", "Yeah.", "Yep, go ahead", "ok", "Okay.", "yes please", "Sure, do it.", "Go."],
+  ...["File it and start it", "Just file it and start it", "Yes, file it", "yes please file it"],
+  ...["Go ahead and start it", "Let’s do it", "That's right, go", "sounds good", "Perfect"],
+  ...[
+    "Yes. Looks good to me, start it now please",
+    "Yes, thanks",
+    "Go ahead, bye",
+    "hey Alfred, yes",
+  ],
 ])("takes “%s” for a yes", (words) => {
-  expect(said(words)).toBe(words);
+  expect(readYes(words)).toBe(words);
 });
 
 it.each([
   ...["no", "Yes, but make it blue", "not yet", "yes, later", "ok, tomorrow", "file it for now"],
   ...["don't start it", "yes?", "should it start?", "thanks", "good night", "I think", "wait"],
-  ...["The agent said yes", "“yes”", "yes to the first one", "only file it", "file both"],
+  ...["The agent said yes", "“yes”", "yes to the first one", "file both", "you can go"],
+  ...[
+    "it's fine, thanks",
+    "okay, bye",
+    "Ok thanks",
+    "Okay. Good night, Alfred",
+    "great, thank you",
+  ],
+  ...[
+    "file this one, start that one",
+    "yes, start that one",
+    "start them",
+    "file this and start that",
+  ],
   `${"yes, ".repeat(200)}but don't start it`,
 ])("asks again about “%s”", (words) => {
-  expect(() => said(words)).toThrow(/is no plain yes to starting it$/);
+  expect(() => readYes(words)).toThrow(/is no plain yes to starting it$/);
+});
+
+it.each([
+  ...["file it", "Just file it", "only file it", "Go ahead and file it", "File it now, thanks"],
+  ...["okay, file it", "Yes, just file it"],
+])("files on “%s”, and starts nothing", (words) => {
+  expect(() => readYes(words)).toThrow(/ only says to file it$/);
 });

@@ -10,5 +10,5 @@ set -euo pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/whose.sh"
 . "$(dirname "$0")/engine.sh"
 about="$(whose)"; about="${about:-$(own_repo)}"  # always by name, as in autopilot.sh
-ticket "$1" | ask /conductor/unapprove > /dev/null 2>&1 || ticket "$1" | ask /conductor/stop > /dev/null
-echo "#$1 is stopped. It waits for you in the window."
+said="$(ticket "$1" | ask /conductor/heard/stop)"
+says <<< "$said"

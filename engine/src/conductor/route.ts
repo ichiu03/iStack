@@ -171,6 +171,9 @@ export const pickedModel = (agent: string, key: string) => `${REASSIGNED}${agent
 export const pickedEffort = (effort: Effort) => `; effort ${effort}, set by the user`;
 /** What the user's yes on a call adds to it (approveHeard, approval.ts). */
 export const heardYes = (words: string) => `; approved by the user on a call: “${words}”`;
+/** A route's reason once that yes is taken back. */
+export const withoutHeard = (reason: string) =>
+  reason.replace(/; approved by the user on a call: “[^”]*”/g, "");
 
 interface Picks {
   /** The key of its agent's model. */

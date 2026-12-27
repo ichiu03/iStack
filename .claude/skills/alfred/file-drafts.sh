@@ -211,21 +211,29 @@ done
 
 # Has iStack start draft $only by the user's yes, if it has the ticket as they heard it, and says what came of it.
 start() {
-  local n went said why="iStack isn't open, or didn't answer"
+  local n went said why code=0
   . "$(dirname "$0")/engine.sh"
   about="$(whose)"; about="${about:-$(own_repo)}"  # always by name, as in autopilot.sh
-  n="$(num_of "$only")"; went="$(lower < "$dir/repo.txt")"
+  n="$(num_of "$only")"
+  went="$(cat "$dir/repo.txt" 2>/dev/null || echo "$about")"; went="$(lower <<< "$went")"  # none before 2026-12-25
   subst "$tmp/$only.body" > "$tmp/heard"
   if [ "$went" != "$about" ]; then why="it is in $went, and this call is about $about"
   elif grep -qE '#T[0-9]+' "$tmp/heard"; then why="it names a ticket that isn't filed yet"
-  elif said="$(ticket "$n" title "$(cat "$tmp/$only.title")" type "$(sed -n 's/^type://p' "$tmp/$only.labels")" \
-      body "$(cat "$tmp/heard")" words "$words" | ask /conductor/heard 2> "$tmp/err")"; then
-    perl -MJSON::PP -0777 -ne 'binmode STDOUT, ":utf8"; print decode_json($_)->{says}, "\n"' <<< "$said"
-    return
-  elif grep -q '^Not done: ' "$tmp/err"; then
-    why="$(perl -ne 's/^Not done: // or next; s/^ticket \S+\x27s /its /; s/^not found$/the iStack that is open is too old for that/; s/\.?\s*$//; print' "$tmp/err")"
+  else
+    said="$(ticket "$n" title@ "$tmp/$only.title" type "$(sed -n 's/^type://p' "$tmp/$only.labels")" \
+      body@ "$tmp/heard" words "$words" asker# "$$" | ask /conductor/heard 2> "$tmp/err")" || code=$?
+    [ $code -ne 0 ] || ( says <<< "$said" 2>/dev/null ) || code=3
+    case $code in
+      0) return ;;
+      3) echo "#$n is filed, but iStack didn't answer, so it may have started. Look in the window."; return ;;
+    esac
+    why="$(perl -ne 's/^Not done: //; s/^(iStack isn\x27t open),.*/$1/; s/^not found$/the iStack that is open is too old for that/;
+      s/\.?\s*$//; print; exit' "$tmp/err")"
   fi
-  echo "#$n is filed, but not started: $why. It waits for Approve in the window."
+  case "$made" in
+    *" $only "*) echo "#$n is filed, but not started: $why. It waits for Approve in the window." ;;
+    *) echo "#$n was filed before, and nothing was started now: $why. Look at it in the window." ;;
+  esac
 }
 [ -z "$words" ] || start
 
