@@ -80,27 +80,21 @@ export interface AddPlaces {
   tmp: string;
   /** A folder of the engine's, where nothing is yet, that the agent can't change. */
   at: string;
-  /** What settings no agent wrote say of how old a version must be (`agesOf`): the clone's have to say one of these. */
-  ages: string[];
+  /** The settings no agent wrote, as they may be; null for none. The clone's may not loosen how old a version must be. */
+  settings: (string | null)[];
 }
 
 /** Where pnpm takes its settings from: seen with pnpm 12.29.0, which heeds neither .npmrc nor package.json for these. */
 export const SETTINGS = "pnpm-workspace.yaml";
 
 /**
- * What pnpm's settings say of how old a version must be: each line on it, with all that stands under it. One with a
- * backslash counts as well, as YAML can spell a name with it that reads as another.
+ * Whether the settings `now` may say something else of how old a version must be than the ones no agent wrote. Read as
+ * text, not as YAML, which has many ways to say a thing or to unsay it: where any of them speaks of that age, or has a
+ * backslash, by which YAML spells a name so that it reads as another, nothing but the very same text will do.
  */
-export function agesOf(settings: string | null): string {
-  const about = /release-?age|\\/i;
-  let on = false;
-  const lines = (settings ?? "").split("\n").map((line) => line.trimEnd());
-  return lines
-    .filter((line) => {
-      if (/^[^\s#-]/.test(line) || about.test(line)) on = about.test(line);
-      return on && line !== "";
-    })
-    .join("\n");
+export function mayLoosen(now: string | null, theirs: (string | null)[]): boolean {
+  const speaks = [now, ...theirs].some((one) => /release-?age|\\/i.test(one ?? ""));
+  return speaks && !theirs.includes(now);
 }
 
 /** For both programs below: opens what is a file and nothing else, as a pipe put in its place would hold them for ever. */
@@ -380,7 +374,7 @@ export async function addPackages(
   signal: AbortSignal,
   { ms, most = MOST }: Limits = {},
 ): Promise<string> {
-  const { dir, at, ages } = places;
+  const { dir, at, settings } = places;
   const [tree, own] = [join(at, "tree"), join(at, "own")];
   const go = { ...places, ask, env, signal, limits: { ms, most }, tree, own };
   await mkdir(tree, { recursive: true, mode: 0o700 });
@@ -391,9 +385,9 @@ export async function addPackages(
   const folders = await foldersOf(tree);
   const were = await filesOf(tree, ask.in);
   await checkCopy(tree, ask.in, were);
-  if (!ages.includes(agesOf(were[2]?.text ?? null)))
+  if (mayLoosen(were[2]?.text ?? null, settings))
     throw new NotAdded(
-      `${SETTINGS} was changed in what it says of how old a version must be, and only the user may change that. Put it back as it was, then ask again`,
+      `${SETTINGS} was changed, and it says how old a version must be, which only the user may change. Put it back as it is on the default branch, ask again, and make your change after that`,
     );
   const more = await add(go, electron);
   const made = await filesOf(tree, ask.in);

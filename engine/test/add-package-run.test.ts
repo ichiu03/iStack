@@ -58,7 +58,7 @@ describe.runIf(HAS_LOCK)("a run whose work needs a package", LONG, () => {
     const w = await ranWorld([`${REPO}${lax}${asks("brought")}${back}${WHOLE}`], {
       packages: true,
     });
-    expect(readFileSync(w.file("said-1"), "utf8")).toContain("only the user may change that");
+    expect(readFileSync(w.file("said-1"), "utf8")).toContain("which only the user may change");
     expect(readFileSync(w.file("then-1"), "utf8")).toContain("Added brought");
   });
 

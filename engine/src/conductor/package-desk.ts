@@ -6,7 +6,6 @@ import { dirname, join } from "node:path";
 import { packageRoot } from "../registry.ts";
 import {
   addPackages,
-  agesOf,
   HalfAdded,
   NotAdded,
   SETTINGS,
@@ -44,27 +43,25 @@ export interface PackagePlaces {
   tmp: string;
   /** Its own environment (runEnv). */
   env: NodeJS.ProcessEnv;
-  /** What the settings no agent wrote say of how old a version must be (agesAt). */
-  ages: string[];
+  /** The settings no agent wrote (settingsAt). */
+  settings: (string | null)[];
   say: (line: string) => void;
 }
 
 /**
- * What pnpm's settings say of how old a version must be on the default branch: where the run's branch left it, as
- * the run may start from an agent's own work, and as it is now, which that work may have been brought up to.
+ * pnpm's settings on the default branch, null for none: where the run's branch left it, as the run may start from an
+ * agent's own work, and as it is now, which that work may have been brought up to.
  */
-export async function agesAt(
+export async function settingsAt(
   { mirror, base, defaultBranch }: Pick<Clone, "mirror" | "base" | "defaultBranch">,
   env: NodeJS.ProcessEnv,
-): Promise<string[]> {
+): Promise<(string | null)[]> {
   const g = (...args: string[]) => git(["-C", mirror, ...SAFE, ...args], env);
   const now = `refs/heads/${defaultBranch}`;
   const left = (await g("merge-base", base, now)).trim();
-  const ages = async (at: string) =>
-    (await g("ls-tree", "--name-only", at, "--", SETTINGS))
-      ? agesOf(await g("show", `${at}:${SETTINGS}`))
-      : agesOf(null);
-  return Promise.all([left, now].map(ages));
+  const settings = async (at: string) =>
+    (await g("ls-tree", "--name-only", at, "--", SETTINGS)) ? g("show", `${at}:${SETTINGS}`) : null;
+  return Promise.all([left, now].map(settings));
 }
 
 /** Adds what a run asks for, one ask after another, from `open` until `close`. */
@@ -135,7 +132,7 @@ export class PackageDesk {
   }
 
   async #add(id: string): Promise<string> {
-    const { log, clone, tmp, env, ages } = this.#places;
+    const { log, clone, tmp, env, settings } = this.#places;
     if (this.#shut) throw new NotAdded("something an earlier ask ran couldn't be ended");
     if (this.#asks.count > MOST_ASKS)
       throw new NotAdded(`a run may ask ${MOST_ASKS} times, and this one has`);
@@ -146,7 +143,7 @@ export class PackageDesk {
     if (now[0] !== dir || now[1] !== this.#real.tmp)
       throw new NotAdded("the clone isn't where it was");
     const at = join(await realpath(dirname(log)), addsDir(log).slice(dirname(log).length + 1));
-    return addPackages({ ...this.#real, at, ages }, ask, env, this.#asks.signal, this.#limits);
+    return addPackages({ ...this.#real, at, settings }, ask, env, this.#asks.signal, this.#limits);
   }
 }
 

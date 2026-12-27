@@ -93,7 +93,7 @@ import {
 import { Refused } from "./left-out.ts";
 import { LiveSpend } from "./live-spend.ts";
 import { isOutside } from "./outside.ts";
-import { agesAt, dropAdds, howToAdd, PackageDesk } from "./package-desk.ts";
+import { dropAdds, howToAdd, PackageDesk, settingsAt } from "./package-desk.ts";
 import { mistakesSection, readMistakes } from "./past-mistakes.ts";
 import { newsFile, piecesRule } from "./piece-brief.ts";
 import { GoingParts } from "./piece-going.ts";
@@ -530,8 +530,8 @@ export class ClaudeRun implements WorkerRun {
   async #openAdds(clone: Clone, env: NodeJS.ProcessEnv): Promise<void> {
     const { attempt, deps, log } = this.context;
     const { dir, tmp } = clone;
-    const ages = await agesAt(clone, hardened(toolEnv(deps.env)));
-    this.#adds = new PackageDesk({ log: attempt.log, clone: dir, tmp, env, ages, say: log });
+    const settings = await settingsAt(clone, hardened(toolEnv(deps.env)));
+    this.#adds = new PackageDesk({ log: attempt.log, clone: dir, tmp, env, settings, say: log });
     await this.#adds.open();
   }
 

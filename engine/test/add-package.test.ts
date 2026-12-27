@@ -25,7 +25,7 @@ import { describe, expect, it, vi } from "vitest";
 import { fakePackages, HAS_LOCK, LOCKFILE, meanwhile } from "../../test-support/packages-fake.ts";
 import * as worker from "../src/conductor/claude-worker.ts";
 import { makeTemp } from "../src/conductor/isolation.ts";
-import { addPackages, agesOf, HalfAdded, NotAdded, wanted } from "../src/try/add-package.ts";
+import { addPackages, HalfAdded, mayLoosen, NotAdded, wanted } from "../src/try/add-package.ts";
 
 const LONG = { timeout: 90_000 };
 
@@ -72,11 +72,11 @@ async function world(files: Record<string, string | null> = {}) {
     more: { dev?: boolean; in?: string } = {},
     signal?: AbortSignal,
     limits?: { ms: number },
-    ages = [""],
+    settings: (string | null)[] = [null],
   ) => {
     await rm(at("run.adds"), { recursive: true, force: true }); // as the desk does after each
     return addPackages(
-      { dir, tmp, at: at("run.adds"), ages },
+      { dir, tmp, at: at("run.adds"), settings },
       wanted({ add, dev: false, in: "", ...more }),
       env,
       signal ?? new AbortController().signal,
@@ -152,15 +152,15 @@ describe.runIf(HAS_LOCK)("a package an agent asks for", LONG, () => {
 
   // Else pnpm would install again before each script the agent runs, which can't be done there.
   it("leaves pnpm's note of its settings as the clone has them, not as strict as the add was", async () => {
-    const strict = async (files = {}, ages = [""]) => {
+    const strict = async (files = {}, theirs: (string | null)[] = [null]) => {
       const w = await world(files);
-      await w.add(["brought"], {}, undefined, undefined, ages);
+      await w.add(["brought"], {}, undefined, undefined, theirs);
       const { settings } = JSON.parse(await w.text("node_modules/.pnpm-workspace-state-v1.json"));
       return settings;
     };
     expect(await strict()).toEqual({ nodeLinker: "isolated" });
     const said = async (own: string) =>
-      (await strict({ "pnpm-workspace.yaml": own }, [agesOf(own)])).minimumReleaseAgeStrict;
+      (await strict({ "pnpm-workspace.yaml": own }, [own])).minimumReleaseAgeStrict;
     expect(await said("minimumReleaseAgeStrict: true\n")).toBe(true);
     expect(await said("minimumReleaseAgeStrict: false\n")).toBe(false);
     expect(await said("# minimumReleaseAgeStrict: true\n")).toBeUndefined();
@@ -170,11 +170,10 @@ describe.runIf(HAS_LOCK)("a package an agent asks for", LONG, () => {
     const settings = "packages:\n  - sub\nminimumReleaseAge: 0\n";
     const w = await world({ "pnpm-workspace.yaml": settings });
     await expect(w.add(["brought"])).rejects.toThrow(
-      /^pnpm-workspace\.yaml was changed in what it says of how old a version must be, and only the user may/,
+      /^pnpm-workspace\.yaml was changed, and it says how old a version must be, which only the user may change/,
     );
     await w.isAsItWas();
-    // The user's own, with a folder of the run's beside it.
-    const theirs = ["", "minimumReleaseAge: 0"];
+    const theirs = [null, settings]; // the user's own
     expect(await w.add(["brought"], {}, undefined, undefined, theirs)).toContain("Added brought");
   });
 
@@ -401,7 +400,7 @@ fs.renameSync = (from, to) => {
     const w = await world();
     const ask = { add: ["hangs"], dev: false, in: "" };
     const done = addPackages(
-      { dir: w.dir, tmp: w.tmp, at: w.at("run.adds"), ages: [""] },
+      { dir: w.dir, tmp: w.tmp, at: w.at("run.adds"), settings: [null] },
       ask,
       w.env,
       new AbortController().signal,
@@ -412,20 +411,25 @@ fs.renameSync = (from, to) => {
   });
 });
 
-describe("what the settings say of how old a version must be", () => {
-  it.each<[string, string | null, string]>([
-    ["nothing", "packages:\n  - a\n", ""],
-    ["no settings at all", null, ""],
-    ["a number", "a: 1\nminimumReleaseAge: 0 \nb: 2\n", "minimumReleaseAge: 0"],
+describe("settings that may loosen how old a version must be", () => {
+  const AGE = "minimumReleaseAge: 4320\n";
+  it.each<[string, boolean, string | null, (string | null)[]]>([
+    ["none, as ever", false, null, [null, null]],
     [
-      "a list, wherever its items stand",
-      "minimumReleaseAgeExclude:\n- x\n\n  - y\npackages:\n  - z",
-      "minimumReleaseAgeExclude:\n- x\n  - y",
+      "a folder of the run's, where nobody speaks of it",
+      false,
+      "packages: [a]\n",
+      [null, "b: 1\n"],
     ],
-    ["all of it in one", "{\n  a: 1,\n  minimumReleaseAge: 0\n}", "  minimumReleaseAge: 0"],
-    ["a name spelt another way", '"minimum\\u0052eleaseAge": 0', '"minimum\\u0052eleaseAge": 0'],
-  ])("is found: %s", (_, settings, ages) => {
-    expect(agesOf(settings)).toBe(ages);
+    ["the user's own", false, AGE, [null, AGE]],
+    ["an age where there was none", true, "minimumReleaseAge: 0\n", [null]],
+    ["an exception", true, "minimumReleaseAgeExclude: [x]\n", ["packages: [a]\n"]],
+    ["a name spelt another way", true, '"minimum\\u0052eleaseAge": 0\n', [null]],
+    ["the user's gone", true, null, [AGE]],
+    ["the user's made part of something else", true, `overrides: {\n${AGE}}\n`, [AGE]],
+    ["the user's with anything else changed", true, `${AGE}packages: [a]\n`, [AGE]],
+  ])("%s: %s", (_, may, now, theirs) => {
+    expect(mayLoosen(now, theirs)).toBe(may);
   });
 });
 
