@@ -1925,7 +1925,7 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   merge, since it may come back ("When main breaks"). A pick of another answer is a yes to that alone.
 - The words the user agreed to, the ticket's title and text together, outlive the yes. An approval sets them (`keepYes`: `agreed`, and
   the approved text in `bodies`); a pick doesn't. Their word that sends a ticket of theirs back to review sets `agreed` alone:
-  its text isn't approved by that ("One at a time" and merging go by the approved one).
+  its text isn't approved by that, and nothing merges by a text that isn't.
 - Taking a yes back takes its words back too (`undoYes`): before an approval or a pick, the yes and the words there were are kept aside
   (`yeses_before_picks`, `agreed_before`), and stand again once it is undone before its run, or the pick is undone or let go; so does what
   `yes_again` said. An approval that a waiting pick needed goes with that pick.

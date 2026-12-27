@@ -118,7 +118,10 @@ export interface AgainStore {
   /** Takes back a yes no run has used, or a pick's: the yes and the words from before it stand again. */
   undoYes(key: TicketKey): void;
   yes(repo: string, number: number): Yes | undefined;
-  /** Notes that the user approved the issue body as last synced: keepYes does. By itself it is only for tests. */
+  /**
+   * Notes that the user approved the issue body as last synced, and with it the title: keepYes does. By itself it is
+   * only for tests.
+   */
   approveBody(repo: string, number: number): void;
   /** Notes the ticket's words as the ones the user has it go on by, as keepYes does. They outlive the yes. */
   agree(key: TicketKey): void;
@@ -230,8 +233,9 @@ export function againStore(db: DatabaseSync): AgainStore {
     for (const one of all) one.run(only(of));
   };
   const aside = [dropAside, setAside, wordsAside];
+  const words = [approve, agree];
   return {
-    keepYes: (of, forPick = false) => inOrder(of, ...(forPick ? [] : aside), keep, approve, agree),
+    keepYes: (of, forPick = false) => inOrder(of, ...(forPick ? [] : aside), keep, ...words),
     keepPickYes: (of) => inOrder(of, ...aside, keep),
     undoYes(of) {
       inOrder(of, dropYes, bringBack, dropAside);
@@ -241,7 +245,7 @@ export function againStore(db: DatabaseSync): AgainStore {
       const row = yes.get({ repo, number }) as (Yes & { same: unknown }) | undefined;
       return row && { ...row, same: Boolean(row.same) };
     },
-    approveBody: (repo, number) => approve.run({ repo, number }),
+    approveBody: (repo, number) => inOrder({ repo, number }, ...words),
     agree: (of) => agree.run(only(of)),
     agreed: (repo, number) => agreed.get({ repo, number }) as Agreed | undefined,
     dropYes: (of) => dropYes.run(only(of)),
