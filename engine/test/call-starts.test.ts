@@ -441,6 +441,8 @@ it.each([
     "Go ahead, bye",
     "hey Alfred, yes",
   ],
+  ...["yes, start the work", "Yes, file and start it", "please do", "Cool, go ahead", "um, yeah"],
+  ...["Just file it and start the work now", "File it, go"],
 ])("takes “%s” for a yes", (words) => {
   expect(readYes(words)).toBe(words);
 });
@@ -469,7 +471,8 @@ it.each([
 
 it.each([
   ...["file it", "Just file it", "only file it", "Go ahead and file it", "File it now, thanks"],
-  ...["okay, file it", "Yes, just file it"],
+  ...["okay, file it", "Yes, just file it", "Go ahead, just file it.", "Just file it, go ahead"],
+  ...["Yes, only file it. Go ahead.", "Yeah let's do it, just file it", "just file"],
 ])("files on “%s”, and starts nothing", (words) => {
   expect(() => readYes(words)).toThrow(/ only says to file it$/);
 });

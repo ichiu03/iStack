@@ -93,7 +93,7 @@ frontier is the open ones whose prerequisites are settled.
   before and after, or a page to click through. It is one question.
 - "Go", "just file it", "your call" or the like ends the questions, even in the first message: settle the
   rest yourself, as marked guesses. It isn't a yes to a ticket they haven't heard; once they have, it is one to
-  filing that one ticket.
+  that one ticket.
 
 **When words can't settle it, make something.** For how a thing looks, reads or feels, offer a rough version;
 for a number or whether something works, measure it. Never do either in the call yourself, as it would end

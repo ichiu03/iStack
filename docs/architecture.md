@@ -4227,7 +4227,8 @@ never talks to it and can't tell whether one is on: it reads the drafts folders 
   - Whose yes it is and who can reach the route is as for autopilot ("Who can reach that"): no worker, checking agent, tried
     pull request or web page can. The skill says that only the user's own words on the call are one.
   - It is about the repo of the call's folder alone, by name (`whose.sh`): a ticket filed in any other isn't started.
-  - `stop.sh <number>` takes the yes back (`stopHeard`): as Undo does before the run is claimed, else as Stop does.
+  - `stop.sh <number>` takes the yes back (`stopHeard`): as Undo does before the run is claimed, as Stop does while it runs, and while its work is
+    checked by giving the user the ticket (`stopInReview`), so that nothing fixes or merges it. Once GitHub was asked to merge it, that is refused.
   - A new ticket from an agent's draft (`agent-drafts.sh --yes`) is still filed by the window's own way, and waits for Approve.
 
 ## Problems become drafts

@@ -246,6 +246,20 @@ export const unapprove = (store: TicketStore, key: TicketKey, now: Date) =>
     takeBack(store, ticket, now),
   );
 
+/**
+ * Takes the user's yes back while what the work made is checked, on a call: nothing fixes or merges it then, and
+ * the user has it. Refuses (409) once GitHub was asked to merge it.
+ */
+export const stopInReview = (store: TicketStore, key: TicketKey, now: Date) =>
+  onTicket(store, key, "in_review", "only a ticket in review stops here", (ticket) => {
+    const pr = prOf(store, ticket);
+    if (pr !== null && store.merge(key.repo, pr)?.state === "merging") {
+      throw new Refusal(409, `PR #${pr} is being merged right now, so it is too late to stop it`);
+    }
+    store.dropYes(ticket);
+    toUser(store, ticket, `you said stop while PR #${pr} was checked`, now);
+  });
+
 /** Has a route's reason say no longer that the user approved it on a call. */
 function dropHeard(store: TicketStore, { repo, number, route }: RoutedTicket): void {
   if (!route) return;
