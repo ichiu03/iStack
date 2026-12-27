@@ -60,7 +60,8 @@ for (const look of LOOKS) {
           ["shipped", count],
         ] as const) {
           const group = s.group(category);
-          await expect(group.locator(s.by(IDS.card))).toHaveCount(cards);
+          // The ones GitHub is asked for come later than the seeded ones, on a slow machine by seconds.
+          await expect(group.locator(s.by(IDS.card))).toHaveCount(cards, { timeout: 20_000 });
           const total = group.locator(s.by(IDS.groupCount));
           await expect(total).toContainText(String(cards));
           await expect(total).toBeInViewport({ ratio: 0.99 });
