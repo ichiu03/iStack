@@ -76,9 +76,9 @@ export function yesStands(store: TicketStore, { repo, number }: TicketKey): bool
 }
 
 /**
- * Whether the ticket's words, as they are `now` (the store's when left out), aren't the ones the user agreed
- * to. Its labels don't count, nor does it need a yes: one that came back to the user has none, and Review again
- * goes on with the text they said yes to, and the title it has then.
+ * Whether the ticket's words, as they are `now` (the store's when left out), aren't the ones its work may go in by:
+ * the title the user agreed to last, and the text they approved, which Review again doesn't. Its labels don't
+ * count, nor does it need a yes: one that came back to the user has none.
  */
 export function wordsChanged(
   store: TicketStore,
@@ -88,16 +88,20 @@ export function wordsChanged(
   const hash = now ? bodyFacts(now.body).hash : store.body(repo, number)?.hash;
   const title = now?.title ?? store.ticket(repo, number)?.title;
   const said = store.approvedBody(repo, number);
-  const agreed = store.agreedTitle(repo, number) ?? store.yes(repo, number)?.title;
-  return (said !== undefined && said.hash !== hash) || (agreed !== undefined && agreed !== title);
+  const agreed = store.agreed(repo, number);
+  return (said !== undefined && said.hash !== hash) || (!!agreed && agreed.title !== title);
 }
 
 /**
- * Whether a check of the ticket's PR waits for its old words, as nothing it passes could be merged. Not one the
- * user asked for themselves, with Review again or as they had it go on: such a ticket is in review without a yes.
+ * Whether a check of the ticket's PR waits for its old words: none is paid for of words the user hasn't had it go on
+ * by, with their yes, with Review again or as they had it go on, however it came to be in review.
  */
-export const checkWaits = (store: TicketStore, key: TicketKey): boolean =>
-  store.yes(key.repo, key.number) !== undefined && wordsChanged(store, key);
+export function checkWaits(store: TicketStore, { repo, number }: TicketKey): boolean {
+  const agreed = store.agreed(repo, number);
+  if (!agreed) return false;
+  const hash = store.body(repo, number)?.hash ?? null;
+  return agreed.title !== store.ticket(repo, number)?.title || agreed.body !== hash;
+}
 
 /**
  * Why a run the yes covers can't go on as the user said yes to it, in plain words; null when it can.

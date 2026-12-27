@@ -71,7 +71,7 @@ describe("a pick the user undoes", () => {
     await undo();
     expect(m.state()).toBe("in_review");
     await m.w.review();
-    expect(m.state()).toBe("awaiting_approval");
+    expect([m.state(), m.seen]).toEqual(["in_review", []]); // nor does a check of it begin
   });
 });
 

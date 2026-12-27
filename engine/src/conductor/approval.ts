@@ -151,9 +151,8 @@ function sayYes(store: TicketStore, key: TicketKey, saying: Saying): ApprovedTic
     const refused = approvalRefusal(store, ticket, version, input);
     if (refused) throw new Refusal(409, `ticket ${key.repo}#${key.number}'s ${refused}`);
     notes(ticket);
-    store.approveBody(key.repo, key.number);
     store.setState(key.repo, key.number, "approved", now);
-    store.keepYes(key);
+    store.keepYes(key, queuedTastes(store, key).length > 0);
     store.allowCloud(key); // a new yes asks GitHub again
     if (start) store.queueStart({ ...key, id: randomUUID(), due_at: at });
   });
@@ -220,7 +219,7 @@ function takeBack(store: TicketStore, ticket: RoutedTicket, now: Date): void {
   const used = isAgain(store, ticket);
   store.setState(repo, number, "awaiting_approval", now);
   if (picks) {
-    store.undoPickYes(ticket);
+    store.undoYes(ticket);
     store.undoTastes(ticket);
     store.setState(repo, number, "in_review", now);
     return;
@@ -302,7 +301,7 @@ export function sendBack(store: TicketStore, key: TicketKey, now: Date): RoutedT
   }
   return waiting(store, key, ({ route }) => {
     if (queuedTastes(store, key).length) {
-      store.undoPickYes(key);
+      store.undoYes(key);
       store.dropTastes(key);
       store.setState(key.repo, key.number, "in_review", now);
       return;

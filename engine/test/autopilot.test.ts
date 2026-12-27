@@ -14,8 +14,8 @@ import { FAKE_REPO } from "../../test-support/github-fake.ts";
 import { MINUTE } from "../../test-support/merge-world.ts";
 import { answer, rate, TICKET, type WorldOptions } from "../../test-support/review-world.ts";
 import { DOCS_TICKET } from "../../test-support/worker-fake.ts";
-import { ROUTES } from "../src/api.ts";
-import { autopilotMerges } from "../src/conductor/autopilot.ts";
+import { ROUTES, type Ticket } from "../src/api.ts";
+import { autopilotMerges, offerNow } from "../src/conductor/autopilot.ts";
 import { riskWaits } from "../src/conductor/group.ts";
 import { isOurs } from "../src/conductor/pr-waits.ts";
 import { withLock } from "../src/settings.ts";
@@ -105,8 +105,29 @@ describe("what autopilot covers", FLOW, () => {
     await w.turnOn();
     w.inStore((store) => store.keepPickYes(key(7)));
     expect(covered()).toEqual([8]);
-    w.inStore((store) => store.undoPickYes(key(7)));
+    w.inStore((store) => store.undoYes(key(7)));
     expect(covered()).toEqual([8]);
+  });
+
+  it("isn't offered for a ticket whose work waits for its old title, whatever the user picked since", async () => {
+    for (const number of [7, 8]) await w.approve(number);
+    const offered = () => w.inStore((s) => offerNow(s, FAKE_REPO)?.tickets.map((t) => t.number));
+    const {
+      state: _,
+      created_at: __,
+      updated_at: ___,
+      ...was
+    } = w.inStore((store) => store.ticket(FAKE_REPO, 7) as Ticket);
+    w.inStore((store) => {
+      store.upsert({ ...was, title: "Something else" }, w.clock.now);
+      store.keepPickYes(key(7));
+    });
+    expect(offered()).toEqual([8]);
+    w.inStore((store) => {
+      store.upsert(was, w.clock.now);
+      store.undoYes(key(7));
+    });
+    expect(offered()).toEqual([7, 8]);
   });
 
   it("is over once the ticket's merge was undone", async () => {

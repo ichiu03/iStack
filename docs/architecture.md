@@ -53,7 +53,7 @@ process calls the engine.
   `decision_logs` table),
   `reviews.ts` (`Reviews`: the watch that has each in-review PR
   reviewed), `again.ts` (a ticket's next try, last look, and when neither starts by itself),
-  `again-rows.ts` (its `yeses`, `yeses_before_picks`, `agreed_titles`, `last_looks`, `resumed_runs`, `own_commits` and `left_conversations` tables), `conversations.ts` (where a
+  `again-rows.ts` (its `yeses`, `yeses_before_picks`, `agreed`, `agreed_before`, `last_looks`, `resumed_runs`, `own_commits` and `left_conversations` tables), `conversations.ts` (where a
   ticket's conversation is kept), `cloud-adapter.ts` (the Claude Code adapter's run on GitHub's machines),
   `cloud-kept.ts` (what an engine keeps of one on disk), `private-file.ts` (files for the user alone), `cloud-parcel.ts` (all a run is
   asked, encrypted), `cloud-send.ts` (the step that sends a run's work while it works), `cloud-names.ts` (under which names),
@@ -1259,7 +1259,8 @@ What keeps them apart:
   - Approve sends the `version` the user saw, and refuses (409) when the route changed since,
     when its agent can no longer take work (switched off, or no adapter), or when its `github`
     isn't `open`, so a stale queue can't approve something other than what was shown. Un-approve
-    moves an `approved` ticket back to `awaiting_approval`, route unchanged, any start of it cancelled. Reassign takes an agent and a model key, refused (400) unless it is
+    moves an `approved` ticket back to `awaiting_approval`, route unchanged, any start of it cancelled, and what was approved with
+    it as it was before ("One agent per ticket"). Reassign takes an agent and a model key, refused (400) unless it is
     one of the choices; effort is low, medium or high only. Both keep the state and append to the
     reason ("reassigned by the user to claude-code/hard_design", "effort high, set by the user").
     Send back moves to `needs_user` with the reason "sent back by the user; it was: …". The report
@@ -1921,12 +1922,14 @@ still commented out. No other job in that file takes a dispatch, so none hands a
 - The yes (`yeses`): kept as the user approves, with the ticket's title and labels then and its last run.
   Gone once they undo it or press Stop (at the press), and whenever the ticket goes to `needs_user`, `new`
   or `merged`; after a merge the engine made it stays until the default branch's checks passed on that
-  merge, since it may come back ("When main breaks"). An approval that is undone before its run brings
-  back what `yes_again` said (`waited`). A pick of another answer is a yes to that alone: the one before it
-  is kept aside (`yeses_before_picks`), and stands again if the pick is undone or let go, unless the user
-  has said yes in between. The title the user agreed to last (`agreed_titles`) outlives the yes: each yes but a
-  pick's sets it, and so does their word that sends the ticket back to review. A next try needs a new yes, which
-  `yes_again` explains, when:
+  merge, since it may come back ("When main breaks"). A pick of another answer is a yes to that alone.
+- The words the user agreed to, the ticket's title and text together, outlive the yes. An approval sets them (`keepYes`: `agreed`, and
+  the approved text in `bodies`); a pick doesn't. Their word that sends a ticket of theirs back to review sets `agreed` alone:
+  its text isn't approved by that ("One at a time" and merging go by the approved one).
+- Taking a yes back takes its words back too (`undoYes`): before an approval or a pick, the yes and the words there were are kept aside
+  (`yeses_before_picks`, `agreed_before`), and stand again once it is undone before its run, or the pick is undone or let go; so does what
+  `yes_again` said. An approval that a waiting pick needed goes with that pick.
+- A next try needs a new yes, which `yes_again` explains, when:
   - the ticket's title, text or labels changed since, its issue isn't open for work, or its agent or
     model is no longer there. Looked at as it is queued and again, on GitHub's newest facts, at the claim;
   - its PR waits for the user (`prWaits`, by merging by itself's own rules: their label, high or unknown
@@ -3265,10 +3268,12 @@ skips nothing else: CI, the fresh agent, the newest code and the high-risk list 
   waits for them (`wordsChanged`, `again.ts`). `readiness` holds GitHub's words now against the yes, so it
   makes no difference whether iStack has synced the edit, and the claim holds the store's against it once
   more. The ticket and the report say so (`CHANGED`, `pr-waits.ts`): its old text put back lets it merge,
-  or the user merges it. A check that runs goes on, but none begins once iStack has synced the edit (`checkWaits`): the
+  or the user merges it. A check that runs goes on, but none begins once iStack has synced the edit (`checkWaits`), however the
+  ticket came to be in review, such as by a push after the user stopped its fix: the
   ticket is under "Needs you" for that too, and its turn is over. One the user asks for with Review again, or as they
-  have it go on without the outside reviewer, is paid for all the same: that is their yes to the title the ticket
-  has then, and the text stays the one they approved. Labels don't count here: the risk is read by itself. What is
+  have it go on without the outside reviewer or ask that one again, is paid for all the same: that is their yes to the title the ticket
+  has then, and the text to merge by stays the one they approved. iStack asks GitHub how the ticket reads as they press
+  (`goingOn`, `server.ts`), and goes by what it knows when GitHub can't say within 10 seconds. Labels don't count here: the risk is read by itself. What is
   left is an edit between that last read of GitHub and the merge, a few seconds, unless a sync has seen it.
 - Its risk (`changeRisk`, `conductor/risk.ts`) is the higher of the ticket's label and what
   `.istack/risk.yaml`'s `paths:` make of the files GitHub lists for the PR, a rename by both its names.

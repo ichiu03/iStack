@@ -15,7 +15,7 @@ import type {
   TicketState,
 } from "../api.ts";
 import { plain } from "../review/plain.ts";
-import { yesStands } from "./again.ts";
+import { wordsChanged, yesStands } from "./again.ts";
 import { prOf } from "./approval.ts";
 import type { AutopilotEnd } from "./autopilot-rows.ts";
 import { namedTests } from "./named-tests.ts";
@@ -57,9 +57,13 @@ export const builtWords = (store: TicketStore, key: TicketKey): { unasked?: stri
 /** The states in which the user's yes to a ticket is being used. */
 const APPROVED: readonly TicketState[] = ["approved", "running", "in_review"];
 
-/** Whether the user's yes to the ticket as it reads now stands: what "approved by then" means. */
-function standsApproved(store: TicketStore, { repo, number, state, github }: RoutedTicket) {
-  return yesStands(store, { repo, number }) && github === "open" && APPROVED.includes(state);
+/**
+ * Whether the user's yes to the ticket as it reads now stands: what "approved by then" means. One to a pick of another
+ * answer alone isn't that when the ticket's words had changed by then, as its work waits for the old ones.
+ */
+function standsApproved(store: TicketStore, ticket: RoutedTicket) {
+  const stands = yesStands(store, ticket) && !wordsChanged(store, ticket);
+  return stands && ticket.github === "open" && APPROVED.includes(ticket.state);
 }
 
 /**

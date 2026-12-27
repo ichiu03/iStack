@@ -77,6 +77,25 @@ describe("a ticket that changed while it was in review", FLOW, () => {
   });
 });
 
+/** The store is as an iStack left it that didn't keep the words the user agreed to. */
+const fromBefore = () => sqlOn(m.w.file("conductor.db"), "DELETE FROM agreed");
+/** The user picks another answer of the finished work's. */
+const pick = async () => {
+  m.w.inStore((store) => store.keepTastes({ ...m.w.key, attempt: 1 }, [TASTE]));
+  await m.ask("POST", ROUTES.conductorTaste, { ...m.w.key, attempt: 1, place: 0, choice: 1 });
+};
+const undo = async () =>
+  expect((await m.ask("POST", ROUTES.conductorUnapprove, m.w.key)).status).toBe(200);
+/** Nothing is checked, but for `checked` so far, nor merged, however often iStack looks. */
+const waits = async (checked: number) => {
+  for (let n = 0; n < 2; n++) {
+    await m.w.review();
+    await look(m);
+  }
+  expect([m.state(), m.seen.length]).toEqual(["in_review", checked]);
+  kept();
+};
+
 /** The ticket reads otherwise from now on, and iStack knows; answers what puts it back. */
 async function edited(part: "title" | "body") {
   const { issue } = m.w.github;
@@ -124,7 +143,7 @@ describe("a ticket that changed before its check began", FLOW, () => {
   it("is the user's too by a yes from before iStack kept the title", async () => {
     m = await mergeWorld([ship]);
     await m.set("on");
-    sqlOn(m.w.file("conductor.db"), "DELETE FROM agreed_titles");
+    fromBefore();
     await edited("title");
     await m.w.review();
     expect(await look(m)).toBeNull();
@@ -136,9 +155,8 @@ describe("a ticket that changed before its check began", FLOW, () => {
     m = await mergeWorld([ship, ship]);
     await m.set("on");
     await m.w.review();
-    m.w.inStore((store) => store.keepTastes({ ...m.w.key, attempt: 1 }, [TASTE]));
     const putBack = await edited("title");
-    await m.ask("POST", ROUTES.conductorTaste, { ...m.w.key, attempt: 1, place: 0, choice: 1 });
+    await pick();
     await m.w.run();
     const [picked] = m.w.inStore((store) => store.tastes(m.w.key.repo, m.w.key.number));
     expect(picked).toMatchObject({ current: 1 });
@@ -150,6 +168,93 @@ describe("a ticket that changed before its check began", FLOW, () => {
     await checksAndMerges();
   });
 });
+
+describe("a yes the user took back", FLOW, () => {
+  it("to a changed ticket whose pick waited is none to its words, and the one before the pick stands", async () => {
+    m = await mergeWorld([ship]);
+    await m.set("on");
+    await pick();
+    const { issue } = m.w.github;
+    const { title, body } = issue;
+    Object.assign(issue, {
+      title: "Something else",
+      body: `${body}\nAnd what nobody has built.\n`,
+    });
+    await m.ask("POST", ROUTES.conductorDispatch, m.w.key);
+    expect(m.state()).toBe("awaiting_approval");
+    await m.w.approve();
+    await undo();
+    await waits(0);
+    Object.assign(issue, { title, body });
+    await m.w.sync();
+    await checksAndMerges();
+  });
+
+  it.each(["title", "body"] as const)(
+    "to the fix of a changed ticket is none to its new %s, whoever fixes it then",
+    async (part) => {
+      m = await mergeWorld([fix, ship]);
+      await m.set("on");
+      await m.w.review();
+      await undo(); // the fix that iStack queued by itself
+      const putBack = await edited(part);
+      expect((await m.w.approve()).status).toBe(200);
+      await undo();
+      expect(m.state()).toBe("awaiting_approval");
+      await m.w.push({ "mine.md": "Theirs.\n" });
+      await waits(1);
+      await putBack();
+      await checksAndMerges();
+    },
+  );
+
+  it("leaves why the ticket waited for it", async () => {
+    m = await mergeWorld([fix]);
+    await m.w.review();
+    m.w.github.issue.body = "Another thing altogether.";
+    await m.ask("POST", ROUTES.conductorDispatch, m.w.key);
+    const why = async () => (await m.w.board()).tickets[0]?.yes_again;
+    const before = await why();
+    expect([m.state(), before]).toEqual(["awaiting_approval", expect.any(String)]);
+    await m.w.approve();
+    await undo();
+    expect(await why()).toEqual(before);
+  });
+});
+
+describe("a pick in a store from before iStack kept what the user agreed to", FLOW, () => {
+  it.each(["before", "after"] as const)(
+    "is no yes to the title the ticket had by then, made %s the update",
+    async (when) => {
+      m = await mergeWorld([ship]);
+      await m.set("on");
+      const putBack = await edited("title");
+      if (when === "after") fromBefore();
+      await pick();
+      if (when === "before") fromBefore();
+      await m.w.run();
+      await waits(0);
+      await putBack();
+      await checksAndMerges();
+    },
+  );
+});
+
+it(
+  "pays for no check of a changed ticket whose fix the user stopped, whoever fixes it then",
+  FLOW,
+  async () => {
+    m = await mergeWorld([fix, ship]);
+    await m.set("on");
+    await m.w.review();
+    await undo();
+    const putBack = await edited("title");
+    await m.w.push({ "mine.md": "Theirs.\n" });
+    await waits(1);
+    await putBack();
+    await checksAndMerges();
+  },
+);
 
 describe("Review again", FLOW, () => {
   const again = async () => expect((await m.w.reviewAgain()).status).toBe(200);
@@ -171,6 +276,35 @@ describe("Review again", FLOW, () => {
     await putBack();
     expect(await look(m)).toBeNull();
     expect(m.state()).toBe("merged");
+  });
+
+  it("is a yes to a title that no sync has seen yet", async () => {
+    await users();
+    m.w.github.issue.title = "As the user has it now";
+    await again();
+    await m.w.sync();
+    await checksAndMerges();
+  });
+
+  it("counts too when GitHub can't say how the ticket reads", async () => {
+    await users();
+    m.w.github.fail = ([noun]) => {
+      if (noun === "issue") throw new Error("dial tcp: no route to host");
+    };
+    await again();
+    m.w.github.fail = () => {};
+    await checksAndMerges();
+  });
+
+  it("is none to a text that changes after it: no check of that begins", async () => {
+    await users();
+    await edited("body");
+    await again();
+    const putBack = await edited("body");
+    await waits(0);
+    await putBack();
+    await m.w.review();
+    expect(m.seen).toHaveLength(1);
   });
 
   it("gets its check though the text changed before it, but no merge", async () => {
@@ -231,8 +365,7 @@ describe("a Stop as the run hands in", FLOW, () => {
   it("does the same for the answer they had picked", async () => {
     m = await mergeWorld([ship]);
     await m.set("on");
-    m.w.inStore((store) => store.keepTastes({ ...m.w.key, attempt: 1 }, [TASTE]));
-    await m.ask("POST", ROUTES.conductorTaste, { ...m.w.key, attempt: 1, place: 0, choice: 1 });
+    await pick();
     await stoppedLate();
     expect(m.w.inStore((s) => s.tastes(m.w.key.repo, m.w.key.number))).toMatchObject([
       { current: 1 },

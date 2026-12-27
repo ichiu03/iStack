@@ -1,11 +1,14 @@
-// What the store keeps so that one yes covers a ticket's next tries (again.ts): the user's yes, with
-// what they said it to, and the title they agreed to last; the one last look after the last failed try; which
-// runs went on with an earlier one's conversation (conversations.ts), and which conversations couldn't be
-// deleted; and the commits iStack itself put on a ticket's PR. See docs/architecture.md, "One agent per ticket".
-import type { DatabaseSync } from "node:sqlite";
+// What the store keeps so that one yes covers a ticket's next tries (again.ts): the user's yes, the words they
+// agreed to last, and both as they were before that; the one last look after the last failed try; which runs went
+// on with an earlier one's conversation (conversations.ts), and which conversations couldn't be deleted; and the
+// commits iStack itself put on a ticket's PR. See docs/architecture.md, "One agent per ticket".
+import type { DatabaseSync, StatementSync } from "node:sqlite";
 import type { TicketKey } from "../api.ts";
 
-/** Made when missing as a store is opened, as `sent_back` is: an engine without them opens the store. */
+/**
+ * Made when missing as a store is opened, as `sent_back` is: an engine without them opens the store. `waited` is
+ * such an older engine's; `yeses_before_picks` holds the yes from before an approval too.
+ */
 export const AGAIN_TABLES = `CREATE TABLE IF NOT EXISTS yeses (
     repo TEXT NOT NULL,
     number INTEGER NOT NULL,
@@ -28,10 +31,21 @@ export const AGAIN_TABLES = `CREATE TABLE IF NOT EXISTS yeses (
     PRIMARY KEY (repo, number),
     FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
   ) STRICT;
-  CREATE TABLE IF NOT EXISTS agreed_titles (
+  CREATE TABLE IF NOT EXISTS agreed (
     repo TEXT NOT NULL,
     number INTEGER NOT NULL,
     title TEXT NOT NULL,
+    body TEXT,
+    PRIMARY KEY (repo, number),
+    FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS agreed_before (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    title TEXT,
+    body TEXT,
+    approved TEXT,
+    approved_text TEXT,
     PRIMARY KEY (repo, number),
     FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
   ) STRICT;
@@ -70,12 +84,16 @@ export const AGAIN_TABLES = `CREATE TABLE IF NOT EXISTS yeses (
 export interface Yes {
   /** Whether the ticket's title and labels are still those it was said to. */
   same: boolean;
-  /** The title it was said to. */
-  title: string;
   /** The ticket's last run when it was said: the runs after it are the ones it covers. */
   after: number;
   /** Why the next try needs a new yes all the same, in plain words, once it does. */
   waits: string | null;
+}
+
+/** The words the user last had a ticket go on by: its title, and the hash of its text. */
+export interface Agreed {
+  title: string;
+  body: string | null;
 }
 
 /** The last look a ticket gets after its last failed try. */
@@ -90,25 +108,23 @@ type AttemptOf = TicketKey & { attempt: number };
 
 export interface AgainStore {
   /**
-   * Keeps the user's yes, to the ticket as the store has it now, in place of any before it. Why that one
-   * no longer did is kept beside it (`waited`), for undoYes.
+   * Keeps the user's yes, to the ticket as the store has it now, in place of any before it, and its title and text
+   * as what they approved. That yes and those words are kept aside for undoYes; not when this one lets a pick that
+   * waits be made (`forPick`), as undoing that goes back to before the pick.
    */
-  keepYes(key: TicketKey): void;
-  /** The same for a pick of another answer, which is a yes to that alone: the one before it is kept aside. */
+  keepYes(key: TicketKey, forPick?: boolean): void;
+  /** The same for a pick of another answer, which is a yes to that alone, and to no words. */
   keepPickYes(key: TicketKey): void;
-  /** Takes a pick's yes back: the one before it stands again, unless the user has said yes since. */
-  undoPickYes(key: TicketKey): void;
-  yes(repo: string, number: number): Yes | undefined;
-  /**
-   * Notes the ticket's title as the one the user agrees to: with each yes but a pick's, which is to that answer
-   * alone, and as they have its pull request go on. It outlives the yes.
-   */
-  agreeTitle(key: TicketKey): void;
-  /** That title; undefined for a ticket whose last yes is from before it was kept. */
-  agreedTitle(repo: string, number: number): string | undefined;
-  dropYes(key: TicketKey): void;
-  /** Takes back a yes no run has used: what the ticket waited for before it, if anything, stands again. */
+  /** Takes back a yes no run has used, or a pick's: the yes and the words from before it stand again. */
   undoYes(key: TicketKey): void;
+  yes(repo: string, number: number): Yes | undefined;
+  /** Notes that the user approved the issue body as last synced: keepYes does. By itself it is only for tests. */
+  approveBody(repo: string, number: number): void;
+  /** Notes the ticket's words as the ones the user has it go on by, as keepYes does. They outlive the yes. */
+  agree(key: TicketKey): void;
+  /** Those words; undefined when nobody knows, as for a ticket an older iStack put back in review. */
+  agreed(repo: string, number: number): Agreed | undefined;
+  dropYes(key: TicketKey): void;
   /** Notes why the ticket's next try needs a new yes, for the window; null for nothing to say. */
   setYesWaits(key: TicketKey, why: string | null): void;
   keepLastLook(key: TicketKey, why: string): void;
@@ -142,12 +158,11 @@ const LABELS = "json_array(type, risk, size, complexity)";
 export function againStore(db: DatabaseSync): AgainStore {
   const key = "WHERE repo = :repo AND number = :number";
   const keep = db.prepare(
-    `INSERT OR REPLACE INTO yeses (repo, number, title, labels, after, waited)
-      SELECT repo, number, title, ${LABELS}, (SELECT coalesce(max(attempt), 0) FROM attempts ${key}),
-        (SELECT waits FROM yeses ${key})
+    `INSERT OR REPLACE INTO yeses (repo, number, title, labels, after)
+      SELECT repo, number, title, ${LABELS}, (SELECT coalesce(max(attempt), 0) FROM attempts ${key})
       FROM tickets ${key}`,
   );
-  const whole = "repo, number, title, labels, after, waits, waited";
+  const whole = "repo, number, title, labels, after, waits";
   const setAside = db.prepare(
     `INSERT INTO yeses_before_picks (${whole}) SELECT ${whole} FROM yeses ${key}`,
   );
@@ -156,17 +171,36 @@ export function againStore(db: DatabaseSync): AgainStore {
   );
   const dropAside = db.prepare(`DELETE FROM yeses_before_picks ${key}`);
   const yes = db.prepare(
-    `SELECT yeses.title = tickets.title AND yeses.labels = ${LABELS} AS same,
-      yeses.title, after, waits FROM yeses JOIN tickets USING (repo, number) ${key}`,
+    `SELECT yeses.title = tickets.title AND yeses.labels = ${LABELS} AS same, after, waits
+      FROM yeses JOIN tickets USING (repo, number) ${key}`,
   );
+  const approve = db.prepare(`UPDATE bodies SET approved = hash, approved_text = text ${key}`);
+  const withBody = "LEFT JOIN bodies USING (repo, number)";
   const agree = db.prepare(
-    `INSERT OR REPLACE INTO agreed_titles SELECT repo, number, title FROM tickets ${key}`,
+    `INSERT OR REPLACE INTO agreed SELECT repo, number, title, hash FROM tickets ${withBody} ${key}`,
   );
-  const agreed = db.prepare(`SELECT title FROM agreed_titles ${key}`);
+  // An older iStack kept no words but the yes's own; a pick's isn't to them, but the one kept aside for it is.
+  const agreed = db.prepare(
+    `SELECT title, body FROM agreed ${key}
+      UNION ALL SELECT coalesce(aside.title, yeses.title), approved FROM yeses
+        LEFT JOIN yeses_before_picks AS aside USING (repo, number) ${withBody} ${key} LIMIT 1`,
+  );
+  const wordsAside = db.prepare(
+    `INSERT OR REPLACE INTO agreed_before
+      SELECT repo, number, agreed.title, agreed.body, approved, approved_text
+      FROM tickets LEFT JOIN agreed USING (repo, number) ${withBody} ${key}`,
+  );
+  const had = db.prepare(`SELECT title FROM agreed_before ${key}`);
+  const textBack = db.prepare(
+    `UPDATE bodies SET (approved, approved_text) =
+      (SELECT approved, approved_text FROM agreed_before ${key}) ${key}`,
+  );
+  const disagree = db.prepare(`DELETE FROM agreed ${key}`);
+  const wordsBack = db.prepare(
+    `INSERT INTO agreed SELECT repo, number, title, body FROM agreed_before ${key} AND title IS NOT NULL`,
+  );
+  const dropWords = db.prepare(`DELETE FROM agreed_before ${key}`);
   const dropYes = db.prepare(`DELETE FROM yeses ${key}`);
-  const undo = db.prepare(
-    `UPDATE yeses SET waits = waited, waited = NULL ${key} AND waited IS NOT NULL`,
-  );
   const waits = db.prepare(`UPDATE yeses SET waits = :why ${key}`);
   const look = db.prepare(
     "INSERT OR REPLACE INTO last_looks (repo, number, why) VALUES (:repo, :number, :why)",
@@ -192,33 +226,25 @@ export function againStore(db: DatabaseSync): AgainStore {
   const left = db.prepare("SELECT repo, number FROM left_conversations ORDER BY repo, number");
   const only = ({ repo, number }: TicketKey) => ({ repo, number });
   const runKey = ({ repo, number, attempt }: AttemptOf) => ({ repo, number, attempt });
+  const inOrder = (of: TicketKey, ...all: StatementSync[]) => {
+    for (const one of all) one.run(only(of));
+  };
+  const aside = [dropAside, setAside, wordsAside];
   return {
-    keepYes(of) {
-      dropAside.run(only(of));
-      keep.run(only(of));
-      agree.run(only(of));
-    },
-    keepPickYes(of) {
-      dropAside.run(only(of));
-      setAside.run(only(of));
-      keep.run(only(of));
-    },
-    undoPickYes(of) {
-      dropYes.run(only(of));
-      bringBack.run(only(of));
-      dropAside.run(only(of));
+    keepYes: (of, forPick = false) => inOrder(of, ...(forPick ? [] : aside), keep, approve, agree),
+    keepPickYes: (of) => inOrder(of, ...aside, keep),
+    undoYes(of) {
+      inOrder(of, dropYes, bringBack, dropAside);
+      if (had.get(only(of))) inOrder(of, textBack, disagree, wordsBack, dropWords);
     },
     yes(repo, number) {
       const row = yes.get({ repo, number }) as (Yes & { same: unknown }) | undefined;
       return row && { ...row, same: Boolean(row.same) };
     },
-    agreeTitle: (of) => agree.run(only(of)),
-    agreedTitle: (repo, number) =>
-      (agreed.get({ repo, number }) as { title: string } | undefined)?.title,
+    approveBody: (repo, number) => approve.run({ repo, number }),
+    agree: (of) => agree.run(only(of)),
+    agreed: (repo, number) => agreed.get({ repo, number }) as Agreed | undefined,
     dropYes: (of) => dropYes.run(only(of)),
-    undoYes(of) {
-      if (undo.run(only(of)).changes === 0) dropYes.run(only(of));
-    },
     setYesWaits: (of, why) => waits.run({ ...only(of), why }),
     keepLastLook: (of, why) => look.run({ ...only(of), why }),
     lastLook: (repo, number) => oneLook.get({ repo, number }) as LastLook | undefined,

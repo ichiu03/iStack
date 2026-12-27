@@ -2023,7 +2023,8 @@ export interface RoughView {
  *     back `in_review`; so is an `in_review` ticket's pick that couldn't be made
  *   On others:
  *   - POST conductorUnapprove {repo, number}: an `approved` ticket back to `awaiting_approval`, its
- *     start cancelled; one that waits to be changed as conductorTaste says, back to `in_review` instead
+ *     start cancelled, and what was approved with it as it was before; one that waits to be changed as
+ *     conductorTaste says, back to `in_review` instead
  *   - POST conductorTaste {repo, number, attempt, place, choice}: another answer, by its place in the
  *     `options`, to a question of taste (TasteView): TasteAnswer. On an `in_review` ticket whose PR is
  *     open: to `approved`, its start queued as with `start: true`, for the same agent to change that PR;

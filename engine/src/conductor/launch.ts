@@ -1,7 +1,7 @@
 // Launching a run: what the user's Run (server.ts) and an approval that starts the work (starts.ts)
 // share. See docs/architecture.md, "Runs".
 import type { Attempt, RoutedTicket, TicketKey } from "../api.ts";
-import { forRepo, type Gh } from "../gh.ts";
+import type { Gh } from "../gh.ts";
 import type { Holds } from "../repos.ts";
 import { type PrView, readCi, viewPr } from "../review/gather.ts";
 import { CLASH, OUTSIDE } from "../review/result.ts";
@@ -13,7 +13,7 @@ import { prWaits } from "./pr-waits.ts";
 import { routingInput } from "./route.ts";
 import type { Runner } from "./run.ts";
 import { bodyFacts, type PendingFix, Refusal, type TicketStore } from "./store.ts";
-import { fetchIssue } from "./sync.ts";
+import { syncTicket } from "./sync.ts";
 import { changeOf } from "./taste.ts";
 import { mainFirst } from "./undo-words.ts";
 import { askAwaited } from "./waits.ts";
@@ -143,9 +143,7 @@ export async function launch(
   const asking = { now: () => runner.now(), since: since ?? runner.now(), signal };
   const { repo, number } = key;
   if (!store.ticket(repo, number)) throw new Refusal(404, `no ticket ${repo}#${number}`);
-  const issue = await fetchIssue(forRepo(deps.gh, repo), repo, number);
-  store.upsert(issue.facts, runner.now());
-  store.setBody(repo, number, issue.body);
+  const issue = await syncTicket(store, deps.gh, key, () => runner.now());
   const [input, owner, login, { names }, cloud] = await Promise.all([
     routingInput(deps.registryFile, deps.settingsFile, runner.agents),
     runner.owner(),

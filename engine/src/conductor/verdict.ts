@@ -225,7 +225,7 @@ export function keepOutside(
 export function toReview(store: TicketStore, { repo, number }: TicketKey, now: Date): void {
   const state = store.ticket(repo, number)?.state;
   if (state === "approved") store.setState(repo, number, "awaiting_approval", now);
-  if (state === "needs_user") store.agreeTitle({ repo, number });
+  if (state === "needs_user") store.agree({ repo, number });
   if (state !== "in_review") store.setState(repo, number, "in_review", now);
 }
 

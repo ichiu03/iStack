@@ -359,8 +359,6 @@ export interface TicketStore
   setBody(repo: string, number: number, body: string): void;
   /** The issue's body as last synced, and the hash the user approved. */
   body(repo: string, number: number): IssueBody | undefined;
-  /** Notes that the user approved the issue body as last synced. */
-  approveBody(repo: string, number: number): void;
   /** The issue body the user approved, or undefined when none was. */
   approvedBody(repo: string, number: number): ApprovedBody | undefined;
   /** The fix the ticket's latest review asked for, or null when it asked for none. */
@@ -551,7 +549,6 @@ function storeOn(db: DatabaseSync, file: string): TicketStore {
       excerpt = excluded.excerpt, text = excluded.text`,
   );
   const oneBody = db.prepare(`SELECT hash, excerpt, approved, text FROM bodies ${key}`);
-  const approveBody = db.prepare(`UPDATE bodies SET approved = hash, approved_text = text ${key}`);
   const approvedBody = db.prepare(
     `SELECT approved AS hash, approved_text AS text FROM bodies ${key} AND approved IS NOT NULL`,
   );
@@ -709,7 +706,6 @@ function storeOn(db: DatabaseSync, file: string): TicketStore {
     },
     setBody: (repo, number, body) => putBody.run({ repo, number, body, ...bodyFacts(body) }),
     body: (repo, number) => oneBody.get({ repo, number }) as IssueBody | undefined,
-    approveBody: (repo, number) => approveBody.run({ repo, number }),
     approvedBody: (repo, number) => approvedBody.get({ repo, number }) as ApprovedBody | undefined,
     pendingFix(repo, number) {
       const last = reviews.latestReview(repo, number);

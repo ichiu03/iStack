@@ -1,6 +1,6 @@
 // Sync: pull open `status:triage` issues from GitHub into the ticket store. Idempotent, and it
 // never deletes: an issue that closed or lost the label is marked so.
-import type { GithubStatus, SyncResult, Ticket } from "../api.ts";
+import type { GithubStatus, SyncResult, Ticket, TicketKey } from "../api.ts";
 import { forRepo, type Gh, labelValue, ticketLabels } from "../gh.ts";
 import type { TicketFacts, TicketStore } from "./store.ts";
 import type { AwaitedStatus } from "./wait-rows.ts";
@@ -61,6 +61,19 @@ export async function fetchIssue(gh: Gh, repo: string, number: number) {
     await gh(["issue", "view", String(number), "--json", `${LIST_FIELDS},author`]),
   ) as Issue;
   return { facts: facts(repo, issue), body: issue.body ?? "", author: issue.author?.login ?? "" };
+}
+
+/** Keeps what GitHub says now of one ticket, and answers it. */
+export async function syncTicket(
+  store: TicketStore,
+  anyRepoGh: Gh,
+  { repo, number }: TicketKey,
+  now: () => Date,
+) {
+  const issue = await fetchIssue(forRepo(anyRepoGh, repo), repo, number);
+  store.upsert(issue.facts, now());
+  store.setBody(repo, number, issue.body);
+  return issue;
 }
 
 /**

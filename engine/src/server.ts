@@ -69,7 +69,7 @@ import { evidenceShown, settlePr } from "./conductor/reviews.ts";
 import { refreshWaiting, requeue, routeTickets, routingInput } from "./conductor/route.ts";
 import { inStore, openStore, Refusal, type TicketStore } from "./conductor/store.ts";
 import { checksOff, heldByChecks } from "./conductor/switched-off.ts";
-import { syncTickets } from "./conductor/sync.ts";
+import { syncTicket, syncTickets } from "./conductor/sync.ts";
 import { draftedTaste, pickTaste } from "./conductor/taste.ts";
 import { heldAs, mainView } from "./conductor/undo-words.ts";
 import { reviewAgain, reviewsState } from "./conductor/verdict.ts";
@@ -466,6 +466,24 @@ function decision(decide: Decide): Handler {
   };
 }
 
+/** How long GitHub may take to say how a ticket reads, before the user's press goes on without that. */
+const READS_MS = 10_000;
+
+/**
+ * A press that has the pull request of a ticket that is the user's go on. That is their word on the ticket as it
+ * reads now, so GitHub is asked first, which may know of an edit no sync has seen; the press counts all the same
+ * when it can't say.
+ */
+const goingOn = (decide: Decide) =>
+  decision(async (store, key, body, options) => {
+    if (store.ticket(key.repo, key.number)?.state === "needs_user") {
+      const late = AbortSignal.timeout(READS_MS);
+      const gh: Gh = (args) => options.gh(args, late);
+      await syncTicket(store, gh, key, () => clock(options)).catch(() => {});
+    }
+    return decide(store, key, body, options);
+  });
+
 /** Does `work`, answering a `Refusal`'s status and message. */
 async function orRefuse(res: ServerResponse, work: () => Promise<void>): Promise<void> {
   try {
@@ -561,7 +579,7 @@ const postEffort = decision(async (store, key, { effort }) => {
 });
 
 /** The user's Review again on a ticket sent to them, while its PR is open. */
-const postReviewAgain = decision(async (store, key, _body, options) => {
+const postReviewAgain = goingOn(async (store, key, _body, options) => {
   const { state, why } = await reviewsState(store, key.repo, options.registryFile);
   if (state === "off") {
     const fix = why ?? "set enabled: true under review: in .istack/agents.yaml first";
@@ -1081,10 +1099,10 @@ const HANDLERS: Record<string, Handler> = {
     sendBack(store, key, new Date()),
   ),
   [`POST ${ROUTES.conductorDispatch}`]: postDispatch,
-  [`POST ${ROUTES.conductorWithoutOutside}`]: decision(async (store, key, _body, options) =>
+  [`POST ${ROUTES.conductorWithoutOutside}`]: goingOn(async (store, key, _body, options) =>
     goWithout(store, key, clock(options)),
   ),
-  [`POST ${ROUTES.conductorAskOutside}`]: decision(async (store, key, _body, options) =>
+  [`POST ${ROUTES.conductorAskOutside}`]: goingOn(async (store, key, _body, options) =>
     askAgain(store, key, clock(options)),
   ),
   [`POST ${ROUTES.conductorReviewAgain}`]: postReviewAgain,
