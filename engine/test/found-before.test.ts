@@ -7,7 +7,7 @@ import {
   PLAIN,
   RISKY,
 } from "../../test-support/group-world.ts";
-import { look } from "../../test-support/proven-change.ts";
+import { look, safely } from "../../test-support/proven-change.ts";
 import { answer } from "../../test-support/review-world.ts";
 import type { ReviewInput } from "../src/review/port.ts";
 
@@ -96,8 +96,9 @@ it(
   "tells a whole group again, and only once the one that looks after a small fix",
   FLOW,
   async () => {
+    const safe = safely(); // as each of them has to say of a high-risk change
     for (const isSmall of [false, true]) {
-      g = await groupWorld([ship, fail, ship, ship, ship, ship], RISKY);
+      g = await groupWorld([safe, fail, safe, safe, safe, safe], RISKY);
       const { head } = g.w.github;
       if (isSmall) g.since.set(head, changed(2, "a.ts"));
       await g.fixed();
