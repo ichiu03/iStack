@@ -166,8 +166,9 @@ After the yes, `<folder> --file --only 01`, with `--to <that repo>` if it said o
 they agreed to new labels. File what a ticket waits for before it. Give the link, and say that work starts once
 they approve it in the window.
 
-Before you change a filed ticket, read it and say its title, and its repo too when a dry run names one. Change only
-one of that repo: the same number in another is another ticket, and the user changes that one on GitHub.
+Before you change a filed ticket, read it and say its title, and its repo, which
+`gh issue view <number> --json url,title,body` shows. Leave another repo's to the user, in the window with that
+repo on show: the same number here is another ticket.
 
 ## Credits
 "Reframe first" is adapted from `reframe` in Lauren Tan's pstack

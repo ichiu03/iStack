@@ -14,10 +14,8 @@ import { OWN, SECOND } from "../../test-support/repo-pair.ts";
 import { seedProblem } from "../../test-support/review-seed.ts";
 import { callCopy } from "../../test-support/rough-claude.ts";
 import { runSkillScript } from "../../test-support/skill-script.ts";
-import { REGISTRY } from "../../test-support/worker-fake.ts";
 import { type AgentDrafts, type AutopilotView, type OpenQuestions, ROUTES } from "../src/api.ts";
 import { takeQuestions } from "../src/conductor/questions.ts";
-import { readRepo } from "../src/registry.ts";
 
 const SCRIPTS = { timeout: 90_000 };
 let b: BothRepos | undefined;
@@ -27,14 +25,14 @@ afterEach(async () => {
 });
 
 const theirCall = (options?: BothOptions) => callIn(SECOND, options);
-/** Both repos on, and what a call in a copy of `repo` gets from a script. */
-async function callIn(repo: string, options: BothOptions = {}) {
+/** Both repos on, and what a call in a copy of `repo` gets from a script, in `own`'s copy of the skill. */
+async function callIn(repo: string, options: BothOptions = {}, own = OWN) {
   const world = await bothRepos({ held: true, ...options });
   b = world;
   const copy = await callCopy(world.file("call"), repo === SECOND ? "Octo/Second" : repo);
   const env = { GIT_DIR: `${copy}/.git`, ISTACK_SETTINGS: world.file("settings") };
   const say = (name: string, args: string[], input?: string) =>
-    runSkillScript(name, args, world.engine().port, env, input);
+    runSkillScript(name, args, world.engine().port, env, input, own);
   return { b: world, say };
 }
 
@@ -102,9 +100,7 @@ it.each([
     await b.sync();
     await approveBoth(b);
     const on = (of: string) => b.inStore((s) => s.autopilot(of));
-    // The scripts take iStack's own name from the copy of iStack that they are in, not from the pretend engine.
-    const named = repo === OWN ? (await readRepo(REGISTRY)).toLowerCase() : repo;
-    const alone = `This is about ${named} alone, none of your other repos.`;
+    const alone = `This is about ${repo} alone, none of your other repos.`;
     const { offer } = await b.get<AutopilotView>(ROUTES.autopilot, repo);
     const { said } = await say("autopilot.sh", []);
     expect(said).toContain(`${alone}\nAutopilot is off.\n`);
@@ -121,3 +117,13 @@ it.each([
     expect([!!on(repo), !!on(other)]).toEqual([false, true]);
   },
 );
+
+it("goes to bed for another repo with that one's own copy of the skill too", SCRIPTS, async () => {
+  const { b, say } = await callIn(SECOND, {}, SECOND);
+  await b.sync();
+  await approveBoth(b);
+  const { offer } = await b.get<AutopilotView>(ROUTES.autopilot, SECOND);
+  await say("autopilot.sh", ["--on", offer?.version ?? "", "I'm going to bed"]);
+  const on = [OWN, SECOND].map((repo) => b.inStore((s) => !!s.autopilot(repo)));
+  expect(on).toEqual([false, true]);
+});

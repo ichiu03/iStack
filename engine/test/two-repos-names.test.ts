@@ -368,6 +368,9 @@ describe("a call's drafts", () => {
   });
 
   it("aren't filed by the skill's script, nor said to be ready", async () => {
+    // GitHub's word on the repo they go to, which the script asks for before it looks them over.
+    const goes = `#!/bin/sh\ncase "$2" in *{owner}*) echo ${OURS} public ;; *) echo "$SEEN" ;; esac\n`;
+    await writeFile(join(dir, "gh"), goes);
     const body = "### Risk\nlow\n";
     await writeFile(join(copy, "01-it.md"), `---\ntitle: As ${SECOND}\ntype: docs\n---\n${body}`);
     const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, SEEN: "private" };

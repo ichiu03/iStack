@@ -19,8 +19,9 @@ own_repo() {
 # file that can't: it may be a private repo's.
 other_repos() {
   local text
-  # Only "no such file" means that there are none: a folder that can't be looked into may hold one.
-  perl -MErrno=ENOENT -e 'exit(!stat($ARGV[0]) && $! == ENOENT)' "$settings" || return 0
+  # Only "no such file" means that there are none: a folder that can't be looked into may hold one, and so may
+  # what a link leads to that isn't there now.
+  perl -MErrno=ENOENT -e 'exit(!lstat($ARGV[0]) && $! == ENOENT)' "$settings" || return 0
   text="$(cat "$settings")" || { echo "iStack's settings can't be read, so nothing can be kept from another repo." >&2; return 1; }
   OWN="$(own_repo)" perl -C0 -ne 'next unless /^[^a-z0-9#]*repo/i; s/\s+$//;
     m{^repo\.((?i:[a-z0-9][a-z0-9_-]{0,38}/(?!\.{1,2}=)[\w.-]{1,100}))=(?:on|off)$} && $1 !~ /\.git$/i or do {

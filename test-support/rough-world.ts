@@ -3,7 +3,7 @@
 // was asked for, which looks only when the test says so. Nothing touches ~/.istack or a real repo.
 import { execFile } from "node:child_process";
 import { mkdir, readdir } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import { rulesPath } from "../engine/src/alfred/rules.ts";
 import { ADAPTERS } from "../engine/src/conductor/workers.ts";
@@ -11,9 +11,8 @@ import { Rough, type RoughDeps } from "../engine/src/rough/rough.ts";
 import { REPO } from "./alfred-world.ts";
 import { problemsWorld } from "./problems-world.ts";
 import { callCopy, roughClaude, type Turn } from "./rough-claude.ts";
+import { skillIn } from "./skill-script.ts";
 import { REGISTRY } from "./worker-fake.ts";
-
-const SKILL = resolve(import.meta.dirname, "../.claude/skills/alfred");
 
 export async function roughWorld(turns: Turn[] = [{}], deps: Partial<RoughDeps> = {}) {
   const x = await problemsWorld([]);
@@ -38,12 +37,13 @@ export async function roughWorld(turns: Turn[] = [{}], deps: Partial<RoughDeps> 
   const rough = engine();
   await mkdir(file("drafts"), { recursive: true });
   const call = { copy: await callCopy(file("copy"), REPO), port: "1" };
+  const skill = await skillIn(REPO);
   /** Runs one of the skill's scripts as a call does, in `call.copy`; with iStack closed at port 1. */
   const script = (name: string, args: string[], stdin = "") =>
     new Promise<{ code: number; said: string }>((done) => {
       const env = { ...w.env, ISTACK_SETTINGS: file("settings"), ISTACK_ENGINE_PORT: call.port };
       const how = { env, cwd: call.copy };
-      const child = execFile(join(SKILL, name), args, how, (error, out, err) =>
+      const child = execFile(join(skill, name), args, how, (error, out, err) =>
         done({ code: error ? Number(error.code) : 0, said: `${out}${err}`.trim() }),
       );
       child.stdin?.end(stdin);

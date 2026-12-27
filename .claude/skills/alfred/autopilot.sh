@@ -28,7 +28,8 @@ tell() { ASKED="$1" perl -MJSON::PP -0777 -e 'binmode STDOUT, ":utf8"; my $now =
   print map { "$_\n" } grep { defined } @said, $now->{held}'; }
 
 if about="$(whose)"; then
-  [ -z "$(other_repos)" ] || echo "This is about ${about:-$(own_repo)} alone, none of your other repos."
+  about="${about:-$(own_repo)}"  # always by name: iStack takes none for its own, and this may be another repo's copy
+  [ -z "$(other_repos)" ] || echo "This is about $about alone, none of your other repos."
 elif [ "$*" = --off ]; then echo '{}' | ask /autopilot/off > /dev/null
   echo "Autopilot is off."; echo "That is for iStack's own tickets alone. For another repo's, the window does it with that repo on show."; exit 0
 else exit 1; fi

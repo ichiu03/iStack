@@ -2,13 +2,13 @@
 // not be the one the user has in mind. With another repo in the settings it says which one that is before the
 // yes, and files nothing until the call has named it. The real script, with a pretend `gh`.
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { callCopy } from "../../test-support/rough-claude.ts";
+import { skillIn } from "../../test-support/skill-script.ts";
 
-const SCRIPT = resolve(import.meta.dirname, "../../.claude/skills/alfred/file-drafts.sh");
 const [OURS, SECOND] = ["octo/demo", "octo/second"];
 
 /** Knows a repo as the real one does: by GH_REPO, else by the folder it runs in. Only octo/demo is public. */
@@ -47,6 +47,7 @@ afterEach(() => rm(dir, { recursive: true, force: true }));
 /** A call in a copy of `repo` with these settings, and what it gets from the script. */
 async function callIn(repo: string, settings: string) {
   const cwd = await callCopy(join(dir, "copy"), repo);
+  const script = join(await skillIn(OURS), "file-drafts.sh");
   await writeFile(join(dir, "settings"), settings);
   const env = {
     ...{ PATH: `${dir}:${process.env.PATH}`, HOME: dir, TMPDIR: dir },
@@ -57,7 +58,7 @@ async function callIn(repo: string, settings: string) {
   return {
     file(args: string[], over: Record<string, string> = {}) {
       const all = [join(dir, "drafts"), "--only", "01", ...args];
-      const { status, stdout, stderr } = spawnSync(SCRIPT, all, { cwd, env: { ...env, ...over } });
+      const { status, stdout, stderr } = spawnSync(script, all, { cwd, env: { ...env, ...over } });
       return { status, said: `${stdout}${stderr}` };
     },
     created: () => asked("issue create"),
@@ -86,6 +87,15 @@ it.each([
     expect(wrong).toMatchObject({
       ...{ status: 1, said: expect.stringContaining(`These go to ${repo}, not ${other}.`) },
     });
+    expect(wrong.said).toContain("in the window, with that repo on show");
+    const unknown = call.file(["--file", "--to", "octo/other"]);
+    expect(unknown).toMatchObject({
+      ...{
+        status: 1,
+        said: expect.stringContaining("octo/other isn't one of the repos in iStack"),
+      },
+    });
+    expect(unknown.said).not.toContain("window");
     expect(await call.created()).toEqual([]);
 
     const filed = call.file(["--file", "--to", repo.toUpperCase()]);
@@ -113,21 +123,27 @@ it("files nothing while GitHub doesn't say who can read it", async () => {
 
 it("files nothing while the settings can't be reached: they may name another repo", async () => {
   const call = await callIn(OURS, `repo.${SECOND}=on\n`);
-  // Below a file, which no user can look into, root included.
-  const { status, said } = call.file(["--file"], { ISTACK_SETTINGS: join(dir, "gh/settings") });
-  expect([status, said]).toEqual([1, expect.stringContaining("settings can't be read")]);
+  await symlink(join(dir, "gone"), join(dir, "link"));
+  // Below a file, which no user can look into, root included; and through a link to what isn't there now.
+  for (const at of ["gh/settings", "link"]) {
+    const { status, said } = call.file(["--file"], { ISTACK_SETTINGS: join(dir, at) });
+    expect([status, said]).toEqual([1, expect.stringContaining("settings can't be read")]);
+  }
   expect(await call.created()).toEqual([]);
 });
 
-it("asks and says which repo only once there is another, and then files no folder in two", async () => {
+it("needs no name with one repo, and calls none of it filed for one that is added later", async () => {
   const call = await callIn(OURS, "voice=on\n");
   expect(call.file([]).said).not.toContain("goes to");
+  expect(call.file(["--file"])).toMatchObject({ status: 0 });
   expect(await call.looked()).toEqual([]);
 
   await writeFile(join(dir, "settings"), `repo.${SECOND}=on\n`);
-  expect(call.file(["--file", "--to", OURS])).toMatchObject({ status: 0 });
   // Its #41 is no issue of the other repo's.
-  const { status, said } = call.file(["--file", "--to", SECOND], { GH_REPO: SECOND });
+  const { status, said } = call.file([], { GH_REPO: SECOND });
   expect([status, said]).toEqual([1, expect.stringContaining(`went to ${OURS}`)]);
+  expect(said).not.toContain("already filed");
+  const again = call.file(["--file", "--to", OURS]);
+  expect(again).toMatchObject({ status: 0, said: expect.stringContaining("already filed #41") });
   expect(await call.created()).toEqual([`issue create in ${OURS}`]);
 });

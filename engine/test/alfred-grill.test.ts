@@ -84,7 +84,10 @@ it("he is told what is true of a filed ticket, of what waits and of limits", asy
     "tickets to approve, plans, finished work, stopped tickets, a broken `main` and the daily limit are only in",
   );
   expect(prompt).toContain(
-    "Before you change a filed ticket, read it and say its title, and its repo",
+    "Before you change a filed ticket, read it and say its title, and its repo, which `gh issue view",
+  );
+  expect(prompt).toContain(
+    "Leave another repo's to the user, in the window with that repo on show",
   );
   expect(prompt).toContain("say that repo and who can read it as you ask");
   // No request, draft or rough version has a dollar limit of its own on this machine.

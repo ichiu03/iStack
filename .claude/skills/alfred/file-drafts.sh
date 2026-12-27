@@ -71,7 +71,6 @@ state="$dir/filed.txt"; touch "$state"
 if [ -n "$goes" ]; then  # a number in filed.txt is an issue of one repo, and no other's
   went="$(cat "$dir/repo.txt" 2>/dev/null || echo "$goes")"
   [ "$went" = "$goes" ] || { echo "The drafts in this folder went to $went, so none can go to $goes: put them in a folder of their own. Nothing was filed." >&2; exit 1; }
-  if $do_file; then echo "$goes" > "$dir/repo.txt"; fi
 fi
 drafts=("$dir"/[0-9]*.md)
 [ -e "${drafts[0]}" ] || { echo "no NN-*.md drafts in $dir" >&2; exit 1; }
@@ -200,6 +199,7 @@ for f in "${drafts[@]}"; do
   if ! $do_file; then echo "would file: $title  [$(tr '\n' ' ' < "$tmp/$nn.labels")]"; continue; fi
   subst "$tmp/$nn.body" > "$tmp/$nn.out"
   url="$(gh issue create --title "$title" --body-file "$tmp/$nn.out" "${labels[@]}")"
+  at="${url%/issues/*}"; echo "${at#*://*/}" > "$dir/repo.txt"  # with one repo too: another may come later
   echo "$nn ${url##*/}" >> "$state"; made="$made$nn "
   echo "filed #${url##*/}: $title  $url"
 done
