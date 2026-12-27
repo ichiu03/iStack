@@ -202,8 +202,8 @@ describe("a finished PR", { timeout: 60_000 }, () => {
     m.w.inStore((store) => {
       store.setBody(FAKE_REPO, TICKET, body(reason));
       store.approveBody(FAKE_REPO, TICKET);
-      store.setBody(FAKE_REPO, TICKET, body(now));
     });
+    // An edit that no sync has seen: once one has, no check begins (yes-stands.test.ts).
     m.w.github.issue.body = body(now);
   }
   /** The branch the PR goes into holds these files; GitHub gives them all unless `truncated`. */
