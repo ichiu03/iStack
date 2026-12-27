@@ -41,12 +41,6 @@ export const LADDER = STOPS.map((one, i) => `${i + 1}. ${one}`).join("; ");
  */
 export const BUILDER_RULES = `## How to work
 The ticket and \`AGENTS.md\` win where they differ.
-- Fix the cause, not the symptom.
-- Make the smallest change that does the job.
-- Ship no fix that only might help.
-- Take small steps, each one working.
-- Delete what the change replaces.
-- When it touches data, running it twice does no harm.
 - Test what a user would notice, not how the code is built.
 - What must stay true belongs in the code, not in words. Keep the next agent from breaking it as high on this ladder as
   fits the job, which is a guide and not a strict order: ${LADDER}. A comment or a document is only for what
