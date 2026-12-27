@@ -6,7 +6,11 @@ permissions:
   contents: read
 jobs:
   probe:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -17,5 +21,6 @@ jobs:
         with:
           node-version-file: .node-version
       - run: pnpm install --frozen-lockfile
-      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; which bwrap || sudo apt-get install -y bubblewrap
-      - run: pnpm vitest run engine/test/add-package.test.ts engine/test/asks.test.ts engine/test/package-desk.test.ts engine/test/add-package-run.test.ts engine/test/pieces-packages.test.ts engine/test/problems.test.ts
+      - run: pnpm vitest run engine/test/add-package.test.ts engine/test/package-desk.test.ts engine/test/asks.test.ts engine/test/try-packages.test.ts
+        env:
+          ISTACK_REAL_PACKAGES: "1"

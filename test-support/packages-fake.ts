@@ -66,7 +66,8 @@ function add(words) {
   writeFileSync(lockfile, lock);
   mkdirSync(root + "/node_modules", { recursive: true });
   writeFileSync(root + "/node_modules/words.json", JSON.stringify(words));
-  writeFileSync(root + "/node_modules/.pnpm-workspace-state-v1.json", JSON.stringify({ projects: { [root]: {} } }));
+  const settings = { nodeLinker: "isolated", ...(words.includes("--config.minimum-release-age-strict=true") && { minimumReleaseAgeStrict: true }) };
+  writeFileSync(root + "/node_modules/.pnpm-workspace-state-v1.json", JSON.stringify({ projects: { [root]: {} }, settings }));
 }
 `;
 
@@ -134,7 +135,15 @@ const wait = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 
 ${does}`;
   const file = join(bin, "meanwhile.cjs");
   await writeFile(file, hook);
-  const node = `#!/bin/sh\nexec '${process.execPath}' -r '${file}' "$@"\n`;
+  // No `-r`, nor a shell's `exec`: both ask where they are, which the Mac's lock doesn't tell.
+  const node = `#!${process.execPath}
+require(${JSON.stringify(file)});
+const [own, , flag, ...of] = process.argv;
+process.argv = flag === "-e" ? [own, ...of.slice(1)] : [own, flag, ...of];
+globalThis.require = require;
+if (flag === "-e") new (require("node:vm").Script)(of[0]).runInThisContext();
+else require(flag);
+`;
   await writeFile(join(bin, "node"), node, { mode: 0o755 });
 }
 
