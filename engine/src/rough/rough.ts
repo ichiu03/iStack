@@ -18,6 +18,7 @@ import { inStore, Refusal, type TicketStore } from "../conductor/store.ts";
 import { othersTemps } from "../kept-places.ts";
 import { readRepos, sameRepo } from "../repos.ts";
 import { roleTerms } from "../roles.ts";
+import { LIFT } from "../settings.ts";
 import { type Asked, askedFolder, askOf, type RoughSays, takeAsked } from "./asked.ts";
 import { forCall } from "./for-call.ts";
 import { keepFiles, letGo, pageOf, roughHome } from "./kept.ts";
@@ -55,7 +56,7 @@ const spendOf = ({ id, tries }: Row) => `${id}/${tries}`;
 
 /** When he makes one that the daily limit holds up. */
 const ROOM = {
-  never: "once you switch the limit off in the settings",
+  never: `once you ${LIFT}`,
   tomorrow: "tomorrow",
   righted: "once that is put right",
 };

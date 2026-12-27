@@ -3,13 +3,13 @@
 // doesn't, for no round of fixes, failure or stop. See docs/architecture.md, "The daily money limit".
 import { setTimeout as sleep } from "node:timers/promises";
 import type { TicketKey } from "../api.ts";
+import { LIFT } from "../settings.ts";
 import { dayStart } from "./day-spend.ts";
 import { goingLimit, type LimitFiles, moneyLimit } from "./dispatch.ts";
 import { inStore, type TicketStore } from "./store.ts";
 
 /** Why a check isn't started again and again, each day anew. */
-export const NO_DAY =
-  "doesn't fit in a day: it was stopped at the daily limit two days in a row, so switch the limit off in the settings";
+export const NO_DAY = `doesn't fit in a day: it was stopped at the daily limit two days in a row, so ${LIFT}`;
 
 /**
  * Notes that the check of a commit was stopped at the daily limit; answers whether it was the day before too. It

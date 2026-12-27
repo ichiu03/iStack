@@ -76,6 +76,8 @@ export interface IstackBridge extends AlfredBridge {
   setRole(role: Role, change: Partial<RoleTerms>): Promise<RolesSetting>;
   /** The board has the setting itself. */
   setDailyLimit(on: Voice): Promise<DailyLimitSetting>;
+  /** The limit for today alone, as the user typed it; null for the usual one again. */
+  setTodaysLimit(today: string | null): Promise<DailyLimitSetting>;
   /** The user's yes to the offer of that version, `bed` when they say they're going to bed. */
   autopilotOn(yes: { version: string; bed: boolean }): Promise<AutopilotView>;
   autopilotOff(): Promise<AutopilotView>;
@@ -220,6 +222,7 @@ export type RepoChannel =
   | "roles:get"
   | "roles:set"
   | "daily-limit:set"
+  | "daily-limit:today"
   | "autopilot:on"
   | "autopilot:off"
   | "catch-up:get"

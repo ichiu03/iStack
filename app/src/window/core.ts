@@ -30,6 +30,7 @@ import {
   toTop,
 } from "./core-focus.ts";
 import { leftoversPart } from "./core-leftovers.ts";
+import { limitPart } from "./core-limit.ts";
 import { lookingPart } from "./core-looking.ts";
 import { plainLog } from "./core-names.ts";
 import { listed, ordered, selectedTicket, takeOrder } from "./core-order.ts";
@@ -687,7 +688,7 @@ export function startCore(root: Element, bridge: IstackBridge, frame = alone(roo
   async function save<T>(
     run: () => Promise<T>,
     keep: (saved: T) => void,
-    error: "settingsError" | "namesError" | "outsiderError" = "settingsError",
+    error: "settingsError" | "namesError" | "outsiderError" | "limitError" = "settingsError",
   ): Promise<void> {
     if (state.saving) return;
     state.saving = true;
@@ -784,6 +785,11 @@ export function startCore(root: Element, bridge: IstackBridge, frame = alone(roo
   const outsider = outsiderPart({
     ...{ state, changed: draw, focus: focus.to },
     save: (login, keep) => save(() => bridge.setOutside(login), keep, "outsiderError"),
+  });
+  const limit = limitPart({
+    ...{ state, changed: draw, focus: focus.to },
+    save: (today, keep) =>
+      save(() => bridge.setTodaysLimit(today).then(refresh), keep, "limitError"),
   });
 
   const leftovers = leftoversPart({ state, bridge, changed: () => draw() });
@@ -968,7 +974,7 @@ export function startCore(root: Element, bridge: IstackBridge, frame = alone(roo
     copy: ({ attempt, choice }) => copy(attempt, choice),
     roleModel: ({ role, model }) => setRole(role, { model }),
     roleEffort: ({ role, effort }) => setRole(role, { effort }),
-    ...outsider,
+    ...{ ...outsider, ...limit },
     ...autopilot.handlers,
     ...calls.handlers,
     ...problems.handlers,

@@ -21,7 +21,7 @@ import { leftovers } from "./clean-up-parts.ts";
 import { decisionBody } from "./decision-parts.ts";
 import { art, button, choices, icon, moreRepos, part, repoOf } from "./kitchen-parts.ts";
 import { modelRows } from "./model-rows.ts";
-import { nameForm, outsider } from "./name-form.ts";
+import { nameForm, outsider, todaysLimit } from "./name-form.ts";
 import { approvalsLine, makeReport, openReport, reportBody } from "./report-parts.ts";
 import { askedParts } from "./wanted-part.ts";
 
@@ -243,6 +243,12 @@ function drawFigure({ id, label, value, compared }: Figure): VNode {
   );
 }
 
+/** What the settings' one-line fields look like. */
+const FIELD = {
+  ...{ section: "k-setting-block", hint: "k-check", error: "k-error" },
+  ...{ form: "k-staff-add", button: "k-soft" },
+};
+
 function drawSettings(settings: SettingsView, act: Act): Child {
   const { looks, toggles, models, names, synced, syncing, error } = settings;
   const look = (id: string) => act({ do: "setLook", look: id as Look });
@@ -259,7 +265,10 @@ function drawSettings(settings: SettingsView, act: Act): Child {
       choices(IDS.look, "Look", looks, look),
     ),
     autopilotSettings(settings, act, "k-soft"),
-    toggles.map((toggle) => drawToggle(toggle, act)),
+    toggles.map((toggle) => [
+      drawToggle(toggle, act),
+      todaysLimit(toggle.id, settings.limit, act, FIELD),
+    ]),
     modelRows(models, act, {
       ...{
         section: "k-setting-block k-roles",
@@ -277,10 +286,7 @@ function drawSettings(settings: SettingsView, act: Act): Child {
       }),
     ),
     moreRepos("k-check"),
-    outsider(settings.outsider, act, {
-      ...{ section: "k-setting-block", hint: "k-check", error: "k-error" },
-      ...{ form: "k-staff-add", button: "k-soft" },
-    }),
+    outsider(settings.outsider, act, FIELD),
     leftovers(settings.leftovers, act, { button: "k-soft", error: "k-error" }),
     drawStaff(names, act), // last: it grows with the list
   );

@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { Attempt, DailyLimitSetting, Route, RoutedTicket, TicketKey } from "../api.ts";
 import { type RunLimits, readCostKind, readRunLimits } from "../registry.ts";
-import { readDailyLimit } from "../settings.ts";
+import { LIFT, readDailyLimit, readLimitOfDay } from "../settings.ts";
 import { changedSinceYes, isAgain } from "./again.ts";
 import { settledFirst, settles } from "./clash-turns.ts";
 import { CLOUD_LIMIT } from "./cloud-limits.ts";
@@ -41,6 +41,8 @@ export interface CloudRoom {
 export interface DayLimit {
   /** Null while the user has it off. */
   daily_cap_usd: number | null;
+  /** What it is on other days, while the user has given today one of its own. */
+  usual_usd?: number;
   /** Why iStack can't tell whether it is reached: then it holds everything up, as if it were. */
   unknown?: string | undefined;
 }
@@ -53,6 +55,8 @@ export interface LimitFiles {
   registryFile: string;
   settingsFile: string;
   prices?: () => Promise<unknown>;
+  /** The clock that says which day it is; the Mac's when left out. */
+  now?: () => Date;
 }
 
 /** The last limits each registry gave, for what is going while it can't be read. */
@@ -83,12 +87,26 @@ const unpriced = async ({ prices }: LimitFiles): Promise<string | undefined> =>
     (error: Error) => `iStack can't tell what work costs: ${error.message}`,
   );
 
+/**
+ * What today may cost while the limit is on: the user's own for today, else the registry's `usual`. The one place
+ * that says so, for all that starts, goes on or is shown.
+ */
+async function todaysLimit(
+  { settingsFile, now = () => new Date() }: Pick<LimitFiles, "settingsFile" | "now">,
+  usual: number,
+): Promise<{ daily_cap_usd: number; usual_usd?: number }> {
+  const own = await readLimitOfDay(settingsFile);
+  const isToday = own !== undefined && own.usd !== usual && own.day === dayStart(now());
+  return isToday ? { daily_cap_usd: own.usd, usual_usd: usual } : { daily_cap_usd: usual };
+}
+
 /** What a start goes by. Throws while the registry is wrong: nothing starts by an old one. */
 export async function startLimits(files: LimitFiles): Promise<StartLimits> {
   const limits = await readLimits(files.registryFile);
   if ((await readDailyLimit(files.settingsFile)) !== "on")
     return { ...limits, daily_cap_usd: null };
-  return { ...limits, unknown: await unpriced(files) };
+  const today = await todaysLimit(files, limits.daily_cap_usd);
+  return { ...limits, ...today, unknown: await unpriced(files) };
 }
 
 /** The daily limit for what is going, which goes by the last one iStack could read; `wrong` says that it does. */
@@ -97,7 +115,8 @@ export async function goingLimit(files: LimitFiles): Promise<DayLimit & { wrong?
   const said = wrong === undefined ? {} : { wrong };
   if ((await readDailyLimit(files.settingsFile)) !== "on") return { daily_cap_usd: null, ...said };
   if (!limits) return { daily_cap_usd: 0, unknown: wrong, ...said };
-  return { daily_cap_usd: limits.daily_cap_usd, unknown: await unpriced(files), ...said };
+  const today = await todaysLimit(files, limits.daily_cap_usd);
+  return { ...today, unknown: await unpriced(files), ...said };
 }
 
 /** What keeps iStack from telling where the daily limit stands, or what may run, for the user; undefined while nothing does. */
@@ -172,6 +191,8 @@ export const spentToday = (store: TicketStore, now: Date): number =>
 export interface MoneyLimit {
   spent: number;
   cap: number;
+  /** What it is from tomorrow, when that is another. */
+  usual?: number;
   /** What a run in the cloud counts at from its start, when it is that which doesn't fit. */
   usd?: number;
   /** Why nobody can tell whether it is reached (DayLimit). */
@@ -184,36 +205,41 @@ export interface MoneyLimit {
  */
 export function moneyLimit(
   store: TicketStore,
-  { daily_cap_usd: cap, unknown }: DayLimit,
+  { daily_cap_usd: cap, usual_usd: usual, unknown }: DayLimit,
   now: Date,
   usd = 0,
 ): MoneyLimit | null {
   if (cap === null) return null;
   const spent = spentToday(store, now);
-  if (unknown !== undefined) return { spent, cap, unknown };
-  if (spent >= cap) return { spent, cap };
-  return spent + usd > cap ? { spent, cap, usd } : null;
+  const today = { spent, cap, ...(usual !== undefined && { usual }) };
+  if (unknown !== undefined) return { ...today, unknown };
+  if (spent >= cap) return today;
+  return spent + usd > cap ? { ...today, usd } : null;
 }
 
 const dollars = (usd: number) => `$${usd.toFixed(2)}`;
 
-/** Why the daily limit holds work up, in plain words, and when there is room for it: `righted`, once that is put right. */
-export function moneyWords({ usd, spent, cap, unknown }: MoneyLimit): {
+function heldWhy({ usd = 0, spent, cap }: MoneyLimit): string {
+  if (cap === 0) return "the daily limit is $0, so nothing may run";
+  const most = `it may cost up to ${dollars(usd)} in the cloud`;
+  if (usd > cap) return `${most} and the daily limit is $${cap}`;
+  const today = `${dollars(spent)} is spent today`;
+  return usd
+    ? `${today} and ${most}, which would pass the daily limit of $${cap}`
+    : `${today} and the daily limit is $${cap}`;
+}
+
+/**
+ * Why the daily limit holds work up, in plain words, and when there is room for it: `righted`, once that is put
+ * right; `never`, when it doesn't fit in tomorrow's either.
+ */
+export function moneyWords(limit: MoneyLimit): {
   why: string;
   room: "never" | "tomorrow" | "righted";
 } {
+  const { usd = 0, cap, usual = cap, unknown } = limit;
   if (unknown !== undefined) return { why: unknown, room: "righted" };
-  if (cap === 0) return { why: "the daily limit is $0, so nothing may run", room: "never" };
-  const most = `it may cost up to ${dollars(usd ?? 0)} in the cloud`;
-  if (usd !== undefined && usd > cap)
-    return { why: `${most} and the daily limit is $${cap}`, room: "never" };
-  const today = `${dollars(spent)} is spent today`;
-  return {
-    why: usd
-      ? `${today} and ${most}, which would pass the daily limit of $${cap}`
-      : `${today} and the daily limit is $${cap}`,
-    room: "tomorrow",
-  };
+  return { why: heldWhy(limit), room: usual === 0 || usd > usual ? "never" : "tomorrow" };
 }
 
 /**
@@ -250,7 +276,7 @@ export function limitReached(
 }
 
 /** What is said of a run in the cloud whose most dollars are more than the daily limit. */
-export const NEVER_FITS = "can't start while the limit is on";
+export const NEVER_FITS = `can't start before you ${LIFT}`;
 
 const RUN_AGAIN = {
   never: `it ${NEVER_FITS}`,
@@ -266,12 +292,12 @@ function checkLimits(store: TicketStore, ticket: RoutedTicket, run: ClaimInput, 
     const going = `${ticket.route?.agent} is already running ${limit.slots}`;
     throw new Refusal(409, `${going}, its concurrency; try once one ends`);
   }
-  const { spent, cap, unknown } = limit;
-  if (unknown === undefined && cap > 0 && spent >= cap) {
-    const why = `${dollars(spent)} spent today, the daily cap is $${cap}`;
-    throw new Refusal(409, `${why}: no new runs until tomorrow`);
-  }
+  const { spent, cap } = limit;
   const { why, room } = moneyWords(limit);
+  if (room === "tomorrow" && cap > 0 && spent >= cap) {
+    const full = `${dollars(spent)} spent today, the daily cap is $${cap}`;
+    throw new Refusal(409, `${full}: no new runs until tomorrow`);
+  }
   throw new Refusal(409, `${why}: ${RUN_AGAIN[room]}`);
 }
 
@@ -287,8 +313,11 @@ export async function dailyLimitSetting(
     readDailyLimit(settingsFile),
     readCostKind(registryFile, agents),
   ]);
-  const limit_usd = limits.daily_cap_usd;
-  return { daily_limit, limit_usd, today_usd: spentToday(store, now), cost };
+  const { daily_cap_usd: limit_usd, ...usual } = await todaysLimit(
+    { settingsFile, now: () => now },
+    limits.daily_cap_usd,
+  );
+  return { daily_limit, limit_usd, ...usual, today_usd: spentToday(store, now), cost };
 }
 
 /**

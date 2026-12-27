@@ -216,7 +216,7 @@ describe("his cost", () => {
       status: 409,
       body: {
         error:
-          "$200.00 of today's $200.00 limit is spent: try again tomorrow, or switch the limit off in the settings",
+          "$200.00 of today's $200.00 limit is spent: try again tomorrow, or raise today's limit or switch the limit off in the settings",
       },
     });
     expect(await a.state()).toMatchObject({ phase: "idle" });

@@ -89,7 +89,7 @@ export function payFrom(
 ) {
   const at = () => now().toISOString();
   return async (ask: (spent: Spent) => Promise<AdapterAnswer>): Promise<unknown> => {
-    const day = await startLimits(deps);
+    const day = await startLimits({ ...deps, now });
     signal.throwIfAborted();
     const run = inStore(deps.storeFile, (store) =>
       store.transaction(() => {

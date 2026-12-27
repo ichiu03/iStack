@@ -146,6 +146,9 @@ about("roles:set", async ({ url }, role: Role, change: Partial<RoleTerms>) =>
 );
 
 about("daily-limit:set", async ({ url }, on: Voice) => engine.putDailyLimit(await url(), on));
+about("daily-limit:today", async ({ url }, today: string | null) =>
+  engine.putTodaysLimit(await url(), today),
+);
 about("planted:set", async ({ url }, on: Voice) => engine.putPlanted(await url(), on));
 about("pstack:answer", async ({ url }, id: number, use: boolean) =>
   engine.answerPstack(await url(), id, use),

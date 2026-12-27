@@ -245,6 +245,7 @@ P is the problem, S how it shows, F the first proposal, V what the second reader
 - **F:** Smallest: take 'raise the limit' out of these sentences. Better: make the amount beside the switch a field, saved in the settings file.
 - **V:** The amount is only `daily_cap_usd` in .istack/agents.yaml. package.json packs that file into the app, and the running engine is the packaged one, started from inside app.asar. The settings window has only an on/off switch, with the amount shown as text (core-panels.ts:149). The words 'raise the limit' are in pause.ts:67, check-limit.ts:12 and alfred.ts:559, and 'once you raise it' in reviews.ts:144. So the user is told to do something he can't, at the moment work has stopped, and the one thing he can press removes the limit altogether.
 - **Simpler:** Take 'raise the limit' out of those four sentences and say 'switch it off in the settings'. The field for the amount is a new feature, so ask him whether he wants it.
+- **Answered (2026-12-27):** the user said yes to the field. A box beside the switch changes the limit for that day alone, and the sentences say to raise it there.
 
 ## 30. [is it what was decided] important -> confirmed/important engine/src/conductor/cloud-limits.ts:14 (reproduced: False) · group E
 

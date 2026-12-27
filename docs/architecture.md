@@ -936,6 +936,9 @@ even a line nothing reads now, like the `effort=` an older version saved.
 - `daily_limit=on|off`: whether the daily money limit pauses work and holds up new work ("The daily money limit"
   under Conductor). Only a valid `off` lifts it: missing, other values and a file that can't be read
   mean on. The engine refuses to write anything else (400).
+- `limit_today=<start of a day> <dollars>`: the daily limit the user gave that day alone, a whole number from 0 to
+  1000 (the engine refuses anything else, 400). The day is `dayStart`'s, the one the limit itself goes by, so from the
+  next midnight on the line says nothing. Missing, empty, another day's or no such number means the usual limit.
 - `names=Bob,Ricky,…`: the names agents are given (Name tags), parted by commas. Missing or empty
   reads as the starting names. A hand-edited line is read leniently: what isn't a name is dropped.
 - `agent.<name>=on|off`: the user's switch for a registry agent (`<name>` is its key in
@@ -1339,11 +1342,14 @@ What keeps them apart:
   and `ps -o lstart` start time, in UTC), and moves the ticket to `running`. 503 when the engine
   runs no workers (an engine started without them, as some tests do), or runs with the sandbox
   off (`ISTACK_WORKER_SANDBOX=0`): workers run only in it.
-- The daily money limit: `daily_cap_usd` in `agents.yaml`, on unless the user switched it off
-  (`daily_limit` in the settings file). It is the only limit there is: no ticket, plan or check has a time or money limit
+- The daily money limit: `daily_cap_usd` in `agents.yaml`, or what the user made it for today alone (`limit_today` in
+  the settings file), on unless the user switched it off (`daily_limit` there). `todaysLimit` (`dispatch.ts`) is the
+  one place that says which: all that starts goes by it through `startLimits`, all that is going through `goingLimit`,
+  and the window through `dailyLimitSetting`. So another amount counts at their next look, and what waited or was paused
+  goes on by itself. It is the only limit there is: no ticket, plan or check has a time or money limit
   of its own. `moneyLimit` (`dispatch.ts`) decides for runs, reviews and Alfred: once today has spent it, nothing
   new starts, by the rule read inside the transaction that claims each, and what is going on this Mac stops as below.
-  At 0 nothing may run.
+  At 0 nothing may run. What a wait says of tomorrow goes by the usual limit, which counts again then (`moneyWords`).
   - While it can't be told, it counts as reached: with no price table that can be read (`keptPrices` keeps one that was
     read, never a failure, so the next look tries again) nothing new starts and what is going is paused. With an
     `agents.yaml` that can't be read, or a limit in it that isn't a number, nothing new starts either, and what is going goes by the last
@@ -1363,8 +1369,8 @@ What keeps them apart:
     about one message for each agent at work.
   - A run is paused (`pause.ts`, `Runner.#halt`): its work is saved (`saveNow`), its agent is stopped, and it ends as
     `paused`. That is no try. One that has ended by itself meanwhile hands in its work instead. Its next run is queued at once and goes before all that hasn't begun, however long
-    that has waited, the one that began first in front (`dueStarts`), within its repo. It starts by itself when there is room: after midnight, or with the limit
-    switched off. It gets the work back as it was (`putBack`), half-written files of a
+    that has waited, the one that began first in front (`dueStarts`), within its repo. It starts by itself when there is room: after midnight, or with today's
+    limit raised or the limit switched off. It gets the work back as it was (`putBack`), half-written files of a
     helper's too, and goes on in the same conversation. The row in `starts` is all that says so, so a restart keeps it. The ticket
     says what is paused, what is kept of its work and when it goes on: "nothing is lost" only when nothing was left out
     of the save, else which files and why (`pausedWait`). What it left on this Mac stays ("Cleaning up").
@@ -1373,7 +1379,7 @@ What keeps them apart:
   - A check can't be paused halfway (`untilLimit`, `check-limit.ts`): a review, a planted check or the check of a small pull request is stopped, what it
     cost counts, and it is done again from its start when there is room. That is no failure, no stop and no round of
     fixes. CI red is still sent back for a fix, as that asks no one. A review of the same commit that was stopped two days in
-    a row (`limited_reviews`) doesn't fit in a day: it goes to the user, who may switch the limit off and ask for it again.
+    a row (`limited_reviews`) doesn't fit in a day: it goes to the user, who may raise today's limit or switch it off, and ask for it again.
   - "Small pull requests" go on at the limit but for their checks: one is opened, and one that passed lands, as that costs
     nothing. One whose check was stopped is as it was before: no try of it is used, and it isn't a no. It goes to the user by the
     same rule of two days in a row.
@@ -1389,17 +1395,21 @@ What keeps them apart:
   - This Mac can't pause a run in the cloud, and only its own agent says what it used, so it has one limit, whatever
     its ticket (`cloud-limits.ts`): 180 min and $37.50, a plan or a last look too. It starts only if all of those
     dollars fit in the day, counts at all of them from its start, and at the
-    daily limit goes on to its own end. While they are more than a whole day's limit it waits until that is off, and says so.
+    daily limit goes on to its own end. While they are more than a whole day's limit it waits until today's is raised or the limit is off, and says so.
   - A cost that can't be learned counts at what was last seen of it: a run with no transcript or with a model
     `prices.yaml` leaves out at what its agent reports, else at what was counted as it went; so does an answer or a check that
     was killed.
   - Switched off, nothing waits for it and nothing is paused. The switch is read last before a claim, so switching it on
     also holds a run that is about to start, and pauses those at work.
   - `GET`/`PUT /settings/daily-limit` (`DailyLimitSetting` in `api.ts`) and the board's `daily_limit`
-    give the switch, the amount, today's spend, and what those dollars are: `cost`,
+    give the switch, the amount today goes by (`limit_usd`), the usual one while that is another (`usual_usd`), today's
+    spend, and what those dollars are: `cost`,
     from `cost_kind` of the agents that have an adapter. `plan_share` is usage of the user's Claude
     plan at API prices, `charge` a real charge; anything else is told as unknown. The window's switch
     is "Daily money limit", among `settings.toggles` (id `daily_limit`), so every look draws it.
+    - Under it is the box for today's own limit (`core-limit.ts`, drawn by `looks/name-form.ts`): a `PUT` with `{today}`,
+      as the user typed it, or null for the usual one again. It says what today's is, what it goes back to and why one was
+      refused. Only that route writes it, and no agent's run can reach the port or the settings file.
 - Starts (`starts.ts`): `POST /conductor/approve` with `start: true` approves and, in the same
   transaction, queues a row in `starts` due `UNDO_MS` (6 s) later; its answer has that `start`, so
   the window can time the undo by its `at`. 503, approving nothing, when the

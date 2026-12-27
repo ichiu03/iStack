@@ -157,7 +157,8 @@ export async function launch(
   const outsider = () => outsiderOf(deps, key.repo);
   const pr = await changedPr(store, deps.gh, key, { now: runner.now(), outsider });
   await askAwaited(store, deps.gh, key, asking);
-  const limits = await startLimits(deps); // last: the user may have switched the daily limit on since
+  // Last: the user may have switched the daily limit on since.
+  const limits = await startLimits({ ...deps, now: () => runner.now() });
   await mayStart(deps.holds); // or this repo off
   if (signal?.aborted) return null;
   const { author } = issue;

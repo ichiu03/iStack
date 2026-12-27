@@ -16,6 +16,7 @@ import type { AgentDrafts } from "../api.ts";
 import { type MoneyLimit, moneyLimit, moneyWords, startLimits } from "../conductor/dispatch.ts";
 import { inStore, Refusal, type TicketStore } from "../conductor/store.ts";
 import { roleTerms } from "../roles.ts";
+import { LIFT } from "../settings.ts";
 import { versionOf } from "./draft.ts";
 import { fileDraft } from "./file.ts";
 import { forCall } from "./for-call.ts";
@@ -56,7 +57,7 @@ type End = (now: Problem, store: TicketStore) => Partial<Problem>;
 const spendOf = ({ id, writes }: Problem) => `${id}/${writes}`;
 
 const ROOM = {
-  never: "Alfred writes it up once you switch the limit off in the settings",
+  never: `Alfred writes it up once you ${LIFT}`,
   tomorrow: "Alfred writes it up tomorrow",
   righted: "Alfred writes it up once that is put right",
   sooner: "Alfred writes it up when there is room, or tomorrow",

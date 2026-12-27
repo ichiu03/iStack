@@ -27,7 +27,7 @@ import { plain } from "../review/plain.ts";
 import type { Reviewer } from "../review/port.ts";
 import { CLASH, OUTSIDE, type ReviewResult } from "../review/result.ts";
 import { reviewerNamed } from "../review/reviewers.ts";
-import { readNames } from "../settings.ts";
+import { LIFT, readNames } from "../settings.ts";
 import { keepPictures } from "../try/kept-pictures.ts";
 import { checkWaits } from "./again.ts";
 import { NO_DAY, noDayFor, untilLimit } from "./check-limit.ts";
@@ -140,10 +140,10 @@ const headId = (review: NewReview) => `${id(review)}@${review.head}`;
 const message = (error: unknown) => (error as Error).message;
 
 /** Why the daily limit holds a review up, and when it starts. */
-function cappedWords({ cap, unknown }: ClaimTerms): string {
+function cappedWords({ cap, usual, unknown }: ClaimTerms): string {
   if (unknown !== undefined) return `${unknown}; it starts once that is put right`;
   if (cap === 0)
-    return "the daily limit is $0, so nothing may run; it starts once you switch the limit off in the settings";
+    return `the daily limit is $0, so nothing may run; it starts ${usual ? "tomorrow, or " : ""}once you ${LIFT}`;
   return `the daily limit of $${cap} is reached; it starts when there is room, or tomorrow`;
 }
 
@@ -932,8 +932,16 @@ export class Reviews {
     if (this.#gaveUp(review, context)) return;
     const seen = { head: pr.headRefOid, tip };
     this.#withStore((store) => store.seeTip(repo, watched.pr, pr.baseRefName, seen));
-    const { daily_cap_usd: cap, unknown } = await startLimits(this.#deps.runner.deps);
-    const terms = { cap, unknown, most: settings.concurrency, unpaused: !asked.trial, names };
+    const limit = await startLimits(this.#deps.runner.deps);
+    const { daily_cap_usd: cap, usual_usd: usual, unknown } = limit;
+    const terms = {
+      cap,
+      usual,
+      unknown,
+      most: settings.concurrency,
+      unpaused: !asked.trial,
+      names,
+    };
     this.#claim(
       { ...watched, ...asked, ...asking, ci, review, settings, context },
       green ? terms : FREE,

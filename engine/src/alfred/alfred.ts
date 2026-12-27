@@ -30,7 +30,7 @@ import { roleTerms } from "../roles.ts";
 import { attached } from "../rough/on-ticket.ts";
 import type { Rough } from "../rough/rough.ts";
 import type { RoughAsk } from "../rough/rows.ts";
-import { readVoice } from "../settings.ts";
+import { LIFT, readVoice } from "../settings.ts";
 import {
   type Answer,
   type AnswerTerms,
@@ -556,7 +556,7 @@ export class Alfred {
     if (!over) return;
     if (over.unknown !== undefined || over.cap === 0) throw new Refusal(409, moneyWords(over).why);
     const today = `${dollars(over.spent)} of today's ${dollars(over.cap)} limit is spent`;
-    throw new Refusal(409, `${today}: try again tomorrow, or switch the limit off in the settings`);
+    throw new Refusal(409, `${today}: try again tomorrow, or ${LIFT}`);
   }
 
   #usedUp(): string {

@@ -30,6 +30,7 @@ function bridgeOf(which: string): IstackBridge {
     getRoles: () => ask("roles:get"),
     setRole: (role, change) => ask("roles:set", role, change),
     setDailyLimit: (on) => ask("daily-limit:set", on),
+    setTodaysLimit: (today) => ask("daily-limit:today", today),
     autopilotOn: (yes) => ask("autopilot:on", yes),
     autopilotOff: () => ask("autopilot:off"),
     setPlanted: (on) => ask("planted:set", on),

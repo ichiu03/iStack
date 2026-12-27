@@ -150,8 +150,10 @@ export type CostKind = "plan" | "charge" | "mixed" | "unknown";
  */
 export interface DailyLimitSetting {
   daily_limit: Voice;
-  /** `daily_cap_usd` in `.istack/agents.yaml`, whether the limit is on or off. */
+  /** What today may cost, whether the limit is on or off: the user's own for today, else the usual. */
   limit_usd: number;
+  /** The usual, `daily_cap_usd` in `.istack/agents.yaml`, while today has another: from tomorrow it counts again. */
+  usual_usd?: number;
   /** Dollars spent since local midnight. */
   today_usd: number;
   /** What the engine's agents' dollars are. */
@@ -1971,7 +1973,8 @@ export interface RoughView {
  *   turning it off has answered, no merge starts; one already with GitHub still ends
  * - GET dailyLimit: DailyLimitSetting. PUT dailyLimit {daily_limit: "on" | "off"}: DailyLimitSetting.
  *   Off, what today has cost holds nothing up. What waits at the
- *   limit starts by itself once it is off
+ *   limit starts by itself once it is off. PUT dailyLimit {today}: DailyLimitSetting. The limit for today alone, as
+ *   the user typed it, or null for the usual again; 400, saying why, for what can't be one
  * - GET outside: OutsideSetting. PUT outside {login}: OutsideSetting. "" for nobody; 400, saying why, for a
  *   login that GitHub doesn't know, or whose review couldn't count; 502 while GitHub can't be asked
  * - GET planted: PlantedSetting. PUT planted {planted: "on" | "off"}: PlantedSetting. Off, one that is

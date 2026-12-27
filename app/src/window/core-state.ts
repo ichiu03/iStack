@@ -136,6 +136,9 @@ export interface State {
   /** What the user is typing for the outside reviewer's login, null for nothing, and what went wrong. */
   outsiderText: string | null;
   outsiderError: string | null;
+  /** The same for today's own daily limit. */
+  limitText: string | null;
+  limitError: string | null;
   saving: boolean;
   settingsError: string | null;
   sync: { at: number | null; running: boolean; error: string | null };
@@ -149,12 +152,14 @@ export type Shared = Pick<
   | "touched"
   | ("look" | "voice" | "agents" | "roles" | "leftovers" | "saving" | "settingsError")
   | ("names" | "nameText" | "namesError" | "outsiderText" | "outsiderError")
+  | ("limitText" | "limitError")
 >;
 
 export const sharedState = (): Shared => ({
   ...{ look: "midnight", touched: 0 },
   ...{ voice: null, agents: [], roles: null, saving: false, settingsError: null },
   ...{ names: null, nameText: "", namesError: null, outsiderText: null, outsiderError: null },
+  ...{ limitText: null, limitError: null },
   leftovers: { found: null, doing: null, error: null, said: null, ticked: new Set() },
 });
 
