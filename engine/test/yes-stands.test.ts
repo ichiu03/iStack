@@ -86,12 +86,16 @@ const pick = async () => {
 };
 const undo = async () =>
   expect((await m.ask("POST", ROUTES.conductorUnapprove, m.w.key)).status).toBe(200);
-/** Nothing is checked, but for `checked` so far, nor merged, however often iStack looks. */
-const waits = async (checked: number) => {
+/** iStack looks at the ticket's work more than once. */
+const looks = async () => {
   for (let n = 0; n < 2; n++) {
     await m.w.review();
     await look(m);
   }
+};
+/** Nothing is checked, but for `checked` so far, nor merged, however often iStack looks. */
+const waits = async (checked: number) => {
+  await looks();
   expect([m.state(), m.seen.length]).toEqual(["in_review", checked]);
   kept();
 };
@@ -106,6 +110,15 @@ async function edited(part: "title" | "body") {
     issue[part] = was;
     await m.w.sync();
   };
+}
+
+/** A check asked for a fix, which iStack queued by itself and the user stopped; then the ticket was edited. */
+async function fixStopped(part: "title" | "body") {
+  m = await mergeWorld([fix, ship]);
+  await m.set("on");
+  await m.w.review();
+  await undo();
+  return edited(part);
 }
 const checksAndMerges = async () => {
   await m.w.review();
@@ -193,11 +206,7 @@ describe("a yes the user took back", FLOW, () => {
   it.each(["title", "body"] as const)(
     "to the fix of a changed ticket is none to its new %s, whoever fixes it then",
     async (part) => {
-      m = await mergeWorld([fix, ship]);
-      await m.set("on");
-      await m.w.review();
-      await undo(); // the fix that iStack queued by itself
-      const putBack = await edited(part);
+      const putBack = await fixStopped(part);
       expect((await m.w.approve()).status).toBe(200);
       await undo();
       expect(m.state()).toBe("awaiting_approval");
@@ -244,11 +253,7 @@ it(
   "pays for no check of a changed ticket whose fix the user stopped, whoever fixes it then",
   FLOW,
   async () => {
-    m = await mergeWorld([fix, ship]);
-    await m.set("on");
-    await m.w.review();
-    await undo();
-    const putBack = await edited("title");
+    const putBack = await fixStopped("title");
     await m.w.push({ "mine.md": "Theirs.\n" });
     await waits(1);
     await putBack();
@@ -330,10 +335,7 @@ describe("a Stop as the run hands in", FLOW, () => {
     expect(await stopping).toBe(true);
   }
   const isUsers = async (checked: number) => {
-    for (let n = 0; n < 2; n++) {
-      await m.w.review();
-      await look(m);
-    }
+    await looks();
     expect(m.seen).toHaveLength(checked); // no check was paid for
     expect(m.w.ticket()).toMatchObject({
       state: "needs_user",
