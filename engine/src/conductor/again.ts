@@ -6,6 +6,7 @@
 import { randomUUID } from "node:crypto";
 import type { Attempt, Route, RoutedTicket, RunOutcome, TicketKey } from "../api.ts";
 import { CLASH } from "../review/result.ts";
+import type { Agreed } from "./again-rows.ts";
 import { pausedWait } from "./pause.ts";
 import {
   decideRoute,
@@ -75,9 +76,13 @@ export function yesStands(store: TicketStore, { repo, number }: TicketKey): bool
   return store.yes(repo, number)?.same === true && !!body && body.hash === body.approved;
 }
 
+/** Whether a title isn't one the user gave their word on: the last they had the ticket go on by, or approved. */
+const isNewTitle = (agreed: Agreed | undefined, title: string | undefined) =>
+  !!agreed && title !== agreed.title && title !== agreed.approved_title;
+
 /**
- * Whether the ticket's words, as they are `now` (the store's when left out), aren't the ones its work may go in by:
- * the title the user agreed to last, and the text they approved, which Review again doesn't. Its labels don't
+ * Whether the ticket's words, as they are `now` (the store's when left out), aren't ones its work may go in by:
+ * a title the user agreed to, and the text they approved, which Review again doesn't. Its labels don't
  * count, nor does it need a yes: one that came back to the user has none.
  */
 export function wordsChanged(
@@ -88,19 +93,19 @@ export function wordsChanged(
   const hash = now ? bodyFacts(now.body).hash : store.body(repo, number)?.hash;
   const title = now?.title ?? store.ticket(repo, number)?.title;
   const said = store.approvedBody(repo, number);
-  const agreed = store.agreed(repo, number);
-  return (said !== undefined && said.hash !== hash) || (!!agreed && agreed.title !== title);
+  return (said && said.hash !== hash) || isNewTitle(store.agreed(repo, number), title);
 }
 
 /**
- * Whether a check of the ticket's PR waits for its old words: none is paid for of words the user hasn't had it go on
- * by, with their yes, with Review again or as they had it go on, however it came to be in review.
+ * Whether a check of the ticket's PR waits for its old words: none is paid for of words the user gave no word on,
+ * neither with their yes nor, later, with Review again or as they had it go on, however it came to be in review.
  */
 export function checkWaits(store: TicketStore, { repo, number }: TicketKey): boolean {
   const agreed = store.agreed(repo, number);
   if (!agreed) return false;
-  const hash = store.body(repo, number)?.hash ?? null;
-  return agreed.title !== store.ticket(repo, number)?.title || agreed.body !== hash;
+  const { hash = null, approved = null } = store.body(repo, number) ?? {};
+  const isNewText = hash !== agreed.body && hash !== approved;
+  return isNewText || isNewTitle(agreed, store.ticket(repo, number)?.title);
 }
 
 /**

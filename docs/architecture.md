@@ -1924,11 +1924,13 @@ still commented out. No other job in that file takes a dispatch, so none hands a
   or `merged`; after a merge the engine made it stays until the default branch's checks passed on that
   merge, since it may come back ("When main breaks"). A pick of another answer is a yes to that alone.
 - The words the user agreed to, the ticket's title and text together, outlive the yes. An approval sets them (`keepYes`: `agreed`, and
-  the approved text in `bodies`); a pick doesn't. Their word that sends a ticket of theirs back to review sets `agreed` alone:
-  its text isn't approved by that, and nothing merges by a text that isn't.
+  the approved text in `bodies`); a pick doesn't. Their word that sends a ticket of theirs back to review sets what it goes on by
+  (`agreed`) and leaves what they approved. A check is paid for by either title and either text (`checkWaits`). A merge goes by either title,
+  but by the approved text alone (`wordsChanged`). So its approved words put back always count.
 - Taking a yes back takes its words back too (`undoYes`): before an approval or a pick, the yes and the words there were are kept aside
   (`yeses_before_picks`, `agreed_before`), and stand again once it is undone before its run, or the pick is undone or let go; so does what
-  `yes_again` said. An approval that a waiting pick needed goes with that pick.
+  `yes_again` said. An approval that a waiting pick needed goes with that pick for as long as the pick waits. Once its run has begun the
+  words approved stay, whether that run makes the pick, can't, or is stopped.
 - A next try needs a new yes, which `yes_again` explains, when:
   - the ticket's title, text or labels changed since, its issue isn't open for work, or its agent or
     model is no longer there. Looked at as it is queued and again, on GitHub's newest facts, at the claim;

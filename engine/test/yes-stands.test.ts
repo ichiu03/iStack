@@ -78,7 +78,8 @@ describe("a ticket that changed while it was in review", FLOW, () => {
 });
 
 /** The store is as an iStack left it that didn't keep the words the user agreed to. */
-const fromBefore = () => sqlOn(m.w.file("conductor.db"), "DELETE FROM agreed");
+const fromBefore = () =>
+  sqlOn(m.w.file("conductor.db"), "DELETE FROM agreed; DELETE FROM agreed_before");
 /** The user picks another answer of the finished work's. */
 const pick = async () => {
   m.w.inStore((store) => store.keepTastes({ ...m.w.key, attempt: 1 }, [TASTE]));
@@ -183,25 +184,32 @@ describe("a ticket that changed before its check began", FLOW, () => {
 });
 
 describe("a yes the user took back", FLOW, () => {
-  it("to a changed ticket whose pick waited is none to its words, and the one before the pick stands", async () => {
-    m = await mergeWorld([ship]);
-    await m.set("on");
-    await pick();
-    const { issue } = m.w.github;
-    const { title, body } = issue;
-    Object.assign(issue, {
-      title: "Something else",
-      body: `${body}\nAnd what nobody has built.\n`,
-    });
-    await m.ask("POST", ROUTES.conductorDispatch, m.w.key);
-    expect(m.state()).toBe("awaiting_approval");
-    await m.w.approve();
-    await undo();
-    await waits(0);
-    Object.assign(issue, { title, body });
-    await m.w.sync();
-    await checksAndMerges();
-  });
+  it.each([
+    ["", () => {}],
+    [", also when it waits since before the update", fromBefore],
+  ])(
+    "to a changed ticket whose pick waited is none to its words, and the one before the pick stands%s",
+    async (_, updated) => {
+      m = await mergeWorld([ship]);
+      await m.set("on");
+      await pick();
+      const { issue } = m.w.github;
+      const { title, body } = issue;
+      Object.assign(issue, {
+        title: "Something else",
+        body: `${body}\nAnd what nobody has built.\n`,
+      });
+      await m.ask("POST", ROUTES.conductorDispatch, m.w.key);
+      expect(m.state()).toBe("awaiting_approval");
+      updated();
+      await m.w.approve();
+      await undo();
+      await waits(0);
+      Object.assign(issue, { title, body });
+      await m.w.sync();
+      await checksAndMerges();
+    },
+  );
 
   it.each(["title", "body"] as const)(
     "to the fix of a changed ticket is none to its new %s, whoever fixes it then",
@@ -264,7 +272,7 @@ it(
 describe("Review again", FLOW, () => {
   const again = async () => expect((await m.w.reviewAgain()).status).toBe(200);
   const users = async () => {
-    m = await mergeWorld([ship]);
+    m = await mergeWorld([ship, ship]);
     await m.set("on");
     const { repo, number } = m.w.key;
     m.w.inStore((store) => store.setState(repo, number, "needs_user", m.now()));
@@ -299,6 +307,41 @@ describe("Review again", FLOW, () => {
     await again();
     m.w.github.fail = () => {};
     await checksAndMerges();
+  });
+
+  it.each(["title", "body"] as const)(
+    "leaves the words approved good too, for a check and the merge: its old %s put back before the check",
+    async (part) => {
+      await users();
+      const putBack = await edited(part);
+      await again();
+      await putBack();
+      await checksAndMerges();
+      expect(m.seen).toHaveLength(1);
+    },
+  );
+
+  it("does so for both put back after the check, and for the check of what is pushed then", async () => {
+    await users();
+    const [title, body] = [await edited("title"), await edited("body")];
+    await again();
+    await waits(1);
+    await body();
+    await title();
+    await m.w.push({ "mine.md": "Theirs.\n" });
+    await checksAndMerges();
+    expect(m.seen).toHaveLength(2);
+  });
+
+  it("does so for both put back after the check, with nothing to check again", async () => {
+    await users();
+    const [title, body] = [await edited("title"), await edited("body")];
+    await again();
+    await waits(1);
+    await body();
+    await title();
+    expect(await look(m)).toBeNull();
+    expect([m.state(), m.seen.length]).toEqual(["merged", 1]);
   });
 
   it("is none to a text that changes after it: no check of that begins", async () => {

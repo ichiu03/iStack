@@ -36,6 +36,7 @@ export const AGAIN_TABLES = `CREATE TABLE IF NOT EXISTS yeses (
     number INTEGER NOT NULL,
     title TEXT NOT NULL,
     body TEXT,
+    approved_title TEXT,
     PRIMARY KEY (repo, number),
     FOREIGN KEY (repo, number) REFERENCES tickets (repo, number)
   ) STRICT;
@@ -44,6 +45,7 @@ export const AGAIN_TABLES = `CREATE TABLE IF NOT EXISTS yeses (
     number INTEGER NOT NULL,
     title TEXT,
     body TEXT,
+    approved_title TEXT,
     approved TEXT,
     approved_text TEXT,
     PRIMARY KEY (repo, number),
@@ -94,6 +96,8 @@ export interface Yes {
 export interface Agreed {
   title: string;
   body: string | null;
+  /** The title they approved last, with the text of `approvedBody`; null when nobody knows. */
+  approved_title: string | null;
 }
 
 /** The last look a ticket gets after its last failed try. */
@@ -123,7 +127,10 @@ export interface AgainStore {
    * only for tests.
    */
   approveBody(repo: string, number: number): void;
-  /** Notes the ticket's words as the ones the user has it go on by, as keepYes does. They outlive the yes. */
+  /**
+   * Notes the ticket's words as the ones the user has it go on by, beside those they approved, which stay. keepYes
+   * notes both. They outlive the yes.
+   */
   agree(key: TicketKey): void;
   /** Those words; undefined when nobody knows, as for a ticket an older iStack put back in review. */
   agreed(repo: string, number: number): Agreed | undefined;
@@ -177,20 +184,23 @@ export function againStore(db: DatabaseSync): AgainStore {
     `SELECT yeses.title = tickets.title AND yeses.labels = ${LABELS} AS same, after, waits
       FROM yeses JOIN tickets USING (repo, number) ${key}`,
   );
-  const approve = db.prepare(`UPDATE bodies SET approved = hash, approved_text = text ${key}`);
+  const approveText = db.prepare(`UPDATE bodies SET approved = hash, approved_text = text ${key}`);
   const withBody = "LEFT JOIN bodies USING (repo, number)";
   const agree = db.prepare(
-    `INSERT OR REPLACE INTO agreed SELECT repo, number, title, hash FROM tickets ${withBody} ${key}`,
+    `INSERT INTO agreed (repo, number, title, body)
+      SELECT repo, number, title, hash FROM tickets ${withBody} ${key}
+      ON CONFLICT (repo, number) DO UPDATE SET title = excluded.title, body = excluded.body`,
   );
+  const approveTitle = db.prepare(`UPDATE agreed SET approved_title = title ${key}`);
   // An older iStack kept no words but the yes's own; a pick's isn't to them, but the one kept aside for it is.
   const agreed = db.prepare(
-    `SELECT title, body FROM agreed ${key}
-      UNION ALL SELECT coalesce(aside.title, yeses.title), approved FROM yeses
-        LEFT JOIN yeses_before_picks AS aside USING (repo, number) ${withBody} ${key} LIMIT 1`,
+    `SELECT title, body, approved_title FROM agreed ${key}
+      UNION ALL SELECT coalesce(aside.title, yeses.title) AS title, approved,
+        coalesce(aside.title, yeses.title) FROM yeses LEFT JOIN yeses_before_picks AS aside USING (repo, number) ${withBody} ${key} LIMIT 1`,
   );
   const wordsAside = db.prepare(
     `INSERT OR REPLACE INTO agreed_before
-      SELECT repo, number, agreed.title, agreed.body, approved, approved_text
+      SELECT repo, number, agreed.title, agreed.body, approved_title, approved, approved_text
       FROM tickets LEFT JOIN agreed USING (repo, number) ${withBody} ${key}`,
   );
   const had = db.prepare(`SELECT title FROM agreed_before ${key}`);
@@ -200,7 +210,8 @@ export function againStore(db: DatabaseSync): AgainStore {
   );
   const disagree = db.prepare(`DELETE FROM agreed ${key}`);
   const wordsBack = db.prepare(
-    `INSERT INTO agreed SELECT repo, number, title, body FROM agreed_before ${key} AND title IS NOT NULL`,
+    `INSERT INTO agreed SELECT repo, number, title, body, approved_title FROM agreed_before ${key}
+      AND title IS NOT NULL`,
   );
   const dropWords = db.prepare(`DELETE FROM agreed_before ${key}`);
   const dropYes = db.prepare(`DELETE FROM yeses ${key}`);
@@ -233,9 +244,14 @@ export function againStore(db: DatabaseSync): AgainStore {
     for (const one of all) one.run(only(of));
   };
   const aside = [dropAside, setAside, wordsAside];
-  const words = [approve, agree];
+  const words = [approveText, agree, approveTitle];
   return {
-    keepYes: (of, forPick = false) => inOrder(of, ...(forPick ? [] : aside), keep, ...words),
+    keepYes(of, forPick = false) {
+      if (!forPick) inOrder(of, ...aside);
+      // An older iStack kept only the yes as it was before the pick.
+      else if (!had.get(only(of))) inOrder(of, wordsAside);
+      inOrder(of, keep, ...words);
+    },
     keepPickYes: (of) => inOrder(of, ...aside, keep),
     undoYes(of) {
       inOrder(of, dropYes, bringBack, dropAside);
