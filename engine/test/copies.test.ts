@@ -143,6 +143,8 @@ describe("joined, they", LONG, () => {
       "a name in case alone",
       () => {
         w.git("config", "core.ignorecase", "true"); // as git sets it on a Mac, where the two are one file
+        const isOne = existsSync(w.copy("api", "api/ONE.txt"));
+        if (isOne) rmSync(w.copy("api", "api/one.txt")); // else what is written there keeps its old name
         theirs("api/ONE.txt");
       },
       "in case alone: api/ONE.txt",
