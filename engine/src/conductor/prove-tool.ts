@@ -2,12 +2,13 @@
 // own: a copy beside the run's pstack, which its agent can read and never write. A copy, because in the
 // packaged app the originals are inside app.asar, which no other node reads.
 import { lstatSync, readFileSync } from "node:fs";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { webSetting } from "../prove/web-setting.ts";
 import { packageRoot } from "../registry.ts";
 import { PROVE } from "./evidence.ts";
 import { type Clone, git, hardened, SAFE } from "./isolation.ts";
+import { placeFiles } from "./playbooks.ts";
 
 const TOOL = join(packageRoot(import.meta.dirname), "engine/src/prove");
 
@@ -69,8 +70,4 @@ export async function readTool(): Promise<[path: string, text: string][]> {
 }
 
 /** Puts it in a run's folder of playbooks. */
-export async function placeTool(playbooks: string): Promise<void> {
-  await mkdir(toolDir(playbooks), { mode: 0o700 });
-  for (const [path, text] of await readTool())
-    await writeFile(join(playbooks, path), text, { mode: 0o400 });
-}
+export const placeTool = async (playbooks: string) => placeFiles(playbooks, await readTool());

@@ -5,6 +5,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { packageRoot } from "../registry.ts";
+import { copiesProgram } from "./copies-tool.ts";
 import { remove } from "./delete.ts";
 
 /** The copy in the package the engine runs from: the repo, or app.asar in the packaged app. */
@@ -36,7 +37,15 @@ export async function readPlaybooks(from = PSTACK): Promise<[path: string, text:
 /** Puts a fresh copy of every file of the pstack in `from` in `dir`, for one run to read. */
 export async function placePlaybooks(dir: string, from = PSTACK): Promise<void> {
   await remove(dir, { in: dirname(dir) }); // what a crashed engine left there
-  for (const [path, text] of await readPlaybooks(from)) {
+  await placeFiles(dir, await readPlaybooks(from));
+}
+
+/** Puts these files, by their paths there, in a run's folder of playbooks. */
+export async function placeFiles(
+  dir: string,
+  files: [path: string, text: string][],
+): Promise<void> {
+  for (const [path, text] of files) {
     const to = join(dir, path);
     await mkdir(dirname(to), { recursive: true, mode: 0o700 });
     await writeFile(to, text, { mode: 0o400 });
@@ -79,9 +88,12 @@ ${place(dir)}
   reason for \`figure-it-out\`: use it for large work, or when no playbook fits.
 - Give no helper a \`model\` or an \`effort\`, whatever a skill or its guide says: the user sets both, and
   every helper already has them.
-- You and your helpers share this one clone. Hand code to a helper as pstack says, but only one agent
-  writes at a time, and helpers that only read can run side by side. None can have a copy of its own here,
-  so give none an \`isolation\`.
+- Hand code to a helper as pstack says. You share this one clone, so only one agent writes in it at a time;
+  helpers that only read can run side by side. Give none an \`isolation\`.
+- Two or three parts that share no file, need nothing of each other and are each worth a helper can be built
+  side by side. Commit first what they share, such as packages, migrations and generated files. Then
+  \`node "${copiesProgram(dir)}" make <name>=<file or folder>,... <name>=...\` gives each a copy
+  of its own, in place of the one pstack has them make, and says how to join them. When in doubt, one after another.
 - You commit, not your helpers, once you have read the diff and seen its checks pass.
 - A helper has the same limits as you. Say so in its kickoff, with this clone's folder, that it doesn't
   commit or open a PR, and a folder of its own in your outbox for files it throws away.

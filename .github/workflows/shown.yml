@@ -12,10 +12,12 @@ on:
       - engine/src/conductor/asks.ts
       - engine/src/conductor/claude-worker.ts
       - engine/src/conductor/cloud-*.ts
+      - engine/src/conductor/copies-tool.ts
       - engine/src/conductor/evidence.ts
       - engine/src/conductor/proof-desk.ts
       - engine/src/conductor/prove-tool.ts
       - engine/src/conductor/browser.ts
+      - engine/src/copies/**
       - engine/src/prove/**
       - engine/src/try/left.ts
       - engine/src/try/lock.ts
@@ -85,6 +87,9 @@ jobs:
       - run: pnpm build
       # A run that only plans can write its plan, and nothing else.
       - run: PATH="$RUNNER_TEMP/claude/bin:$PATH" node test-support/shown/look-proof.ts
+      # Parts built side by side, by an agent in its sandbox, and on a disk that takes any case.
+      - run: PATH="$RUNNER_TEMP/claude/bin:$PATH" node test-support/shown/copies-proof.ts
+      - run: pnpm vitest run engine/test/copies.test.ts
       - run: PATH="$RUNNER_TEMP/claude/bin:$PATH" node test-support/shown/mac-proof.ts "$RUNNER_TEMP/shown"
       # The same of a web app in another repo, which has one port of its own, and of a fresh agent that opens it.
       - run: pnpm vitest run engine/test/lock-port.test.ts

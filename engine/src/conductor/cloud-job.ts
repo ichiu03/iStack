@@ -69,6 +69,7 @@ import {
 import { runTitle } from "./cloud-run.ts";
 import { type RunIdentity, seal } from "./cloud-seal.ts";
 import { MOST_BYTES } from "./conversations.ts";
+import { readCopiesTool } from "./copies-tool.ts";
 import { DECISIONS_LIMIT, decisionsFile } from "./decision-log.ts";
 import { ELECTRON } from "./electron.ts";
 import { evidenceDir, isShownPath } from "./evidence.ts";
@@ -719,6 +720,10 @@ for (const [path, text] of JSON.parse(readFileSync(0, "utf8"))) {
   writeFileSync(to, text, { mode: 0o400 });
 }`;
 
+/** Puts these beside what else the agent finds with its playbooks. */
+const furnishWith = (files: [path: string, text: string][]) =>
+  run(home, [process.execPath, "-e", WRITE_ALL, playbooks], { input: JSON.stringify(files) });
+
 /** The clone's package.json; {} when it has none. */
 const packageJson = async () =>
   JSON.parse((await asked(join(repo, "package.json"), 1024 * 1024)) ?? "{}") as {
@@ -728,8 +733,7 @@ const packageJson = async () =>
 
 /** What a run finds in its clone and beside it: the playbooks, and what the engine sent. */
 async function furnish({ conversation, saved }: Partial<Parcel>): Promise<void> {
-  const files = JSON.stringify([...(await readPlaybooks()), ...(await readTool())]);
-  await run(home, [process.execPath, "-e", WRITE_ALL, playbooks], { input: files });
+  await furnishWith([...(await readPlaybooks()), ...(await readTool())]);
   if (conversation) await write(earlier, conversation);
   if (!saved) return;
   const input = Buffer.from(saved.pack, "base64");
@@ -891,6 +895,7 @@ async function runAll(
   const look = request.look === "yes";
   const { model, effort, usd } = request;
   const scripts = scriptsOf(await packageJson());
+  await furnishWith(await readCopiesTool({ dir: repo, log }, scripts));
   const sandbox = await sandboxHere([playbooks, ...(look ? [repo] : [])]);
   const command = (resume?: string) => {
     const options = { playbooks, plugin: true, look, resume, usd: Number(usd) };
