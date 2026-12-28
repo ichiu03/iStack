@@ -6,7 +6,7 @@ import { type MergeWorld, MINUTE, mergeWorld } from "../../test-support/merge-wo
 import { safely } from "../../test-support/proven-change.ts";
 import { answer, answersAll, PR, TICKET } from "../../test-support/review-world.ts";
 import { TASTE } from "../../test-support/taste-file.ts";
-import { ROUTES } from "../src/api.ts";
+import { type Attempt, ROUTES } from "../src/api.ts";
 import { isToLookAt } from "../src/conductor/catch-up-picks.ts";
 import type { ReviewInput } from "../src/review/port.ts";
 
@@ -60,13 +60,22 @@ it.each(WAITING)("merges nothing after it %s", { timeout: 60_000 }, async (_, ge
   expect(isToLookAt(m.w.ticket()?.route?.reason ?? "")).toBe(true);
 });
 
-it("has a fix whose yes is gone wait, also once there is nothing left to fix", async () => {
-  // As a stop leaves the fix of a run in the cloud, whose end comes after the answer.
+it("has a fix they stopped wait, also once there is nothing left to fix", async () => {
   m = await mergeWorld([answer("ship"), safely()]);
   m.w.github.ci = "red";
   await m.w.review();
-  await m.ask("POST", ROUTES.conductorUnapprove, m.w.key);
-  expect([m.state(), hasYes()]).toEqual(["awaiting_approval", undefined]);
+  // As a stop leaves the fix of a run in the cloud, whose end comes after the answer.
+  m.w.inStore((store) => {
+    const { repo, number } = m.w.key;
+    const [first] = store.attempts(repo, number);
+    const at = m.now().toISOString();
+    const run = { ...(first as Attempt), attempt: 2, session: "s-2", fix_pr: PR, started_at: at };
+    store.startAttempt(run);
+    store.dropYes(m.w.key);
+    const end = { ended_at: at, outcome: "stopped" as const, reason: "you stopped it" };
+    store.endAttempt(run, { ...end, pr: null, usd: 1 });
+    store.setState(repo, number, "awaiting_approval", m.now());
+  });
   m.w.github.ci = "green";
   await m.w.review();
   await m.w.review();

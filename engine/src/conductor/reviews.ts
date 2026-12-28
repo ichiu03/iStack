@@ -569,8 +569,9 @@ export class Reviews {
     const { repo, number } = ticket;
     const head = pr.headRefOid;
     const same = last?.head === head;
-    // With no yes they stopped the fix, or took it back: what is left waits for a new one.
-    const isTheirs = (store: TicketStore) => same && !store.yes(repo, number);
+    // They stopped the fix, and gave no new yes since: then this PR waits for one, even with nothing left to fix.
+    const isTheirs = (store: TicketStore) =>
+      same && !store.yes(repo, number) && store.lastAttempt(repo, number)?.outcome === "stopped";
     const waits = (store: TicketStore) =>
       store.pendingFix(repo, number) !== null &&
       !queuedTastes(store, ticket).length &&
