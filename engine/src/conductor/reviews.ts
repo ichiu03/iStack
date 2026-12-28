@@ -569,9 +569,11 @@ export class Reviews {
     const { repo, number } = ticket;
     const head = pr.headRefOid;
     const same = last?.head === head;
-    // They stopped the fix, and gave no new yes since: then this PR waits for one, even with nothing left to fix.
+    // Its fix began and they took their yes back: then this PR waits for a new one, even with nothing left to fix.
     const isTheirs = (store: TicketStore) =>
-      same && !store.yes(repo, number) && store.lastAttempt(repo, number)?.outcome === "stopped";
+      same &&
+      !store.yes(repo, number) &&
+      (store.lastAttempt(repo, number)?.started_at ?? "") > last.started_at;
     const waits = (store: TicketStore) =>
       store.pendingFix(repo, number) !== null &&
       !queuedTastes(store, ticket).length &&

@@ -4230,7 +4230,7 @@ never talks to it and can't tell whether one is on: it reads the drafts folders 
   - `stop.sh <number>` takes the yes back (`stopHeard`): as Undo does before the run is claimed, else as Stop does. A ticket whose PR is open by
     then is given to the user (`keepFromMerging`), so that nothing checks, fixes or merges it by itself; that is refused once GitHub was
     asked to merge it. One already merged loses its yes, so that it isn't tried again if it is undone. Of a run in the cloud the end
-    comes later: a fix they stopped waits for a new yes then, also once nothing is left to fix (`#fixWaiting`).
+    comes later: a fix that began and has no yes any more waits for a new one then, also once nothing is left to fix (`#fixWaiting`).
   - A new ticket from an agent's draft (`agent-drafts.sh --yes`) is still filed by the window's own way, and waits for Approve.
 
 ## Problems become drafts
