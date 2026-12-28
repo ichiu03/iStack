@@ -193,6 +193,21 @@ export function notStarted(
   return `#${number} is filed, but not started: ${its}. It waits for Approve in the window.`;
 }
 
+/** Stops the ticket's run; answers what the user is told when it can't, though their yes is gone all the same. */
+async function runGoesOn(
+  store: TicketStore,
+  { repo, number }: TicketKey,
+  stopRun: () => Promise<unknown>,
+): Promise<string | undefined> {
+  try {
+    await stopRun();
+  } catch (error) {
+    if (!(error instanceof Refusal) || store.yes(repo, number)) throw error;
+    const why = `its work couldn't be stopped: ${error.message}`;
+    return `Your yes to #${number} is taken back, so nothing merges it by itself, but ${why}.`;
+  }
+}
+
 /**
  * "Stop" on a call: takes back the yes that started the ticket, also one still being looked at. Before its work
  * begins as Undo does, else by `stopRun`; what it has made by then goes no further by itself. Answers what the user
@@ -211,7 +226,8 @@ export async function stopHeard(
     return `#${key.number} is merged already, so there is nothing to stop.`;
   }
   if (state === "approved") unapprove(store, key, now);
-  if (state === "running") await stopRun();
+  const goesOn = state === "running" && (await runGoesOn(store, key, stopRun));
+  if (goesOn) return goesOn;
   const kept = keepFromMerging(store, key, now);
   if (!kept && state !== "approved" && state !== "running") {
     return `No work is going on #${key.number}, so there is nothing to stop.`;

@@ -568,10 +568,14 @@ export class Reviews {
   async #fixWaiting(ticket: RoutedTicket, last: Review | undefined, pr: PrView): Promise<void> {
     const { repo, number } = ticket;
     const head = pr.headRefOid;
-    const waits = (store: TicketStore) =>
-      store.pendingFix(repo, number) !== null && !queuedTastes(store, ticket).length;
-    if (!this.#withStore(waits)) return; // looked at for its merge only
     const same = last?.head === head;
+    // With no yes they stopped the fix, or took it back: what is left waits for a new one.
+    const isTheirs = (store: TicketStore) => same && !store.yes(repo, number);
+    const waits = (store: TicketStore) =>
+      store.pendingFix(repo, number) !== null &&
+      !queuedTastes(store, ticket).length &&
+      !isTheirs(store);
+    if (!this.#withStore(waits)) return; // looked at for its merge only
     if (same && !(await this.#gone(repo, last, pr))) return;
     this.#withStore((store) =>
       store.transaction(() => {

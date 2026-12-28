@@ -60,6 +60,19 @@ it.each(WAITING)("merges nothing after it %s", { timeout: 60_000 }, async (_, ge
   expect(isToLookAt(m.w.ticket()?.route?.reason ?? "")).toBe(true);
 });
 
+it("has a fix whose yes is gone wait, also once there is nothing left to fix", async () => {
+  // As a stop leaves the fix of a run in the cloud, whose end comes after the answer.
+  m = await mergeWorld([answer("ship"), safely()]);
+  m.w.github.ci = "red";
+  await m.w.review();
+  await m.ask("POST", ROUTES.conductorUnapprove, m.w.key);
+  expect([m.state(), hasYes()]).toEqual(["awaiting_approval", undefined]);
+  m.w.github.ci = "green";
+  await m.w.review();
+  await m.w.review();
+  expect([m.state(), m.seen]).toEqual(["awaiting_approval", []]);
+});
+
 it("starts no fix after it, also when it came as the reviewer was reading", async () => {
   const saidAsItReads = async (input: ReviewInput) => {
     expect(await stop()).toEqual(STOPPED);

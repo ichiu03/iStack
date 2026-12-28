@@ -390,6 +390,19 @@ it("stops it when they say so, before its work begins and after, and is then no 
   expect(await call.run("stop.sh", ["it"], w.port)).toEqual({ code: 2, said: "stop.sh <number>" });
 });
 
+it("says of work it can't stop that it goes on, and that their yes is gone", async () => {
+  await call.draft("01");
+  await heard();
+  w.pass(UNDO_MS);
+  await w.poll();
+  vi.spyOn(w.runner, "stopRun").mockResolvedValue(false); // as when another copy of iStack has it
+  const why =
+    "its work couldn't be stopped: another copy of iStack is working on it, or it is just ending";
+  const said = `Your yes to #41 is taken back, so nothing merges it by itself, but ${why}.`;
+  expect(await stop()).toEqual({ code: 0, said });
+  expect(w.inStore((store) => store.yes(FAKE_REPO, 41))).toBeUndefined();
+});
+
 it("reads what it is sent as it was, also when that arrives cut inside a character", async () => {
   const req = Object.assign(new PassThrough(), {
     headers: { "content-type": "application/json" },

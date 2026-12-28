@@ -185,7 +185,7 @@ const UNPROVEN =
 export const isUnproven = (reason: string | null): boolean => UNPROVEN.test(reason ?? "");
 
 /** What it writes when the user stopped it with its PR open (run.ts, `stoppedLate`, and approval.ts, `keepFromMerging`). */
-const STOPPED_LATE = /^you stopped it (?:as it handed in|on a call, with) PR #\d+/;
+const STOPPED_LATE = /^you stopped it (?:as it handed in PR|on a call; its PR is) #\d+/;
 
 /** Whether its open PR is what the user has to look at, by why the ticket came to them. */
 export const isToLookAt = (reason: string): boolean =>

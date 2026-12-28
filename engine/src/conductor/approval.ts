@@ -261,7 +261,7 @@ export const keepFromMerging = (store: TicketStore, key: TicketKey, now: Date): 
       throw new Refusal(409, `PR #${pr} is being merged right now, so it is too late to stop it`);
     }
     store.dropYes(ticket);
-    toUser(store, ticket, `you stopped it on a call, with PR #${pr} open`, now);
+    toUser(store, ticket, `you stopped it on a call; its PR is #${pr}`, now);
     return true;
   });
 

@@ -4229,7 +4229,8 @@ never talks to it and can't tell whether one is on: it reads the drafts folders 
   - It is about the repo of the call's folder alone, by name (`whose.sh`): a ticket filed in any other isn't started.
   - `stop.sh <number>` takes the yes back (`stopHeard`): as Undo does before the run is claimed, else as Stop does. A ticket whose PR is open by
     then is given to the user (`keepFromMerging`), so that nothing checks, fixes or merges it by itself; that is refused once GitHub was
-    asked to merge it. One already merged loses its yes, so that it isn't tried again if it is undone.
+    asked to merge it. One already merged loses its yes, so that it isn't tried again if it is undone. Of a run in the cloud the end
+    comes later: a fix without a yes waits for a new one then, also once nothing is left to fix (`#fixWaiting`).
   - A new ticket from an agent's draft (`agent-drafts.sh --yes`) is still filed by the window's own way, and waits for Approve.
 
 ## Problems become drafts
