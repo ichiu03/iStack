@@ -992,3 +992,7 @@ change 4.2; those stay as built until their replacement is in.
   Known, for later: a fix run takes pnpm's version from its branch, and an old pnpm knows no age rule.
 - 2026-12-27: The user's answers: his GitHub stays on Free, so iStack's own check is enough in a private repo there (finding 32, in #207). His yes on a call starts a low or medium-risk ticket's work with no Approve (finding 12): #209, a draft, being put right after its first reading.
   Still his to answer: his six lines under "How to work" (5), a field for the daily amount (29), one writer at a time on big tickets (4, 34), the catch-up as a video (33), and the vision's draft.
+- 2026-12-27, 20:50: In by the user's yes: #209 (his yes on a call starts a low or medium-risk ticket; four fresh readings, most faults in what "stop" left behind), #211 (his six lines out of the brief), #213 (the daily limit for one day). He added "don't ask to merge": what is ready goes into this branch without a yes of its own.
+  `main` still waits for his label on #130.
+- 2026-12-27: More of his answers. Helpers side by side (4, 34): "I'd prefer parallel work when possible. But i don't want it to cause bugs", built as #212. The catch-up as a video (33): left out; the written one works. Still his: the vision's draft.
+  Known, for later: a review under way when he says stop runs to its end and is paid for; a check that needs over a day's limit isn't found to be so while he changes the limit every other day.

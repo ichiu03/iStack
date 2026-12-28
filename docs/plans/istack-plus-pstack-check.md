@@ -280,6 +280,7 @@ P is the problem, S how it shows, F the first proposal, V what the second reader
 - **F:** Either one line in Alfred's rules that points to pstack's ketchup-video, or mark 9.2 (b) as left out and tell him.
 - **V:** Piece 9.2 (b) asks for the catch-up as a short video, and the log calls 9.2 'in' with #128. I read that pull request's text: it says it is piece 9.2 and has nothing about a video. No code or skill of iStack's leads to pstack's `ketchup-video`, which is only in vendor/pstack. So half a criterion counts as done without proof. It is small, because the catch-up itself works and nothing depends on the video.
 - **Simpler:** Mark 9.2 (b) as left out in the log and tell him. Add the line in Alfred's rules only if he still wants it, as nobody has tried that skill here.
+- **Answered 2026-12-27:** left out, as he agreed: the written catch-up works.
 
 ## 34. [is it what was decided] important -> confirmed/nit engine/src/conductor/playbooks.ts:82 (reproduced: False) · group H
 
