@@ -938,8 +938,8 @@ even a line nothing reads now, like the `effort=` an older version saved.
   mean on. The engine refuses to write anything else (400).
 - `limit_today=<date> <dollars>`: the daily limit the user gave that day alone, a whole number from 0 to 1000 (the
   engine refuses anything else, 400). The date (`dateOf`) is that of the day the limit itself goes by (`dayStart`), so it
-  holds through a change of time zone, also one that takes the clock back to the day before, and from the end of that
-  date on the line says nothing. Missing, empty, an earlier date's or no such number means the usual limit.
+  holds through a change of time zone. Where that takes the clock back to the day before, a lower limit holds on and a higher
+  one waits for its date. From the end of that date on the line says nothing. Missing, empty, an earlier date's or no such number means the usual limit.
 - `names=Bob,Ricky,…`: the names agents are given (Name tags), parted by commas. Missing or empty
   reads as the starting names. A hand-edited line is read leniently: what isn't a name is dropped.
 - `agent.<name>=on|off`: the user's switch for a registry agent (`<name>` is its key in

@@ -164,12 +164,12 @@ describe("while this Mac's time zone changes", () => {
     else process.env.TZ = zone;
   });
 
-  /** An engine with $0 given to the day it was `set`, in New York, and what the limit is `later`, in Los Angeles. */
-  async function west(set: string) {
+  /** An engine with `today` given to the day it was `set`, in New York, and what the limit is `later`, in Los Angeles. */
+  async function west(set: string, today = "0") {
     process.env.TZ = "America/New_York";
     const w = await open(docsWorld(7));
     w.clock.now = new Date(set);
-    await w.send("PUT", ROUTES.dailyLimit, { today: "0" });
+    await w.send("PUT", ROUTES.dailyLimit, { today });
     process.env.TZ = "America/Los_Angeles";
     return async (later: string) => {
       w.clock.now = new Date(later);
@@ -189,6 +189,15 @@ describe("while this Mac's time zone changes", () => {
     expect(await limit("2026-12-22T05:31:00Z")).toBe(0);
     expect(await limit("2026-12-23T07:59:00Z")).toBe(0);
     expect(await limit("2026-12-23T08:00:00Z")).toBe(200);
+  });
+
+  it("a higher one counts on no day but its own, and one set for a day far ahead never before it", async () => {
+    const higher = await west("2026-12-22T05:30:00Z", "1000");
+    expect(await higher("2026-12-22T05:31:00Z")).toBe(200);
+    expect(await higher("2026-12-22T15:00:00Z")).toBe(1000);
+    // As with a clock that was two months ahead.
+    const lower = await west("2027-02-20T15:00:00Z");
+    expect(await lower("2026-12-22T15:00:00Z")).toBe(200);
   });
 });
 

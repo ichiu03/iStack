@@ -96,9 +96,15 @@ async function todaysLimit(
   usual: number,
 ): Promise<{ daily_cap_usd: number; usual_usd?: number }> {
   const own = await readLimitOfDay(settingsFile);
-  // Until that date is over: a journey west can take the clock back to the day before it.
-  const isToday = own !== undefined && own.usd !== usual && own.date >= dateOf(now());
-  return isToday ? { daily_cap_usd: own.usd, usual_usd: usual } : { daily_cap_usd: usual };
+  const at = now();
+  const tomorrow = new Date(at.getFullYear(), at.getMonth(), at.getDate() + 1);
+  const counts = (one: { date: string; usd: number }) =>
+    one.date === dateOf(at) ||
+    // A journey west can take the clock back to the day before it. A lower limit then holds on, a higher one doesn't.
+    (one.date === dateOf(tomorrow) && one.usd < usual);
+  return own && own.usd !== usual && counts(own)
+    ? { daily_cap_usd: own.usd, usual_usd: usual }
+    : { daily_cap_usd: usual };
 }
 
 /** What a start goes by. Throws while the registry is wrong: nothing starts by an old one. */
