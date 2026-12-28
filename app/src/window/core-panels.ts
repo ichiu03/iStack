@@ -15,6 +15,7 @@ import type {
 } from "../../../engine/src/api.ts";
 import { checksOffWords } from "./core-checks.ts";
 import { leftoversView } from "./core-leftovers.ts";
+import { dollars, limitView } from "./core-limit.ts";
 import { outsiderView } from "./core-outsider.ts";
 import { plantedToggle } from "./core-planted.ts";
 import type { State } from "./core-state.ts";
@@ -145,8 +146,6 @@ const COSTS: Record<CostKind, string> = {
   unknown: "iStack can't tell whether this is plan usage or real charges",
 };
 
-const dollars = (usd: number) => `$${usd.toFixed(2)}`;
-
 /** The limit's amount, what today has spent, and what those dollars are. */
 function limitHint({ daily_limit, limit_usd, today_usd, cost }: DailyLimitSetting) {
   const limit = dollars(limit_usd);
@@ -236,6 +235,7 @@ export const settingsView = (state: State, now: number): SettingsView => ({
   toggles: toggles(state),
   models: modelsView(state),
   names: namesView(state),
+  limit: limitView(state),
   outsider: outsiderView(state),
   leftovers: leftoversView(state),
   synced: synced(state, now),

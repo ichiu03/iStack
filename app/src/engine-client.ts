@@ -233,6 +233,9 @@ export const putRole = (url: string, role: Role, change: Partial<RoleTerms>) =>
 export const putDailyLimit = (url: string, daily_limit: Voice) =>
   call<DailyLimitSetting>(url, ROUTES.dailyLimit, { daily_limit });
 
+export const putTodaysLimit = (url: string, today: string | null) =>
+  call<DailyLimitSetting>(url, ROUTES.dailyLimit, { today });
+
 export const autopilotOn = (url: string, version: string, bed: boolean) =>
   call<AutopilotView>(url, ROUTES.autopilotOn, { version, bed }, "POST");
 

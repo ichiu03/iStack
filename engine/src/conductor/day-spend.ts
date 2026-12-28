@@ -36,6 +36,12 @@ export function dayStart(now: Date): string {
   return day.toISOString();
 }
 
+/** The date of that day, which stays the same day when this Mac's time zone changes. */
+export function dateOf(now: Date): string {
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
+}
+
 /** `DayStore.beginDay`: called with the time before any row that is going gets new dollars. */
 export type BeginDay = (now: Date) => void;
 

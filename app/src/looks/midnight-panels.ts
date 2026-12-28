@@ -20,7 +20,7 @@ import { decisionBody } from "./decision-parts.ts";
 import { icon } from "./midnight-art.ts";
 import { button, closer, dialog, part, segments } from "./midnight-parts.ts";
 import { modelRows } from "./model-rows.ts";
-import { moreRepos, nameForm, outsider } from "./name-form.ts";
+import { moreRepos, nameForm, outsider, todaysLimit } from "./name-form.ts";
 import { approvalsLine, makeReport, repoOf, reportBody } from "./report-parts.ts";
 import { askedParts } from "./wanted-part.ts";
 
@@ -161,6 +161,9 @@ const names = (view: NamesView, act: Act): VNode =>
       ),
   );
 
+/** What the settings' one-line fields look like. */
+const FIELD = { section: "names", hint: "quiet", error: "wrong", button: "soft small" };
+
 const settings = (view: SettingsView, act: Act): VNode =>
   dialog(
     "settings",
@@ -188,7 +191,7 @@ const settings = (view: SettingsView, act: Act): VNode =>
         }),
       ),
       autopilotSettings(view, act, "soft small"),
-      view.toggles.map(({ id, label, hint, on, disabled }) =>
+      view.toggles.map(({ id, label, hint, on, disabled }) => [
         button(
           IDS.toggle,
           "setting toggle",
@@ -200,7 +203,8 @@ const settings = (view: SettingsView, act: Act): VNode =>
           h("span", null, label, h("small", null, hint ?? (on ? "On" : "Off"))),
           h("span", { class: "track" }, h("span", { class: "knob" })),
         ),
-      ),
+        todaysLimit(id, view.limit, act, FIELD),
+      ]),
       modelRows(view.models, act, {
         ...{ section: "roles", hint: "covers", row: "role", note: "unusual" },
       }),
@@ -217,9 +221,7 @@ const settings = (view: SettingsView, act: Act): VNode =>
         ),
       ),
       moreRepos("quiet"),
-      outsider(view.outsider, act, {
-        ...{ section: "names", hint: "quiet", error: "wrong", button: "soft small" },
-      }),
+      outsider(view.outsider, act, FIELD),
       leftovers(view.leftovers, act, { button: "soft small", error: "wrong" }),
       names(view.names, act), // last: it grows with the list
     ),

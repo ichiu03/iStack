@@ -5,6 +5,7 @@
 // This Mac can't pause a run in the cloud, and only that run's agent says what it used, so it has one limit of
 // its own (cloud-limits.ts). See docs/architecture.md, "The daily money limit".
 import type { RunOutcome, TicketKey } from "../api.ts";
+import { LIFT } from "../settings.ts";
 import { type MoneyLimit, moneyWords } from "./dispatch.ts";
 import { filesLeft } from "./left-out.ts";
 import type { StartWait } from "./start-rows.ts";
@@ -63,9 +64,10 @@ function keptWords(saved: Saved | undefined): string {
 }
 
 function goesOnWords(limit: MoneyLimit | undefined): string {
-  if (limit?.unknown !== undefined) return "once that is put right";
-  const lifted = "as soon as you switch the limit off in the settings";
-  return limit?.cap === 0 ? lifted : `after midnight, or ${lifted}`;
+  const room = limit && moneyWords(limit).room;
+  if (room === "righted") return "once that is put right";
+  const lifted = `as soon as you ${LIFT}`;
+  return room === "never" ? lifted : `after midnight, or ${lifted}`;
 }
 
 /** What a paused run's ticket says while it waits: what is paused, what is kept of its work, and when it goes on. */

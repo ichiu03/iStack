@@ -388,11 +388,11 @@ describe("the daily limit", FLOW, () => {
     const [first] = (await w.board()).waiting;
     expect(first).toMatchObject({
       ...{ number: 7, for: "limit", press: "settings" },
-      recommended: { pick: "Switch off the daily limit in the settings." },
+      recommended: { pick: "Raise today's limit or switch the limit off in the settings." },
       why: expect.stringMatching(
         /^It may cost up to \$37\.50 in the cloud and the daily limit is \$20; /,
       ),
-      todo: "Switch off the daily limit in the settings, or undo your yes.",
+      todo: "Raise today's limit or switch the limit off in the settings, or undo your yes.",
     });
     expect((await reportOf(w)).waiting[0]).toMatchObject({ number: 7, for: "limit" });
     await w.send("PUT", ROUTES.dailyLimit, { daily_limit: "off" });

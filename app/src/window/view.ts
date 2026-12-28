@@ -72,6 +72,11 @@ export type Intent =
   /** Every keystroke in the field of the outside reviewer's login. */
   | { do: "typeOutsider"; text: string }
   | { do: "saveOutsider" }
+  /** Every keystroke in the field of today's own daily limit. */
+  | { do: "typeLimit"; text: string }
+  | { do: "saveLimit" }
+  /** Has today go by the usual daily limit again. */
+  | { do: "usualLimit" }
   | { do: "syncNow" }
   /** Asks for a new report of what the user missed. */
   | { do: "makeReport" }
@@ -741,6 +746,8 @@ export interface SettingsView {
   /** Left out or null until they are read. */
   models?: ModelsView | null;
   names: NamesView;
+  /** Beside the daily money limit's switch; null or left out until the board has been read. */
+  limit?: LimitView | null;
   /** Null or left out until the board has been read. */
   outsider?: OutsiderView | null;
   leftovers: LeftoversView;
@@ -793,15 +800,25 @@ export interface ModelsView {
   }[];
 }
 
-/** The outside reviewer, for the user to name or let go. */
-export interface OutsiderView {
-  /** What the field says: what the user has typed, else who it is now; "" for nobody. */
+/** A setting of one line, for the user to type and save. */
+export interface FieldView {
+  /** What the field says: what the user has typed, else what it is now. */
   text: string;
-  /** What naming one does, or what the one named now needs. */
   hint: string;
   canSave: boolean;
   /** Why the last change wasn't made. */
   error: string | null;
+}
+
+/** The outside reviewer, "" for nobody; its hint says what naming one does, or what the one named now needs. */
+export type OutsiderView = FieldView;
+
+/** The daily limit for today alone, in dollars; its hint says what it goes back to. */
+export interface LimitView extends FieldView {
+  /** "Back to $200.00"; null while today goes by the usual one. */
+  back: string | null;
+  /** Something is being saved, so that nothing else can be. */
+  busy: boolean;
 }
 
 /** The names agents are given, for the user to edit. */
@@ -1109,6 +1126,15 @@ export const IDS = {
   saveOutsider: "settings-outsider-save",
   /** role="alert", under that field. */
   outsiderError: "settings-outsider-error",
+  limit: "settings-limit",
+  /** role="status": it says when another amount counts. */
+  limitHint: "settings-limit-hint",
+  /** A one-line <input> in a <form> whose submit saves it. */
+  limitInput: "settings-limit-input",
+  saveLimit: "settings-limit-save",
+  usualLimit: "settings-limit-usual",
+  /** role="alert", under that field. */
+  limitError: "settings-limit-error",
   sync: "settings-sync",
   findLeftovers: "leftovers-find",
   cleanLeftovers: "leftovers-clean",

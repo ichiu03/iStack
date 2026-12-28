@@ -1,5 +1,5 @@
 // The user's settings file, shared with Alfred's voice-mode.sh: `key=value` lines outside the repo.
-// Keys: `voice=on|off`, `look=arcade|kitchen|midnight`, `auto_merge=on|off`, `daily_limit=on|off`,
+// Keys: `voice=on|off`, `look=arcade|kitchen|midnight`, `auto_merge=on|off`, `daily_limit=on|off`, `limit_today=<a date> <dollars>`,
 // `outside_reviewer=<a login on GitHub>`, `planted=on|off`, `planted_every=<1 to 999>`, `cloud=on|off`, `cloud_key=<a public key>` (`pnpm cloud-key`),
 // `names=Bob,Ricky,…`, `agent.<name>=on|off`, `role.<role>.model=<a model id>`, `role.<role>.effort=low|medium|high`,
 // `repo.<owner>/<name>=on|off` (another repo to work on: read in repos.ts, written by hand). Unknown lines are kept, like the `effort=`
@@ -205,6 +205,37 @@ export const readDailyLimit = (file: string): Promise<Voice> =>
   readOneOf<Voice>(file, "daily_limit", ["on", "off"], "on").catch(() => "on");
 
 export const writeDailyLimit = (file: string, on: Voice) => writeSetting(file, "daily_limit", on);
+
+/** What the user can do at the limit, as every place that says so has it. */
+export const LIFT = "raise today's limit or switch the limit off in the settings";
+
+/** The most a day's limit may be, so that a slip of the keys isn't one; to go past it, there is the switch. */
+const MOST_A_DAY = 1000;
+
+export const NOT_A_LIMIT = `today's limit has to be a whole number of dollars from 0 to ${MOST_A_DAY}, such as 300`;
+
+/** The dollars that what the user typed says, or undefined when they can't be a day's limit. */
+export function limitIn(typed: unknown): number | undefined {
+  const usd = Number(/^\$?(\d+)(?:\.00)?$/.exec(String(typed).trim())?.[1]);
+  return usd <= MOST_A_DAY ? usd : undefined;
+}
+
+/**
+ * The last limit the user gave a day of its own, and the date that is for (dateOf); undefined for none, so that
+ * the usual one counts, and while the file can't be read.
+ */
+export async function readLimitOfDay(
+  file: string,
+): Promise<{ date: string; usd: number } | undefined> {
+  const saved = await readSetting(file, "limit_today").catch(() => undefined);
+  const [, date, typed] = /^(\d{4}-\d{2}-\d{2}) (.*)$/.exec(saved ?? "") ?? [];
+  const usd = limitIn(typed);
+  return date === undefined || usd === undefined ? undefined : { date, usd };
+}
+
+/** Saves it for that date alone; null puts the usual one back. */
+export const writeLimitOfDay = (file: string, date: string, usd: number | null) =>
+  writeSetting(file, "limit_today", usd === null ? "" : `${date} ${usd}`);
 
 /** How many changes are checked for each one that is planted, unless the user says. */
 const PLANTED_EVERY = 20;

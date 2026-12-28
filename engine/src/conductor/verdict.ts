@@ -112,6 +112,8 @@ export function applyVerdict(
 export interface ClaimTerms {
   /** The daily limit; null while the user has it off, or for one that costs nothing. */
   cap: number | null;
+  /** What that is on other days, while today has one of its own. */
+  usual?: number | undefined;
   /** Why nobody can tell whether it is reached: nothing is claimed then. */
   unknown?: string | undefined;
   /** The most reviews at once, over all repos; no limit when left out. */

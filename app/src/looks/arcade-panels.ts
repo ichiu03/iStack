@@ -23,7 +23,7 @@ import { autopilotSettings } from "./autopilot-parts.ts";
 import { leftovers } from "./clean-up-parts.ts";
 import { decisionBody } from "./decision-parts.ts";
 import { modelRows } from "./model-rows.ts";
-import { moreRepos, nameForm, outsider } from "./name-form.ts";
+import { moreRepos, nameForm, outsider, todaysLimit } from "./name-form.ts";
 import { approvalsLine, makeReport, openReport, repoOf, reportBody } from "./report-parts.ts";
 import { askedParts } from "./wanted-part.ts";
 
@@ -198,6 +198,12 @@ const report = (view: View["report"], act: Act): VNode =>
     h("div", { class: "arc-report" }, reportBody(view, act, "arc-button arc-small")),
   );
 
+/** What the settings' one-line fields look like. */
+const FIELD = {
+  ...{ section: "arc-crew", hint: "arc-hint", error: "arc-error" },
+  ...{ input: "arc-field", button: "arc-button arc-small" },
+};
+
 function settings(view: SettingsView, act: Act): VNode {
   return dialog(
     "settings",
@@ -213,7 +219,10 @@ function settings(view: SettingsView, act: Act): VNode {
         act({ do: "setLook", look: id as Look }),
       ),
       autopilotSettings(view, act, "arc-button arc-small"),
-      view.toggles.map((toggle) => switchRow(toggle, act)),
+      view.toggles.map((toggle) => [
+        switchRow(toggle, act),
+        todaysLimit(toggle.id, view.limit, act, FIELD),
+      ]),
       modelRows(view.models, act, {
         ...{ section: "arc-roles", hint: "arc-hint", row: "arc-role", note: "arc-unusual" },
       }),
@@ -233,10 +242,7 @@ function settings(view: SettingsView, act: Act): VNode {
         ),
       ),
       moreRepos("arc-hint"),
-      outsider(view.outsider, act, {
-        ...{ section: "arc-crew", hint: "arc-hint", error: "arc-error" },
-        ...{ input: "arc-field", button: "arc-button arc-small" },
-      }),
+      outsider(view.outsider, act, FIELD),
       leftovers(view.leftovers, act, { button: "arc-button arc-small", error: "arc-error" }),
       crew(view.names, act), // last: it grows with the list
     ),

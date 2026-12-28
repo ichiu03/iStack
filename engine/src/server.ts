@@ -55,6 +55,7 @@ import { readWords } from "./conductor/autopilot-words.ts";
 import { runView } from "./conductor/board.ts";
 import { notStarted, readHeard, startHeard, stopHeard, untilStop } from "./conductor/call-yes.ts";
 import { type CatchUpSource, catchUp, lastCatchUp } from "./conductor/catch-up.ts";
+import { dateOf } from "./conductor/day-spend.ts";
 import { runDecisions } from "./conductor/decision-log.ts";
 import { dailyLimitSetting, limitTrouble } from "./conductor/dispatch.ts";
 import { readHistory } from "./conductor/history.ts";
@@ -93,6 +94,8 @@ import type { RoughSays } from "./rough/asked.ts";
 import { heardIn } from "./rough/on-ticket.ts";
 import type { Rough } from "./rough/rough.ts";
 import {
+  limitIn,
+  NOT_A_LIMIT,
   readAgentChoices,
   readCloud,
   readLook,
@@ -104,6 +107,7 @@ import {
   writeAutoMerge,
   writeCloud,
   writeDailyLimit,
+  writeLimitOfDay,
   writeLook,
   writeNames,
   writeOutsideReviewer,
@@ -947,6 +951,19 @@ const getDailyLimit: Handler = (_req, res, options) =>
     send(res, 200, await dailyLimit(store, options));
   });
 
+const switchDailyLimit = putOneOf("daily_limit", ["on", "off"], writeDailyLimit, getDailyLimit);
+
+/** The switch, or what the limit is for today alone. */
+const putDailyLimit: Handler = async (req, res, options, url) => {
+  const body = await readJson(req, res);
+  if (!body) return;
+  if (body.today === undefined) return switchDailyLimit(req, res, options, url);
+  const usd = body.today === null ? null : limitIn(body.today);
+  if (usd === undefined) return send(res, 400, { error: NOT_A_LIMIT });
+  await writeLimitOfDay(options.settingsFile, dateOf(clock(options)), usd);
+  await getDailyLimit(req, res, options, url);
+};
+
 const getPlanted: Handler = (_req, res, { ticketsFile, repo, settingsFile }) =>
   withStore(ticketsFile, async (store) => {
     send(res, 200, await plantedSetting(store, repo, settingsFile));
@@ -1104,10 +1121,7 @@ const HANDLERS: Record<string, Handler> = {
   [`GET ${ROUTES.cloud}`]: plainly("read that setting", getCloud),
   [`PUT ${ROUTES.cloud}`]: plainly("save that setting", putCloud),
   [`GET ${ROUTES.dailyLimit}`]: plainly("read that setting", getDailyLimit),
-  [`PUT ${ROUTES.dailyLimit}`]: plainly(
-    "save that setting",
-    putOneOf("daily_limit", ["on", "off"], writeDailyLimit, getDailyLimit),
-  ),
+  [`PUT ${ROUTES.dailyLimit}`]: plainly("save that setting", putDailyLimit),
   [`GET ${ROUTES.outside}`]: plainly("read that setting", getOutside),
   [`PUT ${ROUTES.outside}`]: plainly("save that setting", putOutside),
   [`GET ${ROUTES.planted}`]: plainly("read that setting", getPlanted),

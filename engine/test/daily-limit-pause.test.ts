@@ -52,7 +52,7 @@ describe("at the daily limit", { timeout: 60_000 }, () => {
     const { start } = await w.shown();
     expect(start?.state).toBe("paused");
     expect(start?.why).toMatch(
-      /^it is paused: \$20\d\.\d\d of the daily limit of \$200 is spent; its work is saved and nothing is lost; it goes on from there after midnight, or as soon as you switch the limit off in the settings$/,
+      /^it is paused: \$20\d\.\d\d of the daily limit of \$200 is spent; its work is saved and nothing is lost; it goes on from there after midnight, or as soon as you raise today's limit or switch the limit off in the settings$/,
     );
 
     w.pass(12 * HOUR);

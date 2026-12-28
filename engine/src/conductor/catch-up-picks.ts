@@ -14,6 +14,7 @@ import type {
   TasteView,
 } from "../api.ts";
 import { ciFailed } from "../review/done-check.ts";
+import { LIFT } from "../settings.ts";
 import { AGAIN as CHECK_AGAIN, type leftOpenBy, settlesItself } from "./clashes.ts";
 import { NO_GROUP } from "./group.ts";
 import type { Cause } from "./last-try.ts";
@@ -215,7 +216,7 @@ const HELD_UP: Record<"changed" | "clash" | "clash_late" | "limit", CatchUpPick>
     "It has conflicts with the branch it goes into, and until they are settled it can't be merged.",
   ),
   limit: pick(
-    "Switch off the daily limit in the settings.",
+    sentence(LIFT),
     "In the cloud it may cost more than a whole day's limit, so waiting won't help.",
   ),
 };
@@ -280,7 +281,7 @@ const STOPPED: [RegExp, CatchUpPick][] = [
   [
     /^the check of PR #\d+ doesn't fit in a day: /,
     pick(
-      "Switch off the daily limit in the settings, then ask for another review.",
+      sentence(`${LIFT}, then ask for another review`),
       "Its check costs more than a day has left for it, so waiting won't help.",
     ),
   ],
@@ -522,7 +523,8 @@ const PRESS: [RegExp, Press][] = [
     "open_pr",
   ],
   [/^Close or merge #/, "open_first"],
-  [/^Switch off the daily limit/, "settings"],
+  // The second as an older iStack wrote it, in a report that is still there.
+  [/^(?:Raise today's limit|Switch off the daily limit)/, "settings"],
   [/^Try it, /, "try"],
   [/^Read Alfred's corrected ticket/, "draft"],
 ];
@@ -572,9 +574,9 @@ const TODO: Record<CatchUpWaiting["for"] | Closer | NotReady, string> = {
   clash_late: "Open its pull request on GitHub, and settle its conflicts there.",
   clash_left: "Close or merge the other pull request on GitHub.",
   clash_stuck: "Settle its conflicts on GitHub, then ask for another review.",
-  limit: "Switch off the daily limit in the settings.",
-  limit_undo: "Switch off the daily limit in the settings, or undo your yes.",
-  limit_again: "Switch off the daily limit in the settings, or stop it.",
+  limit: sentence(LIFT),
+  limit_undo: sentence(`${LIFT}, or undo your yes`),
+  limit_again: sentence(`${LIFT}, or stop it`),
   sent_back: "Say what to change, or put it back in line.",
   question: "Answer it on its page, or let its agent decide.",
   copy: "Keep that work, or delete it for good.",
