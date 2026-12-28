@@ -195,7 +195,7 @@ it("a run is told how its helpers work, when to skip pstack, and where each skil
     "Hand code to a helper as pstack says. You share this one clone, so only one agent writes in it at a time",
     "Give none an `isolation`.",
     'Commit first what they share, such as packages, migrations and generated files. Then `node "',
-    ".playbooks/copies/copies.ts\" make <name>=<file or folder>,... <name>=...` gives each a copy of its own, which is pstack's worktree here",
+    '.playbooks/copies/copies.ts" make <name>=<file or folder>,... <name>=...` gives each a copy of its own, in place of the one pstack has them make',
     "Give no helper a `model` or an `effort`",
     "You commit, not your helpers, once you have read the diff",
     "A helper has the same limits as you.",

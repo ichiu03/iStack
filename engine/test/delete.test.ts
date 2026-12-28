@@ -592,9 +592,9 @@ it("is the only way the engine deletes a folder that an agent could write in", a
   // Kept conversations, rough versions, the browser and the pstacks iStack took are in folders of the engine's
   // own that no agent may write in; what check-alone.ts and prove/ hold runs in the sandbox of the code it
   // cleans up after, not in the engine; add-package.ts is a program of its own behind a lock that lets it
-  // write in the run's clone alone.
+  // write in the run's clone alone; copies.ts is one that a run's own agents start, in the run's sandbox.
   expect(own.sort()).toEqual([
-    ...["conductor/browser.ts", "conductor/conversations.ts", "prove/proof.ts"],
+    ...["conductor/browser.ts", "conductor/conversations.ts", "copies/copies.ts", "prove/proof.ts"],
     ...["pstack/copy.ts", "pstack/newest.ts"],
     ...["review/check-alone.ts", "rough/kept.ts", "try/add-package.ts"],
   ]);

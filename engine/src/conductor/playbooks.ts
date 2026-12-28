@@ -93,7 +93,7 @@ ${place(dir)}
 - Two or three parts that share no file, need nothing of each other and are each worth a helper can be built
   side by side. Commit first what they share, such as packages, migrations and generated files. Then
   \`node "${copiesProgram(dir)}" make <name>=<file or folder>,... <name>=...\` gives each a copy
-  of its own, which is pstack's worktree here, and says how to join them. When in doubt, one after another.
+  of its own, in place of the one pstack has them make, and says how to join them. When in doubt, one after another.
 - You commit, not your helpers, once you have read the diff and seen its checks pass.
 - A helper has the same limits as you. Say so in its kickoff, with this clone's folder, that it doesn't
   commit or open a PR, and a folder of its own in your outbox for files it throws away.
