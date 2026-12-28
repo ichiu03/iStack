@@ -936,9 +936,10 @@ even a line nothing reads now, like the `effort=` an older version saved.
 - `daily_limit=on|off`: whether the daily money limit pauses work and holds up new work ("The daily money limit"
   under Conductor). Only a valid `off` lifts it: missing, other values and a file that can't be read
   mean on. The engine refuses to write anything else (400).
-- `limit_today=<start of a day> <dollars>`: the daily limit the user gave that day alone, a whole number from 0 to
-  1000 (the engine refuses anything else, 400). The day is `dayStart`'s, the one the limit itself goes by, so from the
-  next midnight on the line says nothing. Missing, empty, another day's or no such number means the usual limit.
+- `limit_today=<date> <dollars>`: the daily limit the user gave that day alone, a whole number from 0 to 1000 (the
+  engine refuses anything else, 400). The date (`dateOf`) is that of the day the limit itself goes by (`dayStart`), so it
+  holds through a change of time zone, also one that takes the clock back to the day before, and from the end of that
+  date on the line says nothing. Missing, empty, an earlier date's or no such number means the usual limit.
 - `names=Bob,Ricky,…`: the names agents are given (Name tags), parted by commas. Missing or empty
   reads as the starting names. A hand-edited line is read leniently: what isn't a name is dropped.
 - `agent.<name>=on|off`: the user's switch for a registry agent (`<name>` is its key in
@@ -1379,7 +1380,8 @@ What keeps them apart:
   - A check can't be paused halfway (`untilLimit`, `check-limit.ts`): a review, a planted check or the check of a small pull request is stopped, what it
     cost counts, and it is done again from its start when there is room. That is no failure, no stop and no round of
     fixes. CI red is still sent back for a fix, as that asks no one. A review of the same commit that was stopped two days in
-    a row (`limited_reviews`) doesn't fit in a day: it goes to the user, who may raise today's limit or switch it off, and ask for it again.
+    a row (`limited_reviews`) doesn't fit in a day: it goes to the user, who may raise today's limit or switch it off, and ask for it again. A stop
+    at a limit the user lowered for that day doesn't count as one of the two (`noDayFor`).
   - "Small pull requests" go on at the limit but for their checks: one is opened, and one that passed lands, as that costs
     nothing. One whose check was stopped is as it was before: no try of it is used, and it isn't a no. It goes to the user by the
     same rule of two days in a row.

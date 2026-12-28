@@ -554,9 +554,11 @@ export class Alfred {
     if (ms >= this.#limits.ms) throw new Refusal(409, this.#usedUp());
     const over = moneyLimit(store, day, this.#now());
     if (!over) return;
-    if (over.unknown !== undefined || over.cap === 0) throw new Refusal(409, moneyWords(over).why);
-    const today = `${dollars(over.spent)} of today's ${dollars(over.cap)} limit is spent`;
-    throw new Refusal(409, `${today}: try again tomorrow, or ${LIFT}`);
+    const { why, room } = moneyWords(over);
+    if (room === "righted") throw new Refusal(409, why);
+    const spent = `${dollars(over.spent)} of today's ${dollars(over.cap)} limit is spent`;
+    const wait = room === "tomorrow" ? "try again tomorrow, or " : "";
+    throw new Refusal(409, `${over.cap === 0 ? why : spent}: ${wait}${LIFT}`);
   }
 
   #usedUp(): string {

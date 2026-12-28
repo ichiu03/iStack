@@ -120,6 +120,12 @@ export function startCore(root: Element, bridge: IstackBridge, frame = alone(roo
     to: (selector: string) => {
       if (shown()) frame.focus.to(selector);
     },
+    later() {
+      const to = frame.focus.later();
+      return (selector: string) => {
+        if (shown()) to(selector);
+      };
+    },
   };
   const reveal = (selector: string) => {
     if (shown()) revealOnPage(selector);
@@ -787,7 +793,7 @@ export function startCore(root: Element, bridge: IstackBridge, frame = alone(roo
     save: (login, keep) => save(() => bridge.setOutside(login), keep, "outsiderError"),
   });
   const limit = limitPart({
-    ...{ state, changed: draw, focus: focus.to },
+    ...{ state, changed: draw, later: focus.later },
     save: (today, keep) =>
       save(() => bridge.setTodaysLimit(today).then(refresh), keep, "limitError"),
   });

@@ -105,7 +105,8 @@ const fieldSection = (
     "section",
     { key, class: classes.section, "aria-label": title, "data-testid": ids.all },
     h("p", null, h("b", null, title)),
-    h("p", { class: classes.hint, "data-testid": ids.hint }, view.hint),
+    // It changes once another one is saved, which VoiceOver then says.
+    h("p", { class: classes.hint, role: "status", "data-testid": ids.hint }, view.hint),
     fieldForm({ ...field, text: view.text, can: view.canSave, says: "Save" }, act, classes),
     view.error !== null &&
       h("p", { class: classes.error, role: "alert", "data-testid": ids.error }, view.error),
@@ -155,7 +156,7 @@ export const todaysLimit = (
                 "button",
                 {
                   ...{ type: "button", class: classes.button, "data-testid": IDS.usualLimit },
-                  onclick: () => act({ do: "usualLimit" }),
+                  ...{ disabled: view.busy, onclick: () => act({ do: "usualLimit" }) },
                 },
                 view.back,
               ),

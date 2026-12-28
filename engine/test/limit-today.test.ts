@@ -7,6 +7,7 @@ import { alfredWorld, question } from "../../test-support/alfred-world.ts";
 import { bothGoing, SOON } from "../../test-support/both-repos-world.ts";
 import { working } from "../../test-support/limit-world.ts";
 import { mergeWorld } from "../../test-support/merge-world.ts";
+import { closeWorlds, part, ranWorld, WHOLE } from "../../test-support/piece-world.ts";
 import { onPlant, plantedWorld } from "../../test-support/planted-world.ts";
 import { OWN, SECOND } from "../../test-support/repo-pair.ts";
 import { answer, openedWorld } from "../../test-support/review-world.ts";
@@ -14,7 +15,7 @@ import { roughWorld } from "../../test-support/rough-world.ts";
 import { docsWorld, type StartsWorld } from "../../test-support/starts-world.ts";
 import { type DailyLimitSetting, ROUTES, UNDO_MS } from "../src/api.ts";
 import { pressFor } from "../src/conductor/catch-up-picks.ts";
-import { dayStart } from "../src/conductor/day-spend.ts";
+import { dateOf } from "../src/conductor/day-spend.ts";
 import { moneyWords } from "../src/conductor/dispatch.ts";
 import type { ReviewInput } from "../src/review/port.ts";
 import { writeLimitOfDay } from "../src/settings.ts";
@@ -40,7 +41,7 @@ async function open<T extends { close(): Promise<unknown> }>(opening: Promise<T>
 
 /** What the user made the limit for the day `now` is in, as the window's box saves it. */
 const forToday = (w: { file(name: string): string }, usd: number | null, now = new Date()) =>
-  writeLimitOfDay(w.file("settings"), dayStart(now), usd);
+  writeLimitOfDay(w.file("settings"), dateOf(now), usd);
 
 describe("typed in the window", () => {
   let w: StartsWorld;
@@ -148,13 +149,103 @@ describe("typed in the window", () => {
     w = await open(docsWorld(7));
     await writeFile(w.file("settings"), "daily_limit=off\nvoice=on\n");
     expect((await put("300")).body).toMatchObject({ daily_limit: "off", limit_usd: 300 });
-    expect(await saved()).toMatch(/^daily_limit=off\nvoice=on\nlimit_today=\S+ 300\n$/);
-    for (const line of ["300", `${dayStart(w.clock.now)} lots`, "2020-01-01 300", ""]) {
+    expect(await saved()).toMatch(/^daily_limit=off\nvoice=on\nlimit_today=2026-12-21 300\n$/);
+    for (const line of ["300", `${dateOf(w.clock.now)} lots`, "2020-01-01 300", "lots 300", ""]) {
       await writeFile(w.file("settings"), `limit_today=${line}\n`);
       expect(await setting()).toMatchObject({ daily_limit: "on", limit_usd: 200 });
     }
   });
 });
+
+describe("while this Mac's time zone changes", () => {
+  const zone = process.env.TZ;
+  afterEach(() => {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  });
+
+  /** An engine with $0 given to the day it was `set`, in New York, and what the limit is `later`, in Los Angeles. */
+  async function west(set: string) {
+    process.env.TZ = "America/New_York";
+    const w = await open(docsWorld(7));
+    w.clock.now = new Date(set);
+    await w.send("PUT", ROUTES.dailyLimit, { today: "0" });
+    process.env.TZ = "America/Los_Angeles";
+    return async (later: string) => {
+      w.clock.now = new Date(later);
+      return (await w.get<DailyLimitSetting>(ROUTES.dailyLimit)).limit_usd;
+    };
+  }
+
+  it("it holds for that date, to its end where the Mac is then", async () => {
+    const limit = await west("2026-12-21T15:00:00Z");
+    expect(await limit("2026-12-21T15:01:00Z")).toBe(0);
+    expect(await limit("2026-12-22T07:59:00Z")).toBe(0);
+    expect(await limit("2026-12-22T08:00:00Z")).toBe(200);
+  });
+
+  it("isn't lost when the clock goes back to the day before", async () => {
+    const limit = await west("2026-12-22T05:30:00Z");
+    expect(await limit("2026-12-22T05:31:00Z")).toBe(0);
+    expect(await limit("2026-12-23T07:59:00Z")).toBe(0);
+    expect(await limit("2026-12-23T08:00:00Z")).toBe(200);
+  });
+});
+
+/** A check that `lower` stops, as the user makes the limit less while it goes. */
+const stoppedBy =
+  (lower: () => Promise<void>) =>
+  async ({ signal, spent }: ReviewInput) => {
+    spent?.(0.5);
+    await lower();
+    await once(signal, "abort");
+    throw new Error("stopped");
+  };
+
+describe(
+  "a check the user's own lower limit stopped two days in a row isn't his for that",
+  FLOW,
+  () => {
+    const clock = { now: new Date(2026, 11, 21, 12) };
+
+    it("a review", async () => {
+      const amounts = [1, 0];
+      const lowers = stoppedBy(() => forToday(w, amounts.shift() ?? 0, clock.now));
+      const now = () => clock.now;
+      const { w, seen } = await openedWorld([lowers, lowers, answer("ship")], { now });
+      close = () => w.close();
+      for (const day of [1, 2]) {
+        await w.review();
+        expect([seen.length, w.ticket().state]).toEqual([day, "in_review"]);
+        if (day === 1) clock.now = new Date(clock.now.getTime() + DAY);
+      }
+      await forToday(w, 500, clock.now);
+      await w.review();
+      expect((await w.inReview())?.review).toMatchObject({ verdict: "ship" });
+    });
+
+    it("the check of a small pull request", async () => {
+      close = closeWorlds;
+      const w = await ranWorld([`${part(1)}${WHOLE}`]);
+      const as = w.reviewer.review;
+      await w.look();
+      const lowers = stoppedBy(() => forToday(w, 0, w.clock.now));
+      let stops = 0;
+      w.reviewer.review = async (input) => {
+        stops++;
+        return lowers(input);
+      };
+      for (const day of [1, 2]) {
+        await w.look();
+        expect([stops, w.state()]).toEqual([day, "approved"]);
+        w.pass(DAY);
+      }
+      w.reviewer.review = as;
+      await w.look();
+      expect(w.pieces()).toEqual(["1 landed"]);
+    });
+  },
+);
 
 describe("goes for", FLOW, () => {
   it("a run that is paused: it goes on by itself once today's is raised, and is told it can", async () => {
@@ -180,11 +271,7 @@ describe("goes for", FLOW, () => {
 
   it("a check: it waits for today's, one that is going stops at it, and it is done once there is room", async () => {
     let lower = async () => {};
-    const goes = async ({ signal }: ReviewInput) => {
-      await lower();
-      await once(signal, "abort");
-      throw new Error("stopped");
-    };
+    const goes = stoppedBy(() => lower());
     const { w, seen } = await openedWorld([goes, answer("ship")]); // its run cost $2
     close = () => w.close();
     const wait = async () => (await w.inReview())?.review_wait;
@@ -222,6 +309,10 @@ describe("goes for", FLOW, () => {
     const ask = () => a.call(ROUTES.alfredSend, { text: "a thing" });
     expect((await ask()).body.error).toBe(
       `$250.00 of today's $200.00 limit is spent: try again tomorrow, or ${LIFT}`,
+    );
+    await forToday(a, 0);
+    expect((await ask()).body.error).toBe(
+      `the daily limit is $0, so nothing may run: try again tomorrow, or ${LIFT}`,
     );
     await forToday(a, 300);
     expect((await ask()).status).toBe(200);

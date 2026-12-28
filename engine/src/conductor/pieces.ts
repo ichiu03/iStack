@@ -17,7 +17,7 @@ import { isOutsideOn } from "../wrong-with.ts";
 import { noYes } from "./again.ts";
 import { NO_DAY, noDayFor, untilLimit } from "./check-limit.ts";
 import { toolEnv } from "./claude-worker.ts";
-import { moneyLimit, startLimits } from "./dispatch.ts";
+import { type MoneyLimit, moneyLimit, startLimits } from "./dispatch.ts";
 import { NOT_SHOWN } from "./evidence.ts";
 import { type Answer, checkPiece } from "./piece-check.ts";
 import {
@@ -512,9 +512,9 @@ export class Pieces extends Watch<PiecesDeps> {
     const check = checkPiece(deps, {
       ...{ ticket, piece: its, approved, noes, kinds, reviewer, signal, started, spent, may },
     });
-    let limited = false;
-    const stop = () => {
-      limited = true;
+    let limited = null as MoneyLimit | null;
+    const stop = (at: MoneyLimit) => {
+      limited = at;
       abort.abort();
     };
     const got = await (ci === "red" ? check : untilLimit(deps, stop, check)).catch((error) => ({
@@ -522,7 +522,7 @@ export class Pieces extends Watch<PiecesDeps> {
     }));
     // Null when nobody can tell: it stays at what was last seen of it.
     if (got.usd !== null) spent(got.usd);
-    if (limited) return this.#limited(piece, waiting);
+    if (limited) return this.#limited(piece, waiting, limited);
     if (signal.aborted) return this.#again(piece, piece.tries);
     if (!got.answer) {
       this.#say(`#${number}`, message(got.error));
@@ -535,11 +535,11 @@ export class Pieces extends Watch<PiecesDeps> {
    * One stopped at the daily limit is done again when there is room, from its start, and no try of it is used;
    * its ticket is the user's once that was so two days in a row.
    */
-  async #limited(piece: PieceRow, waiting: Waiting): Promise<void> {
+  async #limited(piece: PieceRow, waiting: Waiting, at: MoneyLimit): Promise<void> {
     this.#again(piece, piece.tries);
     const { repo, number, pr } = piece;
     const of = { repo, number, head: piece.tip as string };
-    if (!this.#tx((store) => noDayFor(store, of, this.#now()))) return;
+    if (!this.#tx((store) => noDayFor(store, of, at, this.#now()))) return;
     const now = { ...waiting, piece: { ...piece, state: "open" as const } };
     await this.#toUser(now, `the check of small pull request #${pr} ${NO_DAY}`);
   }

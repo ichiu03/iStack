@@ -52,8 +52,9 @@ import type { AutopilotWatch } from "./conductor/autopilot-watch.ts";
 import { readWords } from "./conductor/autopilot-words.ts";
 import { runView } from "./conductor/board.ts";
 import { type CatchUpSource, catchUp, lastCatchUp } from "./conductor/catch-up.ts";
+import { dateOf } from "./conductor/day-spend.ts";
 import { runDecisions } from "./conductor/decision-log.ts";
-import { dailyLimitSetting, dayStart, limitTrouble } from "./conductor/dispatch.ts";
+import { dailyLimitSetting, limitTrouble } from "./conductor/dispatch.ts";
 import { readHistory } from "./conductor/history.ts";
 import { canRun, launch, type Workers } from "./conductor/launch.ts";
 import { cleanLeftovers, findLeftovers } from "./conductor/leftovers.ts";
@@ -906,7 +907,7 @@ const putDailyLimit: Handler = async (req, res, options, url) => {
   if (body.today === undefined) return switchDailyLimit(req, res, options, url);
   const usd = body.today === null ? null : limitIn(body.today);
   if (usd === undefined) return send(res, 400, { error: NOT_A_LIMIT });
-  await writeLimitOfDay(options.settingsFile, dayStart(clock(options)), usd);
+  await writeLimitOfDay(options.settingsFile, dateOf(clock(options)), usd);
   await getDailyLimit(req, res, options, url);
 };
 

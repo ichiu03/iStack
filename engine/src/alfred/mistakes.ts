@@ -4,6 +4,7 @@
 import { lstatSync } from "node:fs";
 import { lstat, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { dateOf } from "../conductor/day-spend.ts";
 import { noPaths } from "../conductor/review-words.ts";
 import { findSecret } from "../conductor/secrets.ts";
 import type { TicketStore } from "../conductor/store.ts";
@@ -136,12 +137,6 @@ export const inert = (text: string): string =>
     .replaceAll("<", "‹")
     .replaceAll(">", "›")
     .trim();
-
-/** The day it is where the user is: this Mac's. */
-function today(at: Date): string {
-  const two = (n: number) => String(n).padStart(2, "0");
-  return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
-}
 
 /** How they made one that is about no ticket. */
 const BY_WORD = "the user, telling Alfred";
@@ -312,7 +307,7 @@ function listed(
     const old = was[i];
     const by = old && old.ticket === one.ticket ? old.by : madeBy(request, one.ticket, log);
     const match = past[(like ?? 0) - 1] ?? matched(old?.like);
-    return { ...old, ...one, date: old?.date ?? today(at), by, like: match };
+    return { ...old, ...one, date: old?.date ?? dateOf(at), by, like: match };
   });
 }
 
@@ -418,7 +413,7 @@ function asCorrection({ title, body, category, file, number, at }: Found): Corre
   const [what = "", fix = ""] = texts.map(inert);
   if (!what || !fix) return null;
   return {
-    ...{ date: today(new Date(at)), by: `the final check, on #${number}`, what, fix },
+    ...{ date: dateOf(new Date(at)), by: `the final check, on #${number}`, what, fix },
     ...{ kind: category.replaceAll("-", " "), ticket: number },
     files: file && IN_REPO.test(file) ? [file] : [],
     like: null,

@@ -38,7 +38,7 @@ import { clashWaits, NO_CHECKS, ONLY_GITHUB } from "./clashes.ts";
 import { descendants, signal as signalAll } from "./claude-adapter.ts";
 import { toolEnv } from "./claude-worker.ts";
 import { removeTemp } from "./delete.ts";
-import { startLimits } from "./dispatch.ts";
+import { type MoneyLimit, startLimits } from "./dispatch.ts";
 import { disputeComment, disputeMarker } from "./dispute.ts";
 import { evidenceOf, keptFiles } from "./evidence-kept.ts";
 import { type Asking, groupFor, type Now, stillEnough } from "./group.ts";
@@ -961,15 +961,15 @@ export class Reviews {
     if (claimed.ci === "green") this.#trial = false;
     const abort = new AbortController();
     const run = this.#run(claimed, abort.signal);
-    let limited = false;
-    const stop = () => {
-      limited = true;
+    let limited = null as MoneyLimit | null;
+    const stop = (at: MoneyLimit) => {
+      limited = at;
       abort.abort();
     };
     // One of red CI costs nothing, so the limit doesn't stop it either.
     const end = (terms === FREE ? run : untilLimit(this.#deps.runner.deps, stop, run))
       .then(() => {
-        if (limited) this.#limited(review);
+        if (limited) this.#limited(review, limited);
       })
       .catch((error) => this.#say(id(review), message(error))) // the next poll discards it
       .finally(() => this.#running.delete(id(review)));
@@ -980,11 +980,11 @@ export class Reviews {
    * One stopped at the daily limit is done again when there is room, from its start; the user's once that
    * was so two days in a row.
    */
-  #limited(review: NewReview): void {
+  #limited(review: NewReview, at: MoneyLimit): void {
     this.#withStore((store) =>
       store.transaction(() => {
         const { repo, number, pr } = review;
-        if (store.review(review)?.verdict || !noDayFor(store, review, this.#now())) return;
+        if (store.review(review)?.verdict || !noDayFor(store, review, at, this.#now())) return;
         if (store.ticket(repo, number)?.state !== "in_review") return;
         toUser(
           store,

@@ -817,6 +817,8 @@ export type OutsiderView = FieldView;
 export interface LimitView extends FieldView {
   /** "Back to $200.00"; null while today goes by the usual one. */
   back: string | null;
+  /** Something is being saved, so that nothing else can be. */
+  busy: boolean;
 }
 
 /** The names agents are given, for the user to edit. */
@@ -1125,6 +1127,7 @@ export const IDS = {
   /** role="alert", under that field. */
   outsiderError: "settings-outsider-error",
   limit: "settings-limit",
+  /** role="status": it says when another amount counts. */
   limitHint: "settings-limit-hint",
   /** A one-line <input> in a <form> whose submit saves it. */
   limitInput: "settings-limit-input",

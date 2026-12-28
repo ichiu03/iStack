@@ -8,7 +8,7 @@ import { LIFT, readDailyLimit, readLimitOfDay } from "../settings.ts";
 import { changedSinceYes, isAgain } from "./again.ts";
 import { settledFirst, settles } from "./clash-turns.ts";
 import { CLOUD_LIMIT } from "./cloud-limits.ts";
-import { dayStart } from "./day-spend.ts";
+import { dateOf, dayStart } from "./day-spend.ts";
 
 export { dayStart } from "./day-spend.ts";
 
@@ -96,7 +96,8 @@ async function todaysLimit(
   usual: number,
 ): Promise<{ daily_cap_usd: number; usual_usd?: number }> {
   const own = await readLimitOfDay(settingsFile);
-  const isToday = own !== undefined && own.usd !== usual && own.day === dayStart(now());
+  // Until that date is over: a journey west can take the clock back to the day before it.
+  const isToday = own !== undefined && own.usd !== usual && own.date >= dateOf(now());
   return isToday ? { daily_cap_usd: own.usd, usual_usd: usual } : { daily_cap_usd: usual };
 }
 

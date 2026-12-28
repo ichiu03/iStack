@@ -52,6 +52,8 @@ export interface Focus {
   restore(): void;
   /** Moves focus to what `selector` finds, scrolled into view, now or once a redraw makes it. */
   to(selector: string): void;
+  /** Answers a `to` for later, which leaves the keyboard alone once the user has turned to something else. */
+  later(): (selector: string) => void;
   /** The keyboard is on nothing from now on, and no redraw puts it back. */
   drop(): void;
 }
@@ -163,13 +165,19 @@ export function keepFocus(): Focus {
   watchBar();
   let wanted: string | null = null;
   let near: string[] = [];
+  /** How often the user has turned to something, which a redraw that puts focus back isn't. */
+  let turns = 0;
+  let restoring = false;
   document.addEventListener("focusin", (event) => {
     wanted = selectorOf(event.target as Element);
     near = nearTo(event.target as Element);
+    if (!restoring) turns++;
   });
   // A click on nothing in particular lets go of focus on purpose.
   document.addEventListener("pointerdown", (event) => {
-    if (!onMicrophone(event)) wanted = null;
+    if (onMicrophone(event)) return;
+    wanted = null;
+    turns++;
   });
   document.addEventListener("mousedown", (event) => {
     if (onMicrophone(event)) event.preventDefault();
@@ -180,15 +188,24 @@ export function keepFocus(): Focus {
     if (!wanted || document.activeElement !== document.body) return;
     const found = document.querySelector(wanted);
     if (found?.matches(":disabled")) return; // busy: it gets focus back when that ends
+    restoring = true;
     focus([wanted, ...near].find((one) => document.querySelector(one)) ?? SELECTED);
+    restoring = false;
+  };
+  const to = (selector: string) => {
+    wanted = selector;
+    near = [];
+    focus(selector);
+    reveal(selector);
   };
   return {
     restore,
-    to(selector) {
-      wanted = selector;
-      near = [];
-      focus(selector);
-      reveal(selector);
+    to,
+    later() {
+      const was = turns;
+      return (selector) => {
+        if (turns === was) to(selector);
+      };
     },
     drop() {
       wanted = null;

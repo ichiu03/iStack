@@ -1,5 +1,5 @@
 // The user's settings file, shared with Alfred's voice-mode.sh: `key=value` lines outside the repo.
-// Keys: `voice=on|off`, `look=arcade|kitchen|midnight`, `auto_merge=on|off`, `daily_limit=on|off`, `limit_today=<a day's start> <dollars>`,
+// Keys: `voice=on|off`, `look=arcade|kitchen|midnight`, `auto_merge=on|off`, `daily_limit=on|off`, `limit_today=<a date> <dollars>`,
 // `outside_reviewer=<a login on GitHub>`, `planted=on|off`, `planted_every=<1 to 999>`, `cloud=on|off`, `cloud_key=<a public key>` (`pnpm cloud-key`),
 // `names=Bob,Ricky,…`, `agent.<name>=on|off`, `role.<role>.model=<a model id>`, `role.<role>.effort=low|medium|high`,
 // `repo.<owner>/<name>=on|off` (another repo to work on: read in repos.ts, written by hand). Unknown lines are kept, like the `effort=`
@@ -221,21 +221,21 @@ export function limitIn(typed: unknown): number | undefined {
 }
 
 /**
- * The last limit the user gave a day of its own, and the day that is for (dayStart); undefined for none, so that
+ * The last limit the user gave a day of its own, and the date that is for (dateOf); undefined for none, so that
  * the usual one counts, and while the file can't be read.
  */
 export async function readLimitOfDay(
   file: string,
-): Promise<{ day: string; usd: number } | undefined> {
+): Promise<{ date: string; usd: number } | undefined> {
   const saved = await readSetting(file, "limit_today").catch(() => undefined);
-  const [day = "", typed] = saved?.split(" ") ?? [];
+  const [, date, typed] = /^(\d{4}-\d{2}-\d{2}) (.*)$/.exec(saved ?? "") ?? [];
   const usd = limitIn(typed);
-  return usd === undefined ? undefined : { day, usd };
+  return date === undefined || usd === undefined ? undefined : { date, usd };
 }
 
-/** Saves it for that day alone; null puts the usual one back. */
-export const writeLimitOfDay = (file: string, day: string, usd: number | null) =>
-  writeSetting(file, "limit_today", usd === null ? "" : `${day} ${usd}`);
+/** Saves it for that date alone; null puts the usual one back. */
+export const writeLimitOfDay = (file: string, date: string, usd: number | null) =>
+  writeSetting(file, "limit_today", usd === null ? "" : `${date} ${usd}`);
 
 /** How many changes are checked for each one that is planted, unless the user says. */
 const PLANTED_EVERY = 20;
