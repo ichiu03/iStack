@@ -415,6 +415,34 @@ while (!isThere(${JSON.stringify(until())})) await new Promise((go) => setTimeou
     expect([w.read("api/one.txt"), w.read("api/old.txt")]).toEqual(["the lead's\n", "old\n"]);
   });
 
+  it("a join that fills the disk leaves no file half written, which isn't the lead's work", () => {
+    built();
+    const text = "the part's, whole\n";
+    w.put(w.copy("api", "api/one.txt"), text);
+    w.put(w.copy("api", "api/new.txt"), text);
+    const cut = 'printf "the part\'s" | tee api/one.txt > api/new.txt';
+    w.whenGit("merge", `cd '${w.clone}'; ${cut}; echo 'No space left on device' >&2; exit 1`);
+    expect(w.join("api").said).toContain("Failed, and nothing was joined: git merge");
+    w.plainGit();
+    asItWas(["start"]);
+    expect([w.read("api/one.txt"), w.loose()]).toEqual(["one\n", ""]);
+    expect(w.join("api").ok).toBe(true);
+    expect([w.read("api/one.txt"), w.read("api/new.txt")]).toEqual([text, text]);
+  });
+
+  it("a join that can't move the branch leaves none of it staged", () => {
+    built();
+    w.put(w.copy("api", "api/one.txt"), "the part's\n");
+    const lock = join(w.clone, ".git/refs/heads/main.lock");
+    writeFileSync(lock, "");
+    expect(w.join("api").said).toContain("Failed, and nothing was joined");
+    rmSync(lock);
+    asItWas(["start"]);
+    expect(w.loose()).toBe("");
+    expect(w.join("api").ok).toBe(true);
+    asItWas(["Add api", "start"]);
+  });
+
   it("a join that finds git's lock taken leaves nothing to put back over the lead's work", () => {
     built();
     w.put(w.copy("api", "api/one.txt"), "the part's\n");

@@ -133,14 +133,16 @@ interface Where {
 }
 
 /** git, by the clone's own git folder whatever is in `dir`. */
-function git(args: string[], { dir = clone, index, input = "" }: Where = {}): string {
+const git = (args: string[], where?: Where) => gitBytes(args, where).toString();
+
+function gitBytes(args: string[], { dir = clone, index, input = "" }: Where = {}): Buffer {
   const at = [`--git-dir=${join(clone, ".git")}`, `--work-tree=${dir}`];
   const safe = ["core.hooksPath=/dev/null", "core.fsmonitor=false", "maintenance.auto=false"];
   const env = { ...process.env, ...(index && { GIT_INDEX_FILE: index }) };
   try {
     const all = [...at, ...safe.flatMap((one) => ["-c", one]), ...args];
     const how = { cwd: dir, env, input, maxBuffer: 1024 * 1024 * 1024 };
-    return execFileSync("git", all, { ...how, stdio: "pipe" }).toString();
+    return execFileSync("git", all, { ...how, stdio: "pipe" });
   } catch (error) {
     const { stderr = "", message } = error as Error & { stderr?: Buffer };
     throw new Error(`git ${args.join(" ").slice(0, 60)}: ${`${stderr}`.trim() || message}`);
@@ -245,8 +247,10 @@ function fill(name: string, from: string): void {
 /** Has a program of the packages look in the folder it is in now: pnpm 9 and 10 write there where it was made. */
 function moved(program: string, dir: string): void {
   if (!infoOf(program)?.isFile()) return;
-  const text = readFileSync(program, "utf8");
-  if (text.includes(clone)) writeFileSync(program, text.replaceAll(clone, dir));
+  const inBytes = (path: string) => Buffer.from(path).toString("latin1"); // whatever it is written in stays so
+  const text = readFileSync(program, "latin1");
+  if (text.includes("\0") || !text.includes(inBytes(clone))) return;
+  writeFileSync(program, text.replaceAll(inBytes(clone), inBytes(dir)), "latin1");
 }
 
 function make(words: string[]): string {
@@ -382,25 +386,47 @@ function unlike(commit: string, paths: string[]): string[] {
   return paths.filter((path) => (its.has(path) ? other.has(path) : isWritten(path)));
 }
 
+/** Whether a file of the clone is only the beginning of what the part has there: git was cut off, as by a full disk. */
+function isBegun(commit: string, path: string): boolean {
+  const whole = gitBytes(["cat-file", "--filters", `${commit}:${path}`]);
+  const now = readFileSync(join(clone, path));
+  return now.length < whole.length && whole.subarray(0, now.length).equals(now);
+}
+
 /**
  * Puts what a join that was cut off may have written in the clone as the last commit has it. Refused while any of it is
  * neither so nor as the part has it: that is someone's work since.
  */
 function putBack(name: string, commit: string): void {
-  const made = changes(`${commit}^`, commit).map(({ path }) => path);
+  const all = changes(`${commit}^`, commit);
+  const made = all.map(({ path }) => path);
+  const gone = new Set(all.filter(({ mode }) => mode === "000000").map(({ path }) => path));
   const off = unlike("HEAD", made);
-  const theirs = unlike(commit, off).filter(isWritten);
+  const theirs = unlike(commit, off)
+    .filter(isWritten)
+    .filter((path) => gone.has(path) || !isBegun(commit, path));
   if (theirs.length)
     throw new No(
       `the join of ${name} was cut off, and these files were changed since: ${some(theirs)}. Commit those alone, then try again`,
     );
+  // Git may have written its list of files too before it failed: left so, the next commit would have half the part.
+  const listed = names(git(["diff-index", "--cached", "-z", "--name-only", "HEAD"]));
   const had = new Set(names(git(["ls-tree", "-r", "-z", "--name-only", "HEAD"])));
-  for (const path of made)
-    if (!had.has(path) && infoOf(join(clone, path))?.isFile()) rmSync(join(clone, path));
-  const input = off.filter((path) => had.has(path)).join("\0");
+  const added = made.filter((path) => !had.has(path));
+  for (const path of added) if (infoOf(join(clone, path))?.isFile()) rmSync(join(clone, path));
+  onAll(
+    ["update-index", "-z", "--force-remove", "--stdin"],
+    added.filter((path) => listed.includes(path)),
+  );
   const from = ["--source=HEAD", "--staged", "--worktree"];
   const them = [...from, "--pathspec-from-file=-", "--pathspec-file-nul"];
-  if (input) git(["--literal-pathspecs", "restore", ...them], { input });
+  const old = made.filter((path) => had.has(path) && (off.includes(path) || listed.includes(path)));
+  onAll(["--literal-pathspecs", "restore", ...them], old);
+}
+
+/** Has git do that to these files of the clone, if there are any: it takes its lock for it. */
+function onAll(args: string[], paths: string[]): void {
+  if (paths.length) git(args, { input: paths.map((path) => `${path}\0`).join("") });
 }
 
 /** Ends a copy: what it holds is on the branch, or isn't wanted. It stays when some of it couldn't be joined. */
@@ -472,15 +498,21 @@ function wantedChecks(checks: string[]): string[] {
  * Has checks run on the lead's commit with this part in it, in a folder made of just that and the clone's packages: what
  * only the part's own copy has can't help them.
  */
-function check(tree: string, checks: string[], ignored: string[]): void {
+function check(
+  tree: string,
+  { own, before, ignored }: Record<"own" | "before" | "ignored", string[]>,
+) {
   fill(JOINED, tree);
-  const failed = checks.find((one) => !runIn(JOINED, one.split(/\s+/)));
+  const failed = [...new Set([...own, ...before])].find((one) => !runIn(JOINED, one.split(/\s+/)));
   if (failed) {
     const without = ignored.length
       ? `, and without what the repo ignores of it (${some(ignored)})`
       : "";
+    const whose = own.includes(failed)
+      ? ""
+      : " That is a check of a part joined before: if you changed that part since, so that it can't pass any more, drop this one and build it in your own folder.";
     throw new No(
-      `\`${failed}\` fails with it on top of what is joined${without}. Have it put right in its copy, then join it again. That code stays in ${folderOf(JOINED)}, to read, and your own folder is as it was`,
+      `\`${failed}\` fails with it on top of what is joined${without}. Have it put right in its copy, then join it again.${whose} That code stays in ${folderOf(JOINED)}, to read, and your own folder is as it was`,
     );
   }
   away(folderOf(JOINED));
@@ -535,8 +567,8 @@ function joinPart(name: string, message: string, checks: string[]): string {
   const tree = madeOn(base, made);
   // Its own first, then those of the parts it is put on top of: it may have broken one.
   const joined = Object.values(now.copies).filter(({ ended }) => ended === "joined");
-  const all = [copy, ...joined].flatMap((one) => one.checks ?? []);
-  check(tree, [...new Set(all)], ignored);
+  const before = joined.flatMap((one) => one.checks ?? []);
+  check(tree, { own: copy.checks, before, ignored });
   if (head() !== base) throw new No("your branch moved on while its checks ran: join it again");
   const commit = git(["commit-tree", tree, "-p", base], { input: message }).trim();
   land(now, name, commit);
