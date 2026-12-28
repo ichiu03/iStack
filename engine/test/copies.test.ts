@@ -221,6 +221,7 @@ describe("joined, they", LONG, () => {
     w.put(w.copy("ui", "ui/one.txt"), "broken\n");
     const { ok, said } = w.join("ui", "tool");
     expect([ok, said]).toEqual([false, expect.stringContaining("`test` fails with it on top")]);
+    expect(said).toContain("That is a check of a part joined before");
     asItWas(["Add api", "start"]);
   });
 
