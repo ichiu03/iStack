@@ -6,7 +6,7 @@ import { DOCS_TICKET } from "../test-support/worker-fake.ts";
 import { FITS, legible, misfits } from "./checks.ts";
 import { BODY, expect, IDS, LOOKS, REPO, type Setup, test } from "./window.ts";
 
-/** Twelve that wait for a yes, and two that are ready to check. */
+/** Twelve that wait for a yes, and two that are finished: the user merges those, so they wait too. */
 const MANY: Pick<Setup, "issues" | "seed"> = {
   issues: Array.from({ length: 12 }, (_, i) => ({
     ...issue(100 + i, DOCS_TICKET, { title: `Small fix ${i + 1}` }),
@@ -23,18 +23,20 @@ for (const look of LOOKS) {
   }) => {
     const s = await open({ look, ...MANY });
     await s.page.emulateMedia({ reducedMotion: "reduce" });
-    await expect(s.group("needs_yes").locator(s.by(IDS.card))).toHaveCount(12);
-    await expect(s.cardIn("ready", 300)).toBeInViewport({ ratio: 0.99 });
+    await expect(s.group("needs_yes").locator(s.by(IDS.card))).toHaveCount(14);
+    await expect(s.cardIn("needs_yes", 300)).toBeInViewport({ ratio: 0.99 });
     await s.shoot("many");
 
-    const jump = s.group("ready").locator(s.by(IDS.groupJump));
+    await s.select(111);
+    const jump = s.group("needs_yes").locator(s.by(IDS.groupJump));
     await jump.focus();
     await s.page.keyboard.press("Enter");
     await expect(s.by(IDS.ticket)).toHaveAttribute("data-ticket", `${REPO}#300`);
     await expect(s.card(300)).toBeFocused();
-    await s.group("needs_yes").locator(s.by(IDS.groupJump)).click();
-    await expect(s.card(100)).toBeFocused();
-    await expect(s.card(100)).toBeInViewport({ ratio: 0.99 });
+    await s.select(111);
+    await jump.click();
+    await expect(s.card(300)).toBeFocused();
+    await expect(s.card(300)).toBeInViewport({ ratio: 0.99 });
     await expect(s.group("working").locator(s.by(IDS.groupJump))).toHaveCount(0); // it is empty
     expect(await misfits(s.page)).toEqual(FITS);
     await legible(s.page, "many");

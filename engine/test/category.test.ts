@@ -70,7 +70,7 @@ describe("modelName", () => {
       Object.values(of).map((id) => [id, modelName(id)]),
     );
     expect(Object.fromEntries(names)).toEqual({
-      "claude-opus-5-5": "Opus 5.5",
+      "claude-opus-5-6": "Opus 5.6",
       "claude-fable-5-2": "Fable 5.2",
       astra: "Astra",
       sol: "Sol",

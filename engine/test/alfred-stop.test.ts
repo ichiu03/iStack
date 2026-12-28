@@ -63,8 +63,8 @@ describe("in one engine", () => {
     expect(await cancel(request)).toMatchObject({ status: 200, body: { phase: "cancelled" } });
     await a.alfred.idle();
     await allGone(pids);
-    // What he cost can't be known, so his whole budget counts.
-    expect(await a.state()).toMatchObject({ phase: "cancelled", usd: 3, error: null });
+    // He was stopped before he had said anything, so nothing was seen of what he cost.
+    expect(await a.state()).toMatchObject({ phase: "cancelled", usd: 0, error: null });
     expect(await a.say("another thing")).toMatchObject({ phase: "drafted" });
     expect((await cancel(request)).status).toBe(409);
   });
@@ -108,23 +108,6 @@ describe("in one engine", () => {
     });
   });
 
-  it("stops at $3 for a request, whatever its answers cost, and leaves no child behind", async () => {
-    const result = { subtype: "error_max_budget_usd", is_error: true };
-    a = await alfredWorld([
-      { answer: question("Which?"), usd: 1.25 },
-      { result, usd: 1.8, leave: true },
-    ]);
-    await a.say("a thing");
-    const now = await a.more("the first");
-    expect(now).toMatchObject({ phase: "failed", usd: 3.05 });
-    expect(now.error).toBe("Alfred reached his dollar limit for one request and stopped.");
-    const budgets = (await a.claudeCalls()).map(
-      ({ args }) => args[args.indexOf("--max-budget-usd") + 1],
-    );
-    expect(budgets).toEqual(["3.00", "1.75"]);
-    await allGone((await a.w.pids()).slice(1));
-  });
-
   it("cancel while he changes the drafts stops only that, and they can be filed", async () => {
     a = await alfredWorld([
       { answer: drafts("One") },
@@ -154,11 +137,13 @@ describe("in one engine", () => {
     const { request } = await a.say("a thing");
     await a.call(ROUTES.alfredSend, { text: "make it smaller", request });
     await running(a.w, 2);
+    const change = 3; // after his drafts, and the reader of those
+    a.store((store) => store.setAlfredSpent(change, 0.7, new Date().toISOString())); // seen so far
     await cancel(request);
     const now = await a.more("make it bigger");
     expect(now).toMatchObject({ phase: "drafted", drafts: [{ title: "Two" }] });
-    expect(a.store((store) => store.spentSince(new Date(0).toISOString()))).toBeGreaterThanOrEqual(
-      3,
+    expect(a.store((store) => store.spentSince(new Date(0).toISOString()))).toBeCloseTo(
+      0.25 + 0.7 + 0.25,
     );
   });
 
@@ -198,7 +183,7 @@ describe("in one engine", () => {
     ]);
     const { args, stdin } = (await a.claudeCalls())[2] ?? { args: [], stdin: "" };
     expect(stdin).toContain("a long request");
-    expect(args[args.indexOf("--max-budget-usd") + 1]).toBe("3.00");
+    expect(args).not.toContain("--max-budget-usd");
     expect(timeout.mock.calls).toEqual([[600_000]]);
     // The one that failed is over: nothing more can be said to it.
     const { request } = before;
@@ -232,7 +217,7 @@ describe("in one engine", () => {
     useMinutes();
     const more = await a.call(ROUTES.alfredSend, { text: "the first", request });
     expect(more.status).toBe(409);
-    expect(more.body.error).toContain("used up what one request may take ($3.00 or 10 minutes)");
+    expect(more.body.error).toContain("used up the time one request may take (10 minutes)");
     expect(await a.claudeCalls()).toHaveLength(1);
   });
 
@@ -240,30 +225,33 @@ describe("in one engine", () => {
     a = await alfredWorld([{ answer: drafts("One") }], { hang: "api" });
     await begin();
     await running(a.w, 1);
-    a.store((store) => store.startAlfredRun("other", 198, new Date().toISOString()));
+    a.store((store) => store.startAlfredRun("other", 200, new Date().toISOString()));
     await writeFile(a.file("go"), "");
     await a.alfred.idle();
     const now = await a.state();
     expect(now).toMatchObject({ phase: "failed", usd: 0 });
-    expect(now.error).toContain("$198.00 of today's $200.00 limit is spent");
+    expect(now.error).toContain("$200.00 of today's $200.00 limit is spent");
     expect(await a.claudeCalls()).toEqual([]);
   });
 
-  it("his whole budget counts while he runs, but isn't shown as spent", async () => {
+  it("what he is seen to cost counts while he runs, but isn't shown as spent", async () => {
     a = await alfredWorld([{ hang: true }]);
     await begin();
     await running(a.w, 2);
+    a.store((store) => store.setAlfredSpent(1, 0.7, new Date().toISOString()));
     expect(await a.state()).toMatchObject({ phase: "thinking", usd: 0 });
-    expect(a.store((store) => store.spentSince("2000"))).toBe(3);
+    expect(a.store((store) => store.spentSince("2000"))).toBe(0.7);
   });
 
-  it("a request that has used its dollars takes no more words, but can still be filed", async () => {
-    a = await alfredWorld([{ answer: drafts("One"), usd: 2.99 }]);
+  it("a request has no dollar limit of its own: it takes more words whatever it has cost", async () => {
+    a = await alfredWorld([{ answer: drafts("One"), usd: 40 }, { answer: drafts("Two") }]);
     const { request } = await a.say("a thing");
     const more = await a.call(ROUTES.alfredSend, { text: "and another", request });
-    expect(more.status).toBe(409);
-    expect(more.body.error).toContain("used up what one request may take ($3.00 or 10 minutes)");
-    expect((await a.fileIt()).now).toMatchObject({ phase: "filed" });
+    expect(more.status).toBe(200);
+    await a.alfred.idle();
+    expect(await a.state()).toMatchObject({ phase: "drafted", usd: 40.25 });
+    const args = (await a.claudeCalls()).flatMap((call) => call.args);
+    expect(args).not.toContain("--max-budget-usd");
   });
 
   it("the engine's stop ends him, and takes no more", async () => {
@@ -457,13 +445,13 @@ describe("in engines of their own (main.ts)", () => {
     return storeAt(fake.file("conductor.db"), (store) => store.alfredRequest(repo));
   };
 
-  it.each<[string, number, number]>([
-    ["gh asks about the repo", 1, 0],
-    ["git copies it", 2, 0],
-    ["he thinks", 2, 3],
+  it.each<[string, number]>([
+    ["gh asks about the repo", 1],
+    ["git copies it", 2],
+    ["he thinks", 2],
   ])(
     "an engine killed while %s: the next one stops it, clears up and says so",
-    async (stage, least, usd) => {
+    async (stage, least) => {
       fake = await fakes([{ hang: true }], stage.startsWith("gh") ? { hang: "api" } : {});
       if (stage.startsWith("git")) {
         await writeFile(join(fake.w.bin, "git"), hanging(fake.w), { mode: 0o755 });
@@ -485,8 +473,7 @@ describe("in engines of their own (main.ts)", () => {
       await expect.poll(async () => (await state(port)).phase, SLOW).toBe("failed");
       const now = await state(port);
       expect(now.error).toContain("engine stopped while Alfred was working");
-      // What he cost can't be known, so his whole budget counts.
-      expect(now.usd).toBe(usd);
+      expect(now.usd).toBe(0); // he had said nothing yet
       expect(existsSync(dir)).toBe(false);
     },
     60_000,

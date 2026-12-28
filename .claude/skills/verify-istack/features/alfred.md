@@ -4,9 +4,9 @@ The user tells Alfred what they want in the bar at the bottom. He asks a questio
 shows drafts, and files them on GitHub only after the user says so.
 
 ## Sub-features
-- `alfred-ask` asks one question, with buttons.
+- `alfred-ask` asks one question, with buttons, or with boxes to tick when all could be true.
 - `alfred-draft` shows one draft or several.
-- `alfred-file` files them once, and they show up in Needs your yes.
+- `alfred-file` files them once, and they show up in Needs you.
 - `alfred-change` changes the drafts from more words.
 - `alfred-cancel` drops a change, or the whole request.
 - `alfred-revise` changes a ticket that was sent back.
@@ -24,13 +24,17 @@ Preconditions:
 
 - **A question.** `type bar-input "Add dark mode"`, `press Enter`, `see alfred-choice`. Under five
   words gets a question with three buttons. `click alfred-choice@2`.
+- **A checklist.** Under five words with "tick" in them, such as "Tick my dark mode", get the question
+  with three boxes, none ticked and the first marked Recommended. `see alfred-tick`,
+  `click alfred-tick@1`, `click alfred-tick@3`, type a word in the bar and press Enter. The draft's goal
+  takes in both ticks and the word.
 - **A draft.** `see alfred-draft`. It shows a goal, reasoning and done items. `github` has no new issue.
 - **File it.** `dblclick alfred-file`, `see alfred-status filed`. `github` has exactly one new issue,
   and `see group:needs_yes/card:905` shows it.
 - **Straight to a draft.** `type bar-input "Make the sidebar easy to hide"`, `press Enter`,
   `see alfred-draft`.
-- **Several.** Words with "two tickets" in them give two drafts: `see alfred-draft@2`, and the button
-  says "File all 2".
+- **Several.** Words with "two tickets" in them give two drafts: `see alfred-draft@2`. Each takes its
+  own yes: the button says "Yes to 1 of 2", then "Yes to 2 of 2", and only the last press files.
 - **Change.** With a draft on show, type more words and press Enter. The goal takes them in.
 - **Cancel a change.** Put "slowly" in the words, so he takes 20 seconds. `click alfred-cancel`, then
   `see alfred-file`: the drafts are back.
@@ -50,4 +54,4 @@ Preconditions:
 - After a restart with a draft open, his panel opens by itself. Clicking `open-alfred` then closes it.
 - Old drafts stay on show while he changes them, so `see alfred-draft` is true at once. Wait for
   `alfred-file`, or for a word from the new draft.
-- Voice mode on: the question has no buttons. Answer in the bar.
+- Voice mode on: the question has no buttons and no boxes. Answer in the bar.

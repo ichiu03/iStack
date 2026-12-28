@@ -3,6 +3,9 @@
 // open theirs with that login too.
 import { forRepo, type Gh } from "../gh.ts";
 
+/** A whole commit id. */
+export const COMMIT = /^[0-9a-f]{40}$/;
+
 export interface TryPull {
   number: number;
   /** The commit everything here is about. */
@@ -35,7 +38,7 @@ export async function readPull(gh: Gh, repo: string, number: number): Promise<Tr
       `Pull request #${number} was opened by another account, so its code isn't run here.`,
     );
   }
-  if (!/^[0-9a-f]{40}$/.test(pull.headRefOid)) {
+  if (!COMMIT.test(pull.headRefOid)) {
     throw new Error(`GitHub gave pull request #${number} no commit.`);
   }
   return { number, head: pull.headRefOid, state: pull.state };

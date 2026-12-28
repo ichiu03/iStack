@@ -1,5 +1,6 @@
-// "What you missed": the parts every look shares. Each look frames and colours them its own way; its
-// CSS styles the `report-` classes here. All the report's text is a child, so it is only ever text.
+// "What you missed", and the results' line on what the user approved: the parts every look shares. Each look
+// frames and colours them its own way; its CSS styles the `report-` classes here. All the report's text is a
+// child, so it is only ever text.
 import { type Child, h, type VNode } from "../window/h.ts";
 import {
   type Act,
@@ -9,6 +10,7 @@ import {
   type ReportPanelView,
   type ReportProof,
   type ReportView,
+  type ResultsView,
   type View,
 } from "../window/view.ts";
 
@@ -93,20 +95,24 @@ const drawGroup = ({ id, label, entries }: ReportGroup, act: Act, look: string):
   );
 
 const drawEntry = (entry: ReportEntry, act: Act, look: string): VNode => {
-  const { id, number, title, tag, todo, why, notes, proof, buttons } = entry;
+  const { id, number, title, tag, what, advice, risk, todo, why, said } = entry;
   return h(
     "li",
     { key: id, class: "report-entry", "data-testid": IDS.reportEntry, "data-id": id },
     h("p", { class: "report-title" }, h("b", null, number), ` ${title}`),
     tag !== null && h("p", { class: "report-tag" }, tag),
+    what !== null && h("p", { class: "report-what" }, what),
+    advice && drawAdvice(advice),
+    risk !== null && h("p", { class: "report-risk", "data-testid": IDS.reportRisk }, risk),
     todo !== null && h("p", { class: "report-todo", "data-testid": IDS.reportTodo }, todo),
     why !== null && h("p", { class: "report-why" }, why),
-    lines(notes),
-    proof && drawProof(proof, id),
+    said !== null && h("p", { class: "report-said" }, said),
+    lines(entry.notes),
+    entry.proof && drawProof(entry.proof, id),
     h(
       "div",
       { class: "report-buttons" },
-      buttons.map((one) =>
+      entry.buttons.map((one) =>
         h(
           "button",
           {
@@ -119,6 +125,14 @@ const drawEntry = (entry: ReportEntry, act: Act, look: string): VNode => {
     ),
   );
 };
+
+const drawAdvice = ({ pick, why }: NonNullable<ReportEntry["advice"]>): VNode =>
+  h(
+    "p",
+    { class: "report-advice", "data-testid": IDS.reportAdvice },
+    h("b", { class: "report-pick" }, pick),
+    ` ${why}`,
+  );
 
 const lines = (all: string[]): Child =>
   all.length > 0 &&
@@ -145,3 +159,11 @@ const drawProof = ({ done, review, notes }: ReportProof, id: string): VNode =>
     h("p", { class: "report-why" }, h("b", null, "Review: "), review[0]),
     lines([...review.slice(1), ...notes]),
   );
+
+/** Among the results: how long the user looks before a yes, and which of those went wrong later. */
+export const approvalsLine = ({ approvals }: ResultsView, name: string): Child =>
+  approvals && h("p", { key: "approvals", class: name, "data-testid": IDS.approvals }, approvals);
+
+/** In a panel, with more than one repo: which of them what is in it is about. */
+export const repoOf = (says: string | undefined): Child =>
+  says !== undefined && h("p", { key: "of", class: "repo-of", "data-testid": IDS.repoOf }, says);

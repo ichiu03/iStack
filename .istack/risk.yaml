@@ -1,5 +1,5 @@
 # Risk levels for this project (docs/plans/layer-goals.md, Layer 3). Owned and edited by the user.
-# Status: proposed defaults, pending the user's confirmation and the risk research ticket.
+# Status: the high-risk paths were agreed by the user on 2026-12-23.
 # Highest match wins; when unsure, go up a level. Risk is estimated at the ticket stage and
 # recalculated from the actual diff. A model only breaks ties.
 version: 1
@@ -10,18 +10,72 @@ levels:
     areas: [auth and security, payments, migrations or data deletion, public APIs, secrets, infrastructure]
     paths:
       - ".github/workflows/**"   # CI judges every change
+      - ".github/actions/send-saves/**"      # gets the token a cloud run's work is sent with
       - ".istack/risk.yaml"      # changes the rules that judge risk
+      - ".istack/agents.yaml"    # the daily limit
+      - ".istack/prices.yaml"    # what the daily limit counts in
+      - "engine/src/registry.ts" # reads the daily limit
+      - "engine/src/settings.ts" # the limit and merge switches
+      - "engine/src/conductor/**" # starts, tries, checks, merges, spending, a yes, deletion: all but `except`
+      - "engine/src/lines.ts"    # reads the settings and the registry's lines
+      - "engine/src/gh.ts"       # asks GitHub for another repo's risk rules, and for what is merged
+      - ".claude/skills/alfred/autopilot.sh" # turns autopilot on from a call
+      - "engine/src/prove/**"    # the tool itself: says whether a change was shown to work
+      - "engine/src/review/**"   # the checking agents
+      - "engine/src/copies/**"   # joins what helpers built side by side onto a run's branch
+      - "engine/src/pstack/**"   # which text from outside steers every agent
+      - "engine/src/try/lock.ts" # the sandbox a pull request is tried in
+      - "engine/src/try/registry-lock.ts" # the one that packages nobody vouches for are installed in
+      - "engine/src/try/packages.ts" # what of those comes out of it
+      - "engine/src/try/add-package.ts" # what an agent may ask for, and what gets into its clone
+      - "engine/src/try/web-app.ts" # which of its two it gets
+      - "engine/src/hearing.ts"              # says when a run or a check has gone quiet, and is ended
+      - "engine/src/within.ts"               # how long a stopping engine waits for a run or a check
+      - "engine/src/ledger/prices.ts"        # reads the prices the daily limit counts in
+      - "engine/src/ledger/claude-code.ts"   # counts what an agent used, for that limit
+      - "engine/src/server.ts"               # takes the user's yes, no and settings
+      - "engine/src/problems/file.ts"        # files a problem on the user's yes, and starts it
+      - "engine/src/main.ts"                 # puts it all together, the final checker too
+      - "engine/src/roles.ts"                # which model checks, and how hard it thinks
+      - "engine/src/alfred/alfred.ts"        # stops Alfred at the daily limit
+      - "engine/src/alfred/by-itself.ts"     # the same for what he does by himself
+      - "engine/src/try/owner.ts"            # deletes the copies pull requests were tried in
+      - "engine/src/work-skills.ts"          # the checking agents' rules
+      - "engine/src/repos.ts"                # says which other repos there are
+      - "engine/src/other-repos.ts"          # turns the work on one on and off
+      - "engine/src/repo-work.ts"            # what starts, checks and merges in each
+      - "engine/src/which-repo.ts"           # which of them a request is about
+      - "app/src/which.ts"                   # the same, for all the window asks
+      - "app/src/reach.ts"                   # which repos' pages the window may open
+      - "app/src/window/frame.ts"            # what a repo's part of the window may do while another shows
+      - "app/src/window/second-click.ts"     # which clicks do nothing just after a repo or a button changed
+      - "app/src/window/repos.ts"            # which one shows, so what a press is about
+      - "engine/src/wrong-with.ts"           # whether a failure there costs a try
+      - "engine/src/private-names.ts"        # keeps one repo's name out of another
+      - "engine/src/kept-places.ts"          # which of another repo's folders no agent may read
+      - ".claude/skills/alfred/whose.sh"     # the same for a call
+      - ".claude/skills/alfred/file-drafts.sh"    # files tickets from a call
+      - "ci/**"                  # judges every change
+    # Not high, each by its whole name, never by a pattern: they only tell the user something, or measure it.
+    except:
+      - engine/src/conductor/approvals.ts       # what became of what the user approved
+      - engine/src/conductor/board.ts           # what the window shows of each ticket
+      - engine/src/conductor/clock-time.ts      # a time in words
+      - engine/src/conductor/history.ts         # who changed which lines later, for approvals.ts
+      - engine/src/conductor/last-words.ts      # an agent's last words, for the report
+      - engine/src/conductor/live-reads.ts      # what the page last heard from GitHub
+      - engine/src/conductor/look-rows.ts       # how long the user looked
+      - engine/src/conductor/merged-words.ts    # says why a merge needed no yes, once it is in
+      - engine/src/conductor/name-rows.ts       # the agents' names
+      - engine/src/conductor/page.ts            # the list the window asks for
+      - engine/src/conductor/review-minutes.ts  # the user's review time
   medium:
     areas: [other behaviour changes, new dependencies, changes across several areas, any test change]
     paths:
       - "AGENTS.md"
-      - ".istack/agents.yaml"
   low:
     areas: [docs, copy, config values, small isolated cleanups]
     paths: []
 
-# What each level means downstream.
-review_tier: {low: light, medium: standard, high: strong}
-plan_approval: {low: false, medium: true, high: true}
-merge: {low: auto-merge once trust is earned, medium: proof-packet skim, high: walkthrough}
-auto_merge_after: 2027-01-13   # nothing auto-merges for the first four weeks
+# What each level means is fixed in the engine: high risk waits for the user's yes to its plan and to its merge
+# (on autopilot a group of fresh agents gives them); low and medium merge once a fresh agent passes them.

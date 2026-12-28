@@ -1,5 +1,9 @@
 // The GitHub REST client and settings the `ci/` entry points run with, read from the environment the
 // workflow sets (GITHUB_TOKEN, GITHUB_REPOSITORY, GITHUB_API_URL, GITHUB_SERVER_URL and RUN_ID).
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { NO_RULES } from "./broke-main.ts";
 import type { GitHub, Site } from "./proof-comment.ts";
 
 export interface Config {
@@ -29,6 +33,38 @@ export function readConfig(env: Record<string, string | undefined>): Config {
   };
 }
 
+/**
+ * Whether these scripts are the judged repo's own, by the registry in the folder they are in: another repo runs
+ * a checkout of iStack (docs/plans/istack-plus-pstack-second-repo.md). True, which guards more, when it can't be read.
+ */
+export function isOwnRepo(repo: string, root: string): boolean {
+  try {
+    const registry = readFileSync(join(root, ".istack/agents.yaml"), "utf8");
+    const own = /^repo:[^\S\n]*([\w.-]+\/[\w.-]+)(?:\s|$)/m.exec(registry)?.[1];
+    return own === undefined || own.toLowerCase() === repo.toLowerCase();
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Runs git in `cwd`, with the job's token for a fetch alone, which a private repo wants. It goes in the
+ * environment, as a failed command's message, which the guard posts, names its arguments. The empty one takes
+ * out the login a checkout may have left: GitHub refuses two.
+ */
+export function gitIn(cwd: string, { site, token }: Pick<Config, "site" | "token">) {
+  const key = `http.${site.server}/.extraheader`;
+  const login = Buffer.from(`x-access-token:${token}`).toString("base64");
+  const fetching = {
+    ...{ GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: key, GIT_CONFIG_VALUE_0: "" },
+    ...{ GIT_CONFIG_KEY_1: key, GIT_CONFIG_VALUE_1: `AUTHORIZATION: basic ${login}` },
+  };
+  return (args: string[]): string => {
+    const env = { ...process.env, ...(args[0] === "fetch" && fetching) };
+    return execFileSync("git", args, { cwd, env, encoding: "utf8", maxBuffer: 1 << 30 });
+  };
+}
+
 /** A client for the API at `api`; `fetcher` is injected so tests can see each request. */
 export function githubClient(api: string, token: string, fetcher: typeof fetch = fetch): GitHub {
   const headers = {
@@ -43,7 +79,10 @@ export function githubClient(api: string, token: string, fetcher: typeof fetch =
       body: body === undefined ? undefined : JSON.stringify(body),
       redirect: "manual",
     });
-    if (response.status >= 400) throw new Error(`${method} ${path}: HTTP ${response.status}`);
+    if (response.status >= 400) {
+      const why = (await response.text().catch(() => "")).includes(NO_RULES) ? `${NO_RULES}, ` : "";
+      throw new Error(`${method} ${path}: ${why}HTTP ${response.status}`);
+    }
     return response;
   };
   return {

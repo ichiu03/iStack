@@ -237,7 +237,7 @@ it("a change that failed is tried again on the same ticket, and files no new one
   ]);
   const { args, stdin } = (await a.claudeCalls())[1] ?? { args: [], stdin: "" };
   expect(stdin).toContain("The README says how to start."); // the ticket's own text
-  expect(args[args.indexOf("--max-budget-usd") + 1]).toBe("3.00");
+  expect(args).not.toContain("--max-budget-usd");
   expect((await a.fileIt()).now).toMatchObject({ phase: "filed", filed: [7] });
   expect(await a.count("issue create")).toBe(0);
 });
@@ -249,4 +249,23 @@ it("a change that failed isn't tried again once its ticket has moved on", async 
   expect(again.status).toBe(409);
   expect(again.body.error).toContain("only one sent back can be changed");
   expect(await a.state()).toMatchObject({ phase: "failed", request });
+});
+
+it("a change keeps the ticket's type unless he says another, though its text never has it", async () => {
+  const short = changed.replace("### Type\ndocs\n\n", "");
+  await a.setGithub({ issues: [issue(7, { body: short.replace("stop", "start") })] });
+  const change = (type?: string) => ({
+    answer: { ...answer, drafts: [{ title: "Say how to stop", type, body: short }] },
+  });
+  await a.answer([change()]);
+  await revise();
+  expect((await a.fileIt()).now).toMatchObject({ phase: "filed", error: null });
+  expect((await onGithub())?.labels).toContain("type:docs");
+
+  await a.call(ROUTES.conductorSendBack, key);
+  await a.answer([change("research")]); // the last one again: his second call
+  await revise();
+  expect((await a.fileIt()).now).toMatchObject({ phase: "filed", error: null });
+  const labels = (await onGithub())?.labels.filter((one) => one.startsWith("type:"));
+  expect(labels).toEqual(["type:research"]);
 });

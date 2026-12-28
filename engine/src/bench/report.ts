@@ -1,6 +1,8 @@
 // The benchmark report, in markdown, from a results file (docs/plans/benchmark-v1.md, Metrics and
 // Procedure): the decision with its numbers, the comparison with its intervals, tables per arm and
-// per case, the reviewer against the user, and the cost totals.
+// per case, the reviewer against the user, and the cost totals. Big tickets (a case made of several
+// parts) are compared and decided on in a section of their own: their cost and time say nothing
+// beside a small one's.
 import {
   type ArmCase,
   byCase,
@@ -11,7 +13,7 @@ import {
   majority,
   type Ratio,
 } from "./compare.ts";
-import { ARMS, type Arm, type AttemptResult } from "./results.ts";
+import { ARMS, type Arm, type AttemptResult, bigCases } from "./results.ts";
 import { type BootstrapOptions, type Interval, RESAMPLES, SIGN_TEST_ALPHA } from "./stats.ts";
 
 export interface ReportOptions extends BootstrapOptions {
@@ -19,6 +21,8 @@ export interface ReportOptions extends BootstrapOptions {
   reference: Arm;
   /** Why the results can't compare the arms (comparisonGaps); none or left out when they can. */
   gaps?: string[];
+  /** The same for the big tickets, whose decision is their own. */
+  bigGaps?: string[];
 }
 
 const money = (usd: number) => (Number.isFinite(usd) ? `$${usd.toFixed(2)}` : "n/a");
@@ -155,7 +159,23 @@ function totalsByArm(cases: CaseTable): [Arm, ArmTotals][] {
   });
 }
 
-function perArmSection(totals: [Arm, ArmTotals][]): string[] {
+/** An arm's parts right on big tickets, counting each repeat's best try, and how many there were. */
+type PartsRight = (arm: Arm, id?: string) => [right: number, of: number];
+
+function partsRight(attempts: AttemptResult[]): PartsRight {
+  return (arm, id) => {
+    const tries = attempts.filter((a) => a.arm === arm && (id === undefined || a.case === id));
+    let [right, of] = [0, 0];
+    for (const repeat of Map.groupBy(tries, (a) => JSON.stringify([a.case, a.repeat])).values()) {
+      const parts = repeat.map((a) => Object.values(a.parts ?? {}));
+      right += Math.max(...parts.map((all) => all.filter((part) => part === "pass").length));
+      of += Math.max(...parts.map((all) => all.length));
+    }
+    return [right, of];
+  };
+}
+
+function perArmSection(totals: [Arm, ArmTotals][], parts?: PartsRight): string[] {
   const rows = totals.map(([arm, t]) => [
     arm,
     String(t.cases),
@@ -169,6 +189,7 @@ function perArmSection(totals: [Arm, ArmTotals][]): string[] {
     t.sum.timed
       ? `${(t.sum.minutes / t.sum.timed).toFixed(2)} (${t.sum.timed} timed)`
       : "not timed",
+    ...(parts ? [parts(arm).join(" of ")] : []),
   ]);
   const head = [
     "Arm",
@@ -181,6 +202,7 @@ function perArmSection(totals: [Arm, ArmTotals][]): string[] {
     "Dollars per shipped",
     "Wall clock per ticket",
     "Review min per shipped",
+    ...(parts ? ["Parts right"] : []),
   ];
   return ["## Per arm", "", table(head, rows)];
 }
@@ -194,14 +216,20 @@ function caseFlags(arms: Partial<Record<Arm, ArmCase>>, { treatment, reference }
   return "";
 }
 
-function perCaseSection(cases: CaseTable, options: ReportOptions): string[] {
+function perCaseSection(cases: CaseTable, options: ReportOptions, parts?: PartsRight): string[] {
   const arms = armsIn(cases);
-  const head = ["Case", ...arms.flatMap((arm) => [`${arm} resolved`, `${arm} dollars`]), "Flags"];
+  const columns = (arm: Arm) => [
+    `${arm} resolved`,
+    ...(parts ? [`${arm} parts right`] : []),
+    `${arm} dollars`,
+  ];
+  const head = ["Case", ...arms.flatMap(columns), "Flags"];
   const rows = [...cases.keys()].sort().map((id) => {
     const byArm = cases.get(id) ?? {};
     const cells = arms.flatMap((arm) => {
       const a = byArm[arm];
-      return a ? [`${a.resolved}/${a.repeats}`, money(a.usd)] : ["-", "-"];
+      const right = parts ? [a ? parts(arm, id).join("/") : "-"] : [];
+      return a ? [`${a.resolved}/${a.repeats}`, ...right, money(a.usd)] : ["-", ...right, "-"];
     });
     return [id, ...cells, caseFlags(byArm, options)];
   });
@@ -237,7 +265,8 @@ function reviewLine(attempts: AttemptResult[], arms: number): string[] {
   ];
 }
 
-function costSection(totals: [Arm, ArmTotals][], attempts: AttemptResult[]): string[] {
+/** `totals`: each arm's row, by its name there. */
+function costSection(totals: [string, ArmTotals][], attempts: AttemptResult[]): string[] {
   const row = (name: string, s: ArmCase) => [
     name,
     String(s.attempts),
@@ -259,32 +288,81 @@ function costSection(totals: [Arm, ArmTotals][], attempts: AttemptResult[]): str
   ];
 }
 
-export function renderBenchReport(attempts: AttemptResult[], options: ReportOptions): string {
-  const gaps = options.gaps ?? [];
-  const title = `# Benchmark report: ${options.treatment} against ${options.reference}`;
-  if (attempts.length === 0 && gaps.length > 0) {
-    return [title, "", "No attempt ran.", "", ...inconclusiveSection(options, gaps), ""].join("\n");
-  }
+/** The decision, the comparison and the tables of one kind of ticket. */
+function comparedSections(
+  attempts: AttemptResult[],
+  options: ReportOptions,
+  gaps: string[],
+  parts?: PartsRight,
+): string[] {
   const c = compare(attempts, options.treatment, options.reference, options);
   const cases = byCase(attempts);
-  const totals = totalsByArm(cases);
-  const runs = [...new Set(attempts.map((a) => a.run))].sort().join(", ");
   return [
-    title,
-    "",
-    `Run ${runs}: ${cases.size} cases, ${attempts.length} attempts. Intervals: bootstrap over cases, ${options.resamples ?? RESAMPLES} resamples, seed ${options.seed}.`,
-    "",
     ...(gaps.length > 0 ? inconclusiveSection(options, gaps) : decisionSection(c)),
     "",
     ...comparisonSection(c),
     "",
-    ...perArmSection(totals),
+    ...perArmSection(totalsByArm(cases), parts),
     "",
-    ...perCaseSection(cases, options),
+    ...perCaseSection(cases, options, parts),
     "",
+  ];
+}
+
+/** The big tickets' own sections, under one heading; nothing when the run had none. */
+function bigSection(attempts: AttemptResult[], options: ReportOptions): string[] {
+  const gaps = options.bigGaps ?? [];
+  if (attempts.length === 0 && gaps.length === 0) return [];
+  const sections =
+    attempts.length > 0
+      ? comparedSections(attempts, options, gaps, partsRight(attempts))
+      : ["No attempt at one ran.", "", ...inconclusiveSection(options, gaps), ""];
+  return [
+    "## Big tickets",
+    "",
+    "Each is several changes that build on each other, in one pull request. Every part is checked by itself, and the ticket is resolved only when all are right. Decided on by the same rule, apart from the tickets above: their cost and time don't compare.",
+    "",
+    ...sections.map((line) => line.replace(/^## /, "### ")),
+  ];
+}
+
+/** The small tickets' sections, or that there were none beside the big ones. */
+function smallSections(
+  attempts: AttemptResult[],
+  bigOnes: boolean,
+  options: ReportOptions,
+): string[] {
+  const gaps = options.gaps ?? [];
+  if (attempts.length > 0 || !bigOnes) return comparedSections(attempts, options, gaps);
+  if (gaps.length > 0) return [...inconclusiveSection(options, gaps), ""];
+  return ["No ticket but the big ones ran.", ""];
+}
+
+export function renderBenchReport(attempts: AttemptResult[], options: ReportOptions): string {
+  const gaps = [...(options.gaps ?? []), ...(options.bigGaps ?? [])];
+  const title = `# Benchmark report: ${options.treatment} against ${options.reference}`;
+  if (attempts.length === 0 && gaps.length > 0) {
+    return [title, "", "No attempt ran.", "", ...inconclusiveSection(options, gaps), ""].join("\n");
+  }
+  const ids = bigCases(attempts);
+  const small = attempts.filter((a) => !ids.has(a.case));
+  const big = attempts.filter((a) => ids.has(a.case));
+  const bigTotals = totalsByArm(byCase(big)).map(([arm, t]): [string, ArmTotals] => [
+    `${arm}, big tickets`,
+    t,
+  ]);
+  const counted = `${byCase(small).size} cases${ids.size ? ` and ${ids.size} big tickets` : ""}`;
+  const runs = [...new Set(attempts.map((a) => a.run))].sort().join(", ");
+  return [
+    title,
+    "",
+    `Run ${runs}: ${counted}, ${attempts.length} attempts. Intervals: bootstrap over cases, ${options.resamples ?? RESAMPLES} resamples, seed ${options.seed}.`,
+    "",
+    ...smallSections(small, big.length > 0, options),
+    ...bigSection(big, options),
     ...agreementSection(attempts),
     "",
-    ...costSection(totals, attempts),
+    ...costSection([...totalsByArm(byCase(small)), ...bigTotals], attempts),
     "",
   ].join("\n");
 }

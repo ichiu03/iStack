@@ -145,27 +145,39 @@ describe("agent switches", () => {
   });
 });
 
-describe("default effort", () => {
-  it("is medium when nothing is saved", async () => {
-    expect(await getJson("/settings/effort")).toEqual({ effort: "medium" });
+describe("the usual effort an older version set", () => {
+  it("is no longer read or written, and its line in the file stays as other settings change", async () => {
+    await writeFile(settingsFile, "voice=off\neffort=high\n");
+    expect((await fetch(`${base}/settings/effort`)).status).toBe(404);
+    expect((await put("/settings/effort", { effort: "low" })).status).toBe(404);
+    expect(await settingsText()).toBe("voice=off\neffort=high\n");
+    expect(await getJson("/settings")).toEqual({ voice: "off" });
+    expect((await put("/settings", { voice: "on" })).status).toBe(200);
+    expect(await settingsText()).toBe("effort=high\nvoice=on\n");
+  });
+});
+
+describe("the look", () => {
+  it("is midnight when nothing is saved", async () => {
+    expect(await getJson("/settings/look")).toEqual({ look: "midnight" });
   });
 
-  it("saves low, medium or high as effort=, keeping the other lines", async () => {
+  it("saves a look as look=, keeping the other lines", async () => {
     await writeFile(settingsFile, "voice=off\nagent.beta=on\n");
-    const res = await put("/settings/effort", { effort: "high" });
+    const res = await put("/settings/look", { look: "arcade" });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ effort: "high" });
-    expect(await settingsText()).toBe("voice=off\nagent.beta=on\neffort=high\n");
-    expect(await getJson("/settings/effort")).toEqual({ effort: "high" });
+    expect(await res.json()).toEqual({ look: "arcade" });
+    expect(await settingsText()).toBe("voice=off\nagent.beta=on\nlook=arcade\n");
+    expect(await getJson("/settings/look")).toEqual({ look: "arcade" });
   });
 
-  it("rejects any effort above high, or any other value, and leaves the file unchanged", async () => {
-    await writeFile(settingsFile, "effort=low\n");
-    for (const effort of ["max", "xhigh", "HIGH", "", null]) {
-      expect((await put("/settings/effort", { effort })).status).toBe(400);
+  it("rejects any other value, and leaves the file unchanged", async () => {
+    await writeFile(settingsFile, "look=kitchen\n");
+    for (const look of ["neon", "ARCADE", "", null]) {
+      expect((await put("/settings/look", { look })).status).toBe(400);
     }
-    expect(await settingsText()).toBe("effort=low\n");
-    expect(await getJson("/settings/effort")).toEqual({ effort: "low" });
+    expect(await settingsText()).toBe("look=kitchen\n");
+    expect(await getJson("/settings/look")).toEqual({ look: "kitchen" });
   });
 });
 

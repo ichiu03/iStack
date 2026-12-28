@@ -172,12 +172,12 @@ describe("in the engine", () => {
     await nothingLeft();
   });
 
-  it("claude dying in the middle fails the request, at its whole budget", async () => {
+  it("claude dying in the middle fails the request, at what was seen of its cost", async () => {
     await speaking();
     for (const pid of await a.w.pids()) process.kill(pid, "SIGKILL");
     await a.alfred.idle();
     const error = "Alfred stopped without an answer. Try again.";
-    expect(await a.state()).toMatchObject({ phase: "failed", error, usd: 3 });
+    expect(await a.state()).toMatchObject({ phase: "failed", error, usd: 0 });
     await nothingLeft();
   });
 

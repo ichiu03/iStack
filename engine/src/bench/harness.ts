@@ -12,15 +12,16 @@
 // at the judge's maximum for the case, and spent from the run's cap, never the arm's dollars.
 import { randomUUID } from "node:crypto";
 import { mkdir, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { claudeTemp, runTemp } from "../conductor/claude-worker.ts";
 import { discard } from "../conductor/isolation.ts";
 import type { RoutingInput } from "../conductor/route.ts";
 import { claudeCodeReader, findTranscript } from "../ledger/claude-code.ts";
 import { type AttemptRow, appendLine, SCHEMA_VERSION } from "../ledger/ledger.ts";
 import type { PriceTable } from "../ledger/prices.ts";
-import { effortFor, RUN_ARMS, type TicketCaps, ticketCaps } from "./arms.ts";
+import { effortFor, RUN_ARMS } from "./arms.ts";
 import { attemptPaths, type Ran, runAttempt, STOPPED, TIMING, type Timing } from "./attempt.ts";
+import { type TicketCaps, ticketCaps } from "./caps.ts";
 import { Exporter } from "./export.ts";
 import type { GoldenCase } from "./golden.ts";
 import { grade } from "./grade.ts";
@@ -41,9 +42,6 @@ import { seededRandom, shuffle } from "./stats.ts";
 
 export const DEFAULTS = { repeats: 3, capUsd: 600, concurrency: 2 };
 
-/** The model both arms run, pinned (the plan's "held equal"). */
-export const PINNED_MODEL = "claude-opus-5-5";
-
 export interface HarnessOptions {
   /** The checkout the cases' base commits are fetched from, read only. */
   repo: string;
@@ -60,7 +58,6 @@ export interface HarnessOptions {
   seed: number;
   model: string;
   routing: RoutingInput;
-  hardMultiplier: number;
   /** Attempts per arm on a ticket: the first, then retries. */
   maxAttempts: number;
   prices: PriceTable;
@@ -136,6 +133,9 @@ export interface RunSummary {
 /** `reviewUsd`: the most each attempt's review may spend, 0 without a judge. */
 type Block = { golden: GoldenCase; repeat: number; caps: TicketCaps; reviewUsd: number };
 
+/** Marks a line about an attempt that didn't run as a big ticket's, which the report keeps apart. */
+const bigMark = ({ parts }: GoldenCase) => (parts.length > 0 ? { big: true as const } : {});
+
 const nameOf = (key: AttemptKey) => `${key.case} ${key.arm} r${key.repeat} a${key.attempt}`;
 
 /** Why an attempt's checks say nothing about its arm, in words, or null when they do. */
@@ -151,7 +151,10 @@ function harnessError(ran: Ran, graded: Graded, usd: number): string | null {
 function checksLine(graded: Graded, usd: number): string {
   const grading = graded.error ? `; grading: ${graded.error.split("\n")[0]}` : "";
   const leak = graded.leak ? `; VOID, it named ${graded.leak}` : "";
-  const checks = `hidden ${graded.hidden_tests}, suite ${graded.suite}, guard ${graded.guard}`;
+  const parts = Object.values(graded.parts ?? {});
+  const right = parts.filter((part) => part === "pass").length;
+  const hidden = `hidden ${graded.hidden_tests}${parts.length ? ` (${right} of ${parts.length} parts)` : ""}`;
+  const checks = `${hidden}, suite ${graded.suite}, guard ${graded.guard}`;
   return `${checks}, $${usd.toFixed(2)}${leak}${grading}`;
 }
 
@@ -231,9 +234,9 @@ class Harness {
     const skipped: string[] = [];
     const blocks: Block[] = [];
     for (const golden of o.cases) {
-      const caps = ticketCaps(golden, o.routing, o.hardMultiplier);
+      const caps = ticketCaps(golden);
       if (!caps) {
-        skipped.push(`${golden.id}: its size ${golden.size} has no budget`);
+        skipped.push(`${golden.id}: its size ${golden.size} has no caps`);
         continue;
       }
       const reviewUsd = this.reviewMax(golden);
@@ -313,7 +316,7 @@ class Harness {
     for (let attempt = 1; attempt <= this.o.maxAttempts; attempt++) {
       const caps = this.attemptCaps(left);
       const key = { case: block.golden.id, arm, repeat: block.repeat, attempt };
-      if (attempt > 1 && !(await this.mayRetry(key, caps, block.reviewUsd))) return;
+      if (attempt > 1 && !(await this.mayRetry(key, caps, block))) return;
       const reservedUsd = (attempt === 1 ? firstUsd : caps.usd) + block.reviewUsd;
       const session = attempt === 1 ? firstSession : this.newSession();
       const done = await this.attempt(block, key, caps, previous, session)
@@ -361,12 +364,12 @@ class Harness {
   async mayRetry(
     key: AttemptKey,
     caps: { minutes: number; usd: number },
-    reviewUsd: number,
+    { golden, reviewUsd }: Block,
   ): Promise<boolean> {
     const why = this.refuseRetry(caps, reviewUsd);
     if (!why) return true;
     this.say(`${nameOf(key)}: no retry, ${why.reason}`);
-    const line: SkipResult = { ...this.lineHead(key), kind: "skip", ...why };
+    const line: SkipResult = { ...this.lineHead(key), kind: "skip", ...bigMark(golden), ...why };
     await appendLine(this.file.results, line);
     await this.export((exporter) => exporter.records());
     return false;
@@ -460,7 +463,7 @@ class Harness {
   ): Promise<Ran | null> {
     const { o } = this;
     const others = [...this.sessions].filter((one) => one !== session).map(claudeTemp);
-    const { effort } = effortFor(key.arm, golden, o.routing, key.attempt > 1);
+    const { effort } = effortFor(key.arm, golden, o.routing);
     const input = {
       key,
       golden,
@@ -469,7 +472,6 @@ class Harness {
       model: o.model,
       effort,
       caps,
-      hardMultiplier: o.hardMultiplier,
       previous,
       env: o.env,
       claude: o.claude,
@@ -491,7 +493,12 @@ class Harness {
     } catch (error) {
       const reason = `couldn't start: ${(error as Error).message}`;
       this.say(`${nameOf(key)}: ${reason}`);
-      const line: ErrorResult = { ...this.lineHead(key), kind: "error", reason };
+      const line: ErrorResult = {
+        ...this.lineHead(key),
+        kind: "error",
+        ...bigMark(golden),
+        reason,
+      };
       await appendLine(this.file.results, line);
       await this.export((exporter) => exporter.records());
       const paths = attemptPaths(o.runDir, key);
@@ -535,6 +542,7 @@ class Harness {
       ...this.lineHead(key),
       kind: "attempt",
       ...checks,
+      ...(graded.parts && { parts: graded.parts }),
       resolved: grade(checks),
       usd: usage.usd,
       ...(cost
@@ -581,9 +589,10 @@ class Harness {
     };
   }
 
-  /** The clone and both temp folders (by path, under the run's `work/` only), and the grading repo. */
+  /** The clone and both temp folders (by path, each only where the run keeps such), and the grading repo. */
   async cleanUp(ran: Ran) {
-    const places = { mirrorsDir: ran.paths.mirrors, workDir: join(this.o.runDir, "work") };
+    const [workDir, runsDir] = [join(this.o.runDir, "work"), dirname(ran.paths.log)];
+    const places = { mirrorsDir: ran.paths.mirrors, workDir, runsDir };
     const left = await discard(places, ran.attempt, this.o.env);
     if (left) this.say(`couldn't remove ${ran.paths.name}'s clone: ${left}`);
     await rm(ran.paths.mirrors, { recursive: true, force: true });

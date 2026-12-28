@@ -28,6 +28,17 @@ export function reportPart({ state, bridge, changed }: ReportDeps) {
       () => {},
     );
 
+  /** Whether the engine says the unread report is behind: things have happened since it was made. */
+  const behind = () =>
+    bridge.catchUp().then(
+      (answer) => {
+        // The same one stays as it is, as the engine may be being told that it was seen.
+        if (answer.report?.id !== mine.last?.id) keep(answer);
+        return answer.behind === true;
+      },
+      () => false, // unanswered, there is the one the window has
+    );
+
   /** The one the engine is told of as seen, and that telling. */
   let marked: string | null = null;
   let marking: Promise<void> = Promise.resolve();
@@ -68,16 +79,19 @@ export function reportPart({ state, bridge, changed }: ReportDeps) {
 
   const justLeft = () => mine.left !== null && Date.now() - mine.left < BACK_MS;
 
-  /** The panel opened: on the report the user just left, else an unread one, else a new one. */
+  /**
+   * The panel opened: on the report the user just left, else an unread one, else a new one. An unread
+   * one may be from as the app quit, before all of a night: when more has happened, a new one says all.
+   */
   function opened(): Promise<void> | void {
-    if (justLeft() || (mine.read && unread(state))) {
+    if (justLeft()) {
       Object.assign(mine, { left: null, error: null });
       shown();
       return changed();
     }
     return wait(async () => {
-      if (!mine.read) await read();
-      if (!unread(state)) await ask();
+      const late = (!mine.read || unread(state) !== null) && (await behind());
+      if (late || !unread(state)) await ask();
     });
   }
 

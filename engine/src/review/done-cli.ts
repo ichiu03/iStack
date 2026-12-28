@@ -1,16 +1,18 @@
-// `pnpm done-check --pr <n> [--verdict <file>] [--json]`: Layer 6's done check on one PR of the repo
-// `.istack/agents.yaml` names, read from GitHub through gh. See docs/architecture.md.
+// `pnpm done-check --pr <n> [--repo <owner>/<name>] [--verdict <file>] [--json]`: Layer 6's done check on one
+// PR of the repo `.istack/agents.yaml` names, or of another that is on, read from GitHub through gh. See docs/architecture.md.
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
-import type { EvidencePage, Gate } from "../api.ts";
+import { type EvidencePage, type Gate, settingsPath } from "../api.ts";
 import { runCli } from "../cli-run.ts";
 import { type Gh, runGh } from "../gh.ts";
-import { readRepo, registryPath } from "../registry.ts";
+import { registryPath } from "../registry.ts";
+import { repoFor } from "../repos.ts";
 import { doneCheck } from "./done-check.ts";
 import { readFacts } from "./facts.ts";
 import { parseVerdict } from "./verdict.ts";
 
-const USAGE = "Usage: pnpm done-check --pr <n> [--verdict <ReviewResult JSON file>] [--json]";
+const USAGE =
+  "Usage: pnpm done-check --pr <n> [--repo <owner>/<name>] [--verdict <ReviewResult JSON file>] [--json]";
 
 const gate = (name: string, { state, summary, link }: Gate) =>
   `${name}: ${state}. ${summary}${link ? ` (${link})` : ""}`;
@@ -75,13 +77,15 @@ export async function main(argv: string[], gh: Gh = runGh()): Promise<string> {
     args: argv,
     options: {
       pr: { type: "string" },
+      repo: { type: "string" },
       verdict: { type: "string" },
       json: { type: "boolean" },
     },
   });
   const pr = prNumber(values.pr);
   const verdict = await verdictFrom(values.verdict);
-  const repo = await readRepo(registryPath(import.meta.dirname));
+  const registry = registryPath(import.meta.dirname);
+  const repo = await repoFor(settingsPath(process.env), registry, values.repo);
   const page = doneCheck(await readFacts(gh, repo, pr), verdict);
   return values.json ? JSON.stringify(page, null, 2) : renderText(page);
 }

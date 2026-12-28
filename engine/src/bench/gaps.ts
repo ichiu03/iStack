@@ -1,7 +1,14 @@
 // What in a run's results makes its comparison of two arms inconclusive: an attempt the harness
 // failed, or a retry the run's cap refused to one arm only. Either way one arm was judged on less
 // than the other, so whatever the numbers say isn't about the arms.
-import { type Arm, type AttemptKey, keyOf, type ResultLine, type SkipResult } from "./results.ts";
+import {
+  type Arm,
+  type AttemptKey,
+  bigCases,
+  keyOf,
+  type ResultLine,
+  type SkipResult,
+} from "./results.ts";
 
 const nameOf = ({ case: id, arm, repeat, attempt }: AttemptKey) =>
   `${id}, ${arm}, repeat ${repeat}, attempt ${attempt}`;
@@ -36,4 +43,19 @@ export function comparisonGaps(lines: ResultLine[], arms: [Arm, Arm]): string[] 
     .flatMap((skips) => skips)
     .map((line) => `Only ${line.arm} was refused a retry (${nameOf(line)}): ${line.reason}`);
   return [...failed, ...oneSided];
+}
+
+/** The gaps as the report takes them: the big tickets' apart, as their comparison is. */
+export function reportGaps(lines: ResultLine[], arms: [Arm, Arm]) {
+  const big = bigCases(lines);
+  return {
+    gaps: comparisonGaps(
+      lines.filter((line) => !big.has(line.case)),
+      arms,
+    ),
+    bigGaps: comparisonGaps(
+      lines.filter((line) => big.has(line.case)),
+      arms,
+    ),
+  };
 }

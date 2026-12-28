@@ -39,20 +39,80 @@ export interface CriterionResult {
   why: string;
 }
 
+export const SAFETY_STATUSES = ["proven", "unproven"] as const;
+
+/** The one fact a change is safe because of (blast-radius, `work-skills.ts`), and whether it holds. */
+export interface SafetyFact {
+  status: (typeof SAFETY_STATUSES)[number];
+  fact: string;
+  /** What shows it, by file and line, or the case that couldn't be ruled out and what would prove it. */
+  why: string;
+}
+
+/** What the agent that ran the change did, as the engine counted it. */
+export interface RanChange {
+  /** The commands it ran. */
+  commands: number;
+  /** Its findings left out for want of a command it ran and what that printed. */
+  dropped: number;
+}
+
+/** What each fresh agent of a group looks for besides what every one does (group.ts). */
+const ANGLES = ["ticket", "break", "around", "fix"] as const;
+export type AngleId = (typeof ANGLES)[number];
+
+/** What one of a group came to; `none` is one that gave no answer, though it was asked twice. */
+const CAME_TO = ["pass", "notes", "fail", "unproven", "none"] as const;
+
+export interface Checker {
+  angle: AngleId;
+  said: (typeof CAME_TO)[number];
+  /** The problem it found, what it couldn't prove, or why there is no answer; "" for a pass. */
+  why: string;
+}
+
+/** The fresh agents whose answers one result puts together (group.ts). */
+export interface GroupResult {
+  /** Why the ticket gets several. */
+  why: string;
+  checkers: Checker[];
+  /** For the one that looked again after a small fix: the commit the whole group had judged. */
+  after?: string;
+  /** For the whole group: every file the pull request changed then, by each name it had. */
+  files?: string[];
+  /** The hash of the ticket's text they judged it by. */
+  ticket?: string;
+}
+
 export interface ReviewResult {
   verdict: Verdict;
   findings: Finding[];
   criteria: CriterionResult[];
+  /** Left out when it wasn't checked, as at low risk. */
+  safety?: SafetyFact;
+  /** Set when an agent ran the change (fresh-agent.ts); absent when one only read it. */
+  ran?: RanChange;
+  /** Set when a group judged it. */
+  group?: GroupResult;
   /** Three lines at most. */
   summary: string;
   /** The commit judged. */
   reviewedHead: string;
-  /** Which adapter ran (`claude`, `fake`), or `ci` when CI's failures stood in for a review. */
+  /**
+   * Which adapter ran (`claude`, `fake`); or `ci` when CI's failures stood in for a review, and CLASH
+   * when a clash with the branch the PR goes into did, and OUTSIDE when the outside reviewer's own review did.
+   */
   adapter: string;
   model: string | null;
   costUsd: number | null;
   minutes: number | null;
 }
+
+/** The adapter of a `fix` nobody reviewed for: the PR clashes with what has merged since. */
+export const CLASH = "clash";
+
+/** The adapter of a `fix` that the outside reviewer asked for on GitHub (outside.ts). */
+export const OUTSIDE = "outside";
 
 type SchemaType = "object" | "array" | "string" | "integer" | "number" | "boolean";
 
@@ -74,11 +134,11 @@ export interface Schema {
 const SEGMENT =
   "(?:[^/.\\u0000-\\u001f][^/\\u0000-\\u001f]*|\\.[^/.\\u0000-\\u001f][^/\\u0000-\\u001f]*|\\.\\.[^/\\u0000-\\u001f]+)";
 
-const text = (maxLength: number): Schema => ({ type: "string", maxLength });
+export const text = (maxLength: number): Schema => ({ type: "string", maxLength });
 
 export const LIMITS = { findings: 50, criteria: 50, title: 200, body: 4000, summary: 600 };
 
-const FINDING: Schema = {
+export const FINDING: Schema = {
   type: "object",
   properties: {
     file: {
@@ -110,8 +170,51 @@ const CRITERION: Schema = {
   additionalProperties: false,
 };
 
+const SAFETY: Schema = {
+  type: "object",
+  properties: {
+    status: { type: "string", enum: SAFETY_STATUSES },
+    fact: text(500),
+    why: text(500),
+  },
+  required: ["status", "fact", "why"],
+  additionalProperties: false,
+};
+
+const count: Schema = { type: "integer", minimum: 0 };
+const RAN: Schema = {
+  type: "object",
+  properties: { commands: count, dropped: count },
+  required: ["commands", "dropped"],
+  additionalProperties: false,
+};
+
+const CHECKER: Schema = {
+  type: "object",
+  properties: {
+    angle: { type: "string", enum: ANGLES },
+    said: { type: "string", enum: CAME_TO },
+    why: text(LIMITS.title),
+  },
+  required: ["angle", "said", "why"],
+  additionalProperties: false,
+};
+
+const GROUP: Schema = {
+  type: "object",
+  properties: {
+    why: text(500),
+    checkers: { type: "array", maxItems: ANGLES.length, items: CHECKER },
+    after: { type: "string", pattern: "^[0-9a-f]{40}$" },
+    files: { type: "array", items: { type: "string" } },
+    ticket: { type: "string", pattern: "^[0-9a-f]{64}$" },
+  },
+  required: ["why", "checkers"],
+  additionalProperties: false,
+};
+
 /** Three lines at most. */
-const SUMMARY: Schema = { ...text(LIMITS.summary), pattern: "^[^\\n]*(\\n[^\\n]*){0,2}$" };
+export const SUMMARY: Schema = { ...text(LIMITS.summary), pattern: "^[^\\n]*(\\n[^\\n]*){0,2}$" };
 
 export const REVIEW_RESULT_SCHEMA: Schema = {
   type: "object",
@@ -119,6 +222,9 @@ export const REVIEW_RESULT_SCHEMA: Schema = {
     verdict: { type: "string", enum: VERDICTS },
     findings: { type: "array", maxItems: LIMITS.findings, items: FINDING },
     criteria: { type: "array", maxItems: LIMITS.criteria, items: CRITERION },
+    safety: SAFETY,
+    ran: RAN,
+    group: GROUP,
     summary: SUMMARY,
     reviewedHead: { type: "string", pattern: "^[0-9a-f]{40}$" },
     adapter: { type: "string", pattern: "^[a-z0-9-]{1,40}$" },
@@ -133,11 +239,12 @@ export const REVIEW_RESULT_SCHEMA: Schema = {
   additionalProperties: false,
 };
 
-/** What an adapter's model answers: its own verdict (never `error`), findings, criteria, summary. */
+/** What an adapter's model answers: its own verdict (never `error`), findings, criteria, safety, summary. */
 export interface ReviewerOutput {
   verdict: Exclude<Verdict, "error">;
   findings: Omit<Finding, "inDiff">[];
   criteria: CriterionResult[];
+  safety?: SafetyFact;
   summary: string;
 }
 
@@ -153,6 +260,7 @@ export const REVIEWER_OUTPUT_SCHEMA: Schema = {
       items: { ...FINDING, properties: modelFinding },
     },
     criteria: { type: "array", maxItems: LIMITS.criteria, items: CRITERION },
+    safety: SAFETY,
     summary: SUMMARY,
   },
   required: ["verdict", "findings", "criteria", "summary"],

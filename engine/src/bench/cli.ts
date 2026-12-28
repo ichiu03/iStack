@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { runCli } from "../cli-run.ts";
 import { requireContainer } from "./container.ts";
-import { comparisonGaps } from "./gaps.ts";
+import { reportGaps } from "./gaps.ts";
 import { readCases } from "./golden.ts";
 import { renderBenchReport } from "./report.ts";
 import { ARMS, type Arm, foldResults, type ResultLine, readResults } from "./results.ts";
@@ -148,7 +148,7 @@ async function report(values: Values, lines: ResultLine[]): Promise<string> {
     treatment,
     reference,
     seed,
-    gaps: comparisonGaps(lines, [treatment, reference]),
+    ...reportGaps(lines, [treatment, reference]),
   });
   if (!values.out) return text;
   await writeFile(values.out, text);

@@ -3,11 +3,12 @@
 // that name in its arguments (claude, git and the script all have it) is one of his.
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readdir, realpath, rm } from "node:fs/promises";
+import { readdir, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { descendants, signal } from "../conductor/claude-adapter.ts";
+import { remove } from "../conductor/delete.ts";
 
 const NAME = /^istack-alfred-[0-9a-f-]{36}$/;
 
@@ -18,8 +19,7 @@ export async function newFolder(): Promise<string> {
 }
 
 /** Removes a folder of his; retried, as something just killed may still be writing there. */
-export const removeFolder = (dir: string) =>
-  rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+export const removeFolder = (dir: string) => remove(dir, { in: dirname(dir) });
 
 /** Removes everything in a folder of his but `name`. */
 export async function keepOnly(dir: string, name: string): Promise<void> {

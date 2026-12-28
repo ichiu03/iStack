@@ -12,7 +12,9 @@ import {
   type View,
 } from "../window/view.ts";
 import { changing, field, filedNews } from "./alfred-parts.ts";
-import { groupHeading } from "./group-parts.ts";
+import { autopilotPill } from "./autopilot-parts.ts";
+import { callCard } from "./call-parts.ts";
+import { groupBox, groupHeading, parts } from "./group-parts.ts";
 import { dial, icon, light } from "./midnight-art.ts";
 import { page, sheet } from "./midnight-panels.ts";
 import { button } from "./midnight-parts.ts";
@@ -20,19 +22,27 @@ import { ticketPage } from "./midnight-ticket.ts";
 import { repoName } from "./repo-name.ts";
 import { openReport } from "./report-parts.ts";
 
-/** One line of the list and its notch on the rim; the light finds the notch that is `lit`. */
-const row = (key: string, lit: boolean, inside: VNode): VNode =>
+/** What a row of the list is, beside a row. */
+interface Row {
+  /** The light points at its notch. */
+  lit: boolean;
+  /** It stays in sight under its heading until the list is scrolled to it. */
+  kept?: boolean;
+}
+
+/** One line of the list and its notch on the rim. */
+const row = (key: string, { lit, kept }: Row, inside: VNode): VNode =>
   h(
     "li",
-    { key, class: lit ? "row lit" : "row" },
+    { key, class: `row${lit ? " lit" : ""}${kept ? " kept" : ""}` },
     inside,
     h("span", { class: "notch", "aria-hidden": "true" }),
   );
 
-const card = (one: Card, lit: boolean, act: Act): VNode =>
+const card = (one: Card, is: Row, act: Act): VNode =>
   row(
     one.id,
-    lit,
+    is,
     button(
       IDS.card,
       `card ${one.tone}`,
@@ -50,6 +60,7 @@ const card = (one: Card, lit: boolean, act: Act): VNode =>
         h("span", { class: "number" }, one.number),
         one.agent !== null &&
           h("span", { class: "agent", "data-testid": IDS.cardAgent }, one.agent),
+        one.place && h("span", { class: "place", "data-testid": IDS.cardPlace }, one.place),
         one.tag !== null && h("span", { class: "tag" }, one.tag),
         one.line !== one.tag && h("span", { class: "says" }, one.line),
       ),
@@ -62,7 +73,7 @@ const resultsRow = (view: View, act: Act): VNode => {
   const span = from && `${from.id === "all" ? "" : "last "}${from.label.toLowerCase()}`;
   return row(
     "results",
-    open,
+    { lit: open },
     button(
       IDS.openResults,
       "card",
@@ -73,13 +84,16 @@ const resultsRow = (view: View, act: Act): VNode => {
   );
 };
 
+/** Whether a group keeps its first ticket in sight: each part below the first does, finished work once. */
+const keeps = ({ category }: Group, { groups }: View): boolean =>
+  category === "working" ||
+  category === "ready" ||
+  (category === "shipped" && !groups.some((one) => one.category === "ready" && one.cards.length));
+
 const group = (one: Group, view: View, act: Act): VNode =>
-  h(
-    "section",
-    {
-      ...{ key: one.category, class: "group", "aria-label": one.label },
-      ...{ "data-testid": IDS.group, "data-category": one.category },
-    },
+  groupBox(
+    one,
+    { class: "group" },
     groupHeading(
       one,
       "head",
@@ -87,11 +101,21 @@ const group = (one: Group, view: View, act: Act): VNode =>
       h("span", { class: "count", "data-testid": IDS.groupCount }, one.count),
       h("span", null, one.label),
     ),
+    !one.cards.length &&
+      one.elsewhere &&
+      h(
+        "p",
+        { key: "elsewhere", class: "elsewhere" },
+        `${one.elsewhere} finished, waiting for you under Needs you`,
+      ),
     h(
       "ul",
       null,
       one.category === "shipped" && resultsRow(view, act),
-      one.cards.map((each) => card(each, each.selected && view.panel !== "results", act)),
+      one.cards.map((each, i) => {
+        const lit = each.selected && view.panel !== "results";
+        return card(each, { lit, kept: i === 0 && keeps(one, view) }, act);
+      }),
     ),
   );
 
@@ -107,6 +131,11 @@ const notice = ({ notice: one }: View, act: Act): Child =>
     h("p", null, one.text),
     one.action !== null &&
       button(IDS.noticeAction, "soft small", () => act({ do: "notice" }), {}, one.action),
+    one.other &&
+      button(
+        ...([IDS.noticeOther, "soft small", () => act({ do: "notice", other: true }), {}] as const),
+        one.other,
+      ),
   );
 
 /** No ticket: either there are none, or the engine hasn't said yet, and then its status says so. */
@@ -214,6 +243,7 @@ export const midnight: LookModule = {
         { class: "brand" },
         h("h1", null, "iStack"),
         repoName(view, act, "repo", icon("away")),
+        autopilotPill(view, act),
         view.status &&
           h(
             "p",
@@ -226,9 +256,10 @@ export const midnight: LookModule = {
       ),
       h(
         "nav",
-        { class: "list", "aria-label": "Tickets by category" },
-        view.groups.map((one) => group(one, view, act)),
+        { class: "list", "aria-label": "Tickets" },
+        parts(view.groups, (one) => group(one, view, act)),
       ),
+      callCard(view.call, act, "soft small"),
       stage(view, act),
       sheet(view, act),
       bar(view, act),

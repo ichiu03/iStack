@@ -1,0 +1,1648 @@
+diff --git a/test/__golden__/conductor-approval.test.ts b/test/__golden__/conductor-approval.test.ts
+new file mode 100644
+index 0000000..6e315ce
+--- /dev/null
++++ b/test/__golden__/conductor-approval.test.ts
+@@ -0,0 +1,375 @@
++// The approval queue and the user's decisions on it: approve, reassign, change effort, send back.
++import { spawn } from "node:child_process";
++import { once } from "node:events";
++import { mkdtemp, writeFile } from "node:fs/promises";
++import type { Server } from "node:http";
++import type { AddressInfo } from "node:net";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { afterEach, beforeEach, describe, expect, it } from "vitest";
++import { FAKE_REPO, type FakeWorld, fakeGh, issue, world } from "./github-fake.ts";
++import { type ApprovalQueue, ROUTES, type RoutedTicket, type RouteResult } from "../../engine/src/api.ts";
++import { startEngine } from "../../engine/src/server.ts";
++
++const DOCS = ["status:triage", "type:docs", "risk:low", "complexity:low", "size:S"];
++const OPUS = "claude-opus-5-5";
++const REGISTRY = join((import.meta.dirname + "/../../engine/test"), "..", "..", ".istack", "agents.yaml");
++const FABLE = "claude-fable-5-2";
++
++let dir: string;
++let base: string;
++let server: Server;
++/** What the fake GitHub shows; a test changes it between syncs. */
++let github: FakeWorld;
++
++afterEach(() => new Promise<void>((done) => server.close(() => done())));
++beforeEach(async () => {
++  dir = await mkdtemp(join(tmpdir(), "istack-test-"));
++  github = world(issue(7, DOCS), issue(8, ["status:triage", "size:L"]));
++  server = await startEngine({
++    port: 0,
++    settingsFile: join(dir, "settings"),
++    ledgerFile: join(dir, "ledger.jsonl"),
++    // The repo's own registry: claude-code is the one agent with an adapter, with two models.
++    registryFile: REGISTRY,
++    ticketsFile: join(dir, "conductor.db"),
++    gh: fakeGh(() => github),
++    repo: FAKE_REPO,
++    build: "test-build",
++  });
++  const { port } = server.address() as AddressInfo;
++  base = `http://127.0.0.1:${port}`;
++});
++
++const post = (path: string, body: object = {}) =>
++  fetch(`${base}${path}`, {
++    method: "POST",
++    headers: { "content-type": "application/json" },
++    body: JSON.stringify(body),
++  });
++
++/** Sync then route, as the app's Sync button does. */
++async function syncAndRoute(): Promise<RouteResult> {
++  expect((await post(ROUTES.conductorSync)).status).toBe(200);
++  return (await (await post(ROUTES.conductorRoute)).json()) as RouteResult;
++}
++
++const queue = async () =>
++  (await (await fetch(`${base}${ROUTES.conductorQueue}`)).json()) as ApprovalQueue;
++
++/** One decision on ticket `number`, answered with its status and body. */
++async function decide(path: string, number: unknown, extra: object = {}) {
++  const res = await post(path, { repo: FAKE_REPO, number, ...extra });
++  return { status: res.status, body: (await res.json()) as RoutedTicket & { error?: string } };
++}
++
++/** The route version the queue shows for waiting ticket `number`. */
++const versionOf = async (number: number) =>
++  (await queue()).awaiting_approval.find((t) => t.number === number)?.version;
++
++/** Approves ticket `number` as the user saw it in the queue just now. */
++const approve = async (number: number) =>
++  decide(ROUTES.conductorApprove, number, { version: await versionOf(number) });
++
++/** Ticket `number` with its route, as the queue shows it, without routing anything. */
++async function ticket(number: number): Promise<RoutedTicket> {
++  const { awaiting_approval, approved, needs_user } = await queue();
++  const all = [...awaiting_approval, ...approved, ...needs_user];
++  return all.find((t) => t.number === number) as RoutedTicket;
++}
++
++describe(`GET ${ROUTES.conductorQueue}`, () => {
++  it("lists waiting, approved and needs_user tickets, and the agents a ticket may go to", async () => {
++    expect(await queue()).toEqual({
++      repo: FAKE_REPO,
++      awaiting_approval: [],
++      approved: [],
++      needs_user: [],
++      choices: [
++        { agent: "claude-code", model: "default", id: OPUS },
++        { agent: "claude-code", model: "hard_design", id: FABLE },
++      ],
++    });
++    await syncAndRoute();
++    const shown = await queue();
++    expect(shown.awaiting_approval.map((t) => t.number)).toEqual([7]);
++    expect(shown.awaiting_approval[0]).toMatchObject({
++      title: "Issue 7",
++      route: { agent: "claude-code", model: OPUS, effort: "low", minutes: 45, usd: 10 },
++    });
++    expect(shown.needs_user.map((t) => t.number)).toEqual([8]);
++    expect(shown.needs_user[0]?.route?.reason).toBe("size L: too big: split it");
++  });
++
++  it("offers only agents that are on and have an adapter", async () => {
++    await writeFile(join(dir, "settings"), "agent.claude-code=off\n");
++    expect((await queue()).choices).toEqual([]);
++  });
++});
++
++describe(`POST ${ROUTES.conductorApprove}`, () => {
++  it("moves a waiting ticket to approved, keeping its route, and only once", async () => {
++    await syncAndRoute();
++    const before = await ticket(7);
++    const approved = await approve(7);
++    expect(approved.status).toBe(200);
++    expect(approved.body).toMatchObject({ number: 7, state: "approved", route: before.route });
++    const again = await decide(ROUTES.conductorApprove, 7, { version: "any" });
++    expect(again.status).toBe(409);
++    expect(again.body.error).toBe(
++      `ticket ${FAKE_REPO}#7 is approved; only an awaiting_approval ticket can be decided`,
++    );
++    expect((await syncAndRoute()).tickets.find((t) => t.number === 7)?.state).toBe("approved");
++  });
++
++  it("refuses a ticket whose issue closed since the queue was read", async () => {
++    await syncAndRoute();
++    github = world({ ...issue(7, DOCS), state: "CLOSED" }, issue(8, ["status:triage", "size:L"]));
++    const version = await versionOf(7);
++    expect((await post(ROUTES.conductorSync)).status).toBe(200); // no route pass: a stale queue
++    const refused = await decide(ROUTES.conductorApprove, 7, { version });
++    expect(refused.status).toBe(409);
++    expect(refused.body.error).toBe(`ticket ${FAKE_REPO}#7's issue is closed; sync to withdraw it`);
++    expect((await ticket(7)).state).toBe("awaiting_approval");
++  });
++
++  it("answers 404 for an unknown ticket and 400 for a bad body", async () => {
++    await syncAndRoute();
++    const version = await versionOf(7);
++    expect((await decide(ROUTES.conductorApprove, 9, { version })).status).toBe(404);
++    expect((await decide(ROUTES.conductorApprove, "7", { version })).status).toBe(400);
++    expect((await decide(ROUTES.conductorApprove, 8, { version })).status).toBe(409);
++    const unversioned = await decide(ROUTES.conductorApprove, 7);
++    expect(unversioned.status).toBe(400);
++    expect(unversioned.body.error).toBe("version must be the route version the queue showed");
++    expect((await ticket(7)).state).toBe("awaiting_approval");
++  });
++
++  it("refuses a route that changed since the user saw it, and approves the one they see now", async () => {
++    await syncAndRoute();
++    const seen = await versionOf(7);
++    expect(seen).toMatch(/^[0-9a-f]{16}$/);
++    await decide(ROUTES.conductorEffort, 7, { effort: "high" });
++    const refused = await decide(ROUTES.conductorApprove, 7, { version: seen });
++    expect(refused.status).toBe(409);
++    expect(refused.body.error).toBe(
++      `ticket ${FAKE_REPO}#7's route changed since you saw it; look again before approving`,
++    );
++    expect((await ticket(7)).state).toBe("awaiting_approval");
++    expect(await versionOf(7)).not.toBe(seen);
++    expect((await approve(7)).body.state).toBe("approved");
++  });
++
++  it("refuses a ticket whose agent can no longer take work", async () => {
++    await syncAndRoute();
++    const version = await versionOf(7);
++    await writeFile(join(dir, "settings"), "agent.claude-code=off\n");
++    const refused = await decide(ROUTES.conductorApprove, 7, { version });
++    expect(refused.status).toBe(409);
++    expect(refused.body.error).toBe(
++      `ticket ${FAKE_REPO}#7's agent can't take work: claude-code is switched off in settings; reassign it`,
++    );
++    expect((await ticket(7)).state).toBe("awaiting_approval");
++  });
++});
++
++describe(`POST ${ROUTES.conductorUnapprove}`, () => {
++  it("moves an approved ticket back to waiting, keeping its route", async () => {
++    await syncAndRoute();
++    const { route } = await ticket(7);
++    await approve(7);
++    const res = await decide(ROUTES.conductorUnapprove, 7);
++    expect(res.status).toBe(200);
++    expect(res.body).toMatchObject({ state: "awaiting_approval", route });
++    const again = await decide(ROUTES.conductorUnapprove, 7);
++    expect(again.status).toBe(409);
++    expect(again.body.error).toBe(
++      `ticket ${FAKE_REPO}#7 is awaiting_approval; only an approved ticket can be un-approved`,
++    );
++    expect((await approve(7)).body.state).toBe("approved");
++  });
++});
++
++describe("every decision route", () => {
++  it("refuses a ticket of another repo than the engine's", async () => {
++    await syncAndRoute();
++    for (const path of [
++      ROUTES.conductorApprove,
++      ROUTES.conductorUnapprove,
++      ROUTES.conductorReassign,
++      ROUTES.conductorEffort,
++      ROUTES.conductorSendBack,
++      ROUTES.conductorRequeue,
++    ]) {
++      const res = await post(path, { repo: "other/repo", number: 7 });
++      expect(res.status, path).toBe(400);
++      expect(await res.json()).toEqual({
++        error: `this engine works on ${FAKE_REPO}, not other/repo`,
++      });
++    }
++  });
++});
++
++describe("a write whose body is JSON but not an object", () => {
++  it("answers 400 rather than leaving the request open", async () => {
++    for (const body of ["0", "false", '"approve"', "[]"]) {
++      for (const [method, path] of [
++        ["POST", ROUTES.conductorApprove],
++        ["PUT", ROUTES.settings],
++      ]) {
++        const res = await fetch(`${base}${path}`, {
++          method,
++          headers: { "content-type": "application/json" },
++          body,
++          signal: AbortSignal.timeout(2000),
++        });
++        expect(res.status, `${method} ${path} ${body}`).toBe(400);
++        expect(await res.json()).toEqual({ error: "body must be a JSON object" });
++      }
++    }
++  });
++});
++
++describe(`POST ${ROUTES.conductorReassign}`, () => {
++  it("changes the agent and model, and the reason says the user chose it", async () => {
++    await syncAndRoute();
++    const before = await ticket(7);
++    const same = await decide(ROUTES.conductorReassign, 7, {
++      agent: "claude-code",
++      model: "default",
++    });
++    expect(same.status).toBe(200);
++    expect(same.body.route).toEqual(before.route); // its current pick: nothing changes
++    const res = await decide(ROUTES.conductorReassign, 7, {
++      agent: "claude-code",
++      model: "hard_design",
++    });
++    expect(res.status).toBe(200);
++    expect(res.body).toMatchObject({
++      state: "awaiting_approval",
++      route: { agent: "claude-code", model: FABLE, effort: "low", minutes: 45, usd: 10 },
++    });
++    expect(res.body.route?.reason).toBe(
++      `${before.route?.reason}; reassigned by the user to claude-code/hard_design`,
++    );
++    // A route pass with the same labels keeps the user's choice.
++    await syncAndRoute();
++    expect((await ticket(7)).route).toEqual(res.body.route);
++  });
++
++  it("refuses an agent that is off or has no adapter, and an unknown model", async () => {
++    await syncAndRoute();
++    const before = await ticket(7);
++    for (const [agent, model, why] of [
++      ["codex", "default", "codex has no adapter yet"],
++      ["devin", "default", "devin is off in the registry"],
++      ["nobody", "default", 'no agent "nobody" in .istack/agents.yaml'],
++      ["claude-code", "huge", 'claude-code has no model "huge"'],
++    ]) {
++      const res = await decide(ROUTES.conductorReassign, 7, { agent, model });
++      expect(res.status, agent).toBe(400);
++      expect(res.body.error).toBe(`can't reassign to ${agent}/${model}: ${why}`);
++    }
++    expect((await ticket(7)).route).toEqual(before.route);
++  });
++});
++
++describe(`POST ${ROUTES.conductorEffort}`, () => {
++  it("sets low, medium or high, never higher, and notes it in the reason", async () => {
++    await syncAndRoute();
++    const before = await ticket(7);
++    const res = await decide(ROUTES.conductorEffort, 7, { effort: "high" });
++    expect(res.status).toBe(200);
++    expect(res.body.route).toMatchObject({ effort: "high", model: OPUS, minutes: 45 });
++    expect(res.body.route?.reason).toBe(`${before.route?.reason}; effort high, set by the user`);
++    for (const effort of ["max", "xhigh", undefined]) {
++      expect((await decide(ROUTES.conductorEffort, 7, { effort })).status).toBe(400);
++    }
++    expect((await ticket(7)).route?.effort).toBe("high");
++  });
++});
++
++describe(`POST ${ROUTES.conductorSendBack}`, () => {
++  it("sends a waiting ticket to the user with why, and requeue brings it back", async () => {
++    await syncAndRoute();
++    const before = await ticket(7);
++    const res = await decide(ROUTES.conductorSendBack, 7);
++    expect(res.status).toBe(200);
++    expect(res.body).toMatchObject({ state: "needs_user", route: { agent: null, effort: null } });
++    expect(res.body.route?.reason).toBe(`sent back by the user; it was: ${before.route?.reason}`);
++    expect((await decide(ROUTES.conductorSendBack, 7)).status).toBe(409);
++    expect((await decide(ROUTES.conductorRequeue, 7)).body.state).toBe("new");
++    expect((await syncAndRoute()).routed).toEqual([7]); // routed again by the next pass
++  });
++});
++
++// Moves ticket 7 to needs_user inside a write transaction held for a moment, as another process
++// (`pnpm conductor`, a second engine) could, then commits.
++const MOVE = `import { DatabaseSync } from "node:sqlite";
++const db = new DatabaseSync(process.argv[1]);
++db.exec("BEGIN IMMEDIATE");
++db.exec("UPDATE tickets SET state = 'needs_user' WHERE number = 7");
++console.log("locked");
++Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
++db.exec("COMMIT");`;
++
++describe("a decision racing another process's state change", () => {
++  for (const [path, extra] of [
++    [ROUTES.conductorApprove, { version: "the one seen" }],
++    [ROUTES.conductorReassign, { agent: "claude-code", model: "hard_design" }],
++    [ROUTES.conductorEffort, { effort: "high" }],
++  ] as const) {
++    it(`${path} waits for it and refuses with 409, changing nothing`, async () => {
++      await syncAndRoute();
++      const before = await ticket(7);
++      const seen = path === ROUTES.conductorApprove ? { version: await versionOf(7) } : {};
++      const mover = spawn(process.execPath, [
++        "--input-type=module",
++        "-e",
++        MOVE,
++        join(dir, "conductor.db"),
++      ]);
++      await once(mover.stdout, "data");
++      const exited = once(mover, "exit"); // before the request: it may exit while one is answered
++      const res = await decide(path, 7, { ...extra, ...seen });
++      expect(await exited).toEqual([0, null]);
++      expect(res.status).toBe(409);
++      expect(res.body.error).toBe(
++        `ticket ${FAKE_REPO}#7 is needs_user; only an awaiting_approval ticket can be decided`,
++      );
++      expect(await ticket(7)).toMatchObject({ state: "needs_user", route: before.route });
++    });
++  }
++});
++
++describe("a route pass after a waiting ticket's labels changed", () => {
++  it("routes it again instead of keeping the old budget and effort", async () => {
++    await syncAndRoute();
++    await decide(ROUTES.conductorEffort, 7, { effort: "high" });
++    // Retitled only: the route stands.
++    github = world({ ...issue(7, DOCS), title: "Renamed" }, issue(8, ["status:triage", "size:L"]));
++    expect((await syncAndRoute()).routed).toEqual([]);
++    expect((await ticket(7)).route?.effort).toBe("high");
++
++    github = world(
++      issue(7, ["status:triage", "type:feature", "risk:medium", "complexity:high", "size:M"]),
++      issue(8, ["status:triage", "size:L"]),
++    );
++    const result = await syncAndRoute();
++    expect(result.routed).toEqual([7]);
++    const rerouted = await ticket(7);
++    expect(rerouted).toMatchObject({
++      state: "awaiting_approval",
++      route: { agent: "claude-code", effort: "medium", minutes: 120, usd: 25 },
++    });
++    expect(rerouted.route?.reason).not.toContain("set by the user");
++    expect((await syncAndRoute()).routed).toEqual([]); // and only once
++
++    github = world(issue(7, ["status:triage", "size:L"]), issue(8, ["status:triage", "size:L"]));
++    expect((await syncAndRoute()).needs_user).toEqual([7]);
++    expect(await ticket(7)).toMatchObject({
++      state: "needs_user",
++      route: { agent: null, reason: "size L: too big: split it" },
++    });
++  });
++});
+diff --git a/test/__golden__/conductor-concurrency.test.ts b/test/__golden__/conductor-concurrency.test.ts
+new file mode 100644
+index 0000000..f6fc026
+--- /dev/null
++++ b/test/__golden__/conductor-concurrency.test.ts
+@@ -0,0 +1,51 @@
++import { execFile, spawn } from "node:child_process";
++import { once } from "node:events";
++import { mkdtemp } from "node:fs/promises";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { promisify } from "node:util";
++import { describe, expect, it } from "vitest";
++import { openStore } from "../../engine/src/conductor/store.ts";
++
++const STORE = join((import.meta.dirname + "/../../engine/test"), "..", "src", "conductor", "store.ts");
++const OPEN = `import { openStore } from ${JSON.stringify(STORE)}; openStore(process.argv[1]).close();`;
++
++const openInChild = (file: string) =>
++  promisify(execFile)(process.execPath, ["--input-type=module", "-e", OPEN, file]);
++
++describe("opening a fresh store from several processes at once", () => {
++  it("never fails, and leaves one migrated store", async () => {
++    for (let round = 0; round < 5; round++) {
++      const file = join(await mkdtemp(join(tmpdir(), "istack-test-")), "conductor.db");
++      const opens = await Promise.allSettled(Array.from({ length: 8 }, () => openInChild(file)));
++      const errors = opens.flatMap((one) =>
++        one.status === "rejected" ? [String(one.reason)] : [],
++      );
++      expect(errors, `round ${round}`).toEqual([]);
++      const store = openStore(file);
++      expect(store.tickets()).toEqual([]);
++      store.close();
++    }
++  }, 60_000);
++});
++
++// Holds a write lock on a store still in the default journal mode for a moment, then lets go. Its
++// COMMIT must wait out the opener's brief read of the file, or under load it fails as locked.
++const HOLD = `import { DatabaseSync } from "node:sqlite";
++const db = new DatabaseSync(process.argv[1], { timeout: 10_000 });
++db.exec("BEGIN IMMEDIATE");
++console.log("locked");
++Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
++db.exec("COMMIT");`;
++
++describe("switching a fresh store to WAL", () => {
++  // SQLite fails this switch at once, without waiting, while another connection is writing.
++  it("waits out another process's write lock instead of failing", async () => {
++    const file = join(await mkdtemp(join(tmpdir(), "istack-test-")), "conductor.db");
++    const holder = spawn(process.execPath, ["--input-type=module", "-e", HOLD, file]);
++    await once(holder.stdout, "data");
++    const exited = once(holder, "exit");
++    expect(() => openStore(file).close()).not.toThrow();
++    expect((await exited)[0]).toBe(0);
++  });
++});
+diff --git a/test/__golden__/conductor-route.test.ts b/test/__golden__/conductor-route.test.ts
+new file mode 100644
+index 0000000..6ae2845
+--- /dev/null
++++ b/test/__golden__/conductor-route.test.ts
+@@ -0,0 +1,228 @@
++import { execFile } from "node:child_process";
++import { chmod, mkdir, mkdtemp, writeFile } from "node:fs/promises";
++import type { Server } from "node:http";
++import type { AddressInfo } from "node:net";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { promisify } from "node:util";
++import { afterEach, beforeEach, describe, expect, it } from "vitest";
++import { FAKE_REPO, fakeGh, issue, world } from "./github-fake.ts";
++import { ROUTES, type RoutedTicket, type RouteResult, type SyncResult } from "../../engine/src/api.ts";
++import { openStore } from "../../engine/src/conductor/store.ts";
++import type { Gh } from "../../engine/src/gh.ts";
++import { readRepo } from "../../engine/src/registry.ts";
++import { startEngine } from "../../engine/src/server.ts";
++
++const TRIAGE = ["status:triage", "type:docs", "risk:low", "size:S"];
++const REPO = join((import.meta.dirname + "/../../engine/test"), "..", "..");
++
++let dir: string;
++let ticketsFile: string;
++let servers: Server[];
++
++beforeEach(async () => {
++  dir = await mkdtemp(join(tmpdir(), "istack-test-"));
++  ticketsFile = join(dir, "conductor.db");
++  servers = [];
++});
++afterEach(async () => {
++  for (const server of servers) await new Promise((done) => server.close(done));
++});
++
++async function engine(gh: Gh = fakeGh(() => world(issue(7, TRIAGE)))) {
++  const server = await startEngine({
++    port: 0,
++    settingsFile: join(dir, "settings"),
++    ledgerFile: join(dir, "ledger.jsonl"),
++    registryFile: join(REPO, ".istack", "agents.yaml"),
++    ticketsFile,
++    gh,
++    repo: FAKE_REPO,
++    build: "test-build",
++  });
++  servers.push(server);
++  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
++}
++
++const post = (url: string, body: object = {}, contentType = "application/json") =>
++  fetch(url, {
++    method: "POST",
++    headers: { "content-type": contentType },
++    body: JSON.stringify(body),
++  });
++const sync = (base: string, contentType = "application/json") =>
++  post(`${base}${ROUTES.conductorSync}`, {}, contentType);
++const route = async (base: string) =>
++  (await (await post(`${base}${ROUTES.conductorRoute}`)).json()) as RouteResult;
++
++describe(`POST ${ROUTES.conductorSync}`, () => {
++  it("syncs triage issues into the store and answers what it did", async () => {
++    const res = await sync(await engine());
++    expect(res.status).toBe(200);
++    const body = (await res.json()) as SyncResult;
++    expect(body.added).toEqual([7]);
++    expect(body.tickets).toEqual([
++      expect.objectContaining({
++        repo: FAKE_REPO,
++        number: 7,
++        type: "docs",
++        risk: "low",
++        size: "S",
++        state: "new",
++      }),
++    ]);
++  });
++
++  it("needs application/json, like every write", async () => {
++    expect((await sync(await engine(), "text/plain")).status).toBe(415);
++  });
++
++  it("keeps a ticket's state across an engine restart", async () => {
++    const first = await engine();
++    await sync(first);
++    const store = openStore(ticketsFile);
++    store.setState(FAKE_REPO, 7, "awaiting_approval", new Date());
++    store.close();
++    await new Promise((done) => servers[0].close(done));
++    servers = [];
++    const body = (await (await sync(await engine())).json()) as SyncResult;
++    expect(body).toMatchObject({ added: [], updated: [] });
++    expect(body.tickets[0]).toMatchObject({ number: 7, state: "awaiting_approval" });
++  });
++
++  it("answers 500 with gh's error when gh fails", async () => {
++    const base = await engine(async () => {
++      throw new Error("gh: not logged in");
++    });
++    const res = await sync(base);
++    expect(res.status).toBe(500);
++    expect(await res.json()).toEqual({ error: "gh: not logged in" });
++  });
++});
++
++describe("pnpm conductor sync", () => {
++  it("syncs through the gh on PATH into ISTACK_DB and prints the tickets", async () => {
++    const bin = join(dir, "bin");
++    const list = JSON.stringify([
++      { ...issue(7, []), labels: TRIAGE.map((name) => ({ name })), title: "Fix the docs" },
++    ]);
++    await writeFile(join(dir, "list.json"), list);
++    await mkdir(bin);
++    const script = `#!/bin/sh\ncat "${join(dir, "list.json")}"\n`;
++    await writeFile(join(bin, "gh"), script);
++    await chmod(join(bin, "gh"), 0o755);
++    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, ISTACK_DB: ticketsFile };
++    const cli = join(REPO, "engine", "src", "conductor", "cli.ts");
++    const run = () => promisify(execFile)(process.execPath, [cli, "sync"], { env });
++    const { stdout } = await run();
++    expect(stdout).toContain("1 added, 0 updated, 1 in the store");
++    const configured = await readRepo(join(REPO, ".istack", "agents.yaml"));
++    expect(stdout).toContain(`${configured}#7`);
++    expect(stdout).toMatch(/#7 +new +open +docs +low +S +Fix the docs/);
++    expect((await run()).stdout).toContain("0 added, 0 updated");
++  });
++});
++
++describe(`POST ${ROUTES.conductorRoute}`, () => {
++  it("routes synced tickets and answers them with their routes", async () => {
++    const base = await engine(fakeGh(() => world(issue(7, TRIAGE), issue(8, ["status:triage"]))));
++    await sync(base);
++    const body = await route(base);
++    expect(body).toMatchObject({ repo: FAKE_REPO, routed: [7], needs_user: [8], withdrawn: [] });
++    expect(body.tickets[0]).toMatchObject({
++      number: 7,
++      state: "awaiting_approval",
++      route: { agent: "claude-code", effort: "medium", minutes: 45, usd: 10 },
++    });
++    expect(body.tickets[0]?.route?.reason).toContain("codex has no adapter yet → fallback");
++    expect(body.tickets[1]).toMatchObject({ state: "needs_user", route: { agent: null } });
++  });
++
++  it("obeys the user's agent switches and default effort from the settings file", async () => {
++    await writeFile(join(dir, "settings"), "agent.claude-code=off\neffort=high\n");
++    const base = await engine(fakeGh(() => world(issue(7, ["status:triage", "size:M"]))));
++    await sync(base);
++    const [off] = (await route(base)).tickets;
++    expect(off).toMatchObject({ state: "needs_user", route: { agent: null } });
++    expect(off?.route?.reason).toContain("claude-code is switched off in settings");
++    await writeFile(join(dir, "settings"), "effort=high\n");
++    await post(`${base}${ROUTES.conductorRequeue}`, { repo: FAKE_REPO, number: 7 });
++    const [on] = (await route(base)).tickets;
++    expect(on).toMatchObject({ route: { agent: "claude-code", effort: "high" } });
++  });
++
++  it("keeps stored routes across an engine restart", async () => {
++    const first = await engine();
++    await sync(first);
++    const routed = (await route(first)).tickets;
++    expect(routed[0]).toMatchObject({
++      state: "awaiting_approval",
++      route: { agent: "claude-code" },
++    });
++    await new Promise((done) => servers[0].close(done));
++    servers = [];
++    expect(await route(await engine())).toEqual({
++      repo: FAKE_REPO,
++      routed: [],
++      needs_user: [],
++      withdrawn: [],
++      tickets: routed,
++    });
++  });
++});
++
++describe(`POST ${ROUTES.conductorRequeue}`, () => {
++  it("sends a needs_user ticket back to new, and refuses any other", async () => {
++    const base = await engine(fakeGh(() => world(issue(7, TRIAGE), issue(8, ["status:triage"]))));
++    await sync(base);
++    await route(base);
++    const requeue = (number: unknown) =>
++      post(`${base}${ROUTES.conductorRequeue}`, { repo: FAKE_REPO, number });
++    const res = await requeue(8);
++    expect(res.status).toBe(200);
++    expect((await res.json()) as RoutedTicket).toMatchObject({
++      number: 8,
++      state: "new",
++      route: null,
++    });
++    const refused = await requeue(7);
++    expect(refused.status).toBe(409);
++    expect(await refused.json()).toEqual({
++      error: `ticket ${FAKE_REPO}#7 is awaiting_approval; only a needs_user ticket goes back to new`,
++    });
++    expect((await requeue(9)).status).toBe(404);
++    expect((await requeue("8")).status).toBe(400);
++  });
++});
++
++describe("pnpm conductor route", () => {
++  it("routes the store's new tickets and prints each route", async () => {
++    const repo = await readRepo(join(REPO, ".istack", "agents.yaml"));
++    const store = openStore(ticketsFile);
++    store.upsert(
++      {
++        repo,
++        number: 7,
++        title: "Fix the docs",
++        type: "docs",
++        risk: "low",
++        size: "S",
++        complexity: null,
++        github: "open",
++        filed_at: "2026-12-01T00:00:00Z",
++      },
++      new Date(),
++    );
++    store.close();
++    const env = { ...process.env, ISTACK_DB: ticketsFile, ISTACK_SETTINGS: join(dir, "settings") };
++    const cli = join(REPO, "engine", "src", "conductor", "cli.ts");
++    const run = () => promisify(execFile)(process.execPath, [cli, "route"], { env });
++    const { stdout } = await run();
++    expect(stdout).toContain("Routed: 1 to approval, 0 to you, 0 withdrawn.");
++    expect(stdout).toMatch(
++      /#7 +awaiting_approval +claude-code +medium +45 min, \$10 +Fix the docs/,
++    );
++    expect(stdout).toContain("codex has no adapter yet → fallback claude-code/default");
++    expect((await run()).stdout).toContain("Routed: 0 to approval, 0 to you, 0 withdrawn.");
++  });
++});
+diff --git a/test/__golden__/conductor-routing.test.ts b/test/__golden__/conductor-routing.test.ts
+new file mode 100644
+index 0000000..2f8b1d6
+--- /dev/null
++++ b/test/__golden__/conductor-routing.test.ts
+@@ -0,0 +1,451 @@
++import { mkdtemp } from "node:fs/promises";
++import { tmpdir } from "node:os";
++import { join, resolve } from "node:path";
++import { afterEach, beforeEach, describe, expect, it } from "vitest";
++import { fakeGh, issue, FAKE_REPO as R, world } from "./github-fake.ts";
++import { EFFORTS, type Effort, type Ticket } from "../../engine/src/api.ts";
++import {
++  decideRoute,
++  type RoutingInput,
++  requeue,
++  routeTickets,
++  unavailableAgents,
++} from "../../engine/src/conductor/route.ts";
++import {
++  openStore,
++  type TicketFacts,
++  type TicketStore,
++} from "../../engine/src/conductor/store.ts";
++import { syncTickets } from "../../engine/src/conductor/sync.ts";
++import { ghPath } from "../../engine/src/gh.ts";
++import { parseRepo, parseRoutingTable, readRoutingTable } from "../../engine/src/registry.ts";
++
++const REGISTRY = resolve((import.meta.dirname + "/../../engine/test"), "../../.istack/agents.yaml");
++const T0 = new Date("2026-12-17T10:00:00.000Z");
++const T1 = new Date("2026-12-17T11:00:00.000Z");
++const OPUS = "claude-opus-5-5";
++
++const facts = (number: number, over: Partial<TicketFacts> = {}): TicketFacts => ({
++  repo: R,
++  number,
++  title: `Issue ${number}`,
++  type: "feature",
++  risk: "medium",
++  size: "M",
++  github: "open",
++  filed_at: "2026-12-01T00:00:00Z",
++  complexity: null,
++  ...over,
++});
++
++type Labels = Pick<Ticket, "type" | "risk" | "size" | "complexity">;
++const labels = (
++  type: string | null,
++  risk: string | null,
++  size: string | null,
++  complexity: string | null = null,
++): Labels => ({ type, risk, size, complexity });
++
++/** The repo's own routing table; `unavailable` maps an agent to why it can't take work. */
++async function input(unavailable: Record<string, string> = {}, effort: Effort = "medium") {
++  const table = await readRoutingTable(REGISTRY);
++  return { table, unavailable: new Map(Object.entries(unavailable)), effort } as RoutingInput;
++}
++
++describe("routing rules, one row per rule in .istack/agents.yaml (all agents available)", () => {
++  const rows: [string, Labels, string, string, string][] = [
++    ["high-risk-to-strongest", labels("feature", "high", "M"), "claude-code", OPUS, "risk high"],
++    ["research-to-claude", labels("research", "low", "M"), "claude-code", OPUS, "type research"],
++    ["small-mechanical-to-cheap", labels("docs", "low", "S"), "codex", "sol", "type docs, size S"],
++    ["migration-to-codex", labels("migration", "low", "M"), "codex", "astra", "type migration"],
++    ["default", labels("feature", "medium", "M"), "claude-code", OPUS, "any ticket"],
++  ];
++  it.each(rows)("%s", async (rule, ticket, agent, model, facts) => {
++    const { state, route } = decideRoute(ticket, await input());
++    expect(state).toBe("awaiting_approval");
++    expect(route).toMatchObject({ agent, model });
++    expect(route.reason).toContain(`${facts}`);
++    expect(route.reason).toMatch(new RegExp(`→ [\\w-]+/\\w+ \\(rule ${rule}\\); fallback `));
++  });
++
++  it("takes the first matching rule: a high-risk S docs ticket goes to the strongest", async () => {
++    const { route } = decideRoute(labels("docs", "high", "S"), await input());
++    expect(route.reason).toContain("(rule high-risk-to-strongest)");
++  });
++
++  it("matches every field of a rule: a medium-risk migration falls through to default", async () => {
++    const { route } = decideRoute(labels("migration", "medium", "M"), await input());
++    expect(route.reason).toContain("(rule default)");
++  });
++
++  it("gives the budget for the ticket's size", async () => {
++    expect(decideRoute(labels("feature", "low", "S"), await input()).route).toMatchObject({
++      minutes: 45,
++      usd: 10,
++    });
++    expect(decideRoute(labels("feature", "low", "M"), await input()).route).toMatchObject({
++      minutes: 120,
++      usd: 25,
++    });
++  });
++});
++
++describe("fallbacks", () => {
++  it("sends a ticket whose agent has no adapter to the fallback, and says so", async () => {
++    const real = unavailableAgents(
++      [
++        { name: "claude-code", enabled: true },
++        { name: "codex", enabled: true },
++      ],
++      {},
++    );
++    const { state, route } = decideRoute(labels("docs", "low", "S"), {
++      ...(await input()),
++      unavailable: real,
++    });
++    expect(state).toBe("awaiting_approval");
++    expect(route).toMatchObject({ agent: "claude-code", model: OPUS, effort: "medium" });
++    expect(route.reason).toBe(
++      "type docs, size S → codex/cheap (rule small-mechanical-to-cheap); codex has no adapter yet" +
++        " → fallback claude-code/default; effort medium (default); budget 45 min, $10",
++    );
++  });
++
++  it("sends a ticket whose agent is switched off in settings to the fallback", async () => {
++    const off = unavailableAgents([{ name: "claude-code", enabled: true }], {
++      "claude-code": false,
++    });
++    expect(off.get("claude-code")).toBe("claude-code is switched off in settings");
++    const { route } = decideRoute(labels("feature", "medium", "M"), {
++      ...(await input()),
++      unavailable: new Map([...off]),
++    });
++    expect(route.agent).toBe("codex");
++    expect(route.reason).toContain(
++      "(rule default); claude-code is switched off in settings → fallback codex/default",
++    );
++  });
++
++  it("says an agent off in the registry is off there, unless settings switch it on", () => {
++    const devin = [{ name: "devin", enabled: false }];
++    expect(unavailableAgents(devin, {}).get("devin")).toBe("devin is off in the registry");
++    // Switched on, it still has no adapter in v1.
++    expect(unavailableAgents(devin, { devin: true }).get("devin")).toBe("devin has no adapter yet");
++    expect(unavailableAgents([{ name: "claude-code", enabled: true }], {}).size).toBe(0);
++  });
++
++  it("sends the ticket to the user when the agent and its fallback are both unavailable", async () => {
++    const { state, route } = decideRoute(
++      labels("feature", "medium", "M"),
++      await input({
++        "claude-code": "claude-code is switched off in settings",
++        codex: "codex has no adapter yet",
++      }),
++    );
++    expect(state).toBe("needs_user");
++    expect(route).toMatchObject({ agent: null, model: null, effort: null, minutes: null });
++    expect(route.reason).toBe(
++      "any ticket → claude-code/default (rule default); claude-code is switched off in settings" +
++        " → fallback codex/default; codex has no adapter yet → no agent available",
++    );
++  });
++});
++
++/**
++ * The whole effort rule, written out: high for a retry or high risk; low exactly for risk low and
++ * complexity low; else the user's default, which is never low there (the user, 2026-12-17).
++ */
++function expectedEffort(ticket: Labels, retry: boolean, effort: Effort): Effort {
++  if (retry || ticket.risk === "high") return "high";
++  if (ticket.risk === "low" && ticket.complexity === "low") return "low";
++  return effort === "low" ? "medium" : effort;
++}
++
++describe("effort", () => {
++  const LOW = "low (risk low, complexity low)";
++  const MEDIUM = "medium (default)";
++  it.each([
++    ["medium by default", labels("feature", "medium", "M"), false, "medium", MEDIUM],
++    ["high for high risk", labels("feature", "high", "M"), false, "high", "high (high risk)"],
++    ["high for a retry", labels("docs", "low", "S", "low"), true, "high", "high (retry)"],
++    ["low for low risk and complexity", labels("docs", "low", "S", "low"), false, "low", LOW],
++    ["low at size M too, any type", labels("feature", "low", "M", "low"), false, "low", LOW],
++    ["not low for medium risk", labels("docs", "medium", "S", "low"), false, "medium", MEDIUM],
++    // The user, 2026-12-17: no rule raises effort for high complexity; that is a judgment call.
++    [
++      "the default for high complexity",
++      labels("feature", "low", "M", "high"),
++      false,
++      "medium",
++      MEDIUM,
++    ],
++    [
++      "not low for medium complexity",
++      labels("docs", "low", "S", "medium"),
++      false,
++      "medium",
++      MEDIUM,
++    ],
++    [
++      "not low on a high-risk path",
++      labels("docs", "high", "S", "low"),
++      false,
++      "high",
++      "high (high risk)",
++    ],
++  ] as const)("%s", async (_name, ticket, retry, effort, why) => {
++    const { route } = decideRoute(ticket, await input(), retry);
++    expect(route.effort).toBe(effort);
++    expect(route.reason).toContain(`; effort ${why}`);
++  });
++
++  it("applies the user's default where no rule sets one, and only there", async () => {
++    const low = await input({}, "low");
++    const high = await input({}, "high");
++    expect(decideRoute(labels("feature", "medium", "M"), high).route.effort).toBe("high");
++    // The user, 2026-12-17: a default of low applies only to risk low and complexity low.
++    const notLow = decideRoute(labels("feature", "medium", "M"), low).route;
++    expect(notLow.effort).toBe("medium");
++    expect(notLow.reason).toContain(
++      "effort medium (default low is only for risk low, complexity low)",
++    );
++    expect(decideRoute(labels("feature", "low", "M", "medium"), low).route.effort).toBe("medium");
++    expect(decideRoute(labels("feature", "low", "M", "low"), low).route.effort).toBe("low");
++    expect(decideRoute(labels("feature", "high", "M"), low).route.effort).toBe("high");
++    expect(decideRoute(labels("chore", "low", "S", "low"), high).route.effort).toBe("low");
++  });
++
++  it("is low exactly for no retry, risk low and complexity low, whatever the default (property)", async () => {
++    const types = ["feature", "bugfix", "chore", "docs", "test", "research", "migration", null];
++    const levels = ["low", "medium", "high", null];
++    const defaults = EFFORTS;
++    const inputs = new Map(
++      await Promise.all(defaults.map(async (e) => [e, await input({}, e)] as const)),
++    );
++    const cases = types.flatMap((type) =>
++      levels.flatMap((risk) =>
++        levels.flatMap((complexity) =>
++          ["S", "M"].flatMap((size) =>
++            [false, true].flatMap((retry) =>
++              defaults.map((effort) => ({ type, risk, complexity, size, retry, effort })),
++            ),
++          ),
++        ),
++      ),
++    );
++    expect(cases).toHaveLength(8 * 4 * 4 * 2 * 2 * 3);
++    for (const { retry, effort, ...ticket } of cases) {
++      const { route } = decideRoute(ticket, inputs.get(effort) as RoutingInput, retry);
++      const context = JSON.stringify({ ...ticket, retry, effort });
++      expect(route.effort, context).toBe(expectedEffort(ticket, retry, effort));
++    }
++  });
++});
++
++describe("too big", () => {
++  it.each([
++    ["L", "size L: too big: split it"],
++    ["XL", "size XL: too big: split it"],
++    [null, "no size: too big: split it"],
++    ["constructor", "size constructor: too big: split it"],
++    ["toString", "size toString: too big: split it"],
++  ])("sends size %s to the user", async (size, reason) => {
++    const { state, route } = decideRoute(labels("feature", "low", size), await input());
++    expect(state).toBe("needs_user");
++    expect(route).toMatchObject({ agent: null, reason });
++  });
++});
++
++describe("repo", () => {
++  it("reads the top-level repo: owner/name", () => {
++    expect(parseRepo("version: 1\nrepo: owner/name.js   # the project\nagents:\n")).toBe(
++      "owner/name.js",
++    );
++  });
++
++  it.each([
++    ["no repo line", "version: 1\n"],
++    ["an owner alone", "repo: owner\n"],
++    ["a quoted value", 'repo: "owner/name"\n'],
++    ["a repo line nested under another key", "agents:\n  repo: owner/name\n"],
++  ])("refuses %s, saying what it needs", (_name, text) => {
++    expect(() => parseRepo(text)).toThrow("needs a `repo: owner/name` line");
++  });
++});
++
++describe("routing table", () => {
++  const text = (rules: string) =>
++    `agents:\n  a:\n    enabled: true\n    models:\n      default: m1\nbudgets:\n  S: {minutes: 1, usd: 2}\nrouting:\n${rules}`;
++  const rule = "  - name: r\n    match: {}\n    agent: a\n    model: default\n";
++
++  it("reads rules, models and budgets", () => {
++    const table = parseRoutingTable(
++      text(`${rule}    fallback: {agent: a, model: default}   # note\n`),
++    );
++    expect(table.rules).toEqual([
++      {
++        name: "r",
++        match: {},
++        agent: "a",
++        model: "default",
++        fallback: { agent: "a", model: "default" },
++      },
++    ]);
++    expect(table.models).toEqual({ a: { default: "m1" } });
++    expect(table.budgets).toEqual({ S: { minutes: 1, usd: 2 } });
++  });
++
++  it("rejects a rule matching on a label other than type, risk or size", () => {
++    const odd = "  - name: r\n    match: {colour: red}\n    agent: a\n    model: default\n";
++    expect(() =>
++      parseRoutingTable(text(`${odd}    fallback: {agent: a, model: default}\n`)),
++    ).toThrow(/rule "r" can match only type, risk, size/);
++  });
++
++  it.each([
++    ["zero minutes", "{minutes: 0, usd: 2}"],
++    ["no usd", "{minutes: 1}"],
++    ["a word for a number", "{minutes: many, usd: 2}"],
++  ])("rejects a budget with %s", (_name, budget) => {
++    const bad = text(`${rule}    fallback: {agent: a, model: default}\n`).replace(
++      "{minutes: 1, usd: 2}",
++      budget,
++    );
++    expect(() => parseRoutingTable(bad)).toThrow(/budget S needs \{minutes: <n>, usd: <n>\}/);
++  });
++
++  it("rejects a rule without a fallback, or naming an unknown agent or model", () => {
++    expect(() => parseRoutingTable(text(rule))).toThrow(/rule "r".*fallback/);
++    const bad = `${rule}    fallback: {agent: b, model: default}\n`;
++    expect(() => parseRoutingTable(text(bad))).toThrow(/rule "r".*agent "b"/);
++    const inherited = `${rule}    fallback: {agent: constructor, model: name}\n`;
++    expect(() => parseRoutingTable(text(inherited))).toThrow(/rule "r".*agent "constructor"/);
++    const inheritedModel = `${rule}    fallback: {agent: a, model: toString}\n`;
++    expect(() => parseRoutingTable(text(inheritedModel))).toThrow(/rule "r".*model "toString"/);
++    const model = `${rule}    fallback: {agent: a, model: cheap}\n`;
++    expect(() => parseRoutingTable(text(model))).toThrow(/rule "r".*model "cheap"/);
++  });
++});
++
++describe("routing the store", () => {
++  let file: string;
++  let store: TicketStore;
++  beforeEach(async () => {
++    file = join(await mkdtemp(join(tmpdir(), "istack-test-")), "conductor.db");
++    store = openStore(file);
++  });
++  afterEach(() => store.close());
++
++  it("routes new open tickets of the repo, stores the route and moves the state", async () => {
++    store.upsert(facts(1), T0);
++    store.upsert(facts(2, { size: "L" }), T0);
++    store.upsert(facts(3, { github: "closed" }), T0);
++    store.upsert(facts(4, { repo: "other/repo" }), T0);
++    const result = routeTickets(store, R, await input(), T1);
++    expect(result).toMatchObject({ repo: R, routed: [1], needs_user: [2], withdrawn: [] });
++    const byNumber = (n: number, repo = R) =>
++      result.tickets.find((t) => t.number === n && t.repo === repo);
++    expect(byNumber(1)).toMatchObject({
++      state: "awaiting_approval",
++      updated_at: T1.toISOString(),
++      route: { agent: "claude-code", model: OPUS, effort: "medium", minutes: 120, usd: 25 },
++    });
++    expect(byNumber(1)?.route?.routed_at).toBe(T1.toISOString());
++    expect(byNumber(2)).toMatchObject({ state: "needs_user", route: { agent: null } });
++    expect(byNumber(3)).toMatchObject({ state: "new", route: null });
++    expect(byNumber(4, "other/repo")).toMatchObject({ state: "new", route: null });
++  });
++
++  it("routes a ticket once: routing again changes nothing", async () => {
++    store.upsert(facts(1), T0);
++    const first = routeTickets(store, R, await input(), T1);
++    const again = routeTickets(store, R, await input(), new Date("2026-12-18T00:00:00Z"));
++    expect(again).toEqual({ ...first, routed: [], needs_user: [] });
++  });
++
++  it("keeps stored routes across closing and reopening the store", async () => {
++    store.upsert(facts(1), T0);
++    const before = routeTickets(store, R, await input(), T1).tickets;
++    expect(before[0]?.route).toMatchObject({ agent: "claude-code", reason: expect.any(String) });
++    store.close();
++    store = openStore(file);
++    expect(store.routedTickets()).toEqual(before);
++  });
++
++  it("withdraws an awaiting ticket whose issue closed, lost its label or is gone", async () => {
++    for (const n of [1, 2, 3, 4]) store.upsert(facts(n), T0);
++    routeTickets(store, R, await input(), T0);
++    store.upsert(facts(1, { github: "closed" }), T1);
++    store.upsert(facts(2, { github: "unlabelled" }), T1);
++    store.upsert(facts(3, { github: "gone" }), T1);
++    const result = routeTickets(store, R, await input(), T1);
++    expect(result.withdrawn).toEqual([1, 2, 3]);
++    for (const n of [1, 2, 3]) {
++      expect(result.tickets[n - 1]).toMatchObject({ state: "new", route: null });
++    }
++    expect(result.tickets[3]).toMatchObject({ state: "awaiting_approval" });
++    // Relabelled, it is routed again.
++    store.upsert(facts(2), T1);
++    expect(routeTickets(store, R, await input(), T1).routed).toEqual([2]);
++  });
++
++  it("requeues a needs_user ticket as new, dropping its route, and refuses any other", async () => {
++    store.upsert(facts(1, { size: "L" }), T0);
++    store.upsert(facts(2), T0);
++    routeTickets(store, R, await input(), T0);
++    expect(requeue(store, R, 1, T1)).toMatchObject({ state: "new", route: null });
++    expect(store.routedTickets()[0]).toMatchObject({ state: "new", route: null });
++    expect(() => requeue(store, R, 2, T1)).toThrow(
++      "is awaiting_approval; only a needs_user ticket",
++    );
++    expect(store.routedTickets()[1]).toMatchObject({ state: "awaiting_approval" });
++    expect(() => requeue(store, R, 9, T1)).toThrow(`no ticket ${R}#9`);
++  });
++});
++
++describe("gh", () => {
++  it("passes -R owner/repo on every call sync makes", async () => {
++    const calls: string[][] = [];
++    const store = openStore(":memory:");
++    try {
++      store.upsert(facts(5), T0);
++      await syncTickets(
++        store,
++        fakeGh(() => world(issue(4, ["status:triage"])), calls),
++        R,
++        T0,
++      );
++    } finally {
++      store.close();
++    }
++    expect(calls.map((args) => args.slice(0, 2).join(" "))).toEqual(["issue list", "issue view"]);
++    for (const args of calls) expect(args.slice(-2), args.join(" ")).toEqual(["-R", R]);
++  });
++
++  it("reads a ticket's complexity from its complexity: label, null without one", async () => {
++    const store = openStore(":memory:");
++    try {
++      const both = world(
++        issue(4, ["status:triage", "complexity:low"]),
++        issue(5, ["status:triage"]),
++      );
++      const { tickets } = await syncTickets(
++        store,
++        fakeGh(() => both),
++        R,
++        T0,
++      );
++      expect(tickets.map((t) => t.complexity)).toEqual(["low", null]);
++    } finally {
++      store.close();
++    }
++  });
++
++  it("finds gh in Homebrew's folders when launched from Finder, with the system PATH", () => {
++    expect(ghPath("/usr/bin:/bin:/usr/sbin:/sbin")).toBe(
++      "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin",
++    );
++    expect(ghPath("/opt/homebrew/bin:/usr/bin")).toBe("/opt/homebrew/bin:/usr/bin:/usr/local/bin");
++    expect(ghPath(undefined)).toBe("/opt/homebrew/bin:/usr/local/bin");
++  });
++});
+diff --git a/test/__golden__/conductor-store.test.ts b/test/__golden__/conductor-store.test.ts
+new file mode 100644
+index 0000000..4652598
+--- /dev/null
++++ b/test/__golden__/conductor-store.test.ts
+@@ -0,0 +1,343 @@
++import { mkdtemp, stat } from "node:fs/promises";
++import { homedir, tmpdir } from "node:os";
++import { join } from "node:path";
++import { DatabaseSync } from "node:sqlite";
++import { afterEach, beforeEach, describe, expect, it } from "vitest";
++import {
++  type FakeIssue,
++  type FakeWorld,
++  fakeGh,
++  issue,
++  FAKE_REPO as R,
++  world,
++} from "./github-fake.ts";
++import { TICKET_STATES, type TicketState } from "../../engine/src/api.ts";
++import {
++  openStore,
++  storePath,
++  type TicketFacts,
++  type TicketStore,
++  TRANSITIONS,
++} from "../../engine/src/conductor/store.ts";
++import { syncTickets } from "../../engine/src/conductor/sync.ts";
++
++const T0 = new Date("2026-12-16T10:00:00.000Z");
++const T1 = new Date("2026-12-16T11:00:00.000Z");
++const T2 = new Date("2026-12-16T12:00:00.000Z");
++const TRIAGE = ["status:triage", "type:feature", "risk:medium", "size:M"];
++
++let file: string;
++let store: TicketStore;
++let github: FakeWorld;
++const sync = (now: Date, gh = fakeGh(() => github)) => syncTickets(store, gh, R, now);
++const FACTS: TicketFacts = {
++  repo: R,
++  number: 5,
++  title: "Elsewhere",
++  type: null,
++  risk: null,
++  size: null,
++  complexity: null,
++  github: "open",
++  filed_at: "2026-12-01T00:00:00Z",
++};
++
++/** The allowed moves that take a new ticket to `state`, found breadth-first. */
++function pathTo(state: TicketState): TicketState[] {
++  const paths = new Map<TicketState, TicketState[]>([["new", []]]);
++  const queue: TicketState[] = ["new"];
++  for (let from = queue.shift(); from; from = queue.shift()) {
++    for (const to of TRANSITIONS[from].filter((next) => !paths.has(next))) {
++      paths.set(to, [...(paths.get(from) ?? []), to]);
++      queue.push(to);
++    }
++  }
++  const path = paths.get(state);
++  if (!path) throw new Error(`${state} can't be reached from new`);
++  return path;
++}
++
++beforeEach(async () => {
++  file = join(await mkdtemp(join(tmpdir(), "istack-test-")), "conductor.db");
++  store = openStore(file);
++  github = world(issue(4, TRIAGE));
++});
++afterEach(() => store.close());
++
++describe("storePath", () => {
++  it("is ISTACK_DB when set, else conductor.db in ~/.istack", () => {
++    expect(storePath({ ISTACK_DB: "/x/t.db" })).toBe("/x/t.db");
++    expect(storePath({})).toBe(join(homedir(), ".istack", "conductor.db"));
++  });
++});
++
++describe("syncTickets", () => {
++  it("adds open triage issues with their labels, in state new", async () => {
++    github = world(issue(4, TRIAGE, { title: "Add a thing" }), issue(5, ["status:triage"]));
++    const result = await sync(T0);
++    expect(result.added).toEqual([4, 5]);
++    expect(result.updated).toEqual([]);
++    expect(store.tickets()).toEqual([
++      {
++        repo: R,
++        number: 4,
++        title: "Add a thing",
++        type: "feature",
++        risk: "medium",
++        size: "M",
++        complexity: null,
++        state: "new",
++        github: "open",
++        filed_at: "2026-12-01T00:00:00Z",
++        created_at: T0.toISOString(),
++        updated_at: T0.toISOString(),
++      },
++      expect.objectContaining({ number: 5, type: null, risk: null, size: null, state: "new" }),
++    ]);
++  });
++
++  it("changes nothing on a second sync, not even timestamps", async () => {
++    await sync(T0);
++    const before = store.tickets();
++    const again = await sync(T1);
++    expect(again).toEqual({ repo: R, added: [], updated: [], tickets: before });
++  });
++
++  it("updates a changed title or label and its updated_at, keeping created_at", async () => {
++    await sync(T0);
++    github = world(issue(4, [...TRIAGE.slice(0, 2), "risk:high", "size:M"], { title: "New" }));
++    const result = await sync(T1);
++    expect(result.updated).toEqual([4]);
++    expect(store.ticket(R, 4)).toMatchObject({
++      title: "New",
++      risk: "high",
++      created_at: T0.toISOString(),
++      updated_at: T1.toISOString(),
++    });
++  });
++
++  it("marks a closed issue closed and keeps its row", async () => {
++    await sync(T0);
++    github.set(4, { ...(github.get(4) as FakeIssue), state: "CLOSED" });
++    const result = await sync(T1);
++    expect(result.updated).toEqual([4]);
++    expect(store.ticket(R, 4)).toMatchObject({ github: "closed", state: "new" });
++  });
++
++  it("marks an issue that lost status:triage unlabelled and keeps its row", async () => {
++    await sync(T0);
++    github.set(4, issue(4, TRIAGE.slice(1)));
++    await sync(T1);
++    expect(store.ticket(R, 4)).toMatchObject({ github: "unlabelled", type: "feature" });
++  });
++
++  it("marks a reopened or relabelled issue open again", async () => {
++    await sync(T0);
++    github.set(4, issue(4, TRIAGE.slice(1)));
++    await sync(T1);
++    github.set(4, issue(4, TRIAGE));
++    await sync(T2);
++    expect(store.ticket(R, 4)).toMatchObject({ github: "open", updated_at: T2.toISOString() });
++  });
++
++  it("asks GitHub about a gone ticket once, not on every later sync", async () => {
++    await sync(T0);
++    github.set(4, { ...(github.get(4) as FakeIssue), state: "CLOSED" });
++    await sync(T1);
++    const calls: string[][] = [];
++    await sync(
++      T2,
++      fakeGh(() => github, calls),
++    );
++    expect(calls.map((args) => args.slice(0, 2).join(" "))).toEqual(["issue list"]);
++  });
++
++  it("leaves the store unchanged when gh fails", async () => {
++    await sync(T0);
++    const before = store.tickets();
++    const broken = async () => {
++      throw new Error("gh: not logged in");
++    };
++    await expect(sync(T1, broken)).rejects.toThrow("not logged in");
++    expect(store.tickets()).toEqual(before);
++  });
++
++  it("marks a deleted issue gone, keeps its row, and carries on", async () => {
++    github = world(issue(4, TRIAGE), issue(5, TRIAGE));
++    await sync(T0);
++    github = world(issue(5, TRIAGE.slice(1)), issue(6, TRIAGE));
++    const result = await sync(T1);
++    expect(result).toMatchObject({ added: [6], updated: [4, 5] });
++    expect(store.ticket(R, 4)).toMatchObject({ github: "gone", title: "Issue 4", type: "feature" });
++    expect(store.ticket(R, 5)?.github).toBe("unlabelled");
++  });
++
++  it("leaves another repo's tickets alone", async () => {
++    store.upsert({ ...FACTS, repo: "other/repo", number: 4 }, T0);
++    github = world();
++    await sync(T1);
++    expect(store.ticket("other/repo", 4)).toMatchObject({ github: "open", title: "Elsewhere" });
++  });
++
++  it("writes nothing from a sync that fails partway through its writes", async () => {
++    await sync(T0);
++    const before = store.tickets();
++    const noTitle = null as unknown as string;
++    github = world(issue(4, TRIAGE, { title: "Changed" }), issue(5, TRIAGE, { title: noTitle }));
++    await expect(sync(T1)).rejects.toThrow(/NOT NULL/);
++    expect(store.tickets()).toEqual(before);
++  });
++
++  it("refuses a list as long as its limit, rather than miss issues", async () => {
++    github = world(...Array.from({ length: 1000 }, (_, i) => issue(i + 1, TRIAGE)));
++    await expect(sync(T0)).rejects.toThrow("1000");
++    expect(store.tickets()).toEqual([]);
++  });
++});
++
++describe("ticket state", () => {
++  it("moves along an allowed transition and stamps updated_at", async () => {
++    await syncTickets(
++      store,
++      fakeGh(() => world(issue(4, TRIAGE))),
++      R,
++      T0,
++    );
++    expect(store.setState(R, 4, "awaiting_approval", T1)).toMatchObject({
++      state: "awaiting_approval",
++      updated_at: T1.toISOString(),
++    });
++  });
++
++  it("refuses a transition the state machine doesn't allow, changing nothing", async () => {
++    await syncTickets(
++      store,
++      fakeGh(() => world(issue(4, TRIAGE))),
++      R,
++      T0,
++    );
++    expect(() => store.setState(R, 4, "merged", T1)).toThrow("new → merged");
++    expect(() => store.setState(R, 9, "awaiting_approval", T1)).toThrow(`no ticket ${R}#9`);
++    expect(store.ticket(R, 4)?.state).toBe("new");
++  });
++
++  it("survives closing and reopening the store, and a sync that updates the ticket", async () => {
++    await sync(T0);
++    store.setState(R, 4, "awaiting_approval", T1);
++    store.close();
++    store = openStore(file);
++    github = world(issue(4, TRIAGE, { title: "Renamed" }));
++    expect((await sync(T2)).updated).toEqual([4]);
++    expect(store.ticket(R, 4)).toMatchObject({
++      title: "Renamed",
++      state: "awaiting_approval",
++      created_at: T0.toISOString(),
++    });
++  });
++
++  const refused = TICKET_STATES.flatMap((from) =>
++    TICKET_STATES.filter((to) => !TRANSITIONS[from].includes(to)).map((to) => [from, to]),
++  );
++  it.each(refused)("refuses %s → %s, changing nothing", (from, to) => {
++    store.upsert({ ...FACTS, number: 4 }, T0);
++    for (const step of pathTo(from)) store.setState(R, 4, step, T1);
++    const before = store.ticket(R, 4);
++    expect(() => store.setState(R, 4, to, T2)).toThrow(`${from} → ${to}`);
++    expect(store.ticket(R, 4)).toEqual({ ...before, state: from });
++  });
++
++  it("lands all of a transaction or none of it", () => {
++    store.upsert({ ...FACTS, number: 4 }, T0);
++    const before = store.tickets();
++    const noTitle = null as unknown as string;
++    const partway = () =>
++      store.transaction(() => {
++        store.upsert({ ...FACTS, number: 4, title: "Changed" }, T1);
++        store.upsert({ ...FACTS, number: 6 }, T1);
++        store.upsert({ ...FACTS, number: 7, title: noTitle }, T1);
++      });
++    expect(partway).toThrow(/NOT NULL/);
++    expect(store.tickets()).toEqual(before);
++  });
++
++  it("keeps the store and its WAL files private to the user (0600)", async () => {
++    store.upsert({ ...FACTS, number: 4 }, T0);
++    for (const one of [file, `${file}-wal`, `${file}-shm`]) {
++      expect((await stat(one)).mode & 0o777, one).toBe(0o600);
++    }
++  });
++
++  it("refuses a store written by a newer schema", () => {
++    store.close();
++    const raw = new DatabaseSync(file);
++    raw.exec("PRAGMA user_version = 99");
++    raw.close();
++    expect(() => openStore(file)).toThrow("schema version 99");
++    // Leaving WAL needs every other connection closed: the refused open left none behind.
++    const check = new DatabaseSync(file, { timeout: 0 });
++    expect(() => check.exec("PRAGMA journal_mode = DELETE")).not.toThrow();
++    check.close();
++    store = openStore(":memory:");
++  });
++});
++
++// A small seeded generator, so a failure names the seed that reproduces it. No dependency.
++function random(seed: number) {
++  let s = seed;
++  return () => {
++    s = (s * 1103515245 + 12345) % 2 ** 31;
++    return s / 2 ** 31;
++  };
++}
++
++function randomWorld(next: () => number) {
++  const pick = <T>(items: T[]) => items[Math.floor(next() * items.length)];
++  const issues: FakeIssue[] = [];
++  // An issue may be missing from a world: never filed, or deleted since.
++  for (let number = 1; number <= 12; number++) {
++    if (next() < 0.2) continue;
++    const labels = ["type:feature", "type:bugfix", "risk:low", "risk:high", "size:S", "size:M"]
++      .filter(() => next() < 0.3)
++      .concat(next() < 0.7 ? ["status:triage"] : []);
++    const state = next() < 0.8 ? "OPEN" : "CLOSED";
++    issues.push(issue(number, labels, { state, title: pick(["A", "B", "C"]) }));
++  }
++  return world(...issues);
++}
++
++describe("sync idempotency (property)", () => {
++  it("syncing any list of issues twice equals syncing it once, and never deletes", async () => {
++    for (let seed = 1; seed <= 300; seed++) {
++      const next = random(seed);
++      const local = openStore(":memory:");
++      const before = randomWorld(next);
++      const after = randomWorld(next);
++      await syncTickets(
++        local,
++        fakeGh(() => before),
++        R,
++        T0,
++      );
++      const known = local.tickets().map((t) => t.number);
++      const once = await syncTickets(
++        local,
++        fakeGh(() => after),
++        R,
++        T1,
++      );
++      const twice = await syncTickets(
++        local,
++        fakeGh(() => after),
++        R,
++        T2,
++      );
++      const context = `seed ${seed}`;
++      expect(twice, context).toEqual({ repo: R, added: [], updated: [], tickets: once.tickets });
++      expect(
++        once.tickets.map((t) => t.number),
++        context,
++      ).toEqual(expect.arrayContaining(known));
++      local.close();
++    }
++  });
++});
+diff --git a/test/__golden__/github-fake-cli.ts b/test/__golden__/github-fake-cli.ts
+new file mode 100644
+index 0000000..7f034b7
+--- /dev/null
++++ b/test/__golden__/github-fake-cli.ts
+@@ -0,0 +1,12 @@
++// The fake gh as a command (see fakeGhBin): github-fake-cli.ts <world.json> <owner/name> <gh args>.
++import { readFileSync } from "node:fs";
++import { type FakeIssue, fakeGh, world } from "./github-fake.ts";
++
++const [worldFile = "", repo = "", ...args] = process.argv.slice(2);
++const issues = JSON.parse(readFileSync(worldFile, "utf8")) as FakeIssue[];
++try {
++  process.stdout.write(await fakeGh(() => world(...issues), [], repo)(args));
++} catch (error) {
++  process.stderr.write(`${(error as Error).message}\n`);
++  process.exit(1);
++}
+diff --git a/test/__golden__/github-fake.ts b/test/__golden__/github-fake.ts
+new file mode 100644
+index 0000000..40cc8be
+--- /dev/null
++++ b/test/__golden__/github-fake.ts
+@@ -0,0 +1,80 @@
++// A fake GitHub for conductor tests: a set of issues, and the `gh` calls sync makes against it.
++import { mkdir, writeFile } from "node:fs/promises";
++import { join } from "node:path";
++import type { Gh } from "../../engine/src/gh.ts";
++
++export interface FakeIssue {
++  number: number;
++  title: string;
++  labels: string[];
++  state: "OPEN" | "CLOSED";
++  createdAt: string;
++}
++
++export type FakeWorld = Map<number, FakeIssue>;
++
++export function issue(number: number, labels: string[], overrides: Partial<FakeIssue> = {}) {
++  return {
++    number,
++    title: `Issue ${number}`,
++    labels,
++    state: "OPEN",
++    createdAt: "2026-12-01T00:00:00Z",
++    ...overrides,
++  } satisfies FakeIssue;
++}
++
++export function world(...issues: FakeIssue[]): FakeWorld {
++  return new Map(issues.map((one) => [one.number, one]));
++}
++
++const asJson = (one: FakeIssue) => ({ ...one, labels: one.labels.map((name) => ({ name })) });
++
++export const FAKE_REPO = "owner/repo";
++
++/**
++ * Answers `gh issue list --label status:triage --state open` and `gh issue view <n>`, which fails
++ * as gh does for an issue not in the world (deleted). Every call must end `-R <repo>`, so gh's
++ * working folder never matters.
++ */
++export function fakeGh(github: () => FakeWorld, calls: string[][] = [], repo = FAKE_REPO): Gh {
++  return async (args) => {
++    calls.push(args);
++    if (args.slice(-2).join(" ") !== `-R ${repo}`) {
++      throw new Error(`gh call without -R ${repo} last: gh ${args.join(" ")}`);
++    }
++    const command = args.slice(0, 2).join(" ");
++    if (command === "issue list") {
++      const open = [...github().values()].filter(
++        (one) => one.state === "OPEN" && one.labels.includes("status:triage"),
++      );
++      return JSON.stringify(open.map(asJson));
++    }
++    if (command !== "issue view") throw new Error(`unexpected gh call: ${args.join(" ")}`);
++    const viewed = github().get(Number(args[2]));
++    if (viewed) return JSON.stringify(asJson(viewed));
++    throw new Error(
++      `GraphQL: Could not resolve to an issue or pull request with the number of ${args[2]}.`,
++    );
++  };
++}
++
++/** For engines in tests that never sync: any gh call fails the test. */
++export const ghUnused: Gh = async (args) => {
++  throw new Error(`this test expects no gh call, got: gh ${args.join(" ")}`);
++};
++
++/**
++ * Puts a fake `gh` in `bin` for a process to find on PATH (the app's engine, in e2e tests). It
++ * answers as `fakeGh` does for `repo`, from the issues in `worldFile`, read on every call, so a
++ * test changes GitHub by rewriting that file (`writeWorld`).
++ */
++export async function fakeGhBin(bin: string, worldFile: string, repo: string): Promise<void> {
++  const cli = join(import.meta.dirname, "github-fake-cli.ts");
++  const run = [process.execPath, cli, worldFile, repo].map((arg) => JSON.stringify(arg));
++  await mkdir(bin, { recursive: true });
++  await writeFile(join(bin, "gh"), `#!/bin/sh\nexec ${run.join(" ")} "$@"\n`, { mode: 0o755 });
++}
++
++export const writeWorld = (worldFile: string, ...issues: FakeIssue[]) =>
++  writeFile(worldFile, JSON.stringify(issues));
+diff --git a/test/__golden__/issue-link.test.ts b/test/__golden__/issue-link.test.ts
+new file mode 100644
+index 0000000..a3989dd
+--- /dev/null
++++ b/test/__golden__/issue-link.test.ts
+@@ -0,0 +1,40 @@
++import { describe, expect, it } from "vitest";
++import { isIssueUrl } from "../../app/src/issue-link.ts";
++
++const ISSUE = "https://github.com/owner/repo/issues/12";
++
++describe("isIssueUrl", () => {
++  it("accepts a GitHub issue's URL, exactly", () => {
++    expect(isIssueUrl(ISSUE)).toBe(true);
++    expect(isIssueUrl("https://github.com/some-owner/my.repo_name/issues/1")).toBe(true);
++  });
++
++  it.each([
++    ["a user in front of the host", "https://user@github.com/owner/repo/issues/12"],
++    ["an @ in the path", "https://github.com/owner@evil.com/repo/issues/12"],
++    ["a host that only starts with github.com", "https://github.com.evil.com/owner/repo/issues/12"],
++    ["a port", "https://github.com:8443/owner/repo/issues/12"],
++    ["a trailing newline", `${ISSUE}\n`],
++    ["a second URL after a newline", `${ISSUE}\nhttps://evil.com/`],
++    ["a second URL after a space", `${ISSUE} https://evil.com/`],
++    ["a trailing space", `${ISSUE} `],
++    ["a query", `${ISSUE}?x=1`],
++    ["a fragment", `${ISSUE}#comment`],
++    ["an encoded slash", "https://github.com/owner%2frepo/issues/12"],
++    ["http", "http://github.com/owner/repo/issues/12"],
++    ["file", "file:///etc/passwd"],
++    ["javascript", "javascript:alert(1)"],
++    ["a dot-dot segment", "https://github.com/owner/../repo/issues/12"],
++    ["a dot-dot repo", "https://github.com/owner/../issues/12"],
++    ["a dot repo", "https://github.com/owner/./issues/12"],
++    ["non-ASCII digits", "https://github.com/owner/repo/issues/١٢"],
++    ["fullwidth digits", "https://github.com/owner/repo/issues/１２"],
++    ["issue 0", "https://github.com/owner/repo/issues/0"],
++    ["a pull request", "https://github.com/owner/repo/pull/12"],
++    ["upper-case scheme or host", "HTTPS://GITHUB.COM/owner/repo/issues/12"],
++    ["a trailing slash", `${ISSUE}/`],
++    ["an empty string", ""],
++  ])("refuses %s", (_why, url) => {
++    expect(isIssueUrl(url)).toBe(false);
++  });
++});
+diff --git a/test/__golden__/vitest.config.ts b/test/__golden__/vitest.config.ts
+new file mode 100644
+index 0000000..04cbd78
+--- /dev/null
++++ b/test/__golden__/vitest.config.ts
+@@ -0,0 +1,14 @@
++// The hidden tests of one golden case (bench/golden/<id>/hidden-tests.patch), run on their own
++// from the checkout root, whatever the checkout's own vitest.config.ts includes. The longer
++// timeout is for a machine busy with other benchmark runs: it judges behaviour, not speed.
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { defineConfig } from "vitest/config";
++
++export default defineConfig({
++  test: {
++    include: ["test/__golden__/**/*.test.ts"],
++    testTimeout: 30_000,
++    env: { NODE_COMPILE_CACHE: join(tmpdir(), "istack-test-compile-cache") },
++  },
++});

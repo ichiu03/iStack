@@ -19,17 +19,18 @@
 [data-look="midnight"].midnight,
 [data-look="midnight"] .midnight {
   /* Where the dial's rim is furthest left; 53.75vh is its place in the design. */
-  --rim: min(53.75vh, 37vw);
-  --row: clamp(42px, 6.1vh, 56px);
-  --head: clamp(37px, 5.25vh, 46px);
+  --rim: min(53.75 * var(--vh), 37 * var(--vw));
+  --row: clamp(42px, 6.1 * var(--vh), 56px);
+  --head: clamp(37px, 5.25 * var(--vh), 46px);
   --bar: 104px;
-  --text: clamp(16px, 2.1vh, 19px);
-  --small: clamp(14px, 1.9vh, 16px);
+  --text: clamp(16px, 2.1 * var(--vh), 19px);
+  --small: clamp(14px, 1.9 * var(--vh), 16px);
   --ink: #edf5fc;
   --body: #c6d2de;
   --quiet: #a3b3c3;
   --lit: #bfddf7;
   --bad: #f5b3a4;
+  --list: calc(73.5 * var(--vh));
   timeline-scope: --midnight-lit;
   position: fixed;
   inset: 0;
@@ -80,6 +81,42 @@
   color: #fff;
 }
 
+/* The tickets kept in sight, one under each heading: finished work has one, to try if there is any. */
+[data-look="midnight"].midnight {
+  --kept-working: 0px;
+  --kept-ready: 0px;
+  --kept-shipped: 0px;
+  --list-end: calc(11.5 * var(--vh) + var(--list)); /* its height in the window */
+  --under-ready: calc(var(--head) + var(--kept-shipped));
+  --under-working: calc(var(--under-ready) + var(--head) + var(--kept-ready));
+  --under-needs: calc(var(--under-working) + var(--head) + var(--kept-working));
+}
+[data-look="midnight"].midnight:has([data-category="working"] .kept) {
+  --kept-working: var(--row);
+}
+[data-look="midnight"].midnight:has([data-category="ready"] .kept) {
+  --kept-ready: var(--row);
+}
+[data-look="midnight"].midnight:has([data-category="shipped"] .kept) {
+  --kept-shipped: var(--row);
+}
+
+/* What a call saved takes the room it needs under the list (`--call`, from core-focus.ts), up to what
+   leaves the list its headings and a ticket of each part. */
+[data-look="midnight"].midnight:has(> .call[data-open="true"]) {
+  --under-brand: calc(
+    100 *
+    var(--vh) -
+    11.5 *
+    var(--vh) -
+    var(--bar) -
+    var(--bar-more, 0px) -
+    14px
+  );
+  --call-most: max(120px, var(--under-brand) - 4 * var(--head) - 3 * var(--row));
+  --list: calc(var(--under-brand) - min(var(--call, 1000px), var(--call-most)));
+}
+
 /* --- the category's colour, wherever one is named --- */
 [data-look="midnight"] [data-category="needs_yes"] {
   --hue: #e8c793;
@@ -98,8 +135,8 @@
 [data-look="midnight"] .dial,
 [data-look="midnight"] .beam {
   display: block;
-  width: 160vh;
-  height: 100vh;
+  width: calc(160 * var(--vh));
+  height: calc(100 * var(--vh));
   overflow: visible;
   pointer-events: none;
 }
@@ -107,14 +144,17 @@
 [data-look="midnight"] .light {
   position: absolute;
   top: 0;
-  left: calc(var(--rim) - 53.75vh);
+  left: calc(var(--rim) - 53.75 * var(--vh));
   pointer-events: none;
 }
 [data-look="midnight"] .light {
   z-index: 2;
-  width: 160vh;
-  height: 100vh;
-  transform-origin: 148.75vh 47.5vh;
+  width: calc(160 * var(--vh));
+  height: calc(100 * var(--vh));
+  transform-origin: calc(148.75 * var(--vh)) calc(47.5 * var(--vh));
+  --y: calc(47.5 * var(--vh)); /* level, with nothing to follow */
+  --down: calc(min(var(--y), var(--kept-at, 100 * var(--vh))) - 47.5 * var(--vh));
+  transform: rotate(calc(-1 * asin(var(--down) / (95 * var(--vh)))));
   animation: midnight-aim linear both;
   animation-timeline: --midnight-lit;
 }
@@ -126,19 +166,20 @@
   opacity: 0.4;
 }
 [data-look="midnight"] .swing {
-  transform-origin: 148.75vh 47.5vh;
+  transform-origin: calc(148.75 * var(--vh)) calc(47.5 * var(--vh));
   animation: midnight-swing 0.5s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-/* --- the list: one scroller; its four headings stay in sight, stacked at either end --- */
+/* --- the list: one scroller; its four headings stay in sight, stacked at either end, and so does the
+   first ticket of those still to come: each part shows who is in it before it is scrolled to --- */
 [data-look="midnight"] .brand {
   position: absolute;
   z-index: 3;
   left: 56px;
   top: 0;
-  height: 11.5vh;
+  height: calc(11.5 * var(--vh));
   width: calc(var(--rim) - 20px);
-  padding-bottom: 1vh;
+  padding-bottom: calc(1 * var(--vh));
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-content: center;
@@ -175,7 +216,7 @@
   width: 15px;
   height: 15px;
 }
-[data-look="midnight"] .repo + p {
+[data-look="midnight"] :is(.repo, .autopilot-pill) + p {
   grid-column: 1 / -1;
 }
 [data-look="midnight"] .brand p {
@@ -187,28 +228,54 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
 }
+[data-look="midnight"] .repo-switch + p {
+  grid-column: 1 / -1;
+}
+[data-look="midnight"] .repo-switch ~ p {
+  -webkit-line-clamp: 2;
+}
 [data-look="midnight"] .brand p[data-state="lost"] {
   color: var(--bad);
 }
 [data-look="midnight"] .list {
   position: absolute;
   left: 0;
-  top: 11.5vh;
-  height: 73.5vh;
-  width: calc(var(--rim) + 10vh);
+  top: calc(11.5 * var(--vh));
+  height: var(--list);
+  width: calc(var(--rim) + 10 * var(--vh));
   overflow: hidden auto;
   scrollbar-width: none;
-  scroll-padding: calc(4 * var(--head) + 6px) 0;
 }
 [data-look="midnight"] .list :is(.group, ul) {
   display: contents;
+}
+/* What is stacked above and under a group's tickets: one brought into view, by a key or a tab, has to
+   land between the two. */
+[data-look="midnight"] [data-category="needs_yes"] {
+  --above: var(--head);
+  --under: var(--under-needs);
+}
+[data-look="midnight"] [data-category="working"] {
+  --above: calc(2 * var(--head));
+  --under: var(--under-working);
+  --kept: var(--kept-working);
+}
+[data-look="midnight"] [data-category="ready"] {
+  --above: calc(3 * var(--head));
+  --under: var(--under-ready);
+  --kept: var(--kept-ready);
+}
+[data-look="midnight"] [data-category="shipped"] {
+  --above: calc(4 * var(--head));
+  --under: 0px;
+  --kept: var(--kept-shipped);
 }
 [data-look="midnight"] .head {
   position: sticky;
   z-index: 1;
   width: calc(var(--rim) - 60px);
   height: var(--head);
-  margin: clamp(8px, 2.2vh, 22px) 0 0 44px;
+  margin: clamp(8px, 2.2 * var(--vh), 22px) 0 0 44px;
   padding-left: 12px;
   display: flex;
   align-items: center;
@@ -216,22 +283,12 @@
   color: #dce6f0;
   background: linear-gradient(180deg, #0b1017, #070b10) fixed;
 }
-[data-look="midnight"] .group:nth-child(1) .head {
-  top: 0;
-  bottom: calc(3 * var(--head));
+[data-look="midnight"] .group .head {
+  top: calc(var(--above) - var(--head));
+  bottom: calc(var(--under) + var(--kept, 0px));
+}
+[data-look="midnight"] .group[data-category="needs_yes"] .head {
   margin-top: 0;
-}
-[data-look="midnight"] .group:nth-child(2) .head {
-  top: var(--head);
-  bottom: calc(2 * var(--head));
-}
-[data-look="midnight"] .group:nth-child(3) .head {
-  top: calc(2 * var(--head));
-  bottom: var(--head);
-}
-[data-look="midnight"] .group:nth-child(4) .head {
-  top: calc(3 * var(--head));
-  bottom: 0;
 }
 [data-look="midnight"] .count {
   min-width: 40px;
@@ -242,9 +299,28 @@
   font-variant-numeric: tabular-nums;
   color: var(--hue);
 }
+[data-look="midnight"] .elsewhere {
+  width: calc(var(--rim) - 60px);
+  margin: 6px 0 0 44px;
+  padding-left: 52px;
+  color: var(--body);
+  font-size: var(--small);
+}
 [data-look="midnight"] .row {
   position: relative;
   height: var(--row);
+}
+[data-look="midnight"] .kept {
+  position: sticky;
+  z-index: 0;
+  bottom: var(--under);
+}
+[data-look="midnight"] .kept::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 44px;
+  width: calc(var(--rim) - 60px);
+  background: linear-gradient(180deg, #0b1017, #070b10) fixed;
 }
 [data-look="midnight"] .card {
   position: absolute;
@@ -263,6 +339,12 @@
 [data-look="midnight"] .card:hover {
   color: #fff;
 }
+[data-look="midnight"] .group .card {
+  scroll-margin: calc(var(--above) + 4px) 0 calc(var(--under) + 4px);
+}
+[data-look="midnight"] .kept .card {
+  scroll-margin-bottom: calc(var(--under) - 1px); /* where it is kept, it is in view */
+}
 [data-look="midnight"] .card:focus-visible {
   outline-offset: -2px;
 }
@@ -272,7 +354,7 @@
 }
 [data-look="midnight"] .name {
   display: block;
-  font-size: clamp(15px, 2vh, 17px);
+  font-size: clamp(15px, 2 * var(--vh), 17px);
   line-height: 1.3;
   white-space: nowrap;
   overflow: hidden;
@@ -281,11 +363,15 @@
 [data-look="midnight"] .line {
   display: flex;
   gap: 8px;
-  font-size: clamp(13px, 1.6vh, 15px);
+  font-size: clamp(13px, 1.6 * var(--vh), 15px);
   line-height: 1.3;
   font-weight: 400;
   color: #92a3b4;
   white-space: nowrap;
+}
+[data-look="midnight"] .place {
+  flex: none;
+  font-weight: 500;
 }
 [data-look="midnight"] .says {
   min-width: 0;
@@ -326,29 +412,65 @@
   z-index: 3;
   left: var(--rim);
   top: calc(50% - 1px);
-  width: 1.5vh;
+  width: calc(1.5 * var(--vh));
   height: 2px;
   background: var(--hue);
   pointer-events: none;
-  transform-origin: 95vh 1px;
-  animation: midnight-aim-notch linear both;
-  animation-timeline: view(0px);
+  transform-origin: calc(95 * var(--vh)) 1px;
+  --down: calc(min(var(--y), var(--kept-at, 100 * var(--vh))) - 47.5 * var(--vh));
+  transform: translateY(calc(-1 * var(--down)))
+    rotate(calc(-1 * asin(var(--down) / (95 * var(--vh)))));
+  animation: midnight-aim linear both;
+  animation-timeline: view(0px calc(var(--list) - 73.5 * var(--vh)));
 }
 [data-look="midnight"] .lit .notch {
   background: #fff;
   view-timeline: --midnight-lit;
-  view-timeline-inset: 0px;
+  view-timeline-inset: 0px calc(var(--list) - 73.5 * var(--vh));
+}
+
+/* Where a row that is kept in sight belongs is told by the top of its list, as the row itself stays put
+   while the list scrolls; its notch and the light follow that, but never below the row (`--kept-at`). */
+[data-look="midnight"] ul:has(> .kept) {
+  timeline-scope: --midnight-kept;
+}
+[data-look="midnight"] ul:has(> .kept)::before {
+  content: "";
+  display: block;
+  view-timeline: --midnight-kept;
+  view-timeline-inset: calc(-1 * var(--middle)) calc(var(--list) - 73.5 * var(--vh) + var(--middle));
+  --middle: calc(0.5 * var(--row));
+}
+[data-look="midnight"] [data-category="shipped"] ul:has(> .kept)::before {
+  --middle: calc(1.5 * var(--row)); /* after the results */
+}
+[data-look="midnight"] ul:has(> .kept.lit)::before {
+  view-timeline-name: --midnight-kept, --midnight-lit;
+}
+[data-look="midnight"] .kept .notch {
+  --kept-at: calc(var(--list-end) - var(--under) - 0.5 * var(--row));
+  animation-timeline: --midnight-kept;
+  view-timeline: none;
+}
+[data-look="midnight"]:has([data-category="working"] .kept.lit) .light {
+  --kept-at: calc(var(--list-end) - var(--under-working) - 0.5 * var(--row));
+}
+[data-look="midnight"]:has([data-category="ready"] .kept.lit) .light {
+  --kept-at: calc(var(--list-end) - var(--under-ready) - 0.5 * var(--row));
+}
+[data-look="midnight"]:has([data-category="shipped"] .kept.lit) .light {
+  --kept-at: calc(var(--list-end) - 0px - 0.5 * var(--row));
 }
 
 /* --- the dial's face: a notice, then the ticket or the page over it --- */
 [data-look="midnight"] .stage {
   position: absolute;
   z-index: 3;
-  left: calc(var(--rim) + 14.5vh);
+  left: calc(var(--rim) + 14.5 * var(--vh));
   right: 40px;
   top: 0;
   bottom: calc(var(--bar) + var(--bar-more, 0px)); /* its buttons stay clear of a tall bar */
-  max-width: 85vh;
+  max-width: calc(85 * var(--vh));
   display: flex;
   flex-direction: column;
 }
@@ -356,10 +478,10 @@
   position: relative;
   flex: 1;
   min-height: 0;
-  --top: 7vh;
+  --top: calc(7 * var(--vh));
 }
 [data-look="midnight"] .notice + .face {
-  --top: 2.5vh;
+  --top: calc(2.5 * var(--vh));
 }
 [data-look="midnight"] .ticket {
   max-height: 100%;
@@ -402,7 +524,7 @@
 }
 
 [data-look="midnight"] .notice {
-  margin-top: 3.5vh;
+  margin-top: calc(3.5 * var(--vh));
   padding: 8px 10px 8px 16px;
   display: flex;
   align-items: center;
@@ -446,8 +568,8 @@
   height: 17px;
 }
 [data-look="midnight"] .title {
-  margin-top: 0.6vh;
-  font-size: clamp(32px, 5vh, 50px);
+  margin-top: calc(0.6 * var(--vh));
+  font-size: clamp(32px, 5 * var(--vh), 50px);
   line-height: 1.1;
   font-weight: 500;
   letter-spacing: -0.025em;
@@ -455,12 +577,12 @@
   text-wrap: balance;
 }
 [data-look="midnight"] .title.long {
-  font-size: clamp(25px, 3.7vh, 38px);
+  font-size: clamp(25px, 3.7 * var(--vh), 38px);
   line-height: 1.16;
   letter-spacing: -0.02em;
 }
 [data-look="midnight"] .because {
-  margin-top: 2.4vh;
+  margin-top: calc(2.4 * var(--vh));
   padding: 12px 16px;
   display: flex;
   gap: 12px;
@@ -482,9 +604,9 @@
   color: var(--ink);
 }
 [data-look="midnight"] .part {
-  margin-top: 2.6vh;
+  margin-top: calc(2.6 * var(--vh));
   display: grid;
-  grid-template-columns: clamp(118px, 19vh, 176px) minmax(0, 1fr);
+  grid-template-columns: clamp(118px, 19 * var(--vh), 176px) minmax(0, 1fr);
   align-items: baseline;
 }
 [data-look="midnight"] .part h3 {
@@ -494,13 +616,26 @@
   color: var(--quiet);
 }
 [data-look="midnight"] .goal {
-  font-size: clamp(20px, 2.75vh, 27px);
+  font-size: clamp(20px, 2.75 * var(--vh), 27px);
   line-height: 1.4;
   letter-spacing: -0.01em;
   color: var(--ink);
 }
 [data-look="midnight"] :is(.prose, .message) {
   white-space: pre-line;
+}
+[data-look="midnight"] :is(.tests, .tests-warning) {
+  overflow-wrap: anywhere;
+}
+[data-look="midnight"] .tests li + li {
+  margin-top: 6px;
+}
+[data-look="midnight"] .tests strong {
+  font-weight: 500;
+  color: var(--ink);
+}
+[data-look="midnight"] .tests-warning {
+  color: var(--bad);
 }
 [data-look="midnight"] .done {
   display: flex;
@@ -542,7 +677,7 @@
   flex: 1 1 62%;
 }
 [data-look="midnight"] .check {
-  font-size: clamp(14px, 1.7vh, 16px);
+  font-size: clamp(14px, 1.7 * var(--vh), 16px);
   line-height: 1.35;
   color: #92a3b4;
 }
@@ -706,6 +841,16 @@
   align-items: center;
   gap: 10px 12px;
 }
+/* What iStack would do, on a line of its own over the buttons. */
+[data-look="midnight"] .advice {
+  flex: 1 0 100%;
+  font-size: var(--small);
+  color: var(--body);
+}
+[data-look="midnight"] .advice b {
+  font-weight: 600;
+  color: var(--ink);
+}
 [data-look="midnight"] .now {
   min-width: 0;
   display: flex;
@@ -733,7 +878,7 @@
 }
 /* A failed start ends with lines of the engine's log. */
 [data-look="midnight"] .nothing .failure {
-  max-height: 64vh;
+  max-height: calc(64 * var(--vh));
   overflow: auto;
   font-size: 17px;
   font-weight: 500;
@@ -741,7 +886,7 @@
   white-space: pre-line;
 }
 [data-look="midnight"] .nothing .goal {
-  margin-top: 2vh;
+  margin-top: calc(2 * var(--vh));
   color: var(--body);
   max-width: 24em;
 }
@@ -755,7 +900,7 @@
 }
 [data-look="midnight"] .page-top {
   flex: none;
-  padding-top: calc(var(--top) - 1vh);
+  padding-top: calc(var(--top) - 1 * var(--vh));
   display: flex;
   align-items: center;
   gap: 16px;
@@ -764,25 +909,25 @@
   flex: 1;
 }
 [data-look="midnight"] .page-title {
-  font-size: clamp(25px, 3.7vh, 38px);
+  font-size: clamp(25px, 3.7 * var(--vh), 38px);
   font-weight: 500;
   line-height: 1.2;
   letter-spacing: -0.02em;
   color: #f7fbff;
 }
 [data-look="midnight"] .page .scroll {
-  padding-top: 2vh;
+  padding-top: calc(2 * var(--vh));
 }
 [data-look="midnight"] .figure {
-  margin-top: 4.2vh;
+  margin-top: calc(4.2 * var(--vh));
   display: grid;
-  grid-template-columns: clamp(180px, 30vh, 270px) minmax(0, 1fr);
+  grid-template-columns: clamp(180px, 30 * var(--vh), 270px) minmax(0, 1fr);
   gap: 0 16px;
   align-items: baseline;
   color: var(--ink);
 }
 [data-look="midnight"] .value {
-  font-size: clamp(25px, 4vh, 38px);
+  font-size: clamp(25px, 4 * var(--vh), 38px);
   line-height: 1.15;
   letter-spacing: -0.02em;
   color: #f7fbff;
@@ -792,7 +937,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0 0.3em;
-  font-size: clamp(32px, 5vh, 50px);
+  font-size: clamp(32px, 5 * var(--vh), 50px);
   line-height: 1.15;
   font-weight: 500;
   letter-spacing: -0.025em;
@@ -815,13 +960,17 @@
   font-weight: 400;
   letter-spacing: 0;
 }
+[data-look="midnight"] .approvals {
+  margin-top: calc(4.2 * var(--vh));
+  color: var(--ink);
+}
 [data-look="midnight"] .ticks {
-  margin-top: 3vh;
+  margin-top: calc(3 * var(--vh));
   display: flex;
   color: #cfe6fb;
 }
 [data-look="midnight"] .ticks .icon {
-  flex: 0 1 4.8vh;
+  flex: 0 1 calc(4.8 * var(--vh));
   min-width: 0;
   height: 22px;
   stroke-width: 1.8;
@@ -829,7 +978,7 @@
 [data-look="midnight"] .log-box {
   flex: 1;
   min-height: 0;
-  margin: 2vh 0 12px;
+  margin: calc(2 * var(--vh)) 0 12px;
   padding: 16px 20px;
   display: flex;
   flex-direction: column-reverse;
@@ -854,7 +1003,7 @@
 /* --- What you missed --- on the dial, each ticket set apart by a thin line. */
 [data-look="midnight"] .page > .report-list {
   margin: 0 -12px;
-  padding: 2vh 12px 16px;
+  padding: calc(2 * var(--vh)) 12px 16px;
   scrollbar-width: thin;
   scrollbar-color: #40566d transparent;
   mask-image: linear-gradient(transparent, #000 14px, #000 calc(100% - 16px), transparent);
@@ -866,18 +1015,18 @@
   color: #f7fbff;
 }
 [data-look="midnight"] .report-wait {
-  padding-top: 3vh;
+  padding-top: calc(3 * var(--vh));
 }
-[data-look="midnight"] :is(.report-period, .report-tag) {
+[data-look="midnight"] :is(.report-period, .report-tag, .report-risk) {
   color: var(--quiet);
   font-size: var(--small);
 }
 [data-look="midnight"] .report-error {
-  padding-top: 1.5vh;
+  padding-top: calc(1.5 * var(--vh));
   color: var(--bad);
 }
 [data-look="midnight"] .report-stale {
-  margin-top: 1.2vh;
+  margin-top: calc(1.2 * var(--vh));
   padding: 8px 14px;
   border-radius: 12px;
   background: #2b2a26;
@@ -890,17 +1039,17 @@
 [data-look="midnight"] .report-waiting {
   --hue: #e8c793;
 }
-[data-look="midnight"] .report-merged {
+[data-look="midnight"] :is(.report-merged, .report-ready) {
   --hue: #a8e0c3;
 }
-[data-look="midnight"] .report-stopped {
+[data-look="midnight"] :is(.report-stuck, .report-sent_back) {
   --hue: var(--bad);
 }
 [data-look="midnight"] .report-working {
   --hue: #93c0ec;
 }
 [data-look="midnight"] .report-group h3 {
-  margin-top: 3.2vh;
+  margin-top: calc(3.2 * var(--vh));
   font-weight: 600;
   color: var(--hue);
 }
@@ -909,7 +1058,7 @@
   font-weight: 400;
 }
 [data-look="midnight"] .report-entry {
-  padding: 1.5vh 0 1.8vh;
+  padding: calc(1.5 * var(--vh)) 0 calc(1.8 * var(--vh));
 }
 [data-look="midnight"] .report-entry + .report-entry {
   border-top: 1px solid rgb(190 217 243 / 0.16);
@@ -922,12 +1071,18 @@
   font-weight: 400;
   color: var(--quiet);
 }
-[data-look="midnight"] .report-todo {
+[data-look="midnight"] .report-advice {
+  margin: 6px 0;
+}
+[data-look="midnight"] .report-pick {
   color: #f7fbff;
   font-weight: 600;
 }
-[data-look="midnight"] :is(.report-why, .report-notes, .report-done) {
+[data-look="midnight"] :is(.report-todo, .report-why, .report-said, .report-notes, .report-done) {
   font-size: var(--small);
+}
+[data-look="midnight"] .report-said {
+  font-style: italic;
 }
 [data-look="midnight"] .report-proof summary {
   color: var(--lit);
@@ -944,7 +1099,7 @@
   color: var(--bad);
 }
 [data-look="midnight"] .report-spent {
-  margin-top: 3.2vh;
+  margin-top: calc(3.2 * var(--vh));
 }
 [data-look="midnight"] .report-new {
   padding: 0 7px;
@@ -962,7 +1117,7 @@
   position: absolute;
   z-index: 5;
   bottom: calc(108px + var(--bar-more, 0px));
-  max-height: calc(100vh - 132px - var(--bar-more, 0px));
+  max-height: calc(100 * var(--vh) - 132px - var(--bar-more, 0px));
   padding: 18px 0 0;
   border-radius: 28px;
   display: flex;
@@ -981,7 +1136,8 @@
   left: calc(50% - 380px);
   width: 760px;
   max-height: calc(
-    88.5vh -
+    88.5 *
+    var(--vh) -
     108px -
     var(--bar-more, 0px)
   ); /* it stops under the name of the repository */
@@ -1068,6 +1224,63 @@
 [data-look="midnight"] .toggle:disabled .track {
   opacity: 0.55;
 }
+[data-look="midnight"] .left-all {
+  line-height: 1.3;
+  color: var(--ink);
+}
+[data-look="midnight"] .left-all small {
+  font-size: 15px;
+  color: #a9b8c8;
+}
+[data-look="midnight"] .left-copy .small {
+  margin: 0;
+}
+[data-look="midnight"] .left-copy small {
+  font-size: 15px;
+}
+[data-look="midnight"] .left-all input {
+  accent-color: var(--lit);
+}
+/* What each of Claude's roles runs on: its two choices beside its name, what it covers under both. */
+[data-look="midnight"] .roles {
+  padding: 12px 0 4px;
+  line-height: 1.3;
+  color: var(--ink);
+}
+[data-look="midnight"] :is(.roles h3, .role b) {
+  font: inherit;
+}
+[data-look="midnight"] .roles .covers {
+  font-size: 15px;
+  color: #a9b8c8;
+}
+[data-look="midnight"] .role {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 124px 108px;
+  gap: 4px 8px;
+  align-items: center;
+  padding: 12px 0 4px;
+}
+[data-look="midnight"] .role > p {
+  grid-column: 1 / -1;
+}
+[data-look="midnight"] .role select {
+  height: 38px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 12px;
+  font: inherit;
+  font-size: var(--small);
+  color: #f7fbff;
+  background: #0f1721;
+}
+[data-look="midnight"] .role select:disabled {
+  opacity: 0.55;
+}
+[data-look="midnight"] .unusual {
+  font-size: 15px;
+  color: #ffd38a;
+}
 [data-look="midnight"] .names {
   padding: 12px 0;
   line-height: 1.3;
@@ -1097,7 +1310,7 @@
   color: #a3b2c2;
   opacity: 1;
 }
-[data-look="midnight"] :is(.names, .page-top) .soft:where(:disabled) {
+[data-look="midnight"] :is(.names, .page-top, .plan, .taste) .soft:where(:disabled) {
   color: #8b9aab;
   background-color: rgb(190 217 243 / 0.04);
 }
@@ -1174,6 +1387,26 @@
   border-radius: 14px;
   line-height: 1.3;
   color: var(--ink);
+}
+[data-look="midnight"] .tick-all legend {
+  color: var(--quiet);
+  font-size: var(--small);
+}
+[data-look="midnight"] .tick-all .tick-one {
+  border-radius: 14px;
+  line-height: 1.3;
+  color: var(--ink);
+  background: rgb(190 217 243 / 0.08);
+}
+[data-look="midnight"] .tick-all .tick-one:has(:checked) {
+  background: rgb(190 217 243 / 0.2);
+}
+[data-look="midnight"] .tick-one input {
+  accent-color: var(--lit);
+}
+[data-look="midnight"] .tick-one small {
+  color: var(--lit);
+  font-size: var(--small);
 }
 [data-look="midnight"] .draft {
   padding: 18px 20px 20px;
@@ -1370,47 +1603,21 @@
 }
 
 /* --- motion ---
-   A row's place in the list's scroller is its angle on the rim: 0% is the list's bottom edge (85vh),
-   100% its top (11.5vh), and the dial's centre is 95vh right of the rim, at 47.5vh. So the notches
+   A row's place in the list's scroller is its height in the window, `--y`: 0% is the end of a list that
+   isn't cut short, 85% of the window's height down, and 100% its top, 11.5% down. That is an angle on the
+   rim: the dial's centre is 47.5% down, and as far right of the rim as 95% of that height. So the notches
    and the light stay beside their rows as the list scrolls, without a script. */
-@keyframes midnight-aim {
-  0% {
-    transform: rotate(-23.25deg);
-  }
-  20% {
-    transform: rotate(-13.89deg);
-  }
-  40% {
-    transform: rotate(-4.89deg);
-  }
-  60% {
-    transform: rotate(3.98deg);
-  }
-  80% {
-    transform: rotate(12.96deg);
-  }
-  100% {
-    transform: rotate(22.27deg);
-  }
+@property --y {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
 }
-@keyframes midnight-aim-notch {
-  0% {
-    transform: translateY(-37.5vh) rotate(-23.25deg);
+@keyframes midnight-aim {
+  from {
+    --y: calc(85 * var(--vh));
   }
-  20% {
-    transform: translateY(-22.8vh) rotate(-13.89deg);
-  }
-  40% {
-    transform: translateY(-8.1vh) rotate(-4.89deg);
-  }
-  60% {
-    transform: translateY(6.6vh) rotate(3.98deg);
-  }
-  80% {
-    transform: translateY(21.3vh) rotate(12.96deg);
-  }
-  100% {
-    transform: translateY(36vh) rotate(22.27deg);
+  to {
+    --y: calc(11.5 * var(--vh));
   }
 }
 @keyframes midnight-swing {
@@ -1451,7 +1658,290 @@
   [data-look="midnight"] :is(.notch, .reach) {
     display: none;
   }
+  [data-look="midnight"] :not(#midnight-nothing).light {
+    transform: none;
+  }
   [data-look="midnight"] .lit .card {
     background: #1d2a3a;
   }
+}
+
+/* A plan is its agent's: it stands in a frame of its own, with what iStack says of it at the top. */
+[data-look="midnight"] :is(.plan, .taste) {
+  margin-top: 2.4vh;
+  padding: 14px 16px 16px;
+  border-radius: 14px;
+  background: #16212e;
+}
+[data-look="midnight"] :is(.plan, .taste) h3 {
+  font-size: clamp(18px, 2.3vh, 22px);
+  font-weight: 600;
+  color: var(--ink);
+}
+[data-look="midnight"] :is(.plan-says, .taste-says) {
+  font-size: var(--small);
+  color: var(--quiet);
+}
+[data-look="midnight"] .plan-part {
+  margin-top: 12px;
+  display: grid;
+  grid-template-columns: clamp(118px, 19vh, 176px) minmax(0, 1fr);
+  align-items: baseline;
+}
+[data-look="midnight"] .plan-part h4 {
+  margin: 0;
+  padding-right: 16px;
+  font-size: var(--small);
+  font-weight: 500;
+  color: var(--quiet);
+}
+[data-look="midnight"] .plan :is(li, .plan-missing, .plan-asked) {
+  overflow-wrap: anywhere;
+  color: #dde7f1;
+}
+[data-look="midnight"] .plan li + li {
+  margin-top: 6px;
+}
+[data-look="midnight"] .plan .plan-missing {
+  color: #e8c793;
+}
+[data-look="midnight"] .plan-asked {
+  margin-top: 12px;
+}
+[data-look="midnight"] .plan-whole {
+  margin-top: 10px;
+}
+[data-look="midnight"] .plan-whole summary {
+  cursor: pointer;
+}
+[data-look="midnight"] .plan-whole pre {
+  max-height: 40vh;
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-radius: 12px;
+  font-size: var(--small);
+  background: #0f1721;
+}
+[data-look="midnight"] .plan-form {
+  margin-top: 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+[data-look="midnight"] .plan-form label {
+  flex: 1 1 320px;
+  font-size: var(--small);
+  color: var(--quiet);
+}
+[data-look="midnight"] .plan-text {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 9px 14px;
+  border-radius: 12px;
+  resize: none;
+  color: #f7fbff;
+  background: #0f1721;
+}
+[data-look="midnight"] .plan-text::placeholder {
+  color: #a3b2c2;
+  opacity: 1;
+}
+[data-look="midnight"] .taste {
+  overflow-wrap: anywhere;
+}
+[data-look="midnight"] .taste h4 {
+  margin: 12px 0 0;
+  font-weight: 500;
+  color: #dde7f1;
+}
+[data-look="midnight"] .taste-answers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+[data-look="midnight"] .taste-answer {
+  max-width: 100%;
+  margin: 0;
+}
+[data-look="midnight"] .taste-kept {
+  border-radius: 12px;
+  background: #20303f;
+  padding: 9px 16px;
+}
+[data-look="midnight"] .taste-mark {
+  margin-left: 8px;
+  font-size: var(--small);
+  color: var(--quiet);
+}
+[data-look="midnight"] .taste-other {
+  min-height: 44px;
+  padding: 8px 16px;
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+}
+[data-look="midnight"] .taste-note {
+  margin-top: 8px;
+}
+[data-look="midnight"] :is(.see-soft, .see-results) {
+  color: #92a3b4;
+}
+[data-look="midnight"] .see-results {
+  font-size: clamp(14px, 1.7 * var(--vh), 16px);
+  line-height: 1.4;
+}
+[data-look="midnight"] .see-trying {
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: #1f3044;
+  color: var(--ink);
+}
+[data-look="midnight"] .see-trying[data-tone="problem"] {
+  background: #2a2b37;
+  color: #f8ddd6;
+}
+
+/* --- What the calls saved --- under the list, which ends above it (`--call-most`). */
+[data-look="midnight"] .call {
+  z-index: 2;
+  border-radius: 16px;
+  background: #162230;
+  box-shadow: inset 0 0 0 1px rgb(190 217 243 / 0.16);
+  color: var(--body);
+  font-size: 15px;
+  line-height: 1.42;
+}
+[data-look="midnight"] .call[data-open="true"] {
+  position: absolute;
+  left: 40px;
+  bottom: calc(var(--bar) + var(--bar-more, 0px) + 6px);
+  width: calc(var(--rim) - 52px);
+  height: min(var(--call, 1000px), var(--call-most));
+}
+[data-look="midnight"] .call-fold {
+  color: #dce6f0;
+}
+[data-look="midnight"] .call-name {
+  font-weight: 600;
+  color: var(--ink);
+}
+[data-look="midnight"] .call-body {
+  scrollbar-width: thin;
+  scrollbar-color: #4b6178 transparent;
+}
+[data-look="midnight"] .call-body h3 {
+  margin-top: 4px;
+  font-weight: 600;
+  color: var(--ink);
+}
+[data-look="midnight"] .call-note {
+  color: var(--quiet);
+  font-size: 14px;
+}
+[data-look="midnight"] .call-problem {
+  color: var(--bad);
+}
+[data-look="midnight"] .call-answer {
+  margin-top: 4px;
+  padding-left: 10px;
+  border-left: 2px solid var(--lit);
+}
+[data-look="midnight"] .call-field {
+  padding: 7px 12px;
+  border-radius: 10px;
+  background: #0b121a;
+  color: var(--ink);
+}
+[data-look="midnight"] .call-field::placeholder {
+  color: var(--quiet);
+}
+[data-look="midnight"] .call-form > :last-child {
+  min-height: 36px;
+  padding: 0 14px;
+}
+
+/* Autopilot: under the name, lit like the lamp, and its part of the settings. */
+[data-look="midnight"] .autopilot-pill {
+  grid-column: 1 / -1;
+  justify-self: start;
+  max-width: 100%;
+  margin-top: 4px;
+  border-radius: 6px;
+  background: #ffd98a;
+  color: #14202c;
+}
+/* The engine's state keeps to one line under it; its title has the rest. */
+[data-look="midnight"] .brand .autopilot-pill ~ p {
+  -webkit-line-clamp: 1;
+}
+[data-look="midnight"] .autopilot-note {
+  color: var(--quiet);
+}
+[data-look="midnight"] .autopilot-error {
+  color: #ffb4a6;
+  font-weight: 600;
+}
+
+/* The repos: the name as quiet as with one, with what waits in the others lit under it, and the list. */
+[data-look="midnight"] .repo-button.repo-shown {
+  flex-direction: column;
+}
+[data-look="midnight"] .repo-whole {
+  font-size: 15px;
+  line-height: 24px;
+  color: var(--body);
+}
+[data-look="midnight"] .repo-shown:hover .repo-whole {
+  color: var(--ink);
+}
+[data-look="midnight"] .repo-elsewhere {
+  font-size: 14px;
+  line-height: 18px;
+  color: #e8c793;
+}
+[data-look="midnight"] .brand:has(.repo-list) {
+  z-index: 7;
+}
+[data-look="midnight"] .repo-list {
+  border-radius: 14px;
+  background: #1e2b3b;
+  box-shadow:
+    inset 0 1px 0 rgb(200 225 250 / 0.2),
+    0 24px 48px rgb(0 0 0 / 0.6);
+}
+[data-look="midnight"] .repo-entry {
+  border-radius: 9px;
+}
+[data-look="midnight"] .repo-entry:not(:disabled):hover {
+  background: rgb(200 225 250 / 0.08);
+}
+[data-look="midnight"] .repo-named {
+  font-weight: 600;
+  color: var(--ink);
+}
+[data-look="midnight"] :is(.repo-says, .repo-now, .repo-of) {
+  color: var(--quiet);
+}
+[data-look="midnight"] .repo-wrong {
+  color: var(--bad);
+}
+[data-look="midnight"] .repo-of {
+  font-size: var(--small);
+}
+[data-look="midnight"] .sheet-top .repo-of {
+  flex: 1;
+  min-width: 0;
+  margin: 0 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

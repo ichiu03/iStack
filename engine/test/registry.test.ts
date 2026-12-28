@@ -7,10 +7,10 @@ import { parseRegistry, readRegistry, registryPath } from "../src/registry.ts";
 const repo = resolve(import.meta.dirname, "../..");
 
 describe("agent registry", () => {
-  it("reads the repo's .istack/agents.yaml: every agent by name, Devin off", async () => {
+  it("reads the repo's .istack/agents.yaml: every agent by name, only Claude on", async () => {
     expect(await readRegistry(join(repo, ".istack/agents.yaml"))).toEqual([
       { name: "claude-code", enabled: true },
-      { name: "codex", enabled: true },
+      { name: "codex", enabled: false },
       { name: "devin", enabled: false },
     ]);
   });

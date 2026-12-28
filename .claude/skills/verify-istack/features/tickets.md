@@ -1,6 +1,6 @@
 # Tickets and approving
 
-The window lists tickets in four groups: Needs your yes, Working, Ready to check and Shipped. The user
+The window lists tickets in four groups: Needs you, Working, Ready to try and Shipped. The user
 reads one, says yes or sends it back, can undo for a few seconds, and watches it being built.
 
 ## Sub-features
@@ -10,6 +10,8 @@ reads one, says yes or sends it back, can undo for a few seconds, and watches it
 - `ticket-send-back` returns it, and Alfred asks what to change.
 - `ticket-run` shows who works on it, the last line and the full log.
 - `ticket-model` says why this model, and changes it.
+- `ticket-plan` shows a high-risk ticket's plan, with one button to okay it and a box to change it.
+- `ticket-taste` shows a finished ticket's question of taste, and takes another answer.
 
 ## How to get to it (user POV)
 - Click a ticket's card, or move with `J` and `K`.
@@ -19,7 +21,7 @@ reads one, says yes or sends it back, can undo for a few seconds, and watches it
 
 ## Driving it with drive.ts
 Preconditions:
-- A fresh run; #901 to #904 are in Needs your yes (`board`).
+- A fresh run; #901 to #904 are in Needs you (`board`).
 
 - **Read.** `click card:902`, then `text ticket`. It shows the goal, the reasoning and two done items.
 - **Approve.** `click card:901`, `click ticket-action:approve`, `see group:working/card:901`. The note
@@ -35,6 +37,10 @@ Preconditions:
   in [alfred.md](alfred.md), or `press Escape` and `press z`.
 - **Model.** `click card:902`, `click ticket-why`, `text ticket-why-text`. `click ticket-effort:high`
   changes the effort, and `board` keeps the ticket where it was.
+- **Plan first.** `click card:904`, `click ticket-action:approve`, `see ticket-action:approve "Okay the plan"`,
+  `text ticket-plan`. Nothing is built yet: `github` has no new pull request.
+- **Taste.** `click card:3`, `text ticket-taste`, `click ticket-taste-pick:1-0-1`,
+  `see panel:alfred "Oldest"`. It is a draft: `github` has no new issue until File it.
 - **A run that fails.** `click card:903`, `click ticket-action:approve`,
   `see group:working/card:903`, then `see group:needs_yes/card:903`. The ticket should say its run
   failed; the report does ([merge-report.md](merge-report.md)).
@@ -42,6 +48,8 @@ Preconditions:
 
 ## Gotchas
 - Undo lasts only until the work starts. After that there is no Undo button.
+- The seconds in that note are only on screen: a screen reader has "Work starts in a few seconds".
+- With merging by itself off, Ready to try is empty and says how many finished ones wait in Needs you.
 - A `see` in the old group right after approving can catch the card before it moves. Wait for the
   group it goes to.
 - A new pull request stays in Working with "Its review is waiting": the pretend GitHub doesn't answer

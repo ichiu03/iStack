@@ -45,8 +45,11 @@ describe.each(LOOKS)("in %s", (look) => {
     const entries = report.groups.flatMap((group) => group.entries);
     const drawn = by(IDS.reportEntry).map(words);
     entries.forEach((entry, i) => {
-      const { number, title, tag, todo, why, notes, buttons } = entry;
-      const says = [number, title, tag, todo, why, ...notes, ...buttons.map((one) => one.label)];
+      const { number, title, tag, what, advice, risk, todo, why, said, notes, buttons } = entry;
+      const says = [
+        ...[number, title, tag, what, advice?.pick, advice?.why, risk, todo, why, said, ...notes],
+        ...buttons.map((one) => one.label),
+      ];
       for (const one of says) if (one) expect(drawn[i]).toContain(one);
     });
     expect(drawn).toHaveLength(entries.length);

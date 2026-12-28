@@ -2,7 +2,8 @@
 // on a pretend GitHub, a pretend claude and a pretend Alfred, all in temp folders.
 //   practice.ts <root of the built version> <look> [arguments for the app]
 // The fakes are that version's own, so they fit its engine and its store. Sends its parent a message
-// once the window is on its way, and ends, with everything it started, when the window closes.
+// once the window is up, and ends, with everything it started, when the window closes: with 0 only when
+// it closed, and wasn't killed or gave up.
 import { spawn } from "node:child_process";
 import { copyFile, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -23,7 +24,8 @@ const { REGISTRY }: typeof import("./worker-fake.ts") = await load("test-support
 const { issue, writeWorld }: typeof import("./github-fake.ts") = await load(
   "test-support/github-fake.ts",
 );
-const { greenWorld, HEAD }: typeof import("./pr-fake.ts") = await load("test-support/pr-fake.ts");
+const { greenWorld, HEAD, TICKET_BODY }: typeof import("./pr-fake.ts") =
+  await load("test-support/pr-fake.ts");
 const { windowGhBin }: typeof import("./window-gh-cli.ts") = await load(
   "test-support/window-gh-cli.ts",
 );
@@ -87,18 +89,36 @@ const env: Record<string, string> = world.env;
 const dir = dirname(env.ISTACK_DB ?? "");
 const file = (name: string) => join(dir, name);
 
-const plan = { 901: ["pr"], 902: ["pr"], 903: ["fail", "pr"], 904: ["denied", "pr"] };
+const plan = { 901: ["taste-pr"], 902: ["pr"], 903: ["fail", "pr"], 904: ["pr", "denied", "pr"] };
 await writeFile(file("plan.json"), JSON.stringify(plan));
-await writeFile(file("proof.json"), JSON.stringify(greenWorld(repo)));
+/** What the ready ticket's pull request gives to look at: a check from before and after. */
+const EVIDENCE = `
+## Evidence
+**Before:**
+\`\`\`text
+$ pnpm test engine/test/answer.test.ts
+1 failed
+\`\`\`
+**After:**
+\`\`\`text
+$ pnpm test engine/test/answer.test.ts
+1 passed
+\`\`\`
+`;
+const proof = greenWorld(repo);
+const files = [{ path: "engine/src/answer.ts" }];
+Object.assign(proof.pr, { number: 107, body: `${proof.pr.body}${EVIDENCE}`, files });
+await writeFile(file("proof.json"), JSON.stringify(proof));
 const github = { issues: file("world.json"), prs: file("prs.json"), proof: file("proof.json") };
 await windowGhBin(file("bin"), github, repo);
+await writeFile(`${github.prs}.view`, ""); // so a pick can change the first one's pull request
 const store = openStore(env.ISTACK_DB ?? "");
 seedReady(repo, 7, HEAD, READY)(store, dir);
 seedShipped(repo, 3, "Show the date on each item")(store, dir);
 store.close();
 // On GitHub only now: the engine would have routed it as new, and it is ready to check.
 const labels = ["status:triage", "type:feature", "risk:low", "complexity:low", "size:S"];
-tickets.push(issue(7, labels, { title: READY }));
+tickets.push({ ...issue(7, labels, { title: READY }), body: TICKET_BODY });
 await writeWorld(github.issues, ...tickets);
 
 const sentence = (text: string) => {
@@ -112,12 +132,18 @@ const sentence = (text: string) => {
 
 /** What the pretend Alfred says next: one question about a short request, else a draft. */
 function reply({ messages, revises }: AlfredState): Reply {
-  const said = messages.filter((one) => one.from === "user").map((one) => one.text);
+  const said = messages
+    .filter((one) => one.from === "user")
+    .map(({ text, ticked = [] }) => [...ticked, text].filter(Boolean).join("; "));
   const first = said[0] ?? "";
   const asked = messages.some((one) => one.from === "alfred");
   if (!asked && !revises && first.split(/\s+/).length < 5) {
     const choices = ["That it's fast", "That it's simple", "That it never breaks"];
-    return { ask: "Practice question: what matters most here?", choices };
+    const all = /tick/i.test(first) && {
+      kind: "tick_all" as const,
+      recommended: choices.slice(0, 1),
+    };
+    return { ask: "Practice question: what matters most here?", choices, ...all };
   }
   const change = said.length > 1 ? ` (${said.at(-1)})` : "";
   const reasoning =
@@ -137,14 +163,22 @@ function answering<T>(hear: (said: T) => Promise<AlfredState>) {
 alfred.alfredSend = answering(alfred.alfredSend.bind(alfred));
 alfred.alfredRevise = answering(alfred.alfredRevise.bind(alfred));
 
+// Only the window asks for him, once it runs: an app that was just started may still die, or show nothing.
+const asked = alfred.alfred.bind(alfred);
+alfred.alfred = () => {
+  alfred.alfred = asked;
+  process.send?.("open");
+  return asked();
+};
+
 const electron = createRequire(join(root, "package.json"))("electron") as string;
 // A mock keychain: with a home folder of its own, the Mac would ask the user for one.
 const args = [root, `--user-data-dir=${file("window")}`, "--use-mock-keychain", ...appArgs];
 const window = spawn(electron, args, { env, stdio: "inherit" });
 process.on("SIGTERM", () => window.kill());
-window.once("spawn", () => process.send?.("open"));
-window.once("exit", async (code) => {
+window.once("exit", async (code, signal) => {
+  console.log(`closed (${code ?? signal})`); // at once: a test that fails reads it (e2e/try-it.spec.ts)
   await world.close();
   process.disconnect?.();
-  console.log(`closed (${code})`);
+  process.exitCode = code ?? 1;
 });

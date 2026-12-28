@@ -37,16 +37,30 @@ export const plainText = (state: State, text: string): string =>
 export const plainLog = (state: State, log: string): string =>
   rawIds(state).reduce((said, [id, name]) => named(said, id, name), log);
 
-/** The model a ticket is worked on with, and its effort: "Opus 5.5, low effort". */
-export function modelLine({ run, model, route }: BoardTicket): string | null {
+/** The model a ticket is worked on with, and its effort: "Opus 5.6, medium effort"; and that it isn't the usual. */
+export function modelLine({ run, model, route, not_usual }: BoardTicket): string | null {
   const name = run?.model ?? model;
   const effort = run?.attempt.effort ?? route?.effort;
-  return name && effort ? `${name}, ${effort} effort` : name;
+  if (!name || !effort) return name;
+  return `${name}, ${effort} effort${not_usual ? ` (${not_usual})` : ""}`;
 }
 
 /** What the done check says when a proof row leads nowhere, for one who hasn't seen that row. */
 const NO_PROOF_NAMED = "its row names no test file, CI step or screenshot";
 
+/**
+ * What the agent wrote in its proof row for an item it says it couldn't prove: the row (`claim`)
+ * without the numbers of its items and the table's bars.
+ */
+export const saidUnproven = (claim: string): string =>
+  claim
+    .replace(/^[\s*_#|>-]*(?:C\d+\b(?:[\s*_|:.,)&/\u2013\u2014-]|and\b)*)+/, "")
+    .replace(/(?:\s*\|\s*)+/g, ", ")
+    .replace(/[\s,]+$/, "");
+
 /** Why an item of the definition of done isn't proven. */
 export const plainProof = (why: string): string =>
   why === NO_PROOF_NAMED ? "the agent didn't say which test or picture shows this" : why;
+
+/** Somebody else's words, never to be taken for iStack's: only iStack closes them. */
+export const quoted = (words: string): string => `“${words.replace(/[“”]/g, '"')}”`;

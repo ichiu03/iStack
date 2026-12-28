@@ -158,9 +158,9 @@ ticket's labels and fills what the story lacks in the drafts, never in Jira.
 |---|---|---|
 | Title, Goal, Why | `summary`, `description` | Alfred rewrites per work ticket. The story's own text goes in Context as a link. |
 | Type | `issuetype.name`, through a per-site map (`Bug` → bugfix, `Story` → feature, `Spike` → research) | A hint only. Each split ticket gets its own type. |
-| Size | story points: a custom field whose id differs per site | A hint only. Story points measure the whole story. iStack's S/M is per work ticket, so Alfred sizes after splitting. |
+| Size | story points: a custom field whose id differs per site | Not used. An iStack ticket has no size: it holds one result, whole, however big. |
 | Risk | none; `components` or `labels` can hint | Set by Alfred from `.istack/risk.yaml` against Files likely touched, as today. `file-drafts.sh` still refuses a risk below a path rule. |
-| Complexity | none | Alfred rates it with the rubric, as today. |
+| Complexity | none | Not used: an iStack ticket has none. |
 | Done criteria | acceptance criteria: a custom field, or a heading inside `description` (set per site) | Alfred rewrites each criterion as an outcome plus a check. When there are none, Alfred asks the user, not the BA. |
 | Context | the story URL, its parent epic, linked issues | Links only. Attachments aren't fetched in v1. |
 | Depends on | issue links of type "blocks" | Shown to Alfred and the user. Mapped only when the target is also split. |

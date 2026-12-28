@@ -1,4 +1,5 @@
 // The kitchen look's open ticket: the slip pulled down off the rail to read. Markup only.
+
 import type { Effort } from "../../../engine/src/api.ts";
 import { type Child, h, type VNode } from "../window/h.ts";
 import {
@@ -10,7 +11,15 @@ import {
   type View,
   type WhyView,
 } from "../window/view.ts";
+import { askingParts, checkersPart, tastePart } from "./agent-parts.ts";
+import { decisionLine } from "./decision-parts.ts";
+import { adviceLine, noFoot, noteLine } from "./group-parts.ts";
 import { button, choices, icon, part } from "./kitchen-parts.ts";
+import { copyNotes } from "./leftover-parts.ts";
+import { toDrafts } from "./problem-parts.ts";
+import { askedParts, PART, readingOrder, saidParts } from "./review-parts.ts";
+import { toRough } from "./rough-parts.ts";
+import { checksBody, doneResults, seeBody } from "./see-parts.ts";
 
 export function drawTicket({ ticket, status }: View, act: Act): VNode {
   if (!ticket) {
@@ -59,7 +68,7 @@ export function drawTicket({ ticket, status }: View, act: Act): VNode {
 }
 
 function drawBody(ticket: TicketView, act: Act): Child[] {
-  const { title, goal, reasoning, done, text, because } = ticket;
+  const { title } = ticket;
   return [
     h(
       "div",
@@ -68,23 +77,46 @@ function drawBody(ticket: TicketView, act: Act): Child[] {
       h("h1", { "data-testid": IDS.ticketTitle }, title),
     ),
     drawCooks(ticket),
+    drawPlace(ticket),
+    ...readingOrder(ticket, drawText(ticket, act), act, part),
+  ];
+}
+
+function drawText(ticket: TicketView, act: Act): Child[] {
+  const { goal, reasoning, done, text, because } = ticket;
+  return [
     because !== null &&
       h(
         "div",
-        { key: "because", class: ticket.calm ? "k-because k-calm" : "k-because" },
+        { key: PART.because, class: ticket.calm ? "k-because k-calm" : "k-because" },
         h("p", { "data-testid": IDS.because }, because),
         ticket.hasLog && openLog(act),
       ),
-    ticket.finished &&
-      part("What was done", h("p", { "data-testid": IDS.finished }, ticket.finished)),
+    ...copyNotes(ticket, act, { note: "k-because", button: "k-soft" }),
+    ...askingParts(ticket, act, "k-soft"),
+    toDrafts(ticket, act, "k-soft", "k-go"),
+    ...drawFinished(ticket, act),
+    tastePart(ticket.taste, act, "k-soft"),
+    ...toRough(ticket, act, "k-soft"),
     goal !== null && part("Goal", h("p", { "data-testid": IDS.goal, class: "k-goal" }, goal)),
     reasoning !== null && part("Reasoning", h("p", { "data-testid": IDS.reasoning }, reasoning)),
-    done.length > 0 && part("Definition of done", h("ul", { class: "k-done" }, done.map(drawDone))),
+    done.length > 0 && part(PART.done, h("ul", { class: "k-done" }, done.map(drawDone))),
+    ...saidParts(ticket, part),
+    checkersPart(ticket, part),
+    ...askedParts(ticket, part),
     text !== null && h("p", { "data-testid": IDS.text, class: "k-text" }, text),
+    decisionLine(ticket, act, "k-soft"),
     drawLatest(ticket, act),
     drawModel(ticket, act),
   ];
 }
+
+/** On finished work: what was done, what it does to the tests and checks and how to see it for oneself. */
+const drawFinished = ({ finished, checks, see }: TicketView, act: Act): Child[] => [
+  finished && part(PART.built, h("p", { "data-testid": IDS.finished }, finished)),
+  checks && part(PART.checks, checksBody(checks, act)),
+  see && part(PART.see, seeBody(see)),
+];
 
 /** Who cooked it and who tasted it, written on the slip as a waiter's name would be. */
 function drawCooks({ agents }: TicketView): Child {
@@ -103,7 +135,11 @@ function drawCooks({ agents }: TicketView): Child {
   );
 }
 
-function drawDone({ id, text, check, proof }: DoneRow): VNode {
+/** Where its run is. */
+const drawPlace = ({ place }: TicketView): Child =>
+  place && h("p", { key: "place", class: "k-cooks", "data-testid": IDS.place }, place);
+
+function drawDone({ id, text, check, proof, results }: DoneRow): VNode {
   const state = proof?.state ?? "none";
   return h(
     "li",
@@ -116,6 +152,7 @@ function drawDone({ id, text, check, proof }: DoneRow): VNode {
       check !== null && h("span", { class: "k-check" }, `Check: ${check}`),
     ),
     proof && h("span", { class: "k-proof" }, proof.text),
+    doneResults(id, results),
   );
 }
 
@@ -187,12 +224,14 @@ function drawWhy({ text, choices: models, efforts }: WhyView, busy: boolean, act
   );
 }
 
-function drawFoot({ note, actions, busy, category }: TicketView, act: Act): Child {
-  if (note === null && actions.length === 0) return null;
+function drawFoot(ticket: TicketView, act: Act): Child {
+  const { note, actions, busy, category } = ticket;
+  if (noFoot({ ...ticket, latest: null })) return null; // what it is at now is in its text
   return h(
     "footer",
     { class: "k-ticket-foot", "data-category": category },
-    note !== null && h("p", { "data-testid": IDS.note, class: "k-note", role: "status" }, note),
+    noteLine(ticket, "k-note"),
+    adviceLine(ticket, "k-advice"),
     actions.map((action) => drawAction(action, busy, note !== null, act)),
   );
 }
@@ -203,6 +242,7 @@ function drawAction(one: ActionButton, busy: boolean, beside: boolean, act: Act)
     "button",
     {
       ...{ key: action, type: "button", "data-testid": IDS.action, "data-action": action },
+      "data-main": main || null,
       ...{ class: main && !beside ? "k-go" : "k-other", disabled: busy, "aria-keyshortcuts": key },
       onclick: () => act({ do: "ticket", action }),
     },

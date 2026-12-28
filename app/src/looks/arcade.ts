@@ -1,9 +1,9 @@
-// Arcade: a pixel-game street where every ticket is a robot. It waits at the gate for a yes, works in
-// the factory, stands in the castle to be checked, and ends as a coin in the vault. The board below
+// Arcade: a pixel-game street where every ticket is a robot. It waits at the gate for the user, works
+// in the factory, stands in the castle to be tried, and ends as a coin in the vault. The board below
 // holds the one the user picked. Its panels are in arcade-panels.ts.
 
 import type { Category, Effort } from "../../../engine/src/api.ts";
-import { h, type VNode } from "../window/h.ts";
+import { type Child, h, type VNode } from "../window/h.ts";
 import {
   type Act,
   type ActionButton,
@@ -16,10 +16,19 @@ import {
   type View,
   type WhyView,
 } from "../window/view.ts";
+import { askingParts, checkersPart, tastePart } from "./agent-parts.ts";
 import { alfredFace, box, icon, type Mark, mark, robot } from "./arcade-art.ts";
 import { bar, howChecked, options, panel, press, section } from "./arcade-panels.ts";
-import { groupHeading } from "./group-parts.ts";
+import { autopilotPill } from "./autopilot-parts.ts";
+import { callCard } from "./call-parts.ts";
+import { decisionLine } from "./decision-parts.ts";
+import { adviceLine, groupBox, groupHeading, noteLine, parts } from "./group-parts.ts";
+import { copyNotes } from "./leftover-parts.ts";
+import { toDrafts } from "./problem-parts.ts";
 import { repoName } from "./repo-name.ts";
+import { askedParts, PART, readingOrder, saidParts } from "./review-parts.ts";
+import { toRough } from "./rough-parts.ts";
+import { checksBody, doneResults, seeBody } from "./see-parts.ts";
 
 export const arcade: LookModule = {
   id: "arcade",
@@ -34,6 +43,7 @@ export const arcade: LookModule = {
         { class: "arc-top" },
         h("h1", null, "iStack"),
         repoName(view, act, "arc-repo", icon("away")),
+        autopilotPill(view, act),
       ),
       street(view, act),
       alerts(view, act),
@@ -43,7 +53,9 @@ export const arcade: LookModule = {
         h("div", { class: "arc-post arc-post-left", "aria-hidden": "true" }),
         view.ticket ? board(view.ticket, view.panel, act) : nothing(view),
         h("div", { class: "arc-post arc-post-right", "aria-hidden": "true" }),
-        view.panel && ON_BOARD.has(view.panel) ? panel(view, act) : null,
+        view.panel && ON_BOARD.has(view.panel)
+          ? panel(view, act)
+          : callCard(view.call, act, "arc-button arc-small"),
       ),
       view.panel && !ON_BOARD.has(view.panel) ? panel(view, act) : null,
       bar(view, act),
@@ -52,7 +64,7 @@ export const arcade: LookModule = {
 };
 
 /** Panels that take the board's place; the others stand on the bar. */
-const ON_BOARD = new Set<View["panel"]>(["results", "log", "report"]);
+const ON_BOARD = new Set<View["panel"]>(["results", "log", "decisions", "report"]);
 
 function alerts({ status, notice }: View, act: Act): VNode | null {
   if (!status && !notice) return null;
@@ -89,6 +101,16 @@ function alerts({ status, notice }: View, act: Act): VNode | null {
             },
             notice.action,
           ),
+        notice.other &&
+          h(
+            "button",
+            {
+              ...press(act, { do: "notice", other: true }),
+              class: "arc-button arc-small",
+              "data-testid": IDS.noticeOther,
+            },
+            notice.other,
+          ),
       ),
   );
 }
@@ -99,7 +121,7 @@ const unknown = ({ status, ticket }: View): boolean => status !== null && ticket
 const NOBODY: Record<Category, string> = {
   needs_yes: "All caught up",
   working: "Nobody at work",
-  ready: "Nothing to check",
+  ready: "None here now",
   shipped: "Nothing shipped yet",
 };
 
@@ -108,7 +130,7 @@ function street(view: View, act: Act): VNode {
   return h(
     "div",
     { class: "arc-street" },
-    view.groups.map((group) => [
+    parts(view.groups, (group) => [
       group.category === "working" && h("div", { class: "arc-crate", "aria-hidden": "true" }),
       building(group, group.category === lit, view, act),
     ]),
@@ -117,15 +139,9 @@ function street(view: View, act: Act): VNode {
 
 function building(group: Group, lit: boolean, view: View, act: Act): VNode {
   const shipped = group.category === "shipped";
-  return h(
-    "section",
-    {
-      key: group.category,
-      class: `arc-building arc-${group.category}`,
-      "aria-label": group.label,
-      "data-testid": IDS.group,
-      "data-category": group.category,
-    },
+  return groupBox(
+    group,
+    { class: `arc-building arc-${group.category}` },
     groupHeading(
       group,
       lit ? "arc-sign arc-lit" : "arc-sign",
@@ -138,9 +154,11 @@ function building(group: Group, lit: boolean, view: View, act: Act): VNode {
   );
 }
 
-function crowd({ category, cards }: Group, view: View, act: Act): VNode | null {
+function crowd({ category, cards, elsewhere }: Group, view: View, act: Act): VNode | null {
   if (!cards.length) {
-    return unknown(view) ? null : h("p", { class: "arc-nobody" }, NOBODY[category]);
+    const away = elsewhere && `${elsewhere} finished, waiting for you under Needs you`;
+    const name = away ? "arc-nobody arc-away" : "arc-nobody";
+    return unknown(view) ? null : h("p", { class: name }, away || NOBODY[category]);
   }
   return h(
     "ul",
@@ -196,7 +214,12 @@ const words = (card: Card): VNode[] => [
     h("b", { class: "arc-number" }, card.number),
     ` ${card.title}`,
   ),
-  h("span", { class: "arc-card-line" }, card.line),
+  h(
+    "span",
+    { class: "arc-card-line" },
+    card.place && h("b", { class: "arc-place", "data-testid": IDS.cardPlace }, card.place),
+    card.line,
+  ),
 ];
 
 const SHELVES = 3;
@@ -273,31 +296,69 @@ function board(ticket: TicketView, open: View["panel"], act: Act): VNode {
       "data-category": ticket.category,
       inert: ON_BOARD.has(open), // it is behind that panel
     },
-    h("header", { class: "arc-head" }, heading(ticket, act), controls(ticket, act)),
+    h(
+      "header",
+      { class: "arc-head" },
+      heading(ticket, act),
+      !ticket.review && controls(ticket, act),
+    ),
+    !ticket.review && adviceLine(ticket, "arc-advice"),
     h(
       "div",
       { class: "arc-body", tabindex: "0", role: "group", "aria-label": "Ticket text" },
-      ticket.finished &&
-        h(
-          "div",
-          { class: "arc-because arc-finished" },
-          h("h3", null, "What was done"),
-          h("p", { "data-testid": IDS.finished }, ticket.finished),
-        ),
-      ticket.because &&
-        h(
-          "div",
-          { class: ticket.calm ? "arc-because arc-calm" : "arc-because" },
-          !ticket.calm && mark("bang"),
-          h("p", { "data-testid": IDS.because }, ticket.because),
-          ticket.hasLog && fullLog(act),
-        ),
-      ticket.text && h("p", { class: "arc-text", "data-testid": IDS.text }, ticket.text),
-      sections(ticket),
-      ticket.model || ticket.why ? footer(ticket, act) : null,
+      ...readingOrder(ticket, text(ticket, act), act, (name, body) =>
+        section(name, "arc-risky", body),
+      ),
     ),
+    // Read first, then pressed.
+    ticket.review &&
+      h("footer", { class: "arc-yes" }, adviceLine(ticket, "arc-advice"), controls(ticket, act)),
   );
 }
+
+/** On finished work: what was done, and what it does to the tests and checks. */
+const finishedParts = ({ finished, checks }: TicketView, act: Act): Child[] => [
+  finished &&
+    h(
+      "div",
+      { key: PART.built, class: "arc-because arc-finished" },
+      h("h3", null, PART.built),
+      h("p", { "data-testid": IDS.finished }, finished),
+    ),
+  checks &&
+    h(
+      "div",
+      { key: PART.checks, class: "arc-because arc-checks" },
+      h("h3", null, PART.checks),
+      checksBody(checks, act),
+    ),
+];
+
+/** All that is said of it under its title. */
+const text = (ticket: TicketView, act: Act): Child[] => [
+  ...finishedParts(ticket, act),
+  ticket.because &&
+    h(
+      "div",
+      { key: PART.because, class: ticket.calm ? "arc-because arc-calm" : "arc-because" },
+      !ticket.calm && mark("bang"),
+      h("p", { "data-testid": IDS.because }, ticket.because),
+      ticket.hasLog && fullLog(act),
+    ),
+  ...copyNotes(ticket, act, { note: "arc-because", button: "arc-button arc-small" }),
+  ...askingParts(ticket, act, "arc-button arc-small"),
+  tastePart(ticket.taste, act, "arc-button arc-small"),
+  toDrafts(ticket, act, "arc-button arc-small", "arc-button arc-main"),
+  ...toRough(ticket, act, "arc-button arc-small"),
+  ticket.see && section(PART.see, "arc-see", seeBody(ticket.see)),
+  ticket.text && h("p", { class: "arc-text", "data-testid": IDS.text }, ticket.text),
+  ...sections(ticket),
+  ...saidParts(ticket, (title, body) => section(title, "arc-tests", body)),
+  checkersPart(ticket, (title, body) => section(title, "arc-tests", body)),
+  ...askedParts(ticket, (title, body) => section(title, "arc-tests", body)),
+  decisionLine(ticket, act, "arc-button arc-small"),
+  ticket.model || ticket.why ? footer(ticket, act) : null,
+];
 
 /** Long titles are set smaller, so they stay whole. The longest are long ones too. */
 function titleSize({ length }: string): string {
@@ -332,6 +393,7 @@ function heading(ticket: TicketView, act: Act): VNode {
           h("b", { class: working ? "arc-name arc-busy" : "arc-name" }, name),
         ),
       ),
+      ticket.place && h("span", { key: "place", "data-testid": IDS.place }, ticket.place),
     ),
     h("h2", { class: titleSize(ticket.title), "data-testid": IDS.ticketTitle }, ticket.title),
   );
@@ -364,13 +426,12 @@ function controls(ticket: TicketView, act: Act): VNode {
         ),
         fullLog(act),
       ),
-    ticket.note &&
-      h("p", { class: "arc-note", role: "status", "data-testid": IDS.note }, ticket.note),
+    noteLine(ticket, "arc-note"),
     ticket.actions.length > 0 &&
       h(
         "div",
         { class: "arc-actions" },
-        // The main one stands last, on the right.
+        // The ticket's first button stands last, on the right. The one that stands out keeps its place.
         [...ticket.actions].reverse().map((button) => action(button, ticket.busy, act)),
       ),
   );
@@ -386,25 +447,33 @@ const action = (button: ActionButton, busy: boolean, act: Act): VNode =>
       disabled: busy,
       "data-testid": IDS.action,
       "data-action": button.action,
+      "data-main": button.main || null,
       "aria-keyshortcuts": button.key,
     },
     button.label,
     button.key && h("kbd", { class: "arc-key", "aria-hidden": "true" }, button.key),
   );
 
-function sections({ goal, reasoning, done }: TicketView): VNode | null {
-  if (!goal && !reasoning && !done.length) return null;
-  return h(
-    "div",
-    { class: "arc-sections" },
+/** Side by side; before a yes, what proves it stands by itself, as it is read before the others. */
+function sections({ goal, reasoning, done, review }: TicketView): VNode[] {
+  const what = done.length > 0 && section(PART.done, "arc-done", h("ul", null, done.map(doneRow)));
+  const why = [
     goal && section("Goal", "arc-goal", h("p", { "data-testid": IDS.goal }, goal)),
     reasoning &&
       section("Reasoning", "arc-reasoning", h("p", { "data-testid": IDS.reasoning }, reasoning)),
-    done.length > 0 && section("Definition of done", "arc-done", h("ul", null, done.map(doneRow))),
-  );
+  ];
+  const rows: [string, Child[]][] = review
+    ? [
+        [PART.done, [what]],
+        ["why", why],
+      ]
+    : [["all", [...why, what]]];
+  return rows
+    .filter(([, row]) => row.some(Boolean))
+    .map(([key, row]) => h("div", { key, class: "arc-sections" }, row));
 }
 
-function doneRow({ id, text, check, proof }: DoneRow): VNode {
+function doneRow({ id, text, check, proof, results }: DoneRow): VNode {
   const state = proof?.state ?? "none";
   const checked = howChecked(check);
   return h(
@@ -416,6 +485,7 @@ function doneRow({ id, text, check, proof }: DoneRow): VNode {
       null,
       h("p", null, text, !proof && checked),
       proof && h("p", { class: `arc-proof arc-proof-${state}` }, proof.text, checked),
+      doneResults(id, results),
     ),
   );
 }

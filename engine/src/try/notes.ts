@@ -3,16 +3,11 @@
 // the user's call. Every field may be left out; the page then says so or uses the pull request's
 // own words.
 import { readFile } from "node:fs/promises";
-
-/** One thing to click, and what should then happen. */
-export interface Click {
-  do: string;
-  see: string;
-}
+import type { TryStep } from "../api.ts";
 
 export interface Notes {
   changed: string[];
-  clicks: Click[];
+  clicks: TryStep[];
   /** Pictures from CI by file name, best first, each with what it shows. */
   pictures: { file: string; shows: string }[];
   unproven: string[];

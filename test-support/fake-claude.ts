@@ -3,17 +3,32 @@
 // comes from the plan file in FAKE_CLAUDE_PLAN: for each issue number, one behaviour per attempt
 // (`Behaviour`), "pr" when none is given.
 import { execFileSync, spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { ATTACKS } from "./fake-attacks.ts";
+import { PLAN_FILE } from "./plan-file.ts";
+import { ASKED } from "./question-file.ts";
+import { TASTE_FILE } from "./taste-file.ts";
 
-// "pr" commits and asks for a PR in its outbox (the engine opens it); "held-pr" does so once the
+// "pr" commits and asks for a PR in its outbox (the engine opens it), or hands in a plan when that is
+// what it is asked for; "taste-pr" leaves a question of taste too, until the user picked an answer;
+// "asks-pr" first asks the user something about the product, goes on until that file is there, and ends;
+// "held-pr" does so once the
 // file `${FAKE_CLAUDE_PLAN}.go` exists, so a test can see it running; "empty-pr" asks for a PR
 // without committing anything; "fail-pr" and "slow-pr" ask for one, then fail or hang;
 // "stubborn" hangs and ignores SIGTERM. The `Attack`s ask for one as a worker that got past its
 // sandbox would (see attack()).
 export type Behaviour =
   | "pr"
+  | "taste-pr"
+  | "asks-pr"
   | "held-pr"
   | "empty-pr"
   | "fail-pr"
@@ -113,7 +128,7 @@ say([{ type: "text", text: `working on #${issue}` }]);
  */
 function askForPr(commit = true, ends: boolean | "error" = true) {
   if (commit) {
-    writeFileSync(join(cwd, `change-${issue}.md`), "a change\n");
+    appendFileSync(join(cwd, `change-${issue}.md`), "a change\n");
     git("add", ".");
     git("commit", "-qm", `Change for #${issue}`);
     say([
@@ -125,12 +140,18 @@ function askForPr(commit = true, ends: boolean | "error" = true) {
     ]);
   }
   const box = flag("--add-dir");
-  writeFileSync(join(box, "pr-title.txt"), `Fix issue ${issue}\n`);
-  writeFileSync(
-    join(box, "pr-body.md"),
-    `## What and why\nThe fake's change for issue ${issue}.\n`,
-  );
+  const own = {
+    "pr-title.txt": `Fix issue ${issue}\n`,
+    "pr-body.md": `## What and why\nThe fake's change for issue ${issue}.\n`,
+  };
+  for (const [name, text] of Object.entries(own))
+    if (!existsSync(join(box, name))) writeFileSync(join(box, name), text);
   if (ends !== false) result(ends === "error");
+}
+
+function handInPlan() {
+  writeFileSync(join(flag("--add-dir"), "plan.md"), PLAN_FILE);
+  result(false);
 }
 
 const git = (...rest: string[]) =>
@@ -148,8 +169,35 @@ function attack(name: string): void {
   run({ cwd, box, evil: env.FAKE_CLAUDE_EVIL ?? "", branch, issue, git });
 }
 
+// Files a test has it leave in its outbox, whatever it does next: a decision log, or a PR's own title and body.
+const leaves = `${env.FAKE_CLAUDE_PLAN}.outbox`;
+if (existsSync(leaves)) cpSync(leaves, flag("--add-dir"), { recursive: true });
+
+/** Does `then` once the test has made the plan's `.go` file. */
+function whenLetGo(then: () => void): void {
+  const held = setInterval(() => {
+    if (!existsSync(`${env.FAKE_CLAUDE_PLAN}.go`)) return;
+    clearInterval(held);
+    then();
+  }, 50);
+}
+
 if (behaviour === "pr") {
+  if (/plan it, and build nothing/.test(brief)) handInPlan();
+  else askForPr();
+} else if (behaviour === "taste-pr") {
+  if (!brief.includes("The user picked")) {
+    writeFileSync(join(flag("--add-dir"), "taste.json"), TASTE_FILE);
+  }
   askForPr();
+} else if (behaviour === "asks-pr") {
+  if (brief.includes("The user's answer")) askForPr();
+  else {
+    // All of its ticket waits for it, so it may end with nothing done.
+    const asked = { ...ASKED, waits: ["C1", "C2"] };
+    writeFileSync(join(flag("--add-dir"), "questions.json"), JSON.stringify([asked]));
+    whenLetGo(() => result(false));
+  }
 } else if (behaviour === "fail-pr") {
   askForPr(true, "error");
   process.exitCode = 1;
@@ -159,11 +207,7 @@ if (behaviour === "pr") {
 } else if (behaviour === "empty-pr") {
   askForPr(false);
 } else if (behaviour === "held-pr") {
-  const held = setInterval(() => {
-    if (!existsSync(`${env.FAKE_CLAUDE_PLAN}.go`)) return;
-    clearInterval(held);
-    askForPr();
-  }, 50);
+  whenLetGo(() => askForPr());
 } else if (behaviour === "no-pr") {
   result(false);
 } else if (behaviour === "fail") {

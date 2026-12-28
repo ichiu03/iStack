@@ -173,7 +173,7 @@
 [data-look="arcade"] .arc-ready {
   --w: 180px;
   --in-sight: 1;
-  --slot: 16vw;
+  --slot: calc(16 * var(--vw));
   --art: url("arcade/castle.svg");
   flex-shrink: 1;
   min-width: calc(var(--w) * var(--s));
@@ -349,6 +349,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+[data-look="arcade"] .arc-place {
+  margin-right: 5px;
+  font-weight: 600;
+}
 [data-look="arcade"] [aria-current] .arc-card-line {
   color: var(--ink);
 }
@@ -383,6 +387,15 @@
   font-weight: 500;
   line-height: 18px;
   white-space: nowrap;
+}
+
+/* Longer words, for a castle whose robots are all at the gate. */
+[data-look="arcade"] .arc-away {
+  width: max-content;
+  max-width: calc(100% - 8px);
+  padding: 7px 6px;
+  white-space: normal;
+  text-align: center;
 }
 
 /* The vault: each shelf holds one shipped ticket. */
@@ -547,6 +560,15 @@
   gap: 24px;
   padding: 8px 36px 10px;
 }
+/* What iStack would do, under the title and the buttons. */
+[data-look="arcade"] .arc-advice {
+  flex: none;
+  padding: 0 36px 8px;
+  overflow-wrap: anywhere;
+}
+[data-look="arcade"] .arc-advice b {
+  font-weight: 700;
+}
 [data-look="arcade"] .arc-heading {
   min-width: 0;
 }
@@ -694,6 +716,29 @@
 [data-look="arcade"] .arc-body:focus-visible {
   outline-offset: -4px;
 }
+/* Before a yes, what iStack would do and the buttons stand under the text, over a bar that grew tall. */
+[data-look="arcade"] .arc-yes {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 24px;
+  margin-bottom: var(--bar-more, 0px);
+  padding: 8px 36px 12px;
+  border-top: 3px solid var(--ink);
+}
+[data-look="arcade"] .arc-yes .arc-advice {
+  flex: 1; /* a long one wraps; the buttons keep their room */
+  min-width: 0;
+  padding: 0;
+}
+[data-look="arcade"] .arc-yes .arc-controls {
+  padding-top: 0;
+}
+[data-look="arcade"] .arc-board:has(.arc-yes) .arc-body {
+  padding-bottom: 0;
+  scroll-padding-bottom: 20px;
+}
 [data-look="arcade"] .arc-because {
   display: flex;
   align-items: center;
@@ -706,6 +751,9 @@
 }
 [data-look="arcade"] .arc-finished {
   background: #dff5cd;
+}
+[data-look="arcade"] .arc-checks {
+  display: block;
 }
 [data-look="arcade"] .arc-calm {
   background: #e3f1ff;
@@ -743,7 +791,7 @@
   flex: none;
   margin: 0;
 }
-[data-look="arcade"] :is(.arc-sections, .arc-draft) p {
+[data-look="arcade"] :is(.arc-sections, .arc-draft, .arc-tests) p {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
@@ -755,6 +803,28 @@
 }
 [data-look="arcade"] .arc-done h3 {
   color: #1c7426;
+}
+[data-look="arcade"] .arc-tests h3 {
+  color: #7a3d00;
+}
+[data-look="arcade"] .arc-risky h3 {
+  color: #b3261c;
+}
+[data-look="arcade"] .arc-body > :is(.arc-tests, .arc-risky) {
+  margin-bottom: 14px;
+}
+[data-look="arcade"] :is(.tests, .tests-warning) {
+  overflow-wrap: anywhere;
+}
+[data-look="arcade"] .tests li {
+  margin-bottom: 3px;
+}
+[data-look="arcade"] .tests strong {
+  font-weight: 700;
+}
+[data-look="arcade"] .tests-warning {
+  color: #b3261c;
+  font-weight: 700;
 }
 [data-look="arcade"] .arc-item {
   display: flex;
@@ -951,6 +1021,10 @@
   font-weight: 400;
   line-height: 20px;
 }
+[data-look="arcade"] .arc-approvals {
+  grid-column: 1 / -1;
+  font-weight: 500;
+}
 [data-look="arcade"] .arc-results-empty {
   font-size: 19px;
   line-height: 27px;
@@ -1027,6 +1101,54 @@
   flex: 1;
   height: 40px;
   padding: 0 6px;
+}
+[data-look="arcade"] .left-all {
+  border-top: 2px solid #dcdaea;
+  line-height: 20px;
+}
+[data-look="arcade"] :is(.left-all, .left-copy) small {
+  color: var(--soft-ink);
+  font-size: 14px;
+  line-height: 18px;
+}
+[data-look="arcade"] .left-all input {
+  accent-color: var(--ink);
+}
+/* What each of Claude's roles runs on: its two choices beside its name, what it covers under both. */
+[data-look="arcade"] .arc-roles {
+  padding: 8px 0 4px;
+  border-top: 2px solid #dcdaea;
+  line-height: 20px;
+}
+[data-look="arcade"] :is(.arc-roles h3, .arc-role b) {
+  font: 600 16px / 20px var(--plain);
+}
+[data-look="arcade"] .arc-role {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 112px 96px;
+  gap: 4px 6px;
+  align-items: center;
+  padding: 10px 0;
+}
+[data-look="arcade"] .arc-role > p {
+  grid-column: 1 / -1;
+}
+[data-look="arcade"] .arc-role select {
+  height: 36px;
+  padding: 0 4px;
+  border: 3px solid var(--ink);
+  background: #fff;
+  color: inherit;
+  font: 500 15px / 20px var(--plain);
+}
+[data-look="arcade"] .arc-role select:disabled {
+  opacity: 0.55;
+}
+[data-look="arcade"] .arc-unusual {
+  color: #8a1f4f;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 18px;
 }
 [data-look="arcade"] .arc-crew {
   padding: 8px 0 12px;
@@ -1205,6 +1327,32 @@
   font-weight: 600;
   line-height: 18px;
 }
+[data-look="arcade"] .tick-all {
+  padding-top: 6px;
+}
+[data-look="arcade"] .tick-all legend {
+  color: var(--soft-ink);
+  font-size: 15px;
+  line-height: 21px;
+}
+[data-look="arcade"] .tick-one {
+  border: 3px solid var(--ink);
+  background: #fff;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 18px;
+}
+[data-look="arcade"] .tick-one:has(:checked) {
+  background: #ffe88a;
+}
+[data-look="arcade"] .tick-one input {
+  accent-color: var(--ink);
+}
+[data-look="arcade"] .tick-one small {
+  color: var(--soft-ink);
+  font-size: 14px;
+  font-weight: 500;
+}
 [data-look="arcade"] .arc-draft {
   flex: none;
   display: grid;
@@ -1218,7 +1366,7 @@
   overflow-wrap: anywhere;
 }
 [data-look="arcade"] .arc-draft h2,
-[data-look="arcade"] .arc-draft .arc-done {
+[data-look="arcade"] .arc-draft :is(.arc-done, .arc-tests) {
   grid-column: 1 / -1;
 }
 [data-look="arcade"] .arc-draft h2 {
@@ -1270,7 +1418,7 @@
 [data-look="arcade"] .report-wait {
   padding: 12px 0;
 }
-[data-look="arcade"] :is(.report-period, .report-tag) {
+[data-look="arcade"] :is(.report-period, .report-tag, .report-risk) {
   color: var(--soft-ink);
   font-size: 0.9em;
 }
@@ -1302,10 +1450,10 @@
 [data-look="arcade"] .report-waiting .report-entry {
   background: #ffefb0;
 }
-[data-look="arcade"] .report-merged .report-entry {
+[data-look="arcade"] :is(.report-merged, .report-ready) .report-entry {
   background: #e2f8d8;
 }
-[data-look="arcade"] .report-stopped .report-entry {
+[data-look="arcade"] :is(.report-stuck, .report-sent_back) .report-entry {
   background: #ffe9e4;
 }
 [data-look="arcade"] .report-entry + .report-entry {
@@ -1314,8 +1462,14 @@
 [data-look="arcade"] .report-title {
   font-weight: 600;
 }
-[data-look="arcade"] .report-todo {
+[data-look="arcade"] .report-advice {
+  margin: 6px 0;
+}
+[data-look="arcade"] .report-pick {
   font-weight: 700;
+}
+[data-look="arcade"] .report-said {
+  font-style: italic;
 }
 [data-look="arcade"] .report-proof summary {
   font-weight: 600;
@@ -1601,13 +1755,13 @@
     line-height: 16px;
   }
   [data-look="arcade"] .arc-needs_yes {
-    --slot: 27.5vw;
+    --slot: calc(27.5 * var(--vw));
   }
   [data-look="arcade"] .arc-working {
-    --slot: 28vw;
+    --slot: calc(28 * var(--vw));
   }
   [data-look="arcade"] .arc-ready {
-    --slot: 18.5vw;
+    --slot: calc(18.5 * var(--vw));
   }
   /* Full width, so a shelf still holds a ticket's words. */
   [data-look="arcade"] .arc-shipped {
@@ -1801,4 +1955,269 @@
     animation: none;
     transition: none;
   }
+}
+
+/* A plan is its agent's: a card of its own on the board. */
+[data-look="arcade"] :is(.plan, .taste) {
+  margin-bottom: 14px;
+  padding: 8px 14px 12px;
+  border: 3px solid var(--ink);
+  background: #fff;
+}
+[data-look="arcade"] :is(.plan-says, .taste-says) {
+  color: var(--soft-ink);
+}
+[data-look="arcade"] :is(.plan-part, .taste-one) h4 {
+  margin: 8px 0 0;
+  color: #2450b8;
+  font: 600 18px / 22px var(--pixel);
+}
+[data-look="arcade"] .plan :is(li, .plan-asked) {
+  overflow-wrap: anywhere;
+}
+[data-look="arcade"] .plan li + li {
+  margin-top: 4px;
+}
+[data-look="arcade"] .plan-missing {
+  color: #b3261c;
+}
+[data-look="arcade"] .plan-asked {
+  margin-top: 8px;
+}
+[data-look="arcade"] .plan-whole {
+  margin-top: 10px;
+}
+[data-look="arcade"] .plan-whole summary {
+  cursor: pointer;
+}
+[data-look="arcade"] .plan-whole pre {
+  max-height: 40vh;
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  background: var(--paper);
+}
+[data-look="arcade"] .plan-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  margin-top: 10px;
+}
+[data-look="arcade"] .plan-form label {
+  flex: 1 1 320px;
+  font-weight: 500;
+}
+[data-look="arcade"] .plan-text {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  border: 3px solid var(--ink);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 400;
+  resize: none;
+}
+[data-look="arcade"] .plan-text::placeholder {
+  color: var(--soft-ink);
+  opacity: 1;
+}
+[data-look="arcade"] .taste {
+  overflow-wrap: anywhere;
+}
+[data-look="arcade"] .taste h4 {
+  color: var(--ink);
+}
+[data-look="arcade"] .taste-answers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+[data-look="arcade"] .taste-answer {
+  max-width: 100%;
+  margin: 0;
+}
+[data-look="arcade"] .taste-kept {
+  border: 3px solid var(--ink);
+  background: var(--paper);
+  padding: 3px 12px;
+}
+[data-look="arcade"] .taste-mark {
+  margin-left: 8px;
+  color: var(--soft-ink);
+}
+[data-look="arcade"] .taste-other {
+  height: auto;
+  min-height: 34px;
+  padding-block: 4px;
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+}
+[data-look="arcade"] .taste-note {
+  margin-top: 8px;
+}
+[data-look="arcade"] .arc-see {
+  margin-bottom: 14px;
+}
+[data-look="arcade"] .arc-see h3 {
+  color: #6b2fa8;
+}
+[data-look="arcade"] :is(.see-soft, .see-results) {
+  color: var(--soft-ink);
+}
+[data-look="arcade"] .see-results {
+  font-size: 14px;
+  line-height: 18px;
+}
+[data-look="arcade"] .see-trying {
+  padding: 6px 12px;
+  border: 3px solid var(--ink);
+  background: #e3f1ff;
+  font-weight: 500;
+}
+[data-look="arcade"] .see-trying[data-tone="problem"] {
+  background: #fff0b8;
+}
+
+/* --- What the calls saved --- a second board beside the ticket's. */
+[data-look="arcade"] .call {
+  border: 4px solid var(--ink);
+  background: #fff;
+  font-size: 15px;
+  line-height: 21px;
+}
+[data-look="arcade"] .call[data-open="true"] {
+  flex: none;
+  width: 320px;
+  margin: 8px 0 8px 12px;
+  box-shadow: 0 8px 0 rgb(29 27 58 / 45%);
+}
+[data-look="arcade"] .call-fold {
+  background: var(--gold);
+}
+[data-look="arcade"] .call-name {
+  font: 600 18px / 22px var(--pixel);
+}
+[data-look="arcade"] .call-body h3 {
+  margin: 6px 0 0;
+  font: 700 15px / 21px var(--plain);
+  color: #2450b8;
+}
+[data-look="arcade"] .call-note {
+  color: var(--soft-ink);
+  font-size: 14px;
+}
+[data-look="arcade"] .call-problem {
+  color: #b3261c;
+}
+[data-look="arcade"] .call-answer {
+  margin-top: 4px;
+  padding-left: 10px;
+  border-left: 4px solid var(--go);
+}
+[data-look="arcade"] .call-field {
+  padding: 4px 8px;
+  border: 3px solid var(--ink);
+  background: #fff;
+  color: inherit;
+  font: inherit;
+}
+[data-look="arcade"] .call-field::placeholder {
+  color: #56547a;
+}
+
+/* Autopilot: a gold sign in the score strip, and its part of the settings. */
+[data-look="arcade"] .autopilot-pill {
+  flex: 0 1 auto;
+  margin-left: auto;
+  height: 22px;
+  border-radius: 4px;
+  background: var(--gold);
+  color: var(--ink);
+}
+[data-look="arcade"] .autopilot-pill button {
+  padding-block: 0;
+}
+[data-look="arcade"] .autopilot {
+  border-top: 2px solid #dcdaea;
+}
+[data-look="arcade"] .autopilot-note {
+  color: var(--soft-ink);
+}
+[data-look="arcade"] .autopilot-error {
+  color: #a3150f;
+  font-weight: 700;
+}
+[data-look="arcade"] .autopilot-main {
+  background: var(--gold);
+}
+
+/* The repos: the name in the score strip, with what waits in the others beside it, and the list under it. */
+[data-look="arcade"] .repo-switch {
+  flex: 0 1 auto;
+}
+[data-look="arcade"] .repo-button.repo-shown {
+  align-items: center;
+  gap: 16px;
+  height: 24px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+}
+[data-look="arcade"] .repo-shown:hover .repo-whole {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+[data-look="arcade"] .repo-shown:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: -1px;
+}
+[data-look="arcade"] .repo-elsewhere {
+  flex: none;
+  color: var(--gold);
+  font-weight: 700;
+}
+[data-look="arcade"] .arc-top:has(.repo-list) {
+  z-index: 4;
+}
+[data-look="arcade"] .repo-list {
+  top: 100%;
+  border: 4px solid var(--ink);
+  border-top: 0;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 8px 0 rgb(29 27 58 / 45%);
+}
+[data-look="arcade"] .repo-entry + .repo-entry {
+  border-top: 2px solid #dcdaea;
+}
+[data-look="arcade"] .repo-entry:not(:disabled):hover {
+  background: var(--pale);
+}
+[data-look="arcade"] :is(.repo-says, .repo-now, .repo-of) {
+  color: var(--soft-ink);
+}
+[data-look="arcade"] .repo-wrong {
+  color: #a3150f;
+  font-weight: 700;
+}
+[data-look="arcade"] .repo-of {
+  font-size: 14px;
+  line-height: 18px;
+}
+[data-look="arcade"] .arc-panel-body > .repo-of {
+  padding: 4px 0 8px;
+}
+[data-look="arcade"] .arc-chat > .repo-of {
+  flex: none;
+  margin-bottom: -6px;
 }

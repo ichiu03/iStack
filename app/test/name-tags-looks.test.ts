@@ -67,7 +67,7 @@ describe.each(LOOKS)("in %s", (look) => {
   it("a setting that didn't save says so above them all, and the growing list is last", () => {
     const { by, place } = drawn("settingsFailed");
     expect(by(IDS.settingsError).map(text)).toEqual(["Couldn't save: the engine did not answer"]);
-    const order = [IDS.settingsError, IDS.look, IDS.toggle, IDS.defaultEffort, IDS.sync, IDS.name];
+    const order = [IDS.settingsError, IDS.look, IDS.toggle, IDS.sync, IDS.name];
     const places = order.map(place);
     expect(places).not.toContain(-1);
     expect(places).toEqual(places.toSorted((a, b) => a - b));

@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentTag, BoardTicket } from "../../engine/src/api.ts";
 import { cleanNames } from "../../engine/src/names.ts";
+import { pageLists } from "../../test-support/page-lists.ts";
 import { firstState, type State } from "../src/window/core-state.ts";
 import { namesPart, namesView } from "../src/window/core-tags.ts";
 import { buildView } from "../src/window/core-view.ts";
@@ -15,7 +16,7 @@ describe("who is on a ticket", () => {
     const ticket = { state: "merged", category: "shipped", brief, ...agents } as unknown;
     const reviews = { state: "on" as const, why: null };
     const tickets = [ticket as BoardTicket];
-    const board = { repo: "o/r", tickets, shipped: 1, choices: [], reviews };
+    const board = { repo: "o/r", tickets, ...pageLists(tickets), shipped: 1, choices: [], reviews };
     const { groups, ticket: page } = shownIn({ ...firstState(), board });
     const agent = groups.flatMap((group) => group.cards)[0]?.agent;
     return { agent, page: page?.agents.map(({ role, label, name }) => [role, label, name]) };

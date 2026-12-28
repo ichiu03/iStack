@@ -1,4 +1,5 @@
 // The approval queue and the user's decisions on it: approve, reassign, change effort, send back.
+
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, writeFile } from "node:fs/promises";
@@ -9,13 +10,14 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FAKE_REPO, type FakeWorld, fakeGh, issue, world } from "../../test-support/github-fake.ts";
+import { NOBODYS, nobodysRegistry } from "../../test-support/nobodys-rule.ts";
 import { type ApprovalQueue, ROUTES, type RoutedTicket, type RouteResult } from "../src/api.ts";
 import { routeTickets, routingInput } from "../src/conductor/route.ts";
 import { MIGRATIONS, openStore } from "../src/conductor/store.ts";
 import { startEngine } from "../src/server.ts";
 
 const DOCS = ["status:triage", "type:docs", "risk:low", "complexity:low", "size:S"];
-const OPUS = "claude-opus-5-5";
+const OPUS = "claude-opus-5-6";
 const REGISTRY = join(import.meta.dirname, "..", "..", ".istack", "agents.yaml");
 const FABLE = "claude-fable-5-2";
 
@@ -28,13 +30,13 @@ let github: FakeWorld;
 afterEach(() => new Promise<void>((done) => server.close(() => done())));
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "istack-test-"));
-  github = world(issue(7, DOCS), issue(8, ["status:triage", "size:L"]));
+  github = world(issue(7, DOCS), issue(8, NOBODYS));
   server = await startEngine({
     port: 0,
     settingsFile: join(dir, "settings"),
     ledgerFile: join(dir, "ledger.jsonl"),
-    // The repo's own registry: claude-code is the one agent with an adapter, with two models.
-    registryFile: REGISTRY,
+    // The repo's own rules but for one: claude-code is the one agent with an adapter, with two models.
+    registryFile: await nobodysRegistry(REGISTRY, dir),
     ticketsFile: join(dir, "conductor.db"),
     gh: fakeGh(() => github),
     repo: FAKE_REPO,
@@ -98,10 +100,10 @@ describe(`GET ${ROUTES.conductorQueue}`, () => {
     expect(shown.awaiting_approval.map((t) => t.number)).toEqual([7]);
     expect(shown.awaiting_approval[0]).toMatchObject({
       title: "Issue 7",
-      route: { agent: "claude-code", model: OPUS, effort: "low", minutes: 45, usd: 10 },
+      route: { agent: "claude-code", model: OPUS, effort: "medium", minutes: null, usd: null },
     });
     expect(shown.needs_user.map((t) => t.number)).toEqual([8]);
-    expect(shown.needs_user[0]?.route?.reason).toBe("size L: too big: split it");
+    expect(shown.needs_user[0]?.route?.reason).toMatch(/→ no agent available$/);
   });
 
   it("offers only agents that are on and have an adapter", async () => {
@@ -127,7 +129,7 @@ describe(`POST ${ROUTES.conductorApprove}`, () => {
 
   it("refuses a ticket whose issue closed since the queue was read", async () => {
     await syncAndRoute();
-    github = world({ ...issue(7, DOCS), state: "CLOSED" }, issue(8, ["status:triage", "size:L"]));
+    github = world({ ...issue(7, DOCS), state: "CLOSED" }, issue(8, NOBODYS));
     const version = await versionOf(7);
     expect((await post(ROUTES.conductorSync)).status).toBe(200); // no route pass: a stale queue
     const refused = await decide(ROUTES.conductorApprove, 7, { version });
@@ -250,7 +252,7 @@ describe(`POST ${ROUTES.conductorReassign}`, () => {
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({
       state: "awaiting_approval",
-      route: { agent: "claude-code", model: FABLE, effort: "low", minutes: 45, usd: 10 },
+      route: { agent: "claude-code", model: FABLE, effort: "medium", minutes: null, usd: null },
     });
     expect(res.body.route?.reason).toBe(
       `${before.route?.reason}; reassigned by the user to claude-code/hard_design`,
@@ -264,7 +266,7 @@ describe(`POST ${ROUTES.conductorReassign}`, () => {
     await syncAndRoute();
     const before = await ticket(7);
     for (const [agent, model, why] of [
-      ["codex", "default", "codex has no adapter yet"],
+      ["codex", "default", "codex is off in the registry"],
       ["devin", "default", "devin is off in the registry"],
       ["nobody", "default", 'no agent "nobody" in .istack/agents.yaml'],
       ["claude-code", "huge", 'claude-code has no model "huge"'],
@@ -283,7 +285,7 @@ describe(`POST ${ROUTES.conductorEffort}`, () => {
     const before = await ticket(7);
     const res = await decide(ROUTES.conductorEffort, 7, { effort: "high" });
     expect(res.status).toBe(200);
-    expect(res.body.route).toMatchObject({ effort: "high", model: OPUS, minutes: 45 });
+    expect(res.body.route).toMatchObject({ effort: "high", model: OPUS, minutes: null });
     expect(res.body.route?.reason).toBe(`${before.route?.reason}; effort high, set by the user`);
     for (const effort of ["max", "xhigh", undefined]) {
       expect((await decide(ROUTES.conductorEffort, 7, { effort })).status).toBe(400);
@@ -350,29 +352,29 @@ describe("a route pass after a waiting ticket's labels changed", () => {
     await syncAndRoute();
     await decide(ROUTES.conductorEffort, 7, { effort: "high" });
     // Retitled only: the route stands.
-    github = world({ ...issue(7, DOCS), title: "Renamed" }, issue(8, ["status:triage", "size:L"]));
+    github = world({ ...issue(7, DOCS), title: "Renamed" }, issue(8, NOBODYS));
     expect((await syncAndRoute()).routed).toEqual([]);
     expect((await ticket(7)).route?.effort).toBe("high");
 
     github = world(
-      issue(7, ["status:triage", "type:feature", "risk:medium", "complexity:high", "size:M"]),
-      issue(8, ["status:triage", "size:L"]),
+      issue(7, ["status:triage", "type:feature", "risk:medium", "complexity:medium", "size:M"]),
+      issue(8, NOBODYS),
     );
     const result = await syncAndRoute();
     expect(result.routed).toEqual([7]);
     const rerouted = await ticket(7);
     expect(rerouted).toMatchObject({
       state: "awaiting_approval",
-      route: { agent: "claude-code", effort: "medium", minutes: 120, usd: 25 },
+      route: { agent: "claude-code", effort: "medium", minutes: null, usd: null },
     });
     expect(rerouted.route?.reason).not.toContain("set by the user");
     expect((await syncAndRoute()).routed).toEqual([]); // and only once
 
-    github = world(issue(7, ["status:triage", "size:L"]), issue(8, ["status:triage", "size:L"]));
+    github = world(issue(7, NOBODYS), issue(8, NOBODYS));
     expect((await syncAndRoute()).needs_user).toEqual([7]);
     expect(await ticket(7)).toMatchObject({
       state: "needs_user",
-      route: { agent: null, reason: "size L: too big: split it" },
+      route: { agent: null, reason: expect.stringMatching(/→ no agent available$/) },
     });
   });
 });
@@ -397,7 +399,7 @@ describe("a store from before migration 4", () => {
       expect(first.routed).toEqual([7]);
       expect(first.tickets[0]).toMatchObject({
         state: "awaiting_approval",
-        route: { effort: "low", minutes: 45, usd: 10 },
+        route: { effort: "medium", minutes: null, usd: null },
       });
       expect(routeTickets(store, FAKE_REPO, input, new Date()).routed).toEqual([]);
     } finally {

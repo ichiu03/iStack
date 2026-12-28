@@ -34,13 +34,14 @@ for (const look of LOOKS) {
       await s.page.emulateMedia({ reducedMotion: "reduce" });
       const shown = (n: number) =>
         expect(s.by(IDS.ticket)).toHaveAttribute("data-ticket", `${REPO}#${n}`);
-      await shown(21);
+      await shown(23);
       await press("j");
       await shown(22);
       await expect(s.card(22)).toBeFocused();
       expect((await focused(s.page)).ring).toBe(true);
       await press("k");
-      await shown(21);
+      await shown(23);
+      await s.select(21);
 
       await press("a");
       await expect(s.cardIn("working", 21)).toBeVisible();
@@ -139,7 +140,8 @@ for (const look of LOOKS) {
       open,
     }) => {
       const s = await open({ look, issues: TICKETS });
-      await expect(s.card(23)).toBeVisible();
+      await s.select(21); // it has a model to ask about
+      await s.page.evaluate(() => (document.activeElement as HTMLElement).blur());
       await s.page.emulateMedia({ reducedMotion: "reduce" });
       const seen = new Set<string>();
       for (let step = 0; step < 25; step++) {

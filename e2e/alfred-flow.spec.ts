@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import { alfredWorld, draft } from "../test-support/alfred-bridge-fake.ts";
 import { engineEntry, launchApp } from "./build.ts";
-import { FITS, legible, misfits } from "./checks.ts";
+import { FITS, lastYes, legible, misfits } from "./checks.ts";
 import { IDS, LOOKS, TICKETS } from "./window.ts";
 
 type World = Awaited<ReturnType<typeof alfredWorld>>;
@@ -116,11 +116,19 @@ for (const look of LOOKS) {
     await page.keyboard.type("also at night"); // a space here once pressed a button
     await expect(input).toHaveValue("also at night");
     await expect(by(IDS.draft)).toHaveCount(2);
-    await expect(by(IDS.file)).toHaveText("File all 2");
+    await expect(by(IDS.file)).toHaveText("Yes to 1 of 2");
     expect(await scrollers(page)).toBe(1); // one over the other looks like two lists
     expect(world.alfred.sent("alfredRevise")).toEqual([]);
 
-    await by(IDS.file).click();
+    await by(IDS.file).dblclick(); // one yes, however often it is pressed
+    await expect(by(IDS.file)).toHaveText("Yes to 2 of 2");
+    await expect(by(IDS.alfredStatus)).toContainText(
+      "Nothing is filed yet. Ticket 2 of 2: Dark icons.",
+    );
+    expect(world.alfred.sent("alfredFile")).toEqual([]);
+    await expect(by(IDS.draft).nth(1)).toBeInViewport({ ratio: 0.5 }); // the one it asks about
+    await picture(page, look, "second-yes");
+    await lastYes(by(IDS.file), () => world.alfred.sent("alfredFile"));
     await expect(by(IDS.panel)).toHaveCount(0);
     await expect(by(IDS.alfredStatus)).toHaveText("2 tickets filed: #24, #25");
     await expect(input).toBeFocused();
@@ -192,6 +200,7 @@ for (const look of LOOKS) {
     const { world, page, app } = await start(look);
     const by = (id: string, more = "") => page.locator(`[data-testid="${id}"]${more}`);
     const input = by(IDS.input);
+    await by(IDS.card, `[data-ticket$="#21"]`).click(); // the one with done items
     const tall = async () => (await input.boundingBox())?.height ?? 0;
 
     const one = await tall();
@@ -200,8 +209,8 @@ for (const look of LOOKS) {
     await page.keyboard.press("Shift+Enter");
     await page.keyboard.type("Search first.");
     await expect(input).toHaveValue("Two things.\nSearch first.");
+    await expect.poll(tall).toBeGreaterThan(one + 15); // it grows a moment after the click
     const two = await tall();
-    expect(two).toBeGreaterThan(one + 15);
     await input.fill(DUMP.join(" "));
     const six = await tall();
     expect(six).toBeGreaterThan(two + 60);
@@ -331,7 +340,7 @@ for (const look of LOOKS) {
     for (const away of [false, true]) {
       const type = async () => {
         await input.fill(WORDS);
-        expect(await tall()).toBeGreaterThan(one + 80);
+        await expect.poll(tall).toBeGreaterThan(one + 80);
         if (away) await turnAway(WORDS);
       };
       await type();

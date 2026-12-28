@@ -5,6 +5,7 @@ import { appendFile, mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { readLines } from "../lines.ts";
+import { sameRepo } from "../repos.ts";
 
 export const SCHEMA_VERSION = 1;
 
@@ -22,10 +23,26 @@ export interface Tokens {
 }
 
 /**
+ * Whose a row is, in the ledger that all repos share. Left out for iStack's own, as in every row from
+ * before there were others, which an older version can then still read.
+ */
+interface OfRepo {
+  repo?: string;
+}
+
+/** What the rows of a repo carry of it; `own` is iStack's. */
+export const rowRepo = (repo: string, own: string): OfRepo =>
+  sameRepo(repo, own) ? {} : { repo: repo.toLowerCase() };
+
+/** Whether a row is `repo`'s: it says so, or it says nothing and that is iStack's own. */
+export const isOf = (row: OfRepo, repo: string, own: string): boolean =>
+  sameRepo(row.repo ?? own, repo);
+
+/**
  * One attempt at a ticket, behind one PR, or a conductor run that opened none (`pr` null,
  * outcome `failed`). Numbers, labels and ids only: never transcript text.
  */
-export interface AttemptRow {
+export interface AttemptRow extends OfRepo {
   v: typeof SCHEMA_VERSION;
   kind: "attempt";
   recorded_at: string;
@@ -48,7 +65,7 @@ export interface AttemptRow {
 }
 
 /** A later outcome for the attempt behind a PR, such as a revert. The latest one wins. */
-export interface OutcomeRow {
+export interface OutcomeRow extends OfRepo {
   v: typeof SCHEMA_VERSION;
   kind: "outcome";
   recorded_at: string;
@@ -68,23 +85,33 @@ export async function appendLine(path: string, line: LedgerLine | object): Promi
   await appendFile(path, `${JSON.stringify(line)}\n`);
 }
 
+/** Appends a line to the ledger, once it is one that can be read back: one that isn't would spoil it all. */
+export async function appendRow(path: string, row: LedgerLine): Promise<void> {
+  const error = fieldError(JSON.parse(JSON.stringify(row)), FIELDS[row.kind], REPO_FIELD);
+  if (error) throw new Error(`it can't go in the ledger: ${error}`);
+  await appendLine(path, row);
+}
+
 export async function readLedger(path: string): Promise<LedgerLine[]> {
   return (await readLines(path)).map((line, index) =>
-    checkedLine<LedgerLine>("Ledger", SCHEMA_VERSION, FIELDS, line, index + 1),
+    checkedLine<LedgerLine>("Ledger", SCHEMA_VERSION, FIELDS, line, index + 1, {
+      ...{ attempt: REPO_FIELD, outcome: REPO_FIELD },
+    }),
   );
 }
 
 /**
- * Each attempt (the latest row per PR, and every row without one) with its outcome set by the
+ * Each attempt (the latest row per PR of a repo, and every row without one) with its outcome set by the
  * latest line about its PR.
  */
 export function foldAttempts(lines: LedgerLine[]): AttemptRow[] {
-  const attempts = new Map<number | string, AttemptRow>();
+  const attempts = new Map<string, AttemptRow>();
   for (const [index, line] of lines.entries()) {
-    const attempt = line.kind === "attempt" ? { ...line } : attempts.get(line.pr);
+    const key = line.pr === null ? `line ${index}` : `${line.repo ?? ""}#${line.pr}`;
+    const attempt = line.kind === "attempt" ? { ...line } : attempts.get(key);
     if (!attempt) continue;
     attempt.outcome = line.outcome;
-    attempts.set(line.pr ?? `line ${index}`, attempt);
+    attempts.set(key, attempt);
   }
   return [...attempts.values()];
 }
@@ -139,6 +166,11 @@ const FIELDS: Record<LedgerLine["kind"], Record<string, Check>> = {
     sessions: texts,
   },
   outcome: { v: count, kind: text, recorded_at: time, pr: count, outcome },
+};
+
+/** What every kind of row may leave out. */
+const REPO_FIELD: Record<keyof OfRepo, Check> = {
+  repo: (v) => typeof v === "string" && /^[^/\sA-Z]+\/[^/\sA-Z]+$/.test(v),
 };
 
 /** The first field that is missing, unexpected or of the wrong type, or null if all are fine. */

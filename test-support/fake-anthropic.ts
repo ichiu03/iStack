@@ -27,6 +27,8 @@ export interface FakeAnthropic {
    * agent's conversation (one offering Bash; a reviewer's has none).
    */
   results: string[];
+  /** Everything it was sent, whole. */
+  asked: string[];
   close(): Promise<void>;
 }
 
@@ -96,9 +98,11 @@ export async function fakeAnthropic(
   script: (prompt: string, results: string[]) => Answer[],
 ): Promise<FakeAnthropic> {
   const results: string[] = [];
+  const asked: string[] = [];
   let requests = 0;
   const server: Server = createServer(async (request, response) => {
     const body = await bodyOf(request);
+    asked.push(JSON.stringify(body));
     // The main loop: an agent's, with Bash, or a reviewer's, which must answer in StructuredOutput.
     const offered = (name: string) => body.tools?.some((tool) => tool.name === name);
     const agent = offered("Bash");
@@ -120,7 +124,7 @@ export async function fakeAnthropic(
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   return {
     url: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
-    results,
+    ...{ results, asked },
     close: () =>
       new Promise((resolve) => {
         server.closeAllConnections();

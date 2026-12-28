@@ -32,11 +32,15 @@ import {
   replaced,
   type Sent,
   type Stopped,
+  sameTicks,
+  saysSomething,
+  ticked,
   troubleWith,
   typedFor,
   undone,
   unsettled,
   whatChanged,
+  yesFor,
 } from "./alfred-view.ts";
 import { barWords } from "./bar-words.ts";
 import { pack, unpack } from "./kept-words.ts";
@@ -58,6 +62,8 @@ export interface AlfredBridge {
 
 export interface AlfredHost {
   bridge: AlfredBridge;
+  /** Whether what he is asked about is on the page; it is when not said (frame.ts). */
+  shown?(): boolean;
   /** Something of this part's changed: the core draws again. */
   changed(): void;
   /** Opens or closes Alfred's panel; one that waits under another panel goes too. */
@@ -76,7 +82,7 @@ export interface AlfredHost {
 
 export interface AlfredPart {
   view(): { bar: BarView; alfred: AlfredView };
-  /** Handles type, send, dictate, answer, file, cancelAlfred and leaveChange; false for any other. */
+  /** Handles type, send, dictate, answer, tick, file, cancelAlfred and leaveChange; false for any other. */
   handle(intent: Intent): boolean;
   /**
    * The user pressed Send back on a ticket: the bar asks what to change in it, once he is free.
@@ -98,6 +104,8 @@ export interface AlfredPart {
   restore(unsent: string): void;
   /** The core's poll: called every time it reads the board. */
   poll(): Promise<void>;
+  /** He has come on show again: File it is held, as nobody has read these drafts yet. */
+  came(): void;
 }
 
 /**
@@ -114,6 +122,7 @@ export function alfredPart(window: AlfredHost): AlfredPart {
       words.goTo(beingChanged(now), typedFor(now), !active(now.state) && asksSoon());
       window.changed();
       const speaking = Boolean(now.state?.speaking);
+      if (window.shown?.() === false) return; // the chat on the page is another repo's
       if (speaking || held) holdReading(speaking);
       held = speaking;
     },
@@ -139,6 +148,8 @@ export function alfredPart(window: AlfredHost): AlfredPart {
   let toCancel: string | null = null;
   /** A second press of Cancel, meant for the change it stopped, must not drop the drafts too. */
   let keptUntil = 0;
+  /** A second press of a yes must not count for the next draft too. */
+  let nextYes = 0;
   let unreadFor: ReturnType<typeof setTimeout> | undefined;
   let newsFor: ReturnType<typeof setTimeout> | undefined;
   /** The words not sent yet, as last given to be kept. */
@@ -158,8 +169,13 @@ export function alfredPart(window: AlfredHost): AlfredPart {
     now.state = next;
     now.away = null;
     if (moved(before, next)) now.trouble = null;
+    if (before?.version !== next.version) {
+      now.yeses = 0;
+      nextYes = 0;
+    }
     settleSent(next);
     if (now.pending !== "cancel") settleCancel();
+    tellReplaced(before, next);
     if (active(next)) underWay(before, next);
     else if (!before) foundEnded(next);
     tellFiled(next);
@@ -197,6 +213,12 @@ export function alfredPart(window: AlfredHost): AlfredPart {
   function giveWay(revising: Revising, next: AlfredState): void {
     if (next.revises?.number !== revising.ticket.number) now.next = revising;
     now.revising = null;
+  }
+
+  /** The request on show was filed, but the engine's own next one took its place before this window saw. */
+  function tellReplaced(before: AlfredState | null, { after }: AlfredState): void {
+    if (!after || after.request !== before?.request) return;
+    host.filed(after.filed[0] ?? null, false);
   }
 
   /** Tells the core once of each lot of tickets filed, a failure part-way included. */
@@ -288,14 +310,33 @@ export function alfredPart(window: AlfredHost): AlfredPart {
     return troubleWith(kind, why, refused.status === null);
   }
 
-  /** Sends the bar's text. */
+  /** What the user was last shown: their ticks are for the question in it. */
+  const onScreen = (): Now => ({ ...now, state: seen });
+
+  /** Ticks a choice of the question on screen, or takes its tick away. */
+  function tick(choice: string): void {
+    const on = ticked(onScreen());
+    if (on && !now.pending && seen?.question) {
+      const others = on.filter((one) => one !== choice);
+      const next = others.length < on.length ? others : [...on, choice];
+      now.ticks = { question: seen.question.id, on: next };
+    }
+    host.changed(); // the box shows what is kept, whatever the press did to it
+  }
+
+  /** Sends the bar's text, and what is ticked. */
   async function send(): Promise<void> {
+    if (!saysSomething(onScreen())) return;
     dropHint();
     const { text: typed, revising, state } = now;
+    const ticks = ticked(onScreen());
     const before = { request: state?.request ?? null, said: fromUser(state).length };
     const ticket = revising?.ticket ?? null;
-    const message = { typed, pieces: words.sending(), ticket: ticket?.number ?? null, before };
-    const again = lost.some((one) => one.typed === typed);
+    const message = {
+      ...{ typed, pieces: words.sending(), ticked: ticks },
+      ...{ ticket: ticket?.number ?? null, before },
+    };
+    const again = lost.some((one) => one.typed === typed && sameTicks(one.ticked, ticks));
     lost.push(message);
     const sent = await deliver(() => post(message, ticket));
     if (again && !lost.length) now.trouble = null; // refused, as it had arrived the first time
@@ -303,12 +344,12 @@ export function alfredPart(window: AlfredHost): AlfredPart {
   }
 
   async function post(message: Sent, ticket: TicketKey | null): Promise<AlfredState> {
-    const { typed } = message;
+    const { typed, ticked } = message;
     const text = typed.trim();
     try {
       const next = await (ticket
         ? bridge.alfredRevise({ ...ticket, text })
-        : bridge.alfredSend({ text, ...about(seen) }));
+        : bridge.alfredSend({ text, ...about(seen), ...(ticked && { ticked }) }));
       took(message);
       return next;
     } catch (error) {
@@ -340,9 +381,21 @@ export function alfredPart(window: AlfredHost): AlfredPart {
     host.changed();
   }
 
+  /** Counts a press as the yes to the draft it was for; true once no draft is without one. */
+  function hasEveryYes(version: string): boolean {
+    const at = yesFor(now);
+    if (at === null) return true;
+    // Too soon is ignored, not held: File it would go, and Cancel come under the pointer instead.
+    if (Date.now() < nextYes || version !== now.state?.version) return false;
+    nextYes = Date.now() + UNREAD_MS;
+    now.yeses = at + 1;
+    return yesFor(now) === null;
+  }
+
   async function file(): Promise<void> {
     if (!canFile(now) || !seen?.request || !seen.version) return;
     const { request, version } = seen;
+    if (!hasEveryYes(version)) return host.changed();
     await write("file", () => bridge.alfredFile({ request, version }));
     host.changed();
   }
@@ -425,7 +478,7 @@ export function alfredPart(window: AlfredHost): AlfredPart {
   function giveBack(was: Stopped): void {
     if (!now.state || (now.state.phase === "cancelled" && now.state.filed.length)) return;
     const typed = cutFrom(was, now.state)
-      .filter((one) => one.from === "user" && !chosen.has(one.text))
+      .filter((one) => one.from === "user" && one.text && !chosen.has(one.text))
       .map((one) => one.text);
     if (typed.length) putInBar(typed.join("\n"), was.revises?.number ?? null);
   }
@@ -598,6 +651,8 @@ export function alfredPart(window: AlfredHost): AlfredPart {
         return () => canSend(now) && send();
       case "answer":
         return () => answer(intent.choice);
+      case "tick":
+        return () => tick(intent.choice);
       case "file":
         return file;
       case "cancelAlfred":
@@ -612,6 +667,7 @@ export function alfredPart(window: AlfredHost): AlfredPart {
   }
 
   return {
+    came: holdFile,
     view() {
       if (replaced(seen, now.state)) holdFile();
       seen = now.state;
@@ -621,8 +677,10 @@ export function alfredPart(window: AlfredHost): AlfredPart {
     handle(intent) {
       if (intent.do === "ticket") now.news = false; // it would lie over what they now look at
       const run = handler(intent);
+      // Enter on a box with nothing to send yet: the user goes on ticking from there.
+      const stays = intent.do === "send" && !canSend(now);
       run?.();
-      if (THEN_TYPE.includes(intent.do)) focusBar();
+      if (THEN_TYPE.includes(intent.do) && !stays) focusBar();
       return run !== null;
     },
     revise: (ticket, number) => revise({ ticket, number }),

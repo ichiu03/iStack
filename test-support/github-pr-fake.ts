@@ -44,6 +44,10 @@ export interface FakePrWorld {
   runs: FakeRun[];
   statuses: { sha: string; context: string; state: string }[];
   comments: FakeComment[];
+  /** Each job's log, by the job's id. */
+  logs?: Record<string, string>;
+  /** gh from before `--allow-escape-sequences`: it knows no such flag, and prints any log. */
+  oldGh?: boolean;
 }
 
 const json = (value: unknown) => JSON.stringify(value);
@@ -96,16 +100,34 @@ function addComment(world: FakePrWorld, body: string): string {
   return json(made);
 }
 
+const RAW = "--allow-escape-sequences";
+
+/** A job's log, refused as gh words it (2.103.2 with no flag, 2.89.0 with it). */
+function readLog(world: FakePrWorld, id: string, args: string[]): string {
+  const log = world.logs?.[id];
+  const raw = args.includes(RAW);
+  if (world.oldGh && raw) throw new Error(`unknown flag: ${RAW}`);
+  if (log === undefined) throw new Error("gh: Gone (HTTP 410)");
+  if (!world.oldGh && !raw && log.includes("\u001b"))
+    throw new Error(`the response contains terminal escape sequences; pass ${RAW}`);
+  return log;
+}
+
 /** Answers for `gh api`, by "METHOD path-pattern" within the repo. */
 const API: [
   string,
   RegExp,
-  (world: FakePrWorld, match: RegExpExecArray, body: string) => string,
+  (world: FakePrWorld, match: RegExpExecArray, body: string, args: string[]) => string,
 ][] = [
   [
     "GET",
     /^commits\/([0-9a-f]{40})\/status$/,
     (world, [, sha]) => json({ statuses: world.statuses.filter((one) => one.sha === sha) }),
+  ],
+  [
+    "GET",
+    /^actions\/jobs\/(\d+)\/logs$/,
+    (world, [, id = ""], _body, args) => readLog(world, id, args),
   ],
   ["GET", /^issues\/(\d+)\/comments$/, (world) => json([world.comments])],
   ["POST", /^issues\/(\d+)\/comments$/, (world, _match, body) => addComment(world, body)],
@@ -133,7 +155,7 @@ function apiCall(world: FakePrWorld, args: string[]): string {
   const body = args.find((arg) => arg.startsWith("body="))?.slice(5) ?? "";
   for (const [verb, pattern, answer] of API) {
     const match = pattern.exec(path.slice(prefix.length));
-    if (verb === method && match) return answer(world, match, body);
+    if (verb === method && match) return answer(world, match, body, args);
   }
   throw new Error(`unexpected gh call: gh ${args.join(" ")}`);
 }

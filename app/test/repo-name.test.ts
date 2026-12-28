@@ -25,7 +25,7 @@ describe.each(LOOKS)("in %s", (look) => {
   const drawn = (more: Partial<State>) =>
     drawView(buildView({ ...firstState(), look, ...more }, ALFRED, 0));
   const board = {
-    ...{ repo: REPO, tickets: [], shipped: 0, choices: [] },
+    ...{ repo: REPO, tickets: [], waiting: [], ready: [], shipped: 0, choices: [] },
     reviews: { state: "on", why: null },
   } as unknown as Board;
 

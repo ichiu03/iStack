@@ -5,7 +5,7 @@ for (const look of LOOKS) {
   test(`${look}: a restart opens the ticket that was open`, async ({ open }) => {
     const s = await open({ look, issues: TICKETS });
     const shown = s.by(IDS.ticket);
-    await expect(shown).toHaveAttribute("data-ticket", `${REPO}#21`);
+    await expect(shown).toHaveAttribute("data-ticket", `${REPO}#23`); // the most urgent
     await s.select(22);
     await s.restart();
     // The new window's, not `shown`, which is the closed one's.

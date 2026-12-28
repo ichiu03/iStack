@@ -131,11 +131,13 @@ export async function practiceWorld(port: number, look: string) {
   await windowGhBin(w.bin, files, repo);
   await inFront(w.bin, "gh", "gh-shim.ts", (fake) => [files.issues, fake, repo]);
   await inFront(w.bin, "claude", "claude-shim.ts", (fake) => [fake]);
-  await w.plan({ 901: ["held-pr"], 902: ["pr"], 903: ["fail", "pr"], 904: ["denied", "pr"] });
+  await w.plan({ 901: ["held-pr"], 902: ["pr"], 903: ["fail", "pr"], 904: ["pr", "denied", "pr"] });
 
   const store = openStore(file("conductor.db"));
   seedReady(repo, READY.number, HEAD, READY_TITLE)(store, w.dir);
   seedShipped(repo, 3, "Show the date on each item")(store, w.dir);
+  const question = { question: "Newest or oldest item first?", options: ["Newest", "Oldest"] };
+  store.keepTastes({ repo, number: 3, attempt: 1 }, [question]);
   seedMerged(store, w.dir, repo, 5, "Sort lists by when they changed");
   store.close();
   await writeLedger(file("ledger.jsonl"), LEDGER);

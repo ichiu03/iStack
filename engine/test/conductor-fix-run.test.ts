@@ -16,21 +16,29 @@ import {
   TICKET,
   type World,
 } from "../../test-support/review-world.ts";
+import type { TicketState } from "../src/api.ts";
 
 const FLOW = { timeout: 60_000 };
 let w: World;
 
 afterEach(() => w.close());
 
-/** A ticket waiting for approval of a fix of its PR, which the real adapter would make. */
-async function toFix(answers: unknown[], files: Record<string, string> = {}) {
+/**
+ * A ticket about to go on by itself with a fix of its PR, which the real adapter would make; or one that
+ * waits for the user, when its PR changes `files` only they may approve.
+ */
+async function toFix(
+  answers: unknown[],
+  files: Record<string, string> = {},
+  state: TicketState = "approved",
+) {
   const claude = scripted("claude", [answer("fix", ["blocker"]), ...answers]);
   w = await reviewWorld({ reviewers: [claude.reviewer], realFixes: true });
   Object.assign(w.files, files);
   await w.sync();
   await w.run();
   await w.review();
-  expect(w.ticket().state).toBe("awaiting_approval");
+  expect(w.ticket().state).toBe(state);
   return claude.seen;
 }
 
@@ -70,7 +78,8 @@ describe("a fix run", FLOW, () => {
   });
 
   it("has no packages installed outside the sandbox when its PR changed what pnpm reads", async () => {
-    await toFix([], { ".npmrc": "script-shell=/tmp/evil\n" });
+    // The guard holds that file, so the fix needs a yes first, which `run` gives.
+    await toFix([], { ".npmrc": "script-shell=/tmp/evil\n" }, "awaiting_approval");
     await fixClaude(w, PR_BODY);
     await w.run();
     expect(await brief()).toContain("the engine installed no packages: its PR changes .npmrc.");

@@ -2,6 +2,7 @@
 // screenshots, posted once and then updated in place. `.github/workflows/proof.yml` runs this with a
 // write token after CI finishes, so it reads only run metadata and artifacts through the API, and
 // everything it reads from them (job and step names, file names) is untrusted data.
+import { isSmallPr } from "./small-pr.ts";
 
 /** Starts the comment, so the next run finds and updates it instead of adding another. */
 export const MARKER = "<!-- istack:ci-proof -->";
@@ -228,10 +229,16 @@ async function screenshots(github: GitHub, repo: string, runId: number) {
   }
 }
 
-/** The open PRs from this repo that contain `sha`, whatever their head is now. */
+/**
+ * The open PRs from this repo that contain `sha`, whatever their head is now. Not a ticket's small ones: the
+ * guard and the proof are for what goes on to `main`, `build/…` or any other branch but a ticket's own.
+ */
 export async function openPulls(github: GitHub, repo: string, sha: string): Promise<Pull[]> {
   const pulls = await github.get<Pull[]>(`/repos/${repo}/commits/${sha}/pulls?per_page=100`);
-  return pulls.filter((pull) => pull.state === "open" && pull.head.repo?.full_name === repo);
+  return pulls.filter(
+    ({ state, head, base }) =>
+      state === "open" && head.repo?.full_name === repo && !isSmallPr(head.ref, base?.ref),
+  );
 }
 
 /** The open PR this run tested: from this repo, with the run's commit still its head. */

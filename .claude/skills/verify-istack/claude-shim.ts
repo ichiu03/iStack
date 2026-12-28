@@ -9,6 +9,7 @@ import { setTimeout } from "node:timers/promises";
 interface Said {
   from: "user" | "alfred";
   text: string;
+  ticked?: string[];
 }
 
 const [worker = "", ...args] = process.argv.slice(2);
@@ -44,16 +45,24 @@ const title = (text: string) => {
   return one.charAt(0).toUpperCase() + one.slice(1);
 };
 
+/** All of the choices can be true when the request has "tick" in it, or one of them. */
+const kindFor = (first: string, [best = ""]: string[]) =>
+  /tick/i.test(first)
+    ? { kind: "tick_all", recommended: [best] }
+    : { kind: "pick_one", recommended: [] };
+
 /** One question about a request of under five words, else one draft, or two when it says "two tickets". */
 function reply(said: Said[], changes: boolean) {
   const [first = ""] = said.filter(({ from }) => from === "user").map(({ text }) => text);
-  const last = said.at(-1)?.text ?? "";
+  const { text: typed = "", ticked = [] } = said.at(-1) ?? {};
+  const last = [...ticked, typed].filter(Boolean).join("; ");
   const asked = said.some(({ from }) => from === "alfred");
   if (!asked && !changes && words(first).length < 5) {
     const voice = after("--append-system-prompt").includes("Voice mode is on");
     const choices = ["That it's fast", "That it's simple", "That it never breaks"];
     const text = "Practice question: what matters most here?";
-    return { say: "", question: { text, choices: voice ? [] : choices }, drafts: [] };
+    const question = { text, choices: voice ? [] : choices, ...(!voice && kindFor(first, choices)) };
+    return { say: "", question, drafts: [] };
   }
   const goal = said.length > 1 ? `${title(first)} (${last}).` : `${title(first)}.`;
   const drafts = [{ title: title(first), body: ticket(goal) }];
