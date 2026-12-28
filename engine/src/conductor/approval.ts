@@ -19,7 +19,15 @@ import { plain } from "../review/plain.ts";
 import { isAgain } from "./again.ts";
 import { piecesWaiting } from "./piece-words.ts";
 import { okayPlan, planPart, planStep, planView } from "./plan.ts";
-import { explainRoute, pickedEffort, pickedModel, type RoutingInput, toUser } from "./route.ts";
+import {
+  explainRoute,
+  heardYes,
+  pickedEffort,
+  pickedModel,
+  type RoutingInput,
+  toUser,
+  withoutHeard,
+} from "./route.ts";
 import { onTicket, Refusal, type TicketStore } from "./store.ts";
 import { missedPick, picksOf, queuedTastes } from "./taste.ts";
 import { fixesAsked } from "./verdict.ts";
@@ -176,6 +184,32 @@ export const approve = (
 ): ApprovedTicket =>
   sayYes(store, key, { version, input, now, start, notes: (ticket) => okayPlan(store, ticket) });
 
+/** The user's yes on a call to the ticket they heard: their words, and why it may not start by them. */
+interface Heard {
+  version: string;
+  words: string;
+  /** Looked at in the transaction that approves, so that no other text gets the yes. */
+  holdsBack(ticket: RoutedTicket): string | undefined;
+}
+
+/** Approves and starts a waiting ticket as `approve` does, on a call (call-yes.ts); its route's reason keeps the words. */
+export const approveHeard = (
+  store: TicketStore,
+  key: TicketKey,
+  { version, words, holdsBack }: Heard,
+  input: RoutingInput,
+  now: Date,
+): ApprovedTicket => {
+  const notes = (ticket: RoutedTicket) => {
+    const why = holdsBack(ticket);
+    if (why) throw new Refusal(409, why);
+    const { agent, model, effort, reason } = ticket.route as Route;
+    const said = `${reason}${heardYes(words)}`;
+    store.updateRoute(key.repo, key.number, { agent, model, effort, reason: said });
+  };
+  return sayYes(store, key, { version, input, now, start: true, notes });
+};
+
 /**
  * Has the plan that waits for the user changed as they say: approved and queued as `approve` does, but
  * for a run that plans again. Refuses (409) a ticket with no plan waiting.
@@ -212,6 +246,32 @@ export const unapprove = (store: TicketStore, key: TicketKey, now: Date) =>
     takeBack(store, ticket, now),
   );
 
+/**
+ * Gives the user a ticket whose open PR they said "stop" to on a call, and drops their yes, so that nothing fixes it,
+ * checks it or merges it by itself; answers whether it did. Refuses (409) once GitHub was asked to merge it.
+ */
+export const keepFromMerging = (store: TicketStore, key: TicketKey, now: Date): boolean =>
+  store.transaction(() => {
+    const ticket = store.routedTicket(key.repo, key.number);
+    const pr = prOf(store, key);
+    if (!ticket || pr === null || !["awaiting_approval", "in_review"].includes(ticket.state))
+      return false;
+    if (store.undoneMerges(key).some((one) => one.pr === pr)) return false; // no longer open
+    if (store.merge(key.repo, pr)?.state === "merging") {
+      throw new Refusal(409, `PR #${pr} is being merged right now, so it is too late to stop it`);
+    }
+    store.dropYes(ticket);
+    toUser(store, ticket, `you stopped it on a call; its PR is #${pr}`, now);
+    return true;
+  });
+
+/** Has a route's reason say no longer that the user approved it on a call. */
+function dropHeard(store: TicketStore, { repo, number, route }: RoutedTicket): void {
+  if (!route) return;
+  const { agent, model, effort, reason } = route;
+  store.updateRoute(repo, number, { agent, model, effort, reason: withoutHeard(reason) });
+}
+
 function takeBack(store: TicketStore, ticket: RoutedTicket, now: Date): void {
   const { repo, number } = ticket;
   const look = store.lastLook(repo, number);
@@ -226,6 +286,7 @@ function takeBack(store: TicketStore, ticket: RoutedTicket, now: Date): void {
   }
   if (used) store.dropYes(ticket);
   else store.undoYes(ticket);
+  dropHeard(store, ticket);
   store.takePlanBack(ticket);
   if (look) toUser(store, ticket, look.why, now);
 }
@@ -239,8 +300,10 @@ export const stopTicket = (store: TicketStore, { repo, number }: TicketKey, now:
   store.transaction(() => {
     const ticket = store.routedTicket(repo, number);
     if (!ticket) throw new Refusal(404, `no ticket ${repo}#${number}`);
-    if (ticket.state === "running") store.dropYes(ticket);
-    else if (ticket.state === "approved" && goesOnAlone(store, ticket))
+    if (ticket.state === "running") {
+      store.dropYes(ticket);
+      dropHeard(store, ticket);
+    } else if (ticket.state === "approved" && goesOnAlone(store, ticket))
       takeBack(store, ticket, now);
     else throw new Refusal(409, "no work is going on it now");
     return store.routedTicket(repo, number) as RoutedTicket;

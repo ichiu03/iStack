@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # File Alfred's ticket drafts as GitHub issues. Dry run unless --file is given.
-# Usage: file-drafts.sh <drafts dir> [--file] [--only <NN>] [--create-labels] [--to <owner>/<name>]
+# Usage: file-drafts.sh <drafts dir> [--file] [--only <NN>] [--create-labels] [--to <owner>/<name>] [--start "<words>"]
 #   --file           create the issues (only after the user's yes to each)
+#   --start          on a call, with --file and --only: the user's yes to that draft starts its work too. <words> is
+#                    what they said, as they said it. Says whether it started, or why it waits for Approve. For a
+#                    draft filed before, it only does that
 #   --to             the repo the user said yes to. With another repo in iStack's settings the dry run says which
 #                    one they go to and who can read it, and nothing is filed without this
 #   --only <NN>      check and file draft NN alone; the others may still be unfinished
@@ -14,20 +17,22 @@
 # iStack's engine checks that itself before it runs this, and says so with ISTACK_NAMES_CHECKED.
 set -euo pipefail
 
-usage() { echo "usage: file-drafts.sh <drafts dir> [--file] [--only <NN>] [--create-labels] [--to <owner>/<name>]" >&2; exit 2; }
+usage() { echo "usage: file-drafts.sh <drafts dir> [--file] [--only <NN>] [--create-labels] [--to <owner>/<name>] [--start \"<words>\"]" >&2; exit 2; }
 [ $# -ge 1 ] || usage
 dir="$1"; shift
-do_file=false; create_labels=false; only=""; to=""
+do_file=false; create_labels=false; only=""; to=""; words=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --file) do_file=true ;;
     --create-labels) create_labels=true ;;
     --only) only="${2:-}"; [[ "$only" =~ ^[0-9]+$ ]] || { echo "--only needs a draft's number" >&2; usage; }; shift ;;
     --to) to="${2:-}"; [[ "$to" == */* ]] || { echo "--to needs a repo, as owner/name" >&2; usage; }; shift ;;
+    --start) words="${2:-}"; [[ "$words" == *[![:space:]]* ]] || { echo "--start needs what the user said" >&2; usage; }; shift ;;
     *) echo "unknown argument: $1" >&2; usage ;;
   esac
   shift
 done
+if [ -n "$words" ] && { ! $do_file || [ -z "$only" ]; }; then echo "--start goes with --file and --only" >&2; usage; fi
 if [ -z "${ISTACK_NAMES_CHECKED:-}" ]; then
   # shellcheck source=whose.sh
   source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/whose.sh"
@@ -203,6 +208,34 @@ for f in "${drafts[@]}"; do
   echo "$nn ${url##*/}" >> "$state"; made="$made$nn "
   echo "filed #${url##*/}: $title  $url"
 done
+
+# Has iStack start draft $only by the user's yes, if it has the ticket as they heard it, and says what came of it.
+start() {
+  local n went said why code=0
+  . "$(dirname "$0")/engine.sh"
+  about="$(whose)"; about="${about:-$(own_repo)}"  # always by name, as in autopilot.sh
+  n="$(num_of "$only")"
+  went="$(cat "$dir/repo.txt" 2>/dev/null || echo "$about")"; went="$(lower <<< "$went")"  # none before 2026-12-25
+  subst "$tmp/$only.body" > "$tmp/heard"
+  if [ "$went" != "$about" ]; then why="it is in $went, and this call is about $about"
+  elif grep -qE '#T[0-9]+' "$tmp/heard"; then why="it names a ticket that isn't filed yet"
+  else
+    said="$(ticket "$n" title@ "$tmp/$only.title" type "$(sed -n 's/^type://p' "$tmp/$only.labels")" \
+      body@ "$tmp/heard" words "$words" asker# "$$" | ask /conductor/heard 2> "$tmp/err")" || code=$?
+    [ $code -ne 0 ] || ( says <<< "$said" 2>/dev/null ) || code=3
+    case $code in
+      0) return ;;
+      3) echo "#$n is filed, but iStack didn't answer, so it may have started. Look in the window."; return ;;
+    esac
+    why="$(perl -ne 's/^Not done: //; s/^(iStack isn\x27t open),.*/$1/; s/^not found$/the iStack that is open is too old for that/;
+      s/\.?\s*$//; print; exit' "$tmp/err")"
+  fi
+  case "$made" in
+    *" $only "*) echo "#$n is filed, but not started: $why. It waits for Approve in the window." ;;
+    *) echo "#$n was filed before, and nothing was started now: $why. Look at it in the window." ;;
+  esac
+}
+[ -z "$words" ] || start
 
 # Pass 2: fill in references to drafts that were filed after the issue that mentions them. Each
 # issue's text is read just before it is written, so what the user changed there meanwhile is kept.

@@ -14,7 +14,7 @@ export { dayStart } from "./day-spend.ts";
 
 import { planStep } from "./plan.ts";
 import { ownWait, settleQuestions } from "./questions.ts";
-import { macNeed, type RoutingInput, refreshTerms, toUser } from "./route.ts";
+import { macNeed, type RoutingInput, refreshTerms, toUser, withoutHeard } from "./route.ts";
 import type { StartWait } from "./start-rows.ts";
 import { type NewAttempt, onTicket, Refusal, type TicketStore } from "./store.ts";
 import { changeOf, queuedTastes } from "./taste.ts";
@@ -443,7 +443,7 @@ function sendBack(store: TicketStore, ticket: RoutedTicket, why: string, now: Da
       agent,
       model,
       effort,
-      reason: `${route.reason}; not started: ${why}`,
+      reason: `${withoutHeard(route.reason)}; not started: ${why}`,
     });
   }
   store.setState(repo, number, "awaiting_approval", now);

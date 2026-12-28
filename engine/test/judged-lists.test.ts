@@ -12,6 +12,7 @@ const FOLDER = "engine/src/conductor/";
 const NAMED = [
   ...[
     "browser.ts",
+    "call-yes.ts",
     "check-lines.ts",
     "clashes.ts",
     "claude-worker.ts",

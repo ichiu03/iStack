@@ -70,7 +70,7 @@ process calls the engine.
   loop), `board.ts` (the one-page window's data), `merges.ts` (`Merges`: the watch that merges by
   itself, and `readiness`, whether a PR may be), `merge-rows.ts` (its `merges` and `merge_facts` tables),
   `merged-words.ts` (what the ticket and the report say of one it merged), `autopilot.ts` (what autopilot would cover, turning it on and
-  off), `autopilot-words.ts` (which words on a call turn it on), `autopilot-rows.ts` (its `autopilots` and `autopilot_tickets` tables), `autopilot-work.ts` (whether
+  off), `autopilot-words.ts` (which words on a call turn it on), `call-yes.ts` (which start a ticket just filed there, and whether they may), `autopilot-rows.ts` (its `autopilots` and `autopilot_tickets` tables), `autopilot-work.ts` (whether
   anything is left for it), `autopilot-watch.ts` (`AutopilotWatch`: ends it, and has the night's report
   made), `awake.ts` (keeps the Mac awake),
   `risk.ts` (a finished change's risk by its files, and whether it can be undone), `one-way-rows.ts`
@@ -369,6 +369,8 @@ process calls the engine.
 - Calls on screen (`GET /calls`, `POST /calls/answer`): `engine/src/calls/`, the skill's
   `typed-answers.sh`, `app/src/window/core-call.ts`; the looks share `looks/call-parts.ts` and its layout
   in `app/static/base.css`.
+- A yes on a call starts the work (`POST /conductor/heard`, `/conductor/heard/stop`): `conductor/call-yes.ts`, the skill's `file-drafts.sh
+  --start` and `stop.sh`.
 - Drafts from agents (`GET /drafts`, `POST /drafts/file|drop|retry|seen`): `engine/src/problems/`, the
   skill's `agent-drafts.sh`, `app/src/window/core-problems.ts` in the card of `core-call.ts`; the looks
   share `looks/problem-parts.ts`.
@@ -402,7 +404,7 @@ process calls the engine.
   `undo-words.ts`, `main-checks.ts`, `pr-waits.ts`, `named-tests.ts`, `okayed-tests.ts`, `check-lines.ts`,
   `switched-off.ts`, `switched-off-rows.ts`, `risk.ts`, `reviews.ts`, `review-judge.ts`, `review-rows.ts`,
   `questions.ts` (what checkers read of the user's answers),
-  `trivial.ts`, `trivial-rows.ts`, `outside-review.ts`, `outside-review-rows.ts`, `branch-files.ts`, `verdict.ts`, `group.ts`, `awake.ts`, `skill-edit.ts`, `proof-brief.ts`, `wanted-proof.ts`, `proof-desk.ts`, `package-desk.ts`, `asks.ts`, `prove-tool.ts`, `browser.ts`, `claude-worker.ts`, `secrets.ts`,
+  `trivial.ts`, `trivial-rows.ts`, `outside-review.ts`, `outside-review-rows.ts`, `branch-files.ts`, `verdict.ts`, `group.ts`, `awake.ts`, `skill-edit.ts`, `proof-brief.ts`, `wanted-proof.ts`, `proof-desk.ts`, `package-desk.ts`, `asks.ts`, `prove-tool.ts`, `browser.ts`, `call-yes.ts` (which words on a call start a ticket), `claude-worker.ts`, `secrets.ts`,
   `isolation.ts` (it runs the secret scan), `left-out.ts` and `put-back.ts` (what is saved of a killed run, and
   how it comes back) and every `piece*.ts`, `planted*.ts`, `evidence*.ts`, `cloud-*.ts` and `autopilot*.ts`; `engine/src/prove/`, what
   proves a change in a web app; `engine/src/try/lock.ts`, the sandbox a pull request is
@@ -1262,7 +1264,8 @@ What keeps them apart:
     moves an `approved` ticket back to `awaiting_approval`, route unchanged, any start of it cancelled, and what was approved with
     it as it was before ("One agent per ticket"). Reassign takes an agent and a model key, refused (400) unless it is
     one of the choices; effort is low, medium or high only. Both keep the state and append to the
-    reason ("reassigned by the user to claude-code/hard_design", "effort high, set by the user").
+    reason ("reassigned by the user to claude-code/hard_design", "effort high, set by the user"), as a yes on a
+    call does until it is taken back ("approved by the user on a call: “yes”").
     Send back moves to `needs_user` with the reason "sent back by the user; it was: …". The report
     lists such a ticket under what waits, never under "Stopped or failed".
   - An approved ticket waits in `approved` until the user presses Run, unless its approval asked to
@@ -1403,7 +1406,8 @@ What keeps them apart:
 - Starts (`starts.ts`): `POST /conductor/approve` with `start: true` approves and, in the same
   transaction, queues a row in `starts` due `UNDO_MS` (6 s) later; its answer has that `start`, so
   the window can time the undo by its `at`. 503, approving nothing, when the
-  engine can't run workers. The window sends it with each yes.
+  engine can't run workers. The window sends it with each yes. The user's yes on a call queues its start the same way
+  (Calls, "A yes starts the work").
   - The engine looks every second for due rows, paused work first, then first come first, and launches each as Run does, so
     an edited or closed issue goes back before any limit is checked. One at a limit is noted (`slot`,
     `daily_limit`, whose `why` says in plain words what is spent and when there will
@@ -3949,8 +3953,8 @@ measures iStack, not them, so no page shows the time while it is read.
   ticket gets no reframe, only the questions it opens.
 - In a terminal, unfinished drafts and their open questions (`open.md`) wait in `.alfred/drafts/`, and the
   next session opens by reading them. In the app the request itself waits in the store.
-- Each ticket takes its own yes. In a terminal `file-drafts.sh --file --only <NN>` files the one that has
-  it, in the repo of the folder it runs in. So with another repo in the settings, on or off, its dry run asks
+- Each ticket takes its own yes. In a terminal `file-drafts.sh --file --only <NN> --start "<words>"` files the one that has
+  it, in the repo of the folder it runs in, and has iStack start it (Calls, "A yes starts the work"). So with another repo in the settings, on or off, its dry run asks
   GitHub which repo that is and who can read it, and it files nothing unless `--to` names that one. In the window
   File it counts a yes per draft (`yesFor` in `alfred-view.ts`) and only the last one sends `POST /alfred/file`, so until then any draft can still be changed, which starts the count again.
 - One request at a time per repo: `thinking` to `asking` or `drafted`, to `filing`, to `filed`, or
@@ -4201,6 +4205,33 @@ never talks to it and can't tell whether one is on: it reads the drafts folders 
   no key says yes to a ticket.
 - **No yes here.** Filing is still one spoken yes per ticket, on the call; the window says so where a
   button would be.
+- **A yes starts the work.** The user's yes to the ticket they just heard files it, approves exactly that text and queues
+  its start, with the time to undo of an approval in the window (decided 2026-12-27). `file-drafts.sh --start` sends the
+  draft as it filed it, with their words, to `POST /conductor/heard`. The engine reads the ticket from GitHub, for 10
+  seconds at most, routes it, and approves by the window's own code (`approveHeard`, in `approval.ts`), so what refuses an approval there does
+  here. `holdsBack` (`conductor/call-yes.ts`) adds three things, in the same transaction: the ticket's title, text and labels must be the
+  draft's (`isDraft`, as for a corrected draft), it must never have been worked on, as a fix, a plan or a picked answer may be what waits
+  then, and its risk must be low or medium. High risk waits for Approve, whose press the user
+  gives with the ticket on screen. One that can't be undone starts, as it does in the window: what waits there is its merge.
+  - Whatever isn't started waits for Approve, and the script says so with why, also when iStack is closed or
+    GitHub doesn't show the ticket in time (`notStarted`, which looks where the ticket is now: one that has the user's yes already is said to). A
+    started one that waits for another ticket, a limit or its repo is said to. A ticket that names a draft not filed yet waits too, as its text
+    changes once that is.
+  - **Every end is one true sentence.** "Not started" is said only when iStack couldn't be asked or said so itself. When its answer never came,
+    the work may have started, and that is what is said (`ask` in `engine.sh` tells the two apart, for every script). For a ticket filed before
+    this run the script alone never says that it waits.
+  - Nothing is approved once the script that asked is gone (`asker`, its pid), or once they said "stop" while GitHub was read (`untilStop`).
+  - The words have to be a plain yes to starting it, part by part, by a short list like autopilot's (`readYes`). "File it" is a yes to filing alone, "okay"
+    beside a goodbye or thanks is none, and words that point ("that one") may be about another ticket. They are kept in the route's reason, which
+    the ticket's page shows, until that yes is taken back. Run again, the script files nothing twice, so a yes said after that still starts it.
+  - Whose yes it is and who can reach the route is as for autopilot ("Who can reach that"): no worker, checking agent, tried
+    pull request or web page can. The skill says that only the user's own words on the call are one.
+  - It is about the repo of the call's folder alone, by name (`whose.sh`): a ticket filed in any other isn't started.
+  - `stop.sh <number>` takes the yes back (`stopHeard`): as Undo does before the run is claimed, else as Stop does. A ticket whose PR is open by
+    then is given to the user (`keepFromMerging`), so that nothing checks, fixes or merges it by itself; that is refused once GitHub was
+    asked to merge it. One already merged loses its yes, so that it isn't tried again if it is undone. Of a run in the cloud the end
+    comes later: a fix that began and has no yes any more waits for a new one then, also once nothing is left to fix (`#fixWaiting`).
+  - A new ticket from an agent's draft (`agent-drafts.sh --yes`) is still filed by the window's own way, and waits for Approve.
 
 ## Problems become drafts
 A run can report that its ticket is wrong, unclear or impossible, and list other problems it came across

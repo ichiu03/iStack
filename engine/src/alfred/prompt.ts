@@ -20,7 +20,8 @@ for a terminal session; follow them, except where this section differs.
   - what you ask: "question" set, "drafts" empty, "say" empty;
   - drafts: "question" null, "drafts" with one entry per ticket, and "say" with each ticket back in one
     spoken sentence, in order, with its risk, whether it can't be undone and each existing test it
-    changes and why, then any pushback and your guesses. The user gives each its own yes in the window.
+    changes and why, then any pushback and your guesses. The user gives each its own yes in the window,
+    which only files it: work starts once they approve it there.
 - Reframe first, then grill, as the rules say. Your first answer is a question whose text is the reframe
   and then your first question, under 1,000 characters in all, unless the user has already ended the
   questions or every job skips the grilling: then "say" starts with the reframe. Otherwise "say" starts

@@ -5,7 +5,7 @@ import { plain } from "../review/plain.ts";
 import { Refusal } from "./store.ts";
 
 /** A pattern for the whole of a part, its spaces written as they are read. */
-const whole = (pattern: string) => new RegExp(`^(?:${pattern})$`);
+export const whole = (pattern: string) => new RegExp(`^(?:${pattern})$`);
 
 const PILOT = "(?:the )?auto[- ]?pilot(?: mode)?";
 const FOR =
@@ -31,13 +31,16 @@ const OPENS =
 /** A request put as a question is still one; any other question isn't. */
 const ASKS = /^(?:(?:ok|okay|alfred|please)\W+)*(?:can|could|would|will) you\b/;
 const NAMED = /\b(?:auto[- ]?pilot|bed|bed ?time|sleep|good ?night)\b/;
-const MOST_WORDS = 300;
+export const MOST_WORDS = 300;
+
+/** What they said, as the phrases here are written. */
+export const spoken = (words: string) => words.toLowerCase().replace(/[\u2018\u2019]/g, "'");
 
 /**
  * What they said, in parts: at each mark and each "and", "so" and "then". Quote marks stay in, so what is in
  * them, someone else's words, is none of the phrases above.
  */
-const partsOf = (words: string) =>
+export const partsOf = (words: string) =>
   words
     .split(/[.,;:!?\n\u2013\u2014]+|\b(?<!go ahead )(?:and|so|then)\b/)
     .map((part) => part.replace(/\s+/g, " ").trim());
@@ -48,7 +51,7 @@ const says = (part: string, what: RegExp) => what.test(part) || what.test(part.r
 /** What the user said on a call, if that plainly asks for autopilot; else why it can't count as their yes. */
 export function readWords(said: string): { words: string; bed: boolean } {
   const words = plain(said, said.length).trim();
-  const read = words.toLowerCase().replace(/[\u2018\u2019]/g, "'");
+  const read = spoken(words);
   const parts = partsOf(read);
   const bed = parts.some((part) => says(part, BED));
   const asked = bed || parts.some((part) => says(part, ASKED));

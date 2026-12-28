@@ -9,8 +9,10 @@ import {
   bothRepos,
   SOON,
 } from "../../test-support/both-repos-world.ts";
+import { bodyOf, callFiling } from "../../test-support/call-filing.ts";
+import { issue } from "../../test-support/github-fake.ts";
 import { ASKED } from "../../test-support/question-file.ts";
-import { OWN, SECOND } from "../../test-support/repo-pair.ts";
+import { ON, OWN, SECOND } from "../../test-support/repo-pair.ts";
 import { seedProblem } from "../../test-support/review-seed.ts";
 import { callCopy } from "../../test-support/rough-claude.ts";
 import { runSkillScript } from "../../test-support/skill-script.ts";
@@ -159,3 +161,38 @@ it("drops another repo's draft with that one's own copy of the skill too", SCRIP
   const { said } = await say("agent-drafts.sh", ["--drop", ...(await ids())]);
   expect([said, await ids()]).toEqual(["Dropped.", []]);
 });
+
+it(
+  "starts and stops the ticket of the call's repo, not the one like it in the other",
+  SCRIPTS,
+  async () => {
+    const world = await bothRepos({ held: true, settings: ON });
+    b = world;
+    const env = { ISTACK_SETTINGS: world.file("settings"), FIRST: "7" };
+    const call = await callFiling(world.file("a-call"), SECOND, env);
+    const labels = ["status:triage", "type:docs", "risk:low"];
+    const same = { ...issue(7, labels, { title: "Sort the list" }), body: bodyOf() };
+    for (const { github } of [world.own, world.second]) github.issue = same;
+    await world.sync();
+    await expect.poll(() => world.state(SECOND), SOON).toBe("awaiting_approval");
+    await call.draft("01");
+    const { port } = world.engine();
+    const states = () => [OWN, SECOND].map((repo) => world.state(repo));
+
+    const { said } = await call.file(port, "01", "yes", "--to", SECOND);
+    expect(said).toContain("#7 is filed, and starts now.");
+    expect(states()).toEqual(["awaiting_approval", "approved"]);
+    expect(await call.run("stop.sh", ["7"], port)).toMatchObject({ code: 0 });
+    expect(states()).toEqual(["awaiting_approval", "awaiting_approval"]);
+
+    // While something is wrong with their repo nothing starts there, so it says that instead.
+    world.second.trouble = "no lockfile";
+    world.pass(3 * 60_000);
+    await expect.poll(async () => (await world.repos()).repos[1]?.wrong, SOON).toBeTruthy();
+    const later = await call.file(port, "01", "yes", "--to", SECOND);
+    expect(later.said).toContain(
+      `#7 is filed, and has your yes, but can't start yet: ${SECOND} has no pnpm-lock.yaml at its top`,
+    );
+    expect(later.said).not.toContain("starts now");
+  },
+);
