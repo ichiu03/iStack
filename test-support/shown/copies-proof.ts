@@ -44,7 +44,7 @@ put(join(repo, ".gitignore"), "node_modules\n");
 put(join(repo, "node_modules/dep/index.js"), "");
 git("add", ".");
 git("-c", "user.name=proof", "-c", "user.email=proof@example.com", "commit", "-qm", "start");
-put(join(run.tmp, "bin/pnpm"), '#!/bin/sh\nshift\nexec npm run --silent "$@"\n');
+put(join(run.tmp, "bin/pnpm"), '#!/bin/sh\nshift 2\nexec npm run --silent "$@"\n');
 await placePlaybooks(playbooks);
 await placeFiles(playbooks, await readCopiesTool({ dir: repo, log }, ["test"]));
 

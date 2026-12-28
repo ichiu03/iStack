@@ -2160,20 +2160,27 @@ has no part in it but to put it there and to delete the copies, so it is the sam
 setting of a run is any wider for it.
 - `make <name>=<files or folders> ...` takes all the parts before any starts, 2 or 3 of them: up to two runs may be at work on
   the Mac, and each helper runs tests. It refuses two that overlap (as a Mac's disk sees names, in any case), and files that many want
-  and so are the lead's alone (`SHARED`: `package.json`, lockfiles, migrations, generated files, by their names), and a clone with work not committed.
+  and so are the lead's alone (`SHARED`: `package.json`, lockfiles, migrations, generated files, by their names), a clone with work not committed, and a
+  repo with no script to check a part by.
 - A copy is in the run's outbox, `copies/<name>`: the files of the lead's last commit, and a real copy of each `node_modules` the clone
   has (338 MB of iStack's own took 0.7 s on Linux; a Mac's disk should share the blocks, which wasn't tried), so tests run in it with no network and no two runs of
-  them write in one folder. It has **no git folder**. Two reasons: nothing in it can then be run or followed by git, whatever an agent
+  them write in one folder. pnpm 9 and 10 write the clone's path in the programs in `.bin`, which would then look for packages in the clone: it is put right (`moved`).
+  It has **no git folder**. Two reasons: nothing in it can then be run or followed by git, whatever an agent
   plants there, as all git goes by the clone's own folder, whose settings and hooks the sandbox keeps; and Claude Code's sandbox (2.1.358) makes
   `.git/worktrees` read-only, so `git worktree add` fails there. So a check that asks git about the repo fails in a copy: that part is built in the clone.
-- `run <name> <script>` starts one of the scripts the run may start, in the copy (a helper can't `cd`). `diff <name>` shows the lead what was made.
+- `run <name> <script>` starts one of the scripts the run may start, in the copy (a helper can't `cd`), and `remove <name> <file>` deletes a file there (nor may it `rm`).
+  `diff <name>` shows the lead what was made.
 - `join <name> --message … --check "<script> …"`:
-  1. What changed must be all its own files, none that is the lead's alone, no link or repository, and no file that changed on the lead's branch since.
+  1. What changed must be all its own files, none that is the lead's alone, no link or repository, no file turned into a folder or back, no name that differs from
+     another in case alone (on a Mac also a rename that changes only that), and no file that changed on the lead's branch since.
      Else it is refused for good, with why, and is done again in the clone, on top of the rest; its copy stays, to read.
-  2. The copy is brought up to the lead's last commit, so it *is* the joined code, and the checks run there. When one fails, the clone hasn't
-     been touched, and the part can be put right in its copy.
+  2. The checks run in a folder made of the joined code alone (`copies/all-joined`): the lead's last commit with this part in it, and the clone's packages. So one that
+     passes only with what the part's own copy has, such as a file the repo ignores, fails. Those files are named, and the copy stays while it has any. Its own checks run, then those
+     that the parts joined before it were joined by, as it may have broken one. A check is one script and plain arguments: what a shell would read as more is refused.
+     When one fails, neither the clone nor the copy has been touched, and the part can be put right in its copy.
   3. One commit is made on the lead's last one, and `git merge --ff-only` moves the branch on to it. So the branch has all of a part or nothing, and never a merge commit.
-  One command at a time: a lock of SQLite's, which the system lets go of however its holder ends. After the last it says to run the checks for the whole.
+     It writes over nothing in the clone that git ignores there.
+  One command at a time: a lock of SQLite's, which the system lets go of however its holder ends. After the last was joined or dropped it says to run the checks for the whole.
   Everything later (the secret scan, small pull requests, CI, the fresh agent, the guard) sees the run's branch, as ever.
 - **What isn't joined is no work of the run's yet.** No save has it ("Runs", Saved work), and the engine deletes the copies as the run ends, however that is
   (`dropCopies`, in `settle`, before its work is saved, which may need the room); it is done again:
@@ -2181,7 +2188,8 @@ setting of a run is any wider for it.
   - A pause at the daily limit, Stop, a quiet run, an engine that dies or a cloud run that ends early: the next run goes on from what was joined, and is told that
     a part is joined only if `git log` shows it. The save every 5 minutes takes the branch's commits, each a whole part.
   - A join that is stopped in its checks has changed nothing. While git moves the clone's files, which takes milliseconds, the command waits out a stop;
-    one that is killed there is noted, and the next `join` or `drop` finishes it or takes it out.
+    one that is killed there is noted, and the next `join` or `drop` finishes it or takes it out. It refuses while a file of that part is neither as the last commit
+    has it nor as the part does: the lead wrote it since, and commits it first.
   - Known gap: a machine that dies in those milliseconds, or a stop on Linux, whose sandbox ends all in it at once, can leave some of a part's files in the clone, not
     committed. They are saved as such, the branch is without that part, and nothing more is made or joined until the lead has put them back.
 - What only words hold: that a helper keeps to its own copy (all of a run's agents share one sandbox), and that no part needs another's result. One that wrote

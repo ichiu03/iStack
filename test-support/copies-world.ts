@@ -3,6 +3,7 @@
 // runs a script of the package.json it is started by, through npm.
 import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -10,6 +11,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,28 +21,47 @@ import { placeFiles } from "../engine/src/conductor/playbooks.ts";
 
 const REAL = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
 
-/** What `test` does there: says which files it sees, fails for one that says so, and leaves a cache where tools do. */
-const TEST = `import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+/**
+ * What `test` does there: says which files it sees, fails for one that says it is broken or that it needs a file that
+ * isn't there, and leaves a cache where tools do.
+ */
+const TEST = `import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 const all = ["api", "ui", "shared"].flatMap((dir) => readdirSync(dir).map((name) => dir + "/" + name));
 console.log("sees " + all.join(" ") + " with " + (await import("dep")).default);
 writeFileSync("node_modules/.cache", all.join(" "));
-if (all.some((path) => readFileSync(path, "utf8").includes("broken"))) process.exit(1);
+const text = all.filter((path) => path.endsWith(".txt")).map((path) => readFileSync(path, "utf8")).join("");
+const needs = [...text.matchAll(/needs (\\S+)/g)].map(([, path]) => path);
+if (text.includes("broken") || !needs.every((path) => existsSync(path))) process.exit(1);
 `;
 
 const FILES = {
   "package.json": JSON.stringify({
     type: "module",
-    scripts: { test: "node test.mjs", start: "x" },
+    scripts: { test: "node test.mjs", tool: "reads", start: "x" },
   }),
   "test.mjs": TEST,
-  ".gitignore": "node_modules\n",
-  ...{
-    "api/one.txt": "one\n",
-    "api/old.txt": "old\n",
-    "ui/one.txt": "one\n",
-    "shared/s.txt": "s\n",
-  },
+  ".gitignore": "node_modules\nbuild\n",
+  ...{ "api/one.txt": "one\n", "api/old.txt": "old\n" },
+  ...{ "ui/one.txt": "one\n", "ui/two.txt": "two\n", "shared/s.txt": "s\n" },
 };
+
+/** Packages as pnpm 10 makes them in `clone`: a program there looks for others by the clone's own path. */
+const packagesOf = (clone: string) => ({
+  "dep/package.json": '{"name":"dep","main":"index.js"}',
+  "dep/index.js": 'module.exports = "its package";',
+  "reads.cjs":
+    'console.log(require("node:fs").readFileSync(require.resolve("lib/one.txt"), "utf8"));',
+  ".bin/reads": `#!/bin/sh
+export NODE_PATH="${clone}/node_modules/.pnpm/node_modules"
+exec node "$(dirname "$0")/../reads.cjs"
+`,
+});
+
+/** Such a pnpm: it looks whether what is there was installed there, unless it is told not to. */
+const PNPM = `#!/bin/sh
+[ "$1" = --config.verify-deps-before-run=false ] || { echo ERR_PNPM_VERIFY_DEPS_BEFORE_RUN; exit 1; }
+shift 2; script=$1; shift; exec npm run --silent "$script" -- "$@"
+`;
 
 /** Where the copies of the run with this log still are. */
 export const copiesLeft = (log: string) =>
@@ -49,7 +70,7 @@ export const copiesLeft = (log: string) =>
     .filter((dir) => existsSync(dir));
 
 /** `scripts` are those its run may start. */
-export async function copiesWorld(scripts = ["test"]) {
+export async function copiesWorld(scripts = ["test", "tool"]) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "istack copies-")));
   const [clone, bin, log] = [
     join(root, "clone"),
@@ -67,12 +88,14 @@ export async function copiesWorld(scripts = ["test"]) {
     execFileSync(REAL, ["-C", clone, ...args], { encoding: "utf8" }).trim();
   for (const dir of [clone, outbox]) mkdirSync(dir, { recursive: true });
   for (const [path, text] of Object.entries(FILES)) put(join(clone, path), text);
-  put(join(clone, "node_modules/dep/package.json"), '{"name":"dep","main":"index.js"}');
-  put(join(clone, "node_modules/dep/index.js"), 'module.exports = "its package";');
+  for (const [path, text] of Object.entries(packagesOf(clone)))
+    put(join(clone, "node_modules", path), text);
+  mkdirSync(join(clone, "node_modules/.pnpm/node_modules"), { recursive: true });
+  symlinkSync("../../../api", join(clone, "node_modules/.pnpm/node_modules/lib"));
   put(join(root, "gitconfig"), "[user]\n\tname = w\n\temail = w@example.com\n");
-  const pnpm = 'shift; script=$1; shift; exec npm run --silent "$script" -- "$@"';
-  put(join(bin, "pnpm"), `#!/bin/sh\n${pnpm}\n`);
-  execFileSync("chmod", ["+x", join(bin, "pnpm")]);
+  put(join(bin, "pnpm"), PNPM);
+  for (const program of [join(bin, "pnpm"), join(clone, "node_modules/.bin/reads")])
+    chmodSync(program, 0o755);
   const env = {
     ...process.env,
     ...{ PATH: `${bin}:${process.env.PATH}`, GIT_CONFIG_GLOBAL: join(root, "gitconfig") },
@@ -96,7 +119,8 @@ export async function copiesWorld(scripts = ["test"]) {
     ...{ root, clone, git, commit, put, run },
     copy: (name: string, path = "") => join(copies, name, path),
     /** Has the lead join it, with the repo's own test as its check. */
-    join: (name: string) => run("join", name, "--message", `Add ${name}`, "--check", "test"),
+    join: (name: string, check = "test") =>
+      run("join", name, "--message", `Add ${name}`, "--check", check),
     /** The same, still going. */
     joining: (name: string): ChildProcess =>
       spawn(

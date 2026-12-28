@@ -47,6 +47,9 @@ describe("each part's copy", LONG, () => {
     );
     expect(caches.map((path) => existsSync(path))).toEqual([true, false, false]);
     expect(w.run("run", "api", "start").said).toContain("isn't a script this run may start: test");
+    // By a program of pnpm 10's, which names the folder it was installed in.
+    w.put(w.copy("api", "api/one.txt"), "the copy's\n");
+    expect(w.run("run", "api", "tool").said).toBe("the copy's\n\n");
   });
 
   it.each([
@@ -96,12 +99,14 @@ describe("each part's copy", LONG, () => {
 describe("joined, they", LONG, () => {
   it("are one line of commits, one each, each checked on top of those before it", () => {
     built();
-    rmSync(w.copy("ui", "ui/one.txt"));
+    const gone = w.copy("ui", "ui/one.txt");
+    expect(w.run("remove", "ui", gone).said).toBe("Deleted ui/one.txt.\n");
+    expect(w.run("remove", "ui", "../api/api/two.txt").said).toContain("isn't a file or folder in");
     expect(w.run("diff", "api").said).toContain("+two");
     const first = w.join("api");
     expect(first.said).toMatch(/Joined api as \w{8}: api\/two\.txt\. Still out: ui\./);
     const second = w.join("ui");
-    expect(second.said).toContain("sees api/old.txt api/one.txt api/two.txt shared/s.txt with");
+    expect(second.said).toContain("sees api/old.txt api/one.txt api/two.txt ui/two.txt");
     expect(second.said).toContain("None is out any more: run the checks for the whole");
     asItWas(["Add ui", "Add api", "start"]);
     expect(w.git("log", "--merges", "--format=%s")).toBe("");
@@ -125,6 +130,22 @@ describe("joined, they", LONG, () => {
       "a link",
       () => symlinkSync("/etc/passwd", w.copy("api", "api/link")),
       "a link or a repository",
+    ],
+    [
+      "a file into a folder",
+      () => {
+        rmSync(w.copy("api", "api/old.txt"));
+        theirs("api/old.txt/new.txt");
+      },
+      "a folder where a file was",
+    ],
+    [
+      "a name in case alone",
+      () => {
+        w.git("config", "core.ignorecase", "true"); // as git sets it on a Mac, where the two are one file
+        theirs("api/ONE.txt");
+      },
+      "in case alone: api/ONE.txt",
     ],
   ])("aren't when one changed %s, and that one is done again on top", (_, does, why) => {
     built();
@@ -164,6 +185,73 @@ describe("joined, they", LONG, () => {
     expect(w.read("ui/one.txt")).toBe("mended\n");
   });
 
+  /** Has api's part need a file that the repo ignores, or an install makes, and make it in its copy alone. */
+  const needing = (path: string) => {
+    built();
+    theirs("api/two.txt", `needs ${path}\n`);
+    theirs(path, "made by hand\n");
+    expect(w.run("run", "api", "test").ok).toBe(true);
+  };
+
+  it("aren't by a check that passes only with what the repo ignores, which stays to be read", () => {
+    needing("api/build/of.txt");
+    const { ok, said } = w.join("api");
+    expect([ok, said]).toEqual([
+      false,
+      expect.stringContaining("without what the repo ignores of it (api/build/)"),
+    ]);
+    asItWas();
+    theirs("api/two.txt", "two\n");
+    expect(w.join("api").said).toContain(
+      `Not joined, as the repo ignores it: api/build/. That stays in ${w.copy("api")}, to read.`,
+    );
+    expect(readFileSync(w.copy("api", "api/build/of.txt"), "utf8")).toBe("made by hand\n");
+    asItWas(["Add api", "start"]);
+  });
+
+  it("aren't by a check that passes only with a package that the part put there", () => {
+    needing("node_modules/of.txt");
+    expect(w.join("api").ok).toBe(false);
+    asItWas();
+  });
+
+  it("aren't when one breaks another joined before it, whose own check runs again", () => {
+    built();
+    expect(w.join("api").ok).toBe(true);
+    w.put(w.copy("ui", "ui/one.txt"), "broken\n");
+    const { ok, said } = w.join("ui", "tool");
+    expect([ok, said]).toEqual([false, expect.stringContaining("`test` fails with it on top")]);
+    asItWas(["Add api", "start"]);
+  });
+
+  it.each(["test a && tool", "test; tool", "test | cat", "test $(tool)", "test 'a b'"])(
+    "aren't by a check that a shell would read as more: %s",
+    (check) => {
+      built();
+      expect(w.join("api", check).said).toContain("isn't one script with plain arguments");
+      asItWas();
+    },
+  );
+
+  it("take the place of nothing in the lead's folder that git ignores there", () => {
+    const [own, folder] = [join(w.clone, "api/x/build"), join(w.clone, "ui/build")];
+    w.put(own, "the lead's\n");
+    w.put(folder, "the lead's\n");
+    built();
+    theirs("api/x/.gitignore", "!build\n");
+    theirs("api/x/build");
+    expect(w.join("api").said).toContain("api/x/build is in your own folder too");
+    w.put(w.copy("ui", "ui/.gitignore"), "!build\n");
+    w.put(w.copy("ui", "ui/build/deep.txt"), "x\n");
+    expect(w.join("ui").said).toContain("Failed, and nothing was joined");
+    expect([own, folder].map((path) => readFileSync(path, "utf8"))).toEqual([
+      "the lead's\n",
+      "the lead's\n",
+    ]);
+    asItWas();
+    expect(w.run("drop", "ui").ok).toBe(true);
+  });
+
   it("have all they made dropped when the lead says so", () => {
     built();
     expect(w.run("drop", "ui").ok).toBe(true);
@@ -172,6 +260,14 @@ describe("joined, they", LONG, () => {
       expect.stringContaining("ui was dropped"),
     ]);
     expect(w.join("api").said).toContain("None is out any more");
+  });
+
+  it("are followed by the checks for the whole, also when the last is dropped", () => {
+    built();
+    w.join("api");
+    expect(w.run("drop", "ui").said).toContain(
+      "None is out any more: run the checks for the whole",
+    );
   });
 });
 
@@ -234,9 +330,9 @@ describe("when something is cut off", LONG, () => {
   /** The repo's own test holds on, once it has said so, until this file is there. */
   const until = () => join(w.root, "go-on");
   function slowly() {
-    const waits = `import { existsSync } from "node:fs";
+    const waits = `import { existsSync as isThere } from "node:fs";
 console.log("began");
-while (!existsSync(${JSON.stringify(until())})) await new Promise((go) => setTimeout(go, 20));
+while (!isThere(${JSON.stringify(until())})) await new Promise((go) => setTimeout(go, 20));
 `;
     w.put(join(w.clone, "test.mjs"), `${waits}${w.read("test.mjs")}`);
     w.commit("slow");
@@ -279,8 +375,7 @@ while (!existsSync(${JSON.stringify(until())})) await new Promise((go) => setTim
   });
 
   /** What git may have done of a join as it is ended: some of the files, and its lock is still there. */
-  const half = () =>
-    `cd '${w.clone}'; echo tw > api/two.txt; rm api/old.txt; touch .git/index.lock`;
+  const half = () => `cd '${w.clone}'; : > api/two.txt; rm api/old.txt; touch .git/index.lock`;
 
   it("a join killed as git moves the lead's files is taken out by the next command, and done again", () => {
     built();
@@ -295,12 +390,61 @@ while (!existsSync(${JSON.stringify(until())})) await new Promise((go) => setTim
     asItWas(["Add api", "Add ui", "start"]);
   });
 
+  it("what the lead wrote since in a file of a join that was killed stays, until it is committed", () => {
+    built();
+    rmSync(w.copy("api", "api/old.txt"));
+    w.put(w.copy("api", "api/one.txt"), "the part's\n");
+    w.whenGit("merge", `${half()}; echo "the part's" > api/one.txt; kill -KILL $PPID; exit 1`);
+    expect(w.join("api").ok).toBe(false);
+    w.plainGit();
+    w.put(join(w.clone, "api/one.txt"), "the lead's\n");
+    expect(w.run("drop", "api").said).toContain("were changed since: api/one.txt. Commit those");
+    expect(w.read("api/one.txt")).toBe("the lead's\n");
+    w.git(
+      "-c",
+      "user.name=w",
+      "-c",
+      "user.email=w@example.com",
+      "commit",
+      "-qm",
+      "mine",
+      "api/one.txt",
+    );
+    expect(w.run("drop", "api").ok).toBe(true);
+    asItWas(["mine", "start"]);
+    expect([w.read("api/one.txt"), w.read("api/old.txt")]).toEqual(["the lead's\n", "old\n"]);
+  });
+
+  it("a join that finds git's lock taken leaves nothing to put back over the lead's work", () => {
+    built();
+    w.put(w.copy("api", "api/one.txt"), "the part's\n");
+    const lock = join(w.clone, ".git/index.lock");
+    writeFileSync(lock, "");
+    expect(w.join("api").said).toContain("Failed, and nothing was joined");
+    rmSync(lock);
+    w.put(join(w.clone, "api/one.txt"), "the lead's\n");
+    expect(w.run("drop", "api").ok).toBe(true);
+    expect(w.read("api/one.txt")).toBe("the lead's\n");
+  });
+
+  it("a good part isn't refused for a join of it that was killed as its copy was got ready", () => {
+    built();
+    w.join("api");
+    w.whenGit("--reset", `"$git" "$@"; kill -KILL $PPID; exit 0`);
+    expect(w.join("ui").ok).toBe(false);
+    w.plainGit();
+    expect(w.join("ui").ok).toBe(true);
+    asItWas(["Add ui", "Add api", "start"]);
+  });
+
   it("a join killed right after that is known to be on the branch", () => {
     built();
+    w.put(w.copy("api", "api/build/of.txt"), "ignored\n");
     w.whenGit("merge", `"$git" "$@"; kill -KILL $PPID; exit 0`);
     expect(w.join("api").ok).toBe(false);
     w.plainGit();
     expect(w.join("api").said).toContain("api was joined, so it isn't out any more");
+    expect(readFileSync(w.copy("api", "api/build/of.txt"), "utf8")).toBe("ignored\n");
     asItWas(["Add api", "start"]);
   });
 
@@ -309,7 +453,7 @@ while (!existsSync(${JSON.stringify(until())})) await new Promise((go) => setTim
     w.whenGit("merge", "kill -TERM $PPID; sleep 0.3");
     expect(w.join("api").ok).toBe(true);
     asItWas(["Add api", "start"]);
-    w.whenGit("merge", `cd '${w.clone}'; mkdir docs; echo ho > docs/ui.md; exit 1`);
+    w.whenGit("merge", `cd '${w.clone}'; mkdir docs; echo how > docs/ui.md; exit 1`);
     expect(w.join("ui").said).toContain("Failed, and nothing was joined");
     asItWas(["Add api", "start"]);
     w.plainGit();

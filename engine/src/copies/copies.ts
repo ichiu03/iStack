@@ -3,6 +3,7 @@
 //
 //   node copies.ts make <name>=<file or folder>[,...] <name>=<file or folder>[,...]
 //   node copies.ts run <name> <script> [<argument> ...]
+//   node copies.ts remove <name> <file or folder>
 //   node copies.ts diff <name>
 //   node copies.ts join <name> --message "<commit message>" --check "<script> [<argument> ...]" [--check ...]
 //   node copies.ts drop <name>
@@ -35,6 +36,7 @@ const ME = `node "${import.meta.filename}"`; // a home folder may have a space i
 const USAGE = `Usage:
   ${ME} make <name>=<file or folder>,... <name>=<file or folder>,...
   ${ME} run <name> <script> [<argument> ...]
+  ${ME} remove <name> <file or folder>
   ${ME} diff <name>
   ${ME} join <name> --message "<commit message>" --check "<script> [<argument> ...]"
   ${ME} drop <name>`;
@@ -65,8 +67,10 @@ const isIn = (path: string, own: string) => `${folded(path)}/`.startsWith(`${fol
 interface Copy {
   /** The files and folders it may change. */
   own: string[];
-  /** The commit its files are compared with. */
+  /** The commit it was made from. */
   base: string;
+  /** What it was joined by. */
+  checks?: string[];
   ended?: "joined" | "refused" | "dropped";
 }
 
@@ -77,6 +81,8 @@ interface Known {
 }
 
 const folderOf = (name: string) => join(copies, name);
+/** Where a part is checked with all that is joined; no copy can have such a name. */
+const JOINED = "all-joined";
 const LIST = join(copies, "copies.json");
 
 const known = (): Known =>
@@ -91,6 +97,15 @@ function keep(now: Known): void {
 const isOut = ({ ended }: Copy) => !ended;
 const out = ({ copies: all }: Known) => Object.keys(all).filter((name) => isOut(all[name] as Copy));
 
+/** What is at a path, itself if it is a link; undefined for nothing, and for one below a file. */
+function infoOf(path: string) {
+  try {
+    return lstatSync(path);
+  } catch {
+    return undefined;
+  }
+}
+
 const away = (path: string) => rmSync(path, { recursive: true, force: true, maxRetries: 3 });
 
 /** What is known of a copy that is still out. */
@@ -104,7 +119,7 @@ function outOf(name: string, now: Known): Copy {
 /** The same of one that is still the folder it was. */
 function copyOf(name: string, now: Known): Copy {
   const copy = outOf(name, now);
-  if (!lstatSync(folderOf(name), { throwIfNoEntry: false })?.isDirectory())
+  if (!infoOf(folderOf(name))?.isDirectory())
     throw new No(`${folderOf(name)} isn't a folder any more: drop ${name}`);
   return copy;
 }
@@ -152,7 +167,7 @@ const loose = () =>
       const path = said.slice(3);
       const isNew = said.startsWith("??");
       if (isNew && /(^|\/)node_modules\//.test(path)) return [];
-      return isNew && !lstatSync(join(clone, path), { throwIfNoEntry: false })?.size ? [] : [path];
+      return isNew && !infoOf(join(clone, path))?.size ? [] : [path];
     },
   );
 
@@ -180,10 +195,16 @@ function wanted(words: string[]): [name: string, own: string[]][] {
   return all;
 }
 
-function cleaned(path: string): string {
+/** A path in the repo as git has it. */
+function inRepo(path: string): string {
   const own = path.replace(/^(\.\/)+|\/+$/g, "");
   if (/(^|\/)(\.{0,2}|\.git)(\/|$)/i.test(own))
     throw new No(`"${path}" isn't a file or folder in the repo, by its path there`);
+  return own;
+}
+
+function cleaned(path: string): string {
+  const own = inRepo(path);
   if (isShared(own))
     throw new No(
       `${own} is for all of them: change and commit it yourself first, and name it for none`,
@@ -201,17 +222,31 @@ function clash(all: [name: string, own: string[]][]): string | undefined {
   return undefined;
 }
 
-/** The files of the commit `base` in a new folder, with the packages the clone has. */
-function fill(name: string, base: string): void {
+/** The files of a commit or a tree in a new folder, with the packages the clone has. */
+function fill(name: string, from: string): void {
   const dir = folderOf(name);
+  for (const old of [dir, `${dir}.index`]) away(old);
   mkdirSync(dir);
-  git(["read-tree", "--reset", "-u", base], { dir, index: `${dir}.index` });
+  git(["read-tree", "--reset", "-u", from], { dir, index: `${dir}.index` });
   // Real copies, which cost no room on a disk that can share blocks, as a Mac's: two test runs may write in them.
   const how = { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE };
+  const programs: string[] = [];
+  const filter = (_: string, to: string) => {
+    if (basename(dirname(to)) === ".bin") programs.push(to);
+    return true; // with no filter, node passes `mode` over
+  };
   for (const path of packages()) {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
-    cpSync(join(clone, path), join(dir, path), { ...how, filter: () => true }); // without one, `mode` is passed over
+    cpSync(join(clone, path), join(dir, path), { ...how, filter });
   }
+  for (const program of programs) moved(program, dir);
+}
+
+/** Has a program of the packages look in the folder it is in now: pnpm 9 and 10 write there where it was made. */
+function moved(program: string, dir: string): void {
+  if (!infoOf(program)?.isFile()) return;
+  const text = readFileSync(program, "utf8");
+  if (text.includes(clone)) writeFileSync(program, text.replaceAll(clone, dir));
 }
 
 function make(words: string[]): string {
@@ -235,7 +270,8 @@ function make(words: string[]): string {
   return `Made from ${base.slice(0, 8)}, each with its packages:
 ${each.join("\n")}
 Give each to one helper. Say in its kickoff: work in that folder alone, by whole paths; change only those files; run
-checks with \`${ME} run <name> <script> [<file>]\` (${scripts.join(", ")}); no commit, and no git.
+checks with \`${ME} run <name> <script> [<file>]\` (${scripts.join(", ")}); no commit, and no git. To delete
+a file: \`${ME} remove <name> <file>\`; to move one, write it anew and delete the old.
 Nobody works in your own folder meanwhile. As each is done, one after another, read \`${ME} diff <name>\`, then
 \`${ME} join <name> --message "<commit message>" --check "<script> <its tests>"\``;
 }
@@ -246,10 +282,14 @@ function runIn(name: string, [script = "", ...more]: string[]): boolean {
     throw new No(`"${script}" isn't a script this run may start: ${scripts.join(", ")}`);
   const cwd = folderOf(name);
   const env = { ...process.env, pnpm_config_workspace_dir: cwd };
-  return spawnSync("pnpm", ["run", script, ...more], { cwd, env, stdio: "inherit" }).status === 0;
+  // pnpm would find that these packages weren't installed here, and refuse or install.
+  const args = ["--config.verify-deps-before-run=false", "run", script, ...more];
+  return spawnSync("pnpm", args, { cwd, env, stdio: "inherit" }).status === 0;
 }
 
 interface Change {
+  /** It wasn't there before. */
+  isNew: boolean;
   /** Its mode and blob after it: a mode of zeros when it is gone. */
   mode: string;
   blob: string;
@@ -264,35 +304,56 @@ function changes(from: string, to: string): Change[] {
   return fields.flatMap((said, i) => {
     if (i % 2) return [];
     const [, mode = "", , blob = ""] = said.split(" ");
-    return [{ mode, blob, path: fields[i + 1] as string }];
+    return [{ isNew: said.startsWith(":000000"), mode, blob, path: fields[i + 1] as string }];
   });
 }
 
 /** The files of a copy as a tree. Read anew: what is in the folder of the copies, a helper could have written. */
-function treeOf(name: string, base: string, index: string): string {
-  const where = { dir: folderOf(name), index };
-  away(index);
+function treeOf(name: string, base: string): string {
+  const where = { dir: folderOf(name), index: `${folderOf(name)}.index` };
+  away(where.index);
   git(["read-tree", base], where);
   const but = packages(where, "--exclude-standard").map((path) => `:(exclude,literal)${path}`);
-  git(["-c", "advice.addEmbeddedRepo=false", "add", "-A", "--", ".", ...but], where);
+  // Letter by letter, or a Mac's git passes over a new name that differs from an old one in case alone.
+  const how = ["-c", "core.ignorecase=false", "-c", "advice.addEmbeddedRepo=false"];
+  git([...how, "add", "-A", "--", ".", ...but], where);
   return git(["write-tree"], where).trim();
 }
 
+/** What a copy holds that the repo ignores, but for packages: no part of what is joined. By the index of `treeOf`. */
+const ignoredIn = (name: string) =>
+  names(
+    git(["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], {
+      dir: folderOf(name),
+      index: `${folderOf(name)}.index`,
+    }),
+  ).filter((path) => !/(^|\/)node_modules\//.test(path));
+
 const PLAIN = /^(100644|100755|000000)$/;
 
-/** Why a copy's changes can't go beside the others', in what was changed since by them or the lead. */
-function notApart({ own }: Copy, made: Change[], since: Change[]): string | undefined {
+/** Why a copy's changes can't go beside the others', in what was changed `since` by them or the lead. */
+function notApart({ own }: Copy, made: Change[], since: Change[], tree: string) {
   const paths = (all: Change[]) => all.map(({ path }) => path);
   const taken = new Set(paths(since).map(folded));
-  const beyond = made.filter(({ path }) => !own.some((one) => isIn(path, one)));
-  const why: [Change[], string][] = [
-    [beyond, `it changed files that aren't its own (${own.join(", ")})`],
-    [made.filter(({ path }) => isShared(path)), "it changed files that are for you alone"],
-    [made.filter(({ mode }) => !PLAIN.test(mode)), "it made a link or a repository"],
-    [made.filter(({ path }) => taken.has(folded(path))), "others changed the same files since"],
+  const all = Map.groupBy(names(git(["ls-tree", "-r", "-z", "--name-only", tree])), folded);
+  const isTwice = ({ isNew, path }: Change) => isNew && (all.get(folded(path))?.length ?? 0) > 1;
+  const why: [is: (one: Change) => boolean, string][] = [
+    [
+      ({ path }) => !own.some((one) => isIn(path, one)),
+      `it changed files that aren't its own (${own.join(", ")})`,
+    ],
+    [({ path }) => isShared(path), "it changed files that are for you alone"],
+    [({ mode }) => !PLAIN.test(mode), "it made a link or a repository"],
+    [
+      ({ path }) => made.some((one) => one.path.startsWith(`${path}/`)),
+      "it has a folder where a file was, or a file where a folder was",
+    ],
+    [isTwice, "it has a name that differs from another in case alone"],
+    [({ path }) => taken.has(folded(path)), "others changed the same files since"],
   ];
-  const [found, said] = why.find(([all]) => all.length) ?? [];
-  return found && `${said}: ${some(paths(found))}`;
+  const found = why.map(([is, said]) => ({ said, files: made.filter(is) }));
+  const { said, files } = found.find((one) => one.files.length) ?? {};
+  return files && `${said}: ${some(paths(files))}`;
 }
 
 /** The tree of `base` with those changes made. */
@@ -300,29 +361,54 @@ function madeOn(base: string, made: Change[]): string {
   const index = join(copies, ".whole.index");
   away(index);
   git(["read-tree", base], { index });
-  const gone = made.filter(({ mode }) => mode === "000000"); // first: a folder may stand where a file was
-  const all = [...gone, ...made.filter((one) => !gone.includes(one))];
-  const input = all.map(({ mode, blob, path }) => `${mode} ${blob}\t${path}\0`).join("");
+  const input = made.map(({ mode, blob, path }) => `${mode} ${blob}\t${path}\0`).join("");
   git(["update-index", "-z", "--index-info"], { index, input });
   return git(["write-tree"], { index }).trim();
 }
 
-/** Puts these files of the clone as the last commit has them: a join that was cut off may have written some. */
-function putBack(commit: string): void {
-  const paths = changes(`${commit}^`, commit).map(({ path }) => path);
+/** Whether anything is written in a file of the clone. */
+const isWritten = (path: string) => {
+  const info = infoOf(join(clone, path));
+  return info !== undefined && !info.isDirectory() && info.size > 0;
+};
+
+/** Of these files of the clone, those that aren't as `commit` has them. */
+function unlike(commit: string, paths: string[]): string[] {
+  const index = join(copies, ".whole.index");
+  away(index);
+  git(["read-tree", commit], { index });
+  const its = new Set(names(git(["ls-files", "-z"], { index })));
+  const other = new Set(names(git(["diff", "-z", "--name-only", "--no-ext-diff"], { index })));
+  return paths.filter((path) => (its.has(path) ? other.has(path) : isWritten(path)));
+}
+
+/**
+ * Puts what a join that was cut off may have written in the clone as the last commit has it. Refused while any of it is
+ * neither so nor as the part has it: that is someone's work since.
+ */
+function putBack(name: string, commit: string): void {
+  const made = changes(`${commit}^`, commit).map(({ path }) => path);
+  const off = unlike("HEAD", made);
+  const theirs = unlike(commit, off).filter(isWritten);
+  if (theirs.length)
+    throw new No(
+      `the join of ${name} was cut off, and these files were changed since: ${some(theirs)}. Commit those alone, then try again`,
+    );
   const had = new Set(names(git(["ls-tree", "-r", "-z", "--name-only", "HEAD"])));
-  for (const path of paths) if (!had.has(path)) rmSync(join(clone, path), { force: true });
-  const input = paths.filter((path) => had.has(path)).join("\0");
+  for (const path of made)
+    if (!had.has(path) && infoOf(join(clone, path))?.isFile()) rmSync(join(clone, path));
+  const input = off.filter((path) => had.has(path)).join("\0");
   const from = ["--source=HEAD", "--staged", "--worktree"];
   const them = [...from, "--pathspec-from-file=-", "--pathspec-file-nul"];
   if (input) git(["--literal-pathspecs", "restore", ...them], { input });
 }
 
-/** Ends a copy: what it holds is on the branch, or isn't wanted. */
+/** Ends a copy: what it holds is on the branch, or isn't wanted. It stays when some of it couldn't be joined. */
 function end(now: Known, name: string, how: "joined" | "dropped"): void {
   (now.copies[name] as Copy).ended = how;
   delete now.joining;
   keep(now);
+  if (how === "joined" && ignoredIn(name).length) return;
   try {
     away(folderOf(name));
   } catch {
@@ -346,7 +432,7 @@ function settled(now: Known): Known {
   rmSync(join(clone, ".git", "index.lock"), { force: true }); // of the git that was cut off with it
   if (isOnBranch(commit)) end(now, name, "joined");
   else {
-    putBack(commit);
+    putBack(name, commit);
     delete now.joining;
     keep(now);
   }
@@ -359,50 +445,80 @@ function land(now: Known, name: string, commit: string): void {
   for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(signal, () => {});
   keep({ ...now, joining: { name, commit } });
   try {
-    git(["merge", "--ff-only", "--quiet", commit]);
+    git(["merge", "--ff-only", "--quiet", "--no-overwrite-ignore", commit]);
   } catch (error) {
-    putBack(commit);
+    putBack(name, commit);
     keep(now);
     throw error;
   }
   end(now, name, "joined");
 }
 
-/** Has the checks run on the lead's commit with this part in it, in the copy: the lead's own files stay as they are. */
-function check(
-  now: Known,
-  name: string,
-  { base, tree, checks }: Record<"base" | "tree", string> & { checks: string[] },
-) {
-  git(["read-tree", "--reset", "-u", tree], {
-    dir: folderOf(name),
-    index: `${folderOf(name)}.index`,
-  });
-  (now.copies[name] as Copy).base = base; // so what the others did isn't taken for its own
-  keep(now);
-  const failed = checks.find((one) => !runIn(name, one.trim().split(/\s+/)));
-  if (failed)
+/** What a shell would read as more than one command, or as words that aren't split at each space. */
+const SHELL = /[;&|<>`"'\\\n]|\$\(/;
+
+/** The checks of a part, each a script and its arguments. */
+function wantedChecks(checks: string[]): string[] {
+  if (!checks.length) throw new No(`it needs a check\n${USAGE}`);
+  const odd = checks.find((one) => SHELL.test(one));
+  if (odd)
     throw new No(
-      `\`${failed}\` fails with it on top of what is joined. Have it put right in its copy, then join it again. Your own folder is as it was`,
+      `"${odd}" isn't one script with plain arguments. No shell reads it: give each check by a --check of its own`,
     );
+  return checks.map((one) => one.trim());
+}
+
+/**
+ * Has checks run on the lead's commit with this part in it, in a folder made of just that and the clone's packages: what
+ * only the part's own copy has can't help them.
+ */
+function check(tree: string, checks: string[], ignored: string[]): void {
+  fill(JOINED, tree);
+  const failed = checks.find((one) => !runIn(JOINED, one.split(/\s+/)));
+  if (failed) {
+    const without = ignored.length
+      ? `, and without what the repo ignores of it (${some(ignored)})`
+      : "";
+    throw new No(
+      `\`${failed}\` fails with it on top of what is joined${without}. Have it put right in its copy, then join it again. That code stays in ${folderOf(JOINED)}, to read, and your own folder is as it was`,
+    );
+  }
+  away(folderOf(JOINED));
+}
+
+/** What the lead does after a part went. */
+function next(now: Known): string {
+  const left = out(now);
+  return left.length
+    ? `Still out: ${left.join(", ")}.`
+    : "None is out any more: run the checks for the whole, as for any change.";
+}
+
+/** Deletes a file or folder of a copy, by its path there or its whole one: a run may start neither `rm` nor `mv`. */
+function remove(name: string, [path = ""]: string[]): string {
+  copyOf(name, known());
+  const dir = folderOf(name);
+  const own = inRepo(path.startsWith(`${dir}/`) ? path.slice(dir.length + 1) : path);
+  rmSync(join(dir, own), { recursive: true });
+  return `Deleted ${own}.`;
 }
 
 function diff(name: string): string {
   const { base } = copyOf(name, known());
-  const tree = treeOf(name, base, `${folderOf(name)}.index`);
-  return (
-    git(["diff", "--no-ext-diff", "--no-textconv", base, tree]) || "Nothing has changed in it."
-  );
+  const args = ["diff", "--no-ext-diff", "--no-textconv", base, treeOf(name, base)];
+  return git(args) || "Nothing has changed in it.";
 }
 
 function joinPart(name: string, message: string, checks: string[]): string {
   const now = settled(known());
   const copy = copyOf(name, now);
-  if (!message.trim() || !checks.length) throw new No(`it needs a message and a check\n${USAGE}`);
+  if (!message.trim()) throw new No(`it needs a message\n${USAGE}`);
+  copy.checks = wantedChecks(checks);
   const base = head();
-  const made = changes(copy.base, treeOf(name, copy.base, `${folderOf(name)}.index`));
+  const its = treeOf(name, copy.base);
+  const made = changes(copy.base, its);
   if (!made.length) throw new No("nothing in its copy has changed");
-  const why = notApart(copy, made, changes(copy.base, base));
+  const why = notApart(copy, made, changes(copy.base, base), its);
   if (why) {
     copy.ended = "refused";
     keep(now);
@@ -410,23 +526,31 @@ function joinPart(name: string, message: string, checks: string[]): string {
       `${why}. It can't be joined any more: once no copy is out, have it done again in your own folder, on top of the rest. What it made stays in ${folderOf(name)}, to read`,
     );
   }
+  const there = made.filter(({ isNew, path }) => isNew && existsSync(join(clone, path)));
+  if (there.length)
+    throw new No(
+      `${some(there.map(({ path }) => path))} is in your own folder too, in no commit. Give it another name in the copy, or drop ${name} and build it in your own folder`,
+    );
+  const ignored = ignoredIn(name);
   const tree = madeOn(base, made);
-  check(now, name, { base, tree, checks });
+  // Its own first, then those of the parts it is put on top of: it may have broken one.
+  const joined = Object.values(now.copies).filter(({ ended }) => ended === "joined");
+  const all = [copy, ...joined].flatMap((one) => one.checks ?? []);
+  check(tree, [...new Set(all)], ignored);
   if (head() !== base) throw new No("your branch moved on while its checks ran: join it again");
   const commit = git(["commit-tree", tree, "-p", base], { input: message }).trim();
   land(now, name, commit);
-  const left = out(now);
-  const next = left.length
-    ? `Still out: ${left.join(", ")}.`
-    : "None is out any more: run the checks for the whole, as for any change.";
-  return `Joined ${name} as ${commit.slice(0, 8)}: ${some(made.map(({ path }) => path))}. ${next}`;
+  const kept = ignored.length
+    ? ` Not joined, as the repo ignores it: ${some(ignored)}. That stays in ${folderOf(name)}, to read.`
+    : "";
+  return `Joined ${name} as ${commit.slice(0, 8)}: ${some(made.map(({ path }) => path))}.${kept} ${next(now)}`;
 }
 
 function drop(name: string): string {
   const now = settled(known());
   outOf(name, now);
   end(now, name, "dropped");
-  return `Dropped ${name}, with all that was in its copy.`;
+  return `Dropped ${name}, with all that was in its copy. ${next(now)}`;
 }
 
 /** Does it while no other command does any of this. The system lets go of the lock however this ends. */
@@ -445,21 +569,33 @@ function alone(work: () => string): string {
   }
 }
 
-function told([what, ...words]: string[]): string {
-  if (what === "make") return alone(() => make(words));
-  const [name = "", ...rest] = words;
-  if (what === "diff" && name) return alone(() => diff(name));
-  if (what === "drop" && name) return alone(() => drop(name));
-  if (what === "join" && name) {
-    const text = { type: "string" } as const;
-    const options = { message: text, check: { ...text, multiple: true } } as const;
-    const { message = "", check: checks = [] } = parseArgs({ args: rest, options }).values;
-    return alone(() => joinPart(name, message, checks));
-  }
-  if (what !== "run" || !name) throw new No(USAGE);
+/** Runs a check for a helper, whose own command this then is. */
+function run(name: string, words: string[]): string {
   copyOf(name, known());
-  if (!runIn(name, rest)) process.exitCode = 1;
+  if (!runIn(name, words)) process.exitCode = 1;
   return "";
+}
+
+function joinAs(name: string, args: string[]): string {
+  const text = { type: "string" } as const;
+  const options = { message: text, check: { ...text, multiple: true } } as const;
+  const { message = "", check: checks = [] } = parseArgs({ args, options }).values;
+  return joinPart(name, message, checks);
+}
+
+const COMMANDS: Record<string, (name: string, rest: string[]) => string> = {
+  make: (first, rest) => alone(() => make([first, ...rest])),
+  run,
+  remove,
+  diff: (name) => alone(() => diff(name)),
+  join: (name, rest) => alone(() => joinAs(name, rest)),
+  drop: (name) => alone(() => drop(name)),
+};
+
+function told([what = "", name = "", ...rest]: string[]): string {
+  const command = Object.hasOwn(COMMANDS, what) ? COMMANDS[what] : undefined;
+  if (!command || !name) throw new No(USAGE);
+  return command(name, rest);
 }
 
 try {
